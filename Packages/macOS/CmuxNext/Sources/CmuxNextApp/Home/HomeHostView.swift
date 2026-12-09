@@ -32,6 +32,9 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     /// The Chief's settings, a popover under the header's name pill, which toggles it (Chief
     /// conversation only), made on its first open (``HomeChiefSettingsCard``), never by a switch.
     private let card = HomeChiefSettingsCard()
+    /// Shared Chief model picker & startup auto-pick controller backing both Meet Chief's inline
+    /// picker and the top `Chief >` floating Liquid Glass model picker.
+    private var chiefModelPicker: HomeChiefOnboardingChief?
     private(set) var isChief = false { didSet { if isChief != oldValue { watchHeaderPanels(); watchNeedsYou(); watchSetupCard() } } }
     /// The header's top-right panel toggles follow their panels (HomeHostView+HeaderPanels.swift).
     var headerPanelsWatch: Task<Void, Never>?
@@ -93,7 +96,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         // The header's name: the Chief's settings over a Chief; a DM's or group's info otherwise.
         transcript.onNamePill = { [weak self, weak services] in
             guard let self else { return }
-            if isChief || card.isShown { toggleChiefSettings(); return }
+            if isChief || transcript.isChiefModelPickerShown || card.isShown { toggleChiefSettings(); return }
             _ = services?.registry.perform("home.conversationInfo",
                                            invocation: ActionInvocation(arguments: ["conversation": .string(conversation)], origin: .user))
         }
@@ -157,7 +160,9 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                 // A named Chief's conversation: its panel, Stop and avatar name it (cx-327wl).
                 if named != control.chief {
                     control.chief = named
-                    card.view?.use(control.engineSource())
+                    let nextSource = control.engineSource()
+                    card.view?.use(nextSource)
+                    chiefModelPicker?.use(nextSource)
                     loadAvatar()
                 }
                 self.isChief = isChief
@@ -171,7 +176,9 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                 if cloud != showsCloud || (cloud && hosted != showsHosted) {
                     showsCloud = cloud
                     showsHosted = hosted
-                    card.view?.use(control.engineSource())
+                    let nextSource = control.engineSource()
+                    card.view?.use(nextSource)
+                    chiefModelPicker?.use(nextSource)
                 }
                 card.setName(title)
                 transcript.headerTitle = isChief ? service.chiefName(of: id) : nil
@@ -247,7 +254,81 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             service.chiefWelcome.play(in: id, source: service.homeSource, connection: service.isCloudConversation(id) ? nil : service.chief.connection,
                                       intro: intro, text: ChiefWelcome.text(services.registry, anyAppOn: services.settings?.snapshot.startAgentGlobalHotKey ?? false))
         }
-        chiefOnboardingWatch = onboarding.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, registry: services.registry, chief: HomeChiefOnboardingChief(source: control.engineSource(), catalog: { [weak services] () async -> CmuxNextDaemon.JSONValue? in guard let services else { return nil }; do { return try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: JSONEncoder().encode(try await services.agentHarnesses.models())) } catch { return nil } }, rename: { [weak service] name in guard let service else { return .noConnection }; return await service.renameChief(conversation: id.rawValue, to: name) }))
+        let onboardingChief = HomeChiefOnboardingChief(
+            source: control.engineSource(),
+            catalog: { [weak services] () async -> CmuxNextDaemon.JSONValue? in
+                guard let services else { return nil }
+                do {
+                    return try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: JSONEncoder().encode(try await services.agentHarnesses.models()))
+                } catch {
+                    return nil
+                }
+            },
+            health: { [weak services] () async -> [CmuxNextDaemon.JSONValue]? in
+                guard let services else { return nil }
+                do {
+                    return try JSONDecoder().decode([CmuxNextDaemon.JSONValue].self, from: JSONEncoder().encode(try await services.agentHarnesses.health()))
+                } catch {
+                    return nil
+                }
+            },
+            cmuxSignedIn: { [weak services] in services?.cloud.isSignedIn ?? false },
+            shouldAutoPick: { [weak onboarding] in (onboarding?.shows ?? false) && !(onboarding?.reopened ?? false) }
+        )
+        onboardingChief.onEngineChanged = { [weak service] in service?.refreshChiefHarnesses() }
+        self.chiefModelPicker = onboardingChief
+        let isDevBuild = services.environment.build.kind == .dev || AppEnvironment.isDebugCompile
+        chiefOnboardingWatch = onboarding.follow(
+            in: transcript, conversation: id, store: store, archivedChiefs: archived,
+            registry: services.registry, chief: onboardingChief,
+            accountInfo: { [weak services] in
+                let email = services?.cloud.auth.user?.primaryEmail?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let fallbackName = NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines)
+                let label = (email?.isEmpty == false ? email : nil) ?? (fallbackName.isEmpty ? "Local account" : fallbackName)
+                let initial = label.first.map { String($0).uppercased() } ?? "U"
+                return (initial, label)
+            },
+            isDevBuild: isDevBuild,
+            onSignIn: { [weak services] harnessID in
+                guard let services else { return }
+                if harnessID == HomeChiefOnboardingEngine.particle {
+                    _ = services.registry.perform("palette.auth.signIn", invocation: ActionInvocation(origin: .user))
+                    return
+                }
+                // task-owner: one sign-in/install launch in a local terminal tab
+                Task { @MainActor in
+                    do {
+                        _ = try await services.onboarding.signInHarnesses.run(["action": "signIn", "id": .string(harnessID)], context: nil)
+                    } catch {
+                        // Fall back to opening the CLI login directly in a local terminal tab.
+                        if let env = QuitAgents.environment(services) {
+                            let line: String?
+                            if harnessID == HomeChiefOnboardingEngine.antigravity,
+                               let install = env.shellLine(["harness", "install", harnessID]),
+                               let login = env.shellLine(["harness", "login", "--", harnessID]) {
+                                line = install + " && " + login
+                            } else {
+                                line = env.shellLine(["harness", "login", "--", harnessID])
+                            }
+                            if let line { _ = await services.openLocalProviderLogin(line) }
+                        } else {
+                            _ = services.registry.perform("accounts.reauthenticate",
+                                                          invocation: ActionInvocation(arguments: ["provider": .string(harnessID)], origin: .user))
+                        }
+                    }
+                }
+            },
+            onOpenMoreSettings: { [weak self, weak services] in
+                self?.transcript.closeChiefModelPicker()
+                self?.card.close()
+                try? services?.settingsWindow.show(section: nil, focus: true, route: "#/settings/chief")
+            },
+            onSettled: { [weak transcript] in
+                // Suppress legacy "Welcome to cmux! 👋 I'm Chief." replay once Meet Chief handles the first run.
+                intro.markShown(.welcome, for: id)
+                transcript?.welcomesInChat = false
+            }
+        )
         // The first-run rows' shortcuts and the Switching card follow rebinds
         // (Settings, cmux.json, keybindings.json) while the view lives.
         let switchKeys = services.homeSwitchKeys
@@ -347,22 +428,36 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         message.place(in: bounds)
     }
 
-    /// The name pill's click (or `home.toggleChiefSettings`): the Chief's settings open under the pill, or
-    /// close again (never with `openOnly`). Only over the Chief. True if shown.
+    /// The name pill's click (or `home.toggleChiefSettings`): opens our unified floating Liquid Glass
+    /// 3-column Chief model picker anchored cleanly beneath the top `Chief >` pill (or closes it).
     @discardableResult func toggleChiefSettings(openOnly: Bool = false) -> Bool {
-        if card.isShown { if !openOnly { card.close() }; return openOnly }
+        if transcript.isChiefModelPickerShown {
+            if !openOnly { transcript.closeChiefModelPicker() }
+            return openOnly
+        }
+        if card.isShown {
+            if !openOnly { card.close() }
+            return openOnly
+        }
         guard isChief, window != nil, !isHiddenOrHasHiddenAncestor else { return false }
-        card.view?.refresh()  // a card made now reads its engine as it is made
-        let popover = chiefSettings()
-        followComputerControl()
-        return popover.show(relativeTo: transcript.namePill, toggles: transcript.namePillToggles)
+        chiefModelPicker?.refresh(isManualRefresh: false)
+        return transcript.toggleChiefModelPicker(openOnly: openOnly)
     }
 
     /// The profile opens at `tab` (the computer popup's click). True if shown.
     @discardableResult
     func openProfile(_ tab: HomeChiefProfileTab) -> Bool {
-        let shown = toggleChiefSettings(openOnly: true)
-        if shown { chiefSettings().profile.select(tab) }
+        transcript.closeChiefModelPicker()
+        if card.isShown {
+            chiefSettings().profile.select(tab)
+            return true
+        }
+        guard isChief, window != nil, !isHiddenOrHasHiddenAncestor else { return false }
+        card.view?.refresh()
+        let popover = chiefSettings()
+        followComputerControl()
+        let shown = popover.show(relativeTo: transcript.namePill, toggles: transcript.namePillToggles)
+        if shown { popover.profile.select(tab) }
         return shown
     }
 
@@ -500,7 +595,15 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         return await chiefSettings().content.debugEditPicture(source, zoom: zoom, save: save)
     }
     /// `debug.home.drive` chief_name: the settings open with the keyboard in the name field (`close`: they close, as a click outside).
-    func debugEditChiefName(close: Bool) -> Bool { if close { card.close(); return true }; return toggleChiefSettings(openOnly: true) && card.view?.beginEditingName() == true }
+    func debugEditChiefName(close: Bool) -> Bool {
+        if close { card.close(); return true }
+        guard isChief, window != nil, !isHiddenOrHasHiddenAncestor else { return false }
+        transcript.closeChiefModelPicker()
+        card.view?.refresh()
+        let popover = chiefSettings()
+        followComputerControl()
+        return popover.show(relativeTo: transcript.namePill, toggles: transcript.namePillToggles) && card.view?.beginEditingName() == true
+    }
     /// `debug.home.drive` chief_control: the named Chief this view's controls name (nil: the default).
     var debugNamedChief: String? { control.named }
     #endif
@@ -542,6 +645,7 @@ extension HomeHostView {
     /// Home left its window or hid: the popover closes, so it never stays over the next pane, and the
     /// computer's live view goes (the next turn brings it back).
     private func closeChiefSurfaces() {
+        transcript.closeChiefModelPicker()
         card.close()
         computerPopup?.follow(working: false)
         computerPopup?.removeFromSuperview()

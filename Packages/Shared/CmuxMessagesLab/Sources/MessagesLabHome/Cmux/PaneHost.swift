@@ -70,6 +70,9 @@ final class HostView: NSView {
     /// cmux: room kept clear above the oldest row at rest, in the view's points (Home's pinned
     /// section, ``MessagesLabHomeView/rowsTopClearance``); 0: none.
     var extraRowsTop: CGFloat = 0
+    /// cmux: stack short conversations cleanly from `rowsTopInset` downward instead of bottom-pinning
+    /// with a void above them (Meet Chief onboarding).
+    var topAlignShortTranscript = false
     /// cmux: room kept clear under the newest row, in the view's points (Home's toasts,
     /// ``MessagesLabHomeView/rowsBottomClearance``); 0: none.
     private(set) var extraRowsBottom: CGFloat = 0
@@ -181,6 +184,28 @@ final class HostView: NSView {
         placeNativeViews()
     }
 
+    /// cmux: sets ``extraRowsTop``; when `keepTopAnchored` is true and the scroll view was at the top
+    /// of its range (or empty), updates `rowsTopInset` and `effectiveBottomPad` in lockstep so rows
+    /// glide smoothly down/up with an expanding inline onboarding drawer without jumping upward.
+    func setExtraRowsTop(_ value: CGFloat, keepTopAnchored: Bool) {
+        extraRowsTop = value
+        guard let demo else {
+            needsLayout = true
+            return
+        }
+        let rowsTop = (bareTop ? bareRowsTop : Fixture.headerHeight + 8) + extraRowsTop / max(contentZoom, 0.01)
+        if bareTop && demo.topFade != bareRowsTop { demo.topFade = bareRowsTop }
+        demo.setRowsTopInset(rowsTop, keepTopAnchored: keepTopAnchored)
+        scrollView.syncFromModel()
+    }
+
+    func setTopAlignShortTranscript(_ on: Bool) {
+        guard topAlignShortTranscript != on else { return }
+        topAlignShortTranscript = on
+        demo?.setTopAlignShortTranscript(on)
+        scrollView.syncFromModel()
+    }
+
     /// cmux: sets ``extraRowsBottom``; the rows slide to their new place over `duration` seconds (0: at once).
     func setExtraRowsBottom(_ value: CGFloat, duration: TimeInterval) {
         extraRowsBottom = value
@@ -198,11 +223,13 @@ final class HostView: NSView {
         // cmux: no header (HeaderGlass.swift `useBareTop`): the rows start near the top and fade out there.
         // cmux: a pinned section under the header keeps the oldest row clear of it (only the top of
         // the scroll range moves; a chat at rest at its newest message does not).
+        if demo.topAlignShortTranscript != topAlignShortTranscript {
+            demo.setTopAlignShortTranscript(topAlignShortTranscript)
+        }
         let rowsTop = (bareTop ? bareRowsTop : Fixture.headerHeight + 8) + extraRowsTop / max(contentZoom, 0.01)
         if demo.rowsTopInset != rowsTop || (bareTop && demo.topFade != bareRowsTop) {
-            demo.rowsTopInset = rowsTop
             if bareTop { demo.topFade = bareRowsTop }
-            demo.setNeedsLayout()
+            demo.setRowsTopInset(rowsTop, keepTopAnchored: topAlignShortTranscript)
         }
         // cmux: toasts over the chat keep the newest row above them (`setExtraRowsBottom` slides it there;
         // a zoom change or a new transcript takes it here at once).

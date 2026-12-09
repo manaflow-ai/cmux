@@ -234,6 +234,8 @@ pub fn fixture(cell: &str) -> Result<Fixture, String> {
             new_codex_models: None,
             auth,
             auth_detail: Some(detail.into()),
+            auth_source: None,
+            endpoint: None,
             login: Some(agent.login.to_owned()),
             update: None,
             problem: None,

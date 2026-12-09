@@ -1,276 +1,320 @@
 import AppKit
+import CmuxHomeRender
 import CmuxNextDesign
+import CmuxNextDesignTokens
 import CmuxNextHomeModel
-import CmuxNextIcons
-import CmuxNextSettings
+import QuartzCore
 
-/// Meet Chief on the empty Chief chat (``ChiefOnboarding``), drawn as Chief's first message (the lab's inline
-/// variant, outputs/2026-12-07-chief-onboarding): the step's sentence in Chief's received bubble, a rich attachment
-/// card under it with the step's content, then a row of pills: the primary (Continue, Start chatting on the last
-/// step), Back, and Skip as quiet text.
-///
-/// The steps go from simple to more, as the lab's: what Chief does (agents, memory, follow-ups); the harness and
-/// model its turns run on (the harness cards, the model menu, the effort and subagent routing); then its name, photo
-/// and permissions. It draws a value (``HomeChiefOnboardingState``) and reports clicks (`onAction`); it holds no model.
-final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
-    /// The current step's message, and under it Chief's question (the last bubble of the group, with the tail).
-    let bubble = HomeChiefOnboardingBubble()
-    let askBubble = HomeChiefOnboardingBubble()
-    /// Chief's reply to a typed answer it could not use, or the engine's note: a message under the question, above the
-    /// card (Lucas 2026-12-08: "comments like this should be sent as a message"). It takes the group's tail.
-    let noteBubble = HomeChiefOnboardingBubble()
-    /// The steps answered so far (``rebuildHistory(for:)``).
-    var history: [Exchange] = []
-    /// What the person typed as each step's answer (``takeAnswer(_:)``).
-    var replies: [ChiefOnboardingStep: String] = [:]
-    /// This step's typed answers it could not use, each with Chief's reply (``takeAnswer(_:)``): one more pair for
-    /// every such message (Lucas 2026-12-08).
-    var retries: [Retry] = []
-    /// The attachment card under the bubble.
-    let surface = NSView()
-    let primary = HomeChiefOnboardingButton(style: .primary, title: HomeChiefOnboardingStrings.next)
-    let back = HomeChiefOnboardingButton(style: .secondary, title: HomeChiefOnboardingStrings.back)
-    let skip = HomeChiefOnboardingButton(style: .quiet, title: HomeChiefOnboardingStrings.skip)
-    // The harness step.
-    /// Particle-1's notice, while it is picked.
-    let notice = HomeChiefOnboardingNotice()
-    let modelLabel = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.model)
-    let modelPopup = HomeChiefOnboardingPopup()
-    let effortLabel = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.effort)
-    let effortSegments = HomeChiefOnboardingSegments()
-    let autoRouteLabel = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.autoRoute)
-    let autoRouteDetail = ChromeLabel(wrappingLabelWithString: HomeChiefOnboardingStrings.autoRouteDetail)
-    let autoRouteSwitch = HomeChiefOnboardingSwitch()
-    // The customize step.
-    let avatar = HomeChiefOnboardingAvatar()
-    let nameField = NSTextField()
-    let nameFieldBox = NSView()
-    let permissionsLabel = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.permissions)
-    let modeSegments = HomeChiefOnboardingSegments()
-    /// The picked mode's line, that an administrator sets it, or that the last change did not save.
-    let modeHint = ChromeLabel(wrappingLabelWithString: "")
-    /// The card's hairlines between its rows and sections (placed by layout, as many as it needs).
-    var separators: [NSView] = []
-    /// The meet step's rows.
-    private(set) var features: [HomeChiefOnboardingFeatureRow] = []
-    /// The harness step's cards.
-    private(set) var tiles: [HomeChiefOnboardingHarnessTile] = []
-    private(set) var state: HomeChiefOnboardingState?
-    var onAction: (HomeChiefOnboardingAction) -> Void = { _ in }
-    /// The live interface scale (``applyScale(_:)``).
-    private(set) var scale: CGFloat = 1
-    var colors: Colors?
-
-    /// The harness step's views other than its cards.
-    var harnessViews: [NSView] {
-        [notice, modelLabel, modelPopup, effortLabel, effortSegments, autoRouteLabel, autoRouteDetail, autoRouteSwitch]
-    }
-    /// The customize step's views.
-    var customizeViews: [NSView] { [avatar, nameFieldBox, nameField, permissionsLabel, modeSegments, modeHint] }
-
-    /// Chief's bubbles' and the card's widest (the lab's `max-width: 432px`), plus the tail's room before them.
-    static let maxWidth: CGFloat = 432 + HomeChiefOnboardingBubble.tailReach
-    /// How far a new step's content rises into place.
+/// Meet Chief inline onboarding surface (`ChiefOnboarding`):
+/// - Hosts the strictly top-pinned resting SwiftUI view (intro bubbles, status line, Clean Mac setup
+///   block, and compact Liquid Glass model pill) at `y = 0` so Chief's intro & pill stay 100%
+///   stationary (`0 px` upward shift).
+/// - Hosts the inline 3-column Liquid Glass model picker drawer directly beneath the pill, driven by
+///   a single 120Hz analytical critically damped spring (`Motion.home.spring(.appear/.disappear)`),
+///   fully interruptible on rapid open/close clicks, with continuous corner clipping, subtle
+///   origin-aware `0.985 -> 1.0` scale + opacity, and frame-exact lockstep synchronization with
+///   top-stacked transcript messages below.
+final class HomeChiefOnboardingCard: NSView {
+    /// Horizontal offset reserved to align cleanly with incoming transcript bubbles.
+    static let tailReach: CGFloat = 5
     static let rise: CGFloat = 6
 
-    override init(frame: NSRect) {
+    let model: HomeChiefOnboardingViewModel
+    private let hostingBox: ChiefOnboardingHostingBox
+
+    /// Inline 3-column Liquid Glass picker drawer that unfolds smoothly downward below the pill.
+    private let inlineDrawerClip = FlippedClipView()
+    private var inlinePickerSurface: OverlaySurfaceView?
+    private var spring = CriticallyDampedSpring(value: 0)
+    private var isOpening = false
+    private var displayLink: CADisplayLink?
+    private var lastTickTimestamp: CFTimeInterval = 0
+    private nonisolated(unsafe) var outsideClickMonitor: Any?
+    private nonisolated(unsafe) var escapeMonitor: Any?
+
+    var state: HomeChiefOnboardingState? { model.state }
+    var onAction: (HomeChiefOnboardingAction) -> Void = { _ in }
+    var onInlinePickerWillOpen: () -> Void = {}
+    var onInlineHeightChanged: () -> Void = {}
+    var onReturnFocusToComposer: () -> Void = {}
+    private(set) var scale: CGFloat = 1
+
+    /// True while the inline 3-column picker is open or animating open/closed.
+    var isInlineDrawerVisible: Bool { model.isInlinePickerOpen || spring.value > 0.001 }
+
+    init(model: HomeChiefOnboardingViewModel = HomeChiefOnboardingViewModel(), frame: NSRect = .zero) {
+        self.model = model
+        self.hostingBox = ChiefOnboardingHostingBox(model: model)
         super.init(frame: frame)
-        bubble.hasTail = false
-        addSubview(bubble)
-        addSubview(askBubble)
-        noteBubble.isHidden = true
-        addSubview(noteBubble)
-        surface.wantsLayer = true
-        addSubview(surface)
-        for label in [modelLabel, effortLabel, autoRouteLabel, autoRouteDetail, permissionsLabel, modeHint] {
-            label.isSelectable = false
-            label.setAccessibilityRole(.staticText)
+        hostingBox.view.translatesAutoresizingMaskIntoConstraints = true
+        addSubview(hostingBox.view)
+
+        inlineDrawerClip.isHidden = true
+        inlineDrawerClip.alphaValue = 0
+        inlineDrawerClip.translatesAutoresizingMaskIntoConstraints = true
+        addSubview(inlineDrawerClip)
+
+        model.onAction = { [weak self] action in self?.onAction(action) }
+        model.onToggleInlinePicker = { [weak self] in self?.toggleInlinePicker() }
+        model.onLayoutChanged = { [weak self] in
+            guard let self else { return }
+            self.invalidateIntrinsicContentSize()
+            self.needsLayout = true
+            self.onInlineHeightChanged()
         }
-        for label in [autoRouteDetail, modeHint] { label.maximumNumberOfLines = 0 }
-        nameFieldBox.wantsLayer = true
-        nameField.isBordered = false
-        nameField.isBezeled = false
-        nameField.drawsBackground = false
-        nameField.focusRingType = .none
-        nameField.usesSingleLineMode = true
-        nameField.lineBreakMode = .byTruncatingTail
-        nameField.cell?.isScrollable = true
-        nameField.delegate = self
-        nameField.setAccessibilityLabel(HomeChiefOnboardingStrings.name)
-        for view in harnessViews + customizeViews { addSubview(view) }
-        // Each control is named by its row's label, so VoiceOver reads more than "switch, off".
-        for (control, name) in [(modelPopup, HomeChiefOnboardingStrings.model), (effortSegments, HomeChiefOnboardingStrings.effort),
-                                (autoRouteSwitch, HomeChiefOnboardingStrings.autoRoute), (modeSegments, HomeChiefOnboardingStrings.permissions)] as [(NSView, String)] {
-            control.setAccessibilityLabel(name)
-        }
-        modelPopup.onPick = { [weak self] value in self?.onAction(.model(value)) }
-        effortSegments.onPick = { [weak self] value in self?.onAction(.effort(value)) }
-        autoRouteSwitch.onToggle = { [weak self] on in self?.onAction(.autoRoute(on)) }
-        avatar.onClick = { [weak self] in self?.onAction(.editPhoto) }
-        modeSegments.setItems(ChiefPermissionMode.allCases.map { (value: $0.rawValue, title: Self.modeName($0)) })
-        modeSegments.onPick = { [weak self] value in
-            guard let mode = ChiefPermissionMode(rawValue: value) else { return }
-            self?.onAction(.choose(mode))
-        }
-        for button in [primary, back, skip] { addSubview(button) }
-        skip.onClick = { [weak self] in self?.onAction(.skip) }
-        back.onClick = { [weak self] in self?.onAction(.back) }
-        primary.onClick = { [weak self] in
-            self?.commitName()
-            self?.onAction(.next)
-        }
-        setAccessibilityElement(true)
+
+        setAccessibilityElement(false)
         setAccessibilityRole(.group)
-        setAccessibilityLabel(HomeChiefOnboardingStrings.title(.meet))
-        applyFonts()
+        setAccessibilityLabel(HomeChiefOnboardingStrings.accessibilityTitle)
     }
 
     required init?(coder: NSCoder) { nil }
 
+    nonisolated deinit {
+        if let monitor = outsideClickMonitor { NSEvent.removeMonitor(monitor) }
+        if let monitor = escapeMonitor { NSEvent.removeMonitor(monitor) }
+    }
+
     nonisolated override var isFlipped: Bool { true }
 
-    /// Shows `state`. A new step rebuilds the content and plays its short entrance; the same step only updates
-    /// what changed (a pick, a failed save, the engine's answer).
+    /// Shows `state` and re-measures if anything visible changed.
     func apply(_ state: HomeChiefOnboardingState) {
-        guard state != self.state else { return }
-        let newStep = state.step != self.state?.step
-        let oldHarnesses = self.state?.engine?.harnesses.map(\.id)
-        let historyBefore = history.count
-        self.state = state
-        if newStep { clearRetries() }
-        rebuildHistory(for: state)
-        // The step's title and count have no line of their own in the chat: VoiceOver reads them on the group.
-        setAccessibilityValue(HomeChiefOnboardingStrings.progress(state.index + 1, of: state.count))
-        bubble.text = HomeChiefOnboardingStrings.message(state.step)
-        askBubble.text = HomeChiefOnboardingStrings.ask(state.step)
-        primary.title = state.isLast ? HomeChiefOnboardingStrings.start : HomeChiefOnboardingStrings.next
-        back.isHidden = !state.canGoBack
-        let harness = state.step == .harness, customize = state.step == .customize
-        if newStep || oldHarnesses != state.engine?.harnesses.map(\.id) { rebuildContent(for: state) }
-        applyHarness(state, shown: harness)
-        applyCustomize(state, shown: customize)
-        applyStoredColors()
+        guard state != model.state else { return }
+        model.apply(state)
+    }
+
+    /// Updates only the queued prompt preview without disturbing picker state.
+    func setQueuedPrompt(_ prompt: String?) {
+        guard var current = model.state, current.queuedPrompt != prompt else { return }
+        current.queuedPrompt = prompt
+        model.apply(current)
+    }
+
+    /// Forgets what it showed when dismissed; the next ``apply(_:)`` starts fresh.
+    func clear() {
+        closeInlinePicker(animated: false, returnFocus: false)
+    }
+
+    // MARK: - Inline 3-Column Liquid Glass Drawer (120Hz Critically Damped Spring, Zero Upward Jump)
+
+    func toggleInlinePicker() {
+        if model.isInlinePickerOpen {
+            closeInlinePicker(animated: true, returnFocus: true)
+        } else {
+            openInlinePicker()
+        }
+    }
+
+    func openInlinePicker() {
+        guard let engine = model.state?.engine, !engine.isChecking, !engine.isCleanMacFallback else { return }
+        onInlinePickerWillOpen()
+        ensureInlinePickerSurface()
+        inlinePickerSurface?.applyTheme()
+        model.prepareForOpen()
+        model.isInlinePickerOpen = true
+        isOpening = true
+        inlineDrawerClip.isHidden = false
+        installDismissMonitors()
+        retargetInlineSpring(to: 1, token: .appear)
+    }
+
+    func closeInlinePicker(animated: Bool, returnFocus: Bool) {
+        let wasVisible = model.isInlinePickerOpen || spring.target > 0 || spring.value > 0
+        removeDismissMonitors()
+        model.didCloseInlinePicker()
+        isOpening = false
+        if wasVisible {
+            if animated {
+                retargetInlineSpring(to: 0, token: .disappear)
+            } else {
+                stopDisplayLink()
+                spring.snap(to: 0)
+                applyInlineExpansionFrame(snapped: true)
+            }
+        }
+        if returnFocus {
+            onReturnFocusToComposer()
+        } else if let window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: inlineDrawerClip) {
+            window.makeFirstResponder(nil)
+        }
+    }
+
+    private func ensureInlinePickerSurface() {
+        guard inlinePickerSurface == nil else { return }
+        let content = makeChiefModelPickerHostingView(model: model)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        content.setAccessibilityIdentifier("cmux.home.chiefInlineModelPicker")
+        let surface = Glass.makeMenuPanel(content: content, cornerRadius: 16)
+        surface.wantsLayer = true
+        surface.translatesAutoresizingMaskIntoConstraints = true
+        inlineDrawerClip.addSubview(surface)
+        inlinePickerSurface = surface
+    }
+
+    private func retargetInlineSpring(to target: CGFloat, token: MotionSpring) {
+        let canMove = Motion.home.canAnimate(in: self) && Motion.home.animatesMovement(in: window)
+        guard canMove else {
+            // Respect Reduce Motion / animations off: snap geometry cleanly with optional enter crossfade.
+            stopDisplayLink()
+            spring.snap(to: target)
+            applyInlineExpansionFrame(snapped: true)
+            if target > 0.5, Motion.home.canAnimate(in: self), Motion.home.animatesFades, let layer = inlineDrawerClip.layer {
+                _ = Motion.home.set(layer, "opacity", to: NSNumber(value: Float(1)), fade: .crossfade, from: NSNumber(value: Float(0)))
+            }
+            return
+        }
+        let params = Motion.home.spring(token)
+        spring.retarget(to: target, parameters: params)
+        startDisplayLink()
+        applyInlineExpansionFrame(snapped: false)
+    }
+
+    private func startDisplayLink() {
+        guard displayLink == nil else { return }
+        lastTickTimestamp = CACurrentMediaTime()
+        let proxy = DrawerLinkTarget(owner: self)
+        // wakeup-allow: finite 120Hz critically damped inline drawer spring; invalidated immediately on settle
+        let link = displayLink(target: proxy, selector: #selector(DrawerLinkTarget.tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+    }
+
+    fileprivate func stepInlineDrawer(_ link: CADisplayLink) {
+        let now = link.timestamp > 0 ? link.timestamp : CACurrentMediaTime()
+        let dt = min(max(now - lastTickTimestamp, 1.0 / 240.0), 1.0 / 30.0)
+        lastTickTimestamp = now
+        let moving = spring.step(dt: dt)
+        applyInlineExpansionFrame(snapped: !moving)
+        if !moving {
+            stopDisplayLink()
+        }
+    }
+
+    private func applyInlineExpansionFrame(snapped: Bool) {
+        let p = min(max(spring.value, 0), 1)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if p <= 0.001 && !model.isInlinePickerOpen {
+            inlineDrawerClip.alphaValue = 0
+            inlineDrawerClip.isHidden = true
+            inlinePickerSurface?.layer?.sublayerTransform = CATransform3DIdentity
+        } else {
+            inlineDrawerClip.isHidden = false
+            // Crisp opacity ramp: settles slightly ahead of height on enter so text is sharp early;
+            // fades cleanly and quietly on exit.
+            let alpha: CGFloat = snapped ? (model.isInlinePickerOpen ? 1 : 0) : (isOpening ? min(1, p * 1.45) : p)
+            inlineDrawerClip.alphaValue = alpha
+            inlineDrawerClip.layer?.cornerRadius = 16 * scale
+            inlineDrawerClip.layer?.cornerCurve = .continuous
+
+            if let surface = inlinePickerSurface, let layer = surface.layer {
+                if snapped || !Motion.home.animatesMovement(in: window) {
+                    layer.sublayerTransform = CATransform3DIdentity
+                } else {
+                    // Origin-aware subtle scale (0.985 -> 1.0) anchored to the top edge beneath the pill.
+                    let sFactor = 0.985 + 0.015 * p
+                    let pivot = CGPoint(x: layer.bounds.midX, y: 0)
+                    layer.sublayerTransform = Motion.scale(sFactor, about: pivot, in: layer)
+                }
+            }
+        }
+        onInlineHeightChanged()
+        layout()
+        CATransaction.commit()
+    }
+
+    private func installDismissMonitors() {
+        removeDismissMonitors()
+        outsideClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, self.model.isInlinePickerOpen else { return event }
+            if self.pillContainsEvent(event) { return event }
+            if let window = self.window, event.window === window {
+                let inDrawer = self.inlineDrawerClip.convert(event.locationInWindow, from: nil)
+                if !self.inlineDrawerClip.isHidden && self.inlineDrawerClip.bounds.contains(inDrawer) {
+                    return event
+                }
+            }
+            // Click landed outside the inline picker (e.g. composer or transcript): collapse smoothly and let the click pass through.
+            self.closeInlinePicker(animated: true, returnFocus: false)
+            return event
+        }
+        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            guard let self, self.model.isInlinePickerOpen, event.keyCode == 53,
+                  let window = self.window, event.window === window else { return event }
+            if let editor = window.firstResponder as? NSTextView, editor.hasMarkedText() { return event }
+            self.closeInlinePicker(animated: true, returnFocus: true)
+            return nil
+        }
+    }
+
+    private func removeDismissMonitors() {
+        if let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            outsideClickMonitor = nil
+        }
+        if let monitor = escapeMonitor {
+            NSEvent.removeMonitor(monitor)
+            escapeMonitor = nil
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            stopDisplayLink()
+            removeDismissMonitors()
+            if model.isInlinePickerOpen {
+                closeInlinePicker(animated: false, returnFocus: false)
+            }
+        }
+    }
+
+    /// Returns true if `event` landed inside the inline Liquid Glass trigger pill.
+    func pillContainsEvent(_ event: NSEvent) -> Bool {
+        guard !isHiddenOrHasHiddenAncestor, let window, event.window === window else { return false }
+        let pillRect = model.pillFrameInCard
+        guard !pillRect.isEmpty else { return false }
+        let local = convert(event.locationInWindow, from: nil)
+        return pillRect.insetBy(dx: -2, dy: -2).contains(local)
+    }
+
+    /// Applies the active chat palette colors to the shared SwiftUI onboarding/picker theme.
+    func applyColors(bubbles: HomePalette, primary _: NSColor, secondary _: NSColor, tertiary _: NSColor,
+                     fill _: NSColor, hover _: NSColor, selection _: NSColor, inset _: NSColor,
+                     border _: NSColor, lit _: NSColor, danger: NSColor) {
+        model.applyTheme(bubbles: bubbles, danger: danger)
+        inlinePickerSurface?.applyTheme()
+    }
+
+    func applyScale(_ scale: CGFloat) {
+        guard self.scale != scale else { return }
+        self.scale = scale
+        model.scale = scale
         invalidateIntrinsicContentSize()
         needsLayout = true
-        superview?.needsLayout = true
-        if newStep { animateContentIn(newAnswer: history.count > historyBefore ? history.last?.answer : nil) }
+        onInlineHeightChanged()
     }
 
-    private func applyHarness(_ state: HomeChiefOnboardingState, shown: Bool) {
-        let engine = state.engine
-        for view in harnessViews { view.isHidden = !shown }
-        showNote(shown ? engine?.note : nil)
-        notice.isHidden = !shown || engine?.harness != HomeChiefOnboardingEngine.particle
-        let busy = engine?.busy ?? true
-        for tile in tiles {
-            tile.isOn = tile.id == engine?.harness
-            tile.isEnabled = !busy
-        }
-        let models = engine?.models ?? []
-        modelPopup.show(items: models, selected: engine?.model, title: engine?.modelTitle ?? "")
-        modelPopup.isEnabled = !busy
-        for view in [modelLabel, modelPopup] as [NSView] { view.isHidden = !shown || models.count < 2 }
-        let efforts = engine?.efforts ?? []
-        effortSegments.setItems(efforts.compactMap { item in item.value.map { (value: $0, title: item.title) } })
-        effortSegments.selected = engine?.effort
-        effortSegments.isEnabled = !busy
-        for view in [effortLabel, effortSegments] as [NSView] { view.isHidden = !shown || efforts.isEmpty }
-        autoRouteSwitch.isOn = state.autoRoute
-    }
+    // MARK: Keyboard
 
-    private func applyCustomize(_ state: HomeChiefOnboardingState, shown: Bool) {
-        for view in customizeViews { view.isHidden = !shown }
-        avatar.show(name: state.chiefName)
-        if nameField.currentEditor() == nil { nameField.stringValue = state.chiefName }
-        modeSegments.selected = state.mode.rawValue
-        modeSegments.isEnabled = state.canChooseMode
-        modeHint.stringValue = state.writeFailed || state.renameFailed ? HomeChiefOnboardingStrings.writeFailed
-            : state.modeManaged ? HomeChiefOnboardingStrings.managed : HomeChiefOnboardingStrings.modeDetail(state.mode)
-    }
-
-    /// Forgets what it showed (the card left); the next ``apply(_:)`` builds its step again.
-    func clear() {
-        state = nil
-        replies = [:]
-        clearRetries()
-        showNote(nil)
-        for exchange in history { exchange.views.forEach { $0.removeFromSuperview() } }
-        history = []
-    }
-
-    private func rebuildContent(for state: HomeChiefOnboardingState) {
-        for view in features as [NSView] + tiles as [NSView] { view.removeFromSuperview() }
-        features = []
-        tiles = []
-        switch state.step {
-        case .meet:
-            features = [
-                HomeChiefOnboardingFeatureRow(icon: .agentChat, title: HomeChiefOnboardingStrings.agentsTitle,
-                                              detail: HomeChiefOnboardingStrings.agentsDetail),
-                HomeChiefOnboardingFeatureRow(icon: .toolThought, title: HomeChiefOnboardingStrings.memoryTitle,
-                                              detail: HomeChiefOnboardingStrings.memoryDetail),
-                HomeChiefOnboardingFeatureRow(icon: .notification, title: HomeChiefOnboardingStrings.followUpTitle,
-                                              detail: HomeChiefOnboardingStrings.followUpDetail),
-            ]
-        case .harness:
-            let harnesses = state.engine?.harnesses ?? HomeChiefOnboardingEngine.offered
-            tiles = harnesses.map { harness in
-                let free = harness.id == HomeChiefOnboardingEngine.particle
-                let tag = harness.isDefault ? HomeChiefOnboardingStrings.defaultTag : free ? HomeChiefOnboardingStrings.freeTag : nil
-                let tile = HomeChiefOnboardingHarnessTile(id: harness.id, title: harness.title,
-                                                          detail: HomeChiefOnboardingStrings.harnessDetail(harness.id), tag: tag, free: free)
-                tile.onClick = { [weak self] in self?.onAction(.harness(harness.id)) }
-                return tile
-            }
-        case .customize:
-            break
-        }
-        for row in features { row.applyScale(scale); addSubview(row) }
-        for tile in tiles { tile.applyScale(scale); addSubview(tile) }
-        setAccessibilityLabel(HomeChiefOnboardingStrings.title(state.step))
-    }
-
-    /// The mode's name as Settings shows it (`chief.permissionMode`'s choices), so the card and Settings agree.
-    static func modeName(_ mode: ChiefPermissionMode) -> String {
-        guard let descriptor = SettingsSchema.descriptor(for: ["chief", "permissionMode"]), case .choice(let choices) = descriptor.kind,
-              let choice = choices.first(where: { $0.value == mode.rawValue }) else { return mode.rawValue }
-        return choice.title
-    }
-
-    // MARK: Name
-
-    /// Sends the typed name once it differs from the Chief's.
-    private func commitName() {
-        let name = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let state, state.step == .customize, !name.isEmpty, name != state.chiefName else { return }
-        onAction(.rename(name))
-    }
-
-    func controlTextDidEndEditing(_ obj: Notification) { commitName() }
-
-    func controlTextDidChange(_ obj: Notification) { avatar.show(name: nameField.stringValue) }
-
-    // MARK: Motion
-
-    /// The step's message, card and pills rise and fade in, as a new message does (the lab's 6 point rise), on
-    /// the Home motion gate (Reduce Motion: a fade only; animation off: in place).
-    private func animateContentIn(newAnswer: NSView?) {
-        var views: [NSView] = [bubble, askBubble, noteBubble, surface, primary, back, skip]
-        if let newAnswer { views.insert(newAnswer, at: 0) }
-        views += harnessViews + customizeViews
-        views += separators
-        views += features as [NSView]
-        views += tiles as [NSView]
-        for view in views {
-            guard !view.isHidden else { continue }
-            view.wantsLayer = true
-            guard let layer = view.layer else { continue }
-            Motion.home.set(layer, "transform.translation.y", to: CGFloat(0), movementFade: .fadeIn, from: Self.rise * scale)
-            Motion.home.set(layer, "opacity", to: Float(1), fade: .fadeIn, from: Float(0))
+    override func cancelOperation(_ sender: Any?) {
+        guard !isHidden, let state else { return }
+        if model.isInlinePickerOpen {
+            closeInlinePicker(animated: true, returnFocus: true)
+        } else if state.reopened {
+            onAction(.dismiss)
+            onReturnFocusToComposer()
         }
     }
 
-    /// The card's entrance the first time it shows: it rises and fades in (as the Chief's intro bubble does).
+    // MARK: Motion & Layout
+
     func animateIn() {
         wantsLayer = true
         guard let layer else { return }
@@ -278,48 +322,125 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
         Motion.home.set(layer, "opacity", to: Float(1), fade: .fadeIn, from: Float(0))
     }
 
-    func applyScale(_ scale: CGFloat) {
-        guard self.scale != scale else { return }
-        self.scale = scale
-        for view in [bubble, askBubble, noteBubble] + history.flatMap(\.views) + retries.flatMap(\.views) { view.applyScale(scale) }
-        notice.applyScale(scale)
-        for button in [skip, back, primary] { button.applyScale(scale) }
-        for row in features { row.applyScale(scale) }
-        for tile in tiles { tile.applyScale(scale) }
-        modelPopup.applyScale(scale)
-        effortSegments.applyScale(scale)
-        modeSegments.applyScale(scale)
-        autoRouteSwitch.applyScale(scale)
-        avatar.applyScale(scale)
-        applyFonts()
-        invalidateIntrinsicContentSize()
-        needsLayout = true
+    private func restingHeight(for width: CGFloat) -> CGFloat {
+        hostingBox.height(for: width)
     }
 
-    private func applyFonts() {
-        surface.layer?.cornerRadius = Self.cardRadius * scale // concentric-allow: a chat bubble's corner; its capsule buttons sit in rows, not on its edge
-        nameFieldBox.layer?.cornerRadius = Self.fieldRadius * scale
-        // The lab's setting labels (12.5 medium) and lines (11) on the type scale's steps.
-        for label in [modelLabel, effortLabel, autoRouteLabel, permissionsLabel] {
-            label.font = .systemFont(ofSize: TypeScale.Base.body * scale)
-        }
-        for label in [autoRouteDetail, modeHint] { label.font = .systemFont(ofSize: TypeScale.Base.caption * scale) }
-        nameField.font = .systemFont(ofSize: TypeScale.Base.body * scale)
+    private func inlineDrawerExpandedHeight() -> CGFloat {
+        (HomeChiefModelPickerView.panelHeight + 8) * scale
     }
 
-    /// The card's height when `width` wide.
-    func height(for width: CGFloat) -> CGFloat { frames(width: width).height }
+    func currentInlineDrawerDelta() -> CGFloat {
+        let p = min(max(spring.value, 0), 1)
+        return (inlineDrawerExpandedHeight() * p).rounded()
+    }
+
+    func height(for width: CGFloat) -> CGFloat {
+        restingHeight(for: width) + currentInlineDrawerDelta()
+    }
 
     override func layout() {
         super.layout()
-        let frames = frames(width: bounds.width)
-        syncSeparators(frames.lines)
-        for (view, frame) in frames.place where view.frame != frame { view.frame = frame }
+        let baseH = restingHeight(for: bounds.width)
+        let restingFrame = CGRect(x: 0, y: 0, width: bounds.width, height: baseH)
+        if hostingBox.view.frame != restingFrame {
+            hostingBox.view.frame = restingFrame
+        }
+
+        let gap = (8 * scale).rounded()
+        let fullH = (HomeChiefModelPickerView.panelHeight * scale).rounded()
+        let visibleH = max(0, currentInlineDrawerDelta() - (spring.value > 0.001 ? gap : 0))
+        let drawerWidth = min((HomeChiefModelPickerView.panelWidth * scale).rounded(), bounds.width)
+        let drawerFrame = CGRect(x: 0, y: baseH + gap, width: drawerWidth, height: visibleH)
+        if inlineDrawerClip.frame != drawerFrame {
+            inlineDrawerClip.frame = drawerFrame
+        }
+        if let surface = inlinePickerSurface {
+            let fullFrame = CGRect(x: 0, y: 0, width: drawerWidth, height: fullH)
+            if surface.frame != fullFrame {
+                surface.frame = fullFrame
+            }
+        }
+    }
+}
+
+/// Exact analytical critically damped spring (`x(t) = (x0 + (v0 + ω x0) t) e^{-ω t}`):
+/// zero overshoot, zero numerical drift across 60Hz/120Hz displays, and velocity-preserving on
+/// mid-flight retargeting when the user clicks open/close/open rapidly.
+private struct CriticallyDampedSpring {
+    private(set) var value: CGFloat
+    private(set) var target: CGFloat
+    private var velocity: Double = 0
+    private var omega: Double = 24
+    private var settling = false
+
+    init(value: CGFloat) {
+        self.value = value
+        self.target = value
     }
 
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        applyStoredColors()
-        needsLayout = true
+    mutating func snap(to target: CGFloat) {
+        self.value = target
+        self.target = target
+        self.velocity = 0
+        self.settling = false
     }
+
+    mutating func retarget(to nextTarget: CGFloat, parameters: SpringParameters) {
+        let distance = nextTarget - value
+        omega = max(parameters.omega, 1)
+        // Preserve velocity pointing toward the new target without ever permitting overshoot.
+        velocity = Double(parameters.admitted(velocity: CGFloat(velocity), distance: distance))
+        target = nextTarget
+        settling = abs(Double(distance)) > 0.0005 || abs(velocity) > 0.0005
+    }
+
+    mutating func step(dt: Double) -> Bool {
+        guard settling else { return false }
+        let x0 = Double(value - target)
+        let v0 = velocity
+        let w = omega
+        let expFactor = exp(-w * dt)
+        let c = v0 + w * x0
+        let x1 = (x0 + c * dt) * expFactor
+        let v1 = (v0 - w * c * dt) * expFactor
+
+        if abs(x1) < 0.0008 && abs(v1) < 0.005 {
+            value = target
+            velocity = 0
+            settling = false
+            return false
+        }
+        value = target + CGFloat(x1)
+        velocity = v1
+        return true
+    }
+}
+
+private final class DrawerLinkTarget: NSObject {
+    weak var owner: HomeChiefOnboardingCard?
+
+    init(owner: HomeChiefOnboardingCard) {
+        self.owner = owner
+    }
+
+    @objc @MainActor func tick(_ link: CADisplayLink) {
+        guard let owner else {
+            link.invalidate()
+            return
+        }
+        owner.stepInlineDrawer(link)
+    }
+}
+
+private final class FlippedClipView: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        clipsToBounds = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    nonisolated override var isFlipped: Bool { true }
 }

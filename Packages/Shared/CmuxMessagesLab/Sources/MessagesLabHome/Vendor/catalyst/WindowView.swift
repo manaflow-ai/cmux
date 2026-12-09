@@ -205,7 +205,7 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         compose.layer.sublayers?.forEach { $0.removeAllAnimations() }
         compose.textView.layer.removeAllAnimations()
         layoutFrames()
-        layout.bottomPad = bounds.height - anchorY
+        layout.bottomPad = effectiveBottomPad
         initialRows()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -518,7 +518,7 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         let anchor = visibleAnchor()
         rowsBottomInset = value
         CATransaction.begin()
-        layout.bottomPad = bounds.height - anchorY
+        layout.bottomPad = effectiveBottomPad
         // Not forced (as a commit): the content height stays unless its slack ran out, so taking the inset
         // back puts every row exactly where it was (a forced rebase moved the pixel-rounded offset by a point).
         _ = layout.rebaseIfNeeded()
@@ -558,6 +558,54 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
     /// cmux: the oldest row's top at rest, from the window's top. Messages: 8 pt under its 80 pt
     /// header. A Home pane with no header puts the rows near the top (HeaderGlass.swift `useBareTop`).
     var rowsTopInset: CGFloat = Fixture.headerHeight + 8
+    /// cmux: when true, short conversations whose rows don't yet fill the viewport stack cleanly
+    /// starting at `rowsTopInset` (directly beneath Chief's onboarding intro & pill) instead of
+    /// floating at the bottom edge with an empty void above them. Once messages exceed the
+    /// viewport height, standard bottom-anchored scrolling takes over seamlessly.
+    var topAlignShortTranscript = false
+
+    /// cmux: effective bottom padding for `ChatLayout` (`bounds.height - anchorY`, plus the
+    /// remaining slack below a short top-aligned transcript).
+    var effectiveBottomPad: CGFloat {
+        let base = bounds.height - anchorY
+        guard topAlignShortTranscript, model.total > 0 else { return base }
+        let available = max(0, anchorY - rowsTopInset)
+        let shortSlack = max(0, available - model.total)
+        return base + shortSlack
+    }
+
+    /// cmux: updates `rowsTopInset` and `effectiveBottomPad` in one synchronous pass (implicit CA
+    /// actions disabled) so rows below an inline expanding drawer glide in 120Hz frame-for-frame
+    /// lockstep with zero void, zero jump, and zero desync.
+    func setRowsTopInset(_ value: CGFloat, keepTopAnchored: Bool) {
+        let wasAtTop = (collection.contentOffset.y - minOffset) <= 2
+        rowsTopInset = value
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let nextBottomPad = effectiveBottomPad
+        var rebase: CGFloat = 0
+        if abs(layout.bottomPad - nextBottomPad) > 0.01 {
+            layout.bottomPad = nextBottomPad
+            rebase = layout.rebaseIfNeeded()
+            layout.invalidateLayout()
+        }
+        collection.contentInset.top = -minOffset
+        if keepTopAnchored && wasAtTop {
+            setOffset(minOffset)
+        } else {
+            setOffset(min(max(collection.contentOffset.y + rebase, minOffset), pinnedOffset))
+        }
+        collection.setNeedsLayout()
+        collection.layoutIfNeeded()
+        CATransaction.commit()
+    }
+
+    /// cmux: toggles top-aligned stacking for short conversations and reconciles layout immediately.
+    func setTopAlignShortTranscript(_ on: Bool) {
+        guard topAlignShortTranscript != on else { return }
+        topAlignShortTranscript = on
+        setRowsTopInset(rowsTopInset, keepTopAnchored: true)
+    }
     /// cmux: the top of the transcript's visible area (Messages: its header's bottom, 80 pt).
     var visibleTop: CGFloat { rowsTopInset - 8 }
     /// cmux: the rows fade out over this many points at the window's top, as they scroll away
@@ -679,7 +727,7 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
                 }
             }
         }
-        layout.bottomPad = bounds.height - anchorY
+        layout.bottomPad = effectiveBottomPad
         _ = layout.rebaseIfNeeded(force: true)
         layout.invalidateLayout()
         restore(anchor, widthPass: ranWidthPass)
@@ -727,7 +775,7 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         widthPass(changed: true)
         widthPassInFrame = true
         schedule { [weak self] in self?.widthTick() }
-        layout.bottomPad = bounds.height - anchorY
+        layout.bottomPad = effectiveBottomPad
         _ = layout.rebaseIfNeeded(force: true)
         layout.invalidateLayout()
         restore(anchor, widthPass: true)
@@ -1322,7 +1370,7 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
             phase("caCommit")
             return
         }
-        layout.bottomPad = bounds.height - anchorY
+        layout.bottomPad = effectiveBottomPad
         let rebase = layout.rebaseIfNeeded()
 
         // Offset: pinned stays pinned; otherwise the first visible row keeps
@@ -3268,6 +3316,7 @@ extension MessagesWindowView {
             r.overscanBottom = 0
         }
         model.set(rows, at: clock(), ghosts: false)
+        layout.bottomPad = effectiveBottomPad
         let rebase = layout.rebaseIfNeeded()
         layout.invalidateLayout()
         guard let i = model.index[key] else { CATransaction.commit(); return }
@@ -3394,6 +3443,7 @@ extension MessagesWindowView {
         }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         model.set(rows, at: clock(), ghosts: false)
+        layout.bottomPad = effectiveBottomPad
         let rebase = layout.rebaseIfNeeded()
         layout.invalidateLayout()
         var newOffset = oldOffset + rebase

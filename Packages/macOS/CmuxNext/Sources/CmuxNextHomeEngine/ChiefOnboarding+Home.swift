@@ -5,67 +5,151 @@ public import CmuxNextHomeModel
 import CmuxNextCompat
 
 extension ChiefOnboarding {
-    /// Shows Meet Chief on `transcript` where ``place(chatAt:shownAt:otherChiefs:)`` says (the first run on the
-    /// person's only, empty Chief chat; from the palette on any Chief chat), runs the card's clicks on this model, and
-    /// ends it for good when a message arrives while it shows (the person started chatting). Every Home view follows
-    /// this one model, so each window shows the same step.
-    /// - Parameters:
-    ///   - transcript: The Chief chat's transcript.
-    ///   - id: The Chief chat.
-    ///   - store: Home's conversations.
-    ///   - archivedChiefs: The archived and deleted Chiefs' agent ids (``HomeArchivedChiefs``), read on each change.
-    ///   - registry: The app's actions.
-    ///   - chief: The Chief the harness and customize steps set up (its engine, its name); nil shows those steps'
-    ///     settings only.
-    /// - Returns: The watch; the caller cancels it with its view.
+    /// Connects Meet Chief to `transcript` for conversation `id`:
+    /// - Runs the safe startup probe & auto-pick immediately (zero human gate).
+    /// - Never intercepts prompts once auto-pick resolves; if a prompt arrives while the tiny startup probe
+    ///   is still running, visibly holds it ("Finishing model check…") and auto-sends it on the auto-picked
+    ///   harness the instant the probe resolves.
+    /// - Never vanishes Chief's intro or Liquid Glass pill on send: marks onboarding completed for future
+    ///   launches and suppresses legacy "Welcome to cmux!" replay while keeping the session intro in place.
     public func follow(in transcript: HomeNativeTranscriptView, conversation id: ConversationID, store: HomeStore,
                        archivedChiefs: @escaping @MainActor @Sendable () -> Set<String>,
-                       registry: ActionRegistry, chief: HomeChiefOnboardingChief? = nil) -> Task<Void, Never> {
-        transcript.onChiefOnboarding = { [weak self, weak transcript] action in
+                       registry: ActionRegistry, chief: HomeChiefOnboardingChief? = nil,
+                       accountInfo: @escaping @MainActor () -> (initial: String, label: String) = { ("U", "Local account") },
+                       isDevBuild: Bool = false,
+                       onSignIn: @escaping @MainActor (String) -> Void = { _ in },
+                       onOpenMoreSettings: @escaping @MainActor () -> Void = {},
+                       onSettled: @escaping @MainActor () -> Void = {}) -> Task<Void, Never> {
+        var queuedPrompt: String?
+        var sessionShown = false
+
+        let pushQueue: @MainActor (String?) -> Void = { [weak transcript] text in
+            queuedPrompt = text
+            transcript?.setChiefOnboardingQueuedPrompt(text)
+        }
+
+        let flushQueuedPrompt: @MainActor () -> Void = { [weak transcript, weak chief] in
+            guard let prompt = queuedPrompt else { return }
+            pushQueue(nil)
+            // Never dispatch real messages while previewing a simulated DEV scenario.
+            guard chief?.simulation == .live else { return }
+            transcript?.submitQueuedChiefPrompt(prompt)
+        }
+
+        chief?.onSignIn = onSignIn
+        chief?.onReadyForChat = { [weak self] in
+            onSettled()
+            self?.markSetupComplete()
+            flushQueuedPrompt()
+        }
+
+        transcript.onChiefOnboardingQueuePrompt = { [weak chief] text in
+            guard let chief else { return false }
+            let isChecking = chief.engine?.isChecking ?? true
+            guard isChecking else { return false }
+            pushQueue(text)
+            return true
+        }
+
+        transcript.onChiefOnboarding = { [weak self, weak chief] action in
             guard let self else { return }
             switch action {
-            case .next: next()
-            case .back: back()
-            case .skip: finish()
-            case .choose(let mode): choose(mode)
-            case .autoRoute(let on): chooseAutoRoute(on)
-            case .harness(let id): chief?.pickHarness(id)
-            case .model(let value): chief?.pickModel(value)
-            case .effort(let value): chief?.pickEffort(value)
-            case .rename(let name): chief?.rename(to: name)
-            // The Chief's settings card, where its photo changes (the header's name pill opens it too).
-            case .editPhoto: transcript?.onNamePill()
+            case .select(let harness, let model, let effort):
+                chief?.select(harness: harness, model: model, effort: effort)
+            case .harness(let harnessID):
+                chief?.pickHarness(harnessID)
+            case .model(let value):
+                chief?.pickModel(value)
+            case .effort(let value):
+                chief?.pickEffort(value)
+            case .signIn(let harnessID):
+                onSignIn(harnessID)
+            case .openMoreSettings:
+                onOpenMoreSettings()
+            case .simulate(let scenario):
+                chief?.setSimulation(scenario)
+                if scenario != .checking {
+                    pushQueue(nil)
+                }
+            case .dismiss:
+                pushQueue(nil)
+                sessionShown = false
+                finish()
             }
         }
+
         chief?.refresh()
-        // task-owner: lives until the caller cancels it with its view; event-driven (Observation of this model, the
-        // settings it reads and the store).
+
+        // task-owner: lives until the caller cancels it with its view; event-driven (Observation of this model,
+        // the Chief auto-pick controller, and the store).
         return Task { [weak self, weak transcript] in
-            var shownAt: UInt64?  // the chat's newest message when the card first showed here
-            // The Chief chat as the card reads it (nil: not a Chief chat): its newest message, the other Chiefs, the
-            // card's state while it shows (read here, so a step's change runs the loop) and whether it was reopened.
-            for await seen in ObservationStream({ [weak self] () -> (lastSeq: UInt64, others: Int, state: HomeChiefOnboardingState?, reopened: Bool)? in
+            var shownAt: UInt64?
+            for await seen in ObservationStream({ [weak self] () -> (lastSeq: UInt64, others: Int, state: HomeChiefOnboardingState?, engine: HomeChiefOnboardingEngine?, simulation: HomeChiefOnboardingEngine.SimulationScenario, reopened: Bool)? in
                 guard let self, let summary = store.rows.first(where: { $0.summary.id == id })?.summary,
                       summary.participants.contains(where: { $0.agentClass == .chief }) else { return nil }
                 let others = HomeArchivedChiefs(archivedChiefs(), me: store.me?.id).otherChiefs(than: id, in: store.rows)
-                var state = shows ? HomeChiefOnboardingState(self) : nil
-                state?.engine = chief?.engine
-                state?.renameFailed = chief?.renameFailed ?? false
-                state?.chiefName = summary.participants.first(where: { $0.agentClass == .chief })?.displayName ?? ""
-                return (summary.lastSeq, others, state, reopened)
+                let account = accountInfo()
+                let engine = chief?.engine
+                let simulation = chief?.simulation ?? .live
+                var state = shows ? HomeChiefOnboardingState(self, accountInitial: account.initial, accountLabel: account.label, isDevBuild: isDevBuild) : nil
+                state?.engine = engine
+                state?.simulation = simulation
+                state?.queuedPrompt = queuedPrompt
+                return (summary.lastSeq, others, state, engine, simulation, reopened)
             }) {
                 guard let self, let transcript else { return }
                 let spot = seen.map { self.place(chatAt: $0.lastSeq, shownAt: shownAt, otherChiefs: $0.others) } ?? .hidden
-                if spot == .ends { finish() }
-                shownAt = spot == .shows ? shownAt ?? seen?.lastSeq : nil
-                transcript.showChiefOnboarding(spot == .shows ? seen?.state : nil)
+                switch spot {
+                case .shows:
+                    sessionShown = true
+                    shownAt = shownAt ?? seen?.lastSeq
+                    var nextState = seen?.state
+                    nextState?.queuedPrompt = queuedPrompt
+                    transcript.showChiefOnboarding(nextState)
+                case .ends:
+                    // The person sent their first message! Persist completion for future launches and
+                    // suppress legacy "Welcome to cmux!" replay, but NEVER vanish Chief's intro + pill mid-session.
+                    markSetupComplete()
+                    onSettled()
+                    if sessionShown, var nextState = seen?.state {
+                        nextState.queuedPrompt = queuedPrompt
+                        transcript.showChiefOnboarding(nextState)
+                    } else {
+                        finish()
+                        transcript.showChiefOnboarding(nil)
+                        if let engine = seen?.engine {
+                            let account = accountInfo()
+                            transcript.updateChiefModelPickerState(HomeChiefOnboardingState(
+                                engine: engine,
+                                accountInitial: account.initial,
+                                accountLabel: account.label,
+                                isDevBuild: isDevBuild,
+                                simulation: seen?.simulation ?? .live
+                            ))
+                        }
+                    }
+                case .hidden:
+                    sessionShown = false
+                    shownAt = nil
+                    transcript.showChiefOnboarding(nil)
+                    // Keep the shared `Chief >` floating model picker fed with live engine state forever.
+                    if let engine = seen?.engine {
+                        let account = accountInfo()
+                        let pickerState = HomeChiefOnboardingState(
+                            engine: engine,
+                            accountInitial: account.initial,
+                            accountLabel: account.label,
+                            isDevBuild: isDevBuild,
+                            simulation: seen?.simulation ?? .live
+                        )
+                        transcript.updateChiefModelPickerState(pickerState)
+                    }
+                }
             }
         }
     }
 
-    /// Meet Chief in the palette (`home.meetChief`): shows the card again from its first step and brings the Chief
-    /// chat forward (`home.show`, then `home.openChief`), also when the chat has messages.
-    /// - Parameter registry: The app's actions.
+    /// Meet Chief in the palette (`home.meetChief`): shows the card again and brings the Chief chat forward.
     public func bindMeetChief(into registry: ActionRegistry) {
         registry.bindEffect("home.meetChief") { [weak self, weak registry] invocation in
             self?.reopen()
@@ -75,10 +159,7 @@ extension ChiefOnboarding {
         }
     }
 
-    /// Debug and capture tours (`debug.onboarding`): `meet_chief` shows Meet Chief again at `step` (meet, access for
-    /// the harness step, look for the customize step; default meet), `meet_chief_next`, `meet_chief_back` and `meet_chief_end` act as its buttons do, and any
-    /// other `meet_chief*` action only reads it.
-    /// - Returns: The state after the action, as text.
+    /// Debug and capture tours (`debug.onboarding`).
     public func debugRun(_ action: String, step: String?) -> [String: String] {
         switch action {
         case "meet_chief": reopen(step: step)

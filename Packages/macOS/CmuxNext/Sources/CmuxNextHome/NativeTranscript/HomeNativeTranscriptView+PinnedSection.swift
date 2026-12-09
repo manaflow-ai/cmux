@@ -15,7 +15,8 @@ extension HomeNativeTranscriptView {
         guard view !== pinned?.view else { return pinnedSectionDidResize() }
         pinned?.view.removeFromSuperview()
         pinned = nil
-        transcript.rowsTopClearance = 0
+        pinnedTopClearance = 0
+        updateRowsTopClearance()
         if let view {
             // Over the transcript and the first-run panel, under the notice above the field.
             addSubview(view, positioned: .below, relativeTo: noticeLabel)
@@ -82,7 +83,12 @@ extension HomeNativeTranscriptView {
             if shown > 0 { bottom = frame.maxY }
         }
         // The oldest message scrolls clear of the cards (only the top of the scroll range moves).
-        transcript.rowsTopClearance = bottom.map { max(0, $0 - transcript.headerHeight + 4) } ?? 0
+        pinnedTopClearance = bottom.map { max(0, $0 - transcript.headerHeight + 4) } ?? 0
+        updateRowsTopClearance()
+    }
+
+    func updateRowsTopClearance() {
+        transcript.rowsTopClearance = pinnedTopClearance + onboardingTopClearance
     }
 
     /// The pinned section's widest.

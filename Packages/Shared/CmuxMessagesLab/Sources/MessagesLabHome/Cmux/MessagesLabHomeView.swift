@@ -426,6 +426,22 @@ public final class MessagesLabHomeView: NSView {
         }
     }
 
+    /// cmux: updates ``rowsTopClearance`` and, when `keepTopAnchored` is true and the transcript
+    /// was at the top of its range, shifts the scroll offset in lockstep with the new top inset so
+    /// messages below glide smoothly downward/upward without pushing pinned top content upward.
+    public func setRowsTopClearance(_ value: CGFloat, keepTopAnchored: Bool) {
+        let next = value.isFinite ? max(0, value) : 0
+        guard next != controller.host.extraRowsTop else { return }
+        controller.host.setExtraRowsTop(next, keepTopAnchored: keepTopAnchored)
+    }
+
+    /// cmux: when true, short conversations stack cleanly from the top (`rowsTopClearance`) downward
+    /// instead of floating at the bottom edge with empty space above them.
+    public var topAlignShortTranscript: Bool {
+        get { controller.host.topAlignShortTranscript }
+        set { controller.host.setTopAlignShortTranscript(newValue) }
+    }
+
     /// cmux: how far the rows are scrolled from the top of their range, in this view's points; 0 at the oldest row.
     public var scrolledFromTop: CGFloat {
         controller.demo.map { max(0, $0.collection.contentOffset.y - $0.minOffset) * zoom } ?? 0

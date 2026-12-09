@@ -44,6 +44,12 @@ public final class ChiefOnboarding {
     public var isLast: Bool { now.isLast }
     /// Whether Chief's welcome and the Set Up cmux card wait: Meet Chief shows, or the launch has not decided yet.
     public var holdsWelcome: Bool { now.holdsWelcome }
+    /// Whether Meet Chief showed or started during this app launch (prevents `OnboardingService.openFirstChat`
+    /// from opening a surprise new workspace after first-run Meet Chief).
+    public private(set) var startedThisLaunch = false
+    /// Set once startup auto-pick / first-run setup has settled so `untilEnded()` unblocks post-launch steps
+    /// (such as CLI install prompt) even while Meet Chief remains visible in the active session.
+    public private(set) var setupSettled = false
     /// The state the properties above read: the rules' last answer (`welcome.onboarding`).
     private var now = View()
     /// The person's permission pick while its write runs (optimistic), else nil.
@@ -67,6 +73,7 @@ public final class ChiefOnboarding {
         self.settings = settings
         self.skipsOnboarding = skipsOnboarding
         apply("launch")
+        if now.shows { startedThisLaunch = true }
     }
 
     /// Decides this launch: a fresh install (Chief's welcome has not shown yet) starts Meet Chief, once; never an
@@ -74,12 +81,16 @@ public final class ChiefOnboarding {
     /// - Parameter freshInstall: This install's first run, before it met Chief (``ChiefIntroStore/welcomePending``).
     /// - Returns: True when it started now.
     @discardableResult
-    public func begin(freshInstall: Bool) -> Bool { apply("begin", freshInstall: freshInstall) }
+    public func begin(freshInstall: Bool) -> Bool {
+        let started = apply("begin", freshInstall: freshInstall)
+        if started || now.shows { startedThisLaunch = true }
+        return started
+    }
 
-    /// Returns once Meet Chief is not on screen: at once when it is not. The first run's own chat workspace waits on this, so Home
-    /// and Meet Chief stay in front until it ended (Continue, Skip, Start chatting): onboarding-golden-path-production red 2.
+    /// Returns once Meet Chief has settled or is not on screen: at once when it is not. The first run's own chat workspace waits on this, so Home
+    /// and Meet Chief stay in front until it ended (Continue, Skip, Start chatting) or settled via auto-pick.
     public func untilEnded() async {
-        for await shows in ObservationStream({ self.shows }) where !shows { return }
+        for await done in ObservationStream({ !self.shows || self.setupSettled }) where done { return }
     }
 
     /// The steps, in order.
@@ -93,6 +104,13 @@ public final class ChiefOnboarding {
 
     /// Skip, the last step's Start chatting, or the person started chatting: it ends for good, at any step.
     public func finish() { apply("finish") }
+
+    /// Persists onboarding as completed for future launches while keeping Meet Chief visible in the active session
+    /// (zero-friction auto-pick: never vanish on send).
+    public func markSetupComplete() {
+        defaults.set("done", forKey: Self.stateKey)
+        setupSettled = true
+    }
 
     /// What a Chief chat shows: the first run only on the person's only Chief chat while it is empty, ended by its
     /// first message; Meet Chief from the palette (``reopen(step:)``) on any Chief chat, ended by the next message there.

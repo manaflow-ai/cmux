@@ -115,6 +115,152 @@ pub(crate) fn from_config(config: &toml::Table, env: &BTreeMap<String, String>) 
     ))
 }
 
+/// Strips scheme, credentials, path, query, and fragment from a URL to keep only `host[:port]`.
+fn endpoint_host(url: &str) -> String {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    authority.rsplit('@').next().unwrap_or(authority).to_owned()
+}
+
+/// What credential file `<CODEX_HOME>/auth.json` holds (kind only, never secret values).
+enum AuthFileKind {
+    ChatGpt,
+    ApiKey,
+}
+
+fn auth_file_kind(env: &BTreeMap<String, String>) -> Option<AuthFileKind> {
+    let path = codex_home(env)?.join("auth.json");
+    let bytes = std::fs::read(path).ok()?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let obj = json.as_object()?;
+    if obj
+        .get("tokens")
+        .and_then(serde_json::Value::as_object)
+        .is_some_and(|t| !t.is_empty())
+        || obj.get("auth_mode").and_then(serde_json::Value::as_str) == Some("chatgpt")
+    {
+        return Some(AuthFileKind::ChatGpt);
+    }
+    if obj
+        .get("OPENAI_API_KEY")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|k| !k.trim().is_empty())
+    {
+        return Some(AuthFileKind::ApiKey);
+    }
+    None
+}
+
+/// Human-readable `(auth_source, endpoint)` for a Codex harness using `env` and observed `auth`.
+/// Reads config/file structure and env variable names only; never returns secret values or touches
+/// the macOS login keychain.
+pub(crate) fn transparency(
+    env: &BTreeMap<String, String>,
+    auth: super::Auth,
+    login_in_file: bool,
+) -> (String, String) {
+    let mut env_base = env
+        .get("OPENAI_BASE_URL")
+        .or_else(|| env.get("CODEX_BASE_URL"))
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| endpoint_host(v));
+
+    if let Some(cfg) = config(env) {
+        let id = selected(&cfg);
+        if id != "openai" {
+            if LOCAL_BUILTINS.contains(&id.as_str()) {
+                return (format!("Local {id} provider"), format!("Local ({id})"));
+            }
+            if let Some(provider) = cfg.get("model_providers").and_then(|p| p.get(&id)) {
+                let provider_endpoint = provider
+                    .get("base_url")
+                    .and_then(toml::Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(endpoint_host)
+                    .or(env_base.clone())
+                    .unwrap_or_else(|| id.clone());
+                if provider.get("requires_openai_auth").and_then(toml::Value::as_bool) != Some(true)
+                {
+                    let source = if non_empty(provider.get("experimental_bearer_token")) {
+                        format!("{id} token (config.toml)")
+                    } else if provider.get("auth").and_then(|a| a.get("command")).is_some() {
+                        format!("{id} auth command")
+                    } else if let Some(key) = provider
+                        .get("env_key")
+                        .and_then(toml::Value::as_str)
+                        .filter(|k| !k.is_empty())
+                    {
+                        if env.get(key).is_some_and(|v| !v.trim().is_empty()) {
+                            format!("{id} API key (${key})")
+                        } else {
+                            format!("Missing ${key} ({id})")
+                        }
+                    } else {
+                        format!("{id} provider")
+                    };
+                    return (source, provider_endpoint);
+                }
+                env_base = Some(provider_endpoint);
+            }
+        }
+    }
+
+    if env.get("CODEX_API_KEY").is_some_and(|v| !v.trim().is_empty()) {
+        return (
+            "OpenAI API key (CODEX_API_KEY)".into(),
+            env_base.unwrap_or_else(|| "api.openai.com".into()),
+        );
+    }
+    if env
+        .get("OPENAI_API_KEY")
+        .is_some_and(|v| !v.trim().is_empty() && v != crate::codex_cloud_auth::PLACEHOLDER_KEY)
+    {
+        return (
+            "OpenAI API key (OPENAI_API_KEY)".into(),
+            env_base.unwrap_or_else(|| "api.openai.com".into()),
+        );
+    }
+
+    match auth_file_kind(env) {
+        Some(AuthFileKind::ChatGpt) => {
+            return (
+                "ChatGPT sign-in (~/.codex/auth.json)".into(),
+                env_base.unwrap_or_else(|| "chatgpt.com".into()),
+            );
+        }
+        Some(AuthFileKind::ApiKey) => {
+            return (
+                "OpenAI API key (~/.codex/auth.json)".into(),
+                env_base.unwrap_or_else(|| "api.openai.com".into()),
+            );
+        }
+        None => {}
+    }
+
+    match auth {
+        super::Auth::SignedOut => (
+            "Not signed in".into(),
+            env_base.unwrap_or_else(|| "api.openai.com".into()),
+        ),
+        super::Auth::Expired => (
+            "Sign-in expired".into(),
+            env_base.unwrap_or_else(|| "api.openai.com".into()),
+        ),
+        super::Auth::SignedIn => (
+            "Codex sign-in".into(),
+            env_base.unwrap_or_else(|| "chatgpt.com".into()),
+        ),
+        super::Auth::Unknown if !login_in_file && cfg!(target_os = "macos") => (
+            "Codex sign-in (keychain)".into(),
+            env_base.unwrap_or_else(|| "chatgpt.com".into()),
+        ),
+        super::Auth::Unknown => (
+            "Sign-in not detected".into(),
+            env_base.unwrap_or_else(|| "api.openai.com".into()),
+        ),
+    }
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "codex_provider_tests.rs"]
 mod tests;

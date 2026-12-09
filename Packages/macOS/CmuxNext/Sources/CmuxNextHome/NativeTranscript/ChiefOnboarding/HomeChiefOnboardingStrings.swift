@@ -1,158 +1,224 @@
 import CmuxNextHomeModel
 import Foundation
 
-/// Meet Chief's words (``HomeChiefOnboardingCard``), in the Home module's catalog. Chief's messages speak in the
-/// first person, as the onboarding lab writes them.
-enum HomeChiefOnboardingStrings {
-    static func progress(_ step: Int, of count: Int) -> String {
-        String(format: String(localized: "home.chiefOnboarding.progress", defaultValue: "Step %1$d of %2$d", bundle: .localizedModule), step, count)
-    }
-    static var skip: String { String(localized: "home.chiefOnboarding.skip", defaultValue: "Skip", bundle: .localizedModule) }
-    static var back: String { String(localized: "home.chiefOnboarding.back", defaultValue: "Back", bundle: .localizedModule) }
-    static var next: String { String(localized: "home.chiefOnboarding.next", defaultValue: "Continue", bundle: .localizedModule) }
-    static var start: String { String(localized: "home.chiefOnboarding.start", defaultValue: "Start chatting", bundle: .localizedModule) }
+/// Meet Chief copy: clear, calm, honest, zero em dashes, zero emojis.
+public struct HomeChiefOnboardingStrings {
+    public init() {}
+    public static let accessibilityTitle = "Meet Chief"
 
-    /// The step's name, for VoiceOver (the chat shows no title).
-    static func title(_ step: ChiefOnboardingStep) -> String {
-        switch step {
-        case .meet: String(localized: "home.chiefOnboarding.meet.title", defaultValue: "Meet Chief", bundle: .localizedModule)
-        case .harness: String(localized: "home.chiefOnboarding.harness.title", defaultValue: "Choose a harness", bundle: .localizedModule)
-        case .customize: String(localized: "home.chiefOnboarding.customize.title", defaultValue: "Customize your Chief", bundle: .localizedModule)
-        }
-    }
+    /// Exact opening message from Chief.
+    public static let introMessage =
+        "I’m Chief, your ongoing chat in cmux. I remember everything across days and weeks, and you can shape how I work just by talking to me."
 
-    /// Chief's message at the top of the step.
-    static func message(_ step: ChiefOnboardingStep) -> String {
-        switch step {
-        case .meet:
-            String(localized: "home.chiefOnboarding.meet.message",
-                   defaultValue: "Hey, I’m Chief, your assistant in cmux. Tell me what you want done, in plain words. I work only for you.",
-                   bundle: .localizedModule)
-        case .harness:
-            String(localized: "home.chiefOnboarding.harness.message",
-                   defaultValue: "Choose a harness and model to power my turns. You can switch any time.", bundle: .localizedModule)
-        case .customize:
-            String(localized: "home.chiefOnboarding.customize.message",
-                   defaultValue: "Last step: customize your Chief. Pick a name, photo and permissions.", bundle: .localizedModule)
-        }
-    }
+    public static let capabilitiesHeading = "Things I can do:"
 
-    /// Chief's second message on the step: what to reply with, so a typed answer works as well as a click.
-    static func ask(_ step: ChiefOnboardingStep) -> String {
-        switch step {
-        case .meet:
-            String(localized: "home.chiefOnboarding.meet.ask", defaultValue: "Ready to set me up? Reply here, or tap Continue.",
-                   bundle: .localizedModule)
-        case .harness:
-            String(localized: "home.chiefOnboarding.harness.ask", defaultValue: "Which one should I run on? Reply with its name, or tap a card.",
-                   bundle: .localizedModule)
-        case .customize:
-            String(localized: "home.chiefOnboarding.customize.ask", defaultValue: "What should I call myself? Reply with a name.",
-                   bundle: .localizedModule)
-        }
-    }
+    public static let capabilities: [String] = [
+        "Start tasks with any coding agent (Claude, Codex, Antigravity, OpenCode, pi) in its own workspace so they report back here",
+        "See, organize, rename, and group your workspaces",
+        "Change cmux settings",
+    ]
 
-    /// The person's answer that a click on Continue sends on the meet step.
-    static var meetReply: String {
-        String(localized: "home.chiefOnboarding.meet.reply", defaultValue: "Sounds good, let’s pick a harness.", bundle: .localizedModule)
-    }
+    public static let checkingModels = "Checking your connected models…"
+    public static let finishingModelCheck = "Finishing model check…"
 
-    /// The person's answer that a click on Continue sends on the harness step: the harness, its model and routing.
-    static func harnessReply(harness: String, model: String, autoRoute: Bool) -> String {
-        autoRoute
-            ? String(format: String(localized: "home.chiefOnboarding.harness.replyRouted", defaultValue: "Use %1$@ (%2$@) with auto-routing.",
-                                    bundle: .localizedModule), harness, model)
-            : String(format: String(localized: "home.chiefOnboarding.harness.reply", defaultValue: "Use %1$@ (%2$@).", bundle: .localizedModule),
-                     harness, model)
-    }
+    public static let cleanMacStatement =
+        "I didn’t find Claude Code, Antigravity, or Codex signed in on this Mac yet. Start right away with Particle-1 (Free), or connect your own coding agent:"
 
-    /// A typed answer on the harness step that names no harness.
-    static var harnessUnknown: String {
-        String(localized: "home.chiefOnboarding.harness.unknown",
-               defaultValue: "Reply with Claude, Codex, Antigravity or Particle-1, or tap a card below.", bundle: .localizedModule)
-    }
+    public static let cleanMacParticleTitle = "Start free with Particle-1"
+    public static let cleanMacParticleSubtitle = "Free · Ready right away · Non-ZDR, shared for training"
+    public static let cleanMacConnectHeading = "Or connect your own agent"
 
-    // What Chief does (the first step).
-    static var agentsTitle: String { String(localized: "home.chiefOnboarding.agents.title", defaultValue: "Runs agents for you", bundle: .localizedModule) }
-    static var agentsDetail: String {
-        String(localized: "home.chiefOnboarding.agents.detail",
-               defaultValue: "Bigger jobs go to coding agents, each in its own workspace you can watch and join.", bundle: .localizedModule)
-    }
-    static var memoryTitle: String { String(localized: "home.chiefOnboarding.memory.title", defaultValue: "Remembers what matters", bundle: .localizedModule) }
-    static var memoryDetail: String {
-        String(localized: "home.chiefOnboarding.memory.line",
-               defaultValue: "Your preferences, projects and decisions. See and edit what it keeps any time.", bundle: .localizedModule)
-    }
-    static var followUpTitle: String { String(localized: "home.chiefOnboarding.followUp.title", defaultValue: "Follows up", bundle: .localizedModule) }
-    static var followUpDetail: String {
-        String(localized: "home.chiefOnboarding.followUp.line",
-               defaultValue: "Checks on agents, builds and PRs, and messages you here when something needs you.", bundle: .localizedModule)
-    }
-
-    // The harness step.
-    /// One line under a harness card's name; nil for a harness with none.
-    static func harnessDetail(_ id: String) -> String? {
+    public static func cleanMacAgentTitle(_ id: String) -> String {
         switch id {
-        case ChiefBackend.claude.id:
-            String(localized: "home.chiefOnboarding.harness.claude", defaultValue: "Claude Code, MCP tools, steers mid-turn.", bundle: .localizedModule)
-        case HomeChiefOnboardingEngine.antigravity:
-            String(localized: "home.chiefOnboarding.harness.antigravity", defaultValue: "Runs on this Mac with your Google account.",
-                   bundle: .localizedModule)
-        case HomeChiefOnboardingEngine.particle:
-            String(localized: "home.chiefOnboarding.harness.particle", defaultValue: "Free hosted inference. Non-ZDR, shared for training.",
-                   bundle: .localizedModule)
-        case ChiefBackend.muse.id:
-            String(localized: "home.chiefOnboarding.harness.muse", defaultValue: "Runs on this Mac with your Muse sign-in.", bundle: .localizedModule)
-        case ChiefBackend.unii.id:
-            String(localized: "home.chiefOnboarding.harness.unii", defaultValue: "Runs on your UniiChat account.", bundle: .localizedModule)
-        default: ChiefBackend(id: id)?.hint
+        case ChiefBackend.claude.id: "Claude Code"
+        case HomeChiefOnboardingEngine.antigravity: "Antigravity"
+        case ChiefBackend.codex.id: "Codex"
+        default: harnessTitle(id)
         }
-    }
-    static var antigravity: String { String(localized: "home.chiefOnboarding.harness.antigravity.title", defaultValue: "Antigravity", bundle: .localizedModule) }
-    static var particle: String { String(localized: "home.chiefOnboarding.harness.particle.title", defaultValue: "Particle-1", bundle: .localizedModule) }
-    static var freeTag: String { String(localized: "home.chiefOnboarding.harness.free", defaultValue: "Free", bundle: .localizedModule) }
-    /// Particle-1's model, as the person's answer names it.
-    static var particleModel: String { String(localized: "home.chiefOnboarding.harness.particle.model", defaultValue: "Non-ZDR", bundle: .localizedModule) }
-    /// The notice under the harness cards while Particle-1 is picked: its title, in bold, then its line.
-    static var particleNoticeTitle: String {
-        String(localized: "home.chiefOnboarding.harness.particle.noticeTitle", defaultValue: "Free non-ZDR inference.", bundle: .localizedModule)
-    }
-    static var particleNotice: String {
-        String(localized: "home.chiefOnboarding.harness.particle.notice",
-               defaultValue: "Particle may retain prompts, files and outputs for training. Switch harnesses any time.", bundle: .localizedModule)
-    }
-    static var defaultTag: String { String(localized: "home.chiefOnboarding.harness.default", defaultValue: "Default", bundle: .localizedModule) }
-    static var model: String { String(localized: "home.chiefOnboarding.model", defaultValue: "Model", bundle: .localizedModule) }
-    static var effort: String { String(localized: "home.chiefOnboarding.effort", defaultValue: "Effort", bundle: .localizedModule) }
-    static var autoRoute: String { String(localized: "home.chiefOnboarding.autoRoute", defaultValue: "Auto-route subagents", bundle: .localizedModule) }
-    static var autoRouteDetail: String {
-        String(localized: "home.chiefOnboarding.autoRoute.detail", defaultValue: "Pick the best agent per task, such as Codex for code.",
-               bundle: .localizedModule)
     }
 
-    // The customize step. The modes' names are Settings' own (``SettingsSchema``).
-    static var permissions: String { String(localized: "home.chiefOnboarding.permissions", defaultValue: "Permissions", bundle: .localizedModule) }
-    static var editPhoto: String { String(localized: "home.chiefOnboarding.editPhoto", defaultValue: "Edit", bundle: .localizedModule) }
-    static var name: String { String(localized: "home.chiefOnboarding.name", defaultValue: "Chief’s name", bundle: .localizedModule) }
-    static var photo: String { String(localized: "home.chiefOnboarding.photo", defaultValue: "Change Chief’s photo", bundle: .localizedModule) }
-    static func modeDetail(_ mode: ChiefPermissionMode) -> String {
-        switch mode {
-        case .bypass:
-            String(localized: "home.chiefOnboarding.mode.bypass", defaultValue: "Runs every command without asking. The default.", bundle: .localizedModule)
-        case .auto:
-            String(localized: "home.chiefOnboarding.mode.auto",
-                   defaultValue: "A safety check approves each command and stops risky ones.", bundle: .localizedModule)
-        case .manual:
-            String(localized: "home.chiefOnboarding.mode.manual",
-                   defaultValue: "Skips anything that needs approval and tells you instead.", bundle: .localizedModule)
+    public static func cleanMacAgentModelNote(_ id: String) -> String {
+        switch id {
+        case ChiefBackend.claude.id: "Claude Opus 5.5"
+        case HomeChiefOnboardingEngine.antigravity: "Gemini 4 Neon · Medium"
+        case ChiefBackend.codex.id: "GPT-6.2 Sol · Medium"
+        default: ""
         }
     }
-    static var managed: String {
-        String(localized: "home.chiefOnboarding.managed", defaultValue: "Your organization sets this.", bundle: .localizedModule)
+
+    public static func cleanMacAgentSubtitle(_ id: String) -> String {
+        switch id {
+        case ChiefBackend.claude.id: "Uses your Claude subscription or API key"
+        case HomeChiefOnboardingEngine.antigravity: "Uses your Google account"
+        case ChiefBackend.codex.id: "Uses your OpenAI account or API key"
+        default: ""
+        }
     }
-    static var writeFailed: String {
-        // retry-prompt-ok: the person's own answer, saved again only when they choose
-        String(localized: "home.chiefOnboarding.writeFailed",
-               defaultValue: "That didn’t save. Try again, or change it in Settings.", bundle: .localizedModule)
+
+    public static func cleanMacActionTitle(for row: HomeChiefOnboardingEngine.HarnessRow) -> String {
+        if row.availability.needsInstall { return install }
+        switch row.id {
+        case HomeChiefOnboardingEngine.antigravity: return "Sign in with Google"
+        case ChiefBackend.codex.id: return "Sign in with OpenAI"
+        default: return signIn
+        }
+    }
+
+    public static let searchPlaceholder = "Type to search models"
+    public static let reasoningHeading = "Reasoning"
+    public static let reasoningUnavailable = "Fixed for this model"
+    public static let noMatchingModels = "No matching models"
+
+    public static let particleOfferTitle = "Particle-1"
+    public static let particleFreeBadge = "Free"
+    public static let particleFooterNote = "Free hosted inference · non-ZDR, shared for training"
+    public static let particleOfferBody =
+        "Try Chief right now with Particle-1, free hosted inference. Non-ZDR, shared for training."
+    public static let useParticle = "Use Particle-1"
+    public static let signInAndUseParticle = "Sign in and use Particle-1"
+
+    public static let setUpModel = "Set up model"
+    public static let signIn = "Sign in"
+    public static let install = "Install"
+    public static let moreSettings = "More Settings…"
+
+    public static let statusReady = "Ready"
+    public static let statusChecking = "Checking…"
+    public static let statusNotSignedIn = "Not signed in"
+    public static let statusExpired = "Sign-in expired"
+    public static let statusNotInstalled = "Not installed"
+
+    public static func harnessTitle(_ id: String) -> String {
+        switch id {
+        case ChiefBackend.claude.id: "Claude"
+        case HomeChiefOnboardingEngine.antigravity: "Antigravity"
+        case ChiefBackend.codex.id: "Codex"
+        case HomeChiefOnboardingEngine.particle: "Particle-1"
+        default: ChiefBackend(id: id)?.title ?? id.chiefHarnessName
+        }
+    }
+
+    public static func availabilityLabel(_ availability: HomeChiefOnboardingEngine.Availability) -> String {
+        switch availability {
+        case .checking: statusChecking
+        case .ready: statusReady
+        case .notSignedIn: statusNotSignedIn
+        case .expired: statusExpired
+        case .notInstalled: statusNotInstalled
+        }
+    }
+
+    /// Formats Chief's transparent auto-pick status line using the real resolved harness, model,
+    /// credential source, and endpoint (never bare "Default", zero em dashes).
+    public static func readyStatement(engine: HomeChiefOnboardingEngine) -> String {
+        let harnessID = engine.harness ?? ChiefBackend.claude.id
+        let harnessName = harnessTitle(harnessID)
+        let model = cleanModelName(engine.resolvedModelTitle, harnessID: harnessID)
+        let effort = engine.resolvedEffortTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let modelClause: String
+        if harnessID == HomeChiefOnboardingEngine.particle {
+            modelClause = "Particle-1"
+        } else if model.isEmpty || model.caseInsensitiveCompare("Default") == .orderedSame {
+            modelClause = harnessName
+        } else if model.localizedCaseInsensitiveContains(harnessName) {
+            if let effort, !effort.isEmpty, shouldMentionEffort(effort, harnessID: harnessID, model: model) {
+                modelClause = "\(model) (\(effort))"
+            } else {
+                modelClause = model
+            }
+        } else if let effort, !effort.isEmpty, shouldMentionEffort(effort, harnessID: harnessID, model: model) {
+            modelClause = "\(harnessName) (\(model), \(effort))"
+        } else {
+            modelClause = "\(harnessName) (\(model))"
+        }
+
+        let viaPhrase = naturalViaClause(authSource: engine.authSource, endpoint: engine.endpoint)
+        if harnessID == HomeChiefOnboardingEngine.particle {
+            return "I’ll run on \(modelClause)\(viaPhrase). Free hosted inference, non-ZDR, shared for training. Just type whenever you’re ready."
+        }
+        return "I’ll run on \(modelClause)\(viaPhrase). Just type whenever you’re ready."
+    }
+
+    /// Primary model label & secondary effort detail for the compact resting Liquid Glass pill
+    /// (`[Mark]  Gemini 4 Neon   High` / `[Mark]  Claude Opus 5.5   High` / `[Mark]  Particle-1   Free`).
+    public static func pillParts(engine: HomeChiefOnboardingEngine) -> (primary: String, detail: String?) {
+        guard let harnessID = engine.harness else {
+            return engine.isChecking ? (checkingModels, nil) : (setUpModel, nil)
+        }
+        if harnessID == HomeChiefOnboardingEngine.particle {
+            return (particleOfferTitle, particleFreeBadge)
+        }
+        let primary = cleanModelName(engine.resolvedModelTitle, harnessID: harnessID)
+        let detail = engine.resolvedEffortTitle.flatMap { value -> String? in
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !primary.localizedCaseInsensitiveContains(trimmed) else { return nil }
+            return trimmed
+        }
+        return (primary, detail)
+    }
+
+    private static func shouldMentionEffort(_ effort: String, harnessID: String, model: String) -> Bool {
+        if model.localizedCaseInsensitiveContains(effort) { return false }
+        if harnessID == ChiefBackend.claude.id && effort.caseInsensitiveCompare("high") == .orderedSame {
+            return false
+        }
+        return true
+    }
+
+    private static func cleanModelName(_ raw: String, harnessID: String) -> String {
+        let trimmed = unwrapDefault(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed.caseInsensitiveCompare("Default") == .orderedSame {
+            return fallbackModelDisplay(for: harnessID)
+        }
+        return trimmed
+    }
+
+    private static func unwrapDefault(_ title: String) -> String {
+        if title.hasPrefix("Default ("), title.hasSuffix(")") {
+            let start = title.index(title.startIndex, offsetBy: 9)
+            let end = title.index(before: title.endIndex)
+            let inner = String(title[start..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !inner.isEmpty { return inner }
+        }
+        return title
+    }
+
+    private static func fallbackModelDisplay(for harnessID: String) -> String {
+        switch harnessID {
+        case ChiefBackend.claude.id: "Claude Opus 5.5"
+        case HomeChiefOnboardingEngine.antigravity: "Gemini 4 Neon"
+        case ChiefBackend.codex.id: "GPT-6.2 Sol"
+        case HomeChiefOnboardingEngine.particle: "Particle-1"
+        default: ""
+        }
+    }
+
+    private static func naturalViaClause(authSource: String, endpoint: String) -> String {
+        let source = authSource.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedSource: String
+        switch source {
+        case "Claude subscription (keychain)":
+            normalizedSource = "your Claude subscription"
+        case "Google account (agy)":
+            normalizedSource = "your Google account"
+        case "ChatGPT sign-in (~/.codex/auth.json)":
+            normalizedSource = "your ChatGPT sign-in"
+        case "Codex sign-in (keychain)", "Codex sign-in":
+            normalizedSource = "your Codex sign-in"
+        case "cmux account (Free, Non-ZDR)":
+            normalizedSource = "your cmux account"
+        default:
+            if source.hasPrefix("Claude subscription (") {
+                normalizedSource = "your Claude subscription"
+            } else {
+                normalizedSource = source
+            }
+        }
+        if normalizedSource.isEmpty && host.isEmpty { return "" }
+        if normalizedSource.isEmpty { return " (\(host))" }
+        if host.isEmpty { return " via \(normalizedSource)" }
+        return " via \(normalizedSource) (\(host))"
     }
 }
