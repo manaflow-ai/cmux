@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-09",
+  "row": "app_lines",
+  "allow": 66,
+  "why": "The agy terminal reroute (cmux #77527, Lawrence 2026-12-08) must open a terminal tab beside the chat tab and rename the old tab. AgyTerminalRerouteCoordinator (AgentTabs+AgyTerminalReroute.swift) reads AppServices (locateTab, paneController, agentTabs, registry, settings) and NewTabSlot/NewTerminalStart, all App-only types. The prompt quoting, file staging and launcher script live in CmuxNextAgentPane (AgyTerminalRerouteBuilder); what stays in the App is the tab placement and rename (SW14).",
+  "author": "agy reroute lane (claude opus)",
+  "owner": "agy reroute lane (PR #77527)",
+  "receipt": "Review (claude opus subagent a2a5c9a3ad7b7fed9): SHIP at 27741c0781f9e0710b1621b95a271d0cc8133ebc",
+  "expiry": "2026-12-23"
+}
