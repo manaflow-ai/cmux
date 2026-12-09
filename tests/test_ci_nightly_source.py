@@ -38,6 +38,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/nightly-source.sh"
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 BUILD_SHA = "needs.resolve-nightly-cmux-tui-client.outputs.build_sha"
+SOURCE_ARTIFACT = "needs.resolve-nightly-cmux-tui-client.outputs.source_artifact"
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -176,9 +177,31 @@ class Wiring(unittest.TestCase):
         self.assertGreaterEqual(consumers, 9)
         resolve = jobs["resolve-nightly-cmux-tui-client"]["steps"]
         upload = next(s for s in resolve if s.get("name") == "Upload the build source")
-        self.assertEqual(upload["with"]["name"], "nightly-source-${{ steps.build.outputs.build_sha }}")
+        self.assertEqual(upload["with"]["name"], "${{ steps.source-name.outputs.name }}")
         download = next(s for s in jobs["verify-signed-nightly"]["steps"] if s.get("id") == "nightly-source-get")
-        self.assertEqual(download["with"]["name"], f"nightly-source-${{{{ {BUILD_SHA} }}}}")
+        self.assertEqual(download["with"]["name"], f"${{{{ {SOURCE_ARTIFACT} }}}}")
+
+    def test_download_and_upload_share_one_name(self) -> None:
+        # Nightly 48296630961: the pack was skipped (already published) but every consumer asked for
+        # nightly-source-<build_sha> anyway: "Artifact not found for name: nightly-source-c2dc35d7...".
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        resolve = jobs["resolve-nightly-cmux-tui-client"]
+        steps = {s.get("id"): s for s in resolve["steps"] if s.get("id")}
+        self.assertEqual(steps["source-upload"]["with"]["name"], "${{ steps.source-name.outputs.name }}")
+        self.assertEqual(steps["source-name"]["if"], "steps.source-pack.outcome == 'success'")
+        self.assertEqual(resolve["outputs"]["source_artifact"],
+                         "${{ steps.source-upload.outcome == 'success' && steps.source-name.outputs.name || '' }}")
+        downloads = 0
+        for job_id, job in jobs.items():
+            for step in job.get("steps") or []:
+                if step.get("id") != "nightly-source-get":
+                    continue
+                downloads += 1
+                with self.subTest(job=job_id):
+                    self.assertIn("resolve-nightly-cmux-tui-client", job.get("needs") or [])
+                    self.assertEqual(step["with"]["name"], f"${{{{ {SOURCE_ARTIFACT} }}}}")
+                    self.assertIn(f"{SOURCE_ARTIFACT} != ''", str(step.get("if")))
+        self.assertGreaterEqual(downloads, 9)
 
     def test_scripts_jobs_read_this_runs_scripts_before_any_checkout(self) -> None:
         # Run 46142021653: retry-nightly-next and report-nightly-failure fetched scripts/ci from github.com
