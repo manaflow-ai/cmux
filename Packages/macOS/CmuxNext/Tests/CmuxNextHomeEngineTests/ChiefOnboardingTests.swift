@@ -329,6 +329,26 @@ import Testing
         #expect(!card.heldBubble.isHidden && card.heldBubble.text == "fix the build")
     }
 
+    /// On a Mac with nothing connected the check runs again each time the window gets the keys back (the person may
+    /// come from a sign-in), never while the window keeps them. The view takes a sent message only while it shows,
+    /// and never the one it sends on.
+    @Test func comingBackToCmuxChecksAgainAndASentMessageIsTakenOnce() {
+        _ = NSApplication.shared
+        let card = HomeChiefOnboardingCard()
+        var clicks: [HomeChiefOnboardingAction] = []
+        card.onAction = { clicks.append($0) }
+        #expect(!card.takeSend("hello"), "no Meet Chief on screen: the message goes as usual")
+        card.apply(Self.state(setup: HomeChiefOnboardingSetup(phase: .clean, connections: [.init(id: "claude", status: .signedOut), .init(id: "cmux", status: .ready)])))
+        for key in [true, true, false, true] { card.windowStateChanged(key: key) }
+        #expect(clicks == [.recheck, .recheck])
+        #expect(card.takeSend("hello") && clicks.last == .send("hello"))
+        card.sendsHeld = true
+        #expect(!card.takeSend("hello"), "the message Meet Chief sends on is not taken again")
+        card.apply(Self.state(setup: Self.ready))
+        for key in [false, true] { card.windowStateChanged(key: key) }
+        #expect(clicks.filter { $0 == .recheck }.count == 2, "a connected Mac has nothing to check again")
+    }
+
     /// Chief says the default while it runs, and what runs now after a pick; the chat keeps those lines.
     @Test func chiefSaysWhatItRunsOn() {
         var state = Self.state(setup: Self.ready)
