@@ -17,8 +17,8 @@ use cmux_remote::identity::{
     credential_free_route_hint,
 };
 use cmux_remote::provider::{
-    ConnectRequest, Dialer, DirectWebSocketProvider, IrohProvider, IrohProviderConfig, OsTcpDialer,
-    ROUTING_DIRECT_ADDRS, ROUTING_NODE_ID, ROUTING_RELAY_URL, TransportProvider, WireGuardDialer,
+    ConnectRequest, Dialer, DirectWebSocketProvider, OsTcpDialer, TransportProvider,
+    WireGuardDialer,
 };
 use cmux_remote::service::{EndpointRole, ServiceMultiplexer, ServiceStream};
 use cmux_remote_protocol::{
@@ -80,17 +80,15 @@ pub struct CmuxTerminalClient {
     viewer_size_priority_unsupported: Arc<AtomicBool>,
 }
 
-/// The carrier a client was connected over. Iroh owns an endpoint that must
-/// be closed; a direct WebSocket provider owns nothing past its links.
+/// The carrier a client was connected over. A direct WebSocket provider owns
+/// nothing past its links, so closing the client closes only its connection.
 enum ClientTransport {
-    Iroh(Arc<IrohProvider>),
     Direct(Arc<DirectWebSocketProvider>),
 }
 
 impl ClientTransport {
     async fn close(&self) {
         match self {
-            Self::Iroh(provider) => provider.close().await,
             Self::Direct(_) => {}
         }
     }
@@ -611,7 +609,7 @@ unsafe fn connect_terminal_client(
             Box::into_raw(Box::new(CmuxTerminalClient {
                 runtime,
                 connection,
-                transport: ClientTransport::Iroh(provider),
+                transport: ClientTransport::Direct(provider),
                 multiplexer,
                 state,
                 updates,
@@ -1246,7 +1244,7 @@ unsafe fn required_str_from_ffi<'a>(value: *const c_char, what: &str) -> Result<
 
 /// Connects to a daemon by route with a persistent device identity.
 ///
-/// `route` is `ws://`, `wss://`, or `iroh://`. `state_dir` holds this device's
+/// `route` is `ws://` or `wss://`. `state_dir` holds this device's
 /// key and the daemons it has enrolled with (created 0700 when missing).
 /// `invitation_uri` enrolls on first contact and may be NULL afterwards, when
 /// the enrolled key is used. `wireguard` may be NULL; when set, addresses

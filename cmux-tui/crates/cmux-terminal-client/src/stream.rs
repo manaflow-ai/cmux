@@ -141,7 +141,7 @@ pub(super) async fn connect_client(
     (
         Arc<ServiceStream>,
         Arc<ClientConnection>,
-        Arc<IrohProvider>,
+        Arc<DirectWebSocketProvider>,
         Arc<ServiceMultiplexer>,
         Arc<Mutex<ClientState>>,
     ),
@@ -149,26 +149,27 @@ pub(super) async fn connect_client(
 > {
     let invitation = EnrollmentInvitation::from_uri(invitation_uri)
         .map_err(|error| format!("invitation: {error}"))?;
+    // The daemon lists its direct WebSocket listener (`--remote-ws`) among the invitation's
+    // route hints; the Noise handshake below pins the daemon's key from the invitation.
     let route = invitation
         .route_hints
         .iter()
-        .find(|route| route.starts_with("iroh://"))
-        .ok_or_else(|| "invitation has no Iroh route".to_string())?;
-    let (endpoint, routing) = resolve_iroh_route(route)?;
+        .find(|route| route.starts_with("ws://") || route.starts_with("wss://"))
+        .ok_or_else(|| "invitation has no WebSocket route".to_string())?;
+    let endpoint = Url::parse(route).map_err(|error| format!("route: {error}"))?;
     let mut session_bytes = [0u8; 16];
     getrandom::fill(&mut session_bytes).map_err(|error| error.to_string())?;
     let session = SessionId(session_bytes);
-    let provider = Arc::new(
-        IrohProvider::new(IrohProviderConfig {
-            discovery_n0: true,
-            ..IrohProviderConfig::default()
-        })
-        .map_err(|error| error.to_string())?,
-    );
+    let provider = Arc::new(DirectWebSocketProvider::new(DIRECT_ROUTE_MAX_FRAME_BYTES));
     let group = provider
-        .connect(ConnectRequest { endpoint, session, lane_policy: LanePolicy::Isolated, routing })
+        .connect(ConnectRequest {
+            endpoint,
+            session,
+            lane_policy: LanePolicy::Isolated,
+            routing: BTreeMap::new(),
+        })
         .await
-        .map_err(|error| format!("Iroh connect: {error}"))?;
+        .map_err(|error| format!("direct connect: {error}"))?;
     let daemon_key = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(&invitation.daemon_public_key)
         .map_err(|error| format!("daemon key: {error}"))?

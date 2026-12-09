@@ -2,7 +2,7 @@
 
 This macOS 14 SwiftUI app attaches one cmux PTY through the versioned
 `terminal-bytes-v1` service. Rust owns invitation enrollment, Noise,
-resumable lanes, Iroh, CMTH framing, and a local libghostty parser. Swift owns
+resumable lanes, the direct WebSocket link, CMTH framing, and a local libghostty parser. Swift owns
 the native window, visible-viewport selection, keyboard input, paste, and cell
 resize reporting. It does not link or launch the full cmux macOS app.
 
@@ -17,7 +17,7 @@ The launcher builds `target/debug/cmux-tui`,
 localized resource bundle, then wraps the executable and localized resources
 in an ad-hoc-signed temporary `.app`.
 It starts a
-fresh `--iroh` daemon with mux, admin, link, and state paths
+fresh daemon with a loopback `--remote-ws` listener and mux, admin, link, and state paths
 under one `mktemp` directory. The state is durable only for the demo lifetime,
 which enables the per-PTY host required by `terminal-bytes-v1`. It creates a
 new workspace and invitation, launches
@@ -28,13 +28,13 @@ or connects to the ambient cmux session.
 
 Verification:
 
-1. The `TerminalBytes over Iroh` banner text should appear before live bytes.
+1. The `TerminalBytes over WebSocket` banner text should appear before live bytes.
 2. Type `printf '\e[32mraw stream works\e[0m\n'` and press Return. The control
    sequence should produce `raw stream works`, and the raw counters
    should increase without a server snapshot RPC.
 3. Resize the window, paste Japanese text, and select text. The PTY dimensions
    in diagnostics should change while selection remains local.
-4. Diagnostics should report `carrier: "iroh"`,
+4. Diagnostics should report `carrier: "direct-websocket"`,
    `service: "terminal-bytes-v1"`, the requested `terminal`, `ready: true`,
    `resync_count: 0`, and a numeric `generation`.
    `snapshot_boundary` is the authoritative parser boundary; later

@@ -27,9 +27,10 @@ use cmux_remote_protocol::{
 };
 use cmux_terminal_client::{
     CmuxTerminalClient, cmux_terminal_client_attach_with_timeout,
-    cmux_terminal_client_connect_route, cmux_terminal_client_create_terminal,
-    cmux_terminal_client_create_terminal_in_workspace, cmux_terminal_client_create_workspace,
-    cmux_terminal_client_detach, cmux_terminal_client_disconnect, cmux_terminal_client_has_exited,
+    cmux_terminal_client_connect_route, cmux_terminal_client_connect_with_timeout,
+    cmux_terminal_client_create_terminal, cmux_terminal_client_create_terminal_in_workspace,
+    cmux_terminal_client_create_workspace, cmux_terminal_client_detach,
+    cmux_terminal_client_disconnect, cmux_terminal_client_has_exited,
     cmux_terminal_client_list_terminals, cmux_terminal_client_session_snapshot,
     cmux_terminal_client_set_output_callback, cmux_terminal_client_set_viewer_size_priority,
     cmux_terminal_client_string_free, cmux_wireguard_net_free, cmux_wireguard_net_start,
@@ -537,25 +538,78 @@ fn phone_path_over_wireguard_with_persistent_identity() {
 
 #[test]
 fn unsupported_scheme_and_missing_state_dir_fail_cleanly() {
-    let mut error = vec![0 as c_char; 256];
-    let route = c("ftp://example/v1/link");
-    let state = c("/nonexistent-parent-for-cmux-test/state");
-    let device = c("phone");
-    // SAFETY: valid strings and error buffer; no tunnel.
+    // An `iroh://` route a caller kept from an older build is refused as any other
+    // unsupported scheme: the client no longer carries that transport.
+    for route in ["ftp://example/v1/link", "iroh://node-id?relay_url=https%3A%2F%2Frelay.example"] {
+        let mut error = vec![0 as c_char; 256];
+        let route = c(route);
+        let state = c("/nonexistent-parent-for-cmux-test/state");
+        let device = c("phone");
+        // SAFETY: valid strings and error buffer; no tunnel.
+        let client = unsafe {
+            cmux_terminal_client_connect_route(
+                route.as_ptr(),
+                state.as_ptr(),
+                device.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                error.as_mut_ptr(),
+                error.len(),
+                1_000,
+            )
+        };
+        assert!(client.is_null());
+        assert!(!error_text(&error).is_empty());
+    }
+}
+
+/// The invitation entry point (the TerminalBytes demo's) dials the invitation's
+/// `ws://` route hint, the daemon's `--remote-ws` listener, and opens the
+/// terminal there once the owner approves the enrollment.
+#[test]
+fn invitation_connect_dials_the_invitation_websocket_route() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let daemon_state = tempdir().unwrap();
+    let (auth, server, invitation_uri) = runtime.block_on(async {
+        let auth = AuthDatabase::load_or_create(daemon_state.path(), "demo", false).unwrap();
+        let (daemon, mut accepted) = RemoteDaemon::new(auth.clone(), SessionLimits::default());
+        let server = serve_direct_websocket(daemon, "127.0.0.1:0".parse().unwrap(), 65_535, false)
+            .await
+            .unwrap();
+        tokio::spawn(async move {
+            while let Some(connection) = accepted.recv().await {
+                let services = ServiceMultiplexer::new(connection, EndpointRole::Daemon);
+                tokio::spawn(serve_phone_services(services, Arc::default()));
+            }
+        });
+        let route = format!("ws://{}/v1/link", server.local_addr());
+        let invitation =
+            auth.create_invitation(Duration::from_secs(60), vec![route]).await.unwrap();
+        (auth, server, invitation.to_uri().unwrap())
+    });
+    let approver = runtime.spawn(async move {
+        let pending = auth.wait_for_pending(Duration::from_secs(10)).await.unwrap();
+        auth.approve(&pending[0].invitation_id).await.unwrap();
+    });
+
+    let mut error = vec![0 as c_char; 512];
+    let invitation_c = c(&invitation_uri);
+    let terminal_c = c(TERMINAL_ID);
+    // SAFETY: live NUL-terminated strings and a writable error buffer.
     let client = unsafe {
-        cmux_terminal_client_connect_route(
-            route.as_ptr(),
-            state.as_ptr(),
-            device.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
+        cmux_terminal_client_connect_with_timeout(
+            invitation_c.as_ptr(),
+            terminal_c.as_ptr(),
             error.as_mut_ptr(),
             error.len(),
-            1_000,
+            TIMEOUT_MS,
         )
     };
-    assert!(client.is_null());
-    assert!(!error_text(&error).is_empty());
+    assert!(!client.is_null(), "invitation connect failed: {}", error_text(&error));
+    runtime.block_on(approver).unwrap();
+    // SAFETY: live handle, owned exactly once.
+    unsafe { cmux_terminal_client_disconnect(client) };
+    runtime.block_on(async { server.shutdown().await.unwrap() });
 }
 
 /// A trimmed public session snapshot whose ids link one terminal to its

@@ -1,28 +1,6 @@
-//! Route connection: resolving an Iroh or WebSocket route, picking the enrolled daemon and connecting.
+//! Route connection: resolving a WebSocket route, picking the enrolled daemon and connecting.
 
 use super::*;
-
-pub(super) fn resolve_iroh_route(route: &str) -> Result<(Url, BTreeMap<String, String>), String> {
-    let mut endpoint = Url::parse(route).map_err(|error| format!("Iroh route: {error}"))?;
-    if endpoint.scheme() != "iroh" {
-        return Err("route is not an Iroh URL".into());
-    }
-    let node_id =
-        endpoint.host_str().ok_or_else(|| "Iroh route has no node id".to_string())?.to_string();
-    let query = endpoint.query_pairs().into_owned().collect::<Vec<_>>();
-    endpoint.set_query(None);
-    let mut routing = BTreeMap::from([(ROUTING_NODE_ID.into(), node_id)]);
-    for (key, value) in query {
-        let key = match key.as_str() {
-            "node_id" => ROUTING_NODE_ID,
-            "relay" | "relay_url" => ROUTING_RELAY_URL,
-            "direct" | "direct_addrs" => ROUTING_DIRECT_ADDRS,
-            _ => return Err("Iroh route contains an unsupported parameter".into()),
-        };
-        routing.entry(key.into()).or_insert(value);
-    }
-    Ok((endpoint, routing))
-}
 
 /// Pick the enrolled daemon a bare route refers to, the way the sidecar does:
 /// the one whose route hints contain this route, or the only one known.
@@ -101,17 +79,6 @@ pub(super) async fn connect_route_client(
 
     let (transport, endpoint, routing): (ClientTransport, Url, BTreeMap<String, String>) =
         match parsed.scheme() {
-            "iroh" => {
-                let (endpoint, routing) = resolve_iroh_route(route)?;
-                let provider = Arc::new(
-                    IrohProvider::new(IrohProviderConfig {
-                        discovery_n0: true,
-                        ..IrohProviderConfig::default()
-                    })
-                    .map_err(|error| error.to_string())?,
-                );
-                (ClientTransport::Iroh(provider), endpoint, routing)
-            }
             "ws" | "wss" => {
                 let dialer: Arc<dyn Dialer> = match wireguard {
                     Some(net) => Arc::new(WireGuardDialer::new(net)),
@@ -159,15 +126,6 @@ pub(super) async fn connect_route_client(
     getrandom::fill(&mut session_bytes).map_err(|error| error.to_string())?;
     let session = SessionId(session_bytes);
     let group = match &transport {
-        ClientTransport::Iroh(provider) => provider
-            .connect(ConnectRequest {
-                endpoint,
-                session,
-                lane_policy: LanePolicy::Isolated,
-                routing,
-            })
-            .await
-            .map_err(|error| format!("Iroh connect: {error}"))?,
         ClientTransport::Direct(provider) => provider
             .connect(ConnectRequest {
                 endpoint,
