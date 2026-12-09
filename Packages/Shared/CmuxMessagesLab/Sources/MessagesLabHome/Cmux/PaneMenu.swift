@@ -220,10 +220,37 @@ extension ChatController {
         }
     }
 
+    /// Clamps `body` into `bounds` as a non-empty anchor rect so the share picker stays inside
+    /// the chat pane even if the message bubble is partially scrolled out of view.
+    static func shareAnchorRect(for body: CGRect, in bounds: CGRect) -> CGRect? {
+        guard bounds.width > 0, bounds.height > 0,
+              bounds.origin.x.isFinite, bounds.origin.y.isFinite,
+              bounds.width.isFinite, bounds.height.isFinite else { return nil }
+        if body.origin.x.isFinite, body.origin.y.isFinite, body.width.isFinite, body.height.isFinite {
+            let visible = body.intersection(bounds)
+            if !visible.isNull, visible.width > 0, visible.height > 0 {
+                return visible
+            }
+            let width = min(1, bounds.width), height = min(1, bounds.height)
+            let x = min(max(body.midX, bounds.minX), bounds.maxX - width)
+            let y = min(max(body.midY, bounds.minY), bounds.maxY - height)
+            return CGRect(x: x, y: y, width: width, height: height)
+        }
+        let width = min(1, bounds.width), height = min(1, bounds.height)
+        return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
+    }
+
+    /// Below the bubble in `host`'s coordinate orientation (`maxY` when flipped, `minY` otherwise).
+    static func sharePreferredEdge(isFlipped: Bool) -> NSRectEdge {
+        isFlipped ? .maxY : .minY
+    }
+
     func share(_ hit: MessagesWindowView.Hit) {
         let items = Self.shareItems(hit)
-        guard !items.isEmpty else { return }
-        NSSharingServicePicker(items: items).show(relativeTo: hit.body, of: host, preferredEdge: .minY)
+        guard !items.isEmpty, host.window != nil,
+              let rect = Self.shareAnchorRect(for: hit.body, in: host.bounds) else { return }
+        NSSharingServicePicker(items: items).show(relativeTo: rect, of: host,
+                                                 preferredEdge: Self.sharePreferredEdge(isFlipped: host.isFlipped))
     }
 
     // MARK: Picker chrome

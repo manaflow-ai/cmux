@@ -42,7 +42,7 @@ extension FilesPaneView {
             menu.addItem(item(FilesStrings.copyPath, "link", #selector(menuCopyPath)))
             if let entry, let fileMenu {
                 let url = entry.url
-                menu.addItem(fileMenu.shareItem { url })
+                menu.addItem(fileMenu.shareItem(anchorView: self) { url })
             }
         }
         menu.addItem(item(FilesStrings.paste, "doc.on.clipboard", #selector(menuPaste)))
