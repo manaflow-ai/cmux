@@ -73,7 +73,7 @@ final class SidebarMotionProbe {
 
     /// Each row key's report name, made once per key: `String(describing:)` of an enum with payloads reflects
     /// (`Mirror`), and four calls per row per frame were most of the probe's main-thread time (Time Profiler,
-    /// cmux21 at 120 Hz: 400-720 ms of `String(describing:)` over 5 sidebar row presses, SIDEBAR ROWS STATUS 15277).
+    /// a fleet host at 120 Hz: 400-720 ms of `String(describing:)` over 5 sidebar row presses, SIDEBAR ROWS STATUS 15277).
     private var names: [SidebarRowKey: String] = [:]
 
     private func name(of key: SidebarRowKey) -> String {

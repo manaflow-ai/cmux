@@ -2827,14 +2827,17 @@ if [ ! -f scripts/ci/pr_status.py ]; then
   echo "::notice title=link::the base has no scripts/ci/pr_status.py; skipped"
   exit 0
 fi
-feed_url="${FEED_URL:-https://cmux-lawrences-mac-mini.tail137216.ts.net:18443/feed/}"
+# FEED_URL (repository variable HQ_FEED_URL) is the team's HQ feed; with none, the line has no feed card link.
+feed_url="${FEED_URL:-}"
+feed_card=""
+if [ -n "$feed_url" ]; then feed_card="[HQ feed card](${feed_url}?pr=${PR}&view=all) · "; fi
 repo_url="$SERVER/$REPOSITORY"
 ref_query=$(jq -rn --arg q "branch:$HEAD_REF" '$q|@uri')
 # The branch keeps reload-build's cache warm; a name that is not shell-safe to paste falls back to the SHA.
 build_ref=$HEAD_SHA
 if [[ "$HEAD_REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then build_ref=$HEAD_REF; fi
 cat > "$RUNNER_TEMP/review-link.md" <<EOF
-Review [\`${HEAD_SHA:0:7}\`]($repo_url/commit/$HEAD_SHA): [HQ feed card](${feed_url}?pr=${PR}&view=all) · [gallery before/after runs]($repo_url/actions/workflows/gallery-advisory.yml?query=$ref_query) · [checks]($repo_url/pull/$PR/checks?sha=$HEAD_SHA)
+Review [\`${HEAD_SHA:0:7}\`]($repo_url/commit/$HEAD_SHA): ${feed_card}[gallery before/after runs]($repo_url/actions/workflows/gallery-advisory.yml?query=$ref_query) · [checks]($repo_url/pull/$PR/checks?sha=$HEAD_SHA)
 <details><summary>App of this head (app.zip, kept 1 day)</summary>
 
 \`gh workflow run reload-build.yml -R $REPOSITORY --ref feat-cmux-next -f tag=pr$PR -f ref=$build_ref -f platform=macos -f backend_mode=local\`

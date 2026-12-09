@@ -227,7 +227,7 @@ import Testing
                                     "send (2 lines, morph)"]
 
     /// The macOS major `Golden/home-motion.ndjson` was recorded on; every other major reads and
-    /// writes `Golden/home-motion-macosN.ndjson` (macOS 26: the fleet's aws-m4pro-5...9 hosts).
+    /// writes `Golden/home-motion-macosN.ndjson` (macOS 26: the fleet's cloud Mac hosts).
     static let defaultGoldenMajor = 27
 
     /// The golden for the macOS this test runs on.

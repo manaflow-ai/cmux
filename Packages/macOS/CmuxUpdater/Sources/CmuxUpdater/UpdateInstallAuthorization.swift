@@ -8,7 +8,7 @@ import Foundation
 /// account cannot give a new file the bundle's owner and group. Its launcher then calls
 /// `AuthorizationCopyRights` with interaction allowed on the main queue as the update's extraction starts: the
 /// main thread waits for the password dialog, and on a Mac nobody is at it waits for good. The app then answers
-/// nothing, a logout's quit Apple event included (cmux25, 2026-11-28: a NIGHTLY copy's main thread waited from
+/// nothing, a logout's quit Apple event included (a fleet host, 2026-11-28: a NIGHTLY copy's main thread waited from
 /// 10:07:17 to 11:01:54; loginwindow stopped the logout with "Unresponsive Application", so the macOS update it
 /// was to install was not installed).
 ///

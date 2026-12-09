@@ -19,7 +19,7 @@
 #   the script ends. Never a host-shared fixed path: explicit
 #   precompiled modules are keyed by compile arguments, not header content, so
 #   a kept host-wide DerivedData reused modules built from an older xcframework
-#   header (check-release-compile.sh failed this way on cmuxs-Mac-mini-4,
+#   header (check-release-compile.sh failed this way on a fleet host,
 #   2026-10-06). A caller's path (the glaeda job's per-runner cache) builds
 #   incrementally and is kept. Before its build the binary-module guard
 #   (scripts/ci/swiftpm-binary-module-guard.sh, xcode_binary_module_guard)

@@ -6,7 +6,7 @@ import CmuxNextDesign
 import CmuxNextTestSupport
 import Testing
 
-/// RESIZE P0 4 (m50 item 2, cmux21 120 Hz, build ad9c5d17): the frame that holds a keyboard resize press misses its
+/// RESIZE P0 4 (m50 item 2, a fleet host 120 Hz, build ad9c5d17): the frame that holds a keyboard resize press misses its
 /// refresh with 10-34 view layouts in it, and every spring frame after it lays out 10-23 views. The Chrome model: a
 /// motion frame lays out only the boxes whose size changes; everything else keeps its layout (CLAUDE.md: a layout per
 /// animation frame that changes nothing is a bug).

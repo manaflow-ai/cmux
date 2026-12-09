@@ -1004,7 +1004,7 @@ async fn a_prompt_that_names_its_sender_records_it_as_that_agents_message() {
 }
 
 /// The person's own `acpmux send` from a terminal names the machine it ran on: the recorded client
-/// says it, so the pane shows "via CLI on big-red" under their prompt (Leo, 2026-10-24). An agent's
+/// says it, so the pane shows "via CLI on a fleet host" under their prompt (Leo, 2026-10-24). An agent's
 /// message names its sender instead, and a value that is no host name is dropped.
 #[tokio::test]
 async fn the_persons_own_cli_send_records_the_machine_it_ran_on() {

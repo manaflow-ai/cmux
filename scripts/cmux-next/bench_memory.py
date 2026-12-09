@@ -2206,7 +2206,7 @@ def control_socket(bundle: str, pid: int, dirs: list[str]) -> str | None:
 # $TMPDIR/../X/<bundle id>.code_sign_clone/ (about 1 GB); after the app quits, this
 # helper (`<app>/Contents/MacOS/<exe> --type=code-sign-clone-cleanup`) removes the
 # clone about 1 s later. Ended with the app, it leaves the clone until reboot: 29 GB
-# on cmux18 (2026-11-02). A teardown lets it finish, up to CLONE_CLEANUP_WAIT_S.
+# on a fleet host (2026-11-02). A teardown lets it finish, up to CLONE_CLEANUP_WAIT_S.
 CLONE_CLEANUP = "--type=code-sign-clone-cleanup"
 CLONE_CLEANUP_WAIT_S = 15
 
@@ -2591,7 +2591,7 @@ def launch(bundle: str, config: dict, extra_env: dict | None = None, direct: boo
         subprocess.run(argv + ["-a", bundle], check=True, timeout=60)
         launch_how = "open"
         # `open` returns 0 and starts nothing when this process is outside the account's GUI launchd session (a fleet
-        # step: the minis, and cmux34 on 2026-11-29 with cmux on its console, step 819e703d). Unless the run asked
+        # step: the minis, and a fleet host on 2026-11-29 with cmux on its console, step 819e703d). Unless the run asked
         # for `open` itself, fall back to a direct child, which run_sample attributes the same way (webkit_owned),
         # and say so: the row records it as launch "direct-after-open".
         if os.environ.get("CMUX_BENCH_LAUNCH") != "open" and not wait_started(binary, OPEN_START_S):

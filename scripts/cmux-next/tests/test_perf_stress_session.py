@@ -540,7 +540,7 @@ class ChatTests(Case):
                         "a chat that never came is named, not hidden by a stand-in page")
 
     def test_a_terminal_after_a_provisional_chat_opens_beside_a_tab_the_daemon_has(self):
-        # cmux20-bench, 2026-10-28 (150eaffb): newSurface aimed at the pane's selected tab, the new chat still
+        # a fleet host, 2026-10-28 (150eaffb): newSurface aimed at the pane's selected tab, the new chat still
         # under its pending_tab_ id, was refused ("No tab matches pending_tab_..."), and STRESS stopped at the
         # measured workspace's first pane.
         app = FakeApp(chat="provisional")

@@ -176,7 +176,7 @@ helper. The Observation errors at 13 do not have a shim of that kind.
 ## Exact measurement at floor 14 (2026-10-10, all modules)
 
 `scripts/measure/macos-floor.sh 14 14 15` on the fleet (cmux-ci step
-9046e5f9450defe5ec9d2056, aws-m4pro-2, feat-cmux-next 1fbb4b2d8662, after
+9046e5f9450defe5ec9d2056, a fleet host, feat-cmux-next 1fbb4b2d8662, after
 CmuxNextCompat landed but before the App/AgentPane import swap). Pass 1 built
 every module; pass 2 checked all 70 modules. 620 unique errors at 14, 155 at
 15:

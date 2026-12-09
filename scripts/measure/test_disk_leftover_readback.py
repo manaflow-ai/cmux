@@ -32,7 +32,7 @@ class ReadbackTest(unittest.TestCase):
             self.assertRegex(r.stdout, r"(?m)^host=\S+ free_gib=\S+ aside_trees=1 ")
 
     def test_it_names_the_largest_directories_of_each_home(self) -> None:
-        # 2026-11-29: lent cmux16 sat at 17.8-21.3 GiB free of 228 with no leftover tree, and no operator could ssh
+        # 2026-11-29: lent a fleet host sat at 17.8-21.3 GiB free of 228 with no leftover tree, and no operator could ssh
         # in to du it. The census must say where the space is: the largest top-level directories of each home.
         with tempfile.TemporaryDirectory() as t:
             home = Path(t, "home")

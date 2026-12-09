@@ -4,8 +4,8 @@
 // Leo, 2026-11-02, on that capture: "these tool call spacing things are still weird". The
 // received line is a one-line row like any tool row (leo-workspace design/chat-transcript.md, "One-line
 // row pitch"; design/transcript-spacing.md): the same 22px line and text size, its mark on the shared
-// icon column, the sender named once ("merge-timeout · lane-vm-01", never "lane-vm-01/merge-timeout
-// · lane-vm-01"), and the footer's room above it (transcriptSpacing.ts `footer-to-next`).
+// icon column, the sender named once ("merge-timeout · a fleet host", never "a fleet host/merge-timeout
+// · a fleet host"), and the footer's room above it (transcriptSpacing.ts `footer-to-next`).
 //
 // CMUX_TRANSCRIPT_RECEIVED_LOG=1 logs what it measured.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";

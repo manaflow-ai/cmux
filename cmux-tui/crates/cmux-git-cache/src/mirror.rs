@@ -161,7 +161,7 @@ async fn run_watched(
 /// Kills a git and everything it started, then reaps it. `git fetch` runs `git-remote-https` and
 /// `git index-pack` as children; SIGKILL to `git` alone left them running, and each wrote its
 /// `objects/pack/tmp_pack_*` on after `clear_partial_writes` had already looked, so the file
-/// stayed for good (fs-agent-lane-24, 2026-11-26: seven of them, 7.9 GB, in one mirror). The
+/// stayed for good (a fleet host, 2026-11-26: seven of them, 7.9 GB, in one mirror). The
 /// group goes first, while the leader is unreaped and its group id still ours.
 fn stop_with_group(child: &mut cmux_process::Child) {
     #[cfg(unix)]
@@ -287,7 +287,7 @@ fn clear_partial_writes_older(dir: &Path, older_than: Duration) -> (u64, u64) {
 /// `git fetch` indexes the pack it downloaded under a `fetch-pack PID on HOST` lock and drops the
 /// lock once the refs are written; a fetch killed in between (the fill's 30-minute bound came
 /// during its connectivity walk) leaves the whole, indexed pack locked and no ref reaching it.
-/// fs-agent-lane-34, 2026-11-27: two such 16 GB packs of manaflow-ai/cmux, a mirror with no refs,
+/// a fleet host, 2026-11-27: two such 16 GB packs of manaflow-ai/cmux, a mirror with no refs,
 /// 31 GiB of a 252 GB disk, and each fill downloaded the whole repository again. A lock is stale
 /// when its process is gone from this host or it names another host (a VM made from an image);
 /// any other `.keep` (an operator's, git's own) stays.
@@ -423,7 +423,7 @@ enum Fetched {
 /// After a fetch that did not finish: whether the floor ended it, read before its partial pack is
 /// cleared, then the partial writes cleared. Read after the clear, the space the stopped pack held
 /// is free again and the floor's stop read as room: `fill_later` then started the same whole
-/// download on the next miss, every ~15 min, for good (fs-agent-lane-24, 2026-11-27: a 12 GiB
+/// download on the next miss, every ~15 min, for good (a fleet host, 2026-11-27: a 12 GiB
 /// `tmp_pack` of manaflow-ai/cmux written, stopped at the floor and cleared, again and again).
 fn after_stop(dir: &Path, has_room: impl Fn(&Path) -> bool) -> Fetched {
     let room = has_room(dir);
@@ -1146,7 +1146,7 @@ impl Mirrors {
 /// How a filled mirror's packs are rewritten after a fill. Every fill of a filled mirror adds
 /// one increment pack (gcp-codex-lane-5, 2026-11-28: 72 in 8 hours, 3.5 GiB beside the 17 GiB
 /// pack), and `gc.auto=0` means git never rolls them up; a whole kept or refetched clone adds
-/// the repository again (fs-agent-lane-20: 77.7 GB for a 17 GiB repository).
+/// the repository again (a fleet host: 77.7 GB for a 17 GiB repository).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Consolidate {
     None,
@@ -1265,7 +1265,7 @@ mod tests {
         let mut lane5 = vec![17 * G];
         lane5.extend(std::iter::repeat_n(50 * M, 72));
         assert_eq!(consolidation(&lane5), Consolidate::Geometric);
-        // fs-agent-lane-20: the repository several times over.
+        // a fleet host: the repository several times over.
         assert_eq!(consolidation(&[17 * G, 17 * G, 17 * G, 16 * G]), Consolidate::Full);
         assert_eq!(consolidation(&[17 * G, 5 * G]), Consolidate::Full);
     }
@@ -1388,7 +1388,7 @@ mod tests {
         assert!(!keep_is_stale(&format!("fetch-pack {} on {here}", i32::MAX), None));
     }
 
-    /// fs-agent-lane-34, 2026-11-27: a fill cut after `index-pack` left a 16 GB pack under its
+    /// a fleet host, 2026-11-27: a fill cut after `index-pack` left a 16 GB pack under its
     /// `fetch-pack` lock. The clear drops the lock and nothing else, so a repack can drop the pack.
     #[test]
     fn a_cut_fetchs_lock_goes_and_its_pack_stays() {

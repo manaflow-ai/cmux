@@ -1203,7 +1203,7 @@ pub(super) fn inventory_run(
 /// Installs `acpmux-update.timer` ([`install_script`]) on this host when it
 /// is not running and the daemon runs under `acpmux.service` in a user
 /// manager that lingers: what an update's restart does (`linux_restart`), for
-/// a host whose binary is already the channel's. fs-agent-lane-44 to 47
+/// a host whose binary is already the channel's. a fleet host to 47
 /// (2026-11-27) got acpmux and `acpmux.service` from their image, never from
 /// an acpmux restart, so they had no timer; every `host self-update` found
 /// the binary current and installed nothing, and the hosts never followed

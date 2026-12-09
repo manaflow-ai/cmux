@@ -186,7 +186,7 @@ covers the repo (one repo, at most 1 h, never at rest); the person's own login s
 6. **Webhook fan-out stops at one failure.** `provider-hook.ts:35-39` awaits each team's ingest in turn without a
    per-link catch. GitHub's redelivery recovers it (ingest is idempotent by delivery id).
 
-7. **A running app days older than the installed one answers for it.** On Leo's account (2026-11-21, air-blue)
+7. **A running app days older than the installed one answers for it.** On Leo's account (2026-11-21, a fleet host)
    `cmux chat --on vm:new --harness claude --no-folder --wait` was refused in 393 ms with a login-consent message
    the code dropped on 11-17 (#40159). The installed NIGHTLY (4487759453601) has no such refusal and its probe
    passes; the running NIGHTLY process had started 11-16 and never relaunched after the update. Not a Cloud bug:

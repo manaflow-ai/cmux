@@ -16,7 +16,7 @@ import OSLog
 /// acpmux client never connected; connected: acpmux never answered the chat's read). `seen` says
 /// whether the pane was on screen when the line was written, and `session=none` marks a page with
 /// no chat yet (a New Tab page or a parked spare): Leo's opens are `seen=true` with a session. The
-/// first NIGHTLY read (air-blue, 2026-11-29) had 10 of its 11 lines from such pages, its one
+/// first NIGHTLY read (a fleet host, 2026-11-29) had 10 of its 11 lines from such pages, its one
 /// `not loaded` among them, so a count over every line said nothing about the chats he opened.
 /// `launch_ms` is how long after the app's process started the open began (`unknown` when the
 /// kernel would not say): the 11-30 read had every open cold and painted in 6.4 s, all within

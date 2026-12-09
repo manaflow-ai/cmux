@@ -6,7 +6,7 @@ import Testing
 /// Every new terminal view (a new tab, a split, a reopen, a workspace switch that makes its
 /// terminals again) built a status label and showed it for "Starting…" with its opacity held
 /// at 0 until the label's wait ended. Each unhide makes AppKit walk the window's views for cursor
-/// rects: 12.5 ms of main thread a HEAVY workspace switch on cmux23 (STATUS 8158), for a label
+/// rects: 12.5 ms of main thread a HEAVY workspace switch on a fleet host (STATUS 8158), for a label
 /// that never appears when the attach answers within its wait (the usual case).
 @MainActor @Suite struct TerminalStatusBannerLazyTests {
     static func banners(in view: NSView) -> [TerminalStatusBanner] {

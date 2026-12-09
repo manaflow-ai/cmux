@@ -10,7 +10,7 @@ import ObjectiveC
 /// Before the list the start walked every view of every displayed pane and cast each one to the protocol. A view class's
 /// first cast scans every conformance record in the app's images (`swift_conformsToProtocolMaybeInstantiateSuperclasses`),
 /// so the first resize of a launch paid once for each class in its panes: 7-8 ms of the first window drag's start, between
-/// the press and the first drag event, against 0-1 ms for later drags (1 ms samples, cmux18, 2026-11-28). A pane opened
+/// the press and the first drag event, against 0-1 ms for later drags (1 ms samples, a fleet host, 2026-11-28). A pane opened
 /// later paid again for its new classes.
 ///
 /// The list is the window's, not a layout root's: a pane moved to another workspace of the same window keeps its window

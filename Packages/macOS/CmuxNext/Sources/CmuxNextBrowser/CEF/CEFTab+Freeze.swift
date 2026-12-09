@@ -1,7 +1,7 @@
 import Foundation
 
 /// A hidden Chromium page frozen through the page lifecycle: its timers, tasks and rendering stop
-/// until it thaws. On cmux14 this cut a hidden renderer's energy by about 90 %.
+/// until it thaws. On a fleet host this cut a hidden renderer's energy by about 90 %.
 ///
 /// From fork API 29 through `WebContents::SetPageFrozen` (`cmux_shim_tab_set_frozen`), which opens
 /// no DevTools session, so the tab's renderer stays shareable; it freezes hidden pages only.

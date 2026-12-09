@@ -62,7 +62,7 @@ public final class ExternalLinkGate {
         _ = run()
     }
 
-    /// The hosts of acpmux peer URLs (`ssh://cosmic-gray`, from `_acpmux/peers`), for ``knownHosts``.
+    /// The hosts of acpmux peer URLs (`ssh://a fleet host`, from `_acpmux/peers`), for ``knownHosts``.
     public nonisolated static func peerHosts(_ urls: [String]) -> [String] {
         urls.compactMap { text in
             guard let url = URL(string: text), url.scheme?.lowercased() == "ssh", let host = url.host(percentEncoded: false), !host.isEmpty else { return nil }

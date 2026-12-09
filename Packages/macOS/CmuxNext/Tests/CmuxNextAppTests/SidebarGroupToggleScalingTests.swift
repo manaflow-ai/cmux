@@ -151,7 +151,7 @@ import Testing
     /// The budget measures the toggle's own work, not the time its thread waits: other work on the host (another
     /// app, the next job on a shared fleet runner) delays the main thread without adding to the toggle's cost. Timed
     /// by the wall clock, a 1 ms toggle at 10,000 workspaces read 70-90 ms at p90 while threads at the highest QoS
-    /// took every core (aws-m4pro-1, 2026-10-21). A toggle that waits 20 ms stands in for those delays here.
+    /// took every core (a fleet host, 2026-10-21). A toggle that waits 20 ms stands in for those delays here.
     @Test(.disabled("Quarantined: on slow-compositor runners a plain toggle is over 8 ms unscaled, https://github.com/manaflow-ai/cmux/issues/30976"))
     func aToggleThatWaitsCostsOnlyItsOwnWork() {
         let h = Self.make(100)

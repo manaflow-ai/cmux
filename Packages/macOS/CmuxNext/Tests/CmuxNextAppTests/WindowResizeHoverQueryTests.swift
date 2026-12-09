@@ -5,7 +5,7 @@ import AppKit
 import Testing
 
 /// WINDOW RESIZE 2 (Chrome parity row 5): a step of a window edge drag has one refresh (8.33 ms at 120 Hz) of main
-/// thread time. A sample of a live corner drag with Home content (aws-m4pro-8, Release build of c9dcb70662f8, 4 drags)
+/// thread time. A sample of a live corner drag with Home content (a fleet host, Release build of c9dcb70662f8, 4 drags)
 /// showed a window server round trip in each step, more than one time: the layout moved a divider under the pointer
 /// (`ScreenContentView.applyPresentation` -> `ScreenDividers.refreshHover`), and the overlay's catcher sync asked
 /// again (`WindowOverlayLayer.syncCatchers` -> `LayoutRootView.refreshDividerHover`). Each ask is

@@ -193,7 +193,7 @@ class IosLiveBrokerTransport(unittest.TestCase):
         self.assertIn("args=swift tester", r.stdout)
 
     def test_shot_comes_back_in_parts_when_rsync_cannot(self) -> None:
-        # The relay carries no stdin, so `rsync -e reach` fails (fs-agent-lane-61, 2026-12-01: "the broker relay carries
+        # The relay carries no stdin, so `rsync -e reach` fails (a fleet host, 2026-12-01: "the broker relay carries
         # no stdin, and this command has some; nothing was run"); the shot comes over host_sh, each answer under the
         # relay's 262144-byte stdout cap.
         out = self.tmp / "shot.png"

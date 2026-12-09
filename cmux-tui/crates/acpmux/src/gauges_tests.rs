@@ -232,7 +232,7 @@ fn host_overload_reads_the_load_average_against_the_cores() {
 /// macOS wakes a tokio sleep late with no work at all: on a 12-worker runtime, a 10 ms sleep came
 /// back 3.7 ms late (p50) and sleeps of 10-160 ms up to 6.7 ms late (cmux-lawrence, 2026-11-24). Read
 /// as a block, every 10 ms wake reset the quiet span, so the canary never backed off and each
-/// acpmux daemon woke about 150 times a second at idle (cmux20-bench, step 7289b85b).
+/// acpmux daemon woke about 150 times a second at idle (a fleet host, step 7289b85b).
 #[test]
 fn the_canary_backs_off_through_macos_timer_slack() {
     let ms = Duration::from_millis;
@@ -334,7 +334,7 @@ fn a_backed_off_canary_wakes_no_runtime_worker() {
     assert_eq!(before, after, "a worker woke on a quiet runtime: {status}");
     assert!(status["samples"].as_u64().unwrap() >= 1, "the watch recorded no look: {status}");
     // No lag. The watch's first look can land while a worker still runs the canary's own start
-    // and wake it once (0.04 ms on cmux32): that is a poll, not a block.
+    // and wake it once (0.04 ms on a fleet host): that is a poll, not a block.
     assert!(status["maxMs"].as_f64().unwrap() < 5.0, "{status}");
     assert_eq!(status["periodMs"], CANARY_IDLE_PERIOD.as_millis() as u64, "{status}");
 }
@@ -363,7 +363,7 @@ fn an_idle_worker_keeps_the_worker_lag_small() {
 }
 
 /// The watch looked every 4 s on a runtime whose workers all slept: 0.25 wakes a second in each
-/// idle daemon, the app's and Chief's (cmux20-bench 2026-12-02, System Trace of an idle daemon:
+/// idle daemon, the app's and Chief's (a fleet host 2026-12-02, System Trace of an idle daemon:
 /// `lag-canary` ran 11 times in 40 s, more than every other thread together). Parked workers
 /// run nothing that can block, so the watch sleeps until one wakes, and a quiet runtime records
 /// one look, not one per period.

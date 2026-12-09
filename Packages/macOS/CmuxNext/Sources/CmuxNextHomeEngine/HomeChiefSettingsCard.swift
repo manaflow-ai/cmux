@@ -6,7 +6,7 @@ import CmuxNextCompat
 /// picture is kept. A switch between Home conversations builds a new Home (`HomeHostView`), and the
 /// card made with it (the popover's own panel window, some 30 controls, an engine read)
 /// cost every switch a main-thread turn for a card most conversations never open (the perf budget's
-/// main.turn.motion row, anim-perf chat-open/next/prev: 100 to 116 ms against 8.33 ms on cmux20-bench).
+/// main.turn.motion row, anim-perf chat-open/next/prev: 100 to 116 ms against 8.33 ms on a fleet host).
 @MainActor
 public final class HomeChiefSettingsCard {
     /// The popover, once made.

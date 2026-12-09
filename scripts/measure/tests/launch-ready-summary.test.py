@@ -198,7 +198,7 @@ class PrimeAnchorTests(unittest.TestCase):
     """Every launch after the priming one is judged against the priming launch's front, the preruns included."""
 
     def test_recorded_front_change_at_the_first_prerun_fails_every_launch(self):
-        # cmux#44491's drop-one, head arm (launch-ready on cmux17, 2026-11-18): the prime left Home in workspace
+        # cmux#44491's drop-one, head arm (launch-ready on a fleet host, 2026-11-18): the prime left Home in workspace
         # 1b6a8f6d tab 1644489e; the first relaunch (full1) opened a new workspace a30987fb tab 78f29802 and every
         # launch after reopened that one. Compared with the launch before, it read "LR-REOPENED head 5/5".
         prime = {"workspace": "1b6a8f6d", "tab": "1644489e", "page": "home-dock", "home": True, "top_page": None,

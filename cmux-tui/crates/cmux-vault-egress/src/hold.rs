@@ -32,7 +32,7 @@
 //! A 401 from the hub is held too, for [`Timings::auth_budget`] from the first
 //! one: a joined machine's credential is valid, and the hub refused it only
 //! while its own check failed (2026-11-29 02:08Z, three lanes on
-//! fs-agent-lane-28 ended as signed out while 25 others on the same machine
+//! a fleet host ended as signed out while 25 others on the same machine
 //! kept working). Before each retry the headers are substituted afresh from
 //! the placeholders Claude sent ([`Fresh`]), so a credential the machine
 //! rotated or re-read in the meantime goes out. Each such wait is a

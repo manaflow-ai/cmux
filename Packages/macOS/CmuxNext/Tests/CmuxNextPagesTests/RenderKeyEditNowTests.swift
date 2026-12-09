@@ -5,7 +5,7 @@ import WebKit
 
 /// Leo, 2026-11-12: typing should feel like nothing as chats grow. WebKit drew a key's edit only at
 /// the display's next refresh (the agent chat's own engine: keydown to frame p95 17 ms at 60 Hz on
-/// aws-m4pro-7, Chromium 9.1). A first-party page's web view now asks WebKit to render right behind
+/// a fleet host, Chromium 9.1). A first-party page's web view now asks WebKit to render right behind
 /// each key down, once, with no timer.
 @MainActor
 struct RenderKeyEditNowTests {

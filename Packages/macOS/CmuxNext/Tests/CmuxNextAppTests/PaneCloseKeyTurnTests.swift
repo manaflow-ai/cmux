@@ -8,7 +8,7 @@ import Testing
 
 /// CLOSE VARIANTS 4 (the long frame of a close): the key's own turn of a pane close (`PaneController.showPaneClose`).
 ///
-/// The 120 Hz profile (xctrace Time Profiler + os_signpost, cmux24, macOS 27.0, 20 real Cmd-W closes of a split pane's last tab,
+/// The 120 Hz profile (xctrace Time Profiler + os_signpost, a fleet host, macOS 27.0, 20 real Cmd-W closes of a split pane's last tab,
 /// base 4a16196d) put the long frame in the key's own update cycle (main p50 19.8 ms, p95 25.8 ms). In it the key's turn
 /// presented the layout (`syncWithModel` -> `syncScroll` -> `applyPresentation`: every pane host laid out,
 /// each terminal placed, the overlay synced, 2.0 + 0.55 ms), and then, in 20 of 20 closes, the display-link tick ran in the

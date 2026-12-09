@@ -1,13 +1,13 @@
 # cmux-next INTERNAL iOS TestFlight builder
 
-> **Moved 2026-10-25.** All nine M6 minis (cmux16..cmux24) are reserved for the cmux Performance Lead
+> **Moved 2026-10-25.** All nine M6 minis (a fleet host..a fleet host) are reserved for the cmux Performance Lead
 > (Lawrence). The INTERNAL iOS archive now runs on cmux9s (M4 Pro, runner `cmux9s-mac-mini-ios-internal`, `CI_IOS_INTERNAL_RUNNER=glaeda-runner-cmux9s-mac-mini-ios-internal`). Install with `scripts/ci/ios-internal-builder-install.sh HOST`; the old M6 runner is removed.
 
 Owner: Chief subagent "iOS internal TestFlight builder" (2026-10-20). User ask:
 "a builder for cmux-next cmux INTERNAL iOS ... that just keeps on churning out
 new testflight builds, similar to what we have for the mac app".
 
-Sibling: `plans/cmux-next/nightly-builder-DESIGN.md` (the Mac nightly on cmux22).
+Sibling: `plans/cmux-next/nightly-builder-DESIGN.md` (the Mac nightly on a fleet host).
 
 ## What exists today (2026-10-20)
 
@@ -32,14 +32,14 @@ Sibling: `plans/cmux-next/nightly-builder-DESIGN.md` (the Mac nightly on cmux22)
 
 ## Decision
 
-1. **Host: `cmux23`** (Apple M6, 16 GB, 141 GB free, macOS 27, Xcode 26.6,
+1. **Host: `a fleet host`** (Apple M6, 16 GB, 141 GB free, macOS 27, Xcode 26.6,
    user `cmux`). It was a held worker: no GitHub runners, not in the cmux-ci
-   controller pool, idle (load 1.1). Not cmux22: it runs the Mac nightly, and
-   two Xcode builds at once on 16 GB would slow the nightly. cmux17, 18, 19 and
-   24 run pool runners; cmux20 is the benchmark host; cmux21 has 58 GB free.
+   controller pool, idle (load 1.1). Not a fleet host: it runs the Mac nightly, and
+   two Xcode builds at once on 16 GB would slow the nightly. a fleet host, 18, 19 and
+   24 run pool runners; a fleet host is the benchmark host; a fleet host has 58 GB free.
    The reservation is recorded in cmuxterm-hq `build-fleet/FLEET-MEMBERSHIP.md`
-   and `fleet.json` (`excluded_workers`), like cmux22.
-2. **One GitHub Actions runner on cmux23, used only for this job.** Name
+   and `fleet.json` (`excluded_workers`), like a fleet host.
+2. **One GitHub Actions runner on a fleet host, used only for this job.** Name
    `cmux23-ios-internal`, labels (no default labels):
    `glaeda-runner-cmux23-ios-internal`, `glaeda-ios-internal-next`. The archive
    job asks for `glaeda-runner-cmux23-ios-internal` (repo variable
@@ -120,7 +120,7 @@ Sibling: `plans/cmux-next/nightly-builder-DESIGN.md` (the Mac nightly on cmux22)
 8. **Internal testers only.** Every upload passes `--internal-only`
    (`testFlightInternalTestingOnly`), so the build can never go to an external
    group. "What to Test" lists what changed since the last upload (below).
-9. **Warm cache on cmux23.** `CMUX_MOBILE_BUILDS_ROOT=~/cmux-mobile-builds` persists between
+9. **Warm cache on a fleet host.** `CMUX_MOBILE_BUILDS_ROOT=~/cmux-mobile-builds` persists between
    builds: `.cache/xcframework/<key>` (the Rust `CmuxMobileLinkFFI.xcframework`, keyed by
    the Rust tree SHAs), `.cache/cmux-mobile-rust-target` (cargo), `.cache/spm`
    (SwiftPM checkouts). Each archive starts DerivedData empty (the script's
@@ -165,7 +165,7 @@ a signing secret (`scripts/ci/ios_internal_notes.py`, tests in
 
 ## The launchd watch loop (`ios_internal_builder.py watch`)
 
-LaunchAgent `ai.manaflow.ios-internal-builder.watch` on cmux23, every 60 s:
+LaunchAgent `ai.manaflow.ios-internal-builder.watch` on a fleet host, every 60 s:
 runner listener alive (`ai.manaflow.ios-internal-builder.runner`, `KeepAlive`),
 free disk, the newest build runs (public API, every 5 min), and
 `feat-cmux-next` head. Writes
@@ -177,19 +177,19 @@ free, and only while no build runs (no `Runner.Worker`, `testflight-build.sh` or
 `build-xcframework.sh` process), it also trims caches, moving each into `.trash` first: the pre-rename `~/cnx-ios-builds`,
 every `.work` folder (failed builds' source and DerivedData), xcframeworks beyond the
 newest 3 keys, and the cargo target (rebuilt only on an xcframework cache miss).
-SwiftPM checkouts stay. `~/cmux-mobile-builds` on cmux23 belongs to this builder only. The admission hook does the same trim once before it refuses
-an archive job for disk, then checks again. (cmux23 fell to 39.9 GiB free on
+SwiftPM checkouts stay. `~/cmux-mobile-builds` on a fleet host belongs to this builder only. The admission hook does the same trim once before it refuses
+an archive job for disk, then checks again. (a fleet host fell to 39.9 GiB free on
 2026-10-22 and refused every archive job; the old root and failed builds' `.work`
 had no cleanup.)
 
 ```bash
-ssh cmux23 'python3 ~/ios-internal-builder/ios_internal_builder.py status'
+ssh a fleet host 'python3 ~/ios-internal-builder/ios_internal_builder.py status'
 ```
 
 ## Fallback
 
 - Unset repo variable `CI_IOS_INTERNAL_RUNNER` and the archive runs on
-  GitHub-hosted `macos-26` instead of cmux23 (no warm cache).
+  GitHub-hosted `macos-26` instead of a fleet host (no warm cache).
 - Manual retries dispatch `ios-internal-nightly.yml` on the admin-only
   `rc/cnx-ios-builder` ref. There is no second branch-controlled signing lane;
   timestamp build numbers remain monotonic within the serialized builder.
@@ -208,7 +208,7 @@ ssh cmux23 'python3 ~/ios-internal-builder/ios_internal_builder.py status'
   failed every nightly's signing from 2026-11-24 until it moved;
   `tests/test_testflight_build_checkers.py`).
 - After `scripts/ci/ios_internal_builder.py` changes, copy it to the mini:
-  `scp scripts/ci/ios_internal_builder.py cmux23:ios-internal-builder/` (the
+  `scp scripts/ci/ios_internal_builder.py a fleet host:ios-internal-builder/` (the
   admission hook and watch loop run that copy; a stale copy refuses jobs).
 - The trigger does not retry a head that failed for 12 hours, and backs off
   while builds keep failing (rule 5); to build at once, dispatch the trigger
@@ -227,7 +227,7 @@ ssh cmux23 'python3 ~/ios-internal-builder/ios_internal_builder.py status'
 
 ## Not done (follow-ups)
 
-- The admission hook does not check the iOS platform is installed. cmux23 had
+- The admission hook does not check the iOS platform is installed. a fleet host had
   none at first (`iOS 26.5 is not installed`); it was added with
   `xcodebuild -downloadPlatform iOS`. An Xcode update needs the same step.
 - A build Apple rejects in processing holds the signer for 45 min

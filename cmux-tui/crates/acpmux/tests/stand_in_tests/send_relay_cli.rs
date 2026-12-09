@@ -338,7 +338,7 @@ fn relay_preserves_explicit_message_class_and_clears_inherited_class() {
     assert_eq!(relayed(&dir).len(), count, "an invalid class never reaches the relay");
 }
 
-/// gcp-agent-lane-3, 2026-11-17: `acpmux ls` listed `huge-blue/rd-peer-flap` from the relay's
+/// a cloud lane, 2026-11-17: `acpmux ls` listed `a fleet host/rd-peer-flap` from the relay's
 /// `lsArgv` (`lane-gh sessions`), with no `via`, and `info`/`last` on that `HOST/NAME` or its id
 /// answered no_session: the list showed a row nothing here could reach. A row the relay lists is
 /// reached through the relay: it says so (`via: "relay"`), `info` answers it from the relay's row

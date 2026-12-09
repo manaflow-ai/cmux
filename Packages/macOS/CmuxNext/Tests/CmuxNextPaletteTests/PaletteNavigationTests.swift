@@ -306,7 +306,7 @@ struct PaletteNavigationTests {
 
     /// 5,000 tabs rank without the palette rebuilding them per keystroke: no new read of the
     /// source and no new search index after the first key. Counted, not timed: a 5 s wall-clock
-    /// limit failed on a loaded fleet host (9.27 s on aws-m4pro-4, 2026-10-21) with nothing wrong.
+    /// limit failed on a loaded fleet host (9.27 s on a fleet host, 2026-10-21) with nothing wrong.
     @Test func manyEntriesRankWithoutARebuildPerKeystroke() async {
         let workspaces = Workspaces()
         workspaces.workspaces = (0..<200).map { PaletteWorkspace(id: "w\($0)", title: "workspace \($0)") }

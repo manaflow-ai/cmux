@@ -76,7 +76,7 @@ trap 'exit 143' TERM
 
 # Hold the display awake for the whole run (hq docs/handbook/gui-probe-idles-until-the-display-sleeps.md): an idle
 # console's display sleep takes every window off screen, macOS then gives the layer no present time and every
-# frame counts as unpresented (decode fine, frames_presented 0: cmux31, cmux33, austin-mini-0, 2026-11-29). -u also
+# frame counts as unpresented (decode fine, frames_presented 0: fleet hosts, austin-mini-0, 2026-11-29). -u also
 # wakes a display that was already asleep. It ends with this script (-w) and in cleanup.
 caffeinate -d -i -u -w $$ >/dev/null 2>&1 &
 awake_pid=$!
@@ -91,7 +91,7 @@ if [[ -n "$vdisplay_hz" ]]; then
     cp scripts/ci/frame-pacing/VDisplay-Info.plist "$vd/VDisplay.app/Contents/Info.plist"
     codesign -s - --force "$vd/VDisplay.app" 2>/dev/null || true
     # Through LaunchServices, as burst-bench.sh does: run straight from the step's shell the helper made the display
-    # main but AppKit never listed it (visible=0x0 drawn=0.00) and no frame got a present time (cmux33, cmux-austin-mini-0,
+    # main but AppKit never listed it (visible=0x0 drawn=0.00) and no frame got a present time (fleet hosts,
     # 2026-11-29).
     : > "$vd/out"; : > "$vd/err"
     open --stdout "$vd/out" --stderr "$vd/err" "$vd/VDisplay.app" --args "$vdisplay_hz" 3600 main 1920x1200

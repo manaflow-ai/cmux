@@ -3712,7 +3712,7 @@ class SideWorkersTests(unittest.TestCase):
 
 
 class DeferredCiLayersTests(unittest.TestCase):
-    # 2026-11-22: cosmic-gray at load 163-234 on 15 cores while Leo typed, a gate starting every 7 s. On a loaded host
+    # 2026-11-22: a fleet host at load 163-234 on 15 cores while Leo typed, a gate starting every 7 s. On a loaded host
     # the hook leaves the layers the PR's fast-gates job runs with the same refusal to it, for a PR branch only.
     Z = "0" * 40
     A = "a" * 40

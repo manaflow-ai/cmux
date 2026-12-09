@@ -77,7 +77,7 @@ jobs:
     # 50, not 30: a cold build (no R2 entry for a new toolchain) has 35 min to compile and the tests 12 more.
     timeout-minutes: 50
     env:
-      CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT || 'cmux-ci-cache-next' }}
     steps:
       # github.sha: the push's commit, or the pull request's merge commit; the summary names it.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2

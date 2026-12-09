@@ -5,7 +5,7 @@ import Foundation
 ///
 /// The Dock flags an app whose main thread misses WindowServer's ping deadline. That happens
 /// when our code blocks the main thread, and also when an overloaded Mac gives a runnable but
-/// idle main thread no CPU (cosmic-gray at load 205 on 2026-11-09: the Dock flagged a NIGHTLY
+/// idle main thread no CPU (a fleet host at load 205 on 2026-11-09: the Dock flagged a NIGHTLY
 /// whose main thread sampled 97% idle, cmuxterm-hq#8504). Every stall record says which.
 public enum StallVerdict: String, Sendable, Equatable {
     /// Our code held the main thread: it ran (CPU for much of the stall) or waited in a syscall

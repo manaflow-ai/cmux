@@ -13,7 +13,7 @@
 #   --arg=hz=N       the virtual display's refresh (default 120; 0 measures on the host's own display)
 # The step holds ONE virtual main display for every round, built from this script's own checkout
 # (scripts/ci/frame-pacing/vdisplay.m), so both arms measure on the same display whatever their commits' helper
-# (an arm's own helper before this change reported 120 Hz while pages drew at 60 Hz on aws-m4pro-7: step 1f3cd183,
+# (an arm's own helper before this change reported 120 Hz while pages drew at 60 Hz on a fleet host: step 1f3cd183,
 # trackpad frames p50 17 ms for both engines). The arms then run without --vdisplay; if this display cannot be made,
 # the arms fall back to their own --vdisplay and the step says so.
 # Every to_frame is only as good as the refresh it was measured at, so the step reports the refresh it measured:

@@ -104,7 +104,7 @@ import Testing
     /// (`ActionMenuTarget` asks the key router's gate for every row with a shortcut, and the zoom
     /// buttons have ⌘- ⌘= ⌘0). A zoom key in the open menu is a pick, as a click is: it runs after
     /// that key, so the zoom changes and the buttons stay enabled. Live VoiceOver capture on the
-    /// fleet (cmux21, 2026-11-21): Right on the zoom row left it at 100% with its buttons dimmed.
+    /// fleet (a fleet host, 2026-11-21): Right on the zoom row left it at 100% with its buttons dimmed.
     @Test func zoomKeysRunAfterTheKeyThatPressedThem() throws {
         var fixture = Fixture()
         fixture.glass.onClose = { fixture.closes += 1 }

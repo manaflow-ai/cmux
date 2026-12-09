@@ -12,7 +12,7 @@ fn get<'a>(vars: &'a [(&'static str, String)], key: &str) -> &'a str {
 
 #[test]
 fn lane_19s_slot_sizes_tsgolint_and_cargo_to_its_room() {
-    // fs-agent-lane-19, 2026-11-29: a 16.9 GB session ceiling on 32 cores at 75%.
+    // a fleet host, 2026-11-29: a 16.9 GB session ceiling on 32 cores at 75%.
     let vars = for_budget(&budget(16_900 << 20, 2400), 32);
     // 14.5 GiB of room: 6 tenths (8.7 GiB) for Claude Code's tool cgroup, where the harness's
     // commands run, and the values size to that share.

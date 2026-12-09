@@ -32,7 +32,7 @@ struct CEFCommitLayoutWait {
     /// No shim built from this repository exports the renderer paths (fork API 29: `cmux_shim_tab_evaluate` and the
     /// rest), so the tab evaluates over its DevTools session, which every tab already has for its document scripts, and
     /// which awaits the script's promise. A guard that asked only the renderer path made every wait run to its bound
-    /// (pane-perf on cmux20-bench, 2026-11-22: 48 of 48 waits at the bound, `debug.cef` tracker). The page's world,
+    /// (pane-perf on a fleet host, 2026-11-22: 48 of 48 waits at the bound, `debug.cef` tracker). The page's world,
     /// not an isolated one: over DevTools each isolated evaluation makes a new world (a V8 context) in the page, and
     /// a commit would leave one behind each time; the script only reads the viewport and returns a Boolean, so a page
     /// that lies can only make its own commit show sooner, as with no wait.

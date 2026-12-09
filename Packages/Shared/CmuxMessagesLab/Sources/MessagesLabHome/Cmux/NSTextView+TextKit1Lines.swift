@@ -4,7 +4,7 @@ import AppKit
 /// `usingTextLayoutManager: false`).
 ///
 /// TextKit 2 lays out and draws an edited paragraph whole: each key at the end of one long
-/// paragraph typeset and drew all of it again (cmux21, macOS 27, offscreen NSTextView, a key's
+/// paragraph typeset and drew all of it again (a fleet host, macOS 27, offscreen NSTextView, a key's
 /// insert, layout and display, p50: 0.59 ms at 250 characters, 2.10 ms at 3,000, 2.82 ms at 6,000;
 /// scripts/cmux-next/textkit-paragraph-key-bench.swift). TextKit 1 lays out from the edited line and
 /// draws only the dirty lines: 0.33, 0.34 and 0.45 ms. These helpers answer what the field asked

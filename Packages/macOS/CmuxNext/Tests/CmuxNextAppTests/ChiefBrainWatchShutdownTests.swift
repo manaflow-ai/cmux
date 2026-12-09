@@ -4,7 +4,7 @@ import Foundation
 import Testing
 
 /// cx-ro17i: `cmux chief shutdown` stopped the brain and the app started a
-/// new one 18 ms later (cosmic-gray 2026-10-14). While the shutdown's
+/// new one 18 ms later (a fleet host 2026-10-14). While the shutdown's
 /// marker (`state/shutdown`) is there, a brain that exits stays stopped; a
 /// brain that exits without it is started again.
 @MainActor @Suite(.serialized) struct ChiefBrainWatchShutdownTests {

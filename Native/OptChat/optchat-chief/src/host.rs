@@ -88,7 +88,7 @@ pub fn default_compactor_harness(turn: &str, family: Family, claude: &str) -> St
 /// `harness`, else the host's `turn`), else `default_harness`. On a
 /// machine whose only Claude login is the subrouter, a Chief set to
 /// `claude-sr` compacts there too, not on a `claude` that is not signed in
-/// (cosmic-gray 2026-10-14).
+/// (a fleet host 2026-10-14).
 pub fn compactor_harness_for(
     answer: &serde_json::Value,
     set: Option<&str>,

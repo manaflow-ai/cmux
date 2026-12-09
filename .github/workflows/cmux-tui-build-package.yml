@@ -93,7 +93,7 @@ on:
         type: string
       # A Linux leg (a musl target, or a macOS target cross-linked on Linux) that failed on
       # attempt 1 takes this label from attempt 2 on, so a retry leaves the pool that just failed
-      # it. 2026-11-28 02:30-04:00Z every hetzner-2 runner in cmux-linux failed the aarch64 musl
+      # it. 2026-11-28 02:30-04:00Z every a fleet host runner in cmux-linux failed the aarch64 musl
       # leg in seconds (cargo registry cache EACCES) and cmux-runner-pool VMs were shut down mid
       # leg; each retry drew cmux-linux again, no tree published, and nightly-next stalled 3.8 h.
       # Leo, 2026-11-27: "YOU CANNOT HAVE A SINGLE LANE THAT IS UNRELIABLE FOR NIGHTLIES."
@@ -318,7 +318,7 @@ jobs:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
       # The R2 cargo cache's bucket (note-210c); only a feat-cmux-next build holds the credentials.
-      CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT || 'cmux-ci-cache-next' }}
       # The cmux server's release public keys (decision SV-R1), compiled into
       # the `cmux` binary with option_env!; the binary never reads them at run
       # time. Public keys, so a repository variable, not a secret. Unset means
@@ -1850,7 +1850,7 @@ jobs:
     timeout-minutes: 60
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
-      CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT || 'cmux-ci-cache-next' }}
       # The cmux server's release public keys (decision SV-R1), compiled into
       # the `cmux` binary with option_env!; the binary never reads them at run
       # time. Public keys, so a repository variable, not a secret. Unset means
@@ -2235,7 +2235,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 60
     env:
-      CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT || 'cmux-ci-cache-next' }}
     permissions:
       contents: read
     steps:

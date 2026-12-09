@@ -2745,7 +2745,7 @@ test("Vim: a key typed with nothing focused still goes into the prompt, g includ
   expect(promptValue(field)).toBe("example.comgit");
 });
 
-// Lawrence 2026-11-19: "i did cmd n and started typing and it didnt have focus". On the cmux23 bench, typing
+// Lawrence 2026-11-19: "i did cmd n and started typing and it didnt have focus". On the fleet host bench, typing
 // "hello world 123" at once after Cmd-N left "llo world 123", "lo world 123" or "ello world 123": every key reached the
 // field, but a token change after the readiness (an adopt that takes the next token in place, a context update with no
 // token) ran the field's show-focus again, and it selected all the text typed so far. The next key replaced it.
@@ -2925,7 +2925,7 @@ test("a lone word that also names a program asks on Return, Run in Terminal is o
 });
 
 // Lawrence 2026-11-19 (New Tab typing lag): a key in the New Tab field renders what the key changed, never the
-// composer chips (the agent and model pickers, the folder and machine chips, each with its own menus): on cmux21
+// composer chips (the agent and model pickers, the folder and machine chips, each with its own menus): on a fleet host
 // they rendered again on every key, about 2 ms of page work a key, because the screen handed them new props each render.
 test("a key in the New Tab field renders the chips no more", async () => {
   const renders: Record<string, unknown>[] = [];

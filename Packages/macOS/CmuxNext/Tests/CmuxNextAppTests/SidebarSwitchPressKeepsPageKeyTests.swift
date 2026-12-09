@@ -6,7 +6,7 @@ import CmuxNextFocus
 import CmuxNextTestSupport
 import Testing
 
-/// SPACE SWITCH 4 (hold l1, aws-m4pro-8, 120 Hz, twin 646125b19f9b, gated for the host clock): a workspace switch by
+/// SPACE SWITCH 4 (hold l1, a fleet host, 120 Hz, twin 646125b19f9b, gated for the host clock): a workspace switch by
 /// a sidebar click shows its frame 18.2 and 14.8 ms later at p50 than the same switch by its key (the 2 rounds: 51.55
 /// and 48.40 ms against 33.38 and 33.57 ms; Chrome's tab switch: 33.20 and 36.94 ms). The cause is a change of the key window that the
 /// person cannot see. While a Chromium page holds the key (a browser tab, an agent chat, Home), a press on a row went

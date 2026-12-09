@@ -76,7 +76,7 @@ ISSUE_MARK = "<!-- cmux-next-perf-cron -->"
 BENCH_WORKER = "cmux20-bench"
 # Every bench host: a controller worker (labels bench, measure) that runs no CI job. BENCH_WORKER first (its app cache).
 BENCH_HOSTS = (BENCH_WORKER, "cmux18-bench")
-# A row's name carries the host that measured it ("panes.1x2.split.frame@cmux20-bench"): the controller runs a part on
+# A row's name carries the host that measured it ("panes.1x2.split.frame@a fleet host"): the controller runs a part on
 # any idle measure worker (lead decision 2026-10-24), every part of one measurement on the host that built its app, and
 # a row is only ever compared with values of the same host. A diff row carries the GitHub runner class instead.
 HOST_SEP = "@"
@@ -113,7 +113,7 @@ BATCH_SLACK_HOURS = 1
 # host takes no step; these whys say it cannot take one at all (cmuxterm-hq perf_cron_hosts.go perfCronHostWhy and
 # unfitWhyLocked), unlike "running a step" or "class" (it may be running the batch) and "leased" (held for a while).
 # A host that read one of them at every tick for HOST_WAIT_HOURS runs no batch, so the batch's deadline does not
-# apply. 2026-11-30 21:11Z: tip 1b98b2293bfd asked cmux20-bench for a 14-part batch (an 11.4 h bound) while the host
+# apply. 2026-11-30 21:11Z: tip 1b98b2293bfd asked a fleet host for a 14-part batch (an 11.4 h bound) while the host
 # read "no room" (not isolated: a NIGHTLY app ran on it); no Mac part ran, and no measurement ended for 33 h.
 HOST_REFUSING_WHYS = frozenset({"offline", "claim paused", "memory", "no room", "labels", "toolchain", "disk", "unavailable"})
 # A Mac host that ran no part for this long while Mac parts ran on other hosts is gone (it left the fleet, or it is
@@ -207,12 +207,12 @@ DEV_DAILY_TITLE = "cmux NEXT DEV daily"
 # part reuses it (--app-cache) and asks for a 120 Hz virtual display as the main display (--vdisplay=120; the
 # report's `display` says whether it came up; after a VDISPLAY-FALLBACK it carries the real main display's measured
 # rate, so a fallback run's frame rows are compared with rows of the same refresh only, and dropped frames on any
-# display). No cron run has confirmed the 120 Hz display on cmux20-bench yet (2026-10-23). The `linux` part runs on a
+# display). No cron run has confirmed the 120 Hz display on a fleet host yet (2026-10-23). The `linux` part runs on a
 # GitHub Linux runner, not on a Mac. `needs`: a capability the measured commit must have.
 VDISPLAY_HZ = 120
 MEASURE = ["--app-cache", f"--vdisplay={VDISPLAY_HZ}"]
 PARTS = [
-    # A cold tagged build: 323 s on cmux20-bench, 620 s on cmux7s (2026-10-23).
+    # A cold tagged build: 323 s on a fleet host, 620 s on cmux7s (2026-10-23).
     {"name": "build", "args": ["--build-only"], "artifact": "artifacts/split-spring/report.json", "kind": "build",
      "run_seconds": 1200},
     # STRESS: 1 round. With 2 rounds the session build and the rounds took ~900 s (cmux7s, 9e875493c37e); 1 round
@@ -263,7 +263,7 @@ PARTS = [
     # window and its terminal, Home's pages in Chromium; 60 s settle, 60 s window): idle_budget.light.<kind>.<field>,
     # judged against idle-budget.json. Chromium's GPU, renderer and utility processes each get <= 1 wakeup/s there
     # (plans/cmux-next/idle-wakeups.md section 7); before this part their wakeups were in no stored row.
-    # run_seconds: its first run (2026-11-19, cmux21, cold build) took 2060 s, about 1850 s of it the build.
+    # run_seconds: its first run (2026-11-19, a fleet host, cold build) took 2060 s, about 1850 s of it the build.
     {"name": "idle-budget", "args": [*MEASURE, "--suite=idle-budget", "--sessions=light"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "idle-budget", "run_seconds": 2400},
     # goal: the row behind goal typing-latency in cmuxterm-hq's NOW (chat_typing_key_to_work_p95_ms reads
@@ -310,7 +310,7 @@ PARTS = [
     # goal: NOW's terminal_throughput_vs_ghostty_ratio (goal terminal-throughput, 24 h cadence) reads this part's row,
     # so once due it goes with the other goal parts (part_order). Without it the part sat 15th of the 26 Mac parts of
     # tip e21b12629599's batch (2026-11-29), behind about 10 h of parts, and the row's 11-28 08:05Z reading went past
-    # its cadence while the measurement's Mac parts waited for cmux20-bench.
+    # its cadence while the measurement's Mac parts waited for a fleet host.
     {"name": "throughput", "args": [*MEASURE, "--config=bench", "--suite=terminal-throughput"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "terminal-throughput",
      "goal": "terminal-throughput", "run_seconds": 1800},  # a cold bench-configuration build alone took 800 s (2026-11-15)
@@ -331,7 +331,7 @@ PARTS = [
     # key at a time typed into a `zsh -f` prompt, from the key event's timestamp to the frame Ghostty reports shown on
     # the layer with the echoed glyph (the typing probe's contents_ms; the photon follows at the next vsync). Idle, 3
     # rounds of 80 keys pooled: row terminal.key_to_echo.idle, target p95 TYPING_KEY_TO_ECHO_MS. The load phase is not
-    # in the part yet: on cmux23 (2026-11-19) the agent chats it opens kept the window's keyboard, so no terminal had
+    # in the part yet: on a fleet host (2026-11-19) the agent chats it opens kept the window's keyboard, so no terminal had
     # focus and it measured no key. The bench configuration, like the throughput part next to it (one build serves
     # both): an optimized app is the latency people feel.
     {"name": "typing", "args": [*MEASURE, "--config=bench", "--suite=typing-frame", "--surfaces=terminal",
@@ -352,7 +352,7 @@ PARTS = [
     # again, warm and after an in-place update. Budgets in that file, each with its source. Its rows
     # (launch.relaunch.*) and the wake part's (launch.wake_proxy.*) are in the launch family, whose target is each
     # row's own budget (target_of), and ROW_PARTS sends them to their parts before the plain launch rows.
-    # run_seconds: step ab0db3de ran 2202 s on aws-m4pro-7 with its build (2026-11-19), plus margin.
+    # run_seconds: step ab0db3de ran 2202 s on a fleet host with its build (2026-11-19), plus margin.
     {"name": "relaunch", "args": [*MEASURE, "--suite=relaunch"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "relaunch", "run_seconds": 2400},
     # The app after a wake, by proxy (wake-proxy-bench.py): every process of it frozen 30 s and resumed, to the main
@@ -366,7 +366,7 @@ PARTS = [
     # native key dispatch to the page's after-frame callback p95 (16 ms) and p99 (33 ms), and keys lost or reordered
     # (0). A mode whose run is not complete, or that the native bench cannot fully load (its mode_missing), has no
     # row: its number would read as the whole mode. The rows behind cmuxterm-hq NOW's typing-under-load rows.
-    # run_seconds: step 3b72dd7b ran all six modes in about 3200 s with its queue and build (cmux20-bench, 2026-11-20).
+    # run_seconds: step 3b72dd7b ran all six modes in about 3200 s with its queue and build (a fleet host, 2026-11-20).
     # The power-user input stress harness's native half (scripts/perf-bench/power_user_native.py; Leo, 2026-11-22:
     # "you guys also need to be testing flicks of extremely fast input for scrolling and resizing/mouse movement and
     # typing/pasting/switching workspaces around. we need to test like power users more often."): a random seed's
@@ -403,7 +403,7 @@ PARTS = [
     {"name": "chat-snappy", "args": [*MEASURE, "--config=bench", "--suite=chat-snappy"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "chat-snappy",
      "goal": "snappy-enter-paint", "goal_rows": r"chat_snappy\.none\.send_paint@", "run_seconds": 2700},
-    # 2700 s, as memory-agents and hot-swap: step 5813fce8 (2026-11-30, cmux20-bench, 1b98b229) spent its 1800 s on a
+    # 2700 s, as memory-agents and hot-swap: step 5813fce8 (2026-11-30, a fleet host, 1b98b229) spent its 1800 s on a
     # cold bench build (BUILD SUCCEEDED) and was cancelled "ran past its 30m0s cap" before one send, so the row stayed
     # stale 2 days.
     # Goal hot-swap-fast: a webview .tsx save to the first changed frame of the focused pane, the unfocused pane and a
@@ -661,7 +661,7 @@ TYPING_KEY_TO_ECHO_MS = 8.0
 LAUNCH_DOCK_BUDGETS = {"did_finish_launching_start": 250, "did_finish_launching_end": 800,
                        "first_window_frame_committed": 1000, "sidebar_rows_shown": 1000,
                        # Before main on a relaunch of the same copy: launch-shell-first.md measured 117 to 166 ms through
-                       # LaunchServices on a quiet Mac (cmux16, 2026-11-16), the bound its 250 ms first frame assumes.
+                       # LaunchServices on a quiet Mac (a fleet host, 2026-11-16), the bound its 250 ms first frame assumes.
                        # Chromium's code-sign clone makes XProtect rescan the executable first (about 600 ms, cmux#44204).
                        "main_start": 166}
 # A cold launch's budget (launch-cold), ms from process start. Home on screen (reveal.home) within 600 ms is
@@ -2048,7 +2048,7 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
     # competitive.orchestrator.p99_frame_ms_16_children unknown).
     # A Mac part the controller finished for this measurement counts too (controller_done, controller_mac_done): a
     # batch's results all come when its last part ends, so the state has none while the batch runs. Tip e21b12629599,
-    # 2026-11-29: its batch's infinite-tabs ended 17:54Z on cmux20-bench and chat-anim was running at the 18:16Z tick,
+    # 2026-11-29: its batch's infinite-tabs ended 17:54Z on a fleet host and chat-anim was running at the 18:16Z tick,
     # which saw no Mac part done, gave way at once for web-ui-ladder-500, and dropped chat-anim, tabs and
     # memory-agents when they came (NOW's chat_typing_key_to_work_p95_ms kept its 11-28 08:05Z reading).
     mac_done = bool(controller_done) or any(
@@ -2059,7 +2059,7 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
     have = [p for p in missing if p in supported_parts(newest)]
     # An unread Linux part the side ask measures at newest (side_linux_pick) needs no Mac: ending the Mac pass for it
     # only threw the pass away. 2026-11-29 18:17Z: web-ui-ladder-500 (cmux#68221, merged 18:06Z) ended tip
-    # e21b12629599's 27 Mac parts, whose app had built at 13:46Z and which had waited for cmux20-bench since 04:52Z;
+    # e21b12629599's 27 Mac parts, whose app had built at 13:46Z and which had waited for a fleet host since 04:52Z;
     # the newer tip ea55962b built again and queued its batch at the back, and NOW's hot_swap_mac_unfocused_pane_p95_ms
     # (goal hot-swap-fast) went on without a value, 5 d 9 h. The Linux part ran at ea55962b 19 minutes later anyway.
     if side_route:
@@ -2694,10 +2694,10 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     # trying another host, and this rule leaves none. 2026-11-15 00:54Z to 02:54Z: no Mac part was asked for.
     # Only the controller's word retires the bench host here (host_retired), never its silence: host_gone's
     # HOST_GONE_HOURS clause assumes Mac parts ran elsewhere meanwhile, and with the bench host the only measure host
-    # none did. From 2026-11-18 cmux20-bench refused every claim (not isolated) for 3.5 days; once repaired, it was
+    # none did. From 2026-11-18 a fleet host refused every claim (not isolated) for 3.5 days; once repaired, it was
     # "gone" by silence, so every tick a nightly waited for a Mac held its parts back and no Mac row could refresh.
     # Any bench host, not only BENCH_WORKER (bench_host). 2026-12-03 01:18Z to 10:37Z no perf-cron Mac job ran: an
-    # unpinned tip asked only cmux20-bench, which ran agent and person steps and was avoided, while cmux18-bench sat
+    # unpinned tip asked only a fleet host, which ran agent and person steps and was avoided, while a fleet host sat
     # idle (hq#47805).
     bench = bench_host(state, cur, t, host_whys) if github_busy and fleet else None
     bench_only = bool(bench)
@@ -3132,7 +3132,7 @@ def print_calls(cmd):
 # A fleet runner, named positively: glaeda's labels (glaeda-mini, glaeda-trusted-std-xcode-26.6, glaeda-side-...), or
 # `self-hosted` with a macOS label. Anything else is rented or hosted capacity (GitHub's macos-26, Blacksmith,
 # Depot, Namespace, Warp, ...), which a perf part never competes with: on 2026-10-24 a dev build waiting 2 h for
-# blacksmith-12vcpu-macos-26 held every Mac part back while cmux20-bench was idle.
+# blacksmith-12vcpu-macos-26 held every Mac part back while a fleet host was idle.
 FLEET_RUNNER_LABEL = re.compile(r"^glaeda-", re.IGNORECASE)
 MACOS_LABEL = re.compile(r"^(macos|osx|darwin)$|macos", re.IGNORECASE)
 
@@ -6699,7 +6699,7 @@ def linux_step_files(artifact, result):
 
 # The controller route (cmuxterm-hq build-fleet/cmd/controller/perf_cron.go, CMUX_CI_PERF_CRON=1): the plan's job
 # `perf cron request <sha> <part>[ on <worker>]` asks the controller for the part; it queues the background step on an
-# idle measure worker (the named one, else cmux20-bench first, then the others), and dispatches this workflow with
+# idle measure worker (the named one, else a fleet host first, then the others), and dispatches this workflow with
 # perf_result when the step ends. A request it does not queue gets no answer: decide counts the wait as a yield.
 RESULT_STATES = ("done", "failed", "yielded")
 
@@ -6792,7 +6792,7 @@ def result_plan(o, state, t):
 
 
 # The controller's error for a step that never started: its source download (the checkout's fetch) failed every
-# try (build-fleet ci_step.go). On 2026-11-26 GitHub refused cmux20-bench's fetch with HTTP 403 and tip c2b1760e's
+# try (build-fleet ci_step.go). On 2026-11-26 GitHub refused a fleet host's fetch with HTTP 403 and tip c2b1760e's
 # build part failed so; result_files called it a build failure, which ended all 25 Mac parts (tabs among them) as
 # build_failed though no build ran. The same day tip 60a23ed3's build failed in the controller's reviewed-script check
 # while the controller restarted ("ci-step reviewed check: no reviewed tip could be fetched for

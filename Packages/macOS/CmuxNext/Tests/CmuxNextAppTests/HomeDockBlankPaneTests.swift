@@ -2,7 +2,7 @@ import AppKit
 @testable import CmuxNextApp
 import Testing
 
-/// `app.surfaces` faulted `blank pane` for Home's pane on every check (air-blue, DEV build of
+/// `app.surfaces` faulted `blank pane` for Home's pane on every check (a fleet host, DEV build of
 /// #44303): the pane holds the `home-dock` tab, which has no terminal surface or page window of its
 /// own; its content is the dock view. Home is now judged by whether that dock view is drawn in the
 /// pane's window, so a shown Home is not blank and a Home whose dock view is missing, hidden or in

@@ -87,7 +87,7 @@ ADMISSION_DECLINED = (
     "2026-09-27T10:40:00.0000000Z macOS admission gate declined: a fast Linux job failed. The product compiled "
     "and was uploaded; re-run failed jobs to collect macOS results anyway.\n"
 )
-# Run 36553044270's swift-package-tests on cmux14 (glaeda-std-xcode-26.6), as
+# Run 36553044270's swift-package-tests on a fleet host (glaeda-std-xcode-26.6), as
 # the job printed it then (a head branched before the marker), and as
 # scripts/select-ci-xcode.sh prints it now.
 XCODE_PIN_MISSING_LEGACY = textwrap.dedent("""\

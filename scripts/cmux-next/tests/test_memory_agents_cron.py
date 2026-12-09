@@ -530,7 +530,7 @@ class IdleGpuDiskTests(unittest.TestCase):
         return rep
 
     def test_a_run_with_settled_samples_reads_them_not_the_launch(self):
-        # cmux17, 2026-11-26 (step 6b4a829c): the idle-launch window, 20 s after a fresh launch, read 577.5 MB/h.
+        # a fleet host, 2026-11-26 (step 6b4a829c): the idle-launch window, 20 s after a fresh launch, read 577.5 MB/h.
         got = {r["name"]: r for r in cron.idle_rows(self.settled_report())}
         self.assertEqual(got[cron.BREAKDOWN_PREFIX + "idle_disk_write_mb_per_h"]["p95"], 0.5)
         self.assertEqual(got[cron.BREAKDOWN_PREFIX + "idle_disk_write_mb_per_h"]["window"], "settled-10")

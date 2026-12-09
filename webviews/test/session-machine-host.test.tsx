@@ -1,13 +1,13 @@
 // l10n-allow-file: test fixture machine names, not shipped UI.
 //
 // Session Info's machine row names the machine the chat's agent runs on, through every hop between
-// this Mac and it (Leo, 2026-11-07, on a huge-blue chat whose Session Info said "cosmic-gray · Local":
+// this Mac and it (Leo, 2026-11-07, on a fleet host chat whose Session Info said "a fleet host · Local":
 // "hmm is the session info not accurately describing machine provenance?" and "yeah this is def a bit
 // of a miss"). The chat is opened through a fake acpmux that answers as the real one does: a peer's
 // chat is listed with `peer`, and its attach reply names the peer at its top level only, its
 // `session` being the peer daemon's own detail (acpmux server/peer_forward.rs, mesh_read_tests.rs).
 //
-//   - a chat on peer huge-blue, opened on cosmic-gray, names huge-blue, never Local;
+//   - a chat on peer a fleet host, opened on a fleet host, names a fleet host, never Local;
 //   - a chat on this Mac names this Mac, Local;
 //   - a chat two hops away (the app's wire to another machine's acpmux, the chat on that machine's
 //     peer) names the far machine; one on the wire's own machine names that machine, never this Mac.
@@ -232,11 +232,11 @@ test("a chat on this Mac names this Mac, Local", async () => {
 });
 
 test("a chat two hops away names the far machine; one on the remote route's own machine names it", async () => {
-  // This Mac -> huge-blue's acpmux (the app's wire, origin remote) -> its peer far-box, where it runs.
+  // This Mac -> a fleet host's acpmux (the app's wire, origin remote) -> its peer far-box, where it runs.
   const far = await machineRow(new Daemon("remote", "far-box", "far-box"));
   expect(far.row).toEqual(["ssh", "far-box", translate("composer.envSSH")]);
   expect(far.native).toEqual(["far-box", translate("composer.envSSH")]);
-  // This Mac -> huge-blue's acpmux, the chat huge-blue's own: huge-blue, never this Mac.
+  // This Mac -> a fleet host's acpmux, the chat a fleet host's own: a fleet host, never this Mac.
   const remote = await machineRow(new Daemon("remote", undefined, "huge-blue"));
   expect(remote.row).toEqual(["ssh", "huge-blue", translate("composer.envSSH")]);
   expect(remote.native).toEqual(["huge-blue", translate("composer.envSSH")]);

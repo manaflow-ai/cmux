@@ -115,7 +115,7 @@ extension CEFTab {
             return
         }
         // A page with the focus and the keys from its last grant needs none: each SetFocus(true) dropped the keys typed
-        // in the next 20 to 50 ms (Cmd-N's drain asked again for the page that had them; cmdn-typing bench, cmux21).
+        // in the next 20 to 50 ms (Cmd-N's drain asked again for the page that had them; cmdn-typing bench, a fleet host).
         if pageWindowHasTheKeys {
             traceGrant("skipped: has the keys")
             return host.lifecycleTrace.record(id, "grant skipped: has the focus and the keys")

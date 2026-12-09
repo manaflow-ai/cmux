@@ -10,7 +10,7 @@ Split Browser / header Browser / links straight into their split (#32900, #33172
 click (#32876).
 
 This lane:
-1. Measure base (instant-new-surfaces bench, close-flash bench, frames) on cmux16/air-blue.
+1. Measure base (instant-new-surfaces bench, close-flash bench, frames) on a fleet host/a fleet host.
 2. Close the remaining gaps the measurement and a path audit find (open paths that still wait for the
    daemon, or make a tab in the source pane and move it).
 3. Same harness after; a capture showing no main-pane flash.

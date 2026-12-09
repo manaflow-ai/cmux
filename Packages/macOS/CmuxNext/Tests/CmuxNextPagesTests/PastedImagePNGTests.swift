@@ -139,7 +139,7 @@ struct PastedImagePNGTests {
         }
         print("PastedImagePNG: ours \(Int(ours)) ms, Chromium's default encode \(Int(chromiums)) ms")
         // Faster on the same picture and machine. How much faster depends on the picture: 1.3x for
-        // this one on aws-m4pro-7 (135 vs 179 ms), 2 to 3x for a real 5K screenshot on an M-series
+        // this one on a fleet host (135 vs 179 ms), 2 to 3x for a real 5K screenshot on an M-series
         // laptop (100-195 vs 326-411 ms).
         #expect(ours < chromiums)
     }

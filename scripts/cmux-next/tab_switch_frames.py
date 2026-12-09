@@ -482,9 +482,9 @@ class Agents:
         self.env = dict(os.environ, ACPMUX_SOCKET=socket_path)
         # ACPMUX_SOCKET counts only beside the ACPMUX_HOME it belongs to (acpmux config.rs autostart_refusal): with the
         # step's own home inherited, `acpmux new` refused the app's socket ("acpmux starts a daemon only where its lock
-        # and socket share one home") and the chat rows were unmeasurable on cmux9s and cmux19, 2026-11-28.
+        # and socket share one home") and the chat rows were unmeasurable on cmux9s and a fleet host, 2026-11-28.
         # The daemon's own environment first (bench_memory.acpmux_daemon_home), then the daemon.lock it holds open, then
-        # the homes a build picks. Step 74766dab (cmux10, 2026-11-29) had the first and last both None, so acpmux refused
+        # the homes a build picks. Step 74766dab (a fleet host, 2026-11-29) had the first and last both None, so acpmux refused
         # with a bare home mismatch; a refusal now names the socket and each lookup (self.home_lookup, in new()).
         read_home = getattr(bm, "acpmux_daemon_home", None)
         tried = {"daemon env": read_home(socket_path) if read_home else None}

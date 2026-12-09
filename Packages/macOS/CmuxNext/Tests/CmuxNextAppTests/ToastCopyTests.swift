@@ -128,7 +128,7 @@ struct ToastCopyTests {
     }
 
     /// Cutting a name to the charset can leave the name of a parameter the link did use
-    /// (`?host%20=x` beside `?host=big-red`): saying cmux ignored `host` over the chat that
+    /// (`?host%20=x` beside `?host=a fleet host`): saying cmux ignored `host` over the chat that
     /// link's host opened would contradict the link, so that name is dropped unsaid, as the page
     /// drops it (schemas/deeplinks/agent-link.json `ignoredOrder`). With nothing else to name,
     /// there is no toast at all.

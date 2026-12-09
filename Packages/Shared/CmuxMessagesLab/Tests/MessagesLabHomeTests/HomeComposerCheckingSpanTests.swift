@@ -8,7 +8,7 @@ import Testing
 /// field for an annotated copy of the text around a range (`annotatedSubstringForProposedRange:actualRange:`,
 /// `NSTextCheckingClient`) four or five times a key. NSTextView answers with the whole paragraph and merges its
 /// temporary-attribute runs over all of it: at a 3,000-character one-paragraph draft those copies were about a fifth
-/// of each key's main-thread work (cmux21 `sample`, 300 keys; a1250, 2026-11-21). The protocol lets a client cut a
+/// of each key's main-thread work (a fleet host `sample`, 300 keys; a1250, 2026-11-21). The protocol lets a client cut a
 /// long paragraph short; the field answers a long one with the words around the range, with the same annotations
 /// AppKit's copy has there. The real Home view over the mock owner, in an offscreen window; the calls go through the
 /// Objective-C selector, as the checking controller sends them.

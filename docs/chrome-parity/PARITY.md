@@ -86,7 +86,7 @@ per-extension menu. Decision for the user (keep them in the bubble or drop them 
 
 ## D. Lag (u2229)
 
-| Measure (40 extensions, debug build, aws-m4pro-7) | Before | After | Budget |
+| Measure (40 extensions, debug build, a fleet host) | Before | After | Budget |
 |---|---|---|---|
 | First open | 54.7 ms | see the fleet run in the report | < 50 ms |
 | Second open | 45.3 ms | see the fleet run | < 10 ms |

@@ -447,7 +447,7 @@ test("Machines…: every machine, This Mac first, numbered ⌥⌘1–9, defaulti
 
 // Leo, 2026-10-30, on a chat seeded onto a Cloud machine: "the ui is so bad in general for this tho".
 // The host's `machineName` named the Cloud machine (`kind-aqua-sandpiper`), the page titled This Mac
-// with it, and this Mac (cosmic-gray) was listed nowhere. This Mac is always this Mac's own name.
+// with it, and this Mac (a fleet host) was listed nowhere. This Mac is always this Mac's own name.
 test("a Cloud machine is never This Mac's row, and This Mac keeps this Mac's name", async () => {
   const { thisMacName } = await import("../src/agent-session/acpmux/environments");
   const cloudChat = { sessionId: "", harness: "claude", host: "kind-aqua-sandpiper", hostKind: "cloud" };
@@ -1902,7 +1902,7 @@ test("a started chat keeps the one control, whatever the strip's layout", async 
 
 // Leo, 2026-11-03, comparing Claude Desktop's environment menu with ChatGPT's: "imo claude has kinda
 // s***ty ways to deal with remote stuff. chatgpt's is better." Claude's menu listed one machine
-// twice (two "cmux16" rows) and named rows after folders that never said which machine they were on.
+// twice (two "a fleet host" rows) and named rows after folders that never said which machine they were on.
 test("one machine is one row: a chat's old peer on a listed machine's host is told apart by its peer", async () => {
   const { knownMachines } = await import("../src/agent-session/acpmux/environments");
   const machines = knownMachines(
@@ -1932,7 +1932,7 @@ const sshSaved = {
     environments: [
       { id: "s1", name: "Projects", kind: "ssh", host: "gpu-box", folder: "/home/dev/Projects", updatedAt: 2 },
       { id: "s2", name: "gpu-box model", kind: "ssh", host: "gpu-box", folder: "/home/dev/model", updatedAt: 1 },
-      // Named after the machine, as Claude's second "cmux16" row: its folder, or that it is saved,
+      // Named after the machine, as Claude's second "a fleet host" row: its folder, or that it is saved,
       // tells it from the machine's own row.
       { id: "s3", name: "gpu-box", kind: "ssh", host: "gpu-box", folder: "/home/dev/train", updatedAt: 1 },
       { id: "s4", name: "GPU-BOX", kind: "ssh", host: "gpu-box", updatedAt: 1 },

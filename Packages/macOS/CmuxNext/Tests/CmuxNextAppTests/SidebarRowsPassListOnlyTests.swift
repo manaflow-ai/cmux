@@ -9,7 +9,7 @@ import Testing
 /// To leave out the Home workspaces the Home item shows, it read each workspace's Home rule (`isAnyHome`: its
 /// screens, each pane's first tab and that tab's page), so a change inside ONE workspace (a tab opened at the front
 /// of a pane, Cmd-N's first tab replacing its stand-in) cancelled and re-ran the whole pass: 6.8 ms of
-/// `generateAccessList` per Cmd-N at 200 rows (cmux21, 120 Hz). CLAUDE.md: a change's cost is O(changed items).
+/// `generateAccessList` per Cmd-N at 200 rows (a fleet host, 120 Hz). CLAUDE.md: a change's cost is O(changed items).
 ///
 /// The pass reads the list and its order; each workspace's listing is observed apart (`SidebarRowFeed.lists`), and
 /// the pass runs again only when one flips. The pass is the window's own (`SidebarBridge.passSections`) under

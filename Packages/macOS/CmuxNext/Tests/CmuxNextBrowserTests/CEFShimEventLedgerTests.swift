@@ -1,7 +1,7 @@
 @testable import CmuxNextBrowser
 import Testing
 
-/// The app's main thread at idle (cmux20-bench, 2026-11-25, step a68e49e3): 0.58 wakes/s were Chromium's I/O thread
+/// The app's main thread at idle (a fleet host, 2026-11-25, step a68e49e3): 0.58 wakes/s were Chromium's I/O thread
 /// asking the main thread for work, and a trace named the messages it forwarded: DevTools protocol messages from a
 /// renderer (`blink.mojom.DevToolsSessionHost`, 0.9/s). Bench builds put each shim event the main thread takes in the
 /// wake ledger by kind, a DevTools message by its method, so `debug.wakeups` names what a page's session sends.
@@ -17,7 +17,7 @@ import Testing
         #expect(event.ledgerReason == "devTools reply")
     }
 
-    /// cmux20-bench, 2026-11-25 (step bf7a2a1f): 0.24 binding calls/s and 0.38 DevTools results/s at idle, with no
+    /// a fleet host, 2026-11-25 (step bf7a2a1f): 0.24 binding calls/s and 0.38 DevTools results/s at idle, with no
     /// page timer of its own in sight. A page host call names its op (pageClient.ts's `{t: "call", op}`, JSON in the
     /// binding's string payload), so the ledger says which page op it was.
     @Test func aPageHostBindingCallIsNamedByItsOp() {

@@ -1519,7 +1519,7 @@ fn the_timer_units_install_once_and_a_unit_someone_else_wrote_is_left_alone() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// fs-agent-lane-44 to 47, 2026-11-27: a host whose acpmux and
+/// a fleet host to 47, 2026-11-27: a host whose acpmux and
 /// `acpmux.service` came from its image had no acpmux-update.timer, and
 /// `host self-update` found its binary current and never installed one. A
 /// self-update that restarts nothing now installs it, without a restart; a

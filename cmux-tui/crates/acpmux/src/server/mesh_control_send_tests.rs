@@ -224,7 +224,7 @@ fn the_four_refusals_of_2026_11_29_name_what_would_take_the_start() {
         assert!(refusal.message.contains("this is the team's hub, not"), "{}", refusal.message);
         assert_eq!(crate::placement::reach::refused_start(&refusal), None, "{picked}");
     }
-    // 06:3xZ and 06:40Z: `machine: cmux23`, listed connected moments before.
+    // 06:3xZ and 06:40Z: `machine: a fleet host`, listed connected moments before.
     for _ in 0..2 {
         let refusal = start_error(hub_503(), &named());
         let data = refusal.data.clone().unwrap();
@@ -252,7 +252,7 @@ fn a_hub_refusal_is_neither_retryable_nor_team_wide() {
     assert_eq!(data["wouldTake"].as_array().unwrap().len(), 2, "no retry offered: {data}");
 }
 
-/// The fifth refusal of 2026-11-29, replayed: at 10:14Z `machine: auto` picked fs-agent-lane-59,
+/// The fifth refusal of 2026-11-29, replayed: at 10:14Z `machine: auto` picked a fleet host,
 /// listed connected, and the hub answered `404 mesh.unknown_recipient` (its address book did not
 /// list the machine then). Before, it read `{"reason":"mesh.unknown_recipient","retryable":false,
 /// "candidates":null}`: a routing error, not retryable, and a caller stopped while three listed

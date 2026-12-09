@@ -223,7 +223,7 @@ if [[ "$ltr" == 1 ]] && ! grep -q 'flag("ltr")' cmux-tui/crates/cmux-rd-host/src
 fi
 here="$root/scripts/measure/screen-stream-eval"
 # A stage-table host half with no hub sign-in would run the whole table and leave cmux Present and Total null
-# (pair ss-stage-45a777e72f39-83147.3, 2026-11-29, held cmux19 about 47 min for it): refuse before any build.
+# (pair ss-stage-45a777e72f39-83147.3, 2026-11-29, held a fleet host about 47 min for it): refuse before any build.
 # stage-table-no-signin=ok keeps the old Apple-only-past-decode run.
 if [[ -n "$stage_table" && -n "$lan" && "$stage_table_no_signin" != ok ]]; then
   source "$here/stage-signin-check.sh"

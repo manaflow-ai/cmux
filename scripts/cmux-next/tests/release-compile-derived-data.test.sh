@@ -4,7 +4,7 @@
 # precompiled modules (SwiftExplicitPrecompiledModules/CCmuxRdFFI-*.pcm) built
 # from an older CCmuxAppFFI xcframework header; the next run with a new FFI pin
 # failed with exit 65 ("cmux_rd_ffi.h has been modified since the module file
-# was built") on cmuxs-Mac-mini-4 (steps c0601e588400 and 804c1cbc315c,
+# was built") on a fleet host (steps c0601e588400 and 804c1cbc315c,
 # 2026-10-06). A stub xcodebuild records the -derivedDataPath it gets.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

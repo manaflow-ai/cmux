@@ -5,7 +5,7 @@
 # WindowMaterialView's, showing a 4 px checkerboard, blurred three ways (none, live layer filters as applyArtBlur did,
 # and a pre-blurred still as the fix does), captured before and after a stepped resize. Each RESULT line gives, per
 # quadrant, how much of it is blurred, sharp, or not covered at all (the red window behind the art).
-#   cmux-ci run --class exclusive --measurement --label measure --target-worker aws-m4pro-7 --pin-strict \
+#   cmux-ci run --class exclusive --measurement --label measure --target-worker a fleet host --pin-strict \
 #     --script scripts/measure/frosted-art-2x.sh --ref <sha> --artifact artifacts/frosted-art-2x/frosted-art-2x.tar.gz
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"

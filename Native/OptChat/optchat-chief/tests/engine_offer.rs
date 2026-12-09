@@ -3,10 +3,10 @@
 //! offered (cx-miuo, ownership audit V-2). The models are acpmux's for the
 //! engine's harness (`_acpmux/models`), the efforts the brain checks a set
 //! against. chief.engine.set also takes the compactor's harness and model
-//! (cosmic-gray 2026-10-14: a subrouter-only machine needs the compactor
+//! (a fleet host 2026-10-14: a subrouter-only machine needs the compactor
 //! off `claude`), and refuses a harness acpmux does not have.
 //!
-//! cosmic-gray 2026-10-21: `cmux chief engine` failed three times in a row
+//! a fleet host 2026-10-21: `cmux chief engine` failed three times in a row
 //! with "unavailable: Resource temporarily unavailable (os error 35)" (the
 //! daemon's 10 s read deadline on the tools socket, as macOS reports it) and
 //! the Settings panel read the running Chief as not running. The answer

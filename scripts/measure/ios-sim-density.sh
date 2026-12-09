@@ -4,7 +4,7 @@
 # into packing more ios simulators at once and right-sizing them in ci").
 #
 #   cmux-ci run --class exclusive --label measure --script scripts/measure/ios-sim-density.sh \
-#     --ref SHA [--target-worker aws-m4pro-8] [--arg counts=1,2,3,4,6,8] [--arg rounds=2] \
+#     --ref SHA [--target-worker a fleet host] [--arg counts=1,2,3,4,6,8] [--arg rounds=2] \
 #     [--arg ui=SUITE,...] --artifact .build/ios-sim-density/report.json --timeout 7200
 #
 # Builds the cmux-next iPhone app and its UI tests once (build-for-testing), as

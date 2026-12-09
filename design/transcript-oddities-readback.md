@@ -1,7 +1,7 @@
 # Transcript oddities: the read-back in a running app
 
 The fixes in `design/transcript-oddities.md` were proven in tests and headless Chromium. This page is
-the run that proves them in the app: one session on a Mac with a signed-in desktop (air-blue), in a
+the run that proves them in the app: one session on a Mac with a signed-in desktop (a fleet host), in a
 copy of cmux NIGHTLY, never in the NIGHTLY a person is using. Each step has the assertion that makes
 it pass or fail. Write the result under [Results](#results) with a screenshot or a short video per
 step.

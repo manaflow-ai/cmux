@@ -39,7 +39,7 @@ extension CEFTab {
     /// The page's view became shown (it entered a window, or it or an ancestor was unhidden: a Cmd-N workspace built
     /// before the key, a tab or workspace switch). A focus ask in this turn is kept and granted once, after this turn's
     /// frame commits: the fork orders the page window in and the grant makes it key, and inside the turn that change
-    /// came before the first frame and held it (Time Profiler, cmux22: the grant and the window order-in, 10 ms of the
+    /// came before the first frame and held it (Time Profiler, a fleet host: the grant and the window order-in, 10 ms of the
     /// swap turn). A page shown before this turn (a pane switch) still takes focus at once. The keys typed meanwhile
     /// stay held for the page's field (`NewTabInputCoordinator`).
     func pageDidAppear() {

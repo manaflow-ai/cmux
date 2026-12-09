@@ -188,7 +188,7 @@ export type AcpmuxFailover = { from: string; to: string };
 
 /// acpmux moved the chat to another machine or cmux Cloud (`moved` record, `server/place_set.rs`).
 export type AcpmuxMoved = {
-  /// Target label (`"Cloud"` or machine name such as `"cosmic-gray"`).
+  /// Target label (`"Cloud"` or machine name such as `"a fleet host"`).
   to: string;
   /// Source host label, when recorded.
   from?: string;
@@ -698,7 +698,7 @@ export type AcpmuxRow = {
   /// The person who answered a `permissionRecord` row's ask (`answeredBy`).
   answeredBy?: Participant;
   /// The machine the person's `acpmux send` ran on (recorded on the client, e.g.
-  /// `acpmux-cli#…@big-red`): "via CLI on big-red" under the prompt.
+  /// `acpmux-cli#…@a fleet host`): "via CLI on a fleet host" under the prompt.
   viaCli?: string;
   /// The harness or app a prompt was sent from via `acpmux send` (`sender_claim` record,
   /// conversation/sentFromHarness.ts): a sender chip, never naming who sent it.

@@ -322,7 +322,7 @@ struct AgentPaneDocumentCoverTests {
     /// A new document while the loading state still fades out over the first one (its ``MotionFade/fadeIn``, which
     /// ``AgentPaneLoadingView/leave(over:fades:)`` runs after the first paint report) is covered as any later one: the
     /// cover skipped it while the fading loading view was still in the pane, the fade then removed that view, and the
-    /// pane showed the empty new document (theCoverPassesClicksToThePage on aws-m4pro-2, 2026-12-01:
+    /// pane showed the empty new document (theCoverPassesClicksToThePage on a fleet host, 2026-12-01:
     /// `loadingUp=true painted=true`, no cover, `cause=nil`).
     @Test(.timeLimit(.minutes(1)))
     func aNewDocumentDuringTheLoadingFadeIsCovered() async throws {
@@ -389,7 +389,7 @@ struct AgentPaneDocumentCoverTests {
         #expect(view.documentCover.blankReveals == 0)
     }
 
-    /// App idle (cmux20-bench, 2026-11-29: `agentPane.paintCheck` 0.49/s of the app's 3.41/s): a cover the give-up
+    /// App idle (a fleet host, 2026-11-29: `agentPane.paintCheck` 0.49/s of the app's 3.41/s): a cover the give-up
     /// keeps over a document that drew nothing waits for that document's first frame, not on a timer that looked
     /// again every interval for as long as the document drew nothing.
     @Test func aKeptCoverWaitsForTheDocumentWithNoTimer() async throws {

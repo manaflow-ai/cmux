@@ -20,7 +20,7 @@ public import Foundation
 ///   released are done, after the frame and never before it. Every cmux page
 ///   (Home, agent chats) is a Chromium page under that default, so the first
 ///   one used to start Chromium itself when it asked, ~420 ms after the frame
-///   (cmux23, 120 workspaces: frame 592 ms, `cef.initialize_start` 1014 ms,
+///   (a fleet host, 120 workspaces: frame 592 ms, `cef.initialize_start` 1014 ms,
 ///   always at `chromium_page.make_start`), and paid the whole start in its
 ///   own load. #43942 kept `CefInitialize` off the first frame when Home's
 ///   page was native and needed no Chromium; it now does.

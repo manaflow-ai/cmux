@@ -3,7 +3,7 @@
 # resolve` that fails on a network fetch error retries (3 tries with backoff) and shows its output in the
 # step log; when every try fails the step exits 75 with "fetch failed, no test ran", so an infrastructure
 # failure is never read as a test failure. A resolve that fails for another reason keeps the old rule
-# (purge the build outputs, let the build say why). Seen: step 9bc9eadb on cmux14 (2026-10-28): "RPC failed;
+# (purge the build outputs, let the build say why). Seen: step 9bc9eadb on a fleet host (2026-10-28): "RPC failed;
 # curl 18 Transferred a partial file", then "binary target 'CCmuxAppFFI' could not be mapped to an
 # artifact", exit 1 with no test run (handoff/v224-gate-triage.md).
 set -euo pipefail

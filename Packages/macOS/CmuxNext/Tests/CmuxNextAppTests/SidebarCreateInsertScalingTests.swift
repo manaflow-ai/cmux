@@ -4,7 +4,7 @@ import CmuxNextDesign
 import CmuxNextTestSupport
 import Testing
 
-/// SIDEBAR INSERT 2 (profile at feat 8d8a0e9d03b5, cmux21, macOS 27, 120 Hz, 8 Cmd-N: the key turn's list reload of the
+/// SIDEBAR INSERT 2 (profile at feat 8d8a0e9d03b5, a fleet host, macOS 27, 120 Hz, 8 Cmd-N: the key turn's list reload of the
 /// create's stand-in row was 10 ms at 50 rows and 17 ms at 200; `SidebarLayout.make` 1.1 -> 4.6 ms, the apply's runs
 /// 0.1 -> 1.6 ms). Cmd-N draws the new workspace's row at the press (`PendingWorkspaceRows`, rowState `.creating`): the
 /// sections gain that one loose row and the selection moves to it. The list laid every row out again for it. CLAUDE.md:

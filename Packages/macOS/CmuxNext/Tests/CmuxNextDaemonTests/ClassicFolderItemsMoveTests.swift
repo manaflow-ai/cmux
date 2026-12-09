@@ -334,7 +334,7 @@ struct ClassicFolderItemsMoveTests {
     }
 
     /// acpmux reads the person's model connections in `routes` beside the settings file. A Claude setup token
-    /// saved before the move (cosmic-gray, 2026-11-25: `claude-token.toml` left in `~/.config/cmux/routes`)
+    /// saved before the move (a fleet host, 2026-11-25: `claude-token.toml` left in `~/.config/cmux/routes`)
     /// must follow it, or every Cloud start is refused "No Cloud connection serves claude yet". The move is
     /// per entry and also runs on a Mac that already moved its settings file and made a new `routes`.
     @Test func modelConnectionRoutesFollowTheSettingsFileEntryByEntry() throws {

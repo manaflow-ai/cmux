@@ -14,7 +14,7 @@ public nonisolated struct MachineColor: Sendable {
 
     public init(name: String) { self.name = name }
 
-    /// The name colors are keyed by: trimmed and lowercased, so "Big-Red " and "big-red" are one machine.
+    /// The name colors are keyed by: trimmed and lowercased, so "a fleet host " and "a fleet host" are one machine.
     public var key: String { name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 
     /// The color in `tokens`' palette: the pick in `overrides`, else the automatic one.

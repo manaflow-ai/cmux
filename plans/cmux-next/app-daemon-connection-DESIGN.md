@@ -16,7 +16,7 @@ Code read at feat-cmux-next fbbf611f7b4. `app:` = `Packages/macOS/CmuxNext/Sourc
   (`app:CmuxNextDaemon/Terminal/TerminalAttachment.swift:117`), then pipelines `identify` + `set-client-info`
   (one round trip), then `attach-surface` (one more). Over an SSH machine the connection is also a new link
   stream that waits for three `opened` markers (`cmux-remote/src/bridge.rs:192,221-268`): 3 sequential round
-  trips per pane (remote-state-ownership 1.2: 137 + 67 ms on m1max to aws-m4pro-1). `split-latency-bench.py`
+  trips per pane (remote-state-ownership 1.2: 137 + 67 ms on m1max to a fleet host). `split-latency-bench.py`
   step 4 times exactly this handshake.
 - Per view the daemon runs a reader thread, a `mux-line-out` writer thread, a `mux-control-dispatch` thread
   (`core:server/line_connection.rs`, `connection_scheduler.rs:207`), an attach worker and a notification thread

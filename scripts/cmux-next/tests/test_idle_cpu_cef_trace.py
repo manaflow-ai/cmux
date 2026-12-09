@@ -104,7 +104,7 @@ class CefTraceTasks(unittest.TestCase):
                           ("Chrome_IOThread", "Send cef.mojom.RenderFrame::SendMessage", 0.25)])
 
     def test_mojo_events_name_their_interface_and_requests_their_url(self):
-        # 8571eee5 (cmux20-bench, 2026-11-25): the browser's I/O thread ran "SimpleWatcher::OnHandleReady" 10.6/s and
+        # 8571eee5 (a fleet host, 2026-11-25): the browser's I/O thread ran "SimpleWatcher::OnHandleReady" 10.6/s and
         # "Receive mojo message" 6.2/s at idle, and RunReadCallback (stream_reader_url_loader.cc) 2.7/s, but no row
         # said which interface or which URL. Their typed arguments do: the summary keeps them per event.
         def ev(ts_s, name, tid, args, pid=10):
@@ -134,7 +134,7 @@ class CefTraceTasks(unittest.TestCase):
             self.assertIn(want, cats)
 
     def test_only_the_measured_windows_count(self):
-        # 557acd48 (cmux20-bench, 2026-11-25): a 150 s trace from the launch covered only the settle before the
+        # 557acd48 (a fleet host, 2026-11-25): a 150 s trace from the launch covered only the settle before the
         # windows (the bench idles --minutes first), where the hidden agent pages still loaded their chunks. Events
         # count only between the windows' start and end (monotonic seconds, the clock Chromium stamps with).
         events = META + [task(t, "Settle") for t in range(0, 200)] + [task(t, "Idle") for t in range(200, 260, 2)] + [task(300, "After")]

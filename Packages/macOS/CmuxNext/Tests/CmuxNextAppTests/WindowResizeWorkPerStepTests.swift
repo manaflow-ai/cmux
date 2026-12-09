@@ -8,7 +8,7 @@ import Foundation
 import Testing
 
 /// WINDOW RESIZE 2 (Chrome parity row 5): while a person drags a window edge, each step of the drag is one frame, and
-/// the main thread has one refresh (8.33 ms at 120 Hz) for it. The sample of a live corner drag (aws-m4pro-8, bench
+/// the main thread has one refresh (8.33 ms at 120 Hz) for it. The sample of a live corner drag (a fleet host, bench
 /// build 9fb79762c14, 116 steps) showed work in each step that does not depend on the window's size: the sidebar's
 /// layout called `ProfileBarView.refresh()` each time, which made the space switcher's tooltips and accessibility
 /// elements again and drew its marks again, although a window resize moves the bar and changes nothing in it.

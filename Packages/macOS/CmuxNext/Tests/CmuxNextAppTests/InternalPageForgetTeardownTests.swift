@@ -5,7 +5,7 @@ import Foundation
 import ObjectiveC
 import Testing
 
-/// 2026-10-28 (cmux21 cmux-2026-10-28-114922.ips, handoff/cef-parent-tracker-crash.md): closing a hidden Settings tab
+/// 2026-10-28 (a fleet host cmux-2026-10-28-114922.ips, handoff/cef-parent-tracker-crash.md): closing a hidden Settings tab
 /// aborted the app. InternalPageTabStore.forget let go of the tab's InternalPageView with the page still inside, so
 /// AppKit removed the page in `-[NSView dealloc]`; the page lost its hidden ancestor there, and the CEF fork's parent
 /// tracker (a probe view in the page) stored a weak reference to the deallocating view. The store now takes the

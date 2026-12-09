@@ -139,7 +139,7 @@ out="$(IOS_LIVE_PERSON=nobody bash "$HOST_SH" status 2>&1)" && fail "status of a
 pass "a missing person slot is refused without making one"
 
 # --- video and a full disk ---------------------------------------------------------------------------------------
-# cmux12s-mac-mini, 2026-12-04 16:58Z: a recording on a full Data volume left a 0 B video and no word why.
+# a fleet host, 2026-12-04 16:58Z: a recording on a full Data volume left a 0 B video and no word why.
 out="$(FAKE_IO_WRITES=1 IOS_LIVE_PERSON=aziz bash "$HOST_SH" video 1 clip.mp4 2>&1)" || fail "video: $out"
 [[ "$out" == "$HOME/clip.mp4" && -s "$HOME/clip.mp4" ]] || fail "video did not write its file: $out"
 rm "$HOME/clip.mp4"; : >"$FAKE_LOG"
@@ -297,7 +297,7 @@ IOS_LIVE_WARM_SLOTS=1 IOS_LIVE_SUPERVISE=0 bash "$HOST_SH" supervise >/dev/null 
 pass "the warm keeper is off with IOS_LIVE_SUPERVISE=0"
 
 # --- the Data floor (IOS_LIVE_MIN_FREE_GIB, default 40) ----------------------------------------------------
-# aws-m4pro-7, 2026-12-04: three slots and a pair filled its Data volume and its fleet worker refused steps. Under the
+# a fleet host, 2026-12-04: three slots and a pair filled its Data volume and its fleet worker refused steps. Under the
 # floor a host takes no new slot (exit 3, as "every slot is held", so the client goes on), a holder still renews, no
 # test run starts and the warm keeper starts no build. Slots 1 and 2 are held (agent-x, agent-y); slot 3 is freed.
 IOS_LIVE_SLOT=3 bash "$HOST_SH" lease release agent-z >/dev/null

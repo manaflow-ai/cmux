@@ -76,7 +76,7 @@ console() { GITHUB_WORKSPACE="$PWD" scripts/ci/frame-pacing/console-session.sh "
 
 # fresh_keychain HOME: a login keychain in a launch's empty home, as a person's home has, made as the console user.
 # Without one, the app's Chromium makes "cmux Safe Storage" through a "Keychain Not Found" SecurityAgent panel nobody
-# answers (left after launch-fresh-install on cmux12s; three from this script's arms h,a,d on cmux-austin-mini-1,
+# answers (left after launch-fresh-install on cmux12s; three from this script's arms h,a,d on a fleet host,
 # 2026-11-18). CMUX_MOCK_KEYCHAIN is no way out: the app drops it from an inherited environment
 # (fresh_home_launch_smoke.py login_keychain, which this follows). Every call has the home's own HOME and
 # CFFIXED_USER_HOME, so the console user's own keychains and search list are untouched. Writes to $OUT/keychain.log.

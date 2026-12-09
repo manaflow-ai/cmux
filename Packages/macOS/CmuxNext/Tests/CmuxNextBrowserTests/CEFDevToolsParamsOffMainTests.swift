@@ -172,7 +172,7 @@ import Testing
         #expect(trim.notices == 1)
     }
 
-    /// Hang dc1c456234 (cosmic-gray 2026-11-29, 2.8 s and 8.1 s, both under the kernel's pressure warning with 16-17
+    /// Hang dc1c456234 (a fleet host 2026-11-29, 2.8 s and 8.1 s, both under the kernel's pressure warning with 16-17
     /// GB swapped): the simulated purge ran on a swapping host. Under host pressure the round sends nothing.
     @Test func aRoundUnderHostMemoryPressureSendsNoNotice() async throws {
         let rig = try Rig()

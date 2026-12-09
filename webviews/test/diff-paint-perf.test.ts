@@ -14,7 +14,7 @@
 // And on `mixed` the first row must draw while most of the patch is still streaming (FIRST_ROW_SHARE
 // of the time to the last file), which holds on any machine speed.
 //
-// This file's own numbers on huge-blue (dev server, best of two runs), feat-cmux-next 7a4b464b375
+// This file's own numbers on a fleet host (dev server, best of two runs), feat-cmux-next 7a4b464b375
 // then this change: `mixed` first row 1,129 -> 456 ms, first highlight 1,414 -> 1,086 ms, first row
 // at 78% -> 21% of the stream; `huge` first row 5,896 -> 1,149 ms, first highlight 5,959 ->
 // 1,366 ms. Before, the stream re-flattened the whole buffered patch for every 256 KB chunk of one

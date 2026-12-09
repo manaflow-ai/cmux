@@ -6,8 +6,8 @@ A measurer, not a gate: the fuzz owner runs it on the perf minis; it is no CI jo
 
 ```bash
 # One exclusive capture lease on a perf mini against fleet build JOB (a done `cmux-ci build cmux` job):
-CAPTURE_HOST_POOL=perf-lead CAPTURE_HOST_SLOT_HOSTS="cmux19 cmux21 cmux22 cmux23 cmux24" \
-CAPTURE_HOST_EXCLUDE="cmux16 cmux17" \
+CAPTURE_HOST_POOL=perf-lead CAPTURE_HOST_SLOT_HOSTS="a fleet host a fleet host a fleet host a fleet host a fleet host" \
+CAPTURE_HOST_EXCLUDE="a fleet host a fleet host" \
 RJ_DRIVER=scripts/fuzz/restore/restore_fuzz.py RJ_DRIVER_FILES=scripts/cmux-next/austins-day/hog.py \
   scripts/cmux-next/restore-journey-slot.sh JOB OUT -- --seed S [--chaos none|hog|cpu|fd|fdsoft|slowdisk] [--targets app,daemon,acpmux]
 
@@ -19,7 +19,7 @@ python3 scripts/fuzz/restore/verdict.py < OUT/journey.txt
 ```
 
 `restore-journey-slot.sh` does the lease, the staging, the launch and the release; `RJ_DRIVER` makes it run
-`restore_fuzz.py` instead of `restore-journey.py`. Never cmux17 without the hand-over line in STATUS.
+`restore_fuzz.py` instead of `restore-journey.py`. Never a fleet host without the hand-over line in STATUS.
 
 ## What one iteration does
 

@@ -3,7 +3,7 @@ import Testing
 
 /// Detector for hang-watch 3cbda935f7's class: a PNG encode (`NSBitmapImageRep.representation(using: .png)`,
 /// `representationOfImageReps`) run on the main actor. Writing the PNG's color profile hung NIGHTLY's main thread
-/// 2.1 s on page-ins under swap (cosmic-gray, 2026-11-28; a favicon encoded inside the New Tab page's main-actor
+/// 2.1 s on page-ins under swap (a fleet host, 2026-11-28; a favicon encoded inside the New Tab page's main-actor
 /// observation task). Every encode goes through `CGImage.pngData()` in `CmuxNextCompat/OffMainPNG.swift`
 /// (`pngDataOffMain()`, `PNGDataURLCache`, `AppServices.faviconURLs`); the files listed below encode elsewhere, each with why.
 struct PNGEncodeCallSiteTests {

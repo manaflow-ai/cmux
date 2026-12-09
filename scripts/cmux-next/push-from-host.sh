@@ -55,7 +55,7 @@
 set -euo pipefail
 
 # Defaults come from the registry's mac-build role. There is deliberately no hard-coded fallback: Leo, 2026-11-16,
-# "cmux16 is not a fleet builder right now it runs MY stuff".
+# "a fleet host is not a fleet builder right now it runs MY stuff".
 # Empty mac-build is intentional when only personal Macs remain. Verification then belongs on managed CI.
 ci_next() {
     echo "next: cmux-ci test -- python3 scripts/cmux-next/prepush-gate.py" >&2
@@ -382,9 +382,9 @@ fi
 # The gate is cmux's own pre-push hook (scripts/git-hooks/pre-push, which runs prepush-gate), installed in the clone's
 # cmux-git-hooks. Git runs it when core.hooksPath is that folder, or when core.hooksPath is a shared hooks folder whose
 # pre-push runs each repo's own hooks (run_repo_hooks). Any other executable pre-push is not the gate: on 2026-11-16
-# cmux16's clones had a shared hooks folder's pre-push and no cmux pre-push in cmux-git-hooks (installed 2026-10-18),
+# a fleet host's clones had a shared hooks folder's pre-push and no cmux pre-push in cmux-git-hooks (installed 2026-10-18),
 # so every push from there ran no prepush-gate, and a merge that dropped five settings exports' keys
-# (cmux#43562 885211f5) was pushed as "gate ran on cmux16". A clone without it gets the reviewed hooks from the
+# (cmux#43562 885211f5) was pushed as "gate ran on a fleet host". A clone without it gets the reviewed hooks from the
 # fetched feat-cmux-next, never from the commit being pushed.
 # BEGIN gate_hook_runs
 gate_hook_runs() {

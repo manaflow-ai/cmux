@@ -156,7 +156,7 @@ struct HostPressureMonitorTests {
     }
 
     /// The monitor read the host every 15 s (2 s leeway) for as long as a window was open: each read woke the idle
-    /// app and asked its acpmux for `_acpmux/status`, so both woke every 15 s with nothing to do (cmux20-bench
+    /// app and asked its acpmux for `_acpmux/status`, so both woke every 15 s with nothing to do (a fleet host
     /// 2026-12-02: the app and both daemons woke together in a burst every 30 s of a 3-minute idle). Pressure is
     /// event-driven now: one read when it starts, then only on a memory pressure event or an explicit refresh.
     @Test func anIdleMonitorHasNoTimerAndAsksTheDaemonNothing() async throws {

@@ -30,7 +30,7 @@ Two serial waits that were not work:
 nightly.yml room for the new job: the ten copies of the JIT Linux `runs-on` are one anchor (`&nightly-jit-runs-on`).
 
 Not changed here: the macOS VM matrix's daily cadence (cmux#73982, its own lane); the 3601 s wait of run
-47190818842's nightly-next-one on cmux15 ("a fleet build holds the host lock": glaeda's runner took a signing job
+47190818842's nightly-next-one on a fleet host ("a fleet build holds the host lock": glaeda's runner took a signing job
 while its host lock was held, an hq runner-hook matter).
 
 Tests: tests/test_nightly_next_hedge_place.py.

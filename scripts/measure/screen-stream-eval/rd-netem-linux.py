@@ -89,7 +89,7 @@ PROFILES = {
     # A Wi-Fi leg: 4 ms steady, then every STALL_PERIOD_S every packet is held for STALL_HOLD_S and
     # released as one burst (StallDriver). Runs on the host namespace's own `lo` (below).
     "stall": "delay 4ms",
-    # Leo's radio away from the access point (air-blue capture): 4 ms, short 50-100 ms holds every
+    # Leo's radio away from the access point (a fleet host capture): 4 ms, short 50-100 ms holds every
     # 0.53 s, long 300-580 ms holds at irregular gaps, 2 % loss. The holds come from
     # wifi-away-holds.json (seeded, WIFI_AWAY_SEED); the three ablations split it.
     "wifi-away": "delay 4ms loss random 2%",

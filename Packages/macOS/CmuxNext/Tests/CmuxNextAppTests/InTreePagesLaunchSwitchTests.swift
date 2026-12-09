@@ -8,7 +8,7 @@ import Testing
 /// The in-tree pages switch in the environment (`CMUX_IN_TREE_PAGES=1|0`, for benches and harnesses) reaches the
 /// launch latch: `main` strips inherited cmux variables first (`LaunchIdentity.stripInheritedEnvironment`), and the
 /// strip took every `CMUX*` key, this one too. So a bench's IN launch came up with in-tree pages off (the speed A/B
-/// at e67776ff on cmux19: `asked 1, in_tree off`), and only the `in-tree-pages` tag prefix (since retired: the mode is
+/// at e67776ff on a fleet host: `asked 1, in_tree off`), and only the `in-tree-pages` tag prefix (since retired: the mode is
 /// on by default) ever turned them on.
 struct InTreePagesLaunchSwitchTests {
     @Test func theSwitchSurvivesTheLaunchStrip() {

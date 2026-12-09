@@ -112,7 +112,7 @@ main() {
       jobs=$ncpu
       [[ "$mode" == pcores ]] && jobs=$pcores
       # A seed is a cold release build that prints nothing; on a 16 GB M6 two of them ran past the controller's
-      # 45 min silent limit (CMUX_CI_MEASURE_SILENT_MAX), which stopped the step as hung (2026-11-30, cmux19).
+      # 45 min silent limit (CMUX_CI_MEASURE_SILENT_MAX), which stopped the step as hung (2026-11-30, a fleet host).
       # One line every 5 min while it builds, and its time when it ends.
       local seed_start=$SECONDS hb
       ( while sleep 300; do note "COMPILE-RATE-SEED mode=$mode building $((SECONDS - seed_start))s"; done ) &

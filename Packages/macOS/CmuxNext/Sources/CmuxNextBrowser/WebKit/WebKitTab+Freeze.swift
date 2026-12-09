@@ -5,7 +5,7 @@ import WebKit
 /// seconds hidden, `BrowserHibernation` probes it (media, capture, edited forms) and suspends it through
 /// `-[WKWebView _suspendPage:]`, which stops its timers, animations and rendering until `_resumePage:`.
 ///
-/// Hidden alone, a WebKit page kept waking: on cmux20-bench at 099fec0899cd each of 6 hidden idle pages
+/// Hidden alone, a WebKit page kept waking: on a fleet host at 099fec0899cd each of 6 hidden idle pages
 /// (visibilityState hidden, the bench's 1 s clock page) woke its web content process ~11 times a second,
 /// with ~22 messages a second into the app and the GPU process, where the same Chromium pages, frozen, woke
 /// 0.2 times. Hiding the WKWebView (`isHidden`) changed nothing; WebKit's own hidden-page throttling still

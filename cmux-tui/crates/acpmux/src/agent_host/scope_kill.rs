@@ -4,7 +4,7 @@
 //! the tree it last saw (`tree.rs`, `kill_still_running`). A process that
 //! double-forked or used `setsid` after the last look has the system as its parent,
 //! so neither pass finds it, and it outlives the session: 9 such trees on
-//! fs-agent-lane-11. Everything the host started stays in its own scope
+//! a fleet host. Everything the host started stays in its own scope
 //! (`scope.rs`, `acpmux-agent-host-<pid>-<tag>.scope`) wherever it was reparented,
 //! so writing `1` to that cgroup's `cgroup.kill` ends all of it at once, the host
 //! included. That is why the write comes last, after the host has removed its

@@ -17,7 +17,7 @@
 # CMUX_NEXT_TEST_STARTUP_SECONDS (default 120; 0 turns the rule off) with no Swift Testing or
 # XCTest line in the log and the run's processes used under CMUX_NEXT_TEST_IDLE_CPU_SHARE of one
 # core in that time, the helper is deadlocked before its first test. On 2026-11-15
-# (cmuxs-mac-mini-6, run 43743518734) XCTest's class scan (objc_copyClassList -> SwiftUI metadata ->
+# (a fleet host, run 43743518734) XCTest's class scan (objc_copyClassList -> SwiftUI metadata ->
 # +[NSView initialize]) held the ObjC runtime lock while +[CNContactStore initialize]'s preferences
 # read waited on that lock: two live-daemon steps sat at 0.2 s of CPU until the 900 s and 480 s
 # whole-run limits, holding 11 of the mini's 14 units. The rule samples and ends the run, and since

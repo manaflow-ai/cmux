@@ -93,7 +93,7 @@ step's artifact is the guest's `cu-driver-eval.tgz` with `vm.json` and `eval.log
 ```
 cmux-ci run --class exclusive --measurement --label measure --label macos-26 \
   --script scripts/measure/cu-driver-bench.sh --ref SHA --artifact artifacts/cu-driver-bench.tgz \
-  [--target-worker aws-m4pro-8] [--arg=base_url=http://HOST:PORT] [--arg=suite=route] --timeout 7200
+  [--target-worker a fleet host] [--arg=base_url=http://HOST:PORT] [--arg=suite=route] --timeout 7200
 ```
 
 ### The model route (`suite=route`)

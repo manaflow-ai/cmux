@@ -229,8 +229,8 @@ pub fn sanitized(value: &Value) -> Option<Value> {
     Some(out)
 }
 
-/// A host name as the program's record keeps it: its first label (`cosmic-gray` of
-/// `cosmic-gray.local`), letters, digits, `-` and `_`, at most 64 characters.
+/// A host name as the program's record keeps it: its first label (`a fleet host` of
+/// `a fleet host.local`), letters, digits, `-` and `_`, at most 64 characters.
 fn host_label(host: &str) -> Option<&str> {
     let label = host.split('.').next()?.trim();
     (!label.is_empty()

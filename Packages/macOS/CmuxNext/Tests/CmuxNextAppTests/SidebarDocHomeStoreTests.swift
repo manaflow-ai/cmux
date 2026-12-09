@@ -6,7 +6,7 @@ import CmuxNextWakeups
 import Foundation
 import Testing
 
-/// Hang 611011b230 (Air-Blue, 4.0 s and 2.4 s): `SidebarDocument.spaces` and `room` ran once per daemon section on
+/// Hang 611011b230 (a fleet host, 4.0 s and 2.4 s): `SidebarDocument.spaces` and `room` ran once per daemon section on
 /// every sidebar pass, and each read `stores().first`, which rebuilt `MachineRegistry.daemons` (every cloud, SSH and
 /// server session, retained) to take only the local store. They now read the home store without building the list.
 @MainActor @Suite struct SidebarDocHomeStoreTests {

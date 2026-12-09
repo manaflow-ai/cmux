@@ -339,7 +339,7 @@ test("forkTo hands the fork's history tail to this page before selecting it", as
   }
 });
 
-// A fork acpmux made is never dropped (fork-hammer, air-blue NIGHTLY 2026-11-22: Fork Conversation
+// A fork acpmux made is never dropped (fork-hammer, a fleet host NIGHTLY 2026-11-22: Fork Conversation
 // to New Tab made `fh-claude-gui-img-fork` and opened no tab): a fork for its own tab opens even when
 // the page reselected meanwhile, and one that would open in this pane after another chat was opened
 // is taken back, never left as a chat nobody sees.

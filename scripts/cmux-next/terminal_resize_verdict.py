@@ -17,7 +17,7 @@ drag used to pass on laid-out views alone (`holds_terminals`, still reported as 
 
 # A terminal's full rebuilds for a new grid (GhosttyNextKit render counters): `full_resize` when the drawn grid changes
 # size, `full_swap` when the reflow preview starts or ends. A held grid (a key resize, a drag's release) draws its new
-# size through the preview, so it counts as a swap: job b5834b1d on cmux24 had full_resize 0 and full_swap equal to the
+# size through the preview, so it counts as a swap: job b5834b1d on a fleet host had full_resize 0 and full_swap equal to the
 # grids sent in every keys round.
 RESIZE_COUNTERS = ("full_resize", "full_swap")
 

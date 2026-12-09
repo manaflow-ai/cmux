@@ -183,7 +183,7 @@ jobs:
         uses: ./.github/actions/setup-cmux-tui-rust
 
       # ZIG: setup-cmux-tui-rust puts ~/.cargo/bin ahead of the installed Zig on PATH,
-      # and a mini's ~/.cargo/bin/zig can be an older Zig (cmux10: 0.16.0, so every
+      # and a mini's ~/.cargo/bin/zig can be an older Zig (a fleet host: 0.16.0, so every
       # run since ghostty-next's 0.17 sync failed in ghostty-vt-sys). ghostty-vt-sys's
       # build.rs runs $ZIG first, so it gets the Zig install-zig-ci.sh verified.
       - name: cargo test (cmux-pty, corpus snapshot with macOS digests)

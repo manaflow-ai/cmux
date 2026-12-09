@@ -22,7 +22,7 @@ run it on a person's Mac: it fills the memory up to swap and starts 80 agents.
 From an agent VM or workstation that reaches the capture minis, in a checkout of this branch:
 
 ```sh
-export CAPTURE_HOST_HOSTS="cmux17 cmux18 cmux19 cmux20 cmux21 cmux22 cmux23 cmux24"   # never cmux16
+export CAPTURE_HOST_HOSTS="a fleet host a fleet host a fleet host a fleet host a fleet host a fleet host a fleet host a fleet host"   # never a fleet host
 export CAPTURE_HOST_SLOT_HOSTS="$CAPTURE_HOST_HOSTS"
 
 # One commit (a done `cmux-ci build cmux` job id, or a 40-hex sha with a done build):

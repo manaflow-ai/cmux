@@ -4,7 +4,7 @@ import CmuxNextWakeups
 import Foundation
 
 /// Files the person drops or pastes into a chat whose agent runs on an ssh peer (acpmux peering:
-/// this Mac's acpmux mirrors the chat, named `huge-blue/<name>`) that the composer can't attach as
+/// this Mac's acpmux mirrors the chat, named `a fleet host/<name>`) that the composer can't attach as
 /// a prompt block. The page sends their bytes (``AgentPaneUpload``, the same `chat.upload` a local
 /// or Cloud chat's upload uses), and only for such a chat, with a real gesture in its pane, the
 /// app sends each one through this Mac's acpmux to the daemon that owns the chat

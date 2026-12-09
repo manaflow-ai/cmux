@@ -21,7 +21,7 @@ palette.checkForUpdates` ran. The build was already the newest, so the answer is
 
 The feed itself is not the problem:
 
-| path                                       | this Mac      | Mac mini cmux14 |
+| path                                       | this Mac      | Mac mini a fleet host |
 |--------------------------------------------|---------------|-----------------|
 | `curl` appcast-arm64.xml (1,093 B), cold   | 120-225 ms    | 117-191 ms      |
 | same, reused connection                    | 125 ms        | 93 ms           |

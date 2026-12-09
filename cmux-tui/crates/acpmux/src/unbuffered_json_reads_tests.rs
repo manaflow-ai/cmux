@@ -1,6 +1,6 @@
 //! `serde_json::from_reader` reads its source one byte per `read` call: on a bare `File` that is
 //! one syscall per byte. The daemon's machine credential (624 bytes) was read that way about 11
-//! times a second, 67,148 one-byte `read`s in 12 s on fs-agent-lane-29 (acpmux c6890b551). This
+//! times a second, 67,148 one-byte `read`s in 12 s on a fleet host (acpmux c6890b551). This
 //! lint reads acpmux's own sources: every `serde_json::from_reader(` outside tests takes a
 //! `BufReader`, or its line says why not with `// unbuffered-json: <why>`.
 

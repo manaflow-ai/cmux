@@ -31,7 +31,7 @@ nonisolated struct CEFJSDialogQuestion: Equatable, Sendable {
 /// alert, confirm and prompt of a Chromium tab with in-tree pages (fork API 39). The fork cancels a JavaScript
 /// dialog of an in-tree page that no CEF handler takes (Chrome's own dialog would anchor to the page's headless
 /// window), so the shim sends them to the tab (`cmux_shim_set_js_dialogs`, on while in-tree pages are active), which
-/// asks in the same cmux dialog as a WebKit tab (`BrowserPromptDialogs`). Live step ff9c0eb4 (cmux19): in tree
+/// asks in the same cmux dialog as a WebKit tab (`BrowserPromptDialogs`). Live step ff9c0eb4 (a fleet host): in tree
 /// `alert()` showed nothing, while off Chromium's "… says" window showed.
 extension CEFTab {
     func jsDialogAsked(_ question: CEFJSDialogQuestion, token: Int32, origin: String) {

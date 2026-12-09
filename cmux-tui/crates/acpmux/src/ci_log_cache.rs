@@ -1,7 +1,7 @@
 //! Harness magic `sharedCache` (RFD 0158 §9), first family: a finished CI run's log, shared by
 //! every chat on this machine.
 //!
-//! Measured on fs-agent-lane-33 (transcripts, 3 days to 2026-11-27): 16 `gh run view RUN
+//! Measured on a fleet host (transcripts, 3 days to 2026-11-27): 16 `gh run view RUN
 //! --log-failed`/`--log` calls fetched 7 distinct logs, so 9 were repeats, each piped into a
 //! different `grep`, which the per-session dedupe (RFD 0147) cannot answer: its output is not the
 //! earlier call's. One such log, 13 MB, took 22 s and 31 s through the lane broker on two runs

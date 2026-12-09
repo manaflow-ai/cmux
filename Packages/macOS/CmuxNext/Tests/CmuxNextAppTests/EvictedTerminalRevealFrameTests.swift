@@ -105,7 +105,7 @@ import Testing
         #expect(cache.lastFrames["tab_closed"] == nil, "a closed tab's last frame stayed in the store: \(cache.lastFrames.report)")
     }
 
-    /// The real-app case (sw-sf2fix-light2, cmux24: last_frames kept +2 and dropped +2 per switch, shown 0): 18
+    /// The real-app case (sw-sf2fix-light2, a fleet host: last_frames kept +2 and dropped +2 per switch, shown 0): 18
     /// terminals in 9 workspaces cycled by Cmd-1..9 on a 16 GB Mac. A terminal evicted 8 evictions ago must still
     /// have its last frame when a switch shows it again.
     @Test func aTerminalEvictedEightEvictionsAgoStillHasItsLastFrame() async throws {

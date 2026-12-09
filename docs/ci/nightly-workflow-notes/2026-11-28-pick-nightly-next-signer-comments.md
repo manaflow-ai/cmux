@@ -5,7 +5,7 @@ Each block names the line it stood above. New prose for this job goes here, not 
 
 Above `continue-on-error: true`:
 
-    # Any failure leaves the outputs empty: nightly-next-one then takes the signer label alone and cmux15's group.
+    # Any failure leaves the outputs empty: nightly-next-one then takes the signer label alone and a fleet host's group.
 
 Above `environment:`:
 
@@ -13,7 +13,7 @@ Above `environment:`:
 
 Above `host: ${{ steps.pick.outputs.host }}`:
 
-    # cmux15 or ultra1 (nightly-next-one's group, nightly-next-one-push-<host>).
+    # a fleet host or ultra1 (nightly-next-one's group, nightly-next-one-push-<host>).
 
 Above `pin: ${{ steps.pick.outputs.pin }}`:
 

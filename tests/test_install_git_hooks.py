@@ -2196,7 +2196,7 @@ mkdir -p node_modules/.bin
         self.assertEqual(len(times), 2)
         self.assertTrue(all("pre-push: passed" in text for text in output), output)
 
-    # 2026-11-22: 181 of 511 pushes on cosmic-gray in six hours repeated a sha already tried, each judged from scratch.
+    # 2026-11-22: 181 of 511 pushes on a fleet host in six hours repeated a sha already tried, each judged from scratch.
     def stub_checks(self, gate_exit=0):
         """Install, then replace the web lint and the gate with stubs that log their argv; returns (hook, log, head)."""
         result = self.install()

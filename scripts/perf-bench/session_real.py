@@ -722,7 +722,7 @@ AGENT_COMMAND = re.compile(r"session_real_agent\.zsh \S+ (real-\d{4})(?:\s|$)")
 
 # The CLI that the product's "Resume Agents After Restart" starts in a restored agent terminal of this session: the
 # stored record of the bench program is a Claude session `session-real-<name>`, so the product types
-# `claude --resume session-real-<name>` and the real CLI runs (measured 2026-11-10, aws-m4pro-3: 157 of 170 terminals,
+# `claude --resume session-real-<name>` and the real CLI runs (measured 2026-11-10, a fleet host: 157 of 170 terminals,
 # 12.6 GB). The program path has no space and the session id is the one this tool gave that terminal's bench program.
 RESUMED_CLI = re.compile(r"^(?:\S*/)?claude\s(?:.*\s)?--resume session-real-(real-\d{4})(?:\s|$)")
 SHELLS = ("sh", "bash", "zsh", "dash", "ksh")
@@ -1929,7 +1929,7 @@ def uninstall(args):
 
 # The app's own environment at each launch this tool makes. CMUX_MOCK_KEYCHAIN: a Release or nightly bundle asks the
 # system keychain for "Chromium"; on a host whose keychain is locked a system dialog then covers the window
-# (aws-m4pro-7, 2026-11-10). With it Chromium uses its mock key store (CEFSwitches.swift), as chrome_parity.py does.
+# (a fleet host, 2026-11-10). With it Chromium uses its mock key store (CEFSwitches.swift), as chrome_parity.py does.
 APP_ENV = {"CMUX_MOCK_KEYCHAIN": "1"}
 
 

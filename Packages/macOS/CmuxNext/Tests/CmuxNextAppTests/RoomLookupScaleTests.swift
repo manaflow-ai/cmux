@@ -85,7 +85,7 @@ struct RoomLookupScaleTests {
         #expect(WindowProfiles.membership(machines)?.rooms(of: qualified) == [Self.rooms[7]])
     }
 
-    /// Field hang 68046daecf (Air-Blue, 3.1 s and 2.3 s): a tracked sidebar pass (`SidebarSameTurn.observe` ->
+    /// Field hang 68046daecf (a fleet host, 3.1 s and 2.3 s): a tracked sidebar pass (`SidebarSameTurn.observe` ->
     /// `PersonalSidebar.sections` -> `WindowProfiles.workspaces(of:in:)`) looked every listed workspace up again by id,
     /// and each lookup read `DaemonStore.workspaces`: one observation access (an AnyKeyPath set insert) per workspace.
     /// A pass now reads the list once per daemon however many workspaces it holds, and still answers what the pins say.

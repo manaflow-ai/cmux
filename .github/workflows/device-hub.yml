@@ -122,14 +122,14 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "::error::The device hub deploy needs CLOUDFLARE_API_TOKEN (environment cmux-next-development or the repository): an API token with Workers Scripts:Edit on account 0c1675e0def6de1ab3a50a4e17dc5656."
+            echo "::error::The device hub deploy needs CLOUDFLARE_API_TOKEN (environment cmux-next-development or the repository): an API token with Workers Scripts:Edit on the team Cloudflare account."
             exit 1
           fi
 
       - name: Deploy dev
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID || '0c1675e0def6de1ab3a50a4e17dc5656' }}
         run: |
           set -o pipefail
           # The wrangler pinned in package-lock.json. Code and DO migrations only; secrets untouched.
@@ -188,14 +188,14 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "::error::The device hub deploy needs CLOUDFLARE_API_TOKEN (environment cmux-next-production or the repository): an API token with Workers Scripts:Edit on account 0c1675e0def6de1ab3a50a4e17dc5656."
+            echo "::error::The device hub deploy needs CLOUDFLARE_API_TOKEN (environment cmux-next-production or the repository): an API token with Workers Scripts:Edit on the team Cloudflare account."
             exit 1
           fi
 
       - name: Deploy production
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID || '0c1675e0def6de1ab3a50a4e17dc5656' }}
         run: |
           set -o pipefail
           # The wrangler pinned in package-lock.json. Code and DO migrations only; secrets untouched.

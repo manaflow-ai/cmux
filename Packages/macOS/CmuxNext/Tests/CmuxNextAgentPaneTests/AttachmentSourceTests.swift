@@ -59,7 +59,7 @@ struct AttachmentSourceTests {
     }
 
     /// Whether this process reaches a pasteboard server: a fleet test step often does not, and there
-    /// every write fails and every read returns nil (aws-m4pro-1 and -7, 2026-10-31).
+    /// every write fails and every read returns nil (a fleet host and -7, 2026-10-31).
     nonisolated private static let hasPasteboard: Bool = {
         let board = NSPasteboard(name: NSPasteboard.Name("cmux-source-probe-\(UUID().uuidString)"))
         defer { board.releaseGlobally() }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regression test: reload.sh points /tmp/cmux-<tag> at the build's DerivedData. On a Mac shared by several
 # accounts that link can be another account's (sticky /tmp), and `rm -rf` of it failed the whole reload after a
-# successful build (scale-fixture step 3bfccc5e on cmux27, 2026-12-03). The link is best effort now.
+# successful build (scale-fixture step 3bfccc5e on a fleet host, 2026-12-03). The link is best effort now.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

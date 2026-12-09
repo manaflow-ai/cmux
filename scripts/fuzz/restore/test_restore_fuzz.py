@@ -579,7 +579,7 @@ class AppCreateProbeDecisions(unittest.TestCase):
 
 class Answers(unittest.TestCase):
     def test_bare_list_answer_is_listed(self):
-        # `cmux --json workspace list` answers a bare list (fleet run seed 1004, cmux21).
+        # `cmux --json workspace list` answers a bare list (fleet run seed 1004, a fleet host).
         bare = [{"id": "ws_1", "name": "Home"}, {"id": "ws_2", "name": "fz-1"}]
         self.assertEqual(rf.listed(bare, "workspaces"), bare)
         self.assertEqual(rf.listed({"value": bare}, "workspaces"), bare)

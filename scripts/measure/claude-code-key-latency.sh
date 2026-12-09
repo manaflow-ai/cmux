@@ -44,7 +44,7 @@
 # report.json has every sample, the versions and the host; report.tgz adds screenshots and logs. Everything it
 # makes is removed at the end; the checkout's .build/claude-code-key-latency keeps only the report.
 # The helper captures windows and posts keys, and a fleet step's own processes hold neither Screen Recording nor
-# Accessibility (step d881b809 on cmux12: every input "blocked: no-echo"). So the driver runs through
+# Accessibility (step d881b809 on a fleet host: every input "blocked: no-echo"). So the driver runs through
 # screen-stream-eval.sh granted-step=, which runs it in place where the step holds both grants and inside
 # CmuxScreenEvalLauncher.app (the fleet's granted app; its README says who may run there) where it does not:
 # --label screen-eval-granted picks a Mac whose launcher holds them.

@@ -9,7 +9,7 @@ import Foundation
 import GhosttyNextKit
 import Testing
 
-/// RESIZE P0 13, KEY SNAP GRID (films px-keys-single-3k-s1r under Reduce Motion, cmux21 1x 120 Hz: a band in the frame
+/// RESIZE P0 13, KEY SNAP GRID (films px-keys-single-3k-s1r under Reduce Motion, a fleet host 1x 120 Hz: a band in the frame
 /// that shows the press, 3 of 3 films, the same on v3 = #38125). Under Reduce Motion (or with pane animations off) a
 /// keyboard resize press snaps: no spring, so no refresh draws its size ahead (`drawAheadOfKeyPress` returns), and the
 /// press presented in the key's own turn. Each terminal took its new size in that turn's commit, before its program

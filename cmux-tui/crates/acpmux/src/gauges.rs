@@ -683,7 +683,7 @@ pub const CANARY_IDLE_PERIOD: Duration = Duration::from_secs(4);
 /// sleep of 10-160 ms up to 6.7 ms late on an idle runtime (3.7 ms p50 at 10 ms; cmux-lawrence,
 /// 2026-11-24), where Linux is within a millisecond. With 2 ms here every macOS wake was a "block",
 /// the canary never backed off, and each acpmux daemon woke about 150 times a second at idle
-/// (cmux20-bench, step 7289b85b). `gauges.workerLag` still records every wake's real lateness.
+/// (a fleet host, step 7289b85b). `gauges.workerLag` still records every wake's real lateness.
 pub const CANARY_TIMER_SLACK: Duration = Duration::from_millis(10);
 
 /// How long the runtime stays quiet before the canary starts to back off.
@@ -901,7 +901,7 @@ async fn canary_from(
         // The workers' busy time is read at the wake, before this task's own work below: the
         // load probe a late wake runs cost 3 ms of cgroup reads on Linux (8 file opens for
         // `available_parallelism`), read as the runtime working, so a late wake kept the canary
-        // at 10 ms for good and an idle daemon woke about 60 times a second (fs-agent-lane-12,
+        // at 10 ms for good and an idle daemon woke about 60 times a second (a fleet host,
         // 2026-11-27).
         let worked = busy().saturating_sub(busy_before);
         ring.record(late);
@@ -1020,7 +1020,7 @@ impl IdleWatch {
                 );
                 // Every worker asleep: none runs a task that could block it, so there is nothing
                 // to look at until one wakes. The look every `every` woke an idle daemon 0.25
-                // times a second (cmux20-bench 2026-12-02); it now waits for the runtime's next
+                // times a second (a fleet host 2026-12-02); it now waits for the runtime's next
                 // unpark, then looks `every` later as before.
                 drop(state);
                 Self::rest(metrics);

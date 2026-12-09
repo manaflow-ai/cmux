@@ -2,7 +2,7 @@
 # Idle A/B in ONE measure step: the base commit's app and the head commit's app, each built once (a tagged
 # bench build, as perf-10x-idle.sh makes), then launched at rest in interleaved rounds (base, head, head,
 # base, ...) on the same worker, so both arms see the same host state and one step holds the bench Mac.
-#   cmux-ci run --class exclusive --measurement --label measure --label bench --target-worker cmux20-bench \
+#   cmux-ci run --class exclusive --measurement --label measure --label bench --target-worker a fleet host \
 #     --script scripts/measure/perf-idle-ab.sh --ref <this script's sha> \
 #     --arg=base=<sha> --arg=head=<sha> [--arg=rounds=5] [--arg=chats=0,1,10] [--arg=measure=60] \
 #     [--arg=trace=10] [--arg=kinds=app,cef-gpu] [--arg=cells=1:small:rest,1:none:rest] [--arg=unfocused=300] \
@@ -243,7 +243,7 @@ build_arm() {  # build_arm ARM SHA: checks the commit out here and builds its ta
     echo "IDLE-AB $arm: cmux-tui tree not published, building the client set on this host"
     export CMUX_TUI_CLIENT_TARGET_DIR="${CI_SHARED_CACHE_DIR:-/Users/Shared/cmux-build-fleet/cache}/perf-idle-ab/cmux-tui-target"
     # Bounded: each commit's build adds to the target and nothing evicts it (no disk owner counts it). On
-    # 2026-11-21 it held 11 GB of cmux20-bench, which sat under the 44 GiB a measurement needs to start, so the
+    # 2026-11-21 it held 11 GB of a fleet host, which sat under the 44 GiB a measurement needs to start, so the
     # perf cron ran no Mac part there (cmuxterm-hq#16657). Past the cap the next build starts cold; the step
     # is exclusive, so no other build is using the folder.
     local cap_kib=$(( ${CMUX_IDLE_AB_TARGET_CAP_GIB:-6} * 1024 * 1024 )) used_kib

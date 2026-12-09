@@ -60,7 +60,7 @@ class OwedRestart(unittest.TestCase):
         steps = ops.steps
         # The batches before the freeze push the old run's positions past any the new run reaches.
         # A hidden page drops list notices and reads anew (sessionPages.ts invalidate), so it never owes a batch:
-        # the chat is shown first (cmux20-bench, 2026-11-24: with only onboarding shown, no arm read in a loop).
+        # the chat is shown first (a fleet host, 2026-11-24: with only onboarding shown, no arm read in a loop).
         self.assertEqual(steps[:steps.index(stop)], ["show", "add", "remove", "add", "remove", "add"])
         frozen = steps[steps.index(stop) + 1:steps.index(cont)]
         # Frozen: one more batch (the one owed), time to send it, then the daemon is killed.
@@ -102,7 +102,7 @@ class LiveDaemon(unittest.TestCase):
         return ops
 
     def test_the_daemon_is_the_one_serving_the_apps_socket_among_several(self):
-        # cmux20-bench, 2026-11-24: the app ran 3 acpmux daemons (its own, Chief's, ...); a name count refused the run.
+        # a fleet host, 2026-11-24: the app ran 3 acpmux daemons (its own, Chief's, ...); a name count refused the run.
         owned = {7: ("acpmux-daemon", "/b.app/Contents/Resources/bin/acpmux daemon run"),
                  8: ("acpmux-daemon", "/b.app/Contents/Resources/bin/acpmux daemon run"), 9: ("acpmux-daemon", "x")}
         self.assertEqual(self.ops(8, owned).daemon_pid(), 8)

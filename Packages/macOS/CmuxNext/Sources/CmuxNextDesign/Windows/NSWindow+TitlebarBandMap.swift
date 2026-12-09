@@ -6,7 +6,7 @@ public import AppKit
 /// `TitlebarDragPolicy` moves the window there, the view a click lands on,
 /// and the `TitlebarPressDeciding` view that answered, if any. A drag area
 /// should be drawn where it moves the window and nowhere else (Leo,
-/// cosmic-gray 2026-10-13). A `JSONSerialization` object graph.
+/// a fleet host 2026-10-13). A `JSONSerialization` object graph.
 extension NSWindow {
     public func titlebarBandMap(step: CGFloat = 2) -> [String: Any] {
         guard let content = contentView, let frameView = content.superview else { return ["error": "no window"] }

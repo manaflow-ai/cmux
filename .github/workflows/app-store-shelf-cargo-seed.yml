@@ -47,7 +47,7 @@ jobs:
     permissions:
       contents: read
     env:
-      CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT || 'cmux-ci-cache-next' }}
       GHOSTTY_ZIG_SOURCE: ghostty-next
       CMUX_GHOSTTY_SRC: ""
     steps:

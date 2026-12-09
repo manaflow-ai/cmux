@@ -138,7 +138,7 @@ class IosLiveLeaseOwner(unittest.TestCase):
         self.assertIn("bad IOS_LIVE_SLOTS_PER_HOST", bad.stderr)
 
     def test_data_floor_sends_a_take_to_the_next_host(self) -> None:
-        # aws-m4pro-7, 2026-12-04: its slots filled its Data volume. Two hosts, each its own HOME and its own `df -g`:
+        # a fleet host, 2026-12-04: its slots filled its Data volume. Two hosts, each its own HOME and its own `df -g`:
         # under IOS_LIVE_MIN_FREE_GIB (default 40) a host takes no new slot, so the take goes on to the next host and
         # says why; the holder there still renews hers, and her `ios-live test` stops with the reason, exit 3.
         # Here the fake reach gives each host its own FAKE_DF_FREE, from FAKE_HOSTS/HOST.free.
@@ -206,7 +206,7 @@ class IosLiveLeaseOwner(unittest.TestCase):
         self.assertFalse((hosts / "member" / "ios-live" / "slots" / "1" / "tests").exists())
         self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "other/2")
 
-    # A slot test run that ends with no result. aws-m4pro-1, 2026-12-04: its Data volume reached 0 bytes free, the run
+    # A slot test run that ends with no result. a fleet host, 2026-12-04: its Data volume reached 0 bytes free, the run
     # died, and writing tests/ID/rc failed too ("No space left on device"), so `ios-live test` polled for 30-60 min. Each
     # of these hung the client before (or read a run that never tested as a test result); now the client stops with
     # "died without a result", exit 3 (no verdict: `cmux ios verify` sends the shard to the fleet).
@@ -269,7 +269,7 @@ class IosLiveLeaseOwner(unittest.TestCase):
     def test_a_run_that_cannot_write_its_rc_ends_the_poll(self) -> None:
         client, tests = self.start_test()
         self.wait_started(client)
-        # The step ends, but its run cannot create rc there: the aws-m4pro-1 ENOSPC, as a folder that takes no new file.
+        # The step ends, but its run cannot create rc there: the fleet host ENOSPC, as a folder that takes no new file.
         (run,) = list(tests.iterdir())
         run.chmod(0o555)
         self.addCleanup(run.chmod, 0o755)
@@ -377,7 +377,7 @@ class IosLiveLeaseOwner(unittest.TestCase):
 
     def test_preview_host_gets_warm_counts(self) -> None:
         # A preview host (here: IOS_LIVE_HOSTS names one) keeps two slots warm, one start per 30 min: every slot every
-        # 10 min was six cold builds at once on aws-m4pro-1 (2026-12-04). The pool keeps its one; the env still overrides.
+        # 10 min was six cold builds at once on a fleet host (2026-12-04). The pool keeps its one; the env still overrides.
         env = dict(IOS_LIVE_HOSTS="cmux10s-mac-mini", IOS_LIVE_SLOTS_PER_HOST="")
         conf = lambda: (self.host_home / "ios-live" / "host.conf").read_text().split()  # noqa: E731
         self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "cmux10s-mac-mini/1")
@@ -397,7 +397,7 @@ class IosLiveLeaseOwner(unittest.TestCase):
         self.assertEqual(conf(), ["slots=3", "min_free_gib=40"])
 
     def test_test_runs_on_iphone_17_pro_and_says_so_first(self) -> None:
-        # cmux10s-mac-mini, 2026-12-04: its newest runtime (iOS 27.2 for iPhone19,4) lists only the two-display iPhone
+        # a fleet host, 2026-12-04: its newest runtime (iOS 27.2 for iPhone19,4) lists only the two-display iPhone
         # Duo, and a run with no device= took it. host.sh now names iPhone 17 Pro, which takes the newest runtime that
         # has one, and `ios-live test` prints the device as its first line.
         listing = {"runtimes": [

@@ -12,7 +12,7 @@ processes, daemon threads O(cores)).
 ## 1. Today (code at feat-cmux-next 62c427ab5bd, fleet numbers)
 
 - One `cmux-tui __terminal-host` process per terminal: the whole 324k-line `cmux-tui` binary.
-  RSS 10.7 MB, footprint 2.1-2.5 MB per host (new-terminal-100x, aws-m4pro-6). Heavy session
+  RSS 10.7 MB, footprint 2.1-2.5 MB per host (new-terminal-100x, a fleet host). Heavy session
   (150 workspaces): 392 processes, 172 hosts, 3,300 threads, daemon 797 threads.
 - Threads per terminal: host 7 + 2 per client (signals, exit, clipboard, parser, pty reader,
   child wait, client writer/reader); daemon 4 (`surface-N-frames`, `surface-N-host`,
@@ -25,7 +25,7 @@ processes, daemon threads O(cores)).
   The shell only dies when every master fd closes. That, not the process per terminal, is what
   keeps shells alive.
 - Create cost on the request path: host bootstrap + Launch round trip + record barrier, 4.3-4.9 ms
-  per terminal (spans, aws-m4pro-6), more without a spare host.
+  per terminal (spans, a fleet host), more without a spare host.
 
 ## 2. Options
 
@@ -227,7 +227,7 @@ processes and ~2,000 threads fewer.
    Slice 3 (2026-10-23): the reopen seed reaches the parser first; a holder that cannot restart
    ends its terminals lost (respawn path); on ADOPT the daemon hands the new holder a VT replay
    of each screen (its prologue, at most 768 KiB), which the holder sends first to a restarted
-   daemon, so a restart after a holder crash restores the whole screen. Fleet A/B (aws-m4pro-7,
+   daemon, so a restart after a holder crash restores the whole screen. Fleet A/B (a fleet host,
    send to reply p50/p95, hosts -> holder): new-tab 31.9/56.9 -> 13.2/55.6 ms, new-workspace
    33.6/52.3 -> 14.1/15.1 ms, unsized split 25.7/47.8 -> 13.5/14.9 ms; 0 host processes.
    Still open: reader, wait and frame threads per terminal (the shared frame producer lands

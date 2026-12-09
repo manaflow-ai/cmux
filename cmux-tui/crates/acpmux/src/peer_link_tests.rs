@@ -456,7 +456,7 @@ async fn a_late_answering_peer_gets_more_silence_and_gives_it_back_once_calm() {
     assert_eq!(budget.current(), secs(16));
 }
 
-/// cosmic-gray at load 80 to 100: its pongs came 2 to 5 s late, and a request's probe gave up
+/// a fleet host at load 80 to 100: its pongs came 2 to 5 s late, and a request's probe gave up
 /// after a fixed 2 s. The measured round trip sets the probe's wait and keeps the budget up
 /// while the peer stays late; a fast peer keeps the 2 s probe and the 6 s budget.
 #[tokio::test(start_paused = true)]

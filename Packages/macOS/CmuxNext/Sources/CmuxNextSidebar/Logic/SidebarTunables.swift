@@ -7,7 +7,7 @@ public import CoreGraphics
 public nonisolated enum RemoteMachineResourcesStyle: String, Sendable, CaseIterable, Hashable, TunableChoice {
     /// An unfolded group's first row: "31 GB free · CPU 12/32" (free disk too when it is low).
     case row
-    /// The header after the name: "huge-blue · 31 GB free", folded or not.
+    /// The header after the name: "a fleet host · 31 GB free", folded or not.
     case header
     /// Neither.
     case off

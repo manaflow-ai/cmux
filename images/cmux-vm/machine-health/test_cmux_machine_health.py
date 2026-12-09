@@ -364,7 +364,7 @@ class HealthTests(unittest.TestCase):
         run(host)
         self.assertEqual(sum("peer_reconnect" in c for c in host.calls), 2, "once per 15 min per peer")
         host.t, host.reconnect_heals = host.t + 15 * 60, True
-        # big-red is down 10 min by now too: its reconnect heals it as well.
+        # a fleet host is down 10 min by now too: its reconnect heals it as well.
         self.assertEqual([p["detail"].split(" ")[3] for p in run(host)["problems"]], ["new-mini"])
 
     def test_an_expected_peer_the_daemon_lacks_is_reported_not_added(self):

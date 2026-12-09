@@ -80,8 +80,8 @@ import Testing
     }
 
     /// An app this account cannot replace by itself (its folder read-only here; another owner on
-    /// cmux25) needs an administrator's password, which Sparkle's installer launcher asks for on the
-    /// main thread when the update is extracted. On cmux25 (2026-11-28) a NIGHTLY copy accepted a found
+    /// a fleet host) needs an administrator's password, which Sparkle's installer launcher asks for on the
+    /// main thread when the update is extracted. On a fleet host (2026-11-28) a NIGHTLY copy accepted a found
     /// update in the background, and its main thread waited on that dialog from 10:07:17 until the
     /// session died at 11:01:54: the logout's quit Apple event went unanswered ("Unresponsive
     /// Application") and the macOS update was not installed. Background mode never asks anything, so

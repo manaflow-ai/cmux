@@ -32,7 +32,7 @@ import Testing
 
     /// Cmd-N's new workspace shows its New Tab page in a stand-in pane (`pane:<handle>`) until the daemon names the pane
     /// (`pane_…`). The keys typed between the two went to the queue for that page, and focus settling on the named
-    /// pane dropped them (cmdn-typing bench with a timed probe, cmux23, 2026-11-20: 3 of 30 runs lost 6 or 7 keys,
+    /// pane dropped them (cmdn-typing bench with a timed probe, a fleet host, 2026-11-20: 3 of 30 runs lost 6 or 7 keys,
     /// "hello w" each time). The same page under the pane's real id keeps them.
     @Test func keysSurviveTheStandInPanesRealID() {
         let typed = TypeAheadWait(focus: .agentPage(pane: "pane:6917529027641081902", tab: "tab_1"), page: "readiness-1")

@@ -2,7 +2,7 @@ import AppKit
 @testable import CmuxNextActions
 import Testing
 
-/// The sidebar profile menu's rows sit at the plain menu inset (Leo 2026-10-13, cosmic-gray on
+/// The sidebar profile menu's rows sit at the plain menu inset (Leo 2026-10-13, a fleet host on
 /// macOS 27): the current profile's checkmark reserved a state column and its avatar an image
 /// column, and every row of the menu sat right of both.
 @MainActor

@@ -38,7 +38,7 @@
 #   arguments, not by header content, so a kept DerivedData reused a CCmuxRdFFI
 #   module built from an older CCmuxAppFFI xcframework header and failed with
 #   "cmux_rd_ffi.h has been modified since the module file was built"
-#   (cmuxs-Mac-mini-4, 2026-10-06). A per-checksum key would not cover
+#   (a fleet host, 2026-10-06). A per-checksum key would not cover
 #   path-based or remote-package binary targets, and two steps on one host
 #   would share one build database. Downloaded packages and binary artifacts
 #   stay warm in SwiftPM's own content-addressed cache. A caller that passes a

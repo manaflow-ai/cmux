@@ -703,7 +703,7 @@ def split_resize(in_stress=False):
 if os.path.exists(SOCKET):
     os.unlink(SOCKET)
 # The run measures a session it builds: the tag's saved session from earlier runs on this host would be restored
-# (cmux22, 2026-11-04: STRESS refused "the app already has 61 workspaces", and the light layout's terminals sat behind
+# (a fleet host, 2026-11-04: STRESS refused "the app already has 61 workspaces", and the light layout's terminals sat behind
 # what the restored session showed). Only with no process of the bundle running: its state must not be in use.
 # BENCH_LAUNCH_KEEP_STATE=1 keeps it.
 running = bench_launch.bundle_pids(APP)

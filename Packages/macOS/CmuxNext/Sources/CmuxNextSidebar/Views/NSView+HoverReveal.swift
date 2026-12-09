@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextDesign
 import QuartzCore
 
-/// The sidebar's one hover-reveal (Leo 2026-10-13, cosmic-gray): a hover
+/// The sidebar's one hover-reveal (Leo 2026-10-13, a fleet host): a hover
 /// control (a row's x, menu button, pin, tab chevron and the unread badge they
 /// replace; the Now Playing card's x) reveals in its own slot with the
 /// `.hover` fade and clears with the same short transition, instant under

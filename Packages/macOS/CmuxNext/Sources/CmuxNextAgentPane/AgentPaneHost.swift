@@ -852,7 +852,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             // socket is taken. Ask the winner, checked as on the paths above: it serves this
             // app's home, and it gets this launch's person key before a pane connects. A signed
             // daemon gets the key only by enroll, and a pane that connects first proves nothing,
-            // so every Allow stayed refused until the app relaunched (cosmic-gray, 2026-10-24).
+            // so every Allow stayed refused until the app relaunched (a fleet host, 2026-10-24).
             // A reconnect's rule: this branch never stops the winner (`mayHandOff: false`).
             do {
                 guard let status = await Self.startedStatus(environment, until: deadline) else {

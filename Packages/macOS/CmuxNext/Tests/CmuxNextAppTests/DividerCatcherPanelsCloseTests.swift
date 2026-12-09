@@ -7,7 +7,7 @@ import Testing
 /// -> ``DividerMouseCatchers/teardown()``). They only left the window (`orderOut`), so a panel was never closed: it
 /// stayed open as long as anything held the closed parent window. macOS 26 keeps a closed window alive past the end
 /// of a test, so `ParkedPageCatcherPanelsTests`, `DividerCatcherHoldsPressTests` and `OverlayTakesThePointerTests`
-/// left their panels open there (aws-m4pro-8); macOS 27 frees the window at once and hid it.
+/// left their panels open there (a fleet host); macOS 27 frees the window at once and hid it.
 @Suite(.serialized, .closesItsWindows, .inTreePagesOff)
 @MainActor struct DividerCatcherPanelsCloseTests {
     @Test func theTeardownClosesEveryPanel() throws {

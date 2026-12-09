@@ -49,7 +49,7 @@ Changes in your crates (all on feat-cmux-next):
   - `setup-cmux-tui-rust` adds `~/.cargo/bin` to PATH after the pin, and on these hosts
     `~/.cargo/bin/zig` is a symlink to Zig 0.16.
 - Read-only check, 2026-11-06:
-  - `cmuxs-mac-mini-5` and `cmux-mini-4`: `~/.cargo/bin/zig` -> `~/.local/lib/zig-aarch64-macos-0.16.0/zig`.
+  - `a fleet host` and `cmux-mini-4`: `~/.cargo/bin/zig` -> `~/.local/lib/zig-aarch64-macos-0.16.0/zig`.
   - `cmux9s-mac-mini`: `~/.local/bin/zig` -> 0.16.
   - All three: Homebrew zig 0.16.0 and `/usr/local/bin/zig` 0.15.2.
 - Code fix (on feat-cmux-next): build.rs now runs `ZIG`, else `CMUX_ZIG`, else `zig` on PATH.

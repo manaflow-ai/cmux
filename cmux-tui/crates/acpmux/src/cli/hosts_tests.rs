@@ -480,7 +480,7 @@ fn linux_setup_installs_the_unit_and_hands_a_detached_daemon_to_it() {
     assert!(run.started_by_systemd());
 }
 
-/// A full disk or a crash loop never leaves the unit failed (huge-blue,
+/// A full disk or a crash loop never leaves the unit failed (a fleet host,
 /// 2026-10-25: the old start limit left acpmux down for 33 minutes).
 fn assert_never_gives_up(unit: &str) {
     let lines: Vec<&str> = unit.lines().collect();
@@ -600,7 +600,7 @@ fn linux_update_rewrites_a_unit_an_older_acpmux_wrote_and_keeps_anyone_elses() {
     );
     assert_eq!(run.unit, OLD_SYSTEMD_UNITS[0]);
     assert!(run.started_by_systemd(), "{:?}", run.calls);
-    // The old unit is the one #22899 shipped, the one huge-blue may hold.
+    // The old unit is the one #22899 shipped, the one a fleet host may hold.
     assert!(OLD_SYSTEMD_UNITS[0].contains("StartLimitBurst=5\n"));
     assert!(OLD_SYSTEMD_UNITS.iter().all(|old| *old != SYSTEMD_UNIT));
 }

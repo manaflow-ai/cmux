@@ -347,7 +347,7 @@ def scenario(opts):
             record["errors"].append(f"no key repeat to play a held key with: {armed}")
             return dump(opts, record)
     steps, offsets = sequence(presses, opts.gap_ms, repeat)
-    # A never-activated app has no key window on macOS 27 (the call was refused, no press sent: cmux20, cmux26
+    # A never-activated app has no key window on macOS 27 (the call was refused, no press sent: fleet hosts
     # 2026-11-29). The shell rows' keys are all the router's shortcuts, which the app routes by the window an event
     # names, so they allow that delivery; a Chromium page takes keys only as the key window, so its rows do not.
     sent = rpc("debug.key", {"sequence": steps, "key_window": key_window, "pane": pane,

@@ -10,7 +10,7 @@ import CmuxNextSidebar
 import Testing
 
 extension MainPaneGutterSuites {
-    /// One surface edge (Leo 2026-10-13, the New Tab page on cosmic-gray): a webview pane showed the
+    /// One surface edge (Leo 2026-10-13, the New Tab page on a fleet host): a webview pane showed the
     /// curved main pane's rounded card and, a few points inside it, a second faint rounded box: the
     /// pane's own content area, clipped to the pane corner radius and outlined by the pane border.
     /// The page itself draws no frame. Between a webview and the window exactly one layer draws an

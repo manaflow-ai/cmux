@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Mac only. The host baseline's crop: the rd ladder's OCR reads the host screenshot cut to the
-# scene's content rect. 11-28 ssqc-1141 (efb651f9, cmux20, macOS 27): host OCR vs the drawn text
+# scene's content rect. 11-28 ssqc-1141 (efb651f9, a fleet host, macOS 27): host OCR vs the drawn text
 # read 42 % (rd-ladder) and 100 % (rd-ladder-1000), and screen-eval-ocr reported the host image it
 # read as 1920x1080, not the 1920x762 crop: `sips --cropOffset Y X --cropToHeightWidth H W` had
 # not cut it. This puts the 13 pt fixture under a white band (the marker's place), so the content

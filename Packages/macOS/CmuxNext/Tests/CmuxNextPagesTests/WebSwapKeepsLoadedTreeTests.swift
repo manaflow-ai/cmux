@@ -6,7 +6,7 @@ import WebKit
 /// Leo 2026-11-07: "this updated to nightly thing also sometimes flickers". The sidebar's Updated card is a
 /// WebKit page, and the every-merge web channel (the default) publishes a web update at every merge: each one
 /// that arrived reloaded the card's page at the safe point (WebUpdates+SafePoint `look()`), so its words went
-/// blank for a few frames and came back (cosmic-gray's nightly, 2026-11-06 20:44-21:31: eight
+/// blank for a few frames and came back (a fleet host's nightly, 2026-11-06 20:44-21:31: eight
 /// `WebPageProxy::reload` of the card's page, each a minute after a publish, each followed by the surface's
 /// `data` and `height` again). The card keeps the web it loaded with until it closes; other pages still swap.
 @MainActor

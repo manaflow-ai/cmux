@@ -92,7 +92,7 @@ test("another agent's addressed report, relayed from a peer as a steer, is its m
       ["in", "agent_message_chunk", say("Asked summary-panel.")],
       ["mux", "user_message", { text: CONFIRMED, steer: true, client: "acpmux-peer#01a161", promptId: "p-2" }],
       ["in", "agent_message_chunk", say("Confirmed by summary-panel.")],
-      // To another chat, from the listed chat on huge-blue (listed as `huge-blue/summary-panel`).
+      // To another chat, from the listed chat on a fleet host (listed as `a fleet host/summary-panel`).
       [
         "mux",
         "user_message",
@@ -142,7 +142,7 @@ test("a sender listed after its addressed prompt was read makes that prompt its 
   for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
   const prompt = () => rows.find((row) => row.kind === "user");
   expect(prompt()?.incoming).toBeUndefined();
-  // The chat on huge-blue is listed: the prompt is its message.
+  // The chat on a fleet host is listed: the prompt is its message.
   daemon.socket().onmessage?.({
     data: JSON.stringify({
       jsonrpc: "2.0",

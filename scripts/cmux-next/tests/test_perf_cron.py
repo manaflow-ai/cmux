@@ -231,7 +231,7 @@ class DecideTests(unittest.TestCase):
 
     def test_a_busy_github_fleet_sends_the_mac_parts_to_the_bench_host(self):
         # 2026-11-13 16:43Z to 11-14 02:29Z: no Mac part ran. Every tick found a nightly job queued for a signing
-        # runner and measured nothing, while cmux20-bench, which runs no CI job, could have taken the part.
+        # runner and measured nothing, while a fleet host, which runs no CI job, could have taken the part.
         busy = "nightly.yml waits for a runner"
         state = cron.empty_state(T0)
         d = cron.decide(state, T0, "a" * 40, None, lambda sha: FLEET, busy)
@@ -243,8 +243,8 @@ class DecideTests(unittest.TestCase):
         self.assertEqual((d["action"], d["worker"]), ("part", cron.BENCH_WORKER))
 
     def test_a_busy_github_fleet_asks_an_idle_bench_host_not_only_the_first(self):
-        # 2026-12-03 01:18Z to 10:37Z (hq#47805): no perf-cron Mac job ran. Each unpinned tip asked only cmux20-bench,
-        # which was avoided and ran agent and person steps, while cmux18-bench (bench, measure) sat idle.
+        # 2026-12-03 01:18Z to 10:37Z (hq#47805): no perf-cron Mac job ran. Each unpinned tip asked only a fleet host,
+        # which was avoided and ran agent and person steps, while a fleet host (bench, measure) sat idle.
         busy = "nightly.yml waits for a runner"
         other = cron.BENCH_HOSTS[1]
         state = cron.empty_state(T0)
@@ -268,7 +268,7 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(cron.decide(state, at(0.5), None, None, lambda sha: FLEET, busy)["action"], "none")
 
     def test_a_measurement_that_gave_the_bench_host_up_still_asks_it_while_github_is_busy(self):
-        # 2026-11-15 00:54Z: the measurement gave cmux20-bench up after 2 h without a part (two results were lost to
+        # 2026-11-15 00:54Z: the measurement gave a fleet host up after 2 h without a part (two results were lost to
         # the rate limit and the host ran other steps). The give-up kept the bench host from the "only on the bench
         # host" rule for 2 h, a dev build waited for a Mac at every tick, and so no Mac part was asked for at all
         # (01:13Z plan: "none"). Giving a host up is for trying another host; while only the bench host may be
@@ -297,7 +297,7 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(d["action"], "none")
 
     def test_a_bench_host_silent_past_host_gone_hours_is_still_asked_while_github_is_busy(self):
-        # 2026-11-18 to 11-21: cmux20-bench refused every claim (not isolated), so it ran no part for 3.5 days. Once
+        # 2026-11-18 to 11-21: a fleet host refused every claim (not isolated), so it ran no part for 3.5 days. Once
         # repaired, host_gone read it as gone by silence, the "only on the bench host" rule skipped it, and every tick
         # a nightly waited for a Mac held the Mac parts back. Only the controller's word retires the bench host here.
         busy = "nightly.yml waits for a Mac runner"
@@ -3261,7 +3261,7 @@ class ControllerRouteTests(unittest.TestCase):
         self.assertEqual(cur["parts_todo"], ["diff-viewer"], "a failed build ends the Mac parts")
 
     def test_a_step_that_never_started_is_a_yield_not_a_build_failure(self):
-        # Tip c2b1760e on 2026-11-26: GitHub refused cmux20-bench's checkout fetch (HTTP 403), and the build part's
+        # Tip c2b1760e on 2026-11-26: GitHub refused a fleet host's checkout fetch (HTTP 403), and the build part's
         # failure ended every Mac part, tabs among them, as build_failed.
         error = ("step checkout: GitHub refused the fetch (HTTP 403) (exit status 128) "
                  "(source download failed 3 times, before the job started)")
@@ -4394,7 +4394,7 @@ class NoHostTipTests(OneRunRule):
         self.assertEqual((d["sha"], d["part"]), (self.OLD, "memory-agents"), "within the bound it still waits")
         # Pinned again by a part that ran there, the bench host's second silence unpins the tip again rather than
         # ending its Mac parts: another idle measure host may take them (hq#47805, tip b2d586f1 2026-12-03, whose
-        # give-up from the day before ended 5 Mac parts while cmux18-bench sat idle).
+        # give-up from the day before ended 5 Mac parts while a fleet host sat idle).
         unpin = at(1.1 + 2 * cron.HOST_WAIT_HOURS)
         d = cron.decide(state, unpin, self.NEW, None, lambda sha: self.PARTS, None, controller_route=True)
         self.assertEqual((d["action"], d["sha"], d["part"], d["worker"]), ("part", self.OLD, "memory-agents", ""))
@@ -4438,9 +4438,9 @@ class NoHostTipTests(OneRunRule):
         self.assertEqual((d["action"], d["part"], d["worker"]), ("part", "build", ""))
 
     def test_a_stale_give_up_does_not_end_a_repinned_tips_mac_parts(self):
-        # 2026-12-03 05:58Z (hq#47805): tip b2d586f1 gave cmux20-bench up on 12-02 06:30Z, a part ran there at
+        # 2026-12-03 05:58Z (hq#47805): tip b2d586f1 gave a fleet host up on 12-02 06:30Z, a part ran there at
         # 01:18Z (pinned again), then agent steps held the bench 4.2 h: its 5 Mac parts ended no_host while
-        # cmux18-bench sat idle. The re-pinned host is given up again and the parts go to any idle measure host.
+        # a fleet host sat idle. The re-pinned host is given up again and the parts go to any idle measure host.
         state = cron.empty_state(T0)
         state["current"] = cur = cron.new_measurement(self.OLD, "tip", ["motion", "launch"], T0)
         cur["host"] = X
@@ -6479,7 +6479,7 @@ class UnreadPartFirstTests(unittest.TestCase):
 
     def test_an_unread_linux_part_the_side_ask_serves_keeps_the_mac_pass(self):
         # 2026-11-29 18:17Z: web-ui-ladder-500 (cmux#68221) merged after tip e21b12629599, whose app had built at
-        # 13:46Z and whose 27 Mac parts waited for cmux20-bench; it ended them all, though the side ask (side_linux_pick)
+        # 13:46Z and whose 27 Mac parts waited for a fleet host; it ended them all, though the side ask (side_linux_pick)
         # measures that Linux part at the newer tip, and NOW's hot_swap_mac_unfocused_pane_p95_ms went on unread.
         linux = "web-ui-orchestrator"
         self.assertTrue(cron.side_servable(linux))
@@ -7040,7 +7040,7 @@ class BatchTests(unittest.TestCase):
         self.assertNotIn("batch", cur, "the next request lists again")
 
     def test_a_host_that_refuses_the_step_is_not_waited_for_its_batch(self):
-        # 2026-11-30 21:11Z: tip 1b98b2293bfd asked cmux20-bench for 14 parts (an 11.4 h bound) while the hosts feed
+        # 2026-11-30 21:11Z: tip 1b98b2293bfd asked a fleet host for 14 parts (an 11.4 h bound) while the hosts feed
         # read it "no room" (not isolated); no measurement ended for 33 h.
         state = cron.empty_state(T0)
         state["current"] = cur = cron.new_measurement(self.SHA, "tip", ["build", "motion", "switch"], T0)

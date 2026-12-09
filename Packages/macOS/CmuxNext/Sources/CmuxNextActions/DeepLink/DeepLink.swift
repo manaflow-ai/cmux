@@ -121,7 +121,7 @@ public nonisolated struct DeepLink: Sendable, Hashable, Codable {
     /// The names of the parameters this link carries a value for.
     ///
     /// A reader that names what a link ignored never denies one of these: a stray name of its own
-    /// (`?host%20=x` beside `?host=big-red`) can be shown as a parameter's name, and saying that
+    /// (`?host%20=x` beside `?host=a fleet host`) can be shown as a parameter's name, and saying that
     /// name was ignored would contradict the chat the link opened
     /// (schemas/deeplinks/agent-link.json `ignoredOrder`). An agent link's `harness` and `session`
     /// count too: the page carries them as parameters.

@@ -26,8 +26,8 @@
 #   ios-live whoami                  the owner name your lease carries (IOS_LIVE_OWNER overrides it)
 #
 # Slots (the default): many always-on iPhones, IOS_LIVE_SLOTS_PER_HOST (N, or HOST=N,...[,*=N]; default 6 on a
-# preview host, 3 elsewhere) on each of IOS_LIVE_HOSTS (default: the preview hosts aws-m4pro-1,cmux10s-mac-mini,
-# cmux11s-mac-mini first, then the reserved ios pool aws-m4pro-7,cmux25-33; IOS_LIVE_PREVIEW_HOSTS=0: the pool alone). `lease take` holds any
+# preview host, 3 elsewhere) on each of IOS_LIVE_HOSTS (default: the preview hosts a fleet host,a fleet host,
+# a fleet host first, then the reserved ios pool a fleet host,the other fleet hosts; IOS_LIVE_PREVIEW_HOSTS=0: the pool alone). `lease take` holds any
 # free slot and prints HOST/SLOT; every other command then drives that slot. `lease release [--erase]`
 # puts it back at origin/feat-cmux-next (erasing the device first with --erase) and frees it.
 # IOS_LIVE_AT=HOST/SLOT looks at a slot you do not hold. A host with less than IOS_LIVE_MIN_FREE_GIB (default 40) free
@@ -47,7 +47,7 @@
 #   ios-live person create NAME [HOST]   make it (default: the least loaded of IOS_LIVE_HOSTS), then `up`
 #   ios-live people                      every person slot on every host: base, device, RSS, restarts
 #
-# One host, one device (the person-mirroring iPhone on air-blue): set IOS_LIVE_HOST and leave
+# One host, one device (the person-mirroring iPhone on a fleet host): set IOS_LIVE_HOST and leave
 # IOS_LIVE_HOSTS unset; then nothing above about slots applies.
 #
 # "Your change" is this checkout against its merge base with origin/feat-cmux-next: commits,
@@ -143,7 +143,7 @@ else
     || die "bad IOS_LIVE_WARM_SLOTS ${IOS_LIVE_WARM_SLOTS:-} or IOS_LIVE_WARM_EVERY ${IOS_LIVE_WARM_EVERY:-} (whole numbers)"
   # host_env HOST: the counts host.sh gets for HOST. A preview host keeps its first two slots warm at the tip (the
   # keeper builds a free, stale one at most every 30 min; a held slot is never touched), so a take finds a warm phone.
-  # Two, not every slot: six warm builds every 10 min held aws-m4pro-1 (14 cores) at load 600-1000 (2026-12-04).
+  # Two, not every slot: six warm builds every 10 min held a fleet host (14 cores) at load 600-1000 (2026-12-04).
   # IOS_LIVE_WARM_SLOTS and IOS_LIVE_WARM_EVERY may lower the count and lengthen the interval, never more than 2 slots or
   # less than 1800 s: the host's supervisor (supervisor_version 6 on) keeps to those whatever host.conf says, so the client
   # sends what will happen, and host.conf says so too.
@@ -655,7 +655,7 @@ case "$cmd" in
       case "$st" in
         done*) break ;;
         # The run ended with no exit code from its step and none will come (host.sh test-status): it died before the
-        # step (a checkout that failed), or could not write its result (aws-m4pro-1, 2026-12-04: a full disk, and this
+        # step (a checkout that failed), or could not write its result (a fleet host, 2026-12-04: a full disk, and this
         # loop polled for 30-60 min), or was killed. Exit 3, as for a host under its Data floor: no verdict on the
         # change, and `cmux ios verify` sends the shard to the fleet.
         died*)

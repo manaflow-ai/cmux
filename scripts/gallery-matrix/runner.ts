@@ -75,7 +75,7 @@ const ECHO_TRACE = process.env.CMUX_GALLERY_ECHO_TRACE === "1";
 const INPUT_KEYS_PATH = process.env.CMUX_GALLERY_INPUT_KEYS;
 const INPUT_KEYS = INPUT_KEYS_PATH && existsSync(INPUT_KEYS_PATH) ? JSON.parse(readFileSync(INPUT_KEYS_PATH, "utf8")) as Record<string, unknown> : undefined;
 const LEDGER_PATH = process.env.CMUX_GALLERY_FREESTYLE_LEDGER ?? "/Users/lawrence/fun/cmuxterm-hq/.cmux-scratch/pane-protocol/gallery/freestyle-ledger.json";
-/** Published matrix runs (tailnet, every member): https://cmux-lawrences-mac-mini.tail137216.ts.net:18796/matrix/<run>/ */
+/** Published matrix runs (tailnet, every member): https://a fleet host.<tailnet>.ts.net:18796/matrix/<run>/ */
 const PUBLISH_URL = "https://cmux-lawrences-mac-mini.tail137216.ts.net:18796/matrix";
 const engines: Record<Engine, BrowserType> = { chromium, webkit };
 

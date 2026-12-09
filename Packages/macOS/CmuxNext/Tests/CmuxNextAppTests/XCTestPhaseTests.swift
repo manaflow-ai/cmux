@@ -7,15 +7,15 @@ import XCTest
 /// `swift test` runs this bundle twice: its Swift Testing tests in `swiftpm-testing-helper`, then
 /// its XCTest phase in Xcode's `xctest` tool, which loads the same bundle. From 2026-11-02 the
 /// XCTest phase of CmuxNext suite steps hung for about 10 minutes and then died on signal 6, after
-/// every Swift Testing test had passed (aws-m4pro-1, -3, -4, -6, -9, Blacksmith macOS 26). The stack
-/// of the hung xctest (aws-m4pro-6, feat 305434be55a1):
+/// every Swift Testing test had passed (a fleet host, -3, -4, -6, -9, Blacksmith macOS 26). The stack
+/// of the hung xctest (a fleet host, feat 305434be55a1):
 ///
 ///     _XCTestMain -> -[XCTestDriver _runTests] -> -[XCTFuture value]
 ///       -> +[XCTWaiter _synchronouslyWaitForTimeInterval:] -> CFRunLoopRun -> __CFRunLoopDoBlocks
 ///       -> the run-loop guard's block -> guard_hold_the_main_loop -> CFRunLoopRun (for good)
 ///
 /// XCTest waits for its start-up work with a turn of the main run loop whenever that work is not
-/// done yet (there, a Contacts store lookup in xctest failed for 22 s first; on aws-m4pro-1 the
+/// done yet (there, a Contacts store lookup in xctest failed for 22 s first; on a fleet host the
 /// same hang came with no Contacts line at all). The run-loop guard
 /// (Tests/Support/CmuxNextTestExitTrace) had queued a block that never returns, so that one turn
 /// took xctest's main thread and XCTest never ran its suite.

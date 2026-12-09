@@ -37,7 +37,7 @@
 #    CMUX_* settings that change a verdict. The same key again (a retry after git or GitHub failed the push, a second
 #    `wt push` of the same head) skips the queue, the fast tier, the web lint and the gate, and says so. A record lasts
 #    CMUX_PREPUSH_PASS_TTL_MINUTES [360] in the clone's common git dir (cmux-prepush-pass/), shared by its worktrees.
-#    CMUX_PREPUSH_PASS_CACHE=0 judges anyway. 2026-11-22 on cosmic-gray (load 163-234 while Leo typed): 181 of 511
+#    CMUX_PREPUSH_PASS_CACHE=0 judges anyway. 2026-11-22 on a fleet host (load 163-234 while Leo typed): 181 of 511
 #    pushes in six hours repeated a sha already tried, and each ran the whole hook again. A pass answers only the
 #    checks it was found under: when the refresh (0b) then moves the checks copy or rewrites an entry point beside it,
 #    the push is judged again, after a turn in the queue (0a) when the hit skipped it. That turn runs the hook again

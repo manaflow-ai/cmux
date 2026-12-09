@@ -56,7 +56,7 @@ struct PageWebViewDebugScrollTests {
     /// A chat table's last heading, scrolled to, while the pointer rests on the table: the Open and
     /// Copy pill (`.cv-table-tools`, `pointer-events: auto` on hover) sits in the room the heading
     /// keeps after its word, over the middle of a short heading's box. The word shows, so it is in
-    /// view (markdown-table-motion on capture mini cmux24 failed "is not in view after the scroll").
+    /// view (markdown-table-motion on capture mini a fleet host failed "is not in view after the scroll").
     @Test func aHeadingWhoseWordShowsBesideAnOverlayIsInView() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let view = try await webKitPage(Self.tablePage(overlay: "top: 0; right: 0; width: 64px; height: 30px;"))

@@ -5,7 +5,7 @@ import CmuxNextDesign
 import CmuxNextTestSupport
 import Testing
 
-/// RESIZE P0 7 cause M1 (px-col-drag-2-s1r, cmux21 120 Hz 1x, build fe0d956f): with a Chromium page holding the key, a
+/// RESIZE P0 7 cause M1 (px-col-drag-2-s1r, a fleet host 120 Hz 1x, build fe0d956f): with a Chromium page holding the key, a
 /// divider press made the shell window key (`DividerMouseCatcherView.forward` -> `ShellWindow.sendEvent` ->
 /// `FirstClickPolicy` -> `makeKey`). `-[NSThemeFrame _windowChangedKeyState]` then redrew every control of the window:
 /// 101 view layouts, an 18.9 ms mouse-down frame, a missed refresh. The page also lost the key, so the press moved the

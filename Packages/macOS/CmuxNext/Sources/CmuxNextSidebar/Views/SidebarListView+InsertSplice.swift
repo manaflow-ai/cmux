@@ -2,7 +2,7 @@ import AppKit
 
 // SIDEBAR INSERT 2: a set that only adds one loose workspace row (Cmd-N's stand-in row at the press, a scripted create)
 // splices that row into the layout the list shows (`SidebarLayout.insertLoose`), and the apply visits only that row
-// and the realized ones. The key turn laid every row out again for it (xctrace, cmux21, 120 Hz: the reload 10 ms at
+// and the realized ones. The key turn laid every row out again for it (xctrace, a fleet host, 120 Hz: the reload 10 ms at
 // 50 rows, 17 ms at 200). Anything else, or any doubt, lays the list out in full as before.
 extension SidebarListViewComponents {
     /// The layout with the model's last set's one new row spliced in, its key, and the options it was laid out with;

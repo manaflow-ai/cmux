@@ -24,7 +24,7 @@ import Testing
     /// WindowServer query that waits for the pending CA transaction. `home.stopAllAgents`'s
     /// unavailable reason reads the target on every catalog refresh, so a Cmd-N that had just
     /// ordered in a Chromium page window held the main thread 40-60 ms before its first frame
-    /// (cmux22 `sample`, 2026-11-06).
+    /// (a fleet host `sample`, 2026-11-06).
     @Test func aKeyWindowNeverReadsTheWindowOrder() {
         let key = Self.window()
         defer { key.closeAfterTest() }

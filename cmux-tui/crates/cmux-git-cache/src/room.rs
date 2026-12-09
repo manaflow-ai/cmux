@@ -44,7 +44,7 @@ pub fn above_floor(avail: u64, total: u64) -> bool {
 
 /// Whether writing `need` more bytes still leaves `avail` of `total` above the floor. A fill
 /// checked only against the free space it starts with ran a 63 GiB lane VM from 31 GiB to
-/// 16 GiB free with one 15.5 GiB mirror of manaflow-ai/cmux (fs-agent-lane-24 and -14,
+/// 16 GiB free with one 15.5 GiB mirror of manaflow-ai/cmux (a fleet host and -14,
 /// 2026-11-26), and the mirror then sat under the floor for good: every refresh refused.
 pub fn room_after(avail: u64, total: u64, need: u64) -> bool {
     total == 0 || avail.saturating_sub(need) > floor_bytes(total)

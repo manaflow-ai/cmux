@@ -1990,7 +1990,7 @@ impl AgentPort for Acpmux {
 /// The `_acpmux/models` params for `harness`: this acpmux's own harnesses
 /// (`localOnly`) unless `harness` is a peer's (`peer/harness`). Without
 /// `localOnly` acpmux also asks every peer and waits up to 10 s for a slow
-/// one, with the brain's input loop held (cosmic-gray 2026-10-21: `cmux
+/// one, with the brain's input loop held (a fleet host 2026-10-21: `cmux
 /// chief engine` gave up after the daemon's 10 s with "Resource temporarily
 /// unavailable"). An older acpmux ignores the field and asks its peers.
 fn models_params(harness: &str) -> Value {

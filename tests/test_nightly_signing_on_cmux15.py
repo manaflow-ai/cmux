@@ -191,7 +191,7 @@ class SigningOnCmux15Test(unittest.TestCase):
                     self.assertEqual(labels[0], LABEL, "a pin always starts with the literal signer label")
                     for label in labels:
                         self.assertFalse(shared.match(str(label)), label)
-                        # A signer runner: cmux15's, or ultra1's (nightly-next-one's second signer, note-33).
+                        # A signer runner: a fleet host's, or ultra1's (nightly-next-one's second signer, note-33).
                         self.assertTrue(label == LABEL or str(label).startswith(("glaeda-runner-cmux15-",
                                                                                   "glaeda-runner-ultra1-")), label)
 

@@ -57,7 +57,7 @@ await requireBrowserLane("chat-open-long.test.ts", async () => {
   let attachAnswered = 0;
   /// chat-open-perf.test.ts's cold budget, and the dev bundle's render of this chat's first page
   /// on top of it: 266 rows from 400 records, 450-520 ms in the unminified dev React on a Linux
-  /// fleet host (huge-blue, 2026-10-21), where chat-open-perf's four-turn chats take one 200 ms frame.
+  /// fleet host (a fleet host, 2026-10-21), where chat-open-perf's four-turn chats take one 200 ms frame.
   const COLD_PAINT_MS = 400;
   const DEV_RENDER_MS = 600;
   /// How long after the first content the sampler watches for a shift, a blank frame or a scroll.

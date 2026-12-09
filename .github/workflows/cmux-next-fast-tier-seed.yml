@@ -4,7 +4,7 @@ name: cmux-next fast-tier seed
 # Blacksmith (cmux-next.yml fast-tier). Owned minis keep their builds on their
 # own SSD and never read it.
 #
-# NEXT has its own bucket, cmux-ci-cache-next, and its own writer environment,
+# NEXT has its own cache bucket and its own writer environment,
 # next-cache-writer, whose deployment branches are feat-cmux-next only: NEXT
 # code never holds main's cache-writer credentials or writes main's
 # cmux-ci-cache bucket (tests/test_ci_pull_request_caches_are_read_only.py).
@@ -37,7 +37,7 @@ env:
   # A push that changes a package input still seeds at once (the due check's inputs field), or within the coalesce
   # job's 30-minute window (on by default; vars.NEXT_FAST_TIER_SEED_COALESCE '0' turns it off).
   SEED_INTERVAL_MINUTES: "240"
-  CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+  CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT || 'cmux-ci-cache-next' }}
   CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
 
 jobs:

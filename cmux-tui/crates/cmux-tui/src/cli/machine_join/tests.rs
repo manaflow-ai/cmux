@@ -907,7 +907,7 @@ fn expires_at_reads_the_platforms_iso_string_with_milliseconds() {
     assert_eq!(epoch_ms(&json!("not a time")), None);
 }
 
-/// Door A timing run (huge-blue/doora-timing, 2026-11-16): with only `CMUX_PLATFORM_ORIGIN`
+/// Door A timing run (a fleet host/doora-timing, 2026-11-16): with only `CMUX_PLATFORM_ORIGIN`
 /// set (the name acpmux reads), acpmux joined the staging hub while this CLI's account read went
 /// to production and got a 401. `CMUX_PLATFORM_ORIGIN` is the name, `CMUX_PLATFORM_URL` its
 /// alias, read the way acpmux reads them.

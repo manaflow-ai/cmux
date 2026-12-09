@@ -52,7 +52,7 @@ extension PageWebView {
     /// the Dock), under no hidden ancestor, and not told it is hidden in Chromium (a clear ancestor, the
     /// off-screen parking: ``setChromiumVisibility(_:)``). A page that cannot be seen stops its heartbeat
     /// (the document is hidden), so health never times it. A Chromium page told it is hidden was timed
-    /// here, read as silent and reloaded every 10 s at idle (cmux20-bench, 2026-11-25).
+    /// here, read as silent and reloaded every 10 s at idle (a fleet host, 2026-11-25).
     public var isShownForHealth: Bool {
         guard let window, !isHiddenOrHasHiddenAncestor, !isParkedSpare, !isDrawnAway,
               chromiumSession?.toldHidden != true else { return false }

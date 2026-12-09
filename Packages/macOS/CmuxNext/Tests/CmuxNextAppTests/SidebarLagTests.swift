@@ -79,7 +79,7 @@ struct SidebarLagTests {
     /// regression slows both passes, a runner's noisy stretch slows one. The growth check's 1 ms
     /// floor is CPU time like the 8 ms budget, so it scales with the runner the same way. One pass
     /// each with an unscaled floor failed a576's green run (2.56 ms at 150, 4.27 ms at 500) where
-    /// three runs at the same code on aws-m4pro-1 measured at most 1.63 ms at 500 (2026-10-23).
+    /// three runs at the same code on a fleet host measured at most 1.63 ms at 500 (2026-10-23).
     ///
     /// The frames are timed in a child process (an exit test), where this test's window is the only
     /// one. Each frame's commit walks every window in its process, and in the full `swift test` run

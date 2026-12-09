@@ -253,7 +253,7 @@ test("a reply whose turn end was dropped never takes the next reply's text once 
 
 test("a finished reply is its stored text even when acpmux dropped chunks with no lag marker", async () => {
   // The coordinator's chat under load: one reply lost a middle piece ("without a focus-ring-stuck-2"),
-  // another its first lines ("cosmic-gray myself at 05:49Z, ..."), and both stayed so once finished.
+  // another its first lines ("a fleet host myself at 05:49Z, ..."), and both stayed so once finished.
   const p = await pane((after) => all.filter((record) => record.seq > after));
   for (const record of [chunks[2]!, chunks[4]!, ended]) p.live(record);
   await p.until(() => p.reply() === PARTS.join(""));

@@ -381,7 +381,7 @@ PUBLISH_SECONDS = 240
 FETCH_SLOW_S = 15
 # The look's pictures also go to the push's PR on pr-media (the broker's `media` call: its privacy check, then
 # raw.githubusercontent.com), because the tailnet URL is unreachable from fleet lanes: no ACL grant gives them
-# the worker's port (fs-agent-lane-28's four fetches of 100.109.110.90:8765 timed out at 25 s each, 2026-11-28).
+# the worker's port (a fleet host's four fetches of 100.109.110.90:8765 timed out at 25 s each, 2026-11-28).
 MEDIA_SECONDS = 60
 MEDIA_MAX_FILES = 12  # 6 changed scenes, before and after
 PIXEL_THRESHOLD = 8  # a channel difference at most this is antialiasing noise, not a change

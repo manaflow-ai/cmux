@@ -3,7 +3,7 @@ import AppKit
 @testable import CmuxNextSidebar
 import Testing
 
-/// REOPEN-F7 part A (whole stall stacks after a reopen, cmux18 job cea96828): the first window's display pass rasterized
+/// REOPEN-F7 part A (whole stall stacks after a reopen, a fleet host job cea96828): the first window's display pass rasterized
 /// icon images (`-[NSImageView layout]`, `NSImage CGImageForProposedRect`). A destination row (Home, the band's rows)
 /// made a new glyph image on every layout pass, so each pass laid its icon view out and drew it again. A layout that
 /// changes nothing the glyph shows keeps the image it has.

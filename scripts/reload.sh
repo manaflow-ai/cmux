@@ -1076,7 +1076,7 @@ validate_app_bundle() {
 # Points the old `/tmp/cmux-<tag>` path at this build's DerivedData (a convenience for scripts that still read it).
 # Best effort: on a Mac shared by several accounts (fleet minis: cmux and cmuxci-gui-0N), /tmp is sticky and the
 # link may be another account's, so it can be neither removed nor replaced. That must not fail a reload whose build
-# already succeeded (scale-fixture step 3bfccc5e on cmux27, 2026-12-03: `rm: /tmp/cmux-split-spring: Permission
+# already succeeded (scale-fixture step 3bfccc5e on a fleet host, 2026-12-03: `rm: /tmp/cmux-split-spring: Permission
 # denied` after BUILD SUCCEEDED); the warning says why the link is stale.
 link_tmp_compat_derived_data() {
   local target="$1" link="$2"

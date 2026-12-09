@@ -9,10 +9,10 @@ import Foundation
 import Testing
 
 /// TERMINAL CREATE COST item 4 (lead, STATUS 12604): after #35521 the New Column key turn still added the new pane's host
-/// (`PaneHostView`) to the window: AppKit's `_setWindow` walk over the host and its pane, 2 ms of the 9 ms turn on cmux21. The
+/// (`PaneHostView`) to the window: AppKit's `_setWindow` walk over the host and its pane, 2 ms of the 9 ms turn on a fleet host. The
 /// host is made with the pane views (#35521) while the layout is still and parked hidden in the layout, so the key's turn
 /// moves no view into or out of the window; a workspace switch keeps it (a hidden workspace's views stay in the window). Earlier text (item 2): New Terminal Tab from the docked agent chat opens a New Column, and
-/// its key turn took 10-11 ms on cmux21, of which 3.5 ms built the new pane's views (PaneContentView, TabStripView and its
+/// its key turn took 10-11 ms on a fleet host, of which 3.5 ms built the new pane's views (PaneContentView, TabStripView and its
 /// buttons) and 2 ms added them to the window. As Chrome keeps a spare renderer for its next tab, each shown workspace
 /// keeps one pane's strip model and views made ahead while the app is still, out of every window: a pane made in a key's
 /// turn (New Column, New Row, Cmd-D) adopts them, so the key's turn builds no pane view and no view leaves a window.

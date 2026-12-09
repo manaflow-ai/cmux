@@ -25,7 +25,7 @@ struct WindowFocusRestoreTests {
         #expect(state.focus.state.pane == "b2", "the focused pane of a workspace the window did not show was lost")
     }
 
-    /// REOPEN-F4 (STATUS 4618, 15 Cmd-Q keep + reopen cycles on cmux21): the restored window comes
+    /// REOPEN-F4 (STATUS 4618, 15 Cmd-Q keep + reopen cycles on a fleet host): the restored window comes
     /// forward before its focused terminal's surface is shown, and AppKit makes the sidebar list its
     /// first key view. The app reports that as a programmatic responder change; the reducer took it as
     /// the person's choice, so the focus stayed on the sidebar (`keyboard: false`) and the first key a
@@ -55,7 +55,7 @@ struct WindowFocusRestoreTests {
         #expect(state.focus.state.resolved == .sidebar)
     }
 
-    /// REOPEN-F5 (STATUS 4618, journey reopen-kill-all-scrollback, 2 of 3 on cmux21): after a kill of
+    /// REOPEN-F5 (STATUS 4618, journey reopen-kill-all-scrollback, 2 of 3 on a fleet host): after a kill of
     /// the app and every process of its bundle, the window reopens with its Home page column and one
     /// terminal; the line typed about 2 s after the terminals settled never reached the new shell. The
     /// same cause as F4: the sidebar AppKit picked as the window came forward kept the focus for good,

@@ -7,7 +7,7 @@ import Foundation
 import Testing
 
 /// SHORTCUT FRAMES F2 (Lawrence 2026-11-02: "open the new tab instantly, the frame of ... pixel perfect"). A 120 Hz
-/// video of Cmd-T (feat 1cb7548, cmux22) showed the spare's own screen in the first frame ("Choose folder"), then the
+/// video of Cmd-T (feat 1cb7548, a fleet host) showed the spare's own screen in the first frame ("Choose folder"), then the
 /// adopted page remounted with the tab's folder, then the folder's trust card came: the content moved twice after the
 /// key. The parked spare must already draw the New Tab context a Cmd-T in its window gives (the focused pane's folder),
 /// so the adoption changes no screen and the first frame is the final one.

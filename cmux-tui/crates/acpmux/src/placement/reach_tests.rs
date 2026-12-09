@@ -149,7 +149,7 @@ fn a_listed_machine_the_pick_passes_over_says_why() {
 }
 
 /// A start the mesh hub failed before it passed it on (`teamWide`) or one still pending is
-/// not the host's refusal: the host stays in the pick (2026-11-29, cmux23 for a 503).
+/// not the host's refusal: the host stays in the pick (2026-11-29, a fleet host for a 503).
 #[test]
 fn a_hub_outage_is_not_the_hosts_refusal() {
     use crate::rpc::RpcError;

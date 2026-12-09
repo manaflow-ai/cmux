@@ -3,7 +3,7 @@ public import CmuxNextWakeups
 
 /// Holds the launch's New Tab spare (CmuxNextApp's `NewTabSparePool`) until the restored chat pages on screen
 /// drew their first frame, or ``deadline``. Made beside them, the spare's page loaded in WebKit at the same time,
-/// and when it went first the shown chat drew about 0.7 s later (L5 relaunch on a NIGHTLY, cmux20, 2026-11-09:
+/// and when it went first the shown chat drew about 0.7 s later (L5 relaunch on a NIGHTLY, a fleet host, 2026-11-09:
 /// 1814 ms against 1094 ms). Checked once per run, over the pages on screen only, so its cost does not grow with
 /// the open tabs.
 ///

@@ -261,7 +261,7 @@ class IosLiveBuildSlots(unittest.TestCase):
         self.assertFalse(list(c.glob("build-wait.ms.waiting.*")))
 
     def test_exit_0_without_proof_is_a_failure(self) -> None:
-        # cmux10s-mac-mini, 2026-12-04 (runs 20261204T140113Z-59596, 20261204T140634Z-6446): the ref's sim script sourced
+        # a fleet host, 2026-12-04 (runs 20261204T140113Z-59596, 20261204T140634Z-6446): the ref's sim script sourced
         # a file the commit lacked, bash 3.2 exited 0 in 1-3 s, and `ios-live test` passed with no build and no test.
         (self.out / "release").touch()
         cases = {
@@ -390,7 +390,7 @@ class IosLiveBuildSlots(unittest.TestCase):
         self.assertIn("phone-app ", out)
 
     def test_stale_precompiled_modules_are_set_aside_and_built_once_more(self) -> None:
-        # cmux11s-mac-mini slot 2, 2026-12-04: the GhosttyNextKit pin moved, Xcode reused the slot's old .pcm and every
+        # a fleet host slot 2, 2026-12-04: the GhosttyNextKit pin moved, Xcode reused the slot's old .pcm and every
         # `ios-live up` failed for 12 h on "ghostty.h has been modified since the module file ... was built". The live
         # code builds (up, swap, phone-build) and the plain build share healing_build; phone-build runs it here.
         (self.out / "release").touch()
@@ -490,7 +490,7 @@ class IosLiveBuildSlots(unittest.TestCase):
         self.assertIn("CMUX_CI_IOS_SIM_RUNTIME wants simulator runtime builds such as 23F77, got '23F77;x'", bad.stderr)
 
     def test_a_full_disk_says_so_in_the_summary(self) -> None:
-        # cmux12s-mac-mini, 2026-12-04, run 20261204T165817Z-70282: "No space left on device" in step.log, and SUMMARY.md
+        # a fleet host, 2026-12-04, run 20261204T165817Z-70282: "No space left on device" in step.log, and SUMMARY.md
         # said only "exit status: 1".
         (self.out / "release").touch()
         (self.out / "ios-live-1.say").write_text("ld: write output file: No space left on device\n")

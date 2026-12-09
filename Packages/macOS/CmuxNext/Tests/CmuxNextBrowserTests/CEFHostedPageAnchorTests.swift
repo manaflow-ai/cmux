@@ -5,7 +5,7 @@ import Testing
 /// cmux-ad m81, Lawrence 2026-11-09 ("cmd shift d animation is very bad for webviews, it pushes the whole webview up, then
 /// resizes, so there is a lot of flickering"). A Chromium page's pixels reach the window through `CEFHostedPageView`: a
 /// `CALayerHost` shows the root layer of the fork's Core Animation context, which the fork sizes to the page window
-/// (`adoptDisplayLayers`). That root's size and the hosted view's size do not show in the same frame: on cmux21 at 120 Hz
+/// (`adoptDisplayLayers`). That root's size and the hosted view's size do not show in the same frame: on a fleet host at 120 Hz
 /// (feat b2550aca5824, sd-cef-light-down-0) the root showed the next spring frame's height while the pane still showed
 /// this frame's, and the page, held by its bottom-left corner, moved down as a whole by the difference (500, 209, 30 and
 /// 4 device px in one split down) and then back. Whatever size the root has in a frame, the page's top-left corner stays
@@ -60,7 +60,7 @@ import Testing
 
     /// Films `split` and returns the frames where the page's content top-left corner was not on its page area's top-left
     /// corner, as (frame, where the content's top-left was, where the area's was), in the pane's coordinates. `rootLead`:
-    /// the fork's root shows the next frame's size in each frame (+1, filmed on cmux21) or the frame before's (-1).
+    /// the fork's root shows the next frame's size in each frame (+1, filmed on a fleet host) or the frame before's (-1).
     static func film(_ split: Split, rootLead: Int) throws -> [(frame: Int, content: CGPoint, area: CGPoint)] {
         let context = FakeContext()
         let paneView = NSView(frame: NSRect(origin: .zero, size: pane))

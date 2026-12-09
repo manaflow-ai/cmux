@@ -2,7 +2,7 @@ import { agentKey } from "../shared/agentKey";
 
 /// Claude Code slash commands that need its terminal UI. Sent through acpmux, Claude Code answers
 /// them only with "isn't available in this environment" (2.1.299), and before acpmux ended such a
-/// turn they left the chat running (cosmic-gray, 2026-10-14). The composer keeps them and names
+/// turn they left the chat running (a fleet host, 2026-10-14). The composer keeps them and names
 /// the cmux control that does the job instead.
 
 /// What to use instead: the access menu, the model picker, or nothing in cmux.

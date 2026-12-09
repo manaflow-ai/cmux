@@ -54,7 +54,7 @@ import Testing
 
     /// The main thread's CPU time for `body`: work elsewhere on the host (another app, the next job on a shared
     /// fleet runner) delays the main thread without adding to this. The wall clock counted those delays: under
-    /// threads at the highest QoS taking every core, a 1 ms sidebar toggle read 70-90 ms (aws-m4pro-1, 2026-10-21).
+    /// threads at the highest QoS taking every core, a 1 ms sidebar toggle read 70-90 ms (a fleet host, 2026-10-21).
     static func mainThreadCPU(_ body: () -> Void) -> Duration {
         func now() -> Duration {
             var spent = timespec()
@@ -67,7 +67,7 @@ import Testing
     }
 
     /// The suite's budgets, ms of main-thread CPU on the hosts they were set on, held to on this runner scaled
-    /// by its reference workload (FrameBudgetCalibration): aws-m4pro-9, 3-4x slower at every sidebar frame
+    /// by its reference workload (FrameBudgetCalibration): a fleet host, 3-4x slower at every sidebar frame
     /// too, read a 51.3 ms first open against 50 ms with no change in the code.
     struct Budgets {
         var open = 16.0, firstOpen = 50.0, hover = 16.0

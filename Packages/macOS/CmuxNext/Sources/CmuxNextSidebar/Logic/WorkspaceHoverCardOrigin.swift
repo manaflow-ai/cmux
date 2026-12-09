@@ -3,7 +3,7 @@ import CmuxNextIcons
 import Foundation
 
 /// Who made a workspace and why, as the hover card says it (Leo 2026-11-19: "what was everybody
-/// doing with the tiny weather space and the example domain space in cmux next on cosmic-gray?" /
+/// doing with the tiny weather space and the example domain space in cmux next on a fleet host?" /
 /// "acpmux should expose these a lot better"). The daemon records the creator
 /// (`extra.created_by`: the acpmux session's name and id, its host, a one-line purpose); the card
 /// only words it, quietly, in the metadata ink. A workspace the person made has no origin and gets

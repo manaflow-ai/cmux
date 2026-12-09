@@ -339,7 +339,7 @@ import Testing
 
     /// Cmd-T's parked New Tab page shows in the key's turn twice over: un-hidden in its parking spot (the first-frame
     /// hold detaches it), then installed in the pane, which moves its view to the pane's window. The move attached the
-    /// page at once, so the key's turn made two fork calls (a 1 ms sample of 30 Cmd-T presses, cmux19: 20 samples each)
+    /// page at once, so the key's turn made two fork calls (a 1 ms sample of 30 Cmd-T presses, a fleet host: 20 samples each)
     /// and the order-in the hold defers came back before the first frame. A window change in the hold keeps it: the
     /// page shows its first frame in the new window, attaches after that frame and is granted after the order-in.
     @Test func aPageShownThenMovedToAnotherWindowKeepsItsFirstFrameHold() {
@@ -359,7 +359,7 @@ import Testing
 
     /// Cmd-T's spare waits parked away (outside its window, so detached by ``CEFLayerHosting/placementChanged()``), then
     /// the pane installs it: its view moves into the window's content. That move attached the page in the key's turn,
-    /// a fork call and the window order-in before the first frame (a 1 ms sample of 30 Cmd-T presses, cmux21: the
+    /// a fork call and the window order-in before the first frame (a 1 ms sample of 30 Cmd-T presses, a fleet host: the
     /// rest of the key turn's `PaneContentView.install`). A parked-away page moved into view takes the first-frame
     /// hold instead: attached after that frame, the host's grant after the order-in.
     @Test func aParkedAwayPageMovedIntoViewAttachesAfterItsFirstFrame() {

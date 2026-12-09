@@ -83,7 +83,7 @@ jobs:
       CMUX_GHOSTTY_SRC: ""
       CMUX_GHOSTTY_VT_ZIG_CPU: baseline
       CARGO_INCREMENTAL: "0"
-      CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT || 'cmux-ci-cache-next' }}
       CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
       CARGO_TARGET_DIR: ${{ github.workspace }}/.build/cmux-tui-clippy-target
       # Fixed build stamps (acpmux-build-id's ACPMUX_BUILD_OVERRIDE, cmux-build-identity's CMUX_TUI_BUILD_COMMIT and

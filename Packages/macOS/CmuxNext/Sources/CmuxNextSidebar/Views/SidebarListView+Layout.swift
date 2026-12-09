@@ -601,7 +601,7 @@ extension SidebarListViewComponents {
     /// The rows' width in `scroll`: its clip's width with the vertical scroller always counted for its style, never
     /// whether the scroller shows now. A legacy scroller (macOS "Show scroll bars: Always", or a mouse attached, before
     /// the overlay style is put back) appears only while the rows overflow, so opening a long group narrowed every row
-    /// and folding it widened them again (Leo 2026-11-03: "why when i collapse/expand the cosmic-gray group do the
+    /// and folding it widened them again (Leo 2026-11-03: "why when i collapse/expand the fleet host group do the
     /// workspace horizontal widths differ?"). An overlay scroller takes no width either way.
     static func rowsWidth(in scroll: NSScrollView) -> CGFloat {
         let scroller = scroll.hasVerticalScroller ? scroll.verticalScroller.map { type(of: $0) } ?? NSScroller.self : nil

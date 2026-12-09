@@ -4,8 +4,8 @@
 # cannot drive both Macs). The job runs on the shared Mac and drives the viewing Mac over the office LAN by ssh.
 #
 #   cmux-ci run --class exclusive --measurement --label measure --script scripts/measure/screen-share-vs-pair.sh \
-#     --ref SHA --target-worker cmux20 --artifact artifacts/screen-share-vs-pair/report.tgz --timeout 3600 \
-#     --arg=mode=run --arg=partner=cmux17 [--arg=loss=1] [--arg=profile=ultra] [--arg=source=screen] [--arg=fps-trials=3] [--arg=trials=10] \
+#     --ref SHA --target-worker a fleet host --artifact artifacts/screen-share-vs-pair/report.tgz --timeout 3600 \
+#     --arg=mode=run --arg=partner=a fleet host [--arg=loss=1] [--arg=profile=ultra] [--arg=source=screen] [--arg=fps-trials=3] [--arg=trials=10] \
 #     [--arg=inputs=key,click,scroll] [--arg=samples=30] [--arg=host=nightly] [--arg=scene=churn] [--arg=stats-ms=100] [--arg=marker-log=1]
 #
 # mode=probe  prints this Mac's name and LAN address and whether `ssh -o BatchMode=yes` reaches the partner by
@@ -18,7 +18,7 @@
 #             cmuxterm-hq's screen_share_fast_receipt.py extract reads), run.log and probe.txt.
 # profile=    standard|ultra is --encode-profile (default: none sent, the host runs standard); with
 #             profile=ultra each leg's label gains `-ultra`, so a first p50 from any two reachable Macs
-#             reads as not-the-wired-pair unless the pair is cmux20 -> cmux17.
+#             reads as not-the-wired-pair unless the pair is a fleet host -> a fleet host.
 # inputs=     the cmux leg's timed presses, one leg per kind (--cmux-input; default key): key,click,scroll,clipboard (clipboard: copy-paste round trips, cap clipboard.text)
 #             times each through the host's injector, samples= presses per trial (default 30). run.jsonl
 #             holds every leg's rows; the fps trials run with the first kind only.
@@ -45,7 +45,7 @@
 #             The viewer half ends at the host half's /done, or after hold-s= (default 3600) seconds.
 #             --label screen-eval-granted on both halves: both run inside CmuxScreenEvalLauncher.app (host-ip=), and
 #             the controller gives that label only to a Mac whose launcher is granted, so submit refuses a pin to an
-#             ungranted one instead of the half failing later (2026-11-28: a host half on cmux21, launcher present but
+#             ungranted one instead of the half failing later (2026-11-28: a host half on a fleet host, launcher present but
 #             ungranted, ended 10 min in with `SSVP tcp ...:22 errno=65 EHOSTUNREACH`). Grant one at its console with
 #             cmuxterm-hq build-fleet/mini-ops/ops/screen-share-grant.sh (share_grant.py status reads it).
 # host-ip=lan|tailnet  the address the viewer dials for the clock probe and the stream (--host-ip). lan (default)

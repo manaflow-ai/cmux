@@ -885,7 +885,7 @@ jobs:
 
       # The generator check needs the merge base, not historical blobs: with every
       # blob this fetch put 5.3 GiB of all-branch history into the mini's reused
-      # workspace, which every later job on that runner kept (cmux14, 2026-10-21).
+      # workspace, which every later job on that runner kept (a fleet host, 2026-10-21).
       # Depth 1, then only the base's and the head's commits (next step): fetch-depth 0 fetched every
       # branch's commits and trees (about 33,000 refs, 0.6 GB) into a workspace the last step wipes, so each
       # run paid 2.3 to 15 min of checkout (median 4.8 of 40 runs, 2026-11-22 00:15-02:15Z) inside its 40-minute limit.

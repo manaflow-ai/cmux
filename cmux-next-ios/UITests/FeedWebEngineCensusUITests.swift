@@ -63,7 +63,7 @@ final class FeedWebEngineCensusUITests: XCTestCase {
     /// FEED-15's RestAfterFling motion through the Feed's web rows, under live rows: four fast swipes to place the
     /// list, then twenty slow flings, each left 3 s to come to rest, the newest finished rows arriving on top. The
     /// web views alive stay under the bound the whole way. Before the fix, this scroll grew the simulator's
-    /// WebContent processes without bound: FEED-15's diag run c436a380 reached 1,279 in six minutes (aws-m4pro-4,
+    /// WebContent processes without bound: FEED-15's diag run c436a380 reached 1,279 in six minutes (a fleet host,
     /// 2026-11-30). `liveHz`: FEED-15's feed-live rate (3 a second) and its pressure84 (12).
     @MainActor
     func testTwentyFlingsThroughWebRowsHoldBoundedWebViews() { flings(liveHz: 3) }

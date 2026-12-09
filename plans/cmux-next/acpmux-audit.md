@@ -72,7 +72,7 @@ The nextest runs time the daemon as the dev profile builds it (acpmux at opt-lev
 dependencies at 3), so CPU-bound costs (a summary's build) read high; release numbers come from
 `scripts/measure/acpmux-overhead.sh bench=daemon` (exclusive class, queued).
 
-After batch 1 (`8649b1f6f95`, aws-m4pro-1, M4 Pro, macOS 27, nextest dev profile, run twice;
+After batch 1 (`8649b1f6f95`, a fleet host, M4 Pro, macOS 27, nextest dev profile, run twice;
 second run in brackets where it differs):
 
 | Op | light (1 chat) | STRESS (27 chats, 16 streaming, 2 clients) | many (88 chats, 72 streaming) | Budget |
@@ -114,7 +114,7 @@ Landed 16a6e86a783..f1e15ab50ab (Lawrence 2026-10-26, "warm it up while the pers
   sessionless chat or the New Tab page. It releases after 3 s empty, on a harness or folder
   change, and on pagehide.
 - Bench: `scripts/measure/acpmux-overhead.sh --arg=bench=prewarm` (step dfa8f76a94c17cd46da31210,
-  cmux-austin-mini-0, Apple M4, macOS 27.0.1, n=6, stand-in model). Enter to first output p50,
+  a fleet host, Apple M4, macOS 27.0.1, n=6, stand-in model). Enter to first output p50,
   cold -> prewarmed: claude 263.7 -> 105.5 ms, codex 256.8 -> 92.0 ms, opencode 1028.9 -> 343.4 ms;
   pool hits 6/6 each. Typing in 5 folders without sending leaves 1 warm agent per harness
   (claude 212.8 MB, codex 266.8 MB, opencode 220.6 MB). With `before=` the step was killed at

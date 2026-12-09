@@ -10,7 +10,7 @@ use super::*;
 /// restart's gap) inherited the cgroup. Read as the unit's, such a start never yielded and asked
 /// the unit's real daemon to hand over, and systemd then restarted the unit, which asked again:
 /// one update was three daemons in 12 s on a lane VM, 2026-11-30 21:35:43Z-21:35:56Z (229 chats
-/// mid-turn at each), and on cosmic-gray three daemons ran at once, two started in the same
+/// mid-turn at each), and on a fleet host three daemons ran at once, two started in the same
 /// second each taking over from the others (Leo, ask-ef274e60dd). systemd names the pid it
 /// started in `SYSTEMD_EXEC_PID` (systemd 248+); a child inherits the variable with its parent's
 /// pid in it, so only the main process matches its own pid. Older systemd sets none: the cgroup

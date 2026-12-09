@@ -8,7 +8,7 @@ import Testing
 
 /// SPLIT NEW PANE GROUND (m81, cmux-ad, Lawrence: during a split "the gap shows the page colour ... no blank or
 /// stale-colour frames"). A split's new chat pane (Cmd-D, Cmd-Shift-D: a New Tab page, or a chat) showed the WINDOW
-/// colour for 4 to 10 frames (cmux21, 120 Hz, both engines): its page had not drawn there yet (an adopted spare held
+/// colour for 4 to 10 frames (a fleet host, 120 Hz, both engines): its page had not drawn there yet (an adopted spare held
 /// away or clear until its next frame, a new page under its loading cover) and nothing in the pane painted the page's
 /// ground under it. From the turn the pane is made, the chat's own ground (what its page paints under its content,
 /// `appearance.surfaces`) shows where the page will draw, before the page's first paint, in either engine. The row the

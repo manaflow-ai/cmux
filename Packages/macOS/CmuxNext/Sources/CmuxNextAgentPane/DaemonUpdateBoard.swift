@@ -7,7 +7,7 @@ public import Observation
 /// target up by id (``detail(id:)``), and Settings > Updates lists the machines that cannot update,
 /// are offline or failed to, in one row (``otherMachines``), each reason in plain words. No machine
 /// update ever raises a toast: the policy retries a failure in the background, and the row is the
-/// only place one shows (Leo, 2026-11-06, on "huge-blue is still on its previous version ·
+/// only place one shows (Leo, 2026-11-06, on "a fleet host is still on its previous version ·
 /// Connection to UNKNOWN port 65535 timed out" drawn over his message: "why is this still happening
 /// yo"; before: "i dont like chatty unactionable toasts"). The app has one
 /// (``DaemonUpdates/board``, made once by `AppServices`): the policy writes it, the sidebar of every
@@ -213,7 +213,7 @@ public final class DaemonUpdateBoard {
 
     /// The row line of a failed or rolled-back update, in plain words; nil for any other state. A
     /// connection that dropped (ssh's "Connection to UNKNOWN port 65535 timed out" through a
-    /// ProxyJump) reads "huge-blue didn't answer", never the raw ssh words.
+    /// ProxyJump) reads "a fleet host didn't answer", never the raw ssh words.
     nonisolated static func notice(_ event: DaemonUpdateEvent) -> String? {
         guard case .failed(let reason, let rolledBack) = event.state else { return nil }
         if AcpmuxPeerUpdateReply.linkLost(reason) {

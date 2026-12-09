@@ -119,7 +119,7 @@ PY
 fi
 
 # The reader: the host's CuaDriver when it has one (--label cua-driver-granted), else a swift reader compiled here. A
-# freshly compiled binary holds no Accessibility grant on a fleet Mac (cmux23, 2026-11-30: exit 2 at `trusted`, no
+# freshly compiled binary holds no Accessibility grant on a fleet Mac (a fleet host, 2026-11-30: exit 2 at `trusted`, no
 # window read or pictured), so a host with CuaDriver reads through it; first-run-setup-walk-cua.py has the same verbs.
 if [[ -x /Applications/CuaDriver.app/Contents/MacOS/cua-driver ]]; then
   drv="$root/scripts/measure/first-run-setup-walk-cua.py"; echo "FRSW reader=cua-driver"

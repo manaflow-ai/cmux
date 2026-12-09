@@ -548,7 +548,7 @@ case "$cmd" in
     # The default app is whatever someone once installed: a fleet Mac's /Applications/cmux NEXT.app was a Safari
     # download of a 2026-10-28 build that nothing updates, and each copy of it read inside ~/Downloads at launch
     # (before the LAUNCH-NO-TCC-PROMPTS fixes of 2026-10-30, #28820), so every new side instance put macOS's
-    # Downloads prompt on an unattended screen (cmux20, 2026-11-18). Named with --from, any build is copied (an
+    # Downloads prompt on an unattended screen (a fleet host, 2026-11-18). Named with --from, any build is copied (an
     # older one is how a before look is taken).
     if [[ -z "$chosen" && -n "$(find "$from/Contents/Info.plist" -mtime +7 2>/dev/null)" ]]; then
       die "$from was built over 7 days ago, and a copy runs that old code; install a current build there, or name the app with --from (/Applications/cmux NIGHTLY.app, or an older one on purpose)"
@@ -656,7 +656,7 @@ PY
       mkdir -p "$dir/customize"
       plist_set "$plist" LSEnvironment:CMUX_CUSTOMIZE_DIR "$dir/customize"
     fi
-    # A neutral shell: zsh's default prompt `%n@%m %1~ %#` reads "cmux@cmux23 ~ %" on a fleet mini, and a
+    # A neutral shell: zsh's default prompt `%n@%m %1~ %#` reads "cmux@a fleet host ~ %" on a fleet mini, and a
     # look's privacy check withholds every shot and the video that shows it. The app points its terminals'
     # zsh at the folder CMUX_CAPTURE_SHELL_HOME names (ZDOTDIR, AppEnvironment.terminalEnvironment), the same
     # hook PR capture slots use (cmuxterm-hq build-fleet/capture-host); the files read no other file.

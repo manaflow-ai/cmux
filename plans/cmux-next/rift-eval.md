@@ -12,7 +12,7 @@ small opt-in "seed caches by clonefile" step for agent worktrees, not a Rift dep
 ## How it was measured
 
 `scripts/measure/rift-eval.sh` on feat-cmux-next, run as an exclusive fleet step (alone on the host):
-step `78dcd3c1aee9f2029fb87cd6` at `4556ff64740`, on cmuxs-Mac-mini-4 (M4 Pro, 14 cores, macOS 27.0.1,
+step `78dcd3c1aee9f2029fb87cd6` at `4556ff64740`, on a fleet host (M4 Pro, 14 cores, macOS 27.0.1,
 APFS). It makes a warm seed clone (bun install + `bun run build` of webviews, `cargo build -p acpmux`
 of cmux-tui, `swift build --product CmuxNextApp` of CmuxNext), then times three ways to get a second,
 ready workspace:

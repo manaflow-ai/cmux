@@ -107,7 +107,7 @@ class CefSwitches(unittest.TestCase):
 
     def test_the_bench_runs_without_the_component_updater_by_default(self):
         # A fresh home installs every Chromium component in its first minutes (about 0.25 % app CPU and a third of
-        # the renderer's idle cost on cmux20-bench, 2 on and 2 off runs of one build): runs varied with it.
+        # the renderer's idle cost on a fleet host, 2 on and 2 off runs of one build): runs varied with it.
         args = idle_cpu.parse_args(["--app", "/x.app"])
         self.assertEqual(args.cef_switches, "disable-component-update")
         env = {"HOME": "/tmp/h"}

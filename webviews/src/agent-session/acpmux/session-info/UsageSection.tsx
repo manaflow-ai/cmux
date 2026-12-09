@@ -1,7 +1,7 @@
 // Session Info's Usage (SessionInfo.tsx), one row in the top block like Context: what this chat
 // spent in the last 24 hours, and every session acpmux lists, this Mac's and its peers', sorted by
 // 24h cost or by context, so the top spenders are one glance away. Leo, 2026-10-30: "that
-// visibility into huge-blue guys was (and is?) pretty bad i feel like we can make more improvements
+// visibility into a fleet host guys was (and is?) pretty bad i feel like we can make more improvements
 // to acpmux/cmux-next". The numbers are acpmux's `usageStats` (usageStats.ts), refreshed on the
 // session list acpmux already sends; the list is sorted only while the section is open, and only
 // when the list or the sort changes.

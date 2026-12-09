@@ -19,11 +19,11 @@ The vanilla images (login admin/admin) run with `FUZZ_IMAGE_<major>=ghcr.io/cirr
 and `FUZZ_HOST_LOCK=none` on a non-fleet Tart host. A macOS 27 guest needs a macOS 27 host.
 
 The image pins are in `scripts/fuzz/macos-matrix/images.json`. These images are public Cirrus Labs images and
-cost nothing. At this time the only host that holds all three images is `aws-m4pro-6`
+cost nothing. At this time the only host that holds all three images is `a fleet host`
 (`/Volumes/ephemeral0/cmux-agent-work/mfloor/tart-home`, about 30 GB each). All fleet workers run macOS 26 or 27
-(aws-m4pro-1..4: 27, aws-m4pro-5..9: 26). None of them runs 14 or 15 natively.
+(a fleet host..4: 27, a fleet host..9: 26). None of them runs 14 or 15 natively.
 
-macOS 27 is pinned in images.json but no Tart host has it yet: a 27 guest needs a 27 host (aws-m4pro-1..4),
+macOS 27 is pinned in images.json but no Tart host has it yet: a 27 guest needs a 27 host (a fleet host..4),
 and those hosts have no Tart home for this matrix. vm.sh refuses a major whose `host_os_min` is above the host's
 macOS. The fleet controller accepts majors 14, 15 and 26 only until the image is cached on a 27 worker and the
 controller's `matrixMajors` gets 27.
@@ -177,7 +177,7 @@ has the exit code, stdout, stderr, the runner commit (`runner_ref`) and the sour
 
 Not supported by the pinned base images: they have no Xcode, so neither Swift Testing (`swift test`,
 `xcodebuild test`) nor `xctrace` runs in them. A guest with Xcode can do both. Measured 2026-10-24 on
-aws-m4pro-6 with a CoW clone of the local `cmux-ci-sequoia-xcode-26-3` VM (macOS 15.7.3, Xcode 26.3, Swift
+a fleet host with a CoW clone of the local `cmux-ci-sequoia-xcode-26-3` VM (macOS 15.7.3, Xcode 26.3, Swift
 6.2.4): `xctrace record --template "Time Profiler" --launch` records and `xctrace export` reads the
 `time-profile` table (4960 rows in 5 s); `CPU Counters` fails (a VM has no CPU performance counters).
 Images: `ghcr.io/cirruslabs/macos-sequoia-xcode` (Xcode 26.x, about 68 GB compressed, 140 GB disk) and

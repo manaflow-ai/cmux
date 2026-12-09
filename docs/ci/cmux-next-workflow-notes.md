@@ -519,7 +519,7 @@ job that runs Python tests doing so.
 A mini also has no node and no Homebrew coreutils, so the old `gtimeout` link never
 fired there. On 2026-11-13 every mini-placed checks job seen failed on both (`node:
 command not found`, exit 127; `timeout: command not found`): cmux10s, cmux11s,
-cmux13s, cmux14 and cmuxs-mac-mini-6. The step now puts GNU `timeout` on PATH as
+cmux13s, fleet hosts. The step now puts GNU `timeout` on PATH as
 `timeout`, else `gtimeout`, else a shim to scripts/ci/timeout.sh (its perl
 watchdog); installs node 24.22.1 with scripts/ci/ensure-setup-node.sh when there is
 no node (tool cache, else nodejs.org, checksummed); and ends with a preflight on the
@@ -1757,7 +1757,7 @@ cmux-next-ios sources. The INTERNAL builder runs it again on the built app.
 Above `checks: No fleet host names in gallery fixtures` in `.github/workflows/cmux-next.yml`.
 
 machines "studio-mac" or "build-box", never a fleet host (the capture privacy check
-refuses a still that shows one, and WorkspaceHoverCardGallery's "air-blue" did).
+refuses a still that shows one, and WorkspaceHoverCardGallery's "a fleet host" did).
 
 ## note-158
 

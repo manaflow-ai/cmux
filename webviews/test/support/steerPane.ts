@@ -194,7 +194,7 @@ export async function steerPaneTests(part: SteerPanePart): Promise<void> {
       msg,
     };
     const deliver = () => ws.send(JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/event", params: event }));
-    // acpmux's `queued` record can come a beat after the send (130 ms on cosmic-gray, 2026-10-13).
+    // acpmux's `queued` record can come a beat after the send (130 ms on a fleet host, 2026-10-13).
     if (text === "queued a beat late")
       setTimeout(() => {
         deliver();

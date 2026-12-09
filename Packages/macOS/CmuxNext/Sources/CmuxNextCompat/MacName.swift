@@ -53,7 +53,7 @@ public struct MacName: Sendable {
 
     /// The name cmux shows for this Mac: the computer name, unless it is
     /// macOS's default ("Leo's MacBook Pro (3)") and the host name is not,
-    /// then the host name ("cosmic-gray"), so machines that kept the default
+    /// then the host name ("a fleet host"), so machines that kept the default
     /// name are told apart by the name their owner gave them.
     public func displayName() async -> String {
         if let name = Self.captureOverride { return name }
@@ -90,7 +90,7 @@ public struct MacName: Sendable {
     }
 
     /// This Mac's stable host name: the local (Bonjour) host name its owner
-    /// set in Sharing ("cosmic-gray"), else the kernel host name, which DHCP
+    /// set in Sharing ("a fleet host"), else the kernel host name, which DHCP
     /// or reverse DNS can rename ("dhcp-10-0-1-5"). Synchronous callers (the
     /// main actor among them) never wait on configd: this returns the local
     /// host name a read off the main actor cached, and the kernel's until that

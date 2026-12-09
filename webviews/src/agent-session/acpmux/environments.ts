@@ -245,7 +245,7 @@ export function thisMacName(
 /// The picker's sections: this Mac; the person's machines; Cloud machines and VM pools. acpmux has no
 /// peer label, so a pool is read from names: a `ws://`/`wss://` peer or a Cloud chat's host, and any
 /// three or more SSH peers named as a shared stem plus number (`gcp-codex-lane-1`, `-2`, `-3`). Other
-/// SSH peers are the person's (`big-red`, `cmux16`, a pair like `build-mini-1`/`-2`). An SSH machine
+/// SSH peers are the person's (`a fleet host`, `a fleet host`, a pair like `build-mini-1`/`-2`). An SSH machine
 /// enrolled in AutoCloud (RFD 0172) is its Mac tier, listed right after this Mac, in AutoCloud's order.
 export type EnvironmentSection = "local" | "autocloud" | "mine" | "fleet";
 const SECTION_ORDER: readonly EnvironmentSection[] = ["local", "autocloud", "mine", "fleet"];
@@ -341,8 +341,8 @@ export function savedEnvironmentIsFolder(environment: SavedEnvironmentDraft): bo
 }
 
 /// A saved environment's picker name: an SSH one adds its machine unless the name already does. One
-/// named just after its machine adds its folder ("cmux16 · Projects"), so it never reads as the
-/// machine's own row (Claude Desktop listed "cmux16" twice).
+/// named just after its machine adds its folder ("a fleet host · Projects"), so it never reads as the
+/// machine's own row (Claude Desktop listed "a fleet host" twice).
 export function savedEnvironmentLabel(environment: SavedEnvironmentDraft): string {
   const host = environment.kind === "ssh" ? environment.host : undefined;
   if (!host) return environment.name;
@@ -456,7 +456,7 @@ export function knownMachines(
     if (peer) add(peer, chat.host ?? peer, !chat.peer);
   }
   // One name, one row: an unlisted chat peer is labelled by its host, which may equal a listed
-  // machine's name. That row then adds its peer ("cmux16 (cmux16-tailnet)"), so no two rows read alike.
+  // machine's name. That row then adds its peer ("a fleet host (a second fleet host)"), so no two rows read alike.
   const named = new Map<string, number>();
   for (const machine of machines) {
     const key = machine.label.toLowerCase();

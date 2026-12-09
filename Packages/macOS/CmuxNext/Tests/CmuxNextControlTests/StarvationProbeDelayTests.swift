@@ -3,7 +3,7 @@ import Testing
 
 /// The starvation probe checks every interval only while the host could starve the main thread: on a calm
 /// host (one-minute load at most half the cores) it waits three intervals, so an idle app on an idle Mac stops
-/// waking for it every 5 s (0.16 of the app's 1.4 wakeups/s on cmux20-bench, 2026-12-03).
+/// waking for it every 5 s (0.16 of the app's 1.4 wakeups/s on a fleet host, 2026-12-03).
 struct StarvationProbeDelayTests {
     private let interval = Duration.seconds(5)
 

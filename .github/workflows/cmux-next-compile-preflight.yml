@@ -120,7 +120,7 @@ jobs:
       artifact: ${{ steps.artifact-name.outputs.name }}
     env:
       GH_HTTP_DEADLINE_S: "420"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
-      CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT || 'cmux-ci-cache-next' }}
       CMUX_WEB_BUN_VERSION: "1.4.4"
       # publish false (pr-router.yml when no job reads the bundles): the live base is the one build, so the root
       # checkout is the source and the web-source worktree is not written (see that step).

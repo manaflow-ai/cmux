@@ -76,7 +76,7 @@ class WakeReport(unittest.TestCase):
         self.assertEqual(rows[1]["name"], "DispatchQueue_42: com.cmux.health  (serial)")
 
     def test_the_option_is_bounded(self):
-        # 35 s holds a whole period of a wake that comes every 30 s (the app and both acpmux daemons, cmux20-bench
+        # 35 s holds a whole period of a wake that comes every 30 s (the app and both acpmux daemons, a fleet host
         # 2026-12-01).
         args = idle_cpu.parse_args(["--app", "/x.app", "--wake-trace", "35"])
         idle_cpu.check_args(args)

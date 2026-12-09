@@ -440,7 +440,7 @@ function withDictationEnded(ended: { current: boolean }, send: () => void): void
 }
 
 /// Host chips, redrawn only when props change: the screen renders per key, and the chips rendered with
-/// it, about 2 ms a key on cmux21 (typing lag, Lawrence 2026-11-19).
+/// it, about 2 ms a key on a fleet host (typing lag, Lawrence 2026-11-19).
 const ChipsSlot = React.memo(function ChipsSlot({
   chips: Chips,
   ...chipProps

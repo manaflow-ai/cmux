@@ -11,7 +11,7 @@ Status: design, 2026-10-22. Builds on the release rings (Stable, Nightly, Canary
 ## Where we are
 
 - **Every app build is notarized and published by `nightly.yml`.** It builds on the dedicated
-  builder Mac (cmux22) and signs, notarizes and publishes on hosted runners. Push to publish takes
+  builder Mac (a fleet host) and signs, notarizes and publishes on hosted runners. Push to publish takes
   about 43 min, measured on 2026-10-20 (`nightly-builder-DESIGN.md`):
 
   | Step | Time |
@@ -119,7 +119,7 @@ The daemon gets an `iroh-blobs` store for update archives:
   (30 s to first byte). The daemon fetches from peers in parallel ranges (BitTorrent's swarm, done by
   iroh-blobs' verified streaming). On success Sparkle's download URL for that item is the daemon's
   `localhost` file. On a miss or a timeout it is the R2 URL as today.
-- **The fleet seeds.** The builder Mac (cmux22) and one always-on capture mini seed every new build
+- **The fleet seeds.** The builder Mac (a fleet host) and one always-on capture mini seed every new build
   as soon as it is published, so the first teammate's download is already peer-served on the
   tailnet.
 
@@ -136,7 +136,7 @@ Edge or `updates.seedBuilds` (team, default on for team builds) is on.
 | E2 | `nightly.yml`: split `sign-nightly` from `notarize-nightly`; a secret-free `verify-signed-for-edge` (launch smoke, enforce) in parallel with notarization; `publish-edge` of the signed zip after it (behind `NIGHTLY_NEXT_EDGE_RING`, default off) | Edge builds ~28–30 min after a push |
 | E3 | App: the Edge ring value (Debug toggle `updates.edgeRing`), feed override to the Edge feed, Go Back to the kept Dev/Nightly build | teammates roll to Edge in place |
 | P1 | Edge feed carries `cmux:blake3`; the daemon's update-archive store serves staged archives to team peers | seeding |
-| P2 | The updater fetches through the daemon (peers first, 30 s deadline, R2 fallback); cmux22 seeds | peer downloads |
+| P2 | The updater fetches through the daemon (peers first, 30 s deadline, R2 fallback); a fleet host seeds | peer downloads |
 
 ## Open questions
 

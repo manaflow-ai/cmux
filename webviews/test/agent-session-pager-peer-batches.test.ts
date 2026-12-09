@@ -119,7 +119,7 @@ test("a list current to a batch's last row holds it: no read is asked", async ()
 });
 
 // The idle bench's busiest renderer went from 0.017 % to 0.36-0.56 % of a core at #254 (this change), and the
-// bundle's acpmux daemon from 0.2 to 11.6-13.4 context switches a second (cmux20-bench, #251 against #254 and
+// bundle's acpmux daemon from 0.2 to 11.6-13.4 context switches a second (a fleet host, #251 against #254 and
 // #277): the agent page read the list again and again at idle. A batch's positions are its daemon run's
 // (`listEpoch`). After that daemon restarts, every list is current to positions of the new run, lower than the
 // batch's, so no read ever reaches its last row, and each settled list asked for one more read (`done`).

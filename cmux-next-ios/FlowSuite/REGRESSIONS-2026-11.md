@@ -3,7 +3,7 @@
 
 # iOS regressions (Aziz-reported + found on base), 2026-11-16..26
 
-Read-only by helper A. Aziz's Slack list didn't reach me (no Slack token here, cosmic-gray unreachable). The rows come from GitHub PR bodies and agent transcripts. Linear and hq#16649/#17201 are not checked.
+Read-only by helper A. Aziz's Slack list didn't reach me (no Slack token here, a fleet host unreachable). The rows come from GitHub PR bodies and agent transcripts. Linear and hq#16649/#17201 are not checked.
 
 | # | Flow broken | Root PR | Fix | Fixed | Why not caught | Catching test | Flow id (flows.json) | Kind | Cause |
 |---|---|---|---|---|---|---|---|---|---|

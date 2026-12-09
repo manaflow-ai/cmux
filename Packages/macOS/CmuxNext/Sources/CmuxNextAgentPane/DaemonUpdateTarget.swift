@@ -4,7 +4,7 @@ import Foundation
 /// acpmux ssh peer (``AcpmuxPeerUpdateTarget``), a Cloud machine. The policy decides when and in
 /// which order; a target only says what it runs and updates itself when asked.
 public nonisolated protocol DaemonUpdateTarget: Sendable {
-    /// Stable across launches, unique among all targets (`acpmux-peer:huge-blue`, `cloud:<machine>`):
+    /// Stable across launches, unique among all targets (`acpmux-peer:a fleet host`, `cloud:<machine>`):
     /// the ledger and the board key it.
     var id: String { get }
     /// The machine as the person knows it, for the log and the notice.

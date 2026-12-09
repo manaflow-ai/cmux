@@ -1022,7 +1022,7 @@ def marker(head: str, app: str, layers: list[str], source: str) -> str:
     """The look's marker line (cmuxterm-hq build-fleet/hot-verify MARKER): checked before it is written."""
     app = re.sub(r"\s+", "-", app.strip()) or "unknown"
     # No layers is "none", as plan_text says it: a look at the NIGHTLY's own commit (scripts/measure/nightly-look.sh)
-    # has none, and 2026-12-03 its read-back on cmux31 stopped at "not a hot-verify marker: ... layers= ..." with 0 shots.
+    # has none, and 2026-12-03 its read-back on a fleet host stopped at "not a hot-verify marker: ... layers= ..." with 0 shots.
     line = f"<!-- cmux-hot-verify sha={head} app={app} layers={','.join(layers) or 'none'} source={source} -->"
     if not MARKER.fullmatch(line):
         raise ValueError(f"not a hot-verify marker: {line}")

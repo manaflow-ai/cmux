@@ -46,7 +46,7 @@ The cases:
 - `sidebar`: in cmux-next.json, `sidebar.density` changes.
 - `extension`: the customize folder's `main.js` is saved with a new section headline.
 
-Results from fleet step c75cc10eacf394cd18e28d34: 9536f6f0436, bench build, aws-m4pro-7, 10 rounds per case.
+Results from fleet step c75cc10eacf394cd18e28d34: 9536f6f0436, bench build, a fleet host, 10 rounds per case.
 Times are ms from the end of the write.
 
 | Case | Upper bound, median | Upper bound, max | Last unchanged capture sent | Captures |

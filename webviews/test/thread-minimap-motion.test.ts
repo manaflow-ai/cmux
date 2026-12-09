@@ -18,7 +18,7 @@ await requireBrowserLane("thread-minimap-motion.test.ts", async () => {
   // The probe gets 30 s, not Playwright's 180 s default, which is longer than the runner's 120 s per-file
   // limit (run-webviews-tests.sh). On the fleet's aws Macs, where steps run over SSH as ec2-user, WebKit
   // never answers its launch (Chromium starts there in 300 ms). The default made the runner kill the
-  // file before its skip could run (TIMEOUT on aws-m4pro-3 and -6, 2026-10-22). Where the lane is
+  // file before its skip could run (TIMEOUT on a fleet host and -6, 2026-10-22). Where the lane is
   // required (GitHub Actions), a WebKit that does not launch fails the file instead (probeEngineOrSkip).
   if (!(await probeEngineOrSkip("thread minimap motion", "webkit", webkit))) return;
   const { createServer } = await import("vite");

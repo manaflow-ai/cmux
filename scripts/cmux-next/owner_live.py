@@ -455,7 +455,7 @@ def mark_ended(rows: list[dict], beats: list[dict]) -> list[dict]:
 
 
 # Each `ls --tag KEY` asks every peer host over ssh (3 keys, about 40 hosts, 4 processes a host: ~500 processes a
-# push; 2026-11-24 cosmic-gray load 65 on 15 cores, 5 pushes a minute). A listing is shared by every push for
+# push; 2026-11-24 a fleet host load 65 on 15 cores, 5 pushes a minute). A listing is shared by every push for
 # CACHE_S, so a burst of pushes reads the fleet once.
 CACHE_S = 90
 CACHE_FILE = Path(os.environ.get("CMUX_OWNER_LIVE_CACHE") or Path.home() / ".cache" / "cmux" / "owner-live-sessions.json")
@@ -534,8 +534,8 @@ def sender() -> str | None:
 
 
 # A notice names its pusher as HOST/NAME, the address `lane-gh send` and inbox_reply take. On 2026-11-26 three notices
-# reached a coordinator labelled with a bare host ("gcp-agent-lane-5", "fs-agent-lane-7", "gcp-codex-lane-12") and
-# inbox_reply failed with "no live or closed session named 'gcp-agent-lane-5' on any machine": the holder could not
+# reached a coordinator labelled with a bare host ("a lane", "a fleet host", "a lane") and
+# inbox_reply failed with "no live or closed session named 'a lane' on any machine": the holder could not
 # answer the pusher. The notice now carries the address it was sent from, and a session acpmux cannot name sends none.
 NO_SENDER_NAME = "the pushing session has no HOST/NAME acpmux can resolve; tell the holder yourself"
 

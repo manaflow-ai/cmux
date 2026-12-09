@@ -268,7 +268,7 @@ The weight of the program with phase 1 (Lawrence, 2026-10-08).
 | Markdown and chat rendering (CmuxMessagesLab, CmuxHomeRender parts) | property test: random Markdown token streams, nesting depth, unterminated fences, huge lines; render never traps and stays inside a time budget | Swift Testing |
 | Protocol decoding (CmuxNextDaemon frames, CmuxIrxTransport and CmuxIrohTransport packets, CMUXMobileCore) | mutation fuzzing from a corpus of recorded frames; decode returns a value or a typed error, never traps | Swift Testing corpus + libFuzzer (`-sanitize=fuzzer`) target on the fleet |
 | cmux-tui protocol, terminal-host messages, journal records | cargo-fuzz targets per decoder | Testbox, nightly, 10 min per target |
-| Swift package tests under ASan and TSan | `swift test --sanitize=address`, `--sanitize=thread` of CmuxNext and the linked packages | fleet nightly ci-step (aws-m4pro-5..9), results to the crash lead |
+| Swift package tests under ASan and TSan | `swift test --sanitize=address`, `--sanitize=thread` of CmuxNext and the linked packages | fleet nightly ci-step (a fleet host..9), results to the crash lead |
 | cmux-tui-core under ASan | `-Zsanitizer=address` nightly toolchain | Testbox nightly |
 
 ## 8. Phase 4: CEF out of process, go/no-go

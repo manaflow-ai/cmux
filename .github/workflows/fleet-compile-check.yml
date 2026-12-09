@@ -124,7 +124,7 @@ jobs:
             echo "### fleet compile-check: $1 for \`$SHA\`"$'\n\n'"$2" >> "$GITHUB_STEP_SUMMARY"
             post "$1" "$2" || { echo "::error title=fleet compile-check::the verdict is $1, but $CONTEXT could not be posted"; return 1; }
           }
-          # A gateway without the client has no verdict; it must never post "did not compile" (cmux17, run 39573725240).
+          # A gateway without the client has no verdict; it must never post "did not compile" (a fleet host, run 39573725240).
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
           if ! [[ -x "$client" ]]; then
             echo "::error title=fleet compile-check::$client is not installed on runner $RUNNER_NAME"

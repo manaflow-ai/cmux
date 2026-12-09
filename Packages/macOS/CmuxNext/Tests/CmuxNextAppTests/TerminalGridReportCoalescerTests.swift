@@ -342,7 +342,7 @@ struct TerminalGridReportCoalescerTests {
     /// (10) RESIZE P0 7 (cause T): while frames run, the grid of a size that just landed goes to the PTY in the landing's own
     /// turn, not at the next refresh. In a key spring the presenter's pass lands a size at the end of turn t; its grid waited
     /// for turn t+1's tick, so the program's redraw raced the next draw-ahead render and showed 3 refreshes after its pane
-    /// (m20 allows 2): px-keys-held-2-s1r x1, fd7a1664 on cmux21 1x 120 Hz, 46 terminal frames (band 30, edge 16), every PTY
+    /// (m20 allows 2): px-keys-held-2-s1r x1, fd7a1664 on a fleet host 1x 120 Hz, 46 terminal frames (band 30, edge 16), every PTY
     /// grid 3-6 ms after the trace sample that showed its width. Chromium sends a new size at once and keeps one in flight.
     /// Here: the first grid after a refresh goes at once; a second one in the same refresh waits for the next refresh and goes
     /// there (newest only, at most one PTY resize per refresh); a refresh with no change sends nothing; the late timers send
@@ -438,7 +438,7 @@ struct TerminalGridReportCoalescerTests {
     /// key press before that refresh retargets the spring, and its turn draws the next refresh ahead again: that grid
     /// replaces one whose frame never shows, so it goes at once although the refresh is spent, and the grid drawn ahead
     /// after the next pass goes at once too. Waiting made it go at the next refresh's tick, which spent that refresh, so
-    /// every later grid went at a tick, after the pass that showed it (px-keys-held-2-s1r, cmux21, build bffa4140: 2-4
+    /// every later grid went at a tick, after the pass that showed it (px-keys-held-2-s1r, a fleet host, build bffa4140: 2-4
     /// frames per press showed the program's picture of the previous grid).
     @Test func aGridThatReplacesAnUnshownGridGoesAtOnceAndTheNextRefreshsGridToo() async throws {
         let rig = Rig(ticking: true)

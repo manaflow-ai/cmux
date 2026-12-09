@@ -216,7 +216,7 @@ Web: `web/app/api/hang-reports/`, `web/services/hangReports/`, `web/db/schema.ts
   sidebar ask, WatchdogReporting, the Signposter MetricKit mirror (PL-arch agreed). Fleet:
   `cmux-ci compile-check --app` passed at d8b5cec67b2 (job 4db2acbad28f). Unit suites
   HangReportPrivacyTests, PrivacyLeakScannerTests, HangReportCollectorTests,
-  HangReportServiceTests, HangReportWireFormatTests: 35 tests pass on cmuxs-Mac-mini-4 at
+  HangReportServiceTests, HangReportWireFormatTests: 35 tests pass on a fleet host at
   d8b5cec67b2 (step 096c30d39b3e).
 - Web (main, PR #24541, merged 108696d0d30): route, Effect services, retention cron, top-frames script; 32 bun
   tests pass, 3 Postgres behavior tests pass on local Postgres 17.

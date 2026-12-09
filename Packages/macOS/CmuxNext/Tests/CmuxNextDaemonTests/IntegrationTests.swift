@@ -224,7 +224,7 @@ struct IntegrationTests {
     /// The login env is injected (`LauncherTests` covers the real capture),
     /// and its shell is `/bin/sh`, which reads no rc file here. A zsh would
     /// read the runner's `~/.zshenv`, which can set PATH outright (the
-    /// cmuxs-mac-mini-3 runner's does), and print that instead of the PATH
+    /// a fleet host runner's does), and print that instead of the PATH
     /// the daemon gave it. The `HOME` below has such a `.zshenv`.
     @Test func finderLaunchedDaemonGivesTerminalsTheLoginPath() async throws {
         let binary = try #require(RealBinary.url)

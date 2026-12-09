@@ -23,7 +23,7 @@ nonisolated extension RefusalStrings {
     ///   - names: The ignored names, as the link wrote them.
     ///   - used: The names of the parameters the link did use (`DeepLink.usedParameters`). A
     ///     stray name shown as one of these is dropped unsaid, as the page drops it: `?host%20=x`
-    ///     beside `?host=big-red` would otherwise deny a parameter the link carries.
+    ///     beside `?host=a fleet host` would otherwise deny a parameter the link carries.
     /// - Returns: The notice, or nil when nothing is left to name.
     public static func linkParametersIgnored(_ names: [String], used: Set<String> = []) -> String? {
         // Each name once, counted on what is shown rather than on what the link wrote, as the

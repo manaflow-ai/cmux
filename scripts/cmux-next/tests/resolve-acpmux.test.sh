@@ -62,7 +62,7 @@ if out="$(resolve)"; then fail "no acpmux anywhere resolved to '$out'"; fi
 grep -q "no published acpmux of its cmux-tui tree" "$TMP/err" || fail "failure reason: $(cat "$TMP/err")"
 ! grep -q cargo "$repo/state/log" || fail "ran Cargo where it is not allowed"
 
-# Fetched, but build-acpmux.sh would not take it (air-blue, 2026-11-21): the error names that step and its reason,
+# Fetched, but build-acpmux.sh would not take it (a fleet host, 2026-11-21): the error names that step and its reason,
 # never "could not be fetched".
 reset; touch "$repo/state/published" "$repo/state/not-taken"
 if out="$(resolve)"; then fail "an untaken fetch resolved to '$out'"; fi

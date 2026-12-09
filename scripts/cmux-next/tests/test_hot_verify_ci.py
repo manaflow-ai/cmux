@@ -251,7 +251,7 @@ class Result(unittest.TestCase):
             hv.stage(out, 43000, HEAD, self.tmp / "m", self.tmp / "t.txt")
 
     def test_a_look_the_worker_stopped_says_why_not_just_no_marker(self) -> None:
-        # Runs 43779426587 (#44015: plan ran past 300 s on cmux17) and 43758485104 (#43472: a fetch timed out) ended
+        # Runs 43779426587 (#44015: plan ran past 300 s on a fleet host) and 43758485104 (#43472: a fetch timed out) ended
         # as "the receipt has no hot-verify marker"; the reason was only in the out.tar's step.json.
         why = "plan: Command '[...hot-verify.py, plan, ...]' timed out after 300 seconds"
         out = self.unpacked({"out/step.json": json.dumps({"head": HEAD, "worker": "cmux17", "error": why,

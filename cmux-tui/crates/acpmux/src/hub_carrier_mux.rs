@@ -66,10 +66,10 @@ mod quiet;
 pub(crate) use quiet::IDLE_KEEPALIVE;
 #[cfg(all(test, acpmux_tests_rest))]
 use quiet::close_idle_dialers;
-use quiet::{dialing, serving};
 pub(crate) use quiet::{
     KeepaliveTick, PAUSING_NOTE, announce_pausing, close_idle_dialer_circuits, keepalive_tick,
 };
+use quiet::{dialing, serving};
 
 /// The refusal of an acpmux stream by a daemon that handed its listeners to the one replacing it
 /// (RFD 0082 path 5). Its kept circuit closes once that daemon registered the slot.
@@ -795,7 +795,7 @@ impl Mux {
                 // A held circuit is pinged like a busy one: it exists so the next dial finds it
                 // live, and on the 9 min idle ping a far end that went away was found only by a
                 // dial, which then hedged 0.5 s and opened a fresh circuit (1.5-2 s first byte;
-                // 33 hedges in 3 min on cherry-chi-2, 2026-11-30). A paused far machine still
+                // 33 hedges in 3 min on a fleet host, 2026-11-30). A paused far machine still
                 // hears nothing (`far_pausing` above).
                 keepalive_tick(
                     self.streams() > 0

@@ -120,7 +120,7 @@ def proxy(out):
 
         def server_bind(self):
             # HTTPServer.server_bind also names the bound address (socket.getfqdn), a reverse
-            # DNS lookup of 127.0.0.1: 35 s on aws-m4pro-4 and -8, so the guard gave up before
+            # DNS lookup of 127.0.0.1: 35 s on a fleet host and -8, so the guard gave up before
             # the port was written (cx-rkzfny). The stand-in needs no name.
             socketserver.TCPServer.server_bind(self)
             self.server_name, self.server_port = self.server_address[:2]

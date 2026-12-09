@@ -47,7 +47,7 @@ except Exception:
 PY
 )
   fi
-  # Where the space is (2026-11-29: lent cmux16 at 17.8-21.3 GiB free of 228 with no leftover tree, and no ssh).
+  # Where the space is (2026-11-29: lent a fleet host at 17.8-21.3 GiB free of 228 with no leftover tree, and no ssh).
   if [ "$unreadable" = 0 ]; then
     du -xsk "$home"/* "$home"/.[!.]* 2>/dev/null | sort -rn | head -10 |
       while read -r k d; do echo "top home=$home dir=$d mib=$((k / 1024))"; done

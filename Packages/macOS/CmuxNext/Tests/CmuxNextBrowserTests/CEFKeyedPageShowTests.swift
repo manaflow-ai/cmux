@@ -11,7 +11,7 @@ import Testing
 extension CEFDeferredFocusTests {
     /// "i did cmd n and started typing and it didnt have focus" (Lawrence, 2026-11-19). Cmd-N's New Tab page takes the
     /// focus and its window takes the keys, then the new workspace is put in the window and the page's view appears a
-    /// second time, 100 to 270 ms after the key (cmdn-typing bench, cmux21, 2026-11-20: 7 of 30 runs lost 28 keys).
+    /// second time, 100 to 270 ms after the key (cmdn-typing bench, a fleet host, 2026-11-20: 7 of 30 runs lost 28 keys).
     /// That show took a first-frame hold (`CEFLayerHosting.pageAppeared`): the fork detached the page that had the keys,
     /// AppKit gave them to the cmux window with no responder, the page blurred, and every key typed until the hold's
     /// grant was lost. A page whose window has the keys from its grant is in the window, whatever the host's place
@@ -69,7 +69,7 @@ extension CEFDeferredFocusTests {
         #expect(keys.key === page && keys.made.count == 1, "the keys moved after the page showed again: \(keys.made.count) key changes")
     }
 
-    /// The same Cmd-N, at the drain of its held keys (cmdn-typing bench, cmux21, 2026-11-20: 3 of 30 runs lost 9 keys
+    /// The same Cmd-N, at the drain of its held keys (cmdn-typing bench, a fleet host, 2026-11-20: 3 of 30 runs lost 9 keys
     /// after the fix above). The New Tab page reported its field ready, and the hold asked again for the focus of the
     /// page that already had it, with its window key. Each ask is one `SetFocus(true)` in Chromium, and the keys
     /// typed in the next 20 to 50 ms reached no element of the page (no keydown, no input). A page that has the focus

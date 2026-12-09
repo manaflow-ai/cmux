@@ -12,7 +12,7 @@ import ObjectiveC
 /// transaction. The CEF fork's tracker orders a hidden or detached page window
 /// out after it removes it from its parent window (`-hideNow`,
 /// `-setDetached:YES`), so every page that hid or detached cost a check: 8-45 ms
-/// on the main thread in each Cmd-N with 60 workspaces (cmux22, macOS 27).
+/// on the main thread in each Cmd-N with 60 workspaces (a fleet host, macOS 27).
 ///
 /// An embedded page window (`CefNSWindow -isEmbeddedInParentView`) now answers
 /// no: its parent view decides whether the page shows, a child window is not

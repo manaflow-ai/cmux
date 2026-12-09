@@ -47,7 +47,7 @@ grep -q -- '--type exec -vv' "$root/calls" || { echo "launch-premain gate: exec 
 
 # fresh_keychain: a login keychain in the probe's home (launch-premain.swift's HOME_ROOT/h), each `security` step run
 # as the console user with that home as HOME and CFFIXED_USER_HOME; main makes it before any launch (Keychain Not Found
-# panels from arms h,a,d on cmux-austin-mini-1, 2026-11-18). launch-fresh-install.sh sources the same one.
+# panels from arms h,a,d on a fleet host, 2026-11-18). launch-fresh-install.sh sources the same one.
 console() { printf '%s\n' "$*" >>"$root/console"; }
 OUT="$root" fresh_keychain "$root/h" || { echo "launch-premain keychain: fresh_keychain failed" >&2; exit 1; }
 kc="$root/h/Library/Keychains/login.keychain-db"

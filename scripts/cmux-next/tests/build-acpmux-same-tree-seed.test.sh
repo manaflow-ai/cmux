@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build-acpmux.sh --cached-only seeds its cache from the same-tree acpmux a tree fetch put beside cmux-tui, and says
-# why when it will not. Regression (air-blue, 2026-11-21): the fetched, checksum-verified acpmux sat in the tree folder,
+# why when it will not. Regression (a fleet host, 2026-11-21): the fetched, checksum-verified acpmux sat in the tree folder,
 # `lipo -archs` failed (a Mac with only the /usr/bin/lipo stub), the skip printed nothing, and resolve-acpmux.sh told
 # the relaunch bench the acpmux "could not be fetched".
 set -euo pipefail

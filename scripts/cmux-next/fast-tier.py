@@ -322,7 +322,7 @@ def run_once(root, entry, max_seconds):
     argv, cwd = command(entry)
     started = time.monotonic()
     # Its own session, so a timeout stops everything the entry started: swift test
-    # runs the tests in an xctest child that outlives it (cmux19, run 39360407187:
+    # runs the tests in an xctest child that outlives it (a fleet host, run 39360407187:
     # six orphan xctest processes after three timed-out entries).
     proc = subprocess.Popen(argv, cwd=root / cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, start_new_session=True)

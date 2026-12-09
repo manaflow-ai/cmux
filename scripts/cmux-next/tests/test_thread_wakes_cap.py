@@ -43,7 +43,7 @@ class Cap(unittest.TestCase):
         run.assert_not_called()
 
     def test_the_floor_is_the_size_cap_above_the_workers_hard_floor(self):
-        # cmux20-bench 2026-12-02: the only bench host holds 15-37 GiB free between steps, so a 30 GiB floor refused
+        # a fleet host 2026-12-02: the only bench host holds 15-37 GiB free between steps, so a 30 GiB floor refused
         # every trace there ("only 3 GiB free ... not recorded"). A trace writes at most MAX_BYTES (the size watch
         # ends it there), so it needs that much above the 10 GiB a fleet worker keeps free (disk-policy hard_bytes).
         self.assertEqual(thread_wakes.MIN_FREE, thread_wakes.MAX_BYTES + thread_wakes.WORKER_HARD_FLOOR)
@@ -58,7 +58,7 @@ class Cap(unittest.TestCase):
         run.assert_not_called()
 
     def test_the_trace_goes_to_the_roomiest_scratch_root(self):
-        # A fleet step's TMPDIR is /tmp/cbw-<hash>, a 3.8 GiB disk image (cmux20-bench 2026-12-02: "only 3 GiB free
+        # A fleet step's TMPDIR is /tmp/cbw-<hash>, a 3.8 GiB disk image (a fleet host 2026-12-02: "only 3 GiB free
         # ... not recorded" with 26 GiB free on the data volume). The trace goes where there is room.
         small, roomy = tempfile.mkdtemp(), tempfile.mkdtemp()
         made = []

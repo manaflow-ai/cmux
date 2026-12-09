@@ -68,7 +68,7 @@ class FleetTestHostTests(unittest.TestCase):
 
 class RealGitTests(unittest.TestCase):
     def test_a_wrapper_first_on_path_that_execs_git_again_is_never_the_real_git(self):
-        # The cosmic-gray loop (2026-11-10): a wrapper named git first on PATH; real_git() must not return it, and a
+        # The a fleet host loop (2026-11-10): a wrapper named git first on PATH; real_git() must not return it, and a
         # fake that execs real_git() finishes at once instead of handing the call back and forth.
         with tempfile.TemporaryDirectory() as tmp:
             wrapper_dir = Path(tmp) / "wrapper"

@@ -1,7 +1,7 @@
 //! A subscription that hears nothing for a while is still a subscription: `recv` waits for its next event (or its
 //! closer, or the daemon closing it), not for the client's request timeout. With that timeout, every quiet stream
 //! woke its reader each 10 s for a `Timeout` the reader then ignored: optchat-chief's `daemon-link` thread ran every
-//! 10.0 s in an idle app (cmux20-bench 2026-12-02, System Trace).
+//! 10.0 s in an idle app (a fleet host 2026-12-02, System Trace).
 #![cfg(unix)]
 
 use serde_json::{Value, json};

@@ -26,7 +26,7 @@ public struct HostSampler: Sendable {
     /// hw.perflevelN.physicalcpu for N under hw.nperflevels whose
     /// hw.perflevelN.name is not "Efficiency" (the host-budget contract). On
     /// M5 and later, perflevel0 is only the "Super" tier, so it alone undercounts
-    /// (cosmic-gray: Super 5 + Performance 10). Nil when the levels are unreadable.
+    /// (a fleet host: Super 5 + Performance 10). Nil when the levels are unreadable.
     public static func performanceCores(int: (String) -> Int32?, string: (String) -> String?) -> Int? {
         guard let levels = int("hw.nperflevels"), levels > 0 else { return nil }
         var total = 0

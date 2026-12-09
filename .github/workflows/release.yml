@@ -1235,7 +1235,7 @@ jobs:
             python3 scripts/ci/upload-r2-object.py \
               --file "$feed" \
               --endpoint-url "$R2_ENDPOINT" \
-              --bucket cmux-binaries \
+              --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
               --key "stable/$feed" \
               --content-type "application/xml" \
               --cache-control "no-cache, no-store, must-revalidate"

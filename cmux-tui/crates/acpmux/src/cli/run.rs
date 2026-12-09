@@ -85,7 +85,7 @@ pub(crate) async fn session_info(client: &Client, key: &str, row_will_do: bool) 
 /// row (`row: true`, `server/peer_forward.rs` `ROW_WILL_DO`) when it holds every field asked and is
 /// not a parked peer's last-known row; else the owner's full record, as without `--fields`.
 /// Scripts on a fleet machine ask `--fields status,name` of other machines' chats every few
-/// seconds, and each such read went to the peer for its whole detail (fs-agent-lane-28,
+/// seconds, and each such read went to the peer for its whole detail (a fleet host,
 /// 2026-11-29: `_acpmux/info` from peers at 8-18 a minute, 47-131 KB a reply, the daemon at
 /// 120-160% CPU) to print two members its row already held.
 pub(crate) async fn session_info_fields(

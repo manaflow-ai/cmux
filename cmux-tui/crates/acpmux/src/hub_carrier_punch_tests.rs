@@ -448,7 +448,7 @@ fn punches_toward_a_failing_peer(hours: u64) -> u32 {
     started
 }
 
-/// cosmic-gray, 2026-11-27: 18.5k punch attempts across about 200 peers. Before: a flat
+/// a fleet host, 2026-11-27: 18.5k punch attempts across about 200 peers. Before: a flat
 /// 120 s hold, 30 punches an hour per failing peer (6,000 an hour at 200 peers). After: 6 in
 /// the first hour, then one an hour.
 #[test]
@@ -524,7 +524,7 @@ fn the_public_address_rides_beside_the_mapping_before_ipv6_and_the_lan() {
         .map(|a| a.parse().unwrap())
         .collect();
     assert_eq!(candidates, want, "a cloud VM offers its public address, not only 10.x");
-    // A public IP already on the interface (hetzner-1) is offered once.
+    // A public IP already on the interface (a fleet host) is offered once.
     let on_interface: Vec<IpAddr> = vec!["34.118.2.9".parse().unwrap()];
     assert_eq!(local_candidates(40000, on_interface, Some(reflexive)), vec![reflexive]);
 }

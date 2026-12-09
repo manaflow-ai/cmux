@@ -2,7 +2,7 @@ import AppKit
 @testable import CmuxNextActions
 import Testing
 
-/// TYPING UNDER LOAD finding F3 (2026-11-02, real-app video on cmux20): the key-binding table was built lazily by the
+/// TYPING UNDER LOAD finding F3 (2026-11-02, real-app video on a fleet host): the key-binding table was built lazily by the
 /// first key that needed it (`KeyRouter.resolve` -> `RegistryKeyBindings.table` -> `makeTable()`), 27.6 ms on the
 /// main thread on a typed Left arrow. The registry must build a stale table on the warm hook the app gives it (a
 /// budgeted background batch on the main thread, which yields to a person's input), before a key needs it, and

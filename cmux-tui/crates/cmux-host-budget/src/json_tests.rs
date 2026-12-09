@@ -77,7 +77,7 @@ fn the_tracker_reads_json() {
     assert_eq!(tracker.level(), Level::Critical);
 }
 
-/// The Debug Settings sample: the cosmic-gray incident's numbers on 12 performance cores.
+/// The Debug Settings sample: the fleet host incident's numbers on 12 performance cores.
 #[test]
 fn given_numbers_are_judged_with_the_built_in_formula() {
     let input = r#"{"host":"cosmic-gray","sample":{"load1":146,"performance_cores":12,"logical_cpus":12,

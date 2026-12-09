@@ -411,7 +411,7 @@ export function EnvironmentPicker({
       ),
     [ordered, sections, words],
   );
-  // Each saved environment's name (savedEnvironmentLabel); one that would read like a machine's row ("cmux16", no folder) says it is saved.
+  // Each saved environment's name (savedEnvironmentLabel); one that would read like a machine's row ("a fleet host", no folder) says it is saved.
   const savedLabels = useMemo(() => {
     const machineNames = new Set(environments.map((environment) => environment.label.toLowerCase()));
     return new Map(

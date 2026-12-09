@@ -12,7 +12,7 @@ import Testing
 /// turn hiding the History page. The pane hid the old tab (`TabContentCache.withdraw` -> conceal ->
 /// `setContentVisible(false)`) while the page still had the keyboard, so AppKit searched the window's whole key view
 /// loop for a replacement first responder (`-[NSView nextValidKeyView]`, `_NSComputeFirstKeyViewVisuallyInDirection`,
-/// 5-5.5 ms on cmux21). As Chrome does when it activates a tab (focus moves first, then the old WebContents hides),
+/// 5-5.5 ms on a fleet host). As Chrome does when it activates a tab (focus moves first, then the old WebContents hides),
 /// the keyboard now leaves the old tab before it hides.
 @Suite(.serialized, .closesItsWindows)
 @MainActor struct NewTabHideAfterFocusTests {

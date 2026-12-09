@@ -26,7 +26,7 @@
 #                   report (report.json, perf-gate.json) gets a `display` key either way: {requested_hz,
 #                   vdisplay, refresh_ms, line}. refresh_ms is the virtual display's measured interval, or after a
 #                   fallback the real main display's (`VDisplay probe`; null only when that does not tick either).
-#                   Not yet confirmed on cmux20-bench by a perf cron run (2026-10-23).
+#                   Not yet confirmed on a fleet host by a perf cron run (2026-10-23).
 #   --config=bench  build the app in the bench configuration (reload.sh --config bench: Release optimization with
 #                   the debug.* control commands kept), so the bench measures an optimized app; cached apart.
 #   --vdisplay-hold=SECONDS  the helper's own lifetime (default 1200): it ends by itself even when this script
@@ -104,8 +104,8 @@ unfollow_log() {
 }
 # The controller stops a measurement that prints nothing for CMUX_CI_MEASURE_SILENT_MAX (45 min) as a
 # hung one. xcodebuild prints nothing while it compiles, so a slow build and a wedged build look the
-# same from outside, and two steps at one ref were killed mid-build on two hosts (cmux20-bench step
-# 3844a9ea8e9d6bafaf6e9ff2, cmux23 step 8dcc5985a8b0aedb25014cf9) while `compile-check --app` at that
+# same from outside, and two steps at one ref were killed mid-build on two hosts (a fleet host step
+# 3844a9ea8e9d6bafaf6e9ff2, a fleet host step 8dcc5985a8b0aedb25014cf9) while `compile-check --app` at that
 # same ref passed in 148 s. A heartbeat says the build is alive.
 #
 # Bounded on purpose: after BUILD_HEARTBEAT_MAX it stops, so a build that really is wedged still goes
@@ -139,7 +139,7 @@ heartbeat_stop() {
 }
 # <<< follow-log
 # The heartbeat runs from here until the app is ready, and each step says its name first: a glass-perf step
-# on cmux-austin-mini-0 (1dc02f92) printed nothing after the worker's checkout, before reload.sh started,
+# on a fleet host (1dc02f92) printed nothing after the worker's checkout, before reload.sh started,
 # and the controller stopped it after 45 min with no step named. The heartbeat used to start only with
 # reload.sh, so the app-cache copy, the submodule fetch and the GhosttyKit download ran silent.
 heartbeat_start
@@ -170,10 +170,10 @@ if [[ -z "$app" ]]; then
     ./scripts/download-prebuilt-ghosttykit.sh
   fi
   # Streamed, not `| tail -n 40`: the tail held back reload.sh's pre-build lines (the pin-cmux-tui.sh wait, the
-  # cargo and web-bundle builds) until it exited, which read as a hang (cmux20-bench step 0b17cb3f). The
+  # cargo and web-bundle builds) until it exited, which read as a hang (a fleet host step 0b17cb3f). The
   # xcodebuild compile itself still prints nothing until reload.sh exits (it keeps that in its own log).
   # reload.sh keeps its own log (scripts/lib/reload-log-path.sh names it) and prints nothing while xcodebuild runs: follow that
-  # log into this step's output, so a hang or a long build names its step (FC-1: cmux-austin-mini-1 step 9e972777
+  # log into this step's output, so a hang or a long build names its step (FC-1: a fleet host step 9e972777
   # stopped after 45 min with no output after "reload starting").
   # Only an EXIT trap while reload.sh runs: bash runs a TERM/INT/HUP trap only after the foreground pipeline ends (a
   # hung reload never does), while an EXIT trap alone runs at once when such a signal ends the script.

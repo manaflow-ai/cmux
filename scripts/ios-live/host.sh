@@ -80,7 +80,7 @@ set -euo pipefail
 # and phone-build, a pair's Mac app, and a test run's compiles (xcodebuild build, build-for-testing, test; cargo build,
 # run, test; through shims on the run's PATH). Each holds one flock of IOS_LIVE_ROOT/logs/build.N.lock while it runs;
 # test-without-building and the simulator runs take none. A build that finds every slot held says so in one line and
-# waits; a test run counts that wait in its wait_s. aws-m4pro-1 (14 cores, 6 slots), 2026-12-04: six cold builds at once
+# waits; a test run counts that wait in its wait_s. A pair host (14 cores, 6 slots), 2026-12-04: six cold builds at once
 # held its load average at 600-1000. A host's own count can live in host.own.conf (`build_slots=N`, written by whoever runs
 # the host, never by a take): it decides when the caller sends none, the launchd supervisor's warm builds included.
 #

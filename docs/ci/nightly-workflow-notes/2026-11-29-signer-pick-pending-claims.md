@@ -5,7 +5,7 @@ notarization included."
 
 What happened, 2026-11-29: push runs 46240410133 and 46240936075 started their pick jobs at 08:08:48Z and 08:09:01Z and
 gave verdicts at 08:09:40Z and 08:09:46Z. Each read the other run's jobs before that run's nightly-next-one existed, so
-both saw "`cmux15-glaeda` on cmux15: an idle signer with no nightly-next-one for it". The second build then waited 32 min
+both saw "`a-signer` on a fleet host: an idle signer with no nightly-next-one for it". The second build then waited 32 min
 (08:09:52Z to 08:42:12Z) in the nightly-next-one-push-cmux15 group while ultra1 was wholly free.
 
 Why: `pick()` counted only nightly-next-one jobs as claims. A pick that has run, or is running, but whose run has not

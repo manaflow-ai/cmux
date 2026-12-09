@@ -7,7 +7,7 @@ name: Cloud Chief machine (optchat-chief Linux build, staging check, publish)
 #           the image's install.sh with this build, `optchat-chief --version`, cmux-chief.service active and
 #           steady once paired, and a self-update that hands off between turns. The machine is deleted in its
 #           finally path; leftovers of this check older than 3 h are swept by the next run.
-#   publish (feat-cmux-next pushes) R2 cmux-binaries: optchat-chief/<sha>/optchat-chief-x86_64-unknown-linux-musl
+#   publish (feat-cmux-next pushes) R2 binaries bucket: optchat-chief/<sha>/optchat-chief-x86_64-unknown-linux-musl
 #           and its manifest.json, write-once, then the rolling optchat-chief/latest/manifest.json that every
 #           machine's cmux-chief-update.timer reads (https://files.cmux.com/optchat-chief/latest/manifest.json).
 #
@@ -209,7 +209,7 @@ jobs:
           test "$(sha256sum "$file" | cut -d' ' -f1)" = "$SHA256"
           key="optchat-chief/$GITHUB_SHA/$name"
           python3 scripts/ci/upload-r2-object.py --write-once --file "$file" --endpoint-url "$R2_ENDPOINT" \
-            --bucket cmux-binaries --key "$key" --content-type application/octet-stream \
+            --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" --key "$key" --content-type application/octet-stream \
             --cache-control "public, max-age=31536000, immutable"
           python3 - "$RUNNER_TEMP/chief/manifest.json" <<PY
           import json, sys
@@ -218,9 +218,9 @@ jobs:
                     open(sys.argv[1], "w"), indent=2)
           PY
           python3 scripts/ci/upload-r2-object.py --write-once --file "$RUNNER_TEMP/chief/manifest.json" \
-            --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries --key "optchat-chief/$GITHUB_SHA/manifest.json" \
+            --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" --key "optchat-chief/$GITHUB_SHA/manifest.json" \
             --content-type application/json --cache-control "public, max-age=31536000, immutable"
           python3 scripts/ci/upload-r2-object.py --file "$RUNNER_TEMP/chief/manifest.json" \
-            --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries --key optchat-chief/latest/manifest.json \
+            --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" --key optchat-chief/latest/manifest.json \
             --content-type application/json --cache-control "public, max-age=300"
           echo "published https://files.cmux.com/$key ($SIZE bytes) and optchat-chief/latest/manifest.json" >> "$GITHUB_STEP_SUMMARY"

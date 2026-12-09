@@ -1159,7 +1159,7 @@ fn the_bundled_codex_is_the_fallback_for_the_chiefs_own_codex() {
     );
 }
 
-/// cosmic-gray 2026-10-14 (cg-steward): a Chief whose engine.json picks
+/// a fleet host 2026-10-14 (cg-steward): a Chief whose engine.json picks
 /// `claude-sr`, on a machine with no `claude` login of its own, compacted on
 /// `claude` and every node failed "not signed in". With no compactor harness
 /// set, the compactor follows the turns' engine harness when it is a Claude

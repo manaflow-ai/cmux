@@ -331,7 +331,7 @@ fn available_lists_online_network_computers_that_are_not_devices_mine_first() {
     assert_eq!(names, vec!["studio", "build-box"]);
 }
 
-/// hq#11835 row 12: on Leo's air-blue, cmux16 (a peer joined over the mesh, `url: null`) was
+/// hq#11835 row 12: on Leo's fleet hosts (a peer joined over the mesh, `url: null`) was
 /// "connected" under Devices and again under "Not added yet" with a `cmux device add` line.
 /// A record with no address takes its network node by name: a URL-less peer, a joined
 /// machine and a paired computer each keep their node out of `available` and get its reach.

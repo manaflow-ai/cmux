@@ -1,6 +1,6 @@
 # Dedicated cmux-next nightly builder Mac
 
-> **Moved 2026-10-25.** All nine M6 minis (cmux16..cmux24) are reserved for the cmux Performance Lead
+> **Moved 2026-10-25.** All nine M6 minis (a fleet host..a fleet host) are reserved for the cmux Performance Lead
 > (Lawrence). The nightly-next builder now runs on cmux7s (M4 Pro, runner `cmux7s-mac-mini-nightly-next`, `CI_NIGHTLY_NEXT_TRUSTED_RUNNER=glaeda-runner-cmux7s-mac-mini-nightly-next`). It keeps `/Users/cmux` paths (no `/Users/runner` link: that needs sudo), so a paired Linux darling parity run has no matching profile. Install with `scripts/ci/nightly-builder-install.sh HOST`; the old M6 runner is removed.
 
 Owner: Chief subagent "Dedicated nightly builder Mac" (2026-10-20). User ask: "one machine whose job is
@@ -13,7 +13,7 @@ blocked, ever."
   `cmux15-glaeda-1`. That runner also carries the shared trusted pool label
   `glaeda-trusted-std-xcode-26.6`, so `seed` jobs land on it between nightlies
   (06:16Z to 07:10Z: four nightly builds, then a `seed` job held the runner).
-  cmux15 also runs fuzz, seed prefetch, idle-warm, a cua driver and main's
+  a fleet host also runs fuzz, seed prefetch, idle-warm, a cua driver and main's
   NIGHTLY runner, so one build took 13 to 28 minutes.
 - A nightly-next push run waited in `build-nightly-app` while the runner was
   busy (run 39383410626 queued 06:58Z, still queued 07:11Z).
@@ -23,12 +23,12 @@ blocked, ever."
 
 ## Decision
 
-1. **Host: `cmux22`** (Apple M6, 16 GB, 245 GB disk, 132 GB free, macOS 27,
+1. **Host: `a fleet host`** (Apple M6, 16 GB, 245 GB disk, 132 GB free, macOS 27,
    Xcode 26.6, user `cmux`). It is a held worker: not in the cmux-ci
    controller pool, no GitHub runners, idle. Not cmux10s/cmux11s (full disks),
-   not cmux20 (a153 benchmark), not cmux14 (12 runners, 22 GB free), not cmux15
+   not a fleet host (a153 benchmark), not a fleet host (12 runners, 22 GB free), not a fleet host
    (shared; 84 GB free).
-2. **One GitHub Actions runner on cmux22, used only by the nightly.** Name
+2. **One GitHub Actions runner on a fleet host, used only by the nightly.** Name
    `cmux22-nightly-next`, labels (no default labels):
    `glaeda-trusted-light-xcode-26.6`, `glaeda-runner-cmux22-nightly-next`,
    `glaeda-trusted-next-nightly`. No other workflow asks for
@@ -43,7 +43,7 @@ blocked, ever."
    workflow `nightly.yml`, job `build-nightly-app`, event `push`, ref
    `refs/heads/nightly-next`, with at least 40 GiB free. Anything else fails
    before its first step. This is the reservation: no seed, PR, test, bench or
-   main NIGHTLY job can run on cmux22 even if a label is misconfigured.
+   main NIGHTLY job can run on a fleet host even if a label is misconfigured.
 4. **Coalescing stays in GitHub.** `build-nightly-app` on nightly-next already
    shares one concurrency slot (`nightly-next-build-app-warm`,
    `cancel-in-progress: false`): one build runs, at most one waits, and a newer
@@ -62,7 +62,7 @@ blocked, ever."
    the guarded one (double-publish risk), so it is not done.
 7. **Warm cache.** By design the shipped app never builds on incremental
    DerivedData (stale autolink objects; see "Start Release DerivedData
-   empty"). The warm state that stays on cmux22 between builds:
+   empty"). The warm state that stays on a fleet host between builds:
    the content-keyed Xcode compilation cache
    (`~/Library/Caches/cmux-nightly-next`, `nightly_build_state.py`), SwiftPM
    checkouts (`.spm-cache`), the cargo target (`Swatinem/rust-cache` plus the
@@ -71,7 +71,7 @@ blocked, ever."
 
 ## The launchd loop (`scripts/ci/nightly_builder.py watch`)
 
-LaunchAgent `ai.manaflow.nightly-builder.watch` on cmux22, every 60 s:
+LaunchAgent `ai.manaflow.nightly-builder.watch` on a fleet host, every 60 s:
 
 - `git ls-remote` for `feat-cmux-next` and `nightly-next` (no credential).
 - Every 5 min, the newest `nightly.yml` runs on `nightly-next` from the public
@@ -99,7 +99,7 @@ LaunchAgent `ai.manaflow.nightly-builder.watch` on cmux22, every 60 s:
 Status from anywhere on the tailnet:
 
 ```bash
-ssh cmux22 'python3 ~/nightly-builder/nightly_builder.py status'
+ssh a fleet host 'python3 ~/nightly-builder/nightly_builder.py status'
 ```
 
 ## Blacksmith paths (2026-10-20 09:35 UTC)
@@ -108,7 +108,7 @@ A build records its paths in the shipped bytes (Swift `#file`, SwiftPM and
 cargo registry paths, panic messages). The byte-parity reference is a
 Blacksmith macOS build: user `runner`, `HOME=/Users/runner`, workspace
 `/Users/runner/_work/cmux/cmux`, `RUNNER_TEMP=/Users/runner/_work/_temp`,
-`CARGO_HOME=/Users/runner/.cargo`. So the runner on cmux22 now uses the same
+`CARGO_HOME=/Users/runner/.cargo`. So the runner on a fleet host now uses the same
 paths, as real directories:
 
 - `/Users/runner` is a real directory owned by `cmux` (made with sudo, mode
@@ -134,7 +134,7 @@ Rollback: `launchctl bootout gui/$(id -u)/ai.manaflow.nightly-builder.runner`,
 restore `.runner` and `.env` from the `.bak-20261020` copies, replace the
 `_work` link with `_work.old-20261020`, then `launchctl bootstrap` the plist.
 
-## Gate daemon tests on cmux22 (2026-10-21, proposed)
+## Gate daemon tests on a fleet host (2026-10-21, proposed)
 
 On 2026-10-21 nightly-next stopped at ff8d849c for more than 2 h. Each
 feat-cmux-next push's `cmux_next_ daemon tests (macOS)` waited on
@@ -143,7 +143,7 @@ feat-cmux-next push's `cmux_next_ daemon tests (macOS)` waited on
 gives a gate job no priority among them. Without a daemon-tests marker no tree
 can be promoted.
 
-- A second runner on cmux22, `cmux22-next-gate`, with only the label
+- A second runner on a fleet host, `next-gate`, with only the label
   `glaeda-runner-cmux22-next-gate`. Its job-started hook runs
   `nightly_builder.py admit --role next-gate`, which admits only
   `cmux-tui-artifacts.yml` job `cmux-next-daemon-tests` for a push to
@@ -166,22 +166,22 @@ can be promoted.
 
 The GitHub-hosted path is the fallback with no extra switch: a retry
 (attempt 2) or a dispatch of `nightly.yml` builds on `macos-26`, as before. To
-go back to cmux15 set the two variables back to
+go back to a fleet host set the two variables back to
 `glaeda-trusted-std-xcode-26.6` and `glaeda-runner-cmux15-glaeda-1`. Only one
 publisher exists, the guarded `publish-nightly` job, so the two paths never
 double-publish.
 
 ## Not done (follow-ups)
 
-- The Release compile gate in `cmux-next.yml` still runs on cmux14 (the
+- The Release compile gate in `cmux-next.yml` still runs on a fleet host (the
   promote pool). A red head blocks promotion until the next green head. That is
   intended: it is the only check before a build is shipped.
 - Hosted helper, variant and signing jobs (about 30 min of the path) stay on
   GitHub-hosted runners, where signing secrets are allowed.
-- cmux22 builds every head cold. `scripts/ci/nightly_build_state.py`
+- a fleet host builds every head cold. `scripts/ci/nightly_build_state.py`
   keeps the compilation cache only for a runner name that matches
   `*-glaeda` or `*-glaeda-N`, and `cmux22-nightly-next` does not match.
-  Run 39396919366 on cmux22: 425 compile cache misses and 1 hit, `xcodebuild`
-  505 s, job 17.8 min. Run 39374887542 on cmux15: 21 misses, `xcodebuild`
-  254 s, job 11.6 min. cmux22 did not swap during a build (swap 0 MB,
+  Run 39396919366 on a fleet host: 425 compile cache misses and 1 hit, `xcodebuild`
+  505 s, job 17.8 min. Run 39374887542 on a fleet host: 21 misses, `xcodebuild`
+  254 s, job 11.6 min. a fleet host did not swap during a build (swap 0 MB,
   75 % memory free by `memory_pressure`, load 17 on 12 cores).

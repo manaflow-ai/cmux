@@ -5,7 +5,7 @@ name: Bench baselines (nightly)
 #
 # Records every docs/benches/relevance-map.toml area's benches (`run`), 3 repeats each, on the runner label the
 # pull request's advisory job runs them on (pr-checks.yml: blacksmith-4vcpu-ubuntu-2404), and writes one small JSON
-# object per area to the cmux-ci-cache-next bucket at bench-baselines/v1/<machine class>/<area>.json
+# object per area to NEXT's cache bucket at bench-baselines/v1/<machine class>/<area>.json
 # (scripts/bench/benchlib/baselines.py). The pull request's "Benches and tests for these paths" step reads only its
 # own areas' objects from the public URL with no credential, and is red only when all 3 repeats are >15% over.
 #
@@ -38,7 +38,7 @@ concurrency:
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
-  CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+  CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT || 'cmux-ci-cache-next' }}
   CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
   RECORD_HOURS: "20"
 

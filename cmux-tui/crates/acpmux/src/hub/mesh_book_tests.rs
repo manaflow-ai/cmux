@@ -878,7 +878,7 @@ fn an_ssh_peers_hub_heartbeat_is_kept_for_the_offline_verdict() {
 
 #[tokio::test]
 async fn a_heartbeat_lists_past_256_open_chats_when_the_hub_takes_them() {
-    // cherry-chi-1 and -2 each listed exactly 256 of their open chats in the fleet (2026-11-30).
+    // a fleet host and -2 each listed exactly 256 of their open chats in the fleet (2026-11-30).
     let hub = hub();
     for i in 0..300 {
         let meta = serde_json::from_value(json!({

@@ -3952,7 +3952,7 @@ def owner_route(repo: Path, ranges: list, listing=None, coordinator: str | None 
         fallback = live.is_fallback(how, who)
         if fallback:
             # No live holder: the pushing lane is the area's owner (Leo: "there are no boundaries"), so the
-            # coordinator standing in hears nothing (the 2026-12-03 cmux34/fix-red-compile-verify-1203 sidebar flood).
+            # coordinator standing in hears nothing (the 2026-12-03 a fleet host/fix-red-compile-verify-1203 sidebar flood).
             out.append(f"owner: {area} has no live holder ({how}); you own this push, nobody told")
             continue
         text = live.notice(area, cell, files, head, branch, doc)

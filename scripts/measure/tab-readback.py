@@ -390,7 +390,7 @@ def press(pid: int, element: dict, button: str = "left") -> dict:
         reply = drive("click", args)
         why = refused(reply)
         if why and "AXShowMenu" in why and button != "left":
-            # cmuxs-Mac-mini-3, step 65f3b1e6, 11-29: the sidebar's AXRow refuses AXShowMenu (-25206, action
+            # a fleet host, step 65f3b1e6, 11-29: the sidebar's AXRow refuses AXShowMenu (-25206, action
             # unsupported), so the menu never opened. A foreground click posts a real right-click on the row instead.
             reply = drive("click", dict(args, delivery_mode="foreground"))
             why = refused(reply)

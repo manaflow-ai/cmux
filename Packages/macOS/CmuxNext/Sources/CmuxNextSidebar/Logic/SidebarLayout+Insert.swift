@@ -1,6 +1,6 @@
 import CoreGraphics
 
-// SIDEBAR INSERT 2 (profile cmux21, macOS 27, 120 Hz: Cmd-N's key turn laid every row out again for its one new row,
+// SIDEBAR INSERT 2 (profile a fleet host, macOS 27, 120 Hz: Cmd-N's key turn laid every row out again for its one new row,
 // `SidebarLayout.make` 1.1 ms at 50 rows and 4.6 ms at 200). A create's row is one loose workspace row: the layout the
 // list shows takes it spliced in at its place, as `make` would lay it out, and the rows under it move down by its slot
 // (one vector add of their y, as a group's fold). No other row is built again, so the cost is the new row's.

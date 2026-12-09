@@ -7,7 +7,7 @@ import Testing
 /// The send's flying bubble draws the draft from images made ahead of the send (`MorphBubble.prepare`: the
 /// draft's text parts, its layout at the window width, the text and its blur). They were made again for each
 /// key, the whole draft each time, at the moment the key's own frame was drawn: at a 3,000-character draft,
-/// about 5 ms of CPU per key beside that frame (cmux21, `sample` of 300 keys, real app; a1250, 2026-11-20).
+/// about 5 ms of CPU per key beside that frame (a fleet host, `sample` of 300 keys, real app; a1250, 2026-11-20).
 /// Only the draft a send takes needs them: they are made once the draft rests, and an emptied draft (a send,
 /// a clear) drops a pending one. The real Home view over the mock owner, in an offscreen window.
 @MainActor @Suite(.serialized) struct HomeComposerSendPrepTests {

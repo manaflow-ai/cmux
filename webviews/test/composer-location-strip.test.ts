@@ -1,6 +1,6 @@
 // cmux-web-test-timeout: 240
 // The composer's location strip (hq#1957 composer location strip). Leo: the folder and host row
-// ("Choose folder ⌄ · cosmic-gray ⌄") sat inside the card as a second row under the controls,
+// ("Choose folder ⌄ · a fleet host ⌄") sat inside the card as a second row under the controls,
 // wasting space. It is now text a few px over the card, in the chat composer as in the New Tab's
 // (#21133; Leo 2026-10-25, Cmd-I's new chat "a different style from everything else"):
 //   - the strip stands a few px above the card's top edge, and it stays within the card's sides;

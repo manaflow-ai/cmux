@@ -176,7 +176,7 @@ if "needs.published-build.outputs.run_tail == 'true'" not in published_in:
 
 # The release's mutable names (rolling DMG, feed copy, body, tag) are steps of the upload job, not a job of their
 # own: a second whole-Mac claim cost run 42018687632 a second set-up, token and variant download, and let the
-# 12-min deltas job take cmux15 first, so the names moved 40 min after the feed. The writes keep what the names
+# 12-min deltas job take a fleet host first, so the names moved 40 min after the feed. The writes keep what the names
 # job's group gave: one writer at a time across runs, push or dispatch (an R2 lease of their own, which never
 # cancels a waiter), and each write first runs still-newest, so no older build writes over a newer one's names.
 def publish_steps() -> list[dict]:

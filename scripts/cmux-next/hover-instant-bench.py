@@ -208,7 +208,7 @@ CUA = None
 CUA_SCALE = 1.0
 
 # Real moves need a process with its own lasting Accessibility grant: one this step compiles or starts directly never
-# holds one (cmux20-bench, 2026-11-15: AXIsProcessTrusted and CGPreflightPostEventAccess false for the step's
+# holds one (a fleet host, 2026-11-15: AXIsProcessTrusted and CGPreflightPostEventAccess false for the step's
 # processes), and no shipped app answers `--pointer-glide`. So the bench builds PointerGlide.swift into a small app
 # once, at a stable path the step's next runs find again, and never rebuilds it: an ad-hoc grant is tied to the binary,
 # so one grant at the host's console lasts. Launched through LaunchServices, it is its own responsible process. The
@@ -442,7 +442,7 @@ def activate():
             try:
                 CUA.call("bring_to_front", {"pid": APP_PID})
             except RuntimeError as error:
-                # "pid N owns more than one eligible top-level window; provide window_id" (step ccc304db, cmux20,
+                # "pid N owns more than one eligible top-level window; provide window_id" (step ccc304db, a fleet host,
                 # 2026-11-17): the main window's id, its on-screen window of the main window's size.
                 f = (main_window() or {}).get("frame") or {}
                 ids = [int(w[0]) for w in (line.split() for line in probe("windows", APP_PID).splitlines())
@@ -625,7 +625,7 @@ try:
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             REPORT["pointer_helper"] = {"app": HELPER_APP, "error": str(error)[-300:]}
             REPORT["notes"].append(f"bench pointer app unavailable: {str(error)[-300:]}")
-    # The route check hovers a sidebar row, and a just-launched app may list none yet: step 2af64408 (cmux20-bench,
+    # The route check hovers a sidebar row, and a just-launched app may list none yet: step 2af64408 (a fleet host,
     # 2026-11-16) ran it right after launch, found no row (no route_checks) and fell back to synthetic though the
     # granted glide moved the pointer.
     if opts.input == "real":

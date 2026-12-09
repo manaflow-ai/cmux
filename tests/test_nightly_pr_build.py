@@ -226,7 +226,7 @@ class Workflow(unittest.TestCase):
 
     def test_every_ffi_release_is_universal_so_an_intel_release_links(self) -> None:
         # Leo, 2026-12-04: "we do want intel capale for release tho". An arm64-only release failed every
-        # x86_64 Release link (cmux PR #62655, compile-check step a4d0b380 on aws-m4pro-2, exit 65:
+        # x86_64 Release link (cmux PR #62655, compile-check step a4d0b380 on a fleet host, exit 65:
         # "found architecture 'arm64', required architecture 'x86_64'"). Every release, push or dispatch,
         # builds, checks, publishes and re-pins both slices; nothing gates the publish on an input.
         release = (ROOT / ".github/workflows/app-ffi-release.yml").read_text()

@@ -1,6 +1,6 @@
 use super::*;
 
-/// cosmic-gray at 23:10 PDT on 2026-10-21 (cmuxterm-hq#2995), read the way the probe reads it.
+/// a fleet host at 23:10 PDT on 2026-10-21 (cmuxterm-hq#2995), read the way the probe reads it.
 pub(super) fn incident() -> Sample {
     Sample {
         load1: Some(146.3),
@@ -174,11 +174,11 @@ fn the_override_file_must_be_a_small_regular_file() {
 fn performance_cores_are_every_level_but_efficiency() {
     let levels =
         |l: &[(&str, u32)]| l.iter().map(|(n, c)| ((*n).to_owned(), *c)).collect::<Vec<_>>();
-    // cosmic-gray, an M5 Pro: 5 Super + 10 Performance.
+    // a fleet host, an M5 Pro: 5 Super + 10 Performance.
     assert_eq!(performance_cores(&levels(&[("Super", 5), ("Performance", 10)])), Some(15));
-    // air-blue, an M5: 4 Super + 6 Efficiency.
+    // a fleet host, an M5: 4 Super + 6 Efficiency.
     assert_eq!(performance_cores(&levels(&[("Super", 4), ("Efficiency", 6)])), Some(4));
-    // cmux16, an M6: 2 Super + 4 Performance + 6 Efficiency.
+    // a fleet host, an M6: 2 Super + 4 Performance + 6 Efficiency.
     let m6 = levels(&[("Super", 2), ("Performance", 4), ("Efficiency", 6)]);
     assert_eq!(performance_cores(&m6), Some(6));
     // M1 to M4.

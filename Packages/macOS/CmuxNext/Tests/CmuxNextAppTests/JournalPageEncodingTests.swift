@@ -30,7 +30,7 @@ struct JournalPageEncodingTests {
         #expect(entries[2]["seq"] == 3)
         #expect(entries[2]["kind"]?["content"]?["event"] == "ready-for-keys")
         // The refused one says which entry and why: the encoder's error names the value it refused (its coding path
-        // is the encoder's to word, so the test does not read it; aws-m4pro-3's 2026-12-01 run named no "windowFrame").
+        // is the encoder's to word, so the test does not read it; a fleet host's 2026-12-01 run named no "windowFrame").
         #expect(entries[1]["seq"] == 2)
         #expect(entries[1]["window"] == "w1")
         #expect(entries[1]["kind"] == nil)

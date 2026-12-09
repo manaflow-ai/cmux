@@ -2,7 +2,7 @@
  * The image's resolver: systemd-resolved, with /etc/resolv.conf a link to its stub. Tailscale
  * (on a machine that installs it) then runs in resolved mode on its own, because it picks
  * resolved only when resolv.conf is the stub and resolved runs; with a plain file it writes
- * resolv.conf itself ("direct" mode), the way huge-blue lost DNS. The provider's
+ * resolv.conf itself ("direct" mode), the way a fleet host lost DNS. The provider's
  * /etc/systemd/resolved.conf.d/60-freestyle-vms.conf is left alone.
  *
  * images/cmux-vm/machine-health/cmux-dns-check is the check, baked as DNS_CHECK_PATH and the

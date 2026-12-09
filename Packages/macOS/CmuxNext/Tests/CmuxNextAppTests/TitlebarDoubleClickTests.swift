@@ -5,7 +5,7 @@ import CmuxNextSidebar
 import CmuxNextTestSupport
 import Testing
 
-/// A double-click on empty titlebar space runs the user's titlebar action once (Leo, cosmic-gray
+/// A double-click on empty titlebar space runs the user's titlebar action once (Leo, a fleet host
 /// 2026-10-13). The press reached both the sidebar header's `mouseDown` and the window's
 /// `sendEvent`, which each zoomed: the window bounced and ended where it started.
 @Suite(.closesItsWindows)
@@ -50,7 +50,7 @@ import Testing
     }
 
     /// The sidebar's resize handle reaches into the top row: a press on it resizes the sidebar and
-    /// never moves the window (Leo, cosmic-gray 2026-10-13: a top-row handle took its neighbors'
+    /// never moves the window (Leo, a fleet host 2026-10-13: a top-row handle took its neighbors'
     /// clicks and moved the window under its own drag).
     @Test func aPressOnTheSidebarResizeHandleInTheTopRowStaysWithTheHandle() throws {
         _ = NSApplication.shared

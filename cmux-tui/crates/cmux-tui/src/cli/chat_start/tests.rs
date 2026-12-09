@@ -1713,7 +1713,7 @@ fn a_failing_cmux_acp_keeps_whether_it_may_be_asked_again() {
     assert_eq!(plain["retryable"], json!(false), "{plain}");
 }
 
-/// Door A timing run (huge-blue/doora-timing, 2026-11-16): `cmux device add` printed
+/// Door A timing run (a fleet host/doora-timing, 2026-11-16): `cmux device add` printed
 /// `cmux chat --on doora-vm-1 --prompt '…'`, and on a Mac with no cmux session running that
 /// line failed in 0 s with "cannot connect to cmux session": the catalog read had no app to
 /// ask, and that refusal was final. With no session, the joined machine is still found through

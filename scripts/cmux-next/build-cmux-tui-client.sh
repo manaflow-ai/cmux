@@ -74,7 +74,7 @@ trap 'rm -rf "$stage"' EXIT
 # checkouts at different paths), and Cargo calls a workspace crate fresh when
 # its sources are older than the last build of the same (path-independent)
 # fingerprint. A tree checked out before another tree's build would get that
-# tree's artifacts, build scripts included: step 76c434d3 (cmux25, ref 744a93ed)
+# tree's artifacts, build scripts included: step 76c434d3 (a fleet host, ref 744a93ed)
 # ran a cmux-wallpaper build script compiled for a deleted step checkout and
 # failed with "wallpapers/scene-engine/engine.wgsl: missing". So when the
 # target last built another checkout, this tree's Rust sources are touched:

@@ -8,7 +8,7 @@ import Foundation
 import Testing
 
 /// TERMINAL CREATE COST item 2 (STATUS 11351, 11836): New Terminal Tab from the docked agent chat opens a New Column, and
-/// its key turn took 10-11 ms on cmux21, of which 3.5 ms built the new pane's views (PaneContentView, TabStripView and its
+/// its key turn took 10-11 ms on a fleet host, of which 3.5 ms built the new pane's views (PaneContentView, TabStripView and its
 /// buttons) and 2 ms added them to the window. As Chrome keeps a spare renderer for its next tab, each shown workspace
 /// keeps one pane's strip model and views made ahead while the app is still, out of every window: a pane made in a key's
 /// turn (New Column, New Row, Cmd-D) adopts them, so the key's turn builds no pane view and no view leaves a window.

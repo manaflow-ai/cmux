@@ -198,7 +198,7 @@ trying to bench stuff and thereby having specific speed related jobs pick them t
 existing fleet routing already does this; `stress` uses it, and any bench can:
 
 - `--label bench` (`fleet_step`'s default `labels`): only workers advertising `bench` take the step. Today that is
-  the dedicated bench Mac (cmux20-bench: 12 cores, 16 GB). It advertises `bench`, `measure` and `gui-session-v1`
+  the dedicated bench Mac (a fleet host: 12 cores, 16 GB). It advertises `bench`, `measure` and `gui-session-v1`
   but no `ci-steps` and no builder label, so it takes no CI step and no app build of another job: a bench there
   runs on a quiet machine.
 - `--class exclusive`: the step runs alone on an idle worker; nothing else is scheduled beside it.

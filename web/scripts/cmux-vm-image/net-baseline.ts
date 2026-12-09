@@ -1,7 +1,7 @@
 /**
  * The network baseline the fleet's agent VMs carry (leo-workspace machines/vm-net/, hq docs/rfd/0056), baked
  * into the Cloud VM image so a customer's machine gets it too. Leo, 2026-11-23: "these need to be generalized.
- * to be not just for huge-blue, but for any other [...] vm. that's our sauce."
+ * to be not just for a fleet host, but for any other [...] vm. that's our sauce."
  *
  * Three pieces, files in images/cmux-vm/net-baseline/:
  * - gai.conf: glibc puts IPv6 first from a ULA source (a Freestyle VM's address behind NAT66). The image keeps

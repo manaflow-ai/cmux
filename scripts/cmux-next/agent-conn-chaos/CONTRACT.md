@@ -52,8 +52,8 @@ link up; "disconnected", "connecting" and "waiting: ..." are the link down (`lin
 
 ## Where it runs
 
-Fleet Macs through `cmux-ci` (`scripts/measure/agent-conn-chaos.sh`). It never runs on cosmic-gray, air-blue,
-huge-blue or big-red; both the entry script and suite.py refuse those names. It installs no
+Fleet Macs through `cmux-ci` (`scripts/measure/agent-conn-chaos.sh`). It never runs on fleet hosts,
+fleet hosts; both the entry script and suite.py refuse those names. It installs no
 launchd agent. The daemon it starts is the DEV build's own, under a scratch `ACPMUX_HOME`.
 
 ## Real and simulated

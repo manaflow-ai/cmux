@@ -28,7 +28,7 @@ cat > "$tmp/root/bin/slow.sh" <<'EOF'
 sleep 5
 EOF
 # Like swift test: a child (xctest) that outlives its parent and keeps the
-# output pipe open. cmux19, run 39360407187: three entries timed out twice
+# output pipe open. a fleet host, run 39360407187: three entries timed out twice
 # each (the run and the classify run) and left six xctest processes behind.
 cat > "$tmp/root/bin/hang-child.sh" <<'EOF'
 sleep 30 &

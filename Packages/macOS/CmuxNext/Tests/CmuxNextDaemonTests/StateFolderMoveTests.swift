@@ -4,7 +4,7 @@ import Testing
 @testable import CmuxNextDaemon
 
 /// A build's folder leaves classic cmux's `Application Support/cmux` once, with everything in it
-/// (cmuxterm-hq goals/next-store-out-of-classic.md; air-blue setup flows 2026-11-08, issue 5).
+/// (cmuxterm-hq goals/next-store-out-of-classic.md; a fleet host setup flows 2026-11-08, issue 5).
 struct StateFolderMoveTests {
     private static func support() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appending(path: "state-move-\(UUID().uuidString)", directoryHint: .isDirectory)

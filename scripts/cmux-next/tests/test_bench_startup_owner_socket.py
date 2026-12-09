@@ -43,7 +43,7 @@ class SocketRule(unittest.TestCase):
                          CMUX22_TEMP + "cmux-tui-501/cmux-app-nxboot.sock")
 
     def test_the_cmux22_chrome_parity_owner_listens_in_tmp(self):
-        # Its daemon's client.log on cmux22, 2026-11-06 15:53Z.
+        # Its daemon's client.log on a fleet host, 2026-11-06 15:53Z.
         self.assertEqual(
             bench_startup.session_socket_path("cmux-app-chrome-parity-switch-stall-v4", CMUX22_TEMP, 501),
             "/tmp/cmux-tui-501/cmux-app-chrome-parity-switch-stall-v4.sock")
@@ -109,7 +109,7 @@ class DaemonSocket(unittest.TestCase):
             return bench_startup.daemon_socket(tag, timeout=1)
 
     def test_a_long_tag_owner_is_found_in_tmp(self):
-        # A user temp folder as long as cmux22's: the preferred path does not fit, the owner listens in /tmp.
+        # A user temp folder as long as a fleet host's: the preferred path does not fit, the owner listens in /tmp.
         self.user_temp(os.path.join(self.root, "T" * 60))
         tag = f"chrome-parity-owner-{os.getpid()}"
         app = fake_bundle(self.root, tag, "com.cmuxterm.app.debug." + tag.replace("-", "."), tag)

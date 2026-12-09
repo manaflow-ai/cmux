@@ -136,7 +136,7 @@ with acpmux, `cmux agent new -n NAME -m codex`):
 
 ```bash
 cmux agent register desktop-zoe                       # in its Bash tool; then run the --code line it receives
-cmux agent send --no-wait cosmic-gray/desktop-zoe "..." # from any peered machine; prints a delivery id
+cmux agent send --no-wait a fleet host/desktop-zoe "..." # from any peered machine; prints a delivery id
 cmux agent send --status ID                           # queued, delivering, delivered, held or failed
 ```
 

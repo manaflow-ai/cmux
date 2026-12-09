@@ -7,7 +7,7 @@ import Testing
 /// In-tree hosting (fork API 39) of a page the fork refuses, without Chromium: a fake fork call and a run-loop turn the
 /// test ends itself. A refused page retries once, then goes back to layer hosting (`fallBack`), so it never shows blank.
 /// The retry used to wait for the next show of the page, which a host Chromium never shows again (a docked DevTools'
-/// own host view) never got: DevTools stayed blank in tree, never falling back (live step 0c505ae5 on cmux19).
+/// self-hosted view) never got: DevTools stayed blank in tree, never falling back (live step 0c505ae5 on a fleet host).
 @MainActor
 @Suite(.serialized, .inTreePagesHeld) struct CEFInTreeRefusalTests {
     /// Blocks waiting for the end of the run-loop turn.
@@ -124,7 +124,7 @@ import Testing
     }
 
     /// A page Chromium makes itself (a docked DevTools, a window.open popup) stays on layer hosting: the fork attaches
-    /// such a page in tree but it draws nothing (live step ff7bb179 on cmux19, devtools.pixels 2 colours and
+    /// such a page in tree but it draws nothing (live step ff7bb179 on a fleet host, devtools.pixels 2 colours and
     /// popup.pixels blank in tree, 80 colours off). Its host never asks the fork.
     @Test func aPageNotAllowedInTreeNeverAsksTheFork() {
         withInTreeOn {

@@ -1,7 +1,7 @@
 //! A session's own temporary folder, its `TMPDIR`.
 //!
 //! Two sessions never share one, so one agent's cleanup cannot take another's
-//! files (huge-blue, 2026-10-21: two lanes picked the same `~/.cache` folder
+//! files (a fleet host, 2026-10-21: two lanes picked the same `~/.cache` folder
 //! by name and one's `rm -rf` took the other's live scratch).
 //!
 //! The folder is `/tmp/acpmux-<uid>/t/<daemon>/<session id>`: the private
@@ -118,7 +118,7 @@ pub(crate) fn per_user_base() -> PathBuf {
 /// `/private/tmp/...`). acpmux never makes a folder there again once it is gone: a session's own
 /// is made only at its agent's start, and anything an agent made inside one (a probe session's
 /// `mktemp -d` folder) is that agent's scratch. So a session whose folder is in here and gone
-/// never runs again (Leo's cosmic-gray, 2026-11-23: relayed messages to a probe chat whose
+/// never runs again (Leo's a fleet host, 2026-11-23: relayed messages to a probe chat whose
 /// folder an agent's scratch cleanup removed were tried again every minute, forever).
 ///
 /// With [`BASE_ENV`] set, a folder in the default `/tmp/acpmux-<uid>/t` (made before the base

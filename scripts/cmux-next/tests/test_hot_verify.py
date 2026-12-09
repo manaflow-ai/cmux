@@ -1384,7 +1384,7 @@ class PublishedPullRequestWebTest(unittest.TestCase):
         return {"head": self.HEAD, "key": self.KEY} if url.endswith("/pr/45917/latest.json") else None
 
     def test_a_merged_head_on_no_branch_on_a_worker_with_no_bun_looks_from_its_published_layer(self):
-        # 2026-11-18 own looks: cmux#45917 (cmux18) ended "is on no branch of origin" and cmux#46028 (cmux21)
+        # 2026-11-18 own looks: cmux#45917 (a fleet host) ended "is on no branch of origin" and cmux#46028 (a fleet host)
         # "no bun here serves its webviews"; both heads' pointers named them. Neither check runs on that path.
         planned = {"head": self.HEAD, "pr": 45917, "layers": ["web"]}
         ran = []
@@ -2099,7 +2099,7 @@ class MarkerTest(unittest.TestCase):
 
 
 class WhyFailedTest(unittest.TestCase):
-    # The stderr of `cargo build --release -p cmux-tui` that `cmux app try .` ran on cmux17 (2026-11-19), cut.
+    # The stderr of `cargo build --release -p cmux-tui` that `cmux app try .` ran on a fleet host (2026-11-19), cut.
     ZIG_TOO_OLD = """warning: `cmux-supervise-core` (lib) generated 2 warnings
 error: failed to run custom build command for `ghostty-vt-sys v0.1.0 (/Users/cmux/try-bench/bench/cmux-tui/crates/ghostty-vt-sys)`
 
@@ -2256,7 +2256,7 @@ class FetchRemotesTest(unittest.TestCase):
         self.assertEqual([s[0] for s in seen], [hv.PUBLIC_URL])
 
     def test_one_commit_in_a_shallow_source_fetches_that_commit_alone(self):
-        # 2026-12-02 cmux26: def23940 fetched into a shallow step source with no depth ran out its 600 s.
+        # 2026-12-02 a fleet host: def23940 fetched into a shallow step source with no depth ran out its 600 s.
         argvs = []
         _, error = self.fetches(False, "http://cache:18765/v1/git", [], shallow=True, one_commit=True, argvs=argvs)
         self.assertIsNone(error)

@@ -18,7 +18,7 @@ pub fn auto_work(host: Option<&str>) -> Option<&'static str> {
 /// interactive or not (`placement::interactive`): `Some(work)` to place it (`resolve`), `None`
 /// for the host named (`Ok(None)`: this machine). With no `--host` a machine a person works at
 /// places an agent lane on a fleet host, so the agents started from its command line run there
-/// and not on it (Leo, 2026-10-29, after cosmic-gray beachballed under 94 sessions);
+/// and not on it (Leo, 2026-10-29, after a fleet host beachballed under 94 sessions);
 /// `--host local` keeps it here. A `--cwd` or `-w` names a folder on this machine, which a
 /// fleet host refuses (`remote_guard.rs`: a peer may use only a known project or its webRoots),
 /// so such a launch from the person's own terminal stays here and says how to place it
@@ -184,7 +184,7 @@ pub const PLACE_TRIES: usize = 3;
 /// listed but the hub's address book did not (paused, restarting or between heartbeats), so the
 /// hub never asked it and another candidate can take the start. Before, that ended an automatic
 /// `new` with `retryable: false` while three listed machines sat idle and naming one worked
-/// (2026-11-29 10:14Z, fs-agent-lane-59).
+/// (2026-11-29 10:14Z, a fleet host).
 pub fn try_next(placed: bool, host: Option<&str>, tried: usize, error: &anyhow::Error) -> bool {
     placed && host.is_some() && tried < PLACE_TRIES && moved_on_for(error).is_some()
 }

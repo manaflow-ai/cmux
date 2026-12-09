@@ -5,10 +5,10 @@
 # harness starts it as the main display, 2x at --hz, beside the host's own 1x screen for the 1x cells), and runs the
 # overlay matrix (every glass surface native, in WebKit and in Chromium, diffed pixel by pixel) and the frame-time
 # measure in the console user's GUI session (scripts/ci/frame-pacing/console-session.sh), as hover-card-press.sh does:
-#   cmux-ci run --class exclusive --measurement --label measure --urgent --pool perf-lead --target-worker aws-m4pro-7 \
+#   cmux-ci run --class exclusive --measurement --label measure --urgent --pool perf-lead --target-worker a fleet host \
 #     --pin-strict --script scripts/measure/glass-parity.sh --ref <a feat-cmux-next sha with this script> \
 #     --artifact artifacts/glass-parity/glass-parity.tar.gz [--arg=--hz=120] [--arg=--matrix=quick] [--arg=--only=...]
-# 2x cells need --arg=--hz=60 on aws-m4pro-7: its HiDPI virtual display comes up at 2x only at 60 Hz (at 120 Hz it
+# 2x cells need --arg=--hz=60 on a fleet host: its HiDPI virtual display comes up at 2x only at 60 Hz (at 120 Hz it
 # stays 1x and the 2x cells are skipped; scripts/measure/vdisplay-hidpi-probe.sh, runs 11 and 12).
 # The artifact holds summary.md, results.json, frames.json, app.log, every crop of a failing cell and the crops and
 # window shots of the reference scenarios (all of them would be gigabytes). The step exits 0 when the matrix ran,
@@ -32,7 +32,7 @@ for arg in "$@"; do
   esac
 done
 # cmux-tui builds in a target of this measure's own: the host's shared one (CI_SHARED_CACHE_DIR/cmux-tui-client-target)
-# reused a stale cmux-tui-util on aws-m4pro-7 (step a89bbf49c265a936150712bf: "unresolved import AgentsCmuxMcp", which
+# reused a stale cmux-tui-util on a fleet host (step a89bbf49c265a936150712bf: "unresolved import AgentsCmuxMcp", which
 # this tree defines), and failed the app build.
 export CMUX_TUI_CLIENT_TARGET_DIR="${CI_SHARED_CACHE_DIR:-$(pwd)/cmux-tui/target}/glass-parity-cmux-tui-target"
 # Stale explicit precompiled modules in the kept DerivedData are removed by measure_app_at_commit (app-at-commit.sh).

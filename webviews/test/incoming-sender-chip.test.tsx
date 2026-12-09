@@ -65,7 +65,7 @@ const { incomingPrompt } = await import("../src/agent-session/acpmux/conversatio
 const t = translatorFor("en");
 const entry = (fields: Partial<AcpmuxSessionEntry> & { sessionId: string }) =>
   ({ displayTitle: fields.name ?? "", pendingPermissions: 0, ...fields }) as AcpmuxSessionEntry;
-// A lane on huge-blue, listed here through the peer as `huge-blue/chief-ui`, and a chat on this Mac.
+// A lane on a fleet host, listed here through the peer as `a fleet host/chief-ui`, and a chat on this Mac.
 const sessions = [
   entry({ sessionId: "mux-chief-ui", name: "huge-blue/chief-ui", peer: "huge-blue" }),
   entry({ sessionId: "mux-deputy", name: "coord-deputy", hostKind: "local" }),

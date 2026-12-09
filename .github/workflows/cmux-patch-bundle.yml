@@ -82,7 +82,7 @@ jobs:
               --now "$(date +%s)" --root . --out "$dir/$channel.$target.payload.json"
             python3 scripts/cmux-next/web-ota-pointer.py sign --payload "$dir/$channel.$target.payload.json" \
               --key "$dir/key.pem" --keys "$keys" --out "$dir/$channel.$target.json"
-            python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries \
+            python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
               --cache-control "public, max-age=60" --content-type application/json \
               --file "$dir/$channel.$target.json" --key "$object"
             echo "published $object"

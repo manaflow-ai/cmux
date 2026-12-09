@@ -1,5 +1,5 @@
 // l10n-allow-file: test fixtures.
-// The New Tab's Chats list holds still (Leo 2026-10-13, cosmic-gray): two New Tabs showed the same
+// The New Tab's Chats list holds still (Leo 2026-10-13, a fleet host): two New Tabs showed the same
 // chat as "1m" and "now", each lane showed twice (by its name and again by its Claude Code
 // transcript's first prompt), a chat whose last turn failed read "Disconnected" while acpmux said
 // ready, and the variable-width time pushed the harness icon about as it changed.

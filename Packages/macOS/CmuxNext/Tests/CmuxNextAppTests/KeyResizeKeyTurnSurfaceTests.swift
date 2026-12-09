@@ -12,7 +12,7 @@ import Testing
 /// FRAME OWNER REFACTOR S1B: the key's own turn of a keyboard pane resize (`PaneResize.press`).
 ///
 /// In the 120 Hz films the first frame of a column key (Ctrl-Shift-H, L) shows nothing new: the first frame tick after
-/// the key comes one vsync late (round s1b-keyturn2-18, FEAT DOGFOOD BUILD e0e34bd6, cmux18, 2x: key turn 7.7 / 8.2 ms
+/// the key comes one vsync late (round s1b-keyturn2-18, FEAT DOGFOOD BUILD e0e34bd6, a fleet host, 2x: key turn 7.7 / 8.2 ms
 /// to its commit, then the first tick 7.3 / 8.9 ms of main time). The key's turn synced the layout and presented it
 /// (`PaneResize.press` -> `syncWithModel` -> `syncScroll` -> `applyPresentation`): every pane host's rest size, the
 /// content's rest announcement (`PaneHostView.announceRest`: each terminal surface took its rest size,

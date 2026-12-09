@@ -10,7 +10,7 @@ import Foundation
 import Testing
 
 /// SPLIT NEW PANE GROUND (m81, cmux-ad, Lawrence: during a split "the gap shows the page colour ... no blank or
-/// stale-colour frames"). Split Up's new terminal pane showed the WINDOW colour for its first two frames (cmux21,
+/// stale-colour frames"). Split Up's new terminal pane showed the WINDOW colour for its first two frames (a fleet host,
 /// 120 Hz): its stand-in terminal's surface is made right after the key's frame (one surface per frame), and until then
 /// the pane's area painted the window's color. From the key's turn, the area paints the ground the terminal will paint
 /// (its own background, `appearance.surfaces.terminal`, else its theme's or the config's), and the terminal's host paints

@@ -7,7 +7,7 @@ Design: [DESIGN.md](DESIGN.md).
 `TabSwitchPathBench`: a real `PaneController` in a window with N warm page tabs.
 "apply" is `applySelection` (the focus applier's call, which includes the
 synchronous show). "turn" adds the window layout, display and Core Animation
-commit. Host aws-m4pro-5, base [a9439ce7ac3](https://github.com/manaflow-ai/cmux/commit/a9439ce7ac3),
+commit. Host a fleet host, base [a9439ce7ac3](https://github.com/manaflow-ai/cmux/commit/a9439ce7ac3),
 after [d5015b6596b](https://github.com/manaflow-ai/cmux/commit/d5015b6596b).
 
 | Tabs | apply p50 before | apply p50 after | apply p90 before | apply p90 after | turn p50 after |

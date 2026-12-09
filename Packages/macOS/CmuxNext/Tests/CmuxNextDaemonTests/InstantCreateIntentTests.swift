@@ -75,7 +75,7 @@ struct InstantCreateIntentTests {
     /// stand-ins. The daemon sends its first tab twice: a raw `tab-added` with no transaction as it makes the tab, then
     /// the copy carrying the create's transaction. The raw one named no create, so the stand-in's screen gave way to the
     /// daemon's tab under the daemon's id before the echo moved the chat's page to it: the window built a second page for
-    /// that id and dropped the stand-in's (a chat-open bench open on cmux21 had no first content, job 65f51c2d). As for a
+    /// that id and dropped the stand-in's (a chat-open bench open on a fleet host had no first content, job 65f51c2d). As for a
     /// created tab (tab-spam-race), the raw tab is the oldest waiting create's guess: hidden, the stand-in showing, until
     /// the echo or the reply names it.
     @Test func aNewWorkspacesRawFirstTabKeepsTheStandInUntilItsCreateIsNamed() throws {

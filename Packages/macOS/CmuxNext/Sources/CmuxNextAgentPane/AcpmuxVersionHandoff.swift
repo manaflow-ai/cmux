@@ -29,7 +29,7 @@ nonisolated enum AcpmuxVersionHandoff {
     /// The handoffs this app process already made, by socket and bundled build: never twice on
     /// one socket. One key per socket, not per build: two homes (the app's and a Chief home's own
     /// acpmux) can each run a daemon from one replaced bundle, and with a key per build alone the
-    /// first handoff barred the second, whose chats stayed refused until a relaunch (cosmic-gray,
+    /// first handoff barred the second, whose chats stayed refused until a relaunch (a fleet host,
     /// 2026-10-25).
     private static let handedOff = Mutex<Set<String>>([])
 

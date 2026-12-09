@@ -557,7 +557,7 @@ final class CEFLayerHosting {
     /// shown again) and its input window is not in the window (`windowInWindow` false). Ordering it in (addChildWindow,
     /// then the overlay panel's re-add above it) is window-server work: the fork defers it to a run-loop observer meant
     /// for after the commit, but on macOS 27 the commit runs later (the update cycle) and that observer fires first, 7.6
-    /// ms before the first frame on every Cmd-N (Time Profiler, cmux22, macOS 27.0, 60 Hz). Chrome shows the frame
+    /// ms before the first frame on every Cmd-N (Time Profiler, a fleet host, macOS 27.0, 60 Hz). Chrome shows the frame
     /// first and wires input after it. So the page is detached for this turn (the fork shows it from its hosted context
     /// with no window order) and attached once the window's next display frame came, after that pass's commit: right
     /// after the key's commit was too soon (v1: the order-in and its commit then ran before that frame's display tick,

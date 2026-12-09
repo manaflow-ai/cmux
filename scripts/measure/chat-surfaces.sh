@@ -3,7 +3,7 @@
 # builds a tagged bench app at --before=SHA and at this checkout through app-at-commit.sh, and shoots one chat with every
 # content surface (the edited-files card, the turn error card, a plan, a shell call, code, a table) in each window
 # style, dark and light, in the console user's GUI session (scripts/ci/frame-pacing/console-session.sh):
-#   cmux-ci run --class exclusive --measurement --label measure --target-worker aws-m4pro-7 --pin-strict \
+#   cmux-ci run --class exclusive --measurement --label measure --target-worker a fleet host --pin-strict \
 #     --script scripts/measure/chat-surfaces.sh --ref <a feat-cmux-next sha with this script> \
 #     --arg=--before=<base sha> --artifact artifacts/chat-surfaces/chat-surfaces.tar.gz
 # The shot harness's test agent and the harness itself are this checkout's in both arms; only the app differs.

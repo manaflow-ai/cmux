@@ -56,7 +56,7 @@ import Testing
         #expect(!host.hostView.layerHosting.inPaneDrag, "the page sync ends with the key resize")
     }
 
-    /// RESIZE P0 5 (cmux21, macOS 27.0, 120 Hz, 3 films per arm): a key resize keeps the page window attached. Detached
+    /// RESIZE P0 5 (a fleet host, macOS 27.0, 120 Hz, 3 films per arm): a key resize keeps the page window attached. Detached
     /// (fork API 30, `cmux_browser_set_detached_hosting`) the key spring's first tick paid 1-4 ms for the detach and the
     /// landing paid it again, and the page in a pane that grew upward showed at its old place for about 25 frames (page
     /// foreign 25/26/26 of the m20 judge); attached it showed at its pane's size in every frame (0/0/0) with the same

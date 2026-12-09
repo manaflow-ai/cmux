@@ -199,7 +199,7 @@ async fn report_carries_runtime_metrics() {
 }
 
 /// Every peer link names itself `acpmux-peer`; its declared machine keeps each peer on its own
-/// row, so the busiest one is named (fs-agent-lane-28, 11-29: one row for every peer).
+/// row, so the busiest one is named (a fleet host, 11-29: one row for every peer).
 #[test]
 fn each_peer_machine_is_its_own_caller() {
     let stats = CallerStats::new();

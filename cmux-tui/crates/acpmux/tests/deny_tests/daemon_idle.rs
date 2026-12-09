@@ -242,7 +242,7 @@ fn acpmux_daemon_idle_has_no_periodic_wakeups() {
 
 /// The same idle daemon with its store on disk, as the app's and Chief's daemons run (no
 /// `--memory`): its journal and the writers behind it. Both daemons of an idle app woke in a burst
-/// every 30 s (cmux20-bench, 2026-12-01, 5 s windows: 11-19 wakes in each 6th window, 1-4 between)
+/// every 30 s (a fleet host, 2026-12-01, 5 s windows: 11-19 wakes in each 6th window, 1-4 between)
 /// while no client asked either anything (`_acpmux/callers`: none in 4 minutes), and the
 /// in-memory daemon above never did.
 #[test]

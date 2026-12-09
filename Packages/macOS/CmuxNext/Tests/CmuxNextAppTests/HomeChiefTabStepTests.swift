@@ -2,7 +2,7 @@ import CmuxNextHomeModel
 import Testing
 
 /// `debug.home` read `home_workspace.step: "waiting for the chief owner cmux-chief-…"` while
-/// `chief_owner.connected` was true (air-blue, DEV build of #44303): the Chief tab's wait wrote
+/// `chief_owner.connected` was true (a fleet host, DEV build of #44303): the Chief tab's wait wrote
 /// a fixed sentence into the step the dock's setup shares, and nothing replaced it. The Chief's
 /// step is now its own (`chief_step`) and the wait is read against the owner's live state.
 @Suite struct HomeChiefTabStepTests {

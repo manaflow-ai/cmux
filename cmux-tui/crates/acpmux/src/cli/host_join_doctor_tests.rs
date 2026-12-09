@@ -156,7 +156,7 @@ fn a_fresh_home_with_no_credential_fails_credential_with_the_machine_add_fix() {
     }
 }
 
-/// The user of the live report (cmux16, 2026-11-22): its personal team, as the hub derives it.
+/// The user of the live report (a fleet host, 2026-11-22): its personal team, as the hub derives it.
 const USER: &str = "user_5921af13aa39138f191d";
 const PERSONAL: &str = "team_760c83ddd31c6360c927";
 

@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-/// Which `cmux` a shell runs, as air-blue showed it (2026-11-08): Homebrew's
+/// Which `cmux` a shell runs, as a fleet host showed it (2026-11-08): Homebrew's
 /// /opt/homebrew/bin comes before /usr/local/bin, a link there into a NIGHTLY
 /// that was moved away dangled with nothing saying so, and classic's link kept
 /// `cmux` running classic.

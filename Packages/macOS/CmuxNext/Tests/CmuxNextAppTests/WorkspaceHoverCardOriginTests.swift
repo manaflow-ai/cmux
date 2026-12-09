@@ -7,7 +7,7 @@ import Foundation
 import Testing
 
 /// Leo 2026-11-19: "what was everybody doing with the tiny weather space and the example domain
-/// space in cmux next on cosmic-gray?" / "acpmux should expose these a lot better". The daemon
+/// space in cmux next on a fleet host?" / "acpmux should expose these a lot better". The daemon
 /// records who made each workspace (`extra.created_by`: kind, acpmux session id and name, host,
 /// purpose); the hover card says it for an agent or a script, and nothing new for the person.
 @MainActor @Suite(.serialized) struct WorkspaceHoverCardOriginTests {

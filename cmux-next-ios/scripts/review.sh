@@ -500,7 +500,7 @@ fleet_finish_sim() {
   # the controller timed out, 2026-11-24) says nothing about the build: send one new step, once.
   # A controller restart under the step loses it the same way: "the controller no longer lists this run as the
   # step's (409 Conflict)" (step df827ca8f4eb26596c17942e, hq#22711, 2026-11-24). So does a worker that stops
-  # mid-step: "lease lost: cmux23 stopped renewing the step's lease" (step c50f2a91d132270d466e64d8, 2026-11-24).
+  # mid-step: "lease lost: a fleet host stopped renewing the step's lease" (step c50f2a91d132270d466e64d8, 2026-11-24).
   local lost
   lost="$(grep -ohE "no session was delivered|no longer lists this run as the step|lease lost" \
     "$STATE/sim-step.log" "$STATE/sim-step.err" 2>/dev/null | head -n 1 || true)"

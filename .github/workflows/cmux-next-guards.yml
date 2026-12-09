@@ -468,7 +468,7 @@ jobs:
   # the matrix leg, one after another, the 124 steps took 915 s on 4 vCPU and the 15-minute job ended cancelled
   # with no verdict on every push sampled (runs 44105922962, 44107327387, 44109411155, 44110521024). Each red
   # step is named on a `guard red step (tip): STEP` line. Linux only: the persistent cmux-linux pool. Never a mini,
-  # as for the guard group: on cmux13 (run 44211360475) 12 of its steps went red for the mini alone (no node, no
+  # as for the guard group: on a fleet host (run 44211360475) 12 of its steps went red for the mini alone (no node, no
   # Linux tools), where every step finished in 230 s.
   release-notary:
     name: release-notary guards at the tip
@@ -2171,7 +2171,7 @@ jobs:
         run: scripts/ci/reset-stale-submodules.sh
 
       # Four of these tests and the registry check read workflows with PyYAML. Fleet Linux and Blacksmith images
-      # carry it, but a mini's python3 does not (ModuleNotFoundError: yaml on cmux14, 2026-11-03), so the job
+      # carry it, but a mini's python3 does not (ModuleNotFoundError: yaml on a fleet host, 2026-11-03), so the job
       # puts its own copy first on PATH wherever it lands. pytest-xdist runs the two slowest files (the
       # webviews runner's and the web lint hook's tests, about 80 s each, nearly all of it waiting on
       # subprocesses and their timeouts at about 0.2 cores) four tests at a time; every test still runs,

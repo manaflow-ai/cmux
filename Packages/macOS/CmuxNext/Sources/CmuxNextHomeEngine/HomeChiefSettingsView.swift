@@ -285,7 +285,7 @@ public final class HomeChiefSettingsView: NSView {
     ///
     /// - Parameters:
     ///   - place: The line under the name ("Runs in the cloud"); nil keeps the engine's own line.
-    ///   - switchTo: The other host's label ("cmux20", "Cloud"); nil hides the switch.
+    ///   - switchTo: The other host's label ("a fleet host", "Cloud"); nil hides the switch.
     public func setHost(place: String?, switchTo: String?) {
         hostPlace = place
         if let place { self.place.stringValue = place }

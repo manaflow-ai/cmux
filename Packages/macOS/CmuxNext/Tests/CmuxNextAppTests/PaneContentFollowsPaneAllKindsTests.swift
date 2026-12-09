@@ -227,7 +227,7 @@ struct PaneContentFollowsPaneAllKindsTests {
     /// cheap enough to follow, and the commit that makes them follow moves them from here to the kinds above in the
     /// same commit.
     ///
-    /// The reason, measured (cmux#41105, hold mx5, Release builds, aws-m4pro-8, 120 Hz, 3 takes each): a Home that
+    /// The reason, measured (cmux#41105, hold mx5, Release builds, a fleet host, 120 Hz, 3 takes each): a Home that
     /// followed its pane missed 13 to 15 of about 125 refreshes at a moving pane (docked Home) and 7 to 22 (Home page
     /// tab), each second refresh in the first 8 frames after each key press; held, it missed 0. The frame's layout
     /// pass took 5.6 ms at p95 against 1.3 ms held (the budget of a motion frame is 4 ms). A Home that follows and

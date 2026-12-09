@@ -10,7 +10,7 @@ import Testing
 
 /// INSTANT OWNER STATUS 15250: Cmd-N's key turn builds and installs the whole workspace view tree
 /// (WorkspaceContentController.init, its strip, a full layout sync, the window entry of every pane):
-/// 16-18 ms of main thread before the first frame, on every press (Time Profiler, 16 presses, cmux23).
+/// 16-18 ms of main thread before the first frame, on every press (Time Profiler, 16 presses, a fleet host).
 /// Chrome builds that work before the key (the spare renderer) and the key only swaps. The view Cmd-N
 /// shows is built off the key's turn: it is in the window before the key, and the key's turn moves it in
 /// front, with no new workspace view.

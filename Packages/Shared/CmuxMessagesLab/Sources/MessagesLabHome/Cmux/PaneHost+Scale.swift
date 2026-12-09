@@ -104,7 +104,7 @@ final class ScaleKeeper {
     private var dirty = true
     /// cmux: tabs whose compose tree alone could have new layers: a draft key that kept the field's frame (the window
     /// view's commit then touches no row; WindowView `commit`). Walking every tree for each key was about 0.3 ms of
-    /// the key's main-thread work at a 3,000-character draft (cmux21 `sample`, 300 keys; a1250, 2026-11-20).
+    /// the key's main-thread work at a 3,000-character draft (a fleet host `sample`, 300 keys; a1250, 2026-11-20).
     private let composeOnly = NSHashTable<HostView>.weakObjects()
     func setNeedsApply() { dirty = true }
     /// Asks for a walk of `host`'s compose tree only (the field, its glass and overlay).

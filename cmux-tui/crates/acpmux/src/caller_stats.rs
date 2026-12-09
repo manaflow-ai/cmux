@@ -53,7 +53,7 @@ pub struct Caller {
     pub proven: bool,
     /// The machine a peer link's `initialize` named itself ([`PEER_MACHINE_FIELD`]): without it
     /// every peer's requests were one `acpmux-peer` row, so a hot daemon's busiest peer (46
-    /// requests a minute, 24 MB of replies in 10 min on fs-agent-lane-28, 11-29) had no name.
+    /// requests a minute, 24 MB of replies in 10 min on a fleet host, 11-29) had no name.
     pub host: Option<String>,
 }
 

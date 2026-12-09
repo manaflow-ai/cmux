@@ -232,7 +232,7 @@ Reviewers #1 and #2 (PR 46/47 at 7d5fa1573 and the cmux side), finding by findin
 | ghostty-next red runs on PR heads, not main commits | Open: rerun on the main commits after PR 49 merges |
 | ghostty-next CI test filter added | Removed (8ffdf01); tests run on the fleet by the agent (Lawrence 2026-10-23; the no-new-CI rule was lifted 2026-11-18) |
 
-G1 result (2026-10-23, aws-m4pro-9, 60 Hz, bench-terminal-resize light drag: 2 terminals with 20k lines,
+G1 result (2026-10-23, a fleet host, 60 Hz, bench-terminal-resize light drag: 2 terminals with 20k lines,
 240 moves): the pre-commit presenter (branch plghx-g1-full, `TerminalHostFramePresenter` +
 `ghostty_surface_present_host_frame`) works: `TerminalResizeFrameTests` red without it (2f8b5a190ad: every
 resize commit carried the previous size's frame; reveal after a hidden resize too) and green with it

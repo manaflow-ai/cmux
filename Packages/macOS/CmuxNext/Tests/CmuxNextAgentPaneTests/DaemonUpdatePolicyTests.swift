@@ -343,7 +343,7 @@ import Testing
         #expect(fixture.calls == ["refused", "refused"])
     }
 
-    /// huge-blue, 2026-11-06: its update rolled back when ssh's link dropped under the restart, and
+    /// a fleet host, 2026-11-06: its update rolled back when ssh's link dropped under the restart, and
     /// the app raised a toast over Leo's message ("why is this still happening yo"). A rollback is
     /// tried again in the background after a backoff, saying only "will try again" on the
     /// machine's line, and the retry updates it.

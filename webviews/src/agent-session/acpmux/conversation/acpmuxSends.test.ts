@@ -175,7 +175,7 @@ describe("acpmuxSend", () => {
   });
 
   test("through ssh, as through reach: the session is on that host", () => {
-    // ask-1b0c0b04de: a lane relayed to cmux16 by copying the message file there and running the
+    // ask-1b0c0b04de: a lane relayed to a fleet host by copying the message file there and running the
     // send over ssh; the pane drew it as a raw Shell block instead of a sent message.
     expect(read(`ssh cmux16 'acpmux send --no-wait lane-7 "rebased"'`)).toEqual({
       target: "cmux16/lane-7",

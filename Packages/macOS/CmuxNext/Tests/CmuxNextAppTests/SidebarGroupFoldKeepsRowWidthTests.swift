@@ -3,7 +3,7 @@ import CmuxNextDesign
 @testable import CmuxNextSidebar
 import Testing
 
-/// Leo 2026-11-03: "why when i collapse/expand the cosmic-gray group do the workspace horizontal widths differ?"
+/// Leo 2026-11-03: "why when i collapse/expand the fleet host group do the workspace horizontal widths differ?"
 /// Open, a long group overflowed the list and a legacy scroller (macOS "Show scroll bars: Always", or a mouse
 /// attached) took its width from the clip, so every row, the group's header too, drew narrower than with the
 /// group folded. The rows' width now counts the scroller for its style and never for whether it shows.

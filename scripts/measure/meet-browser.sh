@@ -66,7 +66,7 @@ mkdir -p "$work/app"
 if [[ "$build_job" == here ]]; then
   tag="meet-$(git rev-parse --short=10 HEAD)"
   # A worker's warm checkout has no submodules and no GhosttyKit: get them first, as split-spring.sh does
-  # (without them cargo's ghostty-vt-sys build script fails: cmux18 step c447fb01).
+  # (without them cargo's ghostty-vt-sys build script fails: a fleet host step c447fb01).
   for sub in ghostty ghostty-next; do
     if [ ! -e "$sub/.git" ]; then
       echo "MEET fetching submodule $sub"

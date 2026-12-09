@@ -25,7 +25,7 @@ import ScreenCaptureKit
 ///   `display`: the window's screen showing only this app's windows (`SCContentFilter(display:including:)` with
 ///   the app's on-screen windows, cropped by `sourceRect`): every composited change of those windows makes a frame.
 ///   `window`: `SCContentFilter(desktopIndependentWindow:)`, transparent past the window. On the minis (macOS 26/27,
-///   2026-11-02, probe rounds on cmux24 and cmux22) a window filter on cmux's main window gave frames only when a
+///   2026-11-02, probe rounds on fleet hosts) a window filter on cmux's main window gave frames only when a
 ///   page child window changed, none for terminal output, a split or a workspace switch.
 /// - `stop`: ends the capture; the files are written on the recording's queue: `read` says `written` once they are.
 ///   The movie is fragmented (one fragment each 0.5 s): a recording that is never stopped, or a copy taken before
@@ -279,7 +279,7 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
     ///
     /// The files do not wait for the stream's stop: once `ending` is set, a frame that comes takes no part (each frame
     /// looks at it first, on `queue`), and a frame already on `queue` ends before `close()` there. ScreenCaptureKit's
-    /// stop can take up to ``callLimit`` (film 4x2-close-0 of pane-perf --film on cmux20-bench, 2026-11-21: its files
+    /// stop can take up to ``callLimit`` (film 4x2-close-0 of pane-perf --film on a fleet host, 2026-11-21: its files
     /// came 10 s after the stop, past the bench's wait), and the movie was complete all the same.
     nonisolated func finish() {
         guard !state.withLock({ state -> Bool in defer { state.ending = true }; return state.ending }) else { return }
