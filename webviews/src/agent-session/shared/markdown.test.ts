@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { JSDOM } from "jsdom";
-import { escapeMarkdownRawHTML, isSafeURL, renderPlainTextFragment, sanitizedMarkdownURLAttribute } from "./markdown";
+import { escapeMarkdownRawHTML, isSafeURL, sanitizedMarkdownURLAttribute } from "./markdown";
 
 test("markdown raw HTML is escaped before parsing", () => {
   expect(escapeMarkdownRawHTML("<script>alert(1)</script> & text")).toBe(
@@ -32,15 +31,6 @@ describe("escaper follows the bundled parser's backtick grammar", () => {
     expect(escapeMarkdownRawHTML("```\ncode\n```~\n<img src=x>")).toBe("```\ncode\n```~\n&lt;img src=x>");
     expect(escapeMarkdownRawHTML("~~~\ncode\n~~~\t\n<b>x</b>")).toBe("~~~\ncode\n~~~\t\n<b>x</b>");
   });
-});
-
-test("plain text fallback preserves line breaks safely", () => {
-  const document = new JSDOM("").window.document;
-  const container = document.createElement("div");
-  container.append(renderPlainTextFragment("hello\n<script>x</script>", document));
-  expect(container.textContent).toBe("hello<script>x</script>");
-  expect(container.querySelectorAll("br")).toHaveLength(1);
-  expect(container.querySelector("script")).toBeNull();
 });
 
 test("markdown URL sanitizer allows only external safe schemes and fragments", () => {

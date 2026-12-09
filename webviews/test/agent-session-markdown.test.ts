@@ -67,5 +67,8 @@ describe("rendered transcript markdown contains no active content", () => {
 test("plain text fragment preserves line breaks safely", () => {
   const root = dom.window.document.getElementById("root") as HTMLElement;
   root.replaceChildren(renderPlainTextFragment("hello\n<script>x</script>", dom.window.document));
+  expect(root.textContent).toBe("hello<script>x</script>");
+  expect(root.querySelectorAll("br")).toHaveLength(1);
+  expect(root.querySelector("script")).toBeNull();
   expect(root.innerHTML).toBe("hello<br>&lt;script&gt;x&lt;/script&gt;");
 });
