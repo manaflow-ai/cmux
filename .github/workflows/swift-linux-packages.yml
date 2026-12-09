@@ -491,6 +491,9 @@ jobs:
     name: Swift packages Mac fallback
     needs: fallback-plan
     if: ${{ !cancelled() && needs.fallback-plan.outputs.needed == '1' }}
+    # The controller is tailnet-only and neither the owned cmux-linux pool nor its overflow joins the tailnet
+    # (run 48241880444 on overflow; cmuxterm-hq docs/handbook/fleet-waiter-job-holds-its-mini.md, the pool, 2026-11-28),
+    # so the job waits on mac-gateway, a tailnet runner (run 48345561158).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
     timeout-minutes: 40
     env:

@@ -253,6 +253,7 @@ class SwiftPackagesLinuxExecutionTests(unittest.TestCase):
         # controller is tailnet-only, so cmux-linux and its Blacksmith overflow had no route to it (run 48288380665).
         self.assertTrue(mac["runs-on"].rstrip().endswith("|| 'mac-gateway' }}"), mac["runs-on"])
         self.assertNotIn("cmux-linux", mac["runs-on"])
+        self.assertNotIn("CI_OVERFLOW_LINUX", mac["runs-on"])
         handoff = next(s for s in jobs[JOB]["steps"] if s.get("id") == "handoff")
         self.assertIn("env.MAC_FALLBACK == '1'", handoff["if"])
         self.assertIn("::warning title=linux-fallback::", handoff["run"])
