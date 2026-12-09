@@ -18,6 +18,13 @@ env:
   CREATE_DMG_VERSION: 8.0.0
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: release
+    secrets:
+      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+
   generate-ios-screenshots:
     name: Generate iOS App Store screenshots
     # Runs alongside the macOS build so every stable tag still ships screenshot
@@ -169,6 +176,7 @@ jobs:
       owned: ${{ steps.pick.outputs.owned }}
       runner: ${{ steps.pick.outputs.runner }}
       alternate: ${{ steps.pick.outputs.alternate }}
+    needs: ci-infra-overlay
     steps:
       - name: Checkout the picker
         if: github.repository_owner == 'manaflow-ai'
@@ -201,6 +209,13 @@ jobs:
           private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.repository_owner == 'manaflow-ai'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Pick the signing runner
         id: pick
         if: github.repository_owner == 'manaflow-ai'
@@ -277,6 +292,18 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Before any secret: the same check again, and a signing keychain a killed job left is removed.
       - name: Claim the whole Mac for signing
         run: ./scripts/ci/signing-runner-claim.sh

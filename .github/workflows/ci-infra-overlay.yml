@@ -1,0 +1,63 @@
+name: cmux-infra scripts/ci at ci-stable
+
+# RFD 0284 step 2 (Leo, 2026-12-09: "78234 is just too big. it conflicts. we need to just not need to do this"). Each
+# workflow whose jobs read scripts/ci calls this as its ci-infra-overlay job, the one job that holds the cmux-infra
+# read token. It uploads cmux-infra's cmux/scripts/ci at ci-stable (moved only after its guards pass;
+# vars.CI_INFRA_PIN, a full sha, freezes it) for one day; each reading job lays it over its checkout ("Lay ci-stable
+# scripts/ci"), so a CI fix there reaches cmux with no pin PR. No token (a fork) or a failed fetch uploads nothing
+# and those jobs run cmux's own copy. Guard: tests/test_ci_infra_overlay_steps.py. Design: cmuxterm-hq
+# docs/design/cmux-ci-live-infra-ref.md.
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: The calling workflow's file stem, so each caller's upload has its own name.
+        type: string
+        required: true
+    secrets:
+      CI_INFRA_READ_TOKEN:
+        required: false
+
+# Nothing on GITHUB_TOKEN: the fetch uses CI_INFRA_READ_TOKEN and the upload the run's runtime token, so any
+# caller (many allow nothing) may call it.
+permissions: {}
+
+jobs:
+  fetch:
+    name: cmux-infra scripts/ci at ci-stable
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fetch cmux-infra's cmux/scripts/ci at ci-stable (vars.CI_INFRA_PIN freezes it)
+        id: fetch
+        timeout-minutes: 3
+        env:
+          CI_INFRA_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+        run: |
+          ref=ci-stable
+          if [[ "${CI_INFRA_PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN; fi
+          [ -n "${CI_INFRA_TOKEN:-}" ] || { echo "::warning::no CI_INFRA_READ_TOKEN (a fork): jobs run cmux's own scripts/ci (RFD 0284)"; exit 0; }
+          d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
+          git init -q && git remote add origin https://github.com/manaflow-ai/cmux-infra.git
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CI_INFRA_TOKEN" | base64 | tr -d '\n')"
+          git sparse-checkout set --no-cone /cmux/scripts/ci/
+          if timeout 120 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 60 git checkout -q FETCH_HEAD; then
+            echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+            echo "cmux-infra $(git rev-parse --short=12 FETCH_HEAD) ($ref) cmux/scripts/ci: $(find cmux/scripts/ci -type f | wc -l) files"
+          else
+            echo "::error::cmux-infra $ref fetch failed: jobs run cmux's own scripts/ci (RFD 0284)"
+          fi
+          git config --unset-all http.https://github.com/.extraheader || true
+      - name: Upload it for this run's jobs (one day)
+        if: steps.fetch.outputs.ref != ''
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-infra-overlay-${{ inputs.name }}
+          path: ${{ runner.temp }}/ci-infra/cmux/scripts/ci
+          retention-days: 1
+          overwrite: true
+          include-hidden-files: true
+          if-no-files-found: error

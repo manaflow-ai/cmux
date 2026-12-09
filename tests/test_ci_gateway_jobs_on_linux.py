@@ -240,7 +240,8 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertEqual(read["runs-on"], LINUX)
         self.assertNotIn("./.github/actions/fleet-client", yaml.safe_dump(read["steps"]))
         self.assertIn("--registry scripts/cmux-next/fast-tier.json", read["steps"][-1]["run"])
-        report = found["cmux-next-fast-tier-batch.yml#swift-fleet"]
+        report = dict(found["cmux-next-fast-tier-batch.yml#swift-fleet"])
+        report["steps"] = [s for s in report["steps"] if s.get("name") != "Lay ci-stable scripts/ci (RFD 0284)"]  # RFD 0284's lay step is not one of this job's own
         self.assertEqual(report["needs"], "swift-results")
         self.assertIn("!cancelled()", report["if"])
         self.assertIn("needs.swift-results.result != 'skipped'", report["if"])

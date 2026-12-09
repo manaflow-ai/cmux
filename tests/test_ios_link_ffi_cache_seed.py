@@ -163,7 +163,8 @@ class R2CopyMatchesRestores(unittest.TestCase):
         self.assertIn("next-cache-writer", r2["environment"])
         self.assertEqual(self.seed["env"]["CI_CACHE_R2_NAMESPACE"], "any")
         self.assertEqual(self.seed["env"]["CI_CACHE_R2_PUBLIC_URL"], R2_URL)
-        restore, save = r2["steps"][1], r2["steps"][2]
+        own = [s for s in r2["steps"] if s.get("name") != "Lay ci-stable scripts/ci (RFD 0284)"]  # RFD 0284's lay step is not one of this job's own
+        restore, save = own[1], own[2]
         self.assertEqual(template(jobs, "r2", restore["with"]["key"]), FLEET)
         self.assertTrue(restore["with"]["enableCrossOsArchive"])
         self.assertIn("r2-cache.sh save", save["run"])

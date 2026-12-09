@@ -136,6 +136,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: ci
+    secrets:
+      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+
   changes:
     # Into feat-cmux-next, skip a label event for a label no job here reads
     # (risk:*, ...): the labels this workflow reacts to are full-ci, dev-build
@@ -253,6 +260,7 @@ jobs:
       pull-requests: read
       # head_tier.py's land carry rule reads the previous head's cmux/land-tier status.
       statuses: read
+    needs: ci-infra-overlay
     steps:
       - name: Publish the owned head repository allowlist
         id: owned-head-repos
@@ -305,6 +313,13 @@ jobs:
             /web/services/upstreamError.ts
             /examples/gallery/gallery.json
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled')"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # pr-red-checks (below) runs on a label event only when the web checks went red here or the status comment's
       # checks line already names a red to recompute: a green call with no red line changed nothing (2026-11-25:
       # ~800 comment jobs an hour, most "own checks green, no red line; action=none"). One GraphQL read; any
@@ -1302,12 +1317,19 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Which line this pull request is on
         # The if above misses a stacked cmux NEXT pull request (scripts/ci/next_line.sh).
         id: line
@@ -1333,6 +1355,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -1342,6 +1365,12 @@ jobs:
           # reviewBy only on the change that edits that flag.
           fetch-depth: 2
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Which line this pull request is on
         # The if above misses a stacked cmux NEXT pull request (scripts/ci/next_line.sh).
         id: line
@@ -1939,6 +1968,12 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Write the timing readout
         env:
           GH_TOKEN: ${{ github.token }}

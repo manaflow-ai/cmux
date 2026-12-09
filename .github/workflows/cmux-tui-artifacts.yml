@@ -193,6 +193,13 @@ env:
 # The publish, publish-tree and mark-tree-commits jobs use the nightly runners
 # on the first attempt of a tree request or a push to either nightly branch.
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-tui-artifacts
+    secrets:
+      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+
   reject-untrusted-pin-ref:
     name: refuse cmux-tui pin ref
     if: startsWith(github.ref, 'refs/heads/cmux-tui-pin-')
@@ -363,6 +370,7 @@ jobs:
       stale: ${{ steps.stale.outputs.stale }}
       # true when the push changes no tree-key input against its merge base with feat-cmux-next.
       inputs_unchanged: ${{ steps.inputs.outputs.unchanged }}
+    needs: ci-infra-overlay
     steps:
       - name: Bring the mirror-checkout action from the host's git mirror
         # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
@@ -413,6 +421,12 @@ jobs:
             scripts/ci/api_call_log/
             .gitmodules
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Check whether a newer push superseded this one
         id: stale
         env:
@@ -662,6 +676,13 @@ jobs:
             fi
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.repository == 'manaflow-ai/cmux' && github.event_name == 'push'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # CI_POOL_FIRST: the superseded check's REST reads go out on a CI pool App first. On a spent github.token the
       # cmux-next dispatch lookup answered HTTP 403 ("could not tell; keeping the run"), so a branch head built on
       # request only, which nobody asked for, built its three targets anyway: 2026-11-24 23Z..11-25 01Z, about 1 in 9
@@ -1236,8 +1257,7 @@ jobs:
           overwrite: true
           retention-days: 3  # retention-class: report
       - name: Drop the mirror-borrowing git store
-        # keep-git above: the sparse mirror checkout keeps a .git that borrows the mirror (cmux_tui_tree_key.py and
-        # git read commits); a step timeout can kill the checkout before its own cleanup.
+        # As noted above ("keep-git above: the sparse mirror checkout keeps ...").
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
         run: |
@@ -1380,6 +1400,12 @@ jobs:
             fi
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Wait for the owning tree publisher
         id: wait
         env:
@@ -1395,8 +1421,7 @@ jobs:
           GH_TOKEN: ${{ steps.read-token.outputs.token || github.token }}
           TREE_READY: ${{ needs.tree-preflight.outputs.tree_ready }}
           DAEMON_TESTED: ${{ needs.tree-preflight.outputs.daemon_tested }}
-          # Only defer to a publisher queued on a current daemon-test runner: the nightly path takes the one-job JIT
-          # label, anything else follows the Linux overflow switch.
+          # As noted above ("Only defer to a publisher queued on ...").
           DAEMON_POOL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || format('{0},cmux-need-secret-nightly', 'cmux-linux') }}
           # How long a live owner holds its key before a feat-cmux-next push
           # takes it over. On 2026-10-28 a healthy owner published about 20
@@ -1882,8 +1907,7 @@ jobs:
           overwrite: true
           retention-days: 3  # retention-class: report
       - name: Drop the mirror-borrowing git store
-        # keep-git above: the sparse mirror checkout keeps a .git that borrows the mirror (cmux_tui_tree_key.py and
-        # git read commits); a step timeout can kill the checkout before its own cleanup.
+        # As noted above ("keep-git above: the sparse mirror checkout keeps ...").
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
         run: |
@@ -2003,6 +2027,12 @@ jobs:
             /scripts/ci/api_call_log/
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Compile the commit on the fleet's warm target
         id: check
         shell: bash
@@ -2053,6 +2083,12 @@ jobs:
           sparse-checkout: scripts/ci
           sparse-checkout-cone-mode: true
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Plan the Linux legs to build again
         id: plan
         env:
@@ -2168,9 +2204,7 @@ jobs:
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
       nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
-      # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
-      # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
-      # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
+      # As noted above ("Our own servers first, then Namespace, then ...").
       linux_fat_runner: ${{ fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64' || '' }}
       # Raw R2 artifacts are not npm releases and must never claim that an
       # older published package can reproduce their source contents.
@@ -2191,9 +2225,7 @@ jobs:
       # scripts/cmux-next/cmux-tui-build-profiles.json shipped (a tree-key input).
       target_set: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && github.event_name != 'pull_request' && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.target_set_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.target_set }}
       lto: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.lto }}
-      # Every ref, main and rc/** included (release_profile_main), builds `nightly`
-      # (scripts/ci/cmux-tui-release-profile.sh: 16 codegen units for the four giant
-      # crates): the acpmux lib is otherwise one rustc thread for 12 of its build's 13 minutes.
+      # As noted above ("Every ref, main and rc/** included (release_profile_main), ...").
       release_profile: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile }}
       # cmux-rd for the files.cmux.com channel, on the Linux legs (the join line installs it).
       build_cmux_rd: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.build_cmux_rd }}
@@ -2209,12 +2241,7 @@ jobs:
       # and darwin-fallback-plan rebuilds it on the warm route.
       cold_darwin_reroute: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') }}
       linux_runner: cmux-linux
-      # LINUX_RETRY_OFF_POOL: a nightly-path leg that failed on cmux-linux retries on the nightly's one-job
-      # on-demand JIT label, never the pool that just failed it (cmux-tui-build-package.yml). Not
-      # cmux-need-xl: spot pool VMs serve it too, and 2026-11-28 08:05-12:05Z they were shut down 18-26
-      # min into the fat-LTO legs on attempts 1 and 2 alike (cmuxterm-hq#36618), so no tree published from 07:42Z
-      # and the Cloud image roll was never requested (deploy lag 259 min, bound 180). runner_pool.py keeps the
-      # nightly JIT label on-demand: "a long or one-off job there costs more to re-run than spot saves".
+      # As noted above ("LINUX_RETRY_OFF_POOL: a nightly-path leg that failed on ...").
       linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-secret-nightly' || '' }}
 
   # The Windows legs of the build, in their own call so that publish and
@@ -2302,9 +2329,7 @@ jobs:
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
       nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
-      # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
-      # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
-      # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
+      # As noted above ("Our own servers first, then Namespace, then ...").
       linux_fat_runner: ${{ fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64' || '' }}
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
@@ -2412,7 +2437,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -2424,6 +2449,13 @@ jobs:
             fi
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.repository == 'manaflow-ai/cmux'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # CI_POOL_FIRST: this job's API calls go out on a CI pool App first (each its own installation hour; on
       # 2026-11-23 01:38-02:49Z 31 of this workflow's jobs ended red on "API rate limit" with github.token spent).
       # No pool, a refused mint: the step keeps github.token (scripts/ci/ci_pool_tokens.py).
@@ -2634,8 +2666,7 @@ jobs:
             -f context=cmux-tui/linux-cross -f target_url="$url" -f description="${description:0:140}" >/dev/null
           echo "posted cmux-tui/linux-cross=failure on $HEAD_SHA: $description ($url)"
       - name: Drop the mirror-borrowing git store
-        # keep-git above: the sparse mirror checkout keeps a .git that borrows the mirror (cmux_tui_tree_key.py and
-        # git read commits); a step timeout can kill the checkout before its own cleanup.
+        # As noted above ("keep-git above: the sparse mirror checkout keeps ...").
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
         run: |
@@ -2726,20 +2757,13 @@ jobs:
       include_windows: false
       target_set: ${{ needs.darwin-fallback-plan.outputs.target_set }}
       lto: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.lto }}
-      # Every ref, main and rc/** included (release_profile_main), builds `nightly`
-      # (scripts/ci/cmux-tui-release-profile.sh: 16 codegen units for the four giant
-      # crates): the acpmux lib is otherwise one rustc thread for 12 of its build's 13 minutes.
+      # As noted above ("Every ref, main and rc/** included (release_profile_main), ...").
       release_profile: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile }}
       # mac, or linux for a leg that never reached its link (FALLBACK_RETRIES_LOST_LEGS_ON_LINUX).
       darwin_builder: ${{ needs.darwin-fallback-plan.outputs.builder }}
       macos_stubs_ref: ${{ needs.darwin-fallback-plan.outputs.stubs_ref }}
       linux_runner: cmux-linux
-      # LINUX_RETRY_OFF_POOL: a nightly-path leg that failed on cmux-linux retries on the nightly's one-job
-      # on-demand JIT label, never the pool that just failed it (cmux-tui-build-package.yml). Not
-      # cmux-need-xl: spot pool VMs serve it too, and 2026-11-28 08:05-12:05Z they were shut down 18-26
-      # min into the fat-LTO legs on attempts 1 and 2 alike (cmuxterm-hq#36618), so no tree published from 07:42Z
-      # and the Cloud image roll was never requested (deploy lag 259 min, bound 180). runner_pool.py keeps the
-      # nightly JIT label on-demand: "a long or one-off job there costs more to re-run than spot saves".
+      # As noted above ("LINUX_RETRY_OFF_POOL: a nightly-path leg that failed on ...").
       linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-secret-nightly' || '' }}
 
   # The publish jobs take the build from here: the matrix build, or that
@@ -2879,7 +2903,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -2892,6 +2916,13 @@ jobs:
             fi
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'push'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A push can be superseded while this job queues. It asks again now that it has a runner (tree-
       # preflight's stale step) and skips the tests if so, unless another run
       # of the key deferred to this one (it waits for this tree). The run then
@@ -3219,7 +3250,7 @@ jobs:
         with:
           sparse-checkout: scripts
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -3291,7 +3322,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -3408,6 +3439,18 @@ jobs:
           path: assets/chatmux-relay
           merge-multiple: true
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
       - name: Restore the Linux gnu-named copies
         run: scripts/ci/restore-linux-gnu-copies.sh assets/cmux-tui assets/cmux-relay
@@ -4635,7 +4678,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -4748,7 +4791,7 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -4760,6 +4803,12 @@ jobs:
             fi
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Prepare the commit prefix from the published tree
         id: adopt
         env:
@@ -4947,8 +4996,7 @@ jobs:
           fi
           echo "Published: https://files.cmux.com/$manifest_key (from tree $KEY)"
       - name: Drop the mirror-borrowing git store
-        # keep-git above: the sparse mirror checkout keeps a .git that borrows the mirror (cmux_tui_tree_key.py and
-        # git read commits); a step timeout can kill the checkout before its own cleanup.
+        # As noted above ("keep-git above: the sparse mirror checkout keeps ...").
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
         run: |
@@ -4983,7 +5031,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -5011,9 +5059,14 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
 
-      # CI_POOL_FIRST: this job's API calls go out on a CI pool App first (each its own installation hour; on
-      # 2026-11-23 01:38-02:49Z 31 of this workflow's jobs ended red on "API rate limit" with github.token spent).
-      # No pool, a refused mint: the step keeps github.token (scripts/ci/ci_pool_tokens.py).
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.repository == 'manaflow-ai/cmux'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      # As noted above ("CI_POOL_FIRST: this job's API calls go out ...").
       - name: Mint the CI pool's tokens
         if: github.repository == 'manaflow-ai/cmux'
         continue-on-error: true
@@ -5089,7 +5142,7 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -5101,6 +5154,12 @@ jobs:
             fi
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Two runs skip the check. A deferring run whose owner has not published
       # yet (adopt-commit-manifest state pending): the owner re-runs it once the
       # tree is published, and that attempt adopts and is checked here. And a
@@ -5135,8 +5194,7 @@ jobs:
           fi
           python3 scripts/ci/verify_cmux_tui_publication.py --sha "$GITHUB_SHA" --tree-key "$TREE_KEY"
       - name: Drop the mirror-borrowing git store
-        # keep-git above: the sparse mirror checkout keeps a .git that borrows the mirror (cmux_tui_tree_key.py and
-        # git read commits); a step timeout can kill the checkout before its own cleanup.
+        # As noted above ("keep-git above: the sparse mirror checkout keeps ...").
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
         run: |
@@ -5147,8 +5205,7 @@ jobs:
   # cmux-tui-windows/<sha>/ prefix, once build-windows is done. The prefixes the
   # first pass wrote are write-once, so this pass keeps them as published.
   publish-windows:
-    # R2 credentials. Only a base branch's publish (which moves the channels) records a
-    # deployment; a lane branch's commit-addressed upload logs none on its PR.
+    # As noted above ("R2 credentials. Only a base branch's publish ...").
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
@@ -5201,6 +5258,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Unit-test the parity verdict and the stub tools
         run: |
           python3 tests/test_ci_macho_parity.py
@@ -5380,6 +5443,12 @@ jobs:
                   raise SystemExit(f"checksum mismatch for {path.name}")
           PY
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Run the Linux-built binaries beside the Mac-built ones
         run: |
           set -o pipefail
@@ -5390,8 +5459,7 @@ jobs:
           exit "$status"
 
   publish-tree:
-    # R2 credentials. Only a base branch's publish (which moves the channels) records a
-    # deployment; a lane branch's commit-addressed upload logs none on its PR.
+    # As noted above ("R2 credentials. Only a base branch's publish ...").
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
@@ -5438,7 +5506,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -5512,6 +5580,18 @@ jobs:
           name: cmux-tui-aarch64-unknown-linux-musl
           path: assets/tree
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
       - name: Restore the Linux gnu-named copies for the tree
         run: scripts/ci/restore-linux-gnu-copies.sh assets/tree
@@ -6075,8 +6155,7 @@ jobs:
   # completion-windows.json; every object the first pass wrote is write-once
   # and written again with the same bytes.
   publish-tree-windows:
-    # R2 credentials. Only a base branch's publish (which moves the channels) records a
-    # deployment; a lane branch's commit-addressed upload logs none on its PR.
+    # As noted above ("R2 credentials. Only a base branch's publish ...").
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
@@ -6107,8 +6186,7 @@ jobs:
   # Only a macOS run of those tests writes it: a pin push tests on Linux, and
   # the feat-cmux-next push of its tree then tests it on its Mac pool.
   publish-tree-tested:
-    # R2 credentials. Only a base branch's publish (which moves the channels) records a
-    # deployment; a lane branch's commit-addressed upload logs none on its PR.
+    # As noted above ("R2 credentials. Only a base branch's publish ...").
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
@@ -6138,7 +6216,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -6151,6 +6229,12 @@ jobs:
             fi
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Write the daemon-tests marker
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
@@ -6212,7 +6296,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -6236,6 +6320,12 @@ jobs:
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Every push whose tree is published and tested asks, as point-feat-channel moves: also one whose
       # tree another run published and tested (publish-tree-tested is then skipped). Most pushes keep
       # the tree key of the one before, whose set is signed already: those dispatch nothing. The key names the run's concurrency group, so a burst of pushes of one new key signs once.
@@ -6309,8 +6399,7 @@ jobs:
         run: python3 scripts/ci/cmux_tui_channel_keeper.py drive --point-only --limit 300
 
   point-feat-channel:
-    # R2 credentials. Only a base branch's publish (which moves the channels) records a
-    # deployment; a lane branch's commit-addressed upload logs none on its PR.
+    # As noted above ("R2 credentials. Only a base branch's publish ...").
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
@@ -6335,7 +6424,7 @@ jobs:
           # The keeper walks feat-cmux-next back to the channel's commit.
           fetch-depth: 400
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -6348,6 +6437,12 @@ jobs:
             fi
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Point the channel at this tree once it is daemon-tested
@@ -6395,7 +6490,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -6408,6 +6503,12 @@ jobs:
             fi
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Point the Windows channel at this tree
@@ -6443,8 +6544,7 @@ jobs:
   # it. Marked only by the next feat-cmux-next push, run 45987983838 (946de8ba, 2026-11-27)
   # waited 17.9 min in "Wait for the build commit's tree-commit marker" after its tree published.
   mark-tree-commits:
-    # R2 credentials. Only a base branch's publish (which moves the channels) records a
-    # deployment; a lane branch's commit-addressed upload logs none on its PR.
+    # As noted above ("R2 credentials. Only a base branch's publish ...").
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
@@ -6486,7 +6586,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 41
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -6511,6 +6611,12 @@ jobs:
         # published late (more than 40 commits behind the tip by then) is marked by the next run.
         run: scripts/cmux-next/tree-commit-marker.sh write --window 40 --tip-branch feat-cmux-next --unpromoted-from nightly-next
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         continue-on-error: true
         run: bash scripts/ci/ensure-openssl-pq.sh
@@ -6593,7 +6699,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 41
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -6620,6 +6726,12 @@ jobs:
           permission-actions: write
           permission-pull-requests: read
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Re-run the runs of commits whose tree is published and manifest missing
         env:
           GH_TOKEN: ${{ github.token }}
@@ -6662,7 +6774,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -6688,9 +6800,14 @@ jobs:
           permission-actions: write
           permission-pull-requests: read
 
-      # CI_POOL_FIRST: this job's API calls go out on a CI pool App first (each its own installation hour; on
-      # 2026-11-23 01:38-02:49Z 31 of this workflow's jobs ended red on "API rate limit" with github.token spent).
-      # No pool, a refused mint: the step keeps github.token (scripts/ci/ci_pool_tokens.py).
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.repository == 'manaflow-ai/cmux'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      # As noted above ("CI_POOL_FIRST: this job's API calls go out ...").
       - name: Mint the CI pool's tokens
         if: github.repository == 'manaflow-ai/cmux'
         continue-on-error: true
@@ -6787,7 +6904,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -6808,6 +6925,12 @@ jobs:
           pattern: cmux-tui-*-unknown-linux-musl
           path: ${{ runner.temp }}/linux-release-artifacts
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         continue-on-error: true
         run: bash scripts/ci/ensure-openssl-pq.sh
@@ -6846,15 +6969,12 @@ jobs:
   # build for the fat build of the same source, and the fat build of the commit the early job pointed
   # at is kept out by its same commit.
   point-machine-channel:
-    # R2 credentials. Only a base branch's publish (which moves the channels) records a
-    # deployment; a lane branch's commit-addressed upload logs none on its PR.
+    # As noted above ("R2 credentials. Only a base branch's publish ...").
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: point the Cloud machine channel at this commit
-    # One waiting point per channel: a newer commit's point replaces a pending one (the point is a
-    # forward-only compare-and-swap, so only the newest tree matters). With none, every commit queued
-    # its own point on the one-job label: 31 stale ones waited there on 2026-11-20.
+    # As noted above ("One waiting point per channel: a newer ...").
     concurrency:
       group: cmux-tui-point-machine-${{ github.ref }}
       cancel-in-progress: false
@@ -6876,7 +6996,7 @@ jobs:
           # cmux-tui-tree-key.sh --same-tree reads history: a single-commit checkout cannot name the tree's key inputs.
           fetch-depth: 402
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -6889,8 +7009,7 @@ jobs:
             fi
           fi
 
-      # This run's Linux build for linux-release-sign.sh, over the runner's artifact token: gh run download
-      # spends the installation's REST budget, and its 403 left 80d30ecb unsigned (run 45994285415).
+      # As noted above ("This run's Linux build for linux-release-sign.sh, over ...").
       - name: Download this run's Linux build
         if: needs.verify-publish.result == 'success'
         continue-on-error: true
@@ -6899,6 +7018,12 @@ jobs:
           pattern: cmux-tui-*-unknown-linux-musl
           path: ${{ runner.temp }}/linux-release-artifacts
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Shipped Mac apps vs this build, before the channel moves (cmuxterm-hq RFD 0247 Building row 1): every
       # NIGHTLY and stable Mac app still served talks to the Cloud machine's agent pane relay, so this commit is
       # judged as the server against each of them, with the channel's current commit as the base. The job summary
@@ -7114,6 +7239,12 @@ jobs:
             fi
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
         run: bash scripts/ci/ensure-openssl-pq.sh
@@ -7199,7 +7330,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -7225,12 +7356,17 @@ jobs:
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Dispatch the image roll
         env:
           GH_TOKEN: ${{ github.token }}
           GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
-          # Then the CI pool tokens (each its own limit). Only when every one has refused does the dispatch
-          # wait, up to the hourly reset: a 180 s cap dropped run 46154030719's roll (machine channel, 14:47Z).
+          # As noted above ("Then the CI pool tokens (each its ...").
           GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           GH_BUDGET_WAIT_MAX_SECONDS: 3600
         run: bash scripts/ci/gh_budget_wait.sh workflow run cloud-vm-image-roll.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f commit="$GITHUB_SHA"
@@ -7275,7 +7411,7 @@ jobs:
           ref: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.sha || 'refs/heads/feat-cmux-next' }}
           fetch-depth: ${{ github.ref == 'refs/heads/feat-cmux-next' && 1 || 40 }}
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -7301,6 +7437,12 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Send gh calls through the budget wrapper
         run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 15
 
@@ -7363,7 +7505,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -7375,9 +7517,14 @@ jobs:
             fi
           fi
 
-      # CI_POOL_FIRST: this job's API calls go out on a CI pool App first (each its own installation hour; on
-      # 2026-11-23 01:38-02:49Z 31 of this workflow's jobs ended red on "API rate limit" with github.token spent).
-      # No pool, a refused mint: the step keeps github.token (scripts/ci/ci_pool_tokens.py).
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.repository == 'manaflow-ai/cmux'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      # As noted above ("CI_POOL_FIRST: this job's API calls go out ...").
       - name: Mint the CI pool's tokens
         if: github.repository == 'manaflow-ai/cmux'
         continue-on-error: true
@@ -7510,7 +7657,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
 
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      # As noted above ("The owned GCP build lanes reuse the ...").
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -7532,6 +7679,13 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.cmux-bot-token.outputs.token != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Delete this run's build artifacts
         if: steps.cmux-bot-token.outputs.token != ''
         env:
