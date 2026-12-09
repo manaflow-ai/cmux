@@ -208,8 +208,14 @@ import Testing
         return Held(session: services.dragSession, drag: drag, proposal: proposal, slot: slot, services: services)
     }
 
+    /// The hand-over the session makes at the release (`TabDragSession.finish`).
+    static func hand(_ drag: TabDragSession.Drag) -> TabDropHandOver? {
+        TabDropHandOver(drag.source.payload, on: drag.winner?.provider, slot: drag.winner?.proposal.ghostFrame, outcome: drag.outcome,
+                        ghost: drag.ghost, motion: drag.motion)
+    }
+
     /// The film's fourth drop: after the release the card stood over the tab, short of the gap, then on the gap, 8
-    /// refreshes in all. Now it is not drawn after the drop's turn, and its target is where it stood.
+    /// refreshes in all. Now it is not drawn after the drop's turn: the strip's tab stands in its place.
     @Test func theCardGoesInTheDropsTurnAndFliesNowhere() throws {
         try TabCloseMotionTests.withMotion(reduce: false) {
             let strip = TabDropRollbackTests.Strip()
@@ -218,7 +224,7 @@ import Testing
             let session = held.session, drag = held.drag
             defer { session.finishLanding(); drag.ghost.close() }
 
-            let hand = try #require(session.handOver(drag, outcome: drag.outcome), "a tab's card over a strip's slot hands nothing over")
+            let hand = try #require(Self.hand(drag), "a tab's card over a strip's slot hands nothing over")
             #expect(hand.inRow)
             #expect(abs(hand.card.minX - (held.slot.minX - 62)) < 0.5, "the card's rect is \(hand.card)")
             #expect(abs(hand.card.width - 120) < 0.5, "the card's rect is \(hand.card)")
@@ -226,17 +232,15 @@ import Testing
             // The move's intent: the store lists the tab in the drop's pane (here, the strip's model).
             strip.model.tabs.append(TabItem(id: "dragged", title: "Moved"))
             strip.model.selectedID = "dragged"
-            let taken = session.take(drag, hand)
-            #expect(taken)
+            var synced = 0
+            let taken = hand.take(drag.ghost, sync: { synced += 1 })
+            #expect(taken == 1, "the hand-over was not taken, or its card lands faded (\(String(describing: taken)))")
+            #expect(synced == 1, "the pane's store was pushed into the strip \(synced) times in the drop's turn")
             #expect(strip.view.presentedTabIDs == ["target", "dragged"], "the strip does not list the tab in the drop's turn")
             #expect(strip.view.showsDropped("dragged"))
             #expect(strip.view.dropPlaceholderIndex == nil)
             #expect(drag.ghost.isHidden, "the card is still drawn after the strip's tab took over")
-            #expect(session.landing === drag)
-            #expect(drag.awaited == nil)
-            let target = drag.motion.targetRect
-            #expect(abs(target.minX - hand.card.minX) < 0.5, "the card flies to \(target)")
-            #expect(abs(target.width - hand.card.width) < 0.5, "the card flies to \(target)")
+            #expect(drag.ghost.awaited == nil)
         }
     }
 
@@ -250,19 +254,16 @@ import Testing
             let session = held.session, drag = held.drag
             defer { session.finishLanding(); drag.ghost.close() }
 
-            let hand = try #require(session.handOver(drag, outcome: drag.outcome))
+            let hand = try #require(Self.hand(drag))
             #expect(!hand.inRow)
             #expect(abs(hand.card.minY - held.slot.minY) < 0.5, "the tab's start is \(hand.card)")
             #expect(abs(hand.card.minX - (held.slot.minX + 30)) < 0.5, "the tab's start is \(hand.card)")
             strip.view.dropEnded(committed: held.proposal, card: hand.card)
             strip.model.tabs.append(TabItem(id: "dragged", title: "Moved"))
-            let taken = session.take(drag, hand)
-            #expect(taken)
+            let taken = hand.take(drag.ghost, sync: {})
+            #expect(taken == 0, "the card still falling does not land faded out (\(String(describing: taken)))")
             #expect(strip.view.showsDropped("dragged"))
             #expect(!drag.ghost.isHidden)
-            let target = drag.motion.targetRect
-            #expect(abs(target.minX - hand.card.minX) < 0.5, "the card flies to \(target)")
-            #expect(abs(target.minY - held.slot.minY) < 0.5, "the card flies to \(target)")
         }
     }
 
@@ -275,19 +276,18 @@ import Testing
             let session = held.session, drag = held.drag
             defer { session.finishLanding(); drag.ghost.close() }
 
-            let hand = try #require(session.handOver(drag, outcome: drag.outcome))
+            let hand = try #require(Self.hand(drag))
             strip.view.dropEnded(committed: held.proposal, card: hand.card)
-            let taken = session.take(drag, hand)
-            #expect(taken)
+            let taken = hand.take(drag.ghost, sync: {})
+            #expect(taken == 1, "the waiting card does not hold whole (\(String(describing: taken)))")
             #expect(!drag.ghost.isHidden)
-            #expect(drag.awaited != nil)
-            #expect(session.awaitsStrip(drag))
-            #expect(abs(drag.motion.targetRect.minX - hand.card.minX) < 0.5, "the waiting card flies to \(drag.motion.targetRect)")
+            #expect(drag.ghost.awaited != nil)
+            #expect(drag.ghost.awaitsStrip(ended: false))
             strip.model.tabs.append(TabItem(id: "dragged", title: "Moved"))
             strip.view.syncFromModel()
             #expect(strip.view.showsDropped("dragged"))
-            #expect(!session.awaitsStrip(drag))
-            #expect(drag.awaited == nil)
+            #expect(!drag.ghost.awaitsStrip(ended: false))
+            #expect(drag.ghost.awaited == nil)
         }
     }
 
@@ -300,13 +300,13 @@ import Testing
             let session = held.session, drag = held.drag
             defer { session.finishLanding(); drag.ghost.close() }
 
-            let hand = try #require(session.handOver(drag, outcome: drag.outcome))
+            let hand = try #require(Self.hand(drag))
             let settle = try #require(strip.view.dropEnded(committed: held.proposal, card: hand.card))
             settle(false)
-            let taken = session.take(drag, hand)
-            #expect(!taken)
+            let taken = hand.take(drag.ghost, sync: {})
+            #expect(taken == nil, "a drop the strip gave up was taken (\(String(describing: taken)))")
             #expect(!drag.ghost.isHidden)
-            #expect(drag.awaited == nil)
+            #expect(drag.ghost.awaited == nil)
             #expect(strip.view.presentedTabIDs == ["target"])
             #expect(strip.view.dropPlaceholderIndex == nil)
         }

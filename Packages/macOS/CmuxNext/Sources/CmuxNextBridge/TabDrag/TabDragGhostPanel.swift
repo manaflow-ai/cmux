@@ -42,6 +42,8 @@ package final class TabDragGhostPanel {
     private let sourceTab: TabID?
     /// The last frame `render` drew, drawn again after a theme change (a still pointer sends no frame).
     private var lastMotion: TabDragGhostMotion?
+    /// A landing card that holds still until its strip lists the dropped tab (`TabDropHandOver.take`, `awaitsStrip(ended:)`).
+    package var awaited: TabDropHandOver?
 
     /// - Parameter onGlass: The image was rendered without a card (`WindowBackdrop.dragCardFill`)
     ///   in the scope it was lifted from, not the app's: a workspace can pin its own background.
@@ -122,7 +124,7 @@ package final class TabDragGhostPanel {
     }
 
     /// Takes the ghost's picture off screen in this turn's commit, the one that shows what took its place (a strip's
-    /// tab taking over from a dropped card: `TabDragSession.handOver`). `close()` orders the panel out by a window
+    /// tab taking over from a dropped card: `TabDropHandOver.take`). `close()` orders the panel out by a window
     /// call, which is no part of that commit.
     package func hide() {
         root.alphaValue = 0
