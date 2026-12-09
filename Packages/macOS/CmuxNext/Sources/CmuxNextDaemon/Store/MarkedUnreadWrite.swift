@@ -49,8 +49,16 @@ struct MarkedUnreadWrite {
     mutating func apply(record marked: Bool) -> Bool {
         let changed = record != marked
         record = marked
-        if pending == marked, !inFlight || changed && (sending == nil || sending == marked) { settle() }
+        if pending == marked, !inFlight { settle() }
+        // In flight, the record's value shows, but the write in flight and its `sending` stay: it can still land.
+        else if pending == marked, changed, sending == nil || sending == marked { pending = nil }
         return changed
+    }
+
+    /// ``TabReads``'s writer for this tab ended: nothing is in flight any more.
+    mutating func endWrites() {
+        inFlight = false
+        sending = nil
     }
 
     private mutating func settle() {

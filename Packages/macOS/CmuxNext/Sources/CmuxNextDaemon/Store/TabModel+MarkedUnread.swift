@@ -24,6 +24,9 @@ extension TabModel {
     /// ``TabReads``'s writer sends `marked` now, or (nil) its send ended.
     public func noteMarkedUnreadSending(_ marked: Bool?) { markWrite.noteSending(marked) }
 
+    /// ``TabReads``'s writer for this tab ended (answered, refused, superseded or gone).
+    public func endMarkedUnreadWrites() { markWrite.endWrites() }
+
     /// Marks `seq` answered by the daemon; settles the pending value when the record already echoes it.
     public func finishMarkedUnreadWrite(seq: UInt64) { markWrite.finish(seq: seq) }
 

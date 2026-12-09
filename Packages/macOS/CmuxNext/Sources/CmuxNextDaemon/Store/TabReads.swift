@@ -132,6 +132,7 @@ import Foundation
             defer {
                 if self?.markedUnreadSlots[key]?.token == token {
                     self?.markedUnreadSlots[key] = nil
+                    tab?.endMarkedUnreadWrites()
                 }
                 if !settled, let tab, let pending = tab.currentPendingMarkedUnread {
                     tab.dropExpectedMarkedUnread(pending.marked, seq: pending.seq)
