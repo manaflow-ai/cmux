@@ -1532,13 +1532,25 @@ fn unresolved_reply(text: &str) -> String {
 
 /// Resolve aliases over a fresh trusted side socket. A fresh request id and
 /// socket prevent a timed-out info reply from authorizing another target.
+///
+/// Opened as the phone's own channel is, with `connect_dashboard`: when the endpoint hostd
+/// holds is refused (the app's acpmux restarted on another port or token), it asks the app
+/// once and retries. With a plain `connect_acpmux` every phone request naming a session was
+/// refused as "Session exposure could not be resolved" while the channel itself worked: the
+/// phone's first agent chat never attached, and its first prompt was never sent (#74771's
+/// runs 9 and 11, 2026-12-06). A frame other than text (a ping) is skipped, not an end.
 async fn trusted_session_query(target: &AcpmuxTarget, method: &str, params: Value) -> Option<Value> {
     let query = async {
-        let mut socket = connect_acpmux(target).await.ok()?;
+        let mut socket = connect_dashboard(target).await.ok()?;
         let id = uuid::Uuid::new_v4().to_string();
         let request = serde_json::json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
         socket.send(Message::Text(request.to_string().into())).await.ok()?;
-        while let Some(Ok(Message::Text(text))) = socket.next().await {
+        while let Some(frame) = socket.next().await {
+            let text = match frame {
+                Ok(Message::Text(text)) => text,
+                Ok(Message::Close(_)) | Err(_) => break,
+                Ok(_) => continue,
+            };
             let Ok(reply) = serde_json::from_str::<Value>(&text) else { continue };
             if reply.get("id").and_then(Value::as_str) != Some(&id) {
                 continue;
@@ -2158,6 +2170,59 @@ mod tests {
         assert_eq!(read.into_text().unwrap().len(), reply.len());
         drop(socket);
         server.await.unwrap();
+    }
+
+    /// A fake acpmux on loopback: every request gets `{"sessionId": "canonical"}`, after a ping
+    /// when `ping_first`.
+    async fn fake_acpmux_info(ping_first: bool) -> (String, tokio::task::JoinHandle<()>) {
+        use futures_util::{SinkExt as _, StreamExt as _};
+        use tokio_tungstenite::tungstenite::Message as WsMessage;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            while let Some(Ok(WsMessage::Text(text))) = socket.next().await {
+                let request: Value = serde_json::from_str(&text).unwrap();
+                if ping_first {
+                    socket.send(WsMessage::Ping(Vec::new().into())).await.unwrap();
+                }
+                let reply = serde_json::json!({"jsonrpc":"2.0","id":request["id"],"result":{"sessionId":"canonical"}});
+                socket.send(WsMessage::Text(reply.to_string().into())).await.unwrap();
+            }
+        });
+        (url, server)
+    }
+
+    /// The app's acpmux moved after hostd took its endpoint: a session check asks the app,
+    /// as the channel does, and resolves on the endpoint it sends. On the stale endpoint
+    /// alone, every phone request naming a session was refused as "Session exposure could not
+    /// be resolved" (a phone's first agent chat never attached; its prompt was never sent).
+    #[tokio::test]
+    async fn a_session_check_follows_the_endpoint_the_app_sends() {
+        let gone = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stale = format!("ws://{}/", gone.local_addr().unwrap());
+        drop(gone);
+        let (url, server) = fake_acpmux_info(false).await;
+        let (endpoint, receiver) = tokio::sync::watch::channel(Some((stale, None)));
+        let app = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            endpoint.send(Some((url, None))).unwrap();
+            endpoint
+        });
+        let target = AcpmuxTarget::Supplied(receiver);
+        assert_eq!(canonical_session(&target, "alias").await.as_deref(), Some("canonical"));
+        drop(app.await.unwrap());
+        server.abort();
+    }
+
+    /// A ping ahead of acpmux's reply is not the end of a session check.
+    #[tokio::test]
+    async fn a_session_check_reads_past_a_ping() {
+        let (url, server) = fake_acpmux_info(true).await;
+        let target = AcpmuxTarget::Fixed { url, token: None };
+        assert_eq!(canonical_session(&target, "alias").await.as_deref(), Some("canonical"));
+        server.abort();
     }
 
     /// The daemon down: only the Chat Folders are shared and no Mac page loads.
