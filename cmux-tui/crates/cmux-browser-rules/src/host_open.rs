@@ -24,7 +24,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// How long after the person's last action in the sender's terminal a page opens at once: a
 /// sign-in (`gh auth login`: a few questions, then Enter) opens its page within seconds.
-pub const ATTENDED_SECONDS: f64 = 120.0;
+pub const ATTENDED_SECONDS: f64 = 60.0;
 
 /// Pages one terminal may open at once in the app's window (60 s); later ones wait for a click.
 pub const OPEN_LIMIT: u32 = 3;
