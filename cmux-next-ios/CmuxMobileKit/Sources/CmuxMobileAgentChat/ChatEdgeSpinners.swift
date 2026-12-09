@@ -38,6 +38,12 @@ final class ChatEdgeSpinners {
     static let outer: CGFloat = 65
     /// The whole block: ``outer``, the spinner, ``inner``.
     static let block: CGFloat = outer + side + inner
+    /// ``outer`` at the bottom edge. The Jump to bottom button shows while newer turns are on disk
+    /// and its top is 40 pt above the end of the list at rest, so the spinner rests 80 pt above it,
+    /// as it rests 80 pt under the header's buttons at the top.
+    static let outerBottom: CGFloat = 120
+    /// The bottom edge's block: ``inner``, the spinner, ``outerBottom``.
+    static let blockBottom: CGFloat = inner + side + outerBottom
 
     @MainActor private final class State {
         // placeholder-ok: turns that are not on this phone have nothing cached to stand in for them

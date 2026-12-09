@@ -1072,6 +1072,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         defer {
             if loaded, layout.room != was, let held = anchors.first {
                 edgeBlockChange = (was.before, was.after, held.id, held.top - offset)
+            } else if !loaded {
+                // The list's first reload (a chat screen opened): what it opens with.
+                ChatPerfSignal.event("chat.edgeBlock", String(format: "open before %.0f after %.0f onDisk %d newerOnDisk %d turns %d",
+                                                              layout.room.before, layout.room.after, store.turnsOnDisk, store.newerOnDisk, store.turns.count))
             }
         }
         #endif
@@ -1079,7 +1083,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let newer = store.newerOnDisk > 0 || waitingBelow
         let first = layout.items.first?.gap ?? 0
         let before = older ? ChatEdgeSpinners.block - first : 0
-        let after = newer ? max(0, ChatEdgeSpinners.block - layout.trailingGap) : 0
+        let after = newer ? max(0, ChatEdgeSpinners.blockBottom - layout.trailingGap) : 0
         if length != nil {
             // As long as the whole chat: the room for the turns not held is the block, and more.
             layout.room = (max(layout.room.before, before), max(layout.room.after, after))
