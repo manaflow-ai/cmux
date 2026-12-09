@@ -18,7 +18,10 @@ extension HomeChiefSettingsView {
             // The automations come in their own read, so a slow engine read never holds them.
             self?.refreshAutomations()
             // This Mac's acpmux harnesses, for a brain that runs here (a paired server's are its own).
-            if let self, source.isLocal { listedHarnesses = await listHarnesses() }
+            if let self, source.isLocal {
+                listedAnswer = await listHarnesses()
+                setUp = await setUpHarnesses()
+            }
             let result = await Task.detached { () async -> Result<HomeChiefSnapshot, HomeChiefEngineError> in
                 do { return .success(try await source.read()) } catch let error as HomeChiefEngineError { return .failure(error) } catch { return .failure(.other(String(describing: error))) }
             }.value
@@ -114,7 +117,7 @@ extension HomeChiefSettingsView {
         if !changeFailed, !failure.isHidden { hideNote(resize: false) }
         for button in pickers { button.isEnabled = true }
         let shown = titles(snapshot)
-        fill(harness, shown.harnesses, current: snapshot.harness, defaultTitle: shown.defaultHarness, title: ChiefBackend.title(for:))
+        fillHarness(snapshot, shown)
         showHarnessHint()
         // One flat list, as Meet Chief's: no family headers, no Recent section (Lucas 2026-12-08).
         fill(model, shown.models, current: snapshot.model, defaultTitle: shown.defaultModel)
@@ -162,6 +165,36 @@ extension HomeChiefSettingsView {
         button.selectItem(at: popup.selected)
     }
 
+    /// The Harness picker's Connect other models… item, which opens Settings > Models.
+    static let connectModels = "__connect-models__"
+
+    /// The Harness picker as Settings > Chief's Backend menu (``HomeChiefBackendList``): this Mac's
+    /// backends, only the set-up ones, Claude Code selected while none is chosen, and Connect other
+    /// models… last. A brain on another host lists the brain's own harnesses.
+    func fillHarness(_ snapshot: HomeChiefSnapshot, _ shown: HomeChiefEngineTitles) {
+        let titles = Dictionary(shown.harnesses.map { ($0.value, $0.title) }, uniquingKeysWith: { first, _ in first })
+        let list: [HomeChiefBackendList.Backend] = if source.isLocal, let listedAnswer {
+            HomeChiefBackendList.parse(listedAnswer) { titles[$0] ?? $0 }
+        } else {
+            shown.harnesses.map { pick in HomeChiefBackendList.Backend(id: pick.value, name: HomeChiefBackendList.displayName(pick.value) { _ in pick.title }) }
+        }
+        let menu = HomeChiefBackendList.options(list, setUp: source.isLocal ? setUp : nil, harness: snapshot.harness)
+        harness.removeAllItems()
+        for row in menu.rows {
+            // Added as items, not by title: two ids can read as one name, and addItem(withTitle:) keeps only one.
+            let item = NSMenuItem(title: row.unavailable == nil ? row.name : HomeEngineStrings.backendUnavailable(row.name),
+                                  action: nil, keyEquivalent: "")
+            item.representedObject = row.id
+            item.toolTip = row.unavailable
+            harness.menu?.addItem(item)
+        }
+        harness.menu?.addItem(.separator())
+        let connect = NSMenuItem(title: HomeEngineStrings.connectOtherModels, action: nil, keyEquivalent: "")
+        connect.representedObject = Self.connectModels
+        harness.menu?.addItem(connect)
+        harness.selectItem(at: max(0, menu.rows.firstIndex { $0.id == menu.selected } ?? 0))
+    }
+
     /// The pickers, in the card's order.
     var pickers: [NSPopUpButton] { [harness, model, effort, speed, computerPicker] }
 
@@ -172,6 +205,12 @@ extension HomeChiefSettingsView {
 
     @objc func picked(_ sender: NSPopUpButton) {
         let value = sender.selectedItem?.representedObject as? String
+        if sender == harness, value == Self.connectModels {
+            // Connect other models… picks nothing: the harness shown stays selected.
+            if let shownEngine { fillHarness(shownEngine, titles(shownEngine)) }
+            onConnectModels()
+            return
+        }
         switch sender {
         case harness: pickHarness(value)
         case model: pickModel(value)

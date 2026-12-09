@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextHomeModel
+package import CmuxNextSettings
 import Foundation
 import CmuxNextCompat
 import UniformTypeIdentifiers
@@ -112,12 +113,21 @@ public final class HomeChiefSettingsView: NSView {
     /// The note says why the person's own change did not take (a pick, a picture): it stays
     /// through refreshes until their next change or another Chief.
     var changeFailed = false
-    /// The ids of this Mac's acpmux harnesses (`_acpmux/harnesses`), which the Harness picker
-    /// offers after the official engines for a Chief whose brain runs on this Mac. The app sets
-    /// it; unset, the picker offers only the official engines.
-    public var listHarnesses: @MainActor () async -> [String] = { [] }
+    /// This Mac's `_acpmux/harnesses` answer, which the Harness picker lists as Settings > Chief's
+    /// Backend menu does (``HomeChiefBackendList``) for a Chief whose brain runs on this Mac. The app
+    /// sets it; nil (unset, or no answer) offers the official engines.
+    package var listHarnesses: @MainActor () async -> CmuxNextSettings.JSONValue? = { nil }
     /// What ``listHarnesses`` last returned.
-    var listedHarnesses: [String] = []
+    var listedAnswer: CmuxNextSettings.JSONValue?
+    /// The harness ids ``listedAnswer`` offers, for the brain's own titles.
+    var listedHarnesses: [String] { listedAnswer.map { HomeChiefBackendList.parse($0).map(\.id) } ?? [] }
+    /// The harness ids the person has set up (``HomeChiefBackendList/setUp(models:harnesses:)``), which
+    /// the Harness picker offers alone, as Settings > Chief does; nil or empty offers every harness. The app sets it.
+    public var setUpHarnesses: @MainActor () async -> Set<String>? = { nil }
+    /// What ``setUpHarnesses`` last returned.
+    var setUp: Set<String>?
+    /// Connect other models…, the Harness picker's last item: the app opens Settings > Models.
+    public var onConnectModels: () -> Void = {}
     /// Renames the Chief: the daemon's set-title op for a Chief of this Mac, the account's
     /// `chief.update` for a cloud Chief. Nil when the name was saved, else why it was not.
     public var onRename: @MainActor (String) async -> HomeChiefRenameFailure? = { _ in nil }
