@@ -254,22 +254,43 @@ import Testing
         #expect(!rows.contains { $0.hasPrefix("page-hide applied by=limit") }, "the bound hid the page during the run: \(rows)")
     }
 
-    /// A tab that left the strip (it is closing) is never the page a hold keeps: its page hides in the turn the pane
-    /// shows the next tab, as before.
+    /// A closing browser tab whose replacement has not painted yet stays on screen through `paintHold` / `OwedPageHides`
+    /// until the replacement paints (no blank pane on Cmd+W), while closing onto an already-painted replacement hides the
+    /// closing browser tab in the same turn.
     @Test(.timeLimit(.minutes(1)))
-    func aBrowserTabThatLeftTheStripIsHiddenInTheSameTurn() throws {
+    func aClosingBrowserTabStaysUntilAnUnpaintedReplacementPaintsAndHidesWhenReady() throws {
         let rig = try Rig()
         defer { rig.close() }
         let browser = rig.browserTab("closing")
         let notes = try rig.pageTab(painted: false)
         rig.select(browser.key)
         try #require(!browser.page.isContentHidden)
+        let chrome = try #require(rig.chrome)
 
         rig.state.localBrowserTabs[rig.pane.paneKey].removeAll { $0.id == browser.key }
         rig.pane.syncStripFromStore()
         rig.select(notes.key)
 
-        #expect(!rig.owed.owes(browser.key), "a closing tab's page was kept on screen")
-        #expect(browser.page.isContentHidden || rig.services.cache.existingBrowser(browser.key) == nil, "the page neither hid nor closed")
+        #expect(rig.pane.view.paintHold.kept === chrome, "a closing browser tab left before its unpainted replacement drew")
+        #expect(rig.owed.owes(browser.key), "the closing browser tab's hide was not owed through paintHold")
+        #expect(!browser.page.isContentHidden, "the closing browser tab's page hid under its held toolbar")
+
+        try #require(notes.web).notePainted()
+        #expect(rig.pane.view.paintHold.kept == nil)
+        #expect(!rig.owed.owes(browser.key))
+        #expect(browser.page.isContentHidden, "the closing browser tab's page stayed shown after the replacement painted")
+
+        let readyBrowser = rig.browserTab("closing-ready")
+        let readyNotes = try rig.pageTab(painted: true)
+        rig.select(readyBrowser.key)
+        try #require(!readyBrowser.page.isContentHidden)
+
+        rig.state.localBrowserTabs[rig.pane.paneKey].removeAll { $0.id == readyBrowser.key }
+        rig.pane.syncStripFromStore()
+        rig.select(readyNotes.key)
+
+        #expect(rig.pane.view.paintHold.kept == nil)
+        #expect(!rig.owed.owes(readyBrowser.key), "a closing browser tab owed a hide even though its replacement was already painted")
+        #expect(readyBrowser.page.isContentHidden, "a closing browser tab onto a ready replacement did not hide in the same turn")
     }
 }

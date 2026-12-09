@@ -82,7 +82,7 @@ public struct LayoutSizingBatch {
     /// The shown closes that left the daemon's tree in `newScreens`, and those of them whose command
     /// carried `close_sizing` (`PaneCloseHold.sizedByDaemon`), read before the snapshot resolves the holds.
     static func landedCloses(_ closes: [PaneID: PaneCloseHold], in newScreens: [LayoutScreen]) -> (all: Set<PaneID>, sizedByDaemon: Set<PaneID>) {
-        let landed = Set(closes.keys.filter { pane in !newScreens.contains { $0.contains(pane) } })
+        let landed = Set(closes.keys.filter { pane in !newScreens.contains { LayoutZoomedClose.screenContains(pane, in: $0) } })
         return (landed, landed.filter { closes[$0]?.sizedByDaemon != false })
     }
 

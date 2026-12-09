@@ -5,6 +5,7 @@ import CmuxNextBrowser
 import CmuxNextDaemonService
 import CmuxNextDiff
 import CmuxNextFiles
+import CmuxNextPages
 import CmuxNextPalette
 import typealias CmuxNextDaemon.SurfaceID
 import class CmuxNextDaemon.PaneModel

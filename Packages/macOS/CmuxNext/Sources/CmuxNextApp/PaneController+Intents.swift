@@ -274,7 +274,7 @@ extension PaneController {
     /// and then calls its `finish`.
     func prepareClose(_ ids: [StripTabID]) -> PreparedTabClose? {
         guard !ids.isEmpty else { return nil }
-        var commands: [DaemonService.CloseRun] = [], surfaces: [SurfaceID] = [], keys: [String] = []
+        var commands: [DaemonService.CloseRun] = [], surfaces: [SurfaceID] = [], keys: [String] = [], localBrowsers: [String] = [], localPages: [String] = []
         let closeSizing = LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: workspace?.layoutModel)
         for id in ids {
             // A mirror's close takes the mirror out; the tab and its page stay in their own pane.
@@ -283,11 +283,9 @@ extension PaneController {
                 continue
             }
             if id.rawValue.hasPrefix(LocalBrowserTab.prefix) {
-                state?.localBrowserTabs[paneKey].removeAll { $0.id == id.rawValue }
-                services.cache.release(id.rawValue)
-                continue
+                state?.localBrowserTabs[paneKey].removeAll { $0.id == id.rawValue }; localBrowsers.append(id.rawValue); continue
             }
-            if BenchSpans.measure("closeLocalTab", { services.closeLocalTab(id.rawValue) }) { continue }
+            if BenchSpans.measure("closeLocalTab", { services.detachLocalTab(id.rawValue) }) { localPages.append(id.rawValue); continue }
             if daemon.cancelCreation(tab: id.rawValue) { services.keyRouter.creationInputCoordinator.drop(tab: id.rawValue, in: view.window); continue }
             guard let rawTab = tab(id) else { continue }
             let tab: TabModel
@@ -316,11 +314,12 @@ extension PaneController {
         let daemon = daemon
         let store = daemon.store
         let transaction = store.intendClose(surfaces)
+        if !commands.isEmpty, pane.tabs.isEmpty, state?.localBrowserTabs[paneKey].isEmpty ?? true, services.pages.tabIDs(in: paneKey).isEmpty, workspace?.layoutModel.canShowPaneClose(layoutPaneID) != true { holdReleases.awaitingDaemonPaneClose = true }
         BenchSpans.measure("pane.apply") { apply(snapshot()) }
+        for key in localBrowsers { services.cache.release(key) }; for key in localPages { services.finishClosingLocalTab(key) }
         guard !commands.isEmpty else { return nil }
-        // Its last tab closes: the whole pane leaves now, its neighbours springing into its space
-        // (close-animation DESIGN.md); the strip has nothing left to animate.
         let paneClose = stripModel.tabs.isEmpty ? showPaneClose() : nil
+        holdReleases.awaitingDaemonPaneClose = (paneClose == nil && stripModel.tabs.isEmpty)
         return PreparedTabClose(surfaces: surfaces, commands: commands) { [self, services] failed, unknown in
             // `pane_intents_close_settle`: a refused close shows what the daemon kept; one that missed its deadline under load usually still lands,
             // so the tabs stay out until a snapshot ordered after the closes; else read-your-writes at the daemon's event sequence.
@@ -335,8 +334,7 @@ extension PaneController {
                 case .nextSnapshot: store.noteSettledAtNextSnapshot(transaction)
                 }
             }
-            finishPaneClose(paneClose, failed: failed)
-            for key in keys { services.cache.release(key) }
+            holdReleases.settleClose(keys: keys, failed: failed, unknown: unknown, tabExists: { store.tab(id: $0) != nil }, finishPaneClose: { finishPaneClose(paneClose, failed: failed) }, whenApplied: transaction.map { tx in { body in daemon.whenApplied(tx, body) } }, showSelected: { [weak self] in self?.showSelected() }, release: { [weak services] in services?.cache.release($0) })
             if plan.resync { resyncStrip() }
         }
     }

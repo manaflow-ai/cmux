@@ -253,9 +253,15 @@ public nonisolated struct LayoutScreen: Hashable, Sendable, Identifiable {
     /// Daemon-live panes hidden behind a zoom (`zoomed == true`); nil when unzoomed or in synthetic tests.
     /// Used to evict retired zoom-covered hosts immediately if a covered pane closes while zoomed.
     public var coveredPanes: Set<PaneID>?
+    /// The underlying unzoomed tiled layout while `zoomed == true`; nil when unzoomed.
+    /// Used to optimistically unzoom and close the zoomed pane when its last tab closes.
+    public var unzoomedLayout: ScreenLayout?
+    /// Floating panes hidden behind a zoom (`zoomed == true`), restored on optimistic unzoom.
+    public var unzoomedFloating: [LayoutFloatingPane]
 
     public init(id: ScreenID, name: String, layout: ScreenLayout, zoomed: Bool = false, hiddenDividers: Set<SplitID> = [],
-                floating: [LayoutFloatingPane] = [], coveredPanes: Set<PaneID>? = nil) {
+                floating: [LayoutFloatingPane] = [], coveredPanes: Set<PaneID>? = nil,
+                unzoomedLayout: ScreenLayout? = nil, unzoomedFloating: [LayoutFloatingPane] = []) {
         self.id = id
         self.name = name
         self.layout = layout
@@ -263,6 +269,8 @@ public nonisolated struct LayoutScreen: Hashable, Sendable, Identifiable {
         self.hiddenDividers = hiddenDividers
         self.floating = floating
         self.coveredPanes = coveredPanes
+        self.unzoomedLayout = unzoomedLayout
+        self.unzoomedFloating = unzoomedFloating
     }
 
     /// Every pane of the screen: the tiled panes, then the floating panes back to front.

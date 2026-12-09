@@ -612,7 +612,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// closed it (`CEFRuntime.shutdown`): the engine ends, the tab stays in
     /// the daemon and reopens at relaunch.
     func browserDidClose(closesTab: Bool = true) {
-        browserID = nil
+        let wasClosed = isClosed; isClosed = true; browserID = nil
         hideExtensionPopups() // its action popup went with the browser: the press monitor ends with it
         runtime.arriving.ended(id)
         paintAsk?.cancel()
@@ -623,9 +623,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         findRequests.cancel()
         dismissPrompts()
         host.removed(self)
-        if !isClosed {
-            isClosed = true
-            if closesTab { emit(.close) }
+        if !wasClosed, closesTab {
+            emit(.close)
         }
     }
 

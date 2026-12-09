@@ -129,6 +129,9 @@ import Testing
         defer { chat.close() }
         let newTab = try page(file)
         defer { newTab.close() }
+        // `AgentPaneModel.tabRow` starts awaiting a report with `firstLaunchWidth` (128) so chats fill the pane on
+        // launch; report 0 here so this page acts as a below-strip New Tab page that does not share the tab row.
+        newTab.model.tabRow.report(width: 0)
         let nextChat = try page(file)
         defer { nextChat.close() }
         let tabs = [TabItem(id: TabID("chat"), title: "Chat"), TabItem(id: TabID("new"), title: "New Tab"),

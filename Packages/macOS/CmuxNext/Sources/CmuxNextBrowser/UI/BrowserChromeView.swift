@@ -73,8 +73,7 @@ public final class BrowserChromeView: NSView {
     /// square; the pane's one rounded content area clips this whole view.
     let contentContainer = NSView()
     public var onPaneHeaderHeightChange: (() -> Void)?
-    /// The page entered (true) or left (false) element fullscreen: the host may give it the whole
-    /// screen, as Chrome does (`WindowController+FullScreen`).
+    public var deferRelease: ((@escaping () -> Void) -> Bool)?
     public var onContentFullscreenChange: ((Bool) -> Void)?
     private var reportedContentFullscreen = false
     /// The band under the toolbar rows for the pane's tab strip (R109).

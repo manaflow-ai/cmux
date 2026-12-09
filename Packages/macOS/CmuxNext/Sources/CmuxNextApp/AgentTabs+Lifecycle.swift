@@ -364,16 +364,15 @@ extension AgentTabStore {
     func releaseIfGone(_ key: String) {
         var candidates = Set<AgentTabKey>(); views.entries.filter { $0.key.key == key }.forEach { candidates.insert($0.key) }; tabStores.entries.filter { $0.key.key == key }.forEach { candidates.insert($0.key) }; sessions.entries.filter { $0.key.key == key }.forEach { candidates.insert($0.key) }; newTabPages.entries.filter { $0.key.key == key }.forEach { candidates.insert($0.key) }
         if candidates.isEmpty {
-            if record(for: tabKey(key)) == nil { release(resolve(key)) }
+            if record(for: tabKey(key)) == nil { release(resolve(key), tabID: key) }
         } else {
-            for scoped in candidates where record(for: scoped) == nil { release(scoped.key, machine: scoped.machine) }
+            for scoped in candidates where record(for: scoped) == nil { release(scoped.key, machine: scoped.machine, tabID: key) }
         }
     }
 
-    /// Stops tab `key`'s page and forgets its view state.
-    func release(_ key: String, machine: String? = nil) {
-        let scoped = tabKey(key, machine: machine)
-        let key = scoped.key
+    func release(_ key: String, machine: String? = nil, tabID: String? = nil) {
+        let scoped = tabKey(key, machine: machine), key = scoped.key
+        if let view = views[scoped], view.deferredPastPaneHold(for: tabID ?? key, { [weak self, weak view] in guard let self, let view, self.views[scoped] === view else { return }; self.release(key, machine: machine, tabID: tabID) }) { return }
         if let view = views.removeValue(forKey: scoped) {
             // Its machine link is no longer pushed; the last page gone ends that observation.
             machineLink.forget(view)

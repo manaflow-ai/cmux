@@ -248,24 +248,20 @@ extension AgentPaneView {
 /// while its tab moved to a pane that showed another chat) lies outside the window for that wait already: the hold
 /// keeps the tab before it until the wait is over, and brings the page back as it ends.
 extension AgentPaneView: PanePaintHoldUnseen {
+    public var neverPainted: Bool { !model.hasPainted && !(model.newTab != nil && model.hasBootPainted) }
+    public func standInUntilPainted() -> Bool { model.hasPainted || (model.newTab != nil && model.hasBootPainted) || drawsLastPage?() == true }
+
     public func drawUnseenForPaintHold() -> Bool {
         guard pageDrawsOverCovers, !drawsUnseenForHold else { return false }
         if movedPageWaits {
             drawsUnseenForHold = true
             guard !holdsPageAway else { return true }
-            // Away now, before the hold clears its pane: a page in place under a clear pane is hidden to Chromium.
-            holdsPageAway = true
-            pageContent.frame = heldPageFrame(of: topBar.pageFrame(in: bounds))
-            page?.chromiumWindowMoved()
-            needsLayout = true
-            return true
+        } else {
+            guard !holdsPageAway, chromiumMove == nil, chromiumMoveWait == nil else { return false }
+            drawsUnseenForHold = true
         }
-        guard !holdsPageAway, chromiumMove == nil, chromiumMoveWait == nil else { return false }
-        holdsPageAway = true
-        drawsUnseenForHold = true
-        pageContent.frame = heldPageFrame(of: topBar.pageFrame(in: bounds))
-        page?.chromiumWindowMoved()
-        needsLayout = true
+        // Away now, before the hold clears its pane: a page in place under a clear pane is hidden to Chromium.
+        holdsPageAway = true; pageContent.frame = heldPageFrame(of: topBar.pageFrame(in: bounds)); page?.chromiumWindowMoved(); needsLayout = true
         return true
     }
 
