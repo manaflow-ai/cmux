@@ -88,8 +88,6 @@ final class NotificationCenterService {
     @ObservationIgnored let finishedBursts = FinishedBannerBursts()
     /// Every sound cmux plays passes here (burst cooldown, player; `notifications.sounds`); tests pass a recorder.
     @ObservationIgnored var soundGate = NotificationSoundGate()
-    /// The Chief pet's notices (`NotificationCenterService+ChiefPet`); nil while it is off.
-    @ObservationIgnored var chiefPet: ChiefPetController?
     @ObservationIgnored let followers = DaemonNotificationFollowers() // this Mac's and each Cloud machine's notifications (cmux#66086)
     /// The Dock icon's unread badge (`notifications.dockBadge`), shown again when the icon returns.
     @ObservationIgnored let dockBadge = DockBadge(tile: AppDockTile())
@@ -190,7 +188,6 @@ final class NotificationCenterService {
         tasks.append(Task { [weak self] in
             for await count in ObservationStream({ [weak self] in self?.currentUnreadCount() ?? 0 }) {
                 self?.updateDockBadge(count)
-                self?.dropReadChiefPetNotices()
             }
         })
         // The Dock drops the badge while cmux runs windowless with no Dock icon; it comes back with the icon.
@@ -206,7 +203,6 @@ final class NotificationCenterService {
                 self.updateDockBadge(self.currentUnreadCount())
             }
         })
-        followChiefPet(settings)
     }
 
     /// The source of `tab`'s retained marker, from the daemon
@@ -446,7 +442,7 @@ final class NotificationCenterService {
     }
 
     /// Acknowledges `tab` in its daemon (a dismiss verb, or a policy trigger). On another machine only
-    /// the daemon is told: banners, feed, approvals and pet are this Mac's, by ids a fork may share.
+    /// the daemon is told: banners, feed and approvals are this Mac's, by ids a fork may share.
     func acknowledge(_ tab: TabModel, owner known: DaemonService? = nil) {
         let remote = (known ?? owner(of: tab)).flatMap { $0.isLocal ? nil : $0 }
         note(remote.map { "ack \(tab.id) on \($0.machineID)" } ?? "ack \(tab.id)")
@@ -456,7 +452,6 @@ final class NotificationCenterService {
             timeouts.removeValue(forKey: tab.id)?.cancel()
             approvals.forget(tab: tab.id, retire: true)
             finishedBursts.read(tab: tab.id)
-            chiefPet?.read(tab: tab.id)
             desktop.withdraw(banners.removeValue(forKey: tab.id) ?? [])
         } else if let remote { desktop.withdraw(banners.removeValue(forKey: Self.bannerKey(tab.id, machine: remote.machineID)) ?? []) } // its own banners only
         let driver = remote == nil ? feedDriver : nil
@@ -617,7 +612,6 @@ final class NotificationCenterService {
         // driver's pass applies the policy to the daemon's item, and a notice that did
         // not alert here (pane in view, app active, banners off) stays local.
         moveToTop(located.workspace, finishedTurn: notification.isFinishedTurn)
-        notifyChiefPet(notification, located: located, decision: decision, program: program)
         // Showcase captures read and order rows as the app does, and post nothing.
         guard desktopPostingEnabled else {
             note("desktop posting suppressed")
@@ -679,7 +673,7 @@ final class NotificationCenterService {
         }
     }
 
-    /// The name a banner or the Chief pet gives `tab`: a Home conversation tab its conversation's
+    /// The name a banner gives `tab`: a Home conversation tab its conversation's
     /// (a Chief's own name, as its tab strip shows it), any other tab its record's.
     func shownName(of tab: TabModel) -> String {
         guard tab.kind == .conversation, let home = services?.home else { return tab.displayTitle }
