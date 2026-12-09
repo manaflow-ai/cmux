@@ -391,8 +391,8 @@ fn two_routes() -> Vec<ResolvedRouteCandidate> {
     vec![test_route("wss://a.example/v1/link"), test_route("wss://b.example/v1/link")]
 }
 
-/// A standby's dial says it is one (the iroh provider puts it on the socket apart from the
-/// live link's); the reconnect pass's dials do not.
+/// A standby's dial says it is one (a provider with per-peer path state puts it on a socket apart
+/// from the live link's); the reconnect pass's dials do not.
 #[tokio::test(start_paused = true)]
 async fn a_standby_dial_carries_the_standby_hint_and_a_pass_dial_does_not() {
     let routes = three_routes();
@@ -407,8 +407,8 @@ async fn a_standby_dial_carries_the_standby_hint_and_a_pass_dial_does_not() {
 }
 
 /// After the link moves onto its standby, the keeper does not arm on the route that died: with
-/// two routes it holds none until the route has cooled down (past iroh's 15 s path idle
-/// timeout), then arms there again.
+/// two routes it holds none until the route has cooled down (past a 15 s path idle timeout),
+/// then arms there again.
 #[tokio::test(start_paused = true)]
 async fn after_a_take_the_keeper_never_rearms_on_the_route_that_died() {
     let routes = two_routes();
@@ -467,7 +467,7 @@ async fn the_pass_behind_a_taken_standby_skips_the_route_that_died() {
 /// A pass dropped while it dials (a network change during a raced redial) does not move the
 /// rotation: the pass asked next starts on the same route. Before, each dropped pass skipped
 /// one, so a redial interrupted once took the route after the best one (on the routes bench,
-/// the relay in place of iroh: about 100 ms more to recover).
+/// about 100 ms more to recover).
 #[tokio::test(start_paused = true)]
 async fn a_dropped_pass_does_not_skip_a_route() {
     let routes = three_routes();

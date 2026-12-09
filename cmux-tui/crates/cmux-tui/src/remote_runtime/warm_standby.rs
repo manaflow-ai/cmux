@@ -2,8 +2,7 @@
 //! dialed to a provider group and kept, so when the active route dies the reconnect takes the
 //! standby at once instead of racing the routes cold.
 //!
-//! What "warm" buys depends on the provider. The group of `iroh://` is a live QUIC connection
-//! (the dial, hole punching and TLS are done); an `ssh://` route's group is lazy, but its
+//! What "warm" buys depends on the provider. An `ssh://` route's group is lazy, but its
 //! bootstrap (a `remote-probe` round trip, see `prepared_ssh`) is done when the standby is
 //! armed; a `ws(s)://` group is lazy (its socket opens with the link), so a standby there saves
 //! the race's bookkeeping only. Relay routes keep their own standby (`relay_standby.rs`) and
@@ -11,8 +10,8 @@
 //!
 //! No daemon state is held: the standby is a group, not a link, so there is no pending link
 //! group to expire (the daemon's `PENDING_LINK_TTL`, 30 s, only starts at a link hello). But a
-//! daemon closes an iroh connection that opens no stream within its `first_stream_timeout`
-//! (15 s, `provider/iroh.rs`), and a standby opens none until it is used. So a new standby asks
+//! far end may close a connection that opens no stream within 15 s, and a standby opens none
+//! until it is used. So a new standby asks
 //! the far end to hold it ([`LinkGroup::hold`], one unidirectional stream each way, no cmux
 //! stream): a listener that knows the hold keeps it until its unauthenticated timeout (5 min) and
 //! says so, and the standby is kept for that lease less [`HOLD_MARGIN`], one connection per peer
@@ -81,8 +80,8 @@ pub(crate) fn attempt_timeout(rtt: Option<Duration>) -> Duration {
 /// The first wait after a failed arm; it doubles up to [`MAX_BACKOFF`].
 pub(crate) const INITIAL_BACKOFF: Duration = Duration::from_secs(2);
 pub(crate) const MAX_BACKOFF: Duration = Duration::from_secs(60);
-/// How long the route a standby was taken from is not a standby again: past iroh's 15 s path
-/// idle timeout, the most a dead path is held for, so a standby armed after it finds the route
+/// How long the route a standby was taken from is not a standby again: past a 15 s path idle
+/// timeout, the most a dead path is held for, so a standby armed after it finds the route
 /// as it is now. Before it the keeper holds no standby rather than one on the dead route.
 pub(crate) const FAILED_ROUTE_COOLDOWN: Duration = Duration::from_secs(20);
 

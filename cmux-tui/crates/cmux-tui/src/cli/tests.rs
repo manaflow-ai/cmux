@@ -779,7 +779,7 @@ fn remote_options_the_parser_accepts() -> std::collections::BTreeSet<String> {
 fn daemon_start_help_lists_every_remote_option_the_parser_accepts() {
     let accepted = remote_options_the_parser_accepts();
     // Sanity: the scan found the arms, not an empty set.
-    for flag in ["--remote", "--remote-ws", "--remote-state-dir", "--relay", "--iroh"] {
+    for flag in ["--remote", "--remote-ws", "--remote-state-dir", "--relay", "--advertise"] {
         assert!(accepted.contains(flag), "scan missed {flag}: {accepted:?}");
     }
     let listed: std::collections::BTreeSet<String> =

@@ -28,9 +28,9 @@ use cmux_remote::identity::{
     KnownDaemonAuth, MAX_INVITATION_URI_BYTES, credential_free_route_hint, default_state_dir,
 };
 use cmux_remote::provider::{
-    Dialer, IrohPathMode, MachinePipeDialer, ProviderError, ROUTING_DIRECT_ADDRS, ROUTING_NODE_ID,
-    ROUTING_RELAY_URL, RelayCredentialSource, SocksDialer, SshProvider, SshProviderConfig,
-    SupportedClientAuthModes, TailnetCarrierMode, WireGuardDialer, sanitized_route,
+    Dialer, MachinePipeDialer, ProviderError, RelayCredentialSource, SocksDialer, SshProvider,
+    SshProviderConfig, SupportedClientAuthModes, TailnetCarrierMode, WireGuardDialer,
+    sanitized_route,
 };
 use cmux_remote::secure_directory::{DirectoryAccess, ensure_secure_directory};
 use cmux_remote::ssh_control::SshConnectionShare;
@@ -184,9 +184,6 @@ const REMOTE_VALUE_OPTIONS: &[&str] = &[
     "--relay-ticket-file",
     "--relay-ticket-command",
     "--relay-ticket-command-arg",
-    "--iroh-relay",
-    "--iroh-address",
-    "--iroh-path",
     "--session",
     "--ssh-binary",
     "--remote-binary",
@@ -295,8 +292,6 @@ struct ConnectFlags {
     relay_routes: Vec<String>,
     relay_slots: Vec<String>,
     relay_credentials: Vec<ClientRelayCredentialArg>,
-    routing: BTreeMap<String, String>,
-    iroh_path: IrohPathMode,
     wireguard_config: Option<PathBuf>,
     wireguard_hub: Option<PathBuf>,
     /// Read the hub's client token (`wg hub --client-token-stdin`) as one line on
@@ -517,29 +512,6 @@ fn parse_connect_flags(args: &[String]) -> anyhow::Result<ConnectFlags> {
                         return Err(anyhow!(catalog().remote_client.relay_command_arg_order));
                     }
                 }
-            }
-            "--iroh-relay" => {
-                flags.routing.insert(ROUTING_RELAY_URL.into(), value("--iroh-relay")?);
-            }
-            "--iroh-address" => {
-                let address = value("--iroh-address")?;
-                flags
-                    .routing
-                    .entry(ROUTING_DIRECT_ADDRS.into())
-                    .and_modify(|current| {
-                        current.push(',');
-                        current.push_str(&address);
-                    })
-                    .or_insert(address);
-            }
-            "--iroh-path" => {
-                flags.iroh_path = value("--iroh-path")?.parse().map_err(|_: String| {
-                    anyhow!(
-                        catalog()
-                            .remote_client
-                            .invalid_option_value("--iroh-path", "auto|direct-only|relay-only",)
-                    )
-                })?;
             }
             "--wireguard-config" => {
                 let path = PathBuf::from(value("--wireguard-config")?);
@@ -929,7 +901,6 @@ fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRun
     let providers = Arc::new(client_provider_registry_with_tailnet(
         ssh.clone(),
         relay_routes,
-        flags.iroh_path,
         direct_dialer,
         flags.carrier,
         tailnet_mode,
@@ -997,7 +968,7 @@ fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRun
         (known.route_hints.clone(), auth, Some(key), Some(known), false)
     };
 
-    let mut routes = resolve_route_candidates(&route_strings, &flags.routing, &providers)?;
+    let mut routes = resolve_route_candidates(&route_strings, &providers)?;
     promote_reachable_unix_routes(&mut routes);
     if flags.upgrade && routes.first().is_none_or(|route| route.endpoint.scheme() != "ssh") {
         return Err(anyhow!(catalog().remote_client.upgrade_requires_ssh));
@@ -2256,17 +2227,13 @@ fn invitation_daemon_key(invitation: &EnrollmentInvitation) -> anyhow::Result<[u
 
 fn resolve_route_candidates(
     routes: &[String],
-    iroh_routing: &BTreeMap<String, String>,
     providers: &cmux_remote::provider::ProviderRegistry,
 ) -> anyhow::Result<Vec<ResolvedRouteCandidate>> {
     let mut candidates = Vec::new();
     let mut unsupported_schemes = BTreeSet::new();
     for route in routes {
-        let mut endpoint = parse_route(route, "route")?;
-        let mut routing =
-            if endpoint.scheme() == "iroh" { iroh_routing.clone() } else { BTreeMap::new() };
-        extract_iroh_routing(&mut endpoint, &mut routing)?;
-        match ResolvedRouteCandidate::resolve(endpoint, routing, providers) {
+        let endpoint = parse_route(route, "route")?;
+        match ResolvedRouteCandidate::resolve(endpoint, BTreeMap::new(), providers) {
             Ok(candidate) if !candidates.contains(&candidate) => candidates.push(candidate),
             Ok(_) => {}
             Err(ProviderError::UnsupportedScheme(scheme)) => {
@@ -2284,27 +2251,6 @@ fn resolve_route_candidates(
         return Err(anyhow!("no local transport provider supports route scheme(s): {schemes}"));
     }
     Ok(candidates)
-}
-
-fn extract_iroh_routing(
-    endpoint: &mut Url,
-    routing: &mut BTreeMap<String, String>,
-) -> anyhow::Result<()> {
-    if endpoint.scheme() != "iroh" {
-        return Ok(());
-    }
-    let query = endpoint.query_pairs().into_owned().collect::<Vec<_>>();
-    endpoint.set_query(None);
-    for (key, value) in query {
-        let routing_key = match key.as_str() {
-            "node_id" => ROUTING_NODE_ID,
-            "relay" | "relay_url" => ROUTING_RELAY_URL,
-            "direct" | "direct_addrs" => ROUTING_DIRECT_ADDRS,
-            _ => return Err(anyhow!("Iroh route contains an unsupported parameter")),
-        };
-        routing.entry(routing_key.into()).or_insert(value);
-    }
-    Ok(())
 }
 
 fn default_device_name() -> String {

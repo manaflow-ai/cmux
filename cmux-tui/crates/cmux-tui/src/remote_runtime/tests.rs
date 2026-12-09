@@ -139,9 +139,7 @@ async fn unmatched_relay_route_never_fetches_fallback_credentials() {
 }
 
 fn test_providers(ssh: SshProviderConfig) -> Arc<cmux_remote::provider::ProviderRegistry> {
-    Arc::new(
-        client_provider_registry(ssh, BTreeMap::new(), IrohPathMode::Auto, None, false).unwrap(),
-    )
+    Arc::new(client_provider_registry(ssh, BTreeMap::new(), None, false).unwrap())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -420,12 +418,7 @@ fn route_auth_capability_is_derived_from_the_local_provider_registry() {
             "{scheme}"
         );
     }
-    #[cfg(feature = "iroh-transport")]
-    assert_eq!(
-        providers.supported_client_auth("iroh").unwrap(),
-        SupportedClientAuthModes::DeviceOnly
-    );
-    #[cfg(not(feature = "iroh-transport"))]
+    // A stored `iroh://` route from an older build is an unsupported scheme, never a dial.
     assert!(matches!(
         providers.supported_client_auth("iroh"),
         Err(ProviderError::UnsupportedScheme(scheme)) if scheme == "iroh"
@@ -495,7 +488,6 @@ fn daemon_runtime_shutdown_removes_only_its_owned_lifecycle_paths() {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -558,7 +550,6 @@ fn assert_daemon_serves_while_relay_ticket_fails(script: &str, timeout: Duration
                 ),
             }],
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -646,7 +637,6 @@ fn daemon_startup_refuses_failed_authorization_finalization() {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -686,7 +676,6 @@ fn daemon_startup_refuses_malformed_authorization_finalization() {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -740,7 +729,6 @@ fn daemon_startup_refuses_unfenced_legacy_state_after_runtime_cleanup() {
                 workspace_http: None,
                 relays: Vec::new(),
                 carrier_grant_config: None,
-                iroh: false,
                 advertised_routes: Vec::new(),
                 resume_lease: Duration::from_secs(2),
                 replaceable_sidecar: true,
@@ -794,7 +782,6 @@ fn daemon_startup_does_not_treat_lifecycle_marker_as_an_auth_rollback_fence() {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -839,7 +826,6 @@ fn daemon_startup_refuses_lifecycle_marker_without_authorization_state() {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -894,7 +880,6 @@ fn daemon_startup_refuses_lifecycle_fenced_lock_only_auth_initialization() {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -942,7 +927,6 @@ fn daemon_startup_persists_auth_rollback_fence_before_lifecycle_marker() {
                 workspace_http: None,
                 relays: Vec::new(),
                 carrier_grant_config: None,
-                iroh: false,
                 advertised_routes: Vec::new(),
                 resume_lease: Duration::from_secs(2),
                 replaceable_sidecar: true,
@@ -991,7 +975,6 @@ fn daemon_startup_resyncs_visible_fence_before_initializing_auth() {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -1039,7 +1022,6 @@ fn daemon_startup_does_not_publish_marker_without_auth_rollback_fence() {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -1075,7 +1057,6 @@ fn daemon_startup_migrates_verified_modern_state_to_a_lifecycle_fence() {
             daemon_fingerprint: "completed-modern-daemon".into(),
             routes: Vec::new(),
             direct_websocket: None,
-            iroh_node_id: None,
             lifecycle_id: Some("completed-modern-lifecycle".into()),
             replaceable_sidecar: true,
         },
@@ -1104,7 +1085,6 @@ fn daemon_startup_migrates_verified_modern_state_to_a_lifecycle_fence() {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -1168,7 +1148,6 @@ fn lifecycle_fence_allows_retry_before_runtime_metadata_is_published() {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -1213,7 +1192,6 @@ async fn legacy_recovery_makes_marker_only_state_safe_to_restart() {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -1276,7 +1254,6 @@ fn daemon_startup_recovers_inactive_modern_predecessor_state() {
                 daemon_fingerprint: "predecessor".into(),
                 routes: Vec::new(),
                 direct_websocket: None,
-                iroh_node_id: None,
                 lifecycle_id: Some("expected-lifecycle".into()),
                 replaceable_sidecar: true,
             },
@@ -1299,7 +1276,6 @@ fn daemon_startup_recovers_inactive_modern_predecessor_state() {
                 workspace_http: None,
                 relays: Vec::new(),
                 carrier_grant_config: None,
-                iroh: false,
                 advertised_routes: Vec::new(),
                 resume_lease: Duration::from_secs(2),
                 replaceable_sidecar: true,
@@ -1344,7 +1320,6 @@ fn daemon_persists_active_lifecycle_before_opening_listener() {
                 workspace_http: None,
                 relays: Vec::new(),
                 carrier_grant_config: None,
-                iroh: false,
                 advertised_routes: Vec::new(),
                 resume_lease: Duration::from_secs(2),
                 replaceable_sidecar: true,
@@ -1384,7 +1359,6 @@ fn daemon_runtime_metadata_remains_until_auth_finalization() {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -1429,7 +1403,6 @@ fn exiting_daemon_never_removes_successor_runtime_metadata() {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -1457,7 +1430,6 @@ fn exiting_daemon_never_removes_successor_runtime_metadata() {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -1507,7 +1479,6 @@ fn daemon_runtime_rejects_an_intermediate_state_symlink_before_creating_state() 
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -1543,7 +1514,6 @@ fn client_startup_timeout_returns_while_the_socket_path_lock_is_held() {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -1664,7 +1634,6 @@ fn daemon_startup_timeout_returns_while_the_identity_path_lock_is_held() {
                 workspace_http: None,
                 relays: Vec::new(),
                 carrier_grant_config: None,
-                iroh: false,
                 advertised_routes: Vec::new(),
                 resume_lease: Duration::from_secs(2),
                 replaceable_sidecar: true,
@@ -1722,7 +1691,6 @@ fn daemon_finalizes_lifecycle_when_ready_receiver_disappears() {
                 workspace_http: None,
                 relays: Vec::new(),
                 carrier_grant_config: None,
-                iroh: false,
                 advertised_routes: Vec::new(),
                 resume_lease: Duration::from_secs(2),
                 replaceable_sidecar: true,
@@ -1810,7 +1778,6 @@ fn daemon_startup_retries_a_predecessors_auth_state_lease() {
                 workspace_http: None,
                 relays: Vec::new(),
                 carrier_grant_config: None,
-                iroh: false,
                 advertised_routes: Vec::new(),
                 resume_lease: Duration::from_secs(2),
                 replaceable_sidecar: true,
@@ -1970,9 +1937,9 @@ fn runtime_route_debug_redacts_raw_urls_slots_and_routing_hints() {
         "wss://candidate-user-marker:candidate-password-marker@candidate.example/\
              candidate-path-marker?ticket=candidate-query-marker#candidate-fragment-marker",
         BTreeMap::from([
-            (cmux_remote::provider::ROUTING_DIRECT_ADDRS.into(), "direct-hint-marker:4242".into()),
+            ("test_direct_hint".into(), "direct-hint-marker:4242".into()),
             (
-                cmux_remote::provider::ROUTING_RELAY_URL.into(),
+                "test_relay_hint".into(),
                 "https://hint-user-marker:hint-password-marker@hint.example/\
                      hint-path-marker?ticket=hint-query-marker#hint-fragment-marker"
                     .into(),
@@ -2011,7 +1978,6 @@ fn runtime_route_debug_redacts_raw_urls_slots_and_routing_hints() {
         workspace_http: None,
         relays: vec![relay_options],
         carrier_grant_config: None,
-        iroh: false,
         advertised_routes: vec!["%%% malformed-route-marker %%%".into()],
         resume_lease: Duration::from_secs(1),
         replaceable_sidecar: false,
@@ -2025,7 +1991,6 @@ fn runtime_route_debug_redacts_raw_urls_slots_and_routing_hints() {
         daemon_fingerprint: "public-fingerprint".into(),
         routes: vec!["%%% malformed-info-route-marker %%%".into()],
         direct_websocket: None,
-        iroh_node_id: None,
         lifecycle_id: None,
         replaceable_sidecar: false,
     };
@@ -2089,8 +2054,8 @@ fn runtime_route_debug_redacts_raw_urls_slots_and_routing_hints() {
     assert!(diagnostic.contains("relay+wss://map.example"), "{diagnostic}");
     assert!(diagnostic.contains("wss://client-info.example"), "{diagnostic}");
     assert!(diagnostic.contains("invalid route"), "{diagnostic}");
-    assert!(diagnostic.contains(cmux_remote::provider::ROUTING_DIRECT_ADDRS), "{diagnostic}");
-    assert!(diagnostic.contains(cmux_remote::provider::ROUTING_RELAY_URL), "{diagnostic}");
+    assert!(diagnostic.contains("test_direct_hint"), "{diagnostic}");
+    assert!(diagnostic.contains("test_relay_hint"), "{diagnostic}");
 }
 
 #[tokio::test]
@@ -2232,7 +2197,7 @@ fn reconnect_resolution_budget_covers_the_whole_candidate_cycle() {
         reconnect_test_options(vec![
             test_route("wss://first.example/v1/link"),
             test_route("ssh://first-ssh.example"),
-            test_route("iroh://fallback"),
+            test_route("wss://fallback.example/v1/link"),
             test_route("ssh://second-ssh.example"),
         ]),
         0,
@@ -2292,7 +2257,6 @@ fn client_shutdown_cancels_reconnect_ssh_bootstrap_and_kills_child() {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: false,
@@ -2331,10 +2295,8 @@ fn client_shutdown_cancels_reconnect_ssh_bootstrap_and_kills_child() {
         ssh_binary: script.to_string_lossy().into_owned(),
         ..SshProviderConfig::default()
     };
-    let providers = Arc::new(
-        client_provider_registry(ssh.clone(), BTreeMap::new(), IrohPathMode::Auto, None, false)
-            .unwrap(),
-    );
+    let providers =
+        Arc::new(client_provider_registry(ssh.clone(), BTreeMap::new(), None, false).unwrap());
     let mut unix_route = Url::parse("unix:///").unwrap();
     unix_route.set_path(proxy_link.to_str().unwrap());
     let routes = [unix_route, Url::parse("ssh://fallback.example").unwrap()]
@@ -2439,11 +2401,8 @@ async fn failed_ssh_bootstrap_falls_back_to_next_initial_provider() {
     let routes = vec![
         test_route("ssh://unreachable.example"),
         resolved_test_route_with_routing(
-            "iroh://next",
-            BTreeMap::from([(
-                cmux_remote::provider::ROUTING_DIRECT_ADDRS.into(),
-                "127.0.0.1:4242".into(),
-            )]),
+            "wss://next.example/v1/link",
+            BTreeMap::from([("test_direct_hint".into(), "127.0.0.1:4242".into())]),
             SupportedClientAuthModes::DeviceOnly,
         ),
     ];
@@ -2464,7 +2423,7 @@ async fn failed_ssh_bootstrap_falls_back_to_next_initial_provider() {
     .await
     .unwrap();
 
-    assert_eq!(selected, "iroh://next");
+    assert_eq!(selected, "wss://next.example/v1/link");
     assert_eq!(
         *attempt.events.lock().unwrap(),
         [
@@ -2473,13 +2432,10 @@ async fn failed_ssh_bootstrap_falls_back_to_next_initial_provider() {
                 upgrade: false,
             },
             FakeInitialRouteEvent::Provider(ConnectRequest {
-                endpoint: Url::parse("iroh://next").unwrap(),
+                endpoint: Url::parse("wss://next.example/v1/link").unwrap(),
                 session: SessionId([5; 16]),
                 lane_policy: LanePolicy::Single,
-                routing: BTreeMap::from([(
-                    cmux_remote::provider::ROUTING_DIRECT_ADDRS.into(),
-                    "127.0.0.1:4242".into(),
-                )]),
+                routing: BTreeMap::from([("test_direct_hint".into(), "127.0.0.1:4242".into(),)]),
             }),
         ]
     );
@@ -2998,19 +2954,13 @@ async fn reconnect_bootstraps_an_ssh_candidate_not_attempted_initially() {
 async fn reconnect_provider_receives_the_exact_route_candidate_hints() {
     let routes = vec![
         resolved_test_route_with_routing(
-            "iroh://first",
-            BTreeMap::from([(
-                cmux_remote::provider::ROUTING_RELAY_URL.into(),
-                "https://first-relay.example".into(),
-            )]),
+            "wss://first.example/v1/link",
+            BTreeMap::from([("test_relay_hint".into(), "https://first-relay.example".into())]),
             SupportedClientAuthModes::DeviceOnly,
         ),
         resolved_test_route_with_routing(
-            "iroh://second",
-            BTreeMap::from([(
-                cmux_remote::provider::ROUTING_RELAY_URL.into(),
-                "https://second-relay.example".into(),
-            )]),
+            "wss://second.example/v1/link",
+            BTreeMap::from([("test_relay_hint".into(), "https://second-relay.example".into())]),
             SupportedClientAuthModes::DeviceOnly,
         ),
     ];
@@ -3028,15 +2978,15 @@ async fn reconnect_provider_receives_the_exact_route_candidate_hints() {
     .unwrap();
 
     assert_eq!(index, 1);
-    assert_eq!(selected, "iroh://second");
+    assert_eq!(selected, "wss://second.example/v1/link");
     assert_eq!(
         attempt.requests.into_inner().unwrap(),
         [ConnectRequest {
-            endpoint: Url::parse("iroh://second").unwrap(),
+            endpoint: Url::parse("wss://second.example/v1/link").unwrap(),
             session: SessionId([7; 16]),
             lane_policy: LanePolicy::Single,
             routing: BTreeMap::from([(
-                cmux_remote::provider::ROUTING_RELAY_URL.into(),
+                "test_relay_hint".into(),
                 "https://second-relay.example".into(),
             )]),
         }]
@@ -3092,7 +3042,7 @@ async fn reconnect_provider_debug_error_redacts_request_route_and_hints() {
         "wss://reconnect-user-marker:reconnect-password-marker@reconnect.example/\
              reconnect-path-marker?ticket=reconnect-query-marker#reconnect-fragment-marker",
         BTreeMap::from([(
-            cmux_remote::provider::ROUTING_RELAY_URL.into(),
+            "test_relay_hint".into(),
             "https://routing-user-marker:routing-password-marker@routing.example/\
                  routing-path-marker?ticket=routing-query-marker#routing-fragment-marker"
                 .into(),
@@ -3127,7 +3077,7 @@ async fn reconnect_provider_debug_error_redacts_request_route_and_hints() {
         assert!(!error.contains(secret), "reconnect diagnostic leaked {secret:?}: {error}");
     }
     assert!(error.contains("wss://reconnect.example"), "{error}");
-    assert!(error.contains(cmux_remote::provider::ROUTING_RELAY_URL), "{error}");
+    assert!(error.contains("test_relay_hint"), "{error}");
 }
 
 #[tokio::test]
@@ -3250,7 +3200,6 @@ fn persisted_runtime_metadata_redacts_route_credentials() {
                 .into(),
         ],
         direct_websocket: None,
-        iroh_node_id: None,
         lifecycle_id: None,
         replaceable_sidecar: false,
     };
@@ -3272,47 +3221,6 @@ fn persisted_runtime_metadata_redacts_route_credentials() {
     assert_eq!(persisted.session, info.session);
 }
 
-#[test]
-fn persisted_runtime_metadata_keeps_dialable_iroh_hints() {
-    let directory = tempfile::tempdir().unwrap();
-    let node_id = "a".repeat(64);
-    let mut iroh_route = Url::parse(&format!("iroh://{node_id}")).unwrap();
-    iroh_route
-        .query_pairs_mut()
-        .append_pair(
-            "relay_url",
-            "https://persist-user:persist-password@relay.example/private?token=persist-token",
-        )
-        .append_pair("direct_addrs", "127.0.0.1:7777")
-        .append_pair("ticket", "drop-me");
-    let info = DaemonRuntimeInfo {
-        session: "persist-iroh-routing".into(),
-        state_dir: directory.path().into(),
-        link_socket: directory.path().join("link.sock"),
-        admin_socket: directory.path().join("admin.sock"),
-        daemon_fingerprint: "public-fingerprint".into(),
-        routes: vec![iroh_route.to_string()],
-        direct_websocket: None,
-        iroh_node_id: Some(node_id.clone()),
-        lifecycle_id: None,
-        replaceable_sidecar: false,
-    };
-
-    persist_runtime_info(directory.path(), &info).unwrap();
-
-    let persisted = fs::read_to_string(directory.path().join("runtime.json")).unwrap();
-    for secret in ["persist-user", "persist-password", "persist-token", "drop-me"] {
-        assert!(!persisted.contains(secret), "runtime metadata leaked {secret:?}: {persisted}");
-    }
-    let persisted: DaemonRuntimeInfo = serde_json::from_str(&persisted).unwrap();
-    let route = Url::parse(&persisted.routes[0]).unwrap();
-    let routing = route.query_pairs().into_owned().collect::<BTreeMap<_, _>>();
-    assert_eq!(route.host_str(), Some(node_id.as_str()));
-    assert_eq!(routing["relay_url"], "https://relay.example/");
-    assert_eq!(routing["direct_addrs"], "127.0.0.1:7777");
-    assert!(!routing.contains_key("ticket"));
-}
-
 #[cfg(unix)]
 #[test]
 fn persisted_runtime_metadata_propagates_parent_directory_sync_failure() {
@@ -3327,7 +3235,6 @@ fn persisted_runtime_metadata_propagates_parent_directory_sync_failure() {
         daemon_fingerprint: "public-fingerprint".into(),
         routes: Vec::new(),
         direct_websocket: None,
-        iroh_node_id: None,
         lifecycle_id: Some("durable-active-lifecycle".into()),
         replaceable_sidecar: false,
     };
@@ -3361,7 +3268,6 @@ fn daemon_finalizes_preliminary_lifecycle_after_committed_runtime_sync_failure()
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -3396,7 +3302,6 @@ fn daemon_finalizes_preliminary_lifecycle_after_committed_runtime_sync_failure()
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: Duration::from_secs(2),
             replaceable_sidecar: true,
@@ -3418,7 +3323,6 @@ fn persisted_runtime_metadata_rejects_malformed_routes_without_echoing_them() {
         daemon_fingerprint: "public-fingerprint".into(),
         routes: vec!["%%% malformed-persisted-route-marker %%%".into()],
         direct_websocket: None,
-        iroh_node_id: None,
         lifecycle_id: None,
         replaceable_sidecar: false,
     };

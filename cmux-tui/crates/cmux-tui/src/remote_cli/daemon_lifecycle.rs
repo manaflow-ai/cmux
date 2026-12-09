@@ -221,7 +221,6 @@ pub(super) fn run_remote_sidecar(args: &[String]) -> anyhow::Result<()> {
             workspace_http: None,
             relays: Vec::new(),
             carrier_grant_config: None,
-            iroh: false,
             advertised_routes: Vec::new(),
             resume_lease: cmux_remote::daemon::DEFAULT_RESUME_LEASE,
             replaceable_sidecar: true,
