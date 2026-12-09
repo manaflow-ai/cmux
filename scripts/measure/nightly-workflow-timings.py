@@ -8,20 +8,24 @@ both samples, keeping every jobs page and fixing the run attempt on reruns:
     cmux-gh gh api --paginate "repos/OWNER/REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \\
         | jq -s '{jobs: [.[].jobs[]]}' > "$RUN.jobs.json"
 
-Run on a fleet worker with those inputs present:
-    cmux-ci run --ref SHA --os linux --not-tests -- python3 \\
-        scripts/measure/nightly-workflow-timings.py runs.json --build 100 101 102 --finish 103 104 105
+Replay the saved timestamps:
+    python3 scripts/measure/nightly-workflow-timings.py runs.json --build 100 101 102 --finish 103 104 105
 
 Select successful publications in both cohorts. For zero-clip Finish timing,
 confirm the clip count in the selected runs' logs. A failed historical reel may
 be included to measure time spent before it failed.
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import statistics
 from datetime import datetime
 from pathlib import Path
+
+
+BUILD_JOBS = ('nightly-next-prebuild', 'nightly-next-build', 'nightly-next-one')
 
 
 def seconds(start: str | None, end: str | None) -> float | None:
@@ -78,13 +82,20 @@ def main():
         signer, publish = (entries[key] for key in ('nightly-next-one', 'publish-nightly-next-github'))
         require_success(signer)
         require_success(publish)
+        build = min(
+            (entries[name] for name in BUILD_JOBS
+             if name in entries and entries[name]['conclusion'] in {'success', 'failure'}),
+            key=lambda job: job['created_at'],
+        )
         if args.timeline:
             for name in ('runner-preflight', 'decide', 'resolve-nightly-cmux-tui-client',
-                         'admit-nightly-next-source', 'pick-nightly-next-signer', 'nightly-next-one',
+                         'admit-nightly-next-source', 'pick-nightly-next-signer', *BUILD_JOBS,
                          'published-build', 'publish-nightly-next-github'):
                 if name in entries:
                     timeline(run, entries[name])
         build_rows.append((run, [
+            seconds(runs[run]['run_started_at'], build['created_at']),
+            seconds(build['created_at'], build['started_at']),
             seconds(runs[run]['run_started_at'], signer['created_at']),
             seconds(signer['created_at'], signer['started_at']),
             step_wall(signer, {'Set up runner'}),
@@ -94,8 +105,9 @@ def main():
             seconds(signer['completed_at'], publish['completed_at']),
             seconds(runs[run]['run_started_at'], publish['completed_at']),
         ]))
-    report('Nightly NEXT', ['Start→Build queued', 'Build queue', 'Signer setup', 'Build end→Publish queued',
-                            'Publish queue', 'Publish runtime', 'Build end→Published', 'Start→Published'], build_rows)
+    report('Nightly NEXT', ['Start→Build queued', 'Build queue', 'Start→Signer queued', 'Signer queue',
+                            'Signer setup', 'Signer end→Publish queued', 'Publish queue', 'Publish runtime',
+                            'Signer end→Published', 'Start→Published'], build_rows)
 
     reel_rows = []
     for run in args.finish:
