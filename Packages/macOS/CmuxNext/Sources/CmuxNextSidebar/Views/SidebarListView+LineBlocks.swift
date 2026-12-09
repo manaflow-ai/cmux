@@ -45,8 +45,9 @@ extension SidebarListViewComponents {
     func holdLines() {
         guard lineBlocks == nil, let given = givenBlocks else { return }
         lineSkips = []
-        // A section whose rows do not add up to its block stays one block; the others still go into lines.
-        while true {
+        // A section whose rows do not add up to its block stays one block; the others still go into lines. A turn
+        // that goes on has skipped one more section, so the sections bound the turns.
+        for _ in 0...given.sectionIDs.count {
             let lines = given.lined(skipping: lineSkips)
             guard lines != given, let failed = drawBlocks(lined: lines), lineSkips.insert(failed).inserted else { return }
         }
