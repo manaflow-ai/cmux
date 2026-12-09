@@ -66,7 +66,8 @@ class FakeAPI:
     """Jobs come from a function of elapsed seconds; every call is recorded."""
 
     def __init__(self, clock, jobs, *, marker=False, head=HEAD, state="open", settles_after=10,
-                 attempt_after_cancel=1, finished=lambda seconds: False, rerun_jobs=None):
+                 attempt_after_cancel=1, finished=lambda seconds: False, rerun_jobs=None,
+                 workflow=""):
         self.clock, self.jobs_at, self.marker = clock, jobs, marker
         # Jobs of attempt 2 onwards, as a function of seconds since that attempt began.
         self.rerun_jobs = rerun_jobs or (lambda seconds: [job("macos / tests", status="completed",
@@ -75,6 +76,7 @@ class FakeAPI:
         self.head, self.state = head, state
         self.settles_after, self.attempt_after_cancel = settles_after, attempt_after_cancel
         self.finished = finished
+        self.workflow = workflow
         self.calls: list[str] = []
         self.cancelled_at: float | None = None
         self.cancel_attempt = 0
@@ -137,6 +139,14 @@ class FakeAPI:
         assert next_attempt == self.attempt + 1, (next_attempt, self.attempt)
         self.attempt += 1
         self.cancelled_at, self.rerun_at = None, self.clock.seconds
+
+    def workflow_file(self, path, ref):
+        self.calls.append(f"workflow:{path}@{ref[:12]}")
+        return self.workflow
+
+    def rerun_job(self, run_id, job_id, next_attempt):
+        self.calls.append(f"rerun-job:{job_id}")
+        assert next_attempt == self.attempt + 1, (next_attempt, self.attempt)
 
 
 def event(**overrides):
@@ -584,6 +594,18 @@ class QueueBudget(unittest.TestCase):
         queued = job("cmux-next generated files", labels=[BLACKSMITH], created=0)
         self.assertEqual(rescue.queued_pool(queued, include_blacksmith_macos=True), BLACKSMITH)
         self.assertIsNone(rescue.queued_pool(queued))
+
+    def test_cmux_next_owned_queue_alarm_uses_the_twenty_minute_replacement_window(self):
+        target = rescue.target_from_event(side_event(path=rescue.CMUX_NEXT_WORKFLOW_PATH), "manaflow-ai/cmux")
+        queued = job("cmux-next macOS shard", labels=[MINI], created=0)
+        before = rescue.assess([queued], now=START + dt.timedelta(seconds=rescue.OWNED_REPLACE_SECONDS - 1),
+                               budget_seconds=30, placement_wait=True)
+        after = rescue.assess([queued], now=START + dt.timedelta(seconds=rescue.OWNED_REPLACE_SECONDS),
+                              budget_seconds=30, placement_wait=True)
+        self.assertEqual(target.pr_number, 42)
+        self.assertEqual(before.action, "watch")
+        self.assertEqual(after.action, "rescue")
+        self.assertIn(f"at least {rescue.OWNED_REPLACE_SECONDS}s", after.reason)
 
     def test_a_round_is_a_compile_admissions_length(self):
         self.assertEqual(rescue.queue_seconds(""), rescue.QUEUE_ROUND_SECONDS)
@@ -1141,6 +1163,55 @@ def side_run(*, queued_at=0, started_at=None, gate_done_at=None, done_at=None):
 
 
 class SideLanes(unittest.TestCase):
+    def test_cmux_next_pr_queue_rescue_retries_only_the_proven_placement_job(self):
+        target = rescue.target_from_event(side_event(path=rescue.CMUX_NEXT_WORKFLOW_PATH), "manaflow-ai/cmux")
+        placement = job(rescue.CMUX_NEXT_PLACEMENT_JOB, status="completed")
+        placement.update(id=919, conclusion="success")
+        queued = job("cmux-next macOS shard", labels=[MINI])
+        clock = Clock()
+        api = FakeAPI(clock, lambda _: [placement, queued],
+                      workflow="jobs:\n  macos-placement:\n")
+        result = rescue.rescue(api, target, now=clock.now, sleep=clock.sleep, log=lambda _: None,
+                               placement=True)
+        self.assertIn("re-ran placement job 919", result)
+        self.assertIn("workflow:.github/workflows/cmux-next.yml@", " ".join(api.calls))
+        self.assertIn("rerun-job:919", api.calls)
+        self.assertNotIn("rerun", api.calls)
+
+    def test_cmux_next_placement_retry_requires_the_attempt_two_route(self):
+        workflow = "jobs:\n  macos-placement:\n"
+        target = rescue.target_from_event(side_event(path=rescue.CMUX_NEXT_WORKFLOW_PATH), "manaflow-ai/cmux")
+        attempt_two = dataclasses.replace(target, attempt=2)
+        placement = job(rescue.CMUX_NEXT_PLACEMENT_JOB, status="completed")
+        placement.update(id=920, conclusion="success")
+        clock = Clock()
+        api = FakeAPI(clock, lambda _: [placement], workflow=workflow)
+        self.assertIsNone(rescue.placement_job_for_rescue(api, attempt_two, [placement], clock.sleep,
+                                                           lambda _: None))
+        api.workflow = workflow + rescue.CMUX_NEXT_ATTEMPT_3_PLACEMENT
+        self.assertEqual(rescue.placement_job_for_rescue(api, attempt_two, [placement], clock.sleep,
+                                                          lambda _: None), 920)
+
+    def test_cmux_next_placement_retry_stops_at_attempt_three(self):
+        target = rescue.target_from_event(side_event(path=rescue.CMUX_NEXT_WORKFLOW_PATH), "manaflow-ai/cmux")
+        target = dataclasses.replace(target, attempt=3)
+        placement = job(rescue.CMUX_NEXT_PLACEMENT_JOB, status="completed")
+        placement.update(id=921, conclusion="success")
+        api = FakeAPI(Clock(), lambda _: [placement], workflow="jobs:\n  macos-placement:\n")
+        self.assertIsNone(rescue.placement_job_for_rescue(api, target, [placement], Clock().sleep,
+                                                           lambda _: None))
+
+    def test_cmux_next_setup_rescue_does_not_use_placement_retry(self):
+        target = rescue.target_from_event(side_event(path=rescue.CMUX_NEXT_WORKFLOW_PATH), "manaflow-ai/cmux")
+        clock = Clock()
+        api = FakeAPI(clock, lambda _: [])
+        with unittest.mock.patch.object(rescue, "watch", return_value=(
+                "rescue", "cmux-next macOS shard waited in runner setup for capacity")), \
+             unittest.mock.patch.object(rescue, "rescue", return_value="not rescued") as retry:
+            self.assertEqual(rescue.follow(api, target, seconds=90, queue_rounds="0", now=clock.now,
+                                           sleep=clock.sleep, log=lambda _: None), "done")
+        self.assertFalse(retry.call_args.kwargs["placement"])
+
     def test_shared_dev_dispatch_keeps_completed_delivery_work(self):
         # Parse the actual shared-workflow event: this is a side lane, not E2E.
         for title_key in ("name", "display_title"):
@@ -1389,7 +1460,7 @@ class SideLanes(unittest.TestCase):
         self.assertNotIn("cancel", api.calls)
         self.assertNotIn("rerun", api.calls)
         self.assertIn("overflowing the queued side jobs", summary)
-        self.assertIn("current pull-request run is active", summary)
+        self.assertIn("no proven successful placement job", summary)
 
     def test_cmux_next_detects_queue_alarm_even_when_sibling_failed(self):
         # A failed checks sibling may be a base red. It must not suppress the
@@ -1408,7 +1479,7 @@ class SideLanes(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn("cancel", api.calls)
         self.assertNotIn("rerun", api.calls)
-        self.assertIn("current pull-request run is active", summary)
+        self.assertIn("no proven successful placement job", summary)
 
     def test_a_sibling_on_a_mini_does_not_hide_a_refusal_or_a_held_job(self):
         running = job("macos / shard 1", status="in_progress", labels=[MINI], runner="mini-2")
