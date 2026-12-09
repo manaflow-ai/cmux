@@ -26,6 +26,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 # variable -> the literal the repository sets, which an unset read must use.
@@ -240,8 +241,13 @@ def check_paid_overflow_gate(path: Path, errors: list[str]) -> None:
     is a pull request anyone with push access can merge, and starting it needs
     both an admin-set runner variable and CI_PAID_MACOS_OVERFLOW=1. Unset, the
     literal Blacksmith fallback wins, which is the cheap path.
+
+    A need read after the gate (`|| fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-mac15-6c']`) is that free label:
+    the runner_pools writer publishes .github/runners.json's reviewed cmux-need-* pools, so it is read as the
+    pool's label (need_pools.resolve_reads()).
     """
-    lines = path.read_text(encoding="utf-8").splitlines()
+    import need_pools  # noqa: PLC0415  (scripts/ci)
+    lines = need_pools.resolve_reads(path.read_text(encoding="utf-8")).splitlines()
     for number, line in enumerate(lines, start=1):
         if line.lstrip().startswith("#"):
             continue

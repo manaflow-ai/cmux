@@ -319,7 +319,7 @@ jobs:
     # fallback keeps workflow validation and fork checks deterministic; the
     # step below fails closed when capture tools are absent. No secret and no
     # App token here (capture-inputs above).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_DISPLAY || 'blacksmith-6vcpu-macos-15' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_DISPLAY || fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-mac15-6c'] }}
     timeout-minutes: 20
     permissions:
       actions: read

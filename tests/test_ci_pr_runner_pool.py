@@ -35,6 +35,7 @@ def load(name: str, path: Path):
 
 pool = load("pr_runner_pool", ROOT / "scripts/ci/pr_runner_pool.py")
 sys.path.insert(0, str(ROOT / "scripts/ci"))
+import need_pools  # noqa: E402  (a need read stands for its pool's label)
 import warm_distance  # noqa: E402
 
 # Warm routing's cost model in the picker tests: a kept build of the merge base
@@ -2933,7 +2934,7 @@ class Wiring(unittest.TestCase):
         self.assertEqual(changes["outputs"]["macos_pr_retry_runner"], "${{ steps.macos-pool.outputs.retry_runner }}")
 
     def lanes(self, name):
-        text = (WORKFLOWS / name).read_text()
+        text = need_pools.resolve_reads((WORKFLOWS / name).read_text())
         return [match.group("lane") for match in PR_ROUTE.finditer(text)]
 
     def test_every_pr_route_in_the_run_reads_the_choice(self):
@@ -3131,7 +3132,7 @@ class Wiring(unittest.TestCase):
         self.assertIn("contains(inputs.pr_owned_jobs, ' swift-package ')", job["env"]["CMUX_CI_XCODE_APP"])
         self.assertIn("inputs.pr_xcode_app || vars.CMUX_CI_XCODE_APP_PR", job["env"]["CMUX_CI_XCODE_APP"])
         self.assertEqual(job["runs-on"].count("swift-package"), 1)
-        self.assertEqual(job["runs-on"].count("blacksmith-6vcpu-macos-15"), 2)
+        self.assertEqual(need_pools.resolve_reads(job["runs-on"]).count("blacksmith-6vcpu-macos-15"), 2)
         # The Xcode follows the same condition: the lane pin on the owned
         # label, the macOS 15 pin everywhere else.
         self.assertIn("inputs.owned_head_repos", job["env"]["CMUX_CI_XCODE_APP"])
@@ -4511,7 +4512,7 @@ class IrohReleaseGateWiring(unittest.TestCase):
     BLACKSMITH = "(vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || 'blacksmith-6vcpu-macos-15')"
 
     def setUp(self):
-        self.jobs = yaml.safe_load((WORKFLOWS / "iroh-release-gate.yml").read_text())["jobs"]
+        self.jobs = yaml.safe_load(need_pools.resolve_reads((WORKFLOWS / "iroh-release-gate.yml").read_text()))["jobs"]
 
     def test_the_tailscale_job_takes_an_owned_pick_on_attempt_1_only(self):
         job = self.jobs["tailscale-version-skew"]
