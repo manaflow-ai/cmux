@@ -170,6 +170,72 @@ class WrapperTest(unittest.TestCase):
         self.assertIn("FAILED: tests/test_a.py (exit 1)", base_marker.read_text())
 
 
+class BaseRerunBoundTest(unittest.TestCase):
+    """CI_STEP_DEADLINE bounds the base re-run: past it the step has no verdict (exit 75), not a red past its timeout
+    (cmux#78558, run 48386417719: python-tests-reading-changes's base re-run of ~40 shared reds ran past 900 s)."""
+
+    def repo(self, base_script: str, head_script: str) -> Path:
+        d = Path(tempfile.mkdtemp(prefix="nro-bound."))
+        self.addCleanup(shutil.rmtree, d, True)
+        git(d, "init", "-q")
+        for text in (base_script, head_script):
+            (d / "check.sh").write_text(text)
+            git(d, "add", "-A")
+            git(d, "commit", "-q", "-m", "c")
+        return d
+
+    def run_wrapper(self, d: Path, left_s: int):
+        import time
+        env = {**ENV, "CI_STEP_DEADLINE": str(int(time.time()) + left_s), "NEW_RED_ONLY_MARGIN_S": "0"}
+        return subprocess.run(["bash", str(WRAPPER), "chk", "--", "bash", "check.sh"], cwd=d, capture_output=True,
+                              text=True, env=env, timeout=60)
+
+    HEAD = "#!/usr/bin/env bash\necho '==> tests/test_a.py FAILED (exit 1) in 1.0s'\necho 'FAIL: test_a (m.C)'\nexit 1\n"
+
+    def test_a_base_rerun_past_the_step_time_has_no_verdict(self):
+        d = self.repo("#!/usr/bin/env bash\nsleep 30\nexit 1\n", self.HEAD)
+        p = self.run_wrapper(d, 12)
+        out = p.stdout + p.stderr
+        self.assertEqual(p.returncode, 75, out)
+        self.assertIn("base unknown (not blocking)", out)
+        self.assertIn("ci-step: no verdict: chk: base unknown", out)
+
+    def test_a_file_the_cut_base_run_passed_is_still_the_changes_red(self):
+        base = "#!/usr/bin/env bash\necho '==> tests/test_a.py ok in 0.1s'\nsleep 30\nexit 1\n"
+        d = self.repo(base, self.HEAD)
+        p = self.run_wrapper(d, 12)
+        out = p.stdout + p.stderr
+        self.assertEqual(p.returncode, 1, out)
+        self.assertIn("tests/test_a.py", out)
+        self.assertNotIn("ci-step: no verdict", out)
+
+    def test_no_time_left_skips_the_base_rerun(self):
+        d = self.repo("#!/usr/bin/env bash\necho ran > ran-on-base\nexit 1\n", self.HEAD)
+        p = self.run_wrapper(d, 0)
+        self.assertEqual(p.returncode, 75, p.stdout + p.stderr)
+        self.assertIn("had no time left", p.stdout)
+
+    def test_a_base_rerun_inside_the_time_judges_as_before(self):
+        d = self.repo(self.HEAD, self.HEAD)
+        p = self.run_wrapper(d, 120)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("red on the base too", p.stdout)
+
+    def test_the_step_table_reads_no_verdict_as_a_skipped_step(self):
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import ci_steps  # noqa: PLC0415
+        d = self.repo("#!/usr/bin/env bash\nsleep 30\nexit 1\n", self.HEAD)
+        step = ci_steps.Step(name="chk", job="linux", timeout=15,
+                             run=f"cd {shlex.quote(str(d))} && NEW_RED_ONLY_MARGIN_S=0 bash {shlex.quote(str(WRAPPER))} "
+                                 "chk -- bash check.sh")
+        result = ci_steps.run_step(step, {**ENV})
+        self.assertTrue(result.skipped, result.output)
+        self.assertTrue(result.ok)
+        self.assertLess(result.seconds, 15, "the base re-run ended inside the step's time")
+        # 75 without the marker line is a red, not a skipped step.
+        plain = ci_steps.run_step(ci_steps.Step(name="x", job="linux", run="exit 75", timeout=10), {**ENV})
+        self.assertFalse(plain.ok)
+
 class OptOutsTest(unittest.TestCase):
     def test_every_opt_out_in_the_step_table_and_scripts_names_its_reason(self):
         texts = {"ci/steps.toml": (ROOT / "ci/steps.toml").read_text()}

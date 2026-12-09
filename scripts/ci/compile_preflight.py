@@ -318,8 +318,10 @@ def cmd_merge_live_base(root: Path, base_ref: str, pr: str) -> int:
         return 0
     git_run(root, "checkout", "-q", "--detach", tip)
     merged = None
+    # The head is fetched by its commit (HEAD^2), not refs/pull/N/head: GitHub can leave an open PR with no
+    # refs/pull/N/head, and that fetch then fails "couldn't find remote ref" (cmux run 48388177307, 2026-12-09).
     for depth in DEPTHS:
-        git_run(root, "fetch", "--no-tags", *([f"--depth={depth}"] if shallow else []), "origin", tip, f"+refs/pull/{pr}/head:refs/remotes/pull/{pr}/head")
+        git_run(root, "fetch", "--no-tags", *([f"--depth={depth}"] if shallow else []), "origin", tip, f"+{head_sha}:refs/remotes/pull/{pr}/head")
         merged = git_run(root, "-c", "user.name=cmux-ci", "-c", "user.email=ci@cmux.invalid", "merge", "--no-ff",
                          "--no-edit", "-m", f"Merge {head_sha} into {tip}", head_sha, check=False)
         if merged.returncode == 0 or "unrelated histories" not in (merged.stderr + merged.stdout):

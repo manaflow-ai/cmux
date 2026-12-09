@@ -400,10 +400,24 @@ def deepen(repo: Path, remote: str, wants: list[str], head: str, base: str) -> N
         log(f"fast-gates: unshallowed in {time.monotonic() - started:.1f}s")
 
 
-def fetch_for_merge(repo: Path, remote: str, pr: str, base: str) -> None:
+def pr_head_source(repo: Path, remote: str, pr: str, head: str) -> str:
+    """refs/pull/PR/head, or HEAD (the resolved head commit) when the remote has no such ref: GitHub can leave an
+    open PR with refs/pull/N/merge and no refs/pull/N/head, and every fetch of it then fails "couldn't find remote
+    ref" (5 of 9097 open cmux PRs on 2026-12-09; cmux run 48388177307 failed it twice). Only a definite "no such
+    ref" (ls-remote exit 2) falls back; any other answer keeps the ref, so a moved head is still caught."""
+    ref = f"refs/pull/{pr}/head"
+    listed = git(repo, "ls-remote", "--exit-code", "-q", remote, ref, check=False)
+    if listed.returncode == 2:
+        log(f"fast-gates: {remote} has no {ref}; fetching the resolved head {head} by its commit")
+        return head
+    return ref
+
+
+def fetch_for_merge(repo: Path, remote: str, pr: str, base: str, head: str = "") -> None:
     """Fetch the PR head and the branch tip shallowly, then deepen until BASE is here and meets the head at its
     true merge base."""
-    refspecs = [f"+refs/pull/{pr}/head:{HEAD_REF}", f"+refs/heads/{BRANCH}:{BASE_REF}"]
+    source = pr_head_source(repo, remote, pr, head) if head else f"refs/pull/{pr}/head"
+    refspecs = [f"+{source}:{HEAD_REF}", f"+refs/heads/{BRANCH}:{BASE_REF}"]
     if git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() != "true":
         git(repo, "fetch", "--no-tags", "--no-recurse-submodules", "--quiet", remote, *refspecs)
         return
@@ -422,7 +436,7 @@ def prepare(args: argparse.Namespace) -> int:
         if not PR_NUMBER.match(args.pr or ""):
             log(f"fast-gates: --pr must be a pull request number (digits only), not {args.pr!r}")
             return 2
-        fetch_for_merge(repo, args.remote, args.pr, base)
+        fetch_for_merge(repo, args.remote, args.pr, base, head)
         fetched = rev(repo, HEAD_REF)
         if fetched != head:
             log(f"fast-gates: pull request #{args.pr} is at {fetched}, not the resolved head {head}; "

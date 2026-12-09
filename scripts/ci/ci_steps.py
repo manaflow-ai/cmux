@@ -954,11 +954,27 @@ _infra_retry_lock = threading.Lock()
 _infra_retries = [0]
 
 
+# A step that could not reach a verdict in its time and says so (scripts/ci/new_red_only.sh: the head is red and the
+# base re-run that would tell whose red it is ran out of the step's time) exits NO_VERDICT_EXIT with a NO_VERDICT_LINE
+# line. It is skipped, as a step cut at the job's budget is: not red, not stored as a pass, a later run (the
+# post-merge batch at the merged tip) judges it. Both are needed: 75 alone (EX_TEMPFAIL) is some tool's own exit.
+NO_VERDICT_EXIT = 75
+NO_VERDICT_LINE = "ci-step: no verdict:"
+
+
+def no_verdict(result: Result) -> Result:
+    """RESULT as a skipped step when it is a step's own no-verdict exit; RESULT otherwise."""
+    if result.code != NO_VERDICT_EXIT or not any(line.startswith(NO_VERDICT_LINE)
+                                                 for line in result.output.splitlines()):
+        return result
+    return Result(result.step, 0, result.seconds, result.output, skipped=True)
+
+
 def run_step(step: Step, env: dict[str, str] | None = None, stop: threading.Event | None = None) -> Result:
     """Run the step to its end or its timeout (run_step_once); once more after an exit whose output infra_failure.py
     calls a retryable infra failure, up to INFRA_RETRY_MAX steps a job. A stopped step and a timeout are not retried
-    here (contended_retries owns a timeout)."""
-    result = run_step_once(step, env, stop)
+    here (contended_retries owns a timeout). A no-verdict exit (NO_VERDICT_EXIT) is a skipped step."""
+    result = no_verdict(run_step_once(step, env, stop))
     if result.code in (0, None) or (stop is not None and stop.is_set()):
         return result
     try:
@@ -975,7 +991,7 @@ def run_step(step: Step, env: dict[str, str] | None = None, stop: threading.Even
     print(infra_failure.warning(step.name, "step", p, f"running it once more in {INFRA_RETRY_PAUSE_S:.0f} s"),
           flush=True)
     time.sleep(INFRA_RETRY_PAUSE_S)
-    second = run_step_once(step, env, stop)
+    second = no_verdict(run_step_once(step, env, stop))
     print(infra_failure.warning(step.name, "step", p, "it passed on the second try" if second.code == 0
                                 else f"it failed again (exit {second.code})"), flush=True)
     return Result(step, second.code, result.seconds + second.seconds,
@@ -983,8 +999,12 @@ def run_step(step: Step, env: dict[str, str] | None = None, stop: threading.Even
 
 
 def run_step_once(step: Step, env: dict[str, str] | None = None, stop: threading.Event | None = None) -> Result:
-    """Run the step to its end or its timeout. STOP, once set, ends it as a timeout does (code None)."""
+    """Run the step to its end or its timeout. STOP, once set, ends it as a timeout does (code None).
+
+    The step sees CI_STEP_DEADLINE, the epoch second it is stopped at, so a step with a second phase (new_red_only.sh's
+    base re-run) can fit it in the time left or say it has no verdict instead of being cut red."""
     start = time.monotonic()
+    env = dict(os.environ if env is None else env, CI_STEP_DEADLINE=str(int(time.time() + step.timeout)))
     proc = subprocess.Popen(
         ["bash", "-euo", "pipefail", "-c", step.run],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
