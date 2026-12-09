@@ -1148,12 +1148,7 @@ class NamedStepTest(unittest.TestCase):
         run = "echo labelled-ran"
         [step.swift]
         job = "mac"
-        run = "echo swift-ran named=${CI_STEP_NAMED:-}."
-        [step.placement]
-        job = "mac"
-        tier = "manual"
-        inputs = ["probe.py"]
-        run = "echo placement-ran named=${CI_STEP_NAMED:-}."
+        run = "echo swift-ran"
     ''')
 
     def step(self, name: str, system: str = "Linux") -> tuple[int, str]:
@@ -1175,28 +1170,6 @@ class NamedStepTest(unittest.TestCase):
         # The step sees its own name (CI_STEP_NAMED: a step that runs only by name, lifecycle-accounts-walk, reads it).
         self.assertIn("lint-ran named=lint.", out)
         self.assertNotIn("other-ran", out)
-
-    def test_manual_step_only_runs_when_called_by_name(self) -> None:
-        steps = table(self.TABLE, jobs='linux = "l"\nadvisory = "a"\nmac = "m"')
-        for paths in (None, ["probe.py"], ["scripts/ci/ci_steps.py"]):
-            for tier in ("pr", "full"):
-                self.assertNotIn("placement", ci_steps.route(steps, paths, tier=tier).get("mac", []))
-        out = io.StringIO()
-        self.assertEqual(ci_steps.run_job(steps, "mac", None, only=["placement"], out=out), 0)
-        self.assertNotIn("placement-ran", out.getvalue())
-        code, output = self.step("placement", system="Darwin")
-        self.assertEqual(code, 0, output)
-        self.assertIn("placement-ran named=placement.", output)
-        self.assertNotIn("swift-ran", output)
-
-    def test_routed_step_does_not_inherit_named_invocation(self) -> None:
-        steps = table(self.TABLE, jobs='linux = "l"\nadvisory = "a"\nmac = "m"')
-        out = io.StringIO()
-        with mock.patch.dict(os.environ, {"CI_STEP_NAMED": "placement"}):
-            self.assertEqual(ci_steps.run_job(steps, "mac", None, out=out), 0)
-            self.assertEqual(os.environ["CI_STEP_NAMED"], "placement")
-        self.assertIn("swift-ran named=.", out.getvalue())
-        self.assertNotIn("placement-ran", out.getvalue())
 
     def test_a_non_blocking_step_that_fails_fails_the_run(self) -> None:
         code, out = self.step("warns")
@@ -2514,9 +2487,7 @@ class PipelineTest(unittest.TestCase):
                 if name not in ("mac", "ios"):
                     self.assertEqual(job["runs-on"], PIPELINE_WEB_BROWSER_RUNS_ON if name == "web-browser"
                                      else PIPELINE_LINUX_RUNS_ON)
-                loaded = ci_steps.load()
-                steps = [loaded.steps[key] for key in ci_steps.route(loaded, None).get(name, [])
-                         if key not in elsewhere]
+                steps = [s for s in ci_steps.load().steps.values() if s.job == name and s.name not in elsewhere]
                 shared = [s for s in steps if not s.alone]
                 need = (ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT
                         + -(-len(shared) // 2) * max((s.timeout for s in shared), default=0)
@@ -3043,7 +3014,7 @@ class MacJobTest(unittest.TestCase):
         self.assertTrue(first.endswith("exit 0; }"), first)
         # head-compile.sh's verdict tests on macOS awk (the compile-check-fleet job reads verdicts on a Mac): routed by
         # their own named files alone, no glob and no Swift tier, so the router has nothing to narrow.
-        named_only = {"lifecycle-accounts-walk"}
+        named_only = {"chat-renderer-placement", "lifecycle-accounts-walk"}
         own_files = {"head-compile-verdicts-macos"}
         own_inputs = {"ci-target-graph"}
         # The stable Assets.car check (#72876) runs actool on a Mac: routed by its script, its test and the asset
