@@ -597,7 +597,9 @@ exit 0
         self.assertEqual((slots / "vm1/pid").read_text(), str(live.pid), "a live holder's slot is never taken")
         live.kill()
         live.wait()
-        run = self.run_gate("--majors", "15", NIGHTLY_MATRIX_VM_SLOTS="1", NIGHTLY_MATRIX_SLOT_WAIT_SECONDS="1")
+        # A wait of 0: the dead holder's slot is taken in the pass that frees it, never left for a deadline check
+        # that a tick of SECONDS already crossed (the noroom of cmux-infra run 48358880840).
+        run = self.run_gate("--majors", "15", NIGHTLY_MATRIX_VM_SLOTS="1", NIGHTLY_MATRIX_SLOT_WAIT_SECONDS="0")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("verdict=pass", self.output)
 

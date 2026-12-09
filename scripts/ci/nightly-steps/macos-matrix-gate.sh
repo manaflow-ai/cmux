@@ -161,6 +161,9 @@ take_slot() {
       # A slot with no pid yet is being taken; one older than a minute with none is a holder that died in between.
       if { [ -n "$pid" ] && ! alive "$pid"; } || { [ -z "$pid" ] && [ -n "$(find "$slot" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
         [ "$(cat "$slot/pid" 2>/dev/null)" = "$pid" ] && rm -rf "$slot"
+        # Take the freed slot in this pass: left to the next one, a deadline that SECONDS crossed meanwhile (a short
+        # wait, a loaded host) returns 1, a noroom with the slot free (cmux-infra run 48358880840).
+        if mkdir "$slot" 2>/dev/null; then echo "$$" > "$slot/pid"; echo "$slot"; return 0; fi
       fi
     done
     [ "$SECONDS" -lt "$until" ] || return 1
