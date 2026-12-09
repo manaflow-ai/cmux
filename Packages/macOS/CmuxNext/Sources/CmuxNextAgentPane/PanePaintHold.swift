@@ -222,6 +222,20 @@ public final class PanePaintHold {
 
     /// The view this hold keeps on screen, while it holds.
     public var kept: NSView? { holding ? outgoing : nil }
+    /// Whether this hold keeps `view` unseen now: it is the incoming view of the hold under way.
+    public func keepsUnseen(_ view: NSView) -> Bool { holding && incoming === view }
+
+    /// `content` was made inside the incoming view while this hold keeps that view unseen (the first view of a pane in
+    /// a workspace the window holds): it draws out of sight like the hold's own incoming content
+    /// (``PanePaintHoldUnseen``), and comes back in the transaction that ends the hold. Nothing when no hold runs.
+    public func drawUnseen(_ content: any PanePaintHoldUnseen) {
+        guard holding, content.drawUnseenForPaintHold() else { return }
+        let back = unseen
+        unseen = { [weak content] in
+            back?()
+            content?.endDrawingUnseen()
+        }
+    }
     /// Retires any visible `eligible` subview in `host` other than `content` and `kept` (prevents dead text overlap).
     public func retireOrphans(in host: NSView, keeping content: NSView?, eligible: (NSView) -> Bool, retire: (NSView) -> Void) {
         for subview in host.subviews where !subview.isHidden && eligible(subview) && subview !== content && subview !== kept { retire(subview) }
@@ -450,6 +464,11 @@ public protocol PaintHoldHosting: AnyObject {
 }
 
 extension NSView {
+    /// The hold of a container above that keeps this view unseen now (``PanePaintHold/keepsUnseen(_:)``).
+    var paintHoldKeepingItUnseen: PanePaintHold? {
+        sequence(first: self, next: { $0.superview }).dropFirst().lazy.compactMap { ($0 as? PaintHoldHosting)?.paintHold }.first { $0.keepsUnseen(self) }
+    }
+
     /// Defers `body` while a container's hold keeps this view on screen: it runs when the hold ends, in that frame.
     /// False when no hold keeps it (run it now).
     public func deferredPastPaintHold(_ body: @escaping () -> Void) -> Bool {
