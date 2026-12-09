@@ -75,8 +75,8 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
             env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", FAKE_DIR=str(tmp),
                        GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(tmp), REPO="manaflow-ai/cmux", PR="65473",
                        SHA="f875e01622cc290358bd7fd772af709e183f2ab2", TOKENS=tokens,
-                       IOS_VERIFY_RESET_WAIT_S=STEP["env"]["IOS_VERIFY_RESET_WAIT_S"])
-            proc = subprocess.run(["bash", "-e", "-c", STEP["run"]], env=env, capture_output=True, text=True)
+                       IOS_VERIFY_RESET_WAIT_S=STEP["env"]["IOS_VERIFY_RESET_WAIT_S"])  # short knob: the workflow step's own value, passed through; it bounds a fake gh's quota-reset wait, no real call
+            proc = subprocess.run(["bash", "-e", "-c", STEP["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             slept = (tmp / "slept").read_text().split() if (tmp / "slept").exists() else []
             count = int((tmp / "count").read_text()) if (tmp / "count").exists() else 0
             self.lookups = (tmp / "lookups").read_text() if (tmp / "lookups").exists() else ""
@@ -265,7 +265,7 @@ class IosVerifyAutoCatchUpTest(unittest.TestCase):
                        GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(tmp), REPO="manaflow-ai/cmux", GH_TOKEN="app", JOB_TOKEN="job", GITHUB_RUN_ID="1",
                        **{k: v for k, v in CATCH_UP_STEP["env"].items() if k.startswith("CATCH_UP_")})
             # The runner's shell for a `run:` step is `bash -e {0}`.
-            proc = subprocess.run(["bash", "-e", "-c", CATCH_UP_STEP["run"]], env=env, capture_output=True, text=True)
+            proc = subprocess.run(["bash", "-e", "-c", CATCH_UP_STEP["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             reran = (tmp / "reran").read_text().split() if (tmp / "reran").exists() else []
             return proc, summary.read_text(), reran
 

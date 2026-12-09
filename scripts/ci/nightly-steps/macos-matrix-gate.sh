@@ -18,7 +18,7 @@
 # that loads a page, Cmd+T and typing in the omnibar, a split, Settings, quit and relaunch restores the session,
 # with a screenshot per check.
 #
-# Where (Lawrence, 2026-12-03): "the gate runs on cmux-lawrence-2 as its own fleet job, and nightly publish waits
+# Where (Lawrence, 2026-12-03): "the gate runs on [a fleet Mac] as its own fleet job, and nightly publish waits
 # on that job's verdict ... Run one version at a time. Fetch one image, run it, delete it, then the next. That
 # keeps the Mac above its 100 GB floor without exempting it." So, one major at a time:
 #   fetch   its pinned image (ref@digest) into a Tart home of its own, NIGHTLY_MATRIX_ROOT/cache/<major>, only
@@ -161,6 +161,9 @@ take_slot() {
       # A slot with no pid yet is being taken; one older than a minute with none is a holder that died in between.
       if { [ -n "$pid" ] && ! alive "$pid"; } || { [ -z "$pid" ] && [ -n "$(find "$slot" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
         [ "$(cat "$slot/pid" 2>/dev/null)" = "$pid" ] && rm -rf "$slot"
+        # Take the freed slot in this pass: left to the next one, a deadline that SECONDS crossed meanwhile (a short
+        # wait, a loaded host) returns 1, a noroom with the slot free (cmux-infra run 48358880840).
+        if mkdir "$slot" 2>/dev/null; then echo "$$" > "$slot/pid"; echo "$slot"; return 0; fi
       fi
     done
     [ "$SECONDS" -lt "$until" ] || return 1
@@ -328,7 +331,7 @@ read -r -a list < <(for m in ${majors//,/ }; do echo "$(gate need-gb --images "$
 
 # make_room GB: ask the host's own reclaimer (cmux-disk, the fleet's glaeda-disk) to free GB before an image comes
 # down. It deletes only what its verdicts call reproducible and idle (job leftovers, build caches, old logs) and
-# stops at the need. Why (2026-12-03, run 47187656696): cmux-lawrence-2 sat at 135 GB free, 8 GB short of the 43 GB
+# stops at the need. Why (2026-12-03, run 47187656696): the gate's Mac sat at 135 GB free, 8 GB short of the 43 GB
 # macOS 27 image plus the 100 GB floor, while its caches held more than that; the gate refused the fetch and the
 # nightly went unpublished. The floor itself stays: a host still short after the pass is refused as before.
 # NIGHTLY_MATRIX_RECLAIM_BIN names another reclaimer (tests); none on the host: nothing to do.

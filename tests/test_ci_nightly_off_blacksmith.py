@@ -72,7 +72,7 @@ PUBLICATION_POOL_JOBS = (
     "close-nightly-failure-issue",
 )
 
-SINGLE_HOST = re.compile(r"cmux22|glaeda-runner-[a-z0-9][a-z0-9-]*", re.IGNORECASE)
+SINGLE_HOST = re.compile(r"cmux82|glaeda-runner-[a-z0-9][a-z0-9-]*", re.IGNORECASE)
 OLD_NIGHTLY_RUNNER = re.compile(r"CI_NIGHTLY_(?:NEXT_)?TRUSTED_(?:POOL|RUNNER)")
 # The cmux-tui nightly calls the shared package builder, which keeps its own
 # fallbacks for other callers; the nightly must override every runner input.
@@ -197,21 +197,21 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         self.assertEqual(failures, [], "nightly workflows must not use the retired dedicated runner tuple")
 
     def test_nightlies_skip_the_benchmark_mini(self) -> None:
-        """cmux11s is the dedicated benchmark mini (since 2026-10-20, a153).
+        """cmux71s is the dedicated benchmark mini (since 2026-10-20, a153).
 
         Its runners are off and must stay idle, so no nightly job may name it or
         any pool it carries: the std PR/side/session pools and the shared
         side-lane or daemon variables (which an operator may point at a std
-        pool). Nightly macOS work uses only the cmux15 trusted tuple or the
-        light side lane (light-class minis; cmux11s is std class).
+        pool). Nightly macOS work uses only the signer Mac's trusted tuple or the
+        light side lane (light-class minis; cmux71s is std class).
         """
-        forbidden = re.compile(r"cmux11s|vars\.(CI_NEXT_DAEMON_POOL|CI_NEXT_PROMOTE_POOL|CI_PIN_DAEMON_POOL)\b")
+        forbidden = re.compile(r"cmux71s|vars\.(CI_NEXT_DAEMON_POOL|CI_NEXT_PROMOTE_POOL|CI_PIN_DAEMON_POOL)\b")
         failures = []
         for path in nightly_workflows():
             for number, line in code_lines(path):
                 if forbidden.search(line):
                     failures.append(f"{path.name}:{number}: {line.strip()}")
-        self.assertEqual(failures, [], "nightly jobs must never reach the benchmark mini cmux11s")
+        self.assertEqual(failures, [], "nightly jobs must never reach the benchmark mini cmux71s")
 
     def test_native_nightlies_follow_owned_pool_then_our_nightly_builders(self) -> None:
         text = nightly_expand((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"))
@@ -462,7 +462,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         A push whose own request was cancelled by the next push, or whose
         request waited on a stalled pool, asked for nothing. The tick closes
         that gap from events and every 30 minutes (the dedicated builder is
-        cmux22, plans/cmux-next/nightly-builder-DESIGN.md). It starts when a
+        a light mini, plans/cmux-next/nightly-builder-DESIGN.md). It starts when a
         cmux-next or cmux-tui artifacts push run on feat-cmux-next completes,
         whatever its conclusion, and can be started by hand. GitHub runs
         `workflow_run` only from the default branch, so the file must exist
