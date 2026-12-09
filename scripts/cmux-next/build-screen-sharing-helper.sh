@@ -49,7 +49,7 @@ crate="$repo_root/cmux-tui/crates/cmux-rd-host"
 [[ -f "$crate/Cargo.toml" ]] || { echo "error: cmux-tui/crates/cmux-rd-host is missing" >&2; exit 1; }
 
 # The source key: the committed trees of every input, plus any uncommitted change to them (a
-# --working-tree fleet build), so a stale build is never reused. The size profile is part of it.
+# --working-tree fleet build), so a stale build is never reused. The release profile is part of it.
 # cmux-rd-host and every crate it reaches through a path dependency (optional ones too), not all
 # of cmux-tui/crates: a daemon-only crate (acpmux, cmux-app-host) neither rebuilds the helper nor
 # routes a pull request to the app scheme compile. The Xcode phase "Bundle Screen Sharing helper"
@@ -66,9 +66,9 @@ inputs=(cmux-tui/crates/cmux-rd-host cmux-tui/crates/cmux-codecs cmux-tui/crates
 # so not in the Xcode phase (test_screen_sharing_helper_inputs.py reads only inputs=).
 stub_inputs=(scripts/ci/screen_sharing_helper_release.py Assets.xcassets/AppIcon-Nightly.appiconset)
 keyed=("${inputs[@]}" "${stub_inputs[@]}")
-size_profile=(CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_DEBUG=0)
+release_profile=(CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=0)
 features="link computer-use"
-key_material="${size_profile[*]} features=$features"$'\n'
+key_material="${release_profile[*]} features=$features"$'\n'
 for input in "${keyed[@]}"; do
   key_material+="$(git -C "$repo_root" rev-parse "HEAD:$input" 2>/dev/null || echo "missing:$input")"$'\n'
 done
@@ -141,8 +141,8 @@ build_root="${CMUX_NEXT_SCREEN_HELPER_TARGET_DIR:-$crate/target/screen-sharing-h
 mkdir -p "$build_root" "$cache_dir"
 slices=()
 for target in "${rust_targets[@]}"; do
-  echo "==> building the Screen Sharing helper ($source_key, $target)"
-  (cd "$crate" && env "${size_profile[@]}" CARGO_TARGET_DIR="$build_root" cargo build --locked --release \
+  echo "==> building the Screen Sharing helper ($source_key, $target): ${release_profile[*]}"
+  (cd "$crate" && env "${release_profile[@]}" CARGO_TARGET_DIR="$build_root" cargo build --locked --release \
     --no-default-features --features "$features" --bin cmux-rd --target "$target")
   slice="$build_root/$target/release/cmux-rd"
   [[ -x "$slice" ]] || { echo "error: cargo did not produce $slice" >&2; exit 1; }

@@ -54,8 +54,8 @@ required-features = ["http-server"]
 rustix = { version = "1.1.4", features = ["process"] }
 
 [profile.release]
-codegen-units = 1
-lto = "fat"
+codegen-units = 16
+lto = "thin"
 opt-level = "z"
 panic = "abort"
 strip = "symbols"

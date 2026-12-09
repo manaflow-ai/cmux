@@ -41,8 +41,8 @@ cmux-app-manifest = { path = "../../../cmux-tui/crates/cmux-app-manifest" }
 # its crash reports name functions. panic stays "unwind": the server recovers
 # poisoned locks and reports a reader thread's panic.
 [profile.release]
-lto = "fat"
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 
 [lints.rust]
 unsafe_code = "forbid"

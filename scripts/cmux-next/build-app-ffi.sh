@@ -139,15 +139,10 @@ if [[ "${CMUX_APP_FFI_PERSIST_TARGET:-0}" == 1 ]]; then
   fi
 fi
 export MACOSX_DEPLOYMENT_TARGET=14.0
-# Machine code only: Xcode's ld and nm cannot read a newer rustc's bitcode.
-# Fat LTO keeps it so: rustc itself runs the one optimization over this crate,
-# std and every dependency and writes machine code, so no bitcode reaches
-# Xcode (iroh-ffi, the app's other Rust library, ships the same way). Without
-# it every crate kept its own copy of each generic it instantiated and nothing
-# was inlined across crates. CMUX_APP_FFI_LTO=off builds the old way, for
-# scripts/measure/app-ffi-size.sh only.
-lto="${CMUX_APP_FFI_LTO:-fat}"
-case "$lto" in fat|off) ;; *) echo "error: CMUX_APP_FFI_LTO must be fat or off" >&2; exit 2 ;; esac
+# rustc performs LTO itself and emits machine code for Xcode's ld. The Cargo
+# profile defaults to thin LTO; CMUX_APP_FFI_LTO can override it for size comparisons.
+lto="${CMUX_APP_FFI_LTO:-thin}"
+case "$lto" in thin|fat|off) ;; *) echo "error: CMUX_APP_FFI_LTO must be thin, fat or off" >&2; exit 2 ;; esac
 export CARGO_PROFILE_RELEASE_LTO="$lto"
 # rustc refuses -C embed-bitcode=no together with LTO.
 if [[ "$lto" == off ]]; then
@@ -179,7 +174,7 @@ rm -rf "$out_root/slices"
 mkdir -p "$out_root/slices" "$out_root/macos"
 dylibs=() libs=()
 for target in "${targets[@]}"; do
-  echo "==> cargo build cmux-app-ffi ($target)" >&2
+  echo "==> cargo build cmux-app-ffi ($target): codegen-units=${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-16} lto=$lto" >&2
   # --print native-static-libs: the system libraries and frameworks the static
   # library needs, which the dylib's own link names (the app's link did before).
   # Cargo replays the note from its cache when nothing rebuilds.
