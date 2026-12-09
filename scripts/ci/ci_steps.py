@@ -237,12 +237,16 @@ class Step:
     key: str = "tree"  # "diff": also key the step on the change plus `key_inputs`
     key_inputs: tuple[str, ...] = ()
     reads_diff: bool = True  # False: the step's result depends on its inputs' tree, not on which paths changed
+    # False: a step that ran past its timeout is not run again alone (contended_retries). For a step whose own run is
+    # already a head pass plus a base pass: its second attempt spends the same time again and ends at the same bound.
+    contended_retry: bool = True
 
 
 TIERS = ("pr", "push")
 KEY_KINDS = ("tree", "diff")
 # Fields that never enter the real key: adding the shadow ones moved no existing key.
-UNKEYED_FIELDS = ("title", "about", "pr_scope", "remote", "inputs_from", "key", "key_inputs", "reads_diff")
+UNKEYED_FIELDS = ("title", "about", "pr_scope", "remote", "inputs_from", "key", "key_inputs", "reads_diff",
+                  "contended_retry")
 
 
 @dataclass
@@ -325,6 +329,7 @@ def parse(doc: dict) -> Table:
             key=raw.get("key", "tree"),
             key_inputs=tuple(raw.get("key_inputs", ())),
             reads_diff=raw.get("reads_diff", True),
+            contended_retry=raw.get("contended_retry", True),
         )
         if step.key not in KEY_KINDS:
             raise TableError(f"step {name}: `key` is one of {list(KEY_KINDS)}")
@@ -901,7 +906,7 @@ def run_step_once(step: Step, env: dict[str, str] | None = None, stop: threading
 def contended_retries(results: list[Result], run, out=sys.stdout) -> list[Result]:
     """RESULTS with each blocking step that ran past its timeout beside others run once more by RUN, alone: up to
     CONTENDED_RETRY_MAX of them, and none once a blocking step failed by exiting (the job is red on its own)."""
-    timed_out = [r for r in results if r.code is None and r.step.blocks and not r.skipped]
+    timed_out = [r for r in results if r.code is None and r.step.blocks and not r.skipped and r.step.contended_retry]
     if not timed_out or any(r.code not in (0, None) and r.step.blocks and not r.skipped for r in results):
         return results
     again = {id(r) for r in timed_out[:CONTENDED_RETRY_MAX]}

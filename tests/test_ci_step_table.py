@@ -2030,6 +2030,21 @@ class SetupTest(unittest.TestCase):
             self.assertEqual(code, 1, out)
             self.assertEqual(Path(tmp, "runs").read_text().split(), ["x"], out)
 
+    def test_a_step_with_contended_retry_off_is_not_run_again(self) -> None:
+        t = table('[step.two_pass]\njob = "linux"\ncontended_retry = false\nrun = "true"\n'
+                  '[step.plain]\njob = "linux"\nrun = "true"\n')
+        self.assertFalse(t.steps["two_pass"].contended_retry)
+        self.assertTrue(t.steps["plain"].contended_retry)
+        results = [ci_steps.Result(t.steps[n], None, 1.0, "") for n in ("two_pass", "plain")]
+        ran = []
+        got = ci_steps.contended_retries(results, lambda s: ran.append(s.name) or ci_steps.Result(s, 0, 0.1, ""),
+                                         io.StringIO())
+        self.assertEqual(ran, ["plain"])
+        self.assertIsNone(got[0].code)
+
+    def test_python_tests_reading_changes_has_no_contended_retry(self) -> None:
+        self.assertFalse(ci_steps.load().steps["python-tests-reading-changes"].contended_retry)
+
     def test_contended_retries_run_at_most_the_cap(self) -> None:
         t = table("".join(f'[step.s{i}]\njob = "linux"\nrun = "true"\n' for i in range(4)))
         results = [ci_steps.Result(t.steps[f"s{i}"], None, 1.0, "") for i in range(4)]
