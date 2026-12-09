@@ -25,19 +25,21 @@ nonisolated enum ChromiumPageWindowMain {
         return true
     }
 
-    /// Installs every page window rule on `pageClass`. Safe to call again.
+    /// Installs every page window rule on `pageClass`. Safe to call again. `offScreen` keeps the Space answer of its
+    /// windows that are not on screen (``ChromiumPageWindowVisibility/followParentWindow(_:offScreen:)``).
     @discardableResult
-    static func installPageRules(on pageClass: AnyClass) -> Bool {
+    static func installPageRules(on pageClass: AnyClass, offScreen: ChromiumOffScreenPageSpace? = nil) -> Bool {
         let main = keepOutOfMain(pageClass)
         let occlusion = ChromiumPageWindowOcclusion.keepOutOfOcclusionChecks(pageClass)
-        let visibility = ChromiumPageWindowVisibility.followParentWindow(pageClass)
+        let visibility = ChromiumPageWindowVisibility.followParentWindow(pageClass, offScreen: offScreen)
         return main && occlusion && visibility
     }
 
-    /// Installs the page window rules on `CefNSWindow` once CEF's classes exist.
+    /// Installs the page window rules on `CefNSWindow` once CEF's classes exist. `offScreen` is the runtime's kept
+    /// Space answer for the page windows that are not on screen.
     @discardableResult
-    static func install() -> Bool {
+    static func install(offScreen: ChromiumOffScreenPageSpace? = nil) -> Bool {
         guard let pageClass = NSClassFromString("CefNSWindow") else { return false }
-        return installPageRules(on: pageClass)
+        return installPageRules(on: pageClass, offScreen: offScreen)
     }
 }
