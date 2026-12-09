@@ -21,7 +21,7 @@ def job_block(name: str) -> str:
     return match.group(1)
 
 
-class RepublishOffSigner(unittest.TestCase):
+class FinishOffSigner(unittest.TestCase):
     def test_nightly_next_route_is_linux_off_the_signer(self) -> None:
         # #75070 folded NIGHTLY_NEXT_REPUBLISH_ON_SIGNER (set nowhere) out of the expression and #75351 moved
         # the GCP-jit label to the owned elastic one: the job now always takes the Linux publisher label.
