@@ -28,7 +28,8 @@ extension SidebarListViewComponents {
         }
         drag.group = groupDrag(drag, groupTop: first, card: cut, lead: lead, trail: trail, carried: carried)
         if cut < last - first - 0.5 { drag.lift.cap(to: card.height - (last - first - cut), fade: min(SidebarGroupDragPlan.fade, cut / 3)) }
-        // The rows whose own views ride on the card get new ones, a frame at a time (`SidebarListView+LiftRows`).
+        // The rows whose own views the list gave away get new ones, and the card's rows past its cut get theirs, a
+        // frame at a time (`SidebarListView+LiftRows`).
         fillDragRows(drag)
     }
 

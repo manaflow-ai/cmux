@@ -53,12 +53,24 @@ extension SidebarListViewComponents {
         shownDrag?.hiddenKeys.contains(key) == true
     }
 
+    /// Whether rows of held drag `drag` wait for a view its passes give them (`fillDragRows`): a row its look brought
+    /// in, a lifted row whose view the list gave away (`SidebarLiftBlockView.owed`), a row of the card past its cut
+    /// that a landing in this window can show.
+    func dragRowsWait(_ drag: Drag) -> Bool {
+        if drag.lookRowsWait { return true }
+        guard let block = drag.liftBlock else { return false }
+        return !block.owed.isEmpty || block.waits(above: SidebarListLift.landingDepth(self))
+    }
+
     /// Gives a held drag's rows the views they wait for, after each committed frame while the drag is held: first the
-    /// rows its look brought into the window (`lookRowsWait`, `fillLookRows`), then the rows whose own views its card
-    /// took (`SidebarLiftBlockView.owed`), one a frame, so no pass makes more row views than a frame has time for.
-    /// The spares wait meanwhile (`wantsSpareRow`) and go on when the last row has its view, or the drag has ended.
+    /// rows its look brought into the window (`lookRowsWait`, `fillLookRows`), then the card's rows past its cut,
+    /// then the lifted rows whose own views the list gave away (`SidebarLiftBlockView.owed`), one a frame, so no
+    /// pass makes more row views than a frame has time for. None of the last two kinds can be seen while the drag
+    /// is held; the card's come first because its landing shows them in the turn the pointer lets go, and the
+    /// lifted rows' own are for the reload that follows the drop. The spares wait meanwhile (`wantsSpareRow`) and
+    /// go on when the last row has its view, or the drag has ended.
     func fillDragRows(_ drag: Drag) {
-        guard drag.lookRowsWait || drag.liftBlock?.owed.isEmpty == false, !drag.fillScheduled else { return }
+        guard !drag.fillScheduled, dragRowsWait(drag) else { return }
         drag.fillScheduled = true
         afterFrameCommit { [weak self, weak drag] in
             guard let self else { return }
@@ -67,7 +79,11 @@ extension SidebarListViewComponents {
             drag.fillScheduled = false
             // The drag ended: its drop's reload draws the rows that still have no view.
             guard self.drag === drag else { return }
-            if drag.lookRowsWait { self.fillLookRows(drag) } else if let block = drag.liftBlock { self.refillLiftRow(block) }
+            if drag.lookRowsWait {
+                self.fillLookRows(drag)
+            } else if let block = drag.liftBlock {
+                if !block.showNext(above: SidebarListLift.landingDepth(self)) { self.refillLiftRow(block) }
+            }
             self.fillDragRows(drag)
         }
     }

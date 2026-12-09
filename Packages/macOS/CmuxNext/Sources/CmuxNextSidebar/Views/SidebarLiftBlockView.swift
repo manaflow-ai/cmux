@@ -9,7 +9,8 @@ import AppKit
 ///
 /// A row shown while the block is made (`lifting`) may ride on the list's own view of it, which draws the row
 /// already (`SidebarListView.lendRowView`): the lift then makes no row view. The list is owed a view of its own for
-/// each such row (`owed`, `SidebarListView.fillDragRows`).
+/// each such row (`owed`, `SidebarListView.fillDragRows`). The rows past the cut get views of the card's own after
+/// the lift, one a committed frame (`showNext(above:)`), so a landing finds the rows it shows.
 ///
 /// The block knows its rows by their place in it and asks for a row's frame or view when it shows the row: it keeps
 /// no value and no closure a row, so a block of 1,000 rows is made as one of 5 is (user, 2026-12-08: "an open
@@ -28,8 +29,8 @@ final class SidebarLiftBlockView: NSView {
 
     /// The block is being made (the lift's turn): `SidebarListLift.content` ends it.
     var lifting = true
-    /// The rows whose views the card took from the list, top to bottom: the list has no view of them until it
-    /// gets one again.
+    /// The lifted rows whose views the list gave away, to the card or to a row the lift brought into the window
+    /// (`SidebarListView.showLookRows`): the list has no view of them until it gets one again.
     var owed: [SidebarRowKey] = []
 
     private var rows = Rows()
@@ -74,6 +75,23 @@ final class SidebarLiftBlockView: NSView {
         let shown = Array(waiting[waiting.indexRange(in: low..<high)])
         waiting.remove(integersIn: low..<high)
         for place in shown { add(place, at: rows.frame(place)) }
+    }
+
+    /// Whether the first row without a view stands above `maxY` (the block's coordinates).
+    func waits(above maxY: CGFloat) -> Bool {
+        guard let place = waiting.first else { return false }
+        return rows.frame(place).minY < maxY
+    }
+
+    /// Gives the first row without a view its view when it stands above `maxY` (the block's coordinates): one row
+    /// of the rows a landing shows, ahead of it. False when no such row waits.
+    @discardableResult func showNext(above maxY: CGFloat) -> Bool {
+        guard let place = waiting.first else { return false }
+        let frame = rows.frame(place)
+        guard frame.minY < maxY else { return false }
+        waiting.remove(place)
+        add(place, at: frame)
+        return true
     }
 
     /// Gives every row its view (a list with no window to cut the card).

@@ -23,6 +23,9 @@ final class SidebarListDrag {
     /// Rows the drag's look brought into the window still wait for a view (`SidebarListView.showLookRows`), and the
     /// pass that gives the drag's waiting rows their views is on its way (`SidebarListView.fillDragRows`).
     var lookRowsWait = false, fillScheduled = false
+    /// The drag's first look, its lift's, was shown. The rows that one brings into the window stand where the lifted
+    /// rows were drawn a frame before: they take those rows' views and are whole at once (`SidebarListView.showLookRows`).
+    var lookShown = false
     /// A workspace card's head row height (`head`, its first lifted row):
     /// the card may carry more rows below it, but drops resolve against the
     /// head alone, as for a one-row card, so its centre can still reach a
