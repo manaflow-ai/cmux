@@ -33,7 +33,8 @@ from collections.abc import Iterable
 
 # One-job owned Linux labels: GCP JIT VMs (`cmux-gcp-<role>-jit-x64`) and the provider-agnostic `cmux-need-<role>`
 # words (cmux#76467), each a fresh 4 vCPU VM for one job. A label with a size or machine word asks for more than
-# that (highmem, build, l, xl, quiet: a whole quiet host) and is not in the class.
+# that (highmem, build, l, xl, quiet: a whole quiet host) and is not in the class. A Mac need word
+# (`cmux-need-mac15-6c`) is no Linux label: Mac jobs never spill to Namespace.
 ONE_JOB_LABEL = re.compile(r"cmux-gcp-[a-z0-9-]+-jit-x64|cmux-need-[a-z0-9-]+")
 SIZED_WORD = re.compile(r"-(?:highmem|build|l|xl|quiet)(?=-|$)")
 # Labels for nightly, deploy, release and signing work are not in the class: their jobs keep the owned label on every
@@ -78,8 +79,10 @@ def one_job(label: object) -> bool:
     import need_pools  # noqa: PLC0415  (scripts/ci)
     # A pooled need (cmux-need-mac26-6c, cmux-need-windows-4c) is no owned runner: its .github/runners.json pool maps
     # it to a carrier shape, so it has no owned queue to spill from.
-    return (bool(ONE_JOB_LABEL.fullmatch(value)) and not SIZED_WORD.search(value.removesuffix("-jit-x64"))
-            and not KEPT_WORD.search(value.removesuffix("-jit-x64")) and value not in need_pools.pools())
+    return (bool(ONE_JOB_LABEL.fullmatch(value)) and not value.startswith("cmux-need-mac")
+            and value not in need_pools.pools()
+            and not SIZED_WORD.search(value.removesuffix("-jit-x64"))
+            and not KEPT_WORD.search(value.removesuffix("-jit-x64")))
 
 
 # Queue-time routing is not here: on main no Linux runs-on reads a variable (#53905,
