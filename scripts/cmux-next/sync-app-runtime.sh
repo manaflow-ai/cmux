@@ -202,6 +202,12 @@ if [[ "$mode" == "check" ]]; then
   exit 0
 fi
 if [[ "$scope" == "store" ]]; then
+  # Unchanged packages (STORE.sig included) are left as they are: a rewrite gives store/ new
+  # mtimes, and Xcode then re-plans the CmuxNext package and recopies every resource bundle.
+  if [[ -d "$dest/store" ]] && diff -rq "$stage/store" "$dest/store" >/dev/null 2>&1; then
+    echo "sync-app-runtime: store packages unchanged"
+    exit 0
+  fi
   mkdir -p "$dest"
   rm -rf "$dest/store"
   cp -R "$stage/store" "$dest/store"

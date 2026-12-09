@@ -49,7 +49,10 @@ use serde_json::{Value, json};
 use super::super::access_cli;
 use super::super::sync_cli::{self, Back, SeedBase, SeedPulled, fetch::Shape};
 use super::pull::{keep, partial_reason};
-use cmux_cloud_start_core::moves::promote::PARTIAL_FILE;
+use cmux_cloud_start_core::moves::promote::{self as rule, Candidate, FROM_CLOUD, PARTIAL_FILE};
+use std::path::PathBuf;
+
+use super::record;
 
 /// The CLI's fetch (module docs): its line and exit code.
 pub(super) fn run(
@@ -78,6 +81,7 @@ pub(super) fn run(
         Back::Done(mut summary) => {
             if let Some(reason) = mark_partial(socket, local, remote) {
                 cmux_json::JsonSet::set(&mut summary, "partial", json!(reason));
+                keep_sources_alive(local, remote, &reason);
             }
             cmux_json::JsonSet::set(&mut summary, "folder", json!(local.display().to_string()));
             cmux_json::JsonSet::set(&mut summary, "remote_root", json!(remote));
@@ -201,4 +205,76 @@ fn mark_partial(socket: &Path, local: &Path, remote: &str) -> Option<String> {
         }
     }
     Some(reason)
+}
+
+/// Bring Back of a partial folder (option 3) refreshes the store root of the folder it came back
+/// for (RFD 0206 step 4, `sync_cli::keep_root_alive`): the pair of `local` itself, and of the old
+/// folder whose name `local` took with [`FROM_CLOUD`] ([`rule::target`]), when this Mac's record of
+/// that pair is promoted or a candidate. Never fails the fetch.
+fn keep_sources_alive(local: &Path, remote: &str, reason: &str) {
+    let now = sync_cli::now_secs();
+    for source in sources(local) {
+        let Some(kept) = record::load(&source, remote).ok().flatten() else { continue };
+        let promoted = kept.promoted.is_some();
+        let candidate = rule::candidate(true, source.exists(), Some(reason)) == Candidate::Yes;
+        if promoted || candidate || source == local {
+            let _ = sync_cli::keep_root_alive(&source, remote, now);
+        }
+    }
+}
+
+/// The folders `local` may be the Bring Back of: itself (the old path, still free), and the old
+/// path its name names, `<name> (from Cloud)` or `<name> (from Cloud) N` with that part cut.
+fn sources(local: &Path) -> Vec<PathBuf> {
+    let mut sources = vec![local.to_path_buf()];
+    let Some(name) = local.file_name().and_then(|name| name.to_str()) else { return sources };
+    let Some((old, rest)) = name.rsplit_once(&format!(" {FROM_CLOUD}")) else { return sources };
+    let numbered = rest
+        .strip_prefix(' ')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|byte| byte.is_ascii_digit()));
+    if !old.is_empty() && (rest.is_empty() || numbered) {
+        sources.push(local.with_file_name(old));
+    }
+    sources
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::sources;
+    use cmux_cloud_start_core::moves::promote::target;
+
+    #[test]
+    fn a_folder_brought_back_beside_its_old_path_names_that_path() {
+        let old = Path::new("/Users/p/widget");
+        let taken = |n: usize| {
+            move |path: &Path| {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                name == "widget"
+                    || (n >= 1 && name == "widget (from Cloud)")
+                    || (n >= 2 && name == "widget (from Cloud) 2")
+            }
+        };
+        // Every name target() picks leads back to the old folder.
+        for n in 0..3 {
+            let back = target(old, taken(n));
+            assert_eq!(sources(&back), vec![back.clone(), old.to_path_buf()], "{}", back.display());
+        }
+        // The old path, still free: only itself.
+        assert_eq!(sources(old), vec![old.to_path_buf()]);
+    }
+
+    #[test]
+    fn a_name_that_only_looks_brought_back_names_nothing_else() {
+        for name in [
+            "(from Cloud)",
+            "widget (from Cloud) x",
+            "widget (from Cloud)2",
+            "widget (from Cloud) ",
+        ] {
+            let path = PathBuf::from("/Users/p").join(name);
+            assert_eq!(sources(&path), vec![path.clone()], "{name}");
+        }
+    }
 }
