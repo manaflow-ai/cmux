@@ -464,11 +464,38 @@ class FlaggedBuilder(DedicatedBuilder):
         tree = self.kept_tree()
         tree.mkdir(parents=True)
         (tree / state.ONE_JOB_LEASE).write_text(json.dumps({'tracking': 'other', 'run': '7', 'worker': 4242}))
-        with mock.patch.object(state, 'live_worker', return_value=True), self.assertRaises(SystemExit) as refused:
+        with mock.patch.object(state, 'live_worker', return_value=True), \
+                mock.patch.dict(os.environ, {'CMUX_NIGHTLY_LEASE_WAIT_SECONDS': '0'}), \
+                self.assertRaises(SystemExit) as refused:
             state.prepare(self.workspace, self.home, self.RUNNER, 'nightly-next', 'Xcode 26.6')
         self.assertIn('held by run 7', str(refused.exception))
         with mock.patch.object(state, 'live_worker', return_value=False):
             self.assertTrue(state.prepare(self.workspace, self.home, self.RUNNER, 'nightly-next', 'Xcode 26.6'))
+
+    def test_a_second_job_waits_for_the_holder_to_end(self):
+        # Runs 48212396108 and 48227407695: the prebuild of the push before was still uploading its app; refusing at
+        # once sent the compile back to the signer, cold.
+        tree = self.kept_tree()
+        tree.mkdir(parents=True)
+        (tree / state.ONE_JOB_LEASE).write_text(json.dumps({'tracking': 'other', 'run': '7', 'worker': 4242}))
+        alive = iter([True, True, False])
+        slept = []
+        with mock.patch.dict(os.environ, {'RUNNER_TRACKING_ID': 'mine'}), \
+                mock.patch.object(state, 'live_worker', side_effect=lambda _pid: next(alive)):
+            state.take_lease(tree, wait=60, sleep=slept.append)
+        self.assertEqual(slept, [state.ONE_JOB_LEASE_POLL_SECONDS] * 2)
+        self.assertEqual(json.loads((tree / state.ONE_JOB_LEASE).read_text())['tracking'], 'mine')
+
+    def test_a_holder_that_outlives_the_wait_is_refused(self):
+        tree = self.kept_tree()
+        tree.mkdir(parents=True)
+        (tree / state.ONE_JOB_LEASE).write_text(json.dumps({'tracking': 'other', 'run': '7', 'worker': 4242}))
+        now = [0.0]
+        with mock.patch.object(state, 'live_worker', return_value=True), self.assertRaises(SystemExit) as refused:
+            state.take_lease(tree, wait=30, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
+        self.assertIn('held by run 7', str(refused.exception))
+        self.assertIn('after 30 s of waiting', str(refused.exception))
+        self.assertEqual(json.loads((tree / state.ONE_JOB_LEASE).read_text())['tracking'], 'other')
 
     def test_only_the_holder_releases_the_tree(self):
         with mock.patch.dict(os.environ, {'RUNNER_TRACKING_ID': 'mine'}):

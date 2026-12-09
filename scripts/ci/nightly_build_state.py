@@ -210,31 +210,64 @@ def live_worker(pid: int) -> bool:
     return os.path.basename(command.split(' ', 1)[0]) == 'Runner.Worker'
 
 
-def take_lease(state: Path) -> None:
-    """Hold the one-job tree for this job, under an flock of the lease file: refused while another live job
-    (its Runner.Worker still runs) holds it, so the tree is never shared concurrently. release_lease ends it."""
+# How long a job waits for the job that holds the one-job tree before it refuses (CMUX_NIGHTLY_LEASE_WAIT_SECONDS).
+# The prebuild of a newer push can meet the prebuild of the push before it, still uploading its app: runs
+# 48212396108 and 48227407695 (2026-12-09) refused at once, so nightly-next-one found no prebuilt app and compiled
+# on the signing Mac from cold instead. The holder's build is done by then and its job ends in minutes, so waiting
+# keeps the build warm and off the signing Mac; nightly-next-one waits 25 min for the prebuilt app.
+ONE_JOB_LEASE_WAIT_SECONDS = 1200
+ONE_JOB_LEASE_POLL_SECONDS = 5
+
+
+def lease_wait_seconds() -> float:
+    try:
+        return max(0.0, float(os.environ.get('CMUX_NIGHTLY_LEASE_WAIT_SECONDS', ONE_JOB_LEASE_WAIT_SECONDS)))
+    except ValueError:
+        return float(ONE_JOB_LEASE_WAIT_SECONDS)
+
+
+def try_lease(state: Path, me: dict) -> str:
+    """Take the lease for `me` now; '' when taken, else why another live job holds it."""
     import fcntl
-    me = {'tracking': os.environ.get('RUNNER_TRACKING_ID', ''), 'run': os.environ.get('GITHUB_RUN_ID', ''),
-          'worker': worker_pid()}
     with open(state / ONE_JOB_LEASE, 'a+', encoding='utf-8') as lease:
         try:
             fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise SystemExit(f'::error title=nightly build state::{state} is being taken by another job right now; '
-                             'nightly-next-one never shares its kept tree')
+            return f'{state} is being taken by another job right now'
         lease.seek(0)
         try:
             holder = json.loads(lease.read() or '{}')
         except ValueError:
             holder = {}
         if holder and holder.get('tracking') != me['tracking'] and live_worker(int(holder.get('worker') or 0)):
-            raise SystemExit(f'::error title=nightly build state::{state} is held by run {holder.get("run")} '
-                             f'(Runner.Worker {holder.get("worker")}); nightly-next-one never shares its kept tree')
+            return f'{state} is held by run {holder.get("run")} (Runner.Worker {holder.get("worker")})'
         if holder and holder.get('tracking') != me['tracking']:
             print(f'Taking {state} from run {holder.get("run")}, whose job has ended')
         lease.seek(0)
         lease.truncate()
         lease.write(json.dumps(me, sort_keys=True))
+    return ''
+
+
+def take_lease(state: Path, wait: float | None = None, sleep=time.sleep, clock=time.monotonic) -> None:
+    """Hold the one-job tree for this job, under an flock of the lease file. While another live job (its
+    Runner.Worker still runs) holds it, wait for it up to `wait` seconds, then refuse, so the tree is never shared
+    concurrently. release_lease ends it."""
+    me = {'tracking': os.environ.get('RUNNER_TRACKING_ID', ''), 'run': os.environ.get('GITHUB_RUN_ID', ''),
+          'worker': worker_pid()}
+    wait = lease_wait_seconds() if wait is None else wait
+    deadline = clock() + wait
+    said = False
+    while held := try_lease(state, me):
+        if clock() >= deadline:
+            raise SystemExit(f'::error title=nightly build state::{held} after {wait:.0f} s of waiting; '
+                             'nightly-next-one never shares its kept tree')
+        if not said:
+            print(f'::notice title=nightly build state::{held}; waiting up to {wait:.0f} s for it to end', flush=True)
+            said = True
+        sleep(ONE_JOB_LEASE_POLL_SECONDS)
+    if said:
+        print(f'Took {state} after waiting', flush=True)
 
 
 def release_lease(home: Path) -> bool:
