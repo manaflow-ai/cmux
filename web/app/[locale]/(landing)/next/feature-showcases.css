@@ -8,7 +8,7 @@
 .next-sc-banner-h {
   margin: 0 auto;
   max-width: 720px;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui,
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter Variable", system-ui,
     sans-serif;
   font-size: clamp(1.9rem, 3.6vw, 2.8rem);
   font-weight: 600;
@@ -45,7 +45,7 @@
 
 .next-sc-h {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui,
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter Variable", system-ui,
     sans-serif;
   font-size: 27px;
   font-weight: 600;
@@ -122,7 +122,7 @@
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   color: rgba(255, 255, 255, 0.92);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", system-ui, sans-serif;
   font-size: 7.5px;
   font-weight: 500;
   letter-spacing: -0.005em;
@@ -1452,7 +1452,7 @@
 
 .next-uc-title {
   margin: 0 0 30px;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui,
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter Variable", system-ui,
     sans-serif;
   font-size: 32px;
   font-weight: 600;
@@ -1583,7 +1583,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", system-ui, sans-serif;
 }
 
 .uc-imsg-out {
@@ -1692,7 +1692,7 @@
   display: flex;
   flex-direction: column;
   gap: 7px;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", system-ui, sans-serif;
 }
 
 .uc-sb-kicker {

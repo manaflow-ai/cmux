@@ -1,7 +1,7 @@
 /* Editorial architectural frame & scenic hero backdrop for /next. */
 
 .next-page {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui,
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter Variable", system-ui,
     sans-serif;
   --next-frame-line: rgba(0, 0, 0, 0.065);
   --next-surface-subtle: rgba(0, 0, 0, 0.02);
@@ -49,7 +49,7 @@
   display: inline-flex;
   align-items: baseline;
   gap: 5px;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui,
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter Variable", system-ui,
     sans-serif;
   line-height: 1;
   text-rendering: optimizeLegibility;
@@ -97,7 +97,7 @@
 .next-h1 {
   margin: 0 auto;
   max-width: 760px;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui,
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter Variable", system-ui,
     sans-serif;
   font-size: clamp(2.2rem, 4.5vw, 3.75rem);
   font-weight: 600;
