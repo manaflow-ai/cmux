@@ -1880,18 +1880,14 @@ class SupersededCommitIsNotRed(unittest.TestCase):
                 self.assertIn("needs.path_route.outputs.tree_state == 'ready'", condition)
                 self.assertIn("path_route", job["needs"])
 
-    def test_a_job_that_only_looks_once_for_the_tree_gives_no_verdict_on_a_miss(self):
-        # swift-test needs no tree to run: its CloudBringBack cases look once for it, and a miss (a superseded
-        # commit's tree is never published) is no verdict in a step of its own, never a red on the code
-        # (docs/ci/cmux-next-workflow-notes/2026-12-02-cloud-bring-back-no-verdict.md).
-        looking = [(name, index) for name, job in self.jobs().items()
-                   for index, step in enumerate(job.get("steps", []))
+    def test_no_job_looks_only_once_for_the_tree(self):
+        # The one job that looked once for the tree (swift-test's CloudBringBack cases, with a no-verdict step of
+        # their own: docs/ci/cmux-next-workflow-notes/2026-12-02-cloud-bring-back-no-verdict.md) went with Cloud v1
+        # (#76577). A job that looks once again needs that no-verdict step back, so a miss is never a red on the code.
+        looking = [name for name, job in self.jobs().items()
+                   for step in job.get("steps", [])
                    if "pin-cmux-tui.sh fetch" in step.get("run", "") and looks_once(step)]
-        self.assertEqual([name for name, _ in looking], ["swift-test"])
-        steps = self.jobs()["swift-test"]["steps"]
-        after = steps[looking[0][1] + 1]
-        self.assertEqual(after["name"], "CloudBringBack cases gave no verdict")
-        self.assertIn("required tests did not run", (ROOT / "scripts/ci/cmux-next-steps/swift-test-cloud-bring-back.sh").read_text())
+        self.assertEqual(looking, [])
 
 
 

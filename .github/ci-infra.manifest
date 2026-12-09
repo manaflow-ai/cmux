@@ -211,7 +211,7 @@ b353575c77d622c26eea41743775766871d2ce61ded38a090b0245f82e78f32a  scripts/ci/cmu
 d009a3d8047400d433df7a5be669ecec5d54b5eff6097d520444d7488d585519  scripts/ci/cmux-next-steps/checks-ui-font-the-system-font.sh
 8bcdf839a54cc7b9b02173539b60e7330840cf775f28ee1f6122fcefee0a1208  scripts/ci/cmux-next-steps/checks-ui-text-says-only-what-you-can-act-on.sh
 acd82c9261eba9a5a1a8f3743113c1df3de948d81b09f7597390c74970bf0260  scripts/ci/cmux-next-steps/checks-web-update-pointer.sh
-4dbe00bd17386c4e4101681649f259f46009aff8f0a6ac4059fd06daecb68325  scripts/ci/cmux-next-steps/classify-pull-request-paths.sh
+89c73eff32e11a6a6007c3b2160c551d8d9c280e6bbe13014af681329815c24b  scripts/ci/cmux-next-steps/classify-pull-request-paths.sh
 743503a377451aa8b706cca4b78ba130cd3d38eba2d6eed560005c9d9c40bb41  scripts/ci/cmux-next-steps/cmux-scheme-compile-build-in-tree-acpmux-for-the-app-bundle.sh
 984e1f0b553c616d149435a5c0ead4fd61f6d52b4cad69bd4f8d1ad2b4153029  scripts/ci/cmux-next-steps/cmux-scheme-compile-capture-the-fleet-build-s-ref.sh
 d5fee43a50cd10cd88af59d6c2ba6bf18872fe026813e3e2bdad9e030b7b54dc  scripts/ci/cmux-next-steps/cmux-scheme-compile-compile-the-cmux-next-dev-release-app.sh
@@ -288,13 +288,12 @@ ea8dd63835077a1c628a27db0555e5d873cdab1fb1a66d8cb083d925ba01c9d5  scripts/ci/cmu
 3113e517e228ba655add99c74330dfe38b1d34e10dc8addfcdbebd00baea653f  scripts/ci/cmux-next-steps/start-slow-checks.sh
 a88da29211dcf09469abf8b7f0dbfb998a3325c7caf1fe5dd47b3869932565b3  scripts/ci/cmux-next-steps/swift-canary-keep-swift-package-builds-on-this-owned-mac.sh
 77de15b47c4ac463db9954742638b5274bf50c6321f0106f7ebbdf685c4b19c7  scripts/ci/cmux-next-steps/swift-canary-type-check-changed-cmuxnext-targets.sh
-a89bbcab3b014640c997f092933bd1f8fc743a931bc62bc38c8a5407637370b6  scripts/ci/cmux-next-steps/swift-test-cloud-bring-back.sh
 829a98308e5731fa5af121dd5c26dad06437bd4331c13ee9e45bc79436efcb51  scripts/ci/cmux-next-steps/swift-test-find-the-main-thread-heavy-suites.sh
-432f913088a15ae4e02d3b48d1a6a8c9470772ddfe8d19408daa9a08df7889fc  scripts/ci/cmux-next-steps/swift-test-fleet-step.sh
+6133b06bfeb9535a0cfe52d90e78268bdd21e6530c0f2d0dd57c951c272f6654  scripts/ci/cmux-next-steps/swift-test-fleet-step.sh
 c90ca8259f264b56da98a68bac2434872a5fb44c556127bc8ce9dd0c2d9c4d07  scripts/ci/cmux-next-steps/swift-test-fleet-wait.sh
 74579a943a3e4c285293b4db6893ad072df7c96ca07b984c9852bc3f38b1dc16  scripts/ci/cmux-next-steps/swift-test-generated-verdict.sh
 02d8cc37f740d3487e663c467d239a470506391a2a6d3ed9c0b596f7ea3c0876  scripts/ci/cmux-next-steps/swift-test-keep-swift-package-builds-on-this-owned-mac.sh
-cd84eb976844d0f3e9f146ad5b79a2e7e8636cdfff4fd657c6bab5280e3cbbc1  scripts/ci/cmux-next-steps/swift-test-package-tests.sh
+3c23f97307bdee36f8cf6038136fc19b7733696e5e85b1e125c1ba7b08ad6d99  scripts/ci/cmux-next-steps/swift-test-package-tests.sh
 5fb4aaa41c6d211d083f22b14c5b050f84b300d100ef8d3f69cd4a8f7c908861  scripts/ci/cmux-next-steps/swift-test-replay-the-seed-s-input-times.sh
 e9c70dbefc569b9bfa2f129b96c0411a3e061dd9185b446d74605d6f9222ff22  scripts/ci/cmux-next-steps/swift-test-reuse-that-pass.sh
 580597e539c912de9f77882b4e0958ba7a6ee630d796580fb6d1471dd0dbf936  scripts/ci/cmux-next-steps/swift-test-run-control-package-tests-and-callback-regressions.sh
