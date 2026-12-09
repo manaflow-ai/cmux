@@ -204,6 +204,18 @@ def is_daemon(name: str) -> bool:
     return name == "cmux" or name.startswith("cmux-tui")
 
 
+def daemon_owner(owner: str | None) -> bool:
+    """is_daemon for a name:pid owner. On Linux the session daemon re-executes through /proc/self/exe, so its name
+    reads `exe`: its executable decides."""
+    name, _, pid = (owner or "").rpartition(":")
+    if is_daemon(name):
+        return True
+    try:
+        return name == "exe" and Path(os.readlink(f"/proc/{int(pid)}/exe")).name.startswith("cmux-tui")
+    except (OSError, ValueError):
+        return False
+
+
 def hop_summary(peer: str, headers: dict[str, str], owner: str | None = None) -> dict[str, object]:
     """Describe how a request reached the server.
 
@@ -214,8 +226,7 @@ def hop_summary(peer: str, headers: dict[str, str], owner: str | None = None) ->
     """
     seen = {k: v for k, v in headers.items() if k.lower() in PROXY_HEADERS}
     loopback = peer.startswith("127.") or peer in ("::1", "::ffff:127.0.0.1")
-    owner_name = (owner or "").rpartition(":")[0]
-    via_daemon = is_daemon(owner_name)
+    via_daemon = daemon_owner(owner)
     if seen:
         summary = "proxy headers reached the server: " + ", ".join(sorted(seen))
     elif not loopback:

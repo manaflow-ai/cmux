@@ -276,7 +276,10 @@ def capture_cli_env():
     reaches the same daemon with it. One local workspace prints it to a file."""
     path = os.path.join(SCRATCH, "terminal-env.txt")
     before = set(workspaces())
-    act("newTab", {"focus": False})
+    # This Mac's own machine, named: the tag keeps windows of earlier runs, and the most recent one can be in a
+    # Remote Space, where a plain new workspace would start on the host.
+    home = next((x.get("machine") for x in (rpc("snapshot.get").get("topology") or {}).get("sessions") or [] if x.get("home")), None)
+    act("newTab", {"focus": False, **({"machine": home} if home else {})})
     made = wait(lambda: sorted(set(workspaces()) - before), "a local workspace", 30) or []
     term = next((t["id"] for t in tabs(workspaces().get(made[0] if made else None))
                  if t.get("kind") in ("terminal", "pty")), None)
@@ -345,6 +348,19 @@ def chat_pane_of(opened, ws, before):
     note("the chat tab and its pane", opened_result=made, tab={k: tab.get(k) for k in ("id", "kind", "pane", "agent", "agent_session")},
          pane=pane, without_pane=(last.get("error"), last.get("agent_panes")))
     return None if pane == "focused" else pane, pane is not None
+
+
+def trust_then_session(pane, seconds=60):
+    """The new chat's session id; a host folder the chat has not run in asks "Trust <folder>?" first, answered here
+    with a click on Trust folder, as a person answers it."""
+    def trust_shown():
+        found = chat("query", pane=pane, selector="button")
+        return any("Trust folder" in str(e.get("text") or e.get("label") or "") for e in (found.get("elements") or []))
+    got = wait(lambda: chat_state(pane).get("sessionId") or ("trust" if trust_shown() else None), "session or trust", seconds)
+    if got == "trust" or not got:
+        note("the host folder's trust question; answering Trust folder", click=chat("click", pane=pane, text="Trust folder"))
+        got = wait(lambda: chat_state(pane).get("sessionId"), "the chat session", seconds)
+    return got
 
 
 def chat_state(pane):
@@ -574,11 +590,7 @@ def chat_lane():
         raise RuntimeError("no pane shows the chat's agent view: debug.agent_pane cannot drive it")
     state = wait(lambda: (lambda s: s if s.get("connection") else None)(chat_state(pane)), "the chat page", 60) or {}
     made = chat("new_chat", pane=pane, harness=HARNESS, cwd=REMOTE_DIR) if not state.get("sessionId") else {}
-    trust_shown = lambda: bool((chat("query", pane=pane, selector=".acpmux-trust-ask-action").get("elements")))  # noqa: E731
-    started = wait(lambda: chat_state(pane).get("sessionId") or ("trust" if trust_shown() else None), "session or trust", 60)
-    if started == "trust":
-        note("the host folder's trust question shows; answering Trust", click=chat("click", pane=pane, text="Trust"))
-        started = wait(lambda: chat_state(pane).get("sessionId"), "the chat session", 60)
+    started = trust_then_session(pane)
     note("the chat session", new_chat=made, session=started, state=chat_state(pane))
     path, word = f"{REMOTE_DIR}/chat-edit.txt", f"edited-by-chat-{random.randint(10**5, 10**6)}"
     S["ticks"], S["chat_url"] = 60, f"http://localhost:{PORT}/chat-link"
@@ -687,9 +699,7 @@ def mixed_chat():
     wait(lambda: chat_state(cpane).get("connection"), "the chat page", 60)
     if not chat_state(cpane).get("sessionId"):
         note("mixed chat new_chat", reply=chat("new_chat", pane=cpane, harness=HARNESS, cwd=REMOTE_DIR))
-    trust_shown = lambda: bool((chat("query", pane=cpane, selector=".acpmux-trust-ask-action").get("elements")))  # noqa: E731
-    if wait(lambda: chat_state(cpane).get("sessionId") or ("trust" if trust_shown() else None), "session or trust", 60) == "trust":
-        chat("click", pane=cpane, text="Trust")
+    trust_then_session(cpane)
     path, word = f"{REMOTE_DIR}/mixed-edit.txt", f"mixed-{random.randint(10**5, 10**6)}"
     sent = chat("send_prompt", pane=cpane, text=f"rs-proof: {path} {word} 3 100 {S['chat_url']}")
     said = wait(lambda: (lambda t: t if "RSPROOF-DONE" in t else None)(((chat_state(cpane).get("lastAssistant") or {}).get("text") or "")),
