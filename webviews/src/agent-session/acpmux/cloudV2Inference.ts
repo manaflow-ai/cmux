@@ -325,6 +325,8 @@ export function withLocalCmuxEntry<
   account?: string,
   offers?: readonly IncludedOffer[],
   note?: (tier: "zdr" | "retained") => IncludedNote,
+  /// The note the built-in entry's own declared models carry while no offer is known (signed out: the free lease).
+  declaredNote?: { text: string; title?: string },
 ): E[] {
   const byModel = offers ? new Map(offers.map((offer) => [offer.model, offer])) : undefined;
   const offerRow = (offer: IncludedOffer): PickerModel => {
@@ -360,7 +362,14 @@ export function withLocalCmuxEntry<
       mark: INCLUDED_MARK,
       ...(account ? { accountName: account } : {}),
     };
-    if (!offers) return [base];
+    if (!offers) {
+      if (entry.id !== BUILT_IN_CMUX_ID || !declaredNote) return [base];
+      const said = {
+        included: declaredNote.text,
+        ...(declaredNote.title ? { includedTitle: declaredNote.title } : {}),
+      };
+      return [{ ...base, models: existing.map((row) => ({ ...row, ...said })) }];
+    }
     if (entry.id === BUILT_IN_CMUX_ID) {
       // Built-in `cmux` lists every backend-offered model in backend order (all Particle models), preserving any
       // extra fields from matching catalog rows by id so none are dropped when the static catalog lists fewer.

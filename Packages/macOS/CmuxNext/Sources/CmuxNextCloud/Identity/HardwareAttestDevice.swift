@@ -19,6 +19,14 @@ public protocol HardwareAttestDevice: Sendable {
     func generateKey() async throws -> String
     func attestKey(_ keyID: String, clientDataHash: Data) async throws -> Data
     func deviceCheckToken() async throws -> Data
+    /// Signs `clientDataHash` with the attested App Attest key `keyID` (the anonymous inference lease).
+    func generateAssertion(_ keyID: String, clientDataHash: Data) async throws -> Data
+}
+
+public extension HardwareAttestDevice {
+    func generateAssertion(_ keyID: String, clientDataHash: Data) async throws -> Data {
+        throw HardwareAttestDeviceError.unsupported
+    }
 }
 
 /// Closure-backed ``HardwareAttestDevice`` adapter for injecting custom or test attestation providers.
@@ -27,17 +35,20 @@ public struct HardwareAttestDeviceAdapter: HardwareAttestDevice {
     private let _generateKey: @Sendable () async throws -> String
     private let _attestKey: @Sendable (String, Data) async throws -> Data
     private let _deviceCheckToken: @Sendable () async throws -> Data
+    private let _generateAssertion: (@Sendable (String, Data) async throws -> Data)?
 
     public init(
         isAppAttestSupported: @escaping @Sendable () -> Bool,
         generateKey: @escaping @Sendable () async throws -> String,
         attestKey: @escaping @Sendable (String, Data) async throws -> Data,
-        deviceCheckToken: @escaping @Sendable () async throws -> Data
+        deviceCheckToken: @escaping @Sendable () async throws -> Data,
+        generateAssertion: (@Sendable (String, Data) async throws -> Data)? = nil
     ) {
         self._isAppAttestSupported = isAppAttestSupported
         self._generateKey = generateKey
         self._attestKey = attestKey
         self._deviceCheckToken = deviceCheckToken
+        self._generateAssertion = generateAssertion
     }
 
     public var isAppAttestSupported: Bool { _isAppAttestSupported() }
@@ -46,6 +57,10 @@ public struct HardwareAttestDeviceAdapter: HardwareAttestDevice {
         try await _attestKey(keyID, clientDataHash)
     }
     public func deviceCheckToken() async throws -> Data { try await _deviceCheckToken() }
+    public func generateAssertion(_ keyID: String, clientDataHash: Data) async throws -> Data {
+        guard let _generateAssertion else { throw HardwareAttestDeviceError.unsupported }
+        return try await _generateAssertion(keyID, clientDataHash)
+    }
 }
 
 /// Live Apple DeviceCheck + App Attest implementation over the system singletons.
@@ -73,6 +88,15 @@ public struct AppleHardwareAttestDevice: HardwareAttestDevice {
         #if canImport(DeviceCheck)
         guard DCAppAttestService.shared.isSupported else { throw HardwareAttestDeviceError.unsupported }
         do { return try await DCAppAttestService.shared.attestKey(keyID, clientDataHash: clientDataHash) } catch { throw Self.map(error) }
+        #else
+        throw HardwareAttestDeviceError.unsupported
+        #endif
+    }
+
+    public func generateAssertion(_ keyID: String, clientDataHash: Data) async throws -> Data {
+        #if canImport(DeviceCheck)
+        guard DCAppAttestService.shared.isSupported else { throw HardwareAttestDeviceError.unsupported }
+        do { return try await DCAppAttestService.shared.generateAssertion(keyID, clientDataHash: clientDataHash) } catch { throw Self.map(error) }
         #else
         throw HardwareAttestDeviceError.unsupported
         #endif

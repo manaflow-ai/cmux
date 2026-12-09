@@ -45,6 +45,19 @@ pub const CMUX_MODELS_DEFAULT_MODEL: &str = "particle-ai/particle-1";
 pub const CMUX_MODELS_DEFAULT_MODELS: &[(&str, &str)] =
     &[(CMUX_MODELS_DEFAULT_MODEL, "Particle-1")];
 
+/// The built-in harness's `apiKeyHelper`: Settings' cmux models helper with `--inference`
+/// (`cmux auth token --inference`), which the app answers like the plain one signed in and, signed out,
+/// with this Mac's free Particle lease (about two minutes) when it offers one.
+pub fn cmux_models_inference_helper(cmux: &str) -> String {
+    format!("{} --inference", crate::byo_endpoint::cmux_models_helper(cmux))
+}
+
+/// How long the built-in harness's Claude Code keeps a token: under the free lease's two minutes, so a
+/// cached lease is never sent after it ends (the app hands one out only with more than this left).
+/// Signed in, the same helper mints an install token, so a running Claude Code asks the app about once
+/// a minute instead of every five (the price of one helper for both).
+pub const CMUX_MODELS_HELPER_TTL_MS: &str = "60000";
+
 /// The cmux platform origin for the built-in `cmux` models harness:
 /// 1. `CMUX_PLATFORM_ORIGIN` / `CMUX_PLATFORM_URL` (`platform_origin_from`), else
 /// 2. `CMUX_NEXT_CLOUD_BACKEND` matched as a known owner API, platform origin, or backend name, else
@@ -84,9 +97,10 @@ pub fn cmux_models_platform_origin(env: impl Fn(&str) -> Option<String>) -> Opti
 /// "particle must also be able to run on cmux as well... also on local"). It is the profile
 /// Settings > Agents > Add > Endpoint > cmux models writes: Claude Code (`claude` on PATH, `None`:
 /// nothing added) at `<platform>/v1/inference`, each request signed with a short-lived cmux access
-/// token through `cmux auth token` (`apiKeyHelper`), so no key or token is in the profile, an env
-/// or on disk; a signed-out person's turn is refused with the sign-in fix, and the router admits
-/// only a cmux client's token (the install grant). `platform` is the cmux platform the app runs
+/// token through `cmux auth token --inference` (`apiKeyHelper`), so no key or token is in the
+/// profile, an env or on disk. Signed out, the app answers with this Mac's free Particle lease when
+/// it offers one, else the turn is refused with the sign-in fix; the router admits only a cmux
+/// client's token (the install grant or the lease). `platform` is the cmux platform the app runs
 /// against (`CMUX_PLATFORM_ORIGIN`, which the app sets from its Cloud selection): only one of the
 /// three cmux platforms, else nothing is added (a local stack has no such router). A profile
 /// named `cmux` still wins, and the config drops this one when the person has a cmux models
@@ -113,16 +127,17 @@ pub fn add_cmux_models(
             .into_iter()
             .map(|(key, value)| (key.to_owned(), value))
             .collect();
-    env.insert(byo::CMUX_HELPER_TTL_ENV.to_owned(), byo::CMUX_HELPER_TTL_MS.to_owned());
+    // `--inference`: signed out, the app answers with this Mac's free Particle lease when it offers one.
+    env.insert(byo::CMUX_HELPER_TTL_ENV.to_owned(), CMUX_MODELS_HELPER_TTL_MS.to_owned());
     env.insert(byo::OWN_ENDPOINT_KEY.to_owned(), byo::Kind::Anthropic.marker().to_owned());
-    let settings = byo::cmux_models_settings(&byo::cmux_models_helper(cmux_cli));
+    let settings = byo::cmux_models_settings(&cmux_models_inference_helper(cmux_cli));
     found.insert(
         CMUX_MODELS_PROFILE.to_owned(),
         HarnessProfile {
             kind: HarnessKind::ClaudeStdio,
             argv: vec![claude, "--settings".into(), settings],
             env,
-            description: Some("cmux models, signed in as your cmux account".into()),
+            description: Some("cmux models, through the cmux app".into()),
             fallback: None,
             family: None,
             models: CMUX_MODELS_DEFAULT_MODELS

@@ -16271,6 +16271,270 @@
         }
       }
     },
+    "control.authToken.deviceBlocked": {
+      "comment": "auth.token refusal: this Mac may not use the free cmux models tier with no account. Never name a vendor; say this Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac can't use free cmux models without an account. Sign in to cmux to keep using them."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لهذا الـ Mac استخدام نماذج cmux المجانية بدون حساب. سجّل الدخول إلى cmux لمواصلة استخدامها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ovaj Mac ne može koristiti besplatne cmux modele bez računa. Prijavi se u cmux da ih nastaviš koristiti."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne Mac kan ikke bruge gratis cmux-modeller uden en konto. Log ind på cmux for at blive ved med at bruge dem."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Mac kann kostenlose cmux-Modelle nicht ohne Konto verwenden. Melde dich bei cmux an, um sie weiter zu nutzen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este Mac no puede usar los modelos gratuitos de cmux sin una cuenta. Inicia sesión en cmux para seguir usándolos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce Mac ne peut pas utiliser les modèles gratuits de cmux sans compte. Connectez-vous à cmux pour continuer à les utiliser."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo Mac non può usare i modelli cmux gratuiti senza un account. Accedi a cmux per continuare a usarli."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この Mac はアカウントなしで無料の cmux モデルを使えません。引き続き使うには cmux にサインインしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac នេះមិនអាចប្រើម៉ូដែល cmux ឥតគិតថ្លៃដោយគ្មានគណនីបានទេ។ ចូលទៅ cmux ដើម្បីបន្តប្រើវា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Mac은 계정 없이 무료 cmux 모델을 사용할 수 없습니다. 계속 사용하려면 cmux에 로그인하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne Macen kan ikke bruke gratis cmux-modeller uten en konto. Logg på cmux for å fortsette å bruke dem."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ten Mac nie może korzystać z darmowych modeli cmux bez konta. Zaloguj się do cmux, aby dalej z nich korzystać."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este Mac não pode usar os modelos gratuitos do cmux sem uma conta. Entre no cmux para continuar usando."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот Mac не может использовать бесплатные модели cmux без учётной записи. Войдите в cmux, чтобы продолжить."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac เครื่องนี้ใช้โมเดล cmux ฟรีโดยไม่มีบัญชีไม่ได้ ลงชื่อเข้าใช้ cmux เพื่อใช้งานต่อ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Mac, hesap olmadan ücretsiz cmux modellerini kullanamaz. Kullanmaya devam etmek için cmux'a giriş yap."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цей Mac не може користуватися безкоштовними моделями cmux без облікового запису. Увійдіть у cmux, щоб продовжити."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy Mac này không thể dùng các mô hình cmux miễn phí khi không có tài khoản. Hãy đăng nhập cmux để tiếp tục sử dụng."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 Mac 无法在没有账户的情况下使用免费的 cmux 模型。请登录 cmux 以继续使用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台 Mac 無法在沒有帳號的情況下使用免費的 cmux 模型。請登入 cmux 以繼續使用。"
+          }
+        }
+      }
+    },
+    "control.authToken.anonDeclined": {
+      "comment": "auth.token refusal: the person has not agreed to the free Particle-1 terms yet (the agreement dialog is shown now, or they chose Not Now). 'Agree and Use' is that dialog's button (cloud.anonInference.consentAgree); keep Particle-1 as written.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 runs without an account only after you agree to its terms. Send again and choose Agree and Use, or sign in to cmux."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يعمل Particle-1 بدون حساب إلا بعد موافقتك على شروطه. أرسل مرة أخرى واختر «الموافقة والاستخدام»، أو سجّل الدخول إلى cmux."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 radi bez računa tek kada prihvatiš njegove uslove. Pošalji ponovo i izaberi Prihvati i koristi ili se prijavi u cmux."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 kører kun uden konto, når du har accepteret dens vilkår. Send igen og vælg Accepter og brug, eller log ind på cmux."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 läuft ohne Konto erst, wenn du den Bedingungen zustimmst. Sende erneut und wähle „Zustimmen und verwenden“ oder melde dich bei cmux an."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 funciona sin cuenta solo después de que aceptes sus condiciones. Envía de nuevo y elige Aceptar y usar, o inicia sesión en cmux."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 fonctionne sans compte seulement après que vous avez accepté ses conditions. Envoyez à nouveau et choisissez Accepter et utiliser, ou connectez-vous à cmux."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 funziona senza account solo dopo che accetti i suoi termini. Invia di nuovo e scegli Accetta e usa, oppure accedi a cmux."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 をアカウントなしで使うには、利用条件への同意が必要です。もう一度送信して「同意して使用」を選ぶか、cmux にサインインしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 ដំណើរការដោយគ្មានគណនីបានលុះត្រាតែអ្នកយល់ព្រមលើលក្ខខណ្ឌរបស់វា។ ផ្ញើម្ដងទៀត ហើយជ្រើស យល់ព្រម និងប្រើ ឬចូលទៅ cmux។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1은 약관에 동의한 후에만 계정 없이 실행됩니다. 다시 보내고 '동의 후 사용'을 선택하거나 cmux에 로그인하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 kjører uten konto bare etter at du har godtatt vilkårene. Send på nytt og velg Godta og bruk, eller logg på cmux."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 działa bez konta dopiero po zaakceptowaniu warunków. Wyślij ponownie i wybierz Akceptuj i używaj albo zaloguj się do cmux."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Particle-1 funciona sem conta somente depois que você aceita os termos. Envie de novo e escolha Aceitar e usar, ou entre no cmux."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 работает без учётной записи только после того, как вы примете его условия. Отправьте снова и выберите «Принять и использовать» или войдите в cmux."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 ทำงานโดยไม่มีบัญชีได้หลังจากคุณยอมรับข้อกำหนดเท่านั้น ส่งอีกครั้งแล้วเลือก ยอมรับและใช้งาน หรือลงชื่อเข้าใช้ cmux"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1, hesap olmadan yalnızca koşullarını kabul ettikten sonra çalışır. Yeniden gönder ve Kabul Et ve Kullan'ı seç ya da cmux'a giriş yap."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 працює без облікового запису лише після того, як ви приймете його умови. Надішліть ще раз і виберіть «Прийняти й використовувати» або увійдіть у cmux."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 chỉ chạy không cần tài khoản sau khi bạn đồng ý với điều khoản. Hãy gửi lại và chọn Đồng ý và sử dụng, hoặc đăng nhập cmux."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有在你同意条款后，Particle-1 才能在没有账户的情况下运行。请重新发送并选择“同意并使用”，或登录 cmux。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有在你同意條款後，Particle-1 才能在沒有帳號的情況下執行。請重新傳送並選擇「同意並使用」，或登入 cmux。"
+          }
+        }
+      }
+    },
     "control.authToken.managed": {
       "comment": "auth.token refusal (cmux auth token): the device is restricted to its organization's managed team.",
       "extractionState": "manual",

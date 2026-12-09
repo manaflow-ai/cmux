@@ -66,15 +66,30 @@ extension ControlMethod {
     /// `purpose: "machine-routes"` (`cmux auth token --machine-routes`, acpmux's Auto mode) asks `mint` for the team
     /// the app makes and lists this Mac's Cloud machines in, not the active one (chat-move readback, run 46827880157: the active team had no machine, so every move to Cloud was refused
     /// `auto.no_machine` while the personal team held 18).
+    ///
+    /// `purpose: "inference"` (`cmux auth token --inference`, the built-in cmux models harness's `apiKeyHelper`) is
+    /// the same mint signed in; signed out, `anonymous` answers it with this Mac's free Particle lease (`cmuxanon_…`,
+    /// about two minutes), when the app offers one. Any other signed-out ask stays `not_signed_in`.
     public static func authToken(
         disabledFeatures: @escaping @MainActor @Sendable () -> Set<ActionFeature>,
         isSignedIn: @escaping @MainActor @Sendable () -> Bool,
-        mint: @escaping @Sendable (_ ask: AuthTokenAsk) async throws -> AuthTokenGrant
+        mint: @escaping @Sendable (_ ask: AuthTokenAsk) async throws -> AuthTokenGrant,
+        anonymous: (@Sendable () async throws -> AuthTokenGrant)? = nil
     ) -> ControlMethod {
         .async("auth.token") { call in
             let (disabled, signedIn) = await MainActor.run { (disabledFeatures(), isSignedIn()) }
             if let refusal = ControlError.policyRefusal("auth.token", disabled: disabled) { throw refusal }
-            guard signedIn else { throw authTokenError(AuthTokenRefusal(code: "not_signed_in"), team: nil) }
+            guard signedIn else {
+                guard let anonymous, call.params["purpose"]?.stringValue == inferencePurpose,
+                      call.params["team"]?.stringValue.map({ $0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? true else {
+                    throw authTokenError(AuthTokenRefusal(code: "not_signed_in"), team: nil)
+                }
+                do {
+                    return authTokenReply(try await anonymous(), now: Date())
+                } catch let refusal as AuthTokenRefusal {
+                    throw authTokenError(refusal, team: nil)
+                }
+            }
             let team = try authTokenTeam(call.params)
             let forMachineRoutes = try authTokenForMachineRoutes(call.params, team: team)
             do {
@@ -88,6 +103,8 @@ extension ControlMethod {
     /// Whether the ask is `purpose: "machine-routes"`. Any other purpose, or one beside a `team`, is `invalid_params`.
     static func authTokenForMachineRoutes(_ params: [String: JSONValue], team: String?) throws -> Bool {
         guard let raw = params["purpose"], !raw.isNull else { return false }
+        // Signed in, an inference token is the plain mint for the asked (or the app's own) team.
+        if raw.stringValue == inferencePurpose { return false }
         guard raw.stringValue == "machine-routes", team == nil else {
             throw authTokenError(AuthTokenRefusal(code: "invalid_params"), team: team)
         }
@@ -102,6 +119,9 @@ extension ControlMethod {
         }
         return team.isEmpty ? nil : team
     }
+
+    /// The `purpose` of `cmux auth token --inference`.
+    static let inferencePurpose = "inference"
 
     /// The answer: the token and what a script needs beside it, never a refresh token.
     /// `expires_at` is ISO 8601 UTC, `expires_in` whole seconds from `now`.
@@ -148,6 +168,10 @@ extension ControlMethod {
         case "unavailable":
             // retry-prompt-ok: a socket API reply to a script, which owns its own retry
             ControlStrings.text("control.authToken.unreachable", "cmux Cloud didn't answer. Try again in a moment.")
+        case "device_blocked":
+            ControlStrings.text("control.authToken.deviceBlocked", "This Mac can't use free cmux models without an account. Sign in to cmux to keep using them.")
+        case "anon_declined":
+            ControlStrings.text("control.authToken.anonDeclined", "Particle-1 runs without an account only after you agree to its terms. Send again and choose Agree and Use, or sign in to cmux.")
         case "local_failure":
             ControlStrings.text("control.authToken.localFailure", "cmux on this Mac couldn't make a token. Run cmux auth token again.")
         default:

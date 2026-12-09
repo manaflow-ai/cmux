@@ -35,6 +35,10 @@ pub(super) enum Invocation {
     },
     /// `--machine-routes`: a token for the team the app's Cloud machines are in (acpmux's Auto mode).
     MachineRoutesToken,
+    /// `--inference`: a token for cmux models (the built-in cmux models harness's `apiKeyHelper`, acpmux
+    /// `add_cmux_models`): the app's own team signed in; signed out, this Mac's free Particle lease when the app
+    /// offers one (`cmuxanon_…`, about two minutes), else the same `not_signed_in` refusal.
+    InferenceToken,
 }
 
 /// One `auth.token` answer for a process of this cmux (the link's Cloud tunnel,
@@ -257,10 +261,15 @@ pub(super) fn parse(rest: &[String]) -> Result<Invocation, UsageError> {
     };
     let mut team = None;
     let mut machine_routes = false;
+    let mut inference = false;
     let mut args = tail.iter();
     while let Some(arg) = args.next() {
         if arg == "--machine-routes" {
             machine_routes = true;
+            continue;
+        }
+        if arg == "--inference" {
+            inference = true;
             continue;
         }
         let value = if let Some(value) = arg.strip_prefix("--team=") {
@@ -274,12 +283,16 @@ pub(super) fn parse(rest: &[String]) -> Result<Invocation, UsageError> {
         };
         team = Some(value.trim().to_owned()).filter(|team| !team.is_empty());
     }
-    match (machine_routes, team) {
-        (true, Some(_)) => {
+    match (machine_routes, inference, team) {
+        (true, true, _) => {
+            Err(UsageError::new(app.unexpected_argument.replace("{value}", "--inference")))
+        }
+        (true, false, Some(_)) | (false, true, Some(_)) => {
             Err(UsageError::new(app.unexpected_argument.replace("{value}", "--team")))
         }
-        (true, None) => Ok(Invocation::MachineRoutesToken),
-        (false, team) => Ok(Invocation::Token { team }),
+        (true, false, None) => Ok(Invocation::MachineRoutesToken),
+        (false, true, None) => Ok(Invocation::InferenceToken),
+        (false, false, team) => Ok(Invocation::Token { team }),
     }
 }
 
@@ -290,6 +303,14 @@ pub(super) fn parse(rest: &[String]) -> Result<Invocation, UsageError> {
 pub(super) fn machine_routes_request() -> Map<String, Value> {
     let mut params = Map::new();
     params.insert("purpose".into(), json!("machine-routes"));
+    params
+}
+
+/// The app method's params for `--inference`: a token for cmux models, which the app answers signed out with this
+/// Mac's free lease when it offers one. An app before this refuses the purpose (`invalid_params`).
+pub(super) fn inference_request() -> Map<String, Value> {
+    let mut params = Map::new();
+    params.insert("purpose".into(), json!("inference"));
     params
 }
 
@@ -329,6 +350,7 @@ pub(super) fn run(global: &GlobalArgs, invocation: Invocation) -> i32 {
         }
         Invocation::Token { team } => request(team.as_deref()),
         Invocation::MachineRoutesToken => machine_routes_request(),
+        Invocation::InferenceToken => inference_request(),
     };
     let mut stream = match super::app::connect_command(global) {
         Ok(stream) => stream,
