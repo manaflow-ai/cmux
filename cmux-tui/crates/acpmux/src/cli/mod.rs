@@ -52,7 +52,7 @@ pub mod hook_register;
 pub mod host_agents;
 pub mod host_approvals;
 #[cfg(unix)]
-pub mod host_broker_forward;
+pub use crate::host_broker_forward;
 pub mod host_budget;
 pub mod host_candidates;
 pub mod host_enroll;
