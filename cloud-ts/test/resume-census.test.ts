@@ -115,6 +115,7 @@ test("an idle-paused machine woken by a prompt yields one resume sample with ord
     await c.prompt(t.id, "again");
     await until(() => c.resumeSamples().length > 0);
     const [s, ...more] = c.resumeSamples();
+    if (!s) throw new Error("no resume sample");
     expect(more).toEqual([]);
     expect(second!.prompts().length).toBe(1);
     expect(s).toMatchObject({ machineId, threadId: t.id, via: "prompt" });
@@ -163,10 +164,32 @@ test("a machine woken through the API yields one sample, ready at its link", asy
     };
     await c.resumeMachine(machineId);
     const [s, ...more] = await until(() => (c.resumeSamples().length ? c.resumeSamples() : undefined));
+    if (!s) throw new Error("no resume sample");
     expect(more).toEqual([]);
     expect(s).toMatchObject({ machineId, threadId: null, via: "machine" });
     expect(s.marks.linked).toBe(s.marks.ready!);
     expect(s.marks.provider_resumed).toBeLessThanOrEqual(s.marks.linked!);
+  } finally {
+    stop();
+  }
+}, 30_000);
+
+test("an agent that dials in before the provider answers still leaves the provider's mark on the sample", async () => {
+  const { app, stop } = await plane(() => {});
+  try {
+    const c = app.control;
+    const { machineId, first } = await chatOn(c);
+    await c.pauseMachine(machineId);
+    // The agent dials in while the provider's resume call is still out (the fake answers 20 ms after the ask).
+    first.alive = false;
+    later(() => fakeLink(c, machineId), 5);
+    await c.resumeMachine(machineId);
+    const s = await until(() => c.resumeSamples().find((r) => r.marks.provider_resumed !== undefined));
+    expect(c.resumeSamples().length).toBe(1);
+    expect(s).toMatchObject({ machineId, threadId: null, via: "machine" });
+    expect(s.marks.linked).toBe(s.marks.ready!);
+    expect(s.marks.provider_resumed).toBeGreaterThanOrEqual(s.marks.linked!);
+    expect(s.ready_ms).toBe(s.marks.ready!);
   } finally {
     stop();
   }
