@@ -1,0 +1,173 @@
+name: pr try publish
+run-name: pr try publish ${{ inputs.pr && format('pr {0}', inputs.pr) || github.event_name }} ${{ inputs.sha }}
+
+# Publishes a pull request head's DEV try build so `cmux app try N` installs it with no GitHub token:
+# cmux-tui/<sha>/mac-app-dev.zip and the signed cmux-tui/<sha>/mac-app-dev.json (scripts/ci/cmux-machine-channel.py
+# --purpose mac-app-dev, written once). The build itself is the fleet's DEV build of the head, which the try-build
+# scheduler (cmux-infra tools/pr-try-builds) queues for every push to an open PR into feat-cmux-next, with no request;
+# when it finishes, the scheduler dispatches this with the PR, the head and the fleet job:
+#   gh workflow run pr-try-publish.yml --repo manaflow-ai/cmux --ref feat-cmux-next -f pr=N -f sha=SHA -f job=JOB
+# Leo, 2026-12-09: "but shouldnt ci also just be able to snap it into existence".
+#
+# Two jobs, the trust split reload-build.yml's publish-mac-app keeps: `fetch` (a tailnet runner that reaches the
+# build controller, no secrets) downloads the fleet job's app zip as an artifact; `publish` (the artifacts
+# environment) runs only this workflow's own scripts, reads the zip as data, checks the app's CMUXCommit is the
+# head, then uploads and signs. Nothing here builds or runs the PR's code.
+
+on:
+  # GitHub dispatches only a workflow it knows; a push that changes this file registers it (its jobs skip).
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/pr-try-publish.yml]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "The open same-repository pull request"
+        required: true
+        type: string
+      sha:
+        description: "Its head, 40 hex: the commit the fleet built"
+        required: true
+        type: string
+      job:
+        description: "The finished fleet build job (24 hex) of that head"
+        required: true
+        type: string
+
+concurrency:
+  group: pr-try-publish-${{ inputs.sha || github.sha }}
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  fetch:
+    name: fetch the fleet try build
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (a tailnet runner that reaches the controller)
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      PR: ${{ inputs.pr }}
+      SHA: ${{ inputs.sha }}
+      JOB: ${{ inputs.job }}
+    steps:
+      - name: Check the inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[1-9][0-9]{0,6}$ ]] || { echo "::error::bad pr $PR"; exit 1; }
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad sha $SHA"; exit 1; }
+          [[ "$JOB" =~ ^[0-9a-f]{24}$ ]] || { echo "::error::bad fleet job $JOB"; exit 1; }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/fleet-client/
+            /scripts/ci/fleet_client_fetch.py
+          sparse-checkout-cone-mode: false
+      - uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+      - name: Download the app
+        shell: bash
+        env:
+          CMUX_CI_CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/try"
+          cmux-ci artifact "$JOB" "$RUNNER_TEMP/try/app.zip"
+          ls -l "$RUNNER_TEMP/try/app.zip"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pr-try-${{ inputs.sha }}
+          path: ${{ runner.temp }}/try/app.zip
+          retention-days: 1  # retention-class: handoff
+          compression-level: 0
+
+  publish:
+    name: publish and sign the try build
+    needs: [fetch]
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' }}
+    environment:
+      name: artifacts
+      deployment: false
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      COMMIT: ${{ inputs.sha }}
+    steps:
+      # The workflow's own ref, sparse: the signer, the uploader, the pointer tool and the trusted keys.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/ci/
+            /scripts/cmux-next/web-ota-pointer.py
+            /Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+      - name: Look for an earlier publication of this head
+        id: once
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$COMMIT is not a full commit sha"; exit 1; }
+          code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 60 "https://files.cmux.com/cmux-tui/$COMMIT/mac-app-dev.json?once=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true)"
+          case "$code" in
+            200) echo "exists=true" >> "$GITHUB_OUTPUT"; echo "::notice::cmux-tui/$COMMIT/mac-app-dev.json is already published" ;;
+            404) echo "exists=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::cmux-tui/$COMMIT/mac-app-dev.json could not be read (HTTP $code)"; exit 1 ;;
+          esac
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: steps.once.outputs.exists != 'true'
+        with:
+          name: pr-try-${{ inputs.sha }}
+          path: ${{ runner.temp }}/try
+      - name: Check the app's commit
+        if: steps.once.outputs.exists != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I - "$RUNNER_TEMP/try/app.zip" "$COMMIT" <<'PY'
+          import plistlib, re, sys, zipfile
+          path, commit = sys.argv[1:3]
+          with zipfile.ZipFile(path) as z:
+              plists = [n for n in z.namelist() if re.fullmatch(r"[^/]+\.app/Contents/Info\.plist", n)]
+              if len(plists) != 1:
+                  raise SystemExit(f"::error::{path} holds {len(plists)} top-level apps, not one")
+              info = plistlib.loads(z.read(plists[0]))
+          built = info.get("CMUXCommit")
+          if not isinstance(built, str) or not re.fullmatch(r"[0-9a-f]{7,40}", built) or not commit.startswith(built):
+              raise SystemExit(f"::error::the app's CMUXCommit is {built!r}, not {commit}")
+          print(f"{plists[0]} CMUXCommit {built} matches {commit}")
+          PY
+      - name: Publish and sign the try build
+        if: steps.once.outputs.exists != 'true'
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/try/app.zip"
+          work="$RUNNER_TEMP/try-sign"
+          mkdir -p "$work" && chmod 700 "$work"
+          timeout 600 python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries \
+            --cache-control "public, max-age=31536000, immutable" --file "$zip" \
+            --key "cmux-tui/$COMMIT/mac-app-dev.zip" --content-type application/zip --write-once
+          python3 scripts/ci/cmux-machine-channel.py payload --purpose mac-app-dev --commit "$COMMIT" --zip "$zip" \
+            --url "https://files.cmux.com/cmux-tui/$COMMIT/mac-app-dev.zip" --run-id "$GITHUB_RUN_ID" \
+            --out "$work/payload.json"
+          timeout 300 scripts/ci/cmux-machine-channel-point.sh "$work/payload.json" "$work" --commit-only
