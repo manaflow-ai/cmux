@@ -473,6 +473,11 @@ def browser_lane():
     send(term, f"python3 {REMOTE_DIR}/server.py --port {PORT} --root {REMOTE_DIR}/www --hop-log {REMOTE_DIR}/hop.jsonl "
                f"2>{REMOTE_DIR}/server.log & echo $! > {REMOTE_DIR}/server.pid; echo http://localhost:{PORT}/\n")
     healthy = wait(lambda: ssh(f"curl -s -m 2 http://127.0.0.1:{PORT}/healthz") == "ok", "the host server", 30)
+    if not healthy:  # the terminal's line did not run (a shell not ready yet): start it over ssh instead
+        note("the server line in the host terminal did not start it; starting it over ssh", terminal=terminal_text(term)[-400:])
+        ssh(f"cd {REMOTE_DIR} && setsid nohup python3 server.py --port {PORT} --root www --hop-log hop.jsonl "
+            f"> server.log 2>&1 < /dev/null & echo $! > {REMOTE_DIR}/server.pid")
+        healthy = wait(lambda: ssh(f"curl -s -m 2 http://127.0.0.1:{PORT}/healthz") == "ok", "the host server over ssh", 30)
     S["server_pid"] = ssh(f"cat {REMOTE_DIR}/server.pid")
     note("the host server answers on the host's loopback", ok=bool(healthy), pid=S["server_pid"])
     rpc("debug.terminal.links", {"clear": True})
@@ -545,7 +550,7 @@ def browser_lane():
 @owns("C1", "C2", "C3")
 def chat_lane():
     wrote = ssh(f"mkdir -p ~/.config/cmux/harnesses && test ! -e {HARNESS_FILE} && printf '%s\\n' 'id = \"{HARNESS}\"' "
-                f"'name = \"rs-proof stand-in\"' 'family = \"rs-proof\"' 'command = \"/usr/bin/python3\"' 'args = [\"{REMOTE_DIR}/agent.py\"]' > {HARNESS_FILE}")
+                f"'name = \"rs-proof stand-in\"' 'family = \"rs-proof\"' 'command = \"/usr/bin/python3\"' 'args = [\"{REMOTE_DIR}/agent.py\"]' > {HARNESS_FILE} && chmod go-w {HARNESS_FILE} {REMOTE_DIR}/agent.py {REMOTE_DIR}/fake_agent.py")
     S["harness_written"] = not wrote.startswith("ERROR")
     note("the stand-in harness profile on the host", written=S["harness_written"], reply=wrote,
          profile=ssh(f"cat {HARNESS_FILE}"))
@@ -571,6 +576,8 @@ def chat_lane():
     path, word = f"{REMOTE_DIR}/chat-edit.txt", f"edited-by-chat-{random.randint(10**5, 10**6)}"
     S["ticks"], S["chat_url"] = 60, f"http://localhost:{PORT}/chat-link"
     S["chat_sent"] = time.time()
+    note("the host's harness list has the stand-in", list=[l for l in ssh("~/.local/bin/cmux-tui acp harnesses 2>&1").splitlines()
+                                                          if HARNESS in l or "error" in l.lower()][:4])
     sent = chat("send_prompt", pane=pane, text=f"rs-proof: {path} {word} {S['ticks']} 500 {S['chat_url']}")
     said = wait(lambda: (lambda s: s if "agent host=" in s else None)(((chat_state(pane).get("lastAssistant") or {}).get("text") or "")),
                 "the agent's first words", 60) or ""
