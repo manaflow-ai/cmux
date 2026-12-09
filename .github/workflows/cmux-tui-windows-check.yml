@@ -195,6 +195,7 @@ on:
       - "schemas/window-registry/vectors.json"
       - "schemas/window-registry-store/vectors.json"
       - "schemas/settings/source/agent-pane-display.json"
+      - "scripts/ci/acpmux-build-features.sh"
   workflow_dispatch:
 
 concurrency:
