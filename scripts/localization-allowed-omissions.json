@@ -8750,5 +8750,13 @@
         ]
       }
     }
+  },
+  "sidebar.spaceComposer.computer.cloud": {
+    "source": "cmux Cloud",
+    "class": "brand"
+  },
+  "sidebar.spaceComposer.computer.cloud.value": {
+    "source": "cmux Cloud · %@",
+    "class": "brand"
   }
 }

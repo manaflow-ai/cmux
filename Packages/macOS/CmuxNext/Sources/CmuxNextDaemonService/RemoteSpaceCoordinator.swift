@@ -10,18 +10,21 @@ public enum SpaceComputerResolution: Sendable {
     case local(DaemonService)
     case remote(DaemonService)
     case connecting(label: String, machineID: String?)
+    /// A cmux Cloud Space (`defaults.computer`): each new workspace needs its own new machine from `environment`.
+    /// No daemon until that machine is up, so New Workspace never lands on this Mac.
+    case cloud(environment: String, label: String?)
 
     public var daemon: DaemonService? {
         switch self {
         case .local(let daemon), .remote(let daemon): daemon
-        case .connecting: nil
+        case .connecting, .cloud: nil
         }
     }
 
     public var isRemote: Bool {
         switch self {
         case .local: false
-        case .remote, .connecting: true
+        case .remote, .connecting, .cloud: true
         }
     }
 }
@@ -103,6 +106,10 @@ public final class RemoteSpaceCoordinator {
         let store = local.store
         let localSession = store.registryID
         let sessionID = targetSessionID(for: space, store: store, localSession: localSession)
+        // A session binding wins; a space without one runs on cmux Cloud when it names a Cloud environment.
+        if sessionID == nil, let computer = store.profile(space)?.defaults?.computer {
+            return .cloud(environment: computer.environment, label: computer.label)
+        }
         guard let sessionID, sessionID != localSession else { return .local(local) }
         if let remote = host.daemonForSession(sessionID) {
             if remote.connection != nil { return .remote(remote) }
@@ -129,6 +136,7 @@ public final class RemoteSpaceCoordinator {
         case .local: nil
         case .remote(let daemon): host.machineName(daemon.machineID) ?? daemon.identity?.session ?? daemon.machineID
         case .connecting(let label, _): label
+        case .cloud(let environment, let label): label ?? environment
         }
     }
 
@@ -154,6 +162,7 @@ public final class RemoteSpaceCoordinator {
             local.send("update-profile") { connection in
                 _ = try await connection.request(UpdateProfileRequest(profile: space, defaultSessionID: .set(sessionID)))
                 _ = try await connection.request(SetProfileFollowsRequest(profile: space, sessionIDs: [sessionID]))
+                try await connection.clearSpaceComputer(space)
             }
             for await saved in ObservationStream({
                 local.store.profile(space)?.defaultSessionID == sessionID && (local.store.personal.follows[space] ?? []).contains(sessionID)
@@ -180,6 +189,7 @@ public final class RemoteSpaceCoordinator {
         host.localDaemon().send("update-profile") { connection in
             _ = try await connection.request(UpdateProfileRequest(profile: space, defaultSessionID: .clear))
             _ = try await connection.request(SetProfileFollowsRequest(profile: space, sessionIDs: []))
+            try await connection.clearSpaceComputer(space)
         }
     }
 
@@ -188,7 +198,7 @@ public final class RemoteSpaceCoordinator {
     public func waitUntilReady(space: ProfileID, windowID: String?) {
         guard bindTasks[space] == nil else { return }
         switch resolution(for: space) {
-        case .local: return
+        case .local, .cloud: return
         case .remote(let daemon):
             host.onSpaceReady(space, daemon, windowID)
             return

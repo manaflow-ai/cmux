@@ -42,7 +42,16 @@ public final class RoomDefaultsUpdates {
             await previous?.value
             let current = try await connection.listPersonal().profiles.first(where: { $0.id == id })?.defaults
             let defaults = patch(current)
-            try await connection.updateProfile(id, defaults: defaults.isEmpty ? .clear : .set(defaults))
+            try await connection.updateProfile(id, defaults: defaults.isUnset ? .clear : .set(defaults))
+        }
+    }
+
+    /// Sets or clears `id`'s default computer (a Cloud Space's environment), keeping its terminal defaults.
+    public func setComputer(_ computer: SpaceComputerRecord?, of id: ProfileID, on daemon: DaemonService) {
+        apply(to: id, on: daemon) { current in
+            var defaults = current ?? ProfileDefaults()
+            defaults.computer = computer
+            return defaults
         }
     }
 }

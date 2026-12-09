@@ -35,12 +35,18 @@ final class RemoteSpaceWiring {
 
     /// The daemon New Workspace targets: `machine` (App machine id; the CLI's `--session`), else the remote
     /// computer of `space`, nil while it connects (the wait starts here; the space shows its workspaces once
-    /// the host is up). `isRemote` is true when a Remote Space asked, so a nil daemon is a refusal, never This Mac.
-    func newWorkspaceTarget(machine: ActionValue?, space: ProfileID, windowID: String?) -> (daemon: DaemonService?, isRemote: Bool) {
-        if let machine { return ((machine.targetValue?.id ?? machine.stringValue).flatMap(services.machines.daemon(machine:)), false) }
-        guard coordinator.resolution(for: space).isRemote else { return (nil, false) }
-        return (coordinator.daemonOrWait(for: space, windowID: windowID), true)
+    /// the host is up). `isRemote` is true when a Remote Space asked, so a nil daemon is a refusal, never This Mac;
+    /// `refusal` is its reason when the space says one (a cmux Cloud Space, ``CloudSpaceComputer``).
+    func newWorkspaceTarget(machine: ActionValue?, space: ProfileID, windowID: String?) -> (daemon: DaemonService?, isRemote: Bool, refusal: String?) {
+        if let machine { return ((machine.targetValue?.id ?? machine.stringValue).flatMap(services.machines.daemon(machine:)), false, nil) }
+        let resolution = coordinator.resolution(for: space)
+        guard resolution.isRemote else { return (nil, false, nil) }
+        guard case .cloud = resolution else { return (coordinator.daemonOrWait(for: space, windowID: windowID), true, nil) }
+        return (nil, true, cloudSpace.newWorkspaceRefusal(signedIn: services.cloud.isSignedIn, unavailableReason: services.cloud.unavailableReason))
     }
+
+    /// A Cloud Space's environment list and refusals, over the cmux Cloud app's ops.
+    var cloudSpace: CloudSpaceComputer { CloudSpaceComputer(op: services.cloud.appOps) }
 
     /// Which computer each Space runs on.
     private(set) lazy var coordinator = RemoteSpaceCoordinator(host: RemoteSpaceCoordinator.Host(

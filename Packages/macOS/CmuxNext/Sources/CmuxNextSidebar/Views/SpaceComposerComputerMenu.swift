@@ -26,6 +26,10 @@ public final class SpaceComposerComputerMenu: NSObject {
     private let pickLocal: () -> Void
     private let pickHost: (String) -> Void
     private let addRemote: () -> Void
+    /// A cmux Cloud environment was picked (its id; ``addCloud(_:to:registry:)``).
+    public var pickCloud: (String) -> Void = { _ in }
+    /// The cmux Cloud submenu's Sign In was picked.
+    public var signInCloud: () -> Void = {}
     /// The last built menu's rows. Its rows' target holds it weakly; the menu object keeps it.
     private(set) var registry = ActionRegistry()
 
@@ -39,7 +43,7 @@ public final class SpaceComposerComputerMenu: NSObject {
         ActionID(rawValue: "spaceComposer.computer.host.\(destination)")
     }
 
-    public func menu(isLocal: Bool, hosts: [Host], isAddingRemote: Bool) -> NSMenu {
+    public func menu(isLocal: Bool, hosts: [Host], isAddingRemote: Bool, cloud: Cloud? = nil) -> NSMenu {
         let registry = ActionRegistry()
         self.registry = registry
         let menu = NSMenu()
@@ -58,6 +62,10 @@ public final class SpaceComposerComputerMenu: NSObject {
                 item.state = host.isCurrent ? .on : .off
                 menu.addItem(item)
             }
+        }
+        if let cloud {
+            menu.addItem(.separator())
+            addCloud(cloud, to: menu, registry: registry)
         }
         menu.addItem(.separator())
         registry.register(Action(id: Self.addRemoteActionID, title: Strings.spaceComposerAddRemoteHost) { [addRemote] in addRemote() })
