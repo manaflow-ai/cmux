@@ -19,7 +19,7 @@
     renderProjects: () => renderProjects
   });
   var events_default = {
-    $comment: "The event streams an extension can subscribe to (cmux.events.on, cmux.live). An event is an invalidation with no payload: the app reads again (a stream fed from outside this machine, github.changed, may say {\"live\": bool} about its push channel). The daemon delivers a stream only to an app that may call its `reads` op with its optional `readsParams` (apps/subscriptions.rs stream_readable), so that op's scope is the stream's scope; a `reads` op whose catalog scope has a <placeholder> (integration.request) names the narrowed scope in `scope`. tools/gen-cmux-global.ts checks each `reads` against the catalog and writes the SDKs' table (cmux-extension-sdk/api.json); cmux-tui-core's routing tests check that every stream the daemon publishes is listed here.",
+    $comment: "The event streams an extension can subscribe to (cmux.events.on, cmux.live). An event named <family>.changed is an invalidation with no payload: the app reads again (a stream fed from outside this machine, github.changed, may say {\"live\": bool} about its push channel). The daemon delivers a stream only to an app that may call its `reads` op with its optional `readsParams` (apps/subscriptions.rs stream_readable), so that op's scope is the stream's scope; a `reads` op whose catalog scope has a <placeholder> (integration.request) names the narrowed scope in `scope`. A stream with a `body` (terminal.input) carries that payload and names its own `scope`, the one scope an app needs to hear it. tools/gen-cmux-global.ts checks each `reads` against the catalog and writes the SDKs' table (cmux-extension-sdk/api.json); cmux-tui-core's routing tests check that every stream the daemon publishes is listed here.",
     version: 1,
     events: {
       "workspace.changed": {
@@ -46,9 +46,23 @@
         docs: "A terminal started, ended or changed its title or folder.",
         reads: "terminal.list"
       },
+      "window_record.changed": {
+        docs: "An app window's record changed: the workspace and screen it shows, its selected tab per pane (selected_tabs, pane id -> tab id), its focused pane (focused_pane), its order (lower is further front) or whether it is open. The window's own selection, not the daemon's shared default: the focused tab is the front open record's selected_tabs[focused_pane]. Read window_record.list again.",
+        reads: "window_record.list"
+      },
+      "terminal.input": {
+        docs: `The person typed, pasted or sent keys into a terminal: input from a client attached to it (cmux's own window, the phone, a TUI) or from a connection that speaks for the person. Never the keys or the text: the body is {"terminal": "term_…", "count": n}, n being the inputs to that terminal since its last event. At most one event per terminal every 50 ms while the person types, none while they do not, and none for input an extension sends or an agent or script sends without attaching to the terminal (the activity stream's rule for the person's input). Needs only terminal_typing:read, its own scope, shown on the consent sheet. Read the terminal with terminal.get or terminal.list (terminal:read).`,
+        reads: "terminal.list",
+        scope: "terminal_typing:read",
+        body: { terminal: "string", count: "integer" }
+      },
       "agent.changed": {
         docs: "An agent's state changed (working, blocked, idle, done).",
         reads: "agent.list"
+      },
+      "media.changed": {
+        docs: "What plays changed: another track, play or pause, a seek, or new artwork.",
+        reads: "media.get"
       },
       "agent_chat.changed": {
         docs: "An agent chat was added, closed, renamed, read or changed state.",
@@ -67,6 +81,10 @@
         reads: "integration.request",
         readsParams: { provider: "github", method: "GET" },
         scope: "integration:github:read"
+      },
+      "app.storage.changed": {
+        docs: `Another of the person's devices changed this app's synced storage (an app granted storage:synced). The body is {"keys": [...]}, the keys that changed here; read them again with cmux.storage.get or cmux.storage.keys. An app with only storage:local never hears it.`,
+        reads: "app.storage.get"
       },
       "theme.changed": {
         docs: "The theme changed: the theme, app theme, theme file, theme edits, accent, hue, saturation or highlight color. Theme tones (cmux.theme) repaint on their own; read settings.get again for anything you derive from them.",
@@ -113,20 +131,56 @@
         scope: "agents:write",
         class: "mutation"
       },
+      "app.pane.close": {
+        scope: "none",
+        class: "runtime"
+      },
+      "app.pane.open": {
+        scope: "none",
+        class: "runtime"
+      },
       "app.storage.delete": {
         scope: "storage:local",
-        class: "mutation"
+        class: "mutation",
+        alsoScopes: [
+          "storage:synced"
+        ]
       },
       "app.storage.get": {
         scope: "storage:local",
-        class: "read"
+        class: "read",
+        alsoScopes: [
+          "storage:synced"
+        ]
       },
       "app.storage.keys": {
         scope: "storage:local",
-        class: "read"
+        class: "read",
+        alsoScopes: [
+          "storage:synced"
+        ]
       },
       "app.storage.set": {
         scope: "storage:local",
+        class: "mutation",
+        alsoScopes: [
+          "storage:synced"
+        ]
+      },
+      "app.view.state": {
+        scope: "none",
+        class: "runtime"
+      },
+      "appkv.delete": {
+        scope: "appkv:write",
+        class: "mutation"
+      },
+      "appkv.list": {
+        scope: "appkv:read",
+        class: "read"
+      },
+      "appkv.set": {
+        scope: "appkv:write",
         class: "mutation"
       },
       "automation.audit.list": {
@@ -421,6 +475,10 @@
         scope: "closed:write",
         class: "mutation"
       },
+      "cloud.allotment.get": {
+        scope: "cloud:read",
+        class: "read"
+      },
       "cloud.auth.status": {
         scope: "cloud:read",
         class: "read"
@@ -472,6 +530,10 @@
       "cloud.fs.write": {
         scope: "cloud:write",
         class: "mutation"
+      },
+      "cloud.machine.board": {
+        scope: "cloud:read",
+        class: "read"
       },
       "cloud.machine.connect": {
         scope: "cloud:write",
@@ -565,11 +627,23 @@
         scope: "cloud:read",
         class: "read"
       },
+      "cloud.usage.current": {
+        scope: "cloud:read",
+        class: "read"
+      },
       "cloud.vm.attention.emit": {
         scope: "cloud:execute",
         class: "mutation"
       },
       "cloud.vm.event.emit": {
+        scope: "cloud:execute",
+        class: "mutation"
+      },
+      "cloud.vm.machine.keep_warm": {
+        scope: "cloud:execute",
+        class: "mutation"
+      },
+      "cloud.vm.machine.request": {
         scope: "cloud:execute",
         class: "mutation"
       },
@@ -608,6 +682,22 @@
       "codemirror.toggle_read_only": {
         scope: "codemirror:write",
         class: "mutation"
+      },
+      "coderouter.accounts.list": {
+        scope: "coderouter:read",
+        class: "read"
+      },
+      "coderouter.detect": {
+        scope: "coderouter:read",
+        class: "read"
+      },
+      "coderouter.status": {
+        scope: "coderouter:read",
+        class: "read"
+      },
+      "coderouter.usage.get": {
+        scope: "coderouter:read",
+        class: "read"
       },
       "column.update": {
         scope: "column:write",
@@ -681,6 +771,10 @@
         scope: "diff:write",
         class: "mutation"
       },
+      "diff.comments.thread": {
+        scope: "diff:write",
+        class: "mutation"
+      },
       "diffs.cycle_variant": {
         scope: "diffs:write",
         class: "mutation"
@@ -712,6 +806,14 @@
       "domain.list": {
         scope: "domain:read",
         class: "read"
+      },
+      "effect.shake": {
+        scope: "effect:write",
+        class: "mutation"
+      },
+      "effect.sparks": {
+        scope: "effect:write",
+        class: "mutation"
       },
       "feed.adopt": {
         scope: "feed:write",
@@ -841,6 +943,18 @@
         scope: "git:external",
         class: "mutation"
       },
+      "git.review.comment": {
+        scope: "git:write",
+        class: "mutation"
+      },
+      "git.review.post": {
+        scope: "git:external",
+        class: "mutation"
+      },
+      "git.review.start": {
+        scope: "git:execute",
+        class: "mutation"
+      },
       "git.status": {
         scope: "git:read",
         class: "read"
@@ -860,6 +974,10 @@
       "git.worktree.setup": {
         scope: "git:read",
         class: "read"
+      },
+      "git.worktree.setup.run": {
+        scope: "git:execute",
+        class: "mutation"
       },
       "github.issue.comment": {
         scope: "github:external",
@@ -1043,6 +1161,14 @@
       },
       "mail.threads.peek": {
         scope: "mail:read",
+        class: "read"
+      },
+      "media.control": {
+        scope: "media:control",
+        class: "mutation"
+      },
+      "media.get": {
+        scope: "media:read",
         class: "read"
       },
       "memory_app.cycle_variant": {
@@ -1252,6 +1378,10 @@
       "participants.unban": {
         scope: "participants:write",
         class: "mutation"
+      },
+      "project.actions.list": {
+        scope: "project:read",
+        class: "read"
       },
       "project.add": {
         scope: "project:write",
@@ -1561,6 +1691,10 @@
         scope: "settings:read",
         class: "read"
       },
+      "settings.history": {
+        scope: "settings:read",
+        class: "read"
+      },
       "settings.list": {
         scope: "settings:read",
         class: "read"
@@ -1845,38 +1979,6 @@
         scope: "team:read",
         class: "read"
       },
-      "team.cloud.session.archive": {
-        scope: "team:write",
-        class: "mutation"
-      },
-      "team.cloud.session.follow": {
-        scope: "team:write",
-        class: "mutation"
-      },
-      "team.cloud.session.get": {
-        scope: "team:read",
-        class: "read"
-      },
-      "team.cloud.session.list": {
-        scope: "team:read",
-        class: "read"
-      },
-      "team.cloud.session.publish": {
-        scope: "team:write",
-        class: "mutation"
-      },
-      "team.cloud.session.reassign": {
-        scope: "team:write",
-        class: "mutation"
-      },
-      "team.cloud.session.remove": {
-        scope: "team:write",
-        class: "mutation"
-      },
-      "team.cloud.session.viewing": {
-        scope: "team:write",
-        class: "mutation"
-      },
       "team.device.compliance": {
         scope: "team:read",
         class: "read"
@@ -2006,6 +2108,10 @@
         class: "read"
       },
       "theme.scheme.from_image": {
+        scope: "theme:read",
+        class: "read"
+      },
+      "theme.slots.resolve": {
         scope: "theme:read",
         class: "read"
       },
@@ -2202,6 +2308,8 @@
       "client.metadata.update",
       "client.sizing.release",
       "client.sizing.set",
+      "cloud.allotment.set",
+      "cloud.artifacts.read",
       "cloud.billing.checkout",
       "cloud.environment.boot",
       "cloud.environment.build",
@@ -2209,13 +2317,18 @@
       "cloud.fs.remove",
       "cloud.machine.archive_delete",
       "cloud.machine.chat_access",
+      "cloud.machine.chat_secrets",
+      "cloud.machine.chief_resize",
       "cloud.machine.chief_start",
       "cloud.machine.create",
       "cloud.machine.delete",
+      "cloud.machine.fork",
       "cloud.machine.io",
       "cloud.machine.link_token",
       "cloud.machine.resize",
+      "cloud.machine.setup_desktop",
       "cloud.machine.share_chat",
+      "cloud.owner.account",
       "cloud.owner.acpmux_keyed_start",
       "cloud.owner.acpmux_person_holds",
       "cloud.owner.fork_run",
@@ -2230,6 +2343,7 @@
       "cloud.owner.handoff_wait",
       "cloud.owner.handoffs",
       "cloud.owner.harness_login_copy",
+      "cloud.owner.op",
       "cloud.owner.slack",
       "cloud.owner.slack_awake",
       "cloud.owner.turn_checkpoint",
@@ -2248,6 +2362,7 @@
       "cloud.snapshot.delete",
       "cloud.snapshot.restore",
       "cloud.surge.create",
+      "cloud.vm.agent_key_create",
       "cloud.vm.domains",
       "cloud.vm.firewall_create",
       "cloud.vm.firewall_delete",
@@ -2307,6 +2422,7 @@
       "install.rename",
       "install.revoke",
       "install.sign_out",
+      "integration.approval.approve",
       "integration.approval.get",
       "integration.complete",
       "integration.connect",
@@ -2343,10 +2459,14 @@
       "settings.edit",
       "settings.reset",
       "settings.reset_all",
+      "settings.reset_group",
+      "settings.restore",
       "settings.set",
+      "settings.undo",
       "sidebar_view.attach",
       "sso.connection.activate",
       "sso.connection.create",
+      "sso.connection.create_saml",
       "sso.connection.disable",
       "sso.connection.list",
       "sso.connection.set_secret",
@@ -2366,6 +2486,10 @@
       "team.members.remove",
       "team.models_policy.get",
       "team.models_policy.set",
+      "team.provider_key.remove",
+      "team.provider_key.set",
+      "team.provider_key.status",
+      "team.provider_key.test",
       "team_vm.rebuild",
       "team_vm.retired.delete",
       "team_vm.retired.export",
@@ -2445,7 +2569,8 @@
     Capsule,
     Rectangle,
     RoundedRectangle,
-    Line
+    Line,
+    Particles
   } = g;
   var linearGradient = g.linearGradient ?? ((colors, angle) => ({ linear: angle === undefined ? { colors: [...colors] } : { colors: [...colors], angle } }));
   var radialGradient = g.radialGradient ?? ((colors) => ({ radial: { colors: [...colors] } }));
@@ -2468,9 +2593,20 @@
     const rename = p.overlay?.rename?.trim();
     return rename || p.name || p.path.split("/").filter(Boolean).pop() || p.path;
   }
-  function letterOf(name) {
-    const match = /[\p{L}\p{N}]/u.exec(name);
-    return match ? match[0].toLocaleUpperCase() : "?";
+  function symbolOf(project) {
+    const value = `${displayName(project)} ${project.name} ${project.path}`.toLocaleLowerCase();
+    const has = (words) => words.some((word) => new RegExp(`(?:^|[\\/._\\s-])${word}(?:$|[\\/._\\s-])`, "u").test(value));
+    if (has(["web", "website", "site", "frontend", "landing"]))
+      return "globe";
+    if (has(["api", "backend", "server", "service", "daemon", "worker", "gateway"]))
+      return "server.rack";
+    if (has(["ios", "iphone", "ipad", "mobile", "android", "app"]))
+      return "iphone";
+    if (has(["note", "notes", "docs", "doc", "documentation", "blog", "journal", "readme"]))
+      return "doc.text";
+    if (has(["dotfile", "dotfiles", "config", "settings", "design", "theme", "system"]))
+      return "gearshape";
+    return "folder";
   }
   var lastUsed = (p) => Number(p.last_used_ms) || 0;
   function recent(projects, count) {
@@ -2596,13 +2732,13 @@
   function tile(p, side) {
     return ZStack([
       VStack([]).frame({ width: side, height: side }).background(colorOf(p.path)).cornerRadius(side * 0.225),
-      Text(letterOf(displayName(p))).font(Math.round(side * 0.5)).weight("semibold").color("#ffffff")
+      Icon(symbolOf(p)).size(Math.round(side * 0.5)).font(Math.round(side * 0.5)).color("#ffffff")
     ]).frame({ width: side, height: side });
   }
   function grid(projects, columns, open) {
     const rows = [];
     for (let i = 0;i < projects.length; i += columns) {
-      const cells = projects.slice(i, i + columns).map((p) => VStack({ spacing: 4, alignment: "center" }, [tile(p, TILE.small), Text(displayName(p)).font(TYPE.name).lineLimit(1)]).frame({ maxWidth: "infinity" }).onTap(() => open(p)));
+      const cells = projects.slice(i, i + columns).map((p) => VStack({ spacing: 4, alignment: "center" }, [tile(p, TILE.small), Text(displayName(p)).font(TYPE.name).lineLimit(1)]).frame({ maxWidth: "infinity" }).cursor("pointer").help(`${displayName(p)} — ${shortPath(p.path)}`).onTap(() => open(p)));
       while (cells.length < columns)
         cells.push(VStack([]).frame({ maxWidth: "infinity" }));
       rows.push(HStack({ spacing: 8, alignment: "top" }, cells).frame({ maxWidth: "infinity" }));
@@ -2618,7 +2754,7 @@
       ]),
       Spacer(),
       Text(age(Number(p.last_used_ms) || 0, now)).font(TYPE.detail).color("secondary").lineLimit(1)
-    ]).frame({ maxWidth: "infinity" }).onTap(() => open(p));
+    ]).frame({ maxWidth: "infinity" }).cursor("pointer").help(`${displayName(p)} — ${shortPath(p.path)}`).onTap(() => open(p));
   }
   function notice(text) {
     return Text(text).font(TYPE.detail).color("secondary").lineLimit(4);
