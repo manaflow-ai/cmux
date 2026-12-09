@@ -319,7 +319,7 @@ jobs:
       contents: read
     if: *nightly-decision
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-decide-comments.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: 50
     outputs:
       should_build: ${{ steps.decide.outputs.should_build }}
@@ -8589,12 +8589,24 @@ jobs:
             scripts
             .github/actions/pr-media-publish
       - *download-artifact-step
+      - name: Enable GitHub API retries for reel publication
+        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 90
+      - name: Mint a read token for clip discovery
+        id: reel-read-token
+        if: vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-app-token
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-contents: read
       - name: Find the PRs with clips
         id: clips
         continue-on-error: true
         timeout-minutes: 1
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.reel-read-token.outputs.token || github.token }}
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
         run: |
           # Only skip publication after reading the signed notes and a complete clip listing.
@@ -8616,9 +8628,6 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
               print(line, file=summary)
           PY
-      - name: Enable GitHub API retries for reel publication
-        if: steps.clips.outputs.found != 'false'
-        run: bash scripts/ci/gh_budget_wait.sh --install
       - name: Install ffmpeg
         if: steps.clips.outputs.found != 'false'
         timeout-minutes: 10
