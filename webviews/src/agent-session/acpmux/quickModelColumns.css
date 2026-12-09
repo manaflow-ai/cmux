@@ -525,7 +525,7 @@ button.acpmux-cols-profile:hover,
   font-weight: 600;
 }
 .acpmux-cols-group:first-child { padding-top: var(--ds-space-1); }
-/* A row that stays through a search or a tab and moves two rows at most glides from its old slot to
+/* A row that stays through a keystroke of the search and moves two rows at most glides from its old slot to
    its new one (QuickModelColumns flipSlots): one keyframe on one clock, instead of the one-frame jump
    when rows above it leave. A row a keystroke brings in, or moves further, fades in where it lands. */
 @keyframes acpmux-cols-flip { from { transform: translateY(var(--flip-dy, 0)); } to { transform: none; } }
