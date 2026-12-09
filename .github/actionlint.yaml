@@ -31,7 +31,7 @@ self-hosted-runner:
     - cmux-linux
     # The one-job secret JIT VM the reconciler boots per job, for jobs that
     # hold a secret (coderouter-release.yml's x64 matrix row names it bare).
-    - cmux-gcp-secret-jit-x64
+    - cmux-need-secret
     # The shared Mac runners (Xcode 26.6) every own-branch job that needs only
     # a plain Mac names, behind vars.CI_OVERFLOW_MAC.
     - cmux-mac

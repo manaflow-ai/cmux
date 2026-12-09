@@ -27,24 +27,24 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 FORK_BRANCH = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 # switch variable -> the one label it may turn off
 SWITCHES = {
-    "CI_REPAIR_SKIP_FLEET": "cmux-gcp-repair-jit-x64",
-    "CI_PR_CONTROL_SKIP_FLEET": "cmux-gcp-pr-control-jit-x64",
-    "CI_GATE_SKIP_FLEET": "cmux-gcp-gate-jit-x64",
-    "CI_SECRET_SKIP_FLEET": "cmux-gcp-secret-jit-x64",
+    "CI_REPAIR_SKIP_FLEET": "cmux-need-secret-repair",
+    "CI_PR_CONTROL_SKIP_FLEET": "cmux-need-gate-control",
+    "CI_GATE_SKIP_FLEET": "cmux-need-gate",
+    "CI_SECRET_SKIP_FLEET": "cmux-need-secret",
 }
 LEAD = re.compile(
-    r"(?:\([^()]*\) && )?vars\.(CI_[A-Z_]+_SKIP_FLEET) != '1' && '(cmux-gcp-[a-z-]+-jit-x64)' \|\| "
+    r"(?:\([^()]*\) && )?vars\.(CI_[A-Z_]+_SKIP_FLEET) != '1' && '(cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*)' \|\| "
 )
 # The queue-management jobs (sweeps, janitors, rescues) may put one operand before their JIT label: an on switch for
 # the reserved queue label, which only they name, so no PR job can take its runners (Leo-ask c-b672a25975: "what do we
 # do for ourselves? ... what do we do about this sort of situation?"). Unset, the operand is skipped and the job keeps
 # the route it had.
-QUEUE_OPERAND = "vars.CI_QUEUE_RESERVED == '1' && 'cmux-gcp-queue-jit-x64' || "
+QUEUE_OPERAND = "vars.CI_QUEUE_RESERVED == '1' && 'cmux-need-gate-queue' || "
 # The same jobs with the switch's value written out: the queue label alone.
-QUEUE_LITERAL = FORK_BRANCH + "'cmux-gcp-queue-jit-x64' }}"
+QUEUE_LITERAL = FORK_BRANCH + "'cmux-need-gate-queue' }}"
 # A job whose switch was written out: one literal one-job label after the fork branch.
-LITERAL_LEAD = re.compile(r"'(cmux-gcp-[a-z-]+-jit-x64|blacksmith-\dvcpu-ubuntu-2404)' }}$")
-QUEUE_LABEL = "cmux-gcp-queue-jit-x64"
+LITERAL_LEAD = re.compile(r"'(cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*|blacksmith-\dvcpu-ubuntu-2404|cmux-linux-\d+vcpu)' }}$")
+QUEUE_LABEL = "cmux-need-gate-queue"
 QUEUE_WORKFLOWS = frozenset({
     "ci-cla-quota-rerun.yml",
     "ci-hosted-backlog-rescue.yml",

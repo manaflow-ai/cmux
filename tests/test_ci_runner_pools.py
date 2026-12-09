@@ -330,7 +330,7 @@ class Declared(unittest.TestCase):
         self.assertNotIn("CI_SIDE_LANE_RUNNER", rescue["runs-on"])
         # The reserved queue one-job JIT label its switches resolved to, written out (2026-11-24).
         self.assertEqual(rescue["runs-on"],
-                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-queue-jit-x64' }}")
+                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-gate-queue' }}")
         self.assertIn("ephemeral-required", path.read_text())
         self.assertEqual(rescue["steps"][0]["with"]["ref"], "refs/heads/main")
         self.assertTrue((ROOT / "scripts/ci/hosted_light_rescue.py").is_file())
@@ -1115,7 +1115,7 @@ class HostedOverrideRetired(unittest.TestCase):
         value = {"linux": "blacksmith-4vcpu-ubuntu-2404"}
         self.assertEqual(runner_pools.mirror_writes(value, {"LINUX_RUNNER": "ubuntu-24.04"}, record=None),
                          [("LINUX_RUNNER", "blacksmith-4vcpu-ubuntu-2404")])
-        self.assertEqual(runner_pools.mirror_writes(value, {"LINUX_RUNNER": "cmux-gcp-lane-x64"}, record=None), [])
+        self.assertEqual(runner_pools.mirror_writes(value, {"LINUX_RUNNER": "cmux-need-hq-m"}, record=None), [])
 
     def test_the_watch_and_the_check_pass_the_variable(self) -> None:
         # Passed so a stale value is reported, never to route on it.
@@ -1980,7 +1980,7 @@ class NightlySlot(unittest.TestCase):
             self.assertIsNone(self.move(as_of=NOW - runner_pools.FLEET_GATES_MAX_AGE - dt.timedelta(seconds=1)))
         with self.subTest(case="the overflow switch owns it"):
             self.assertIsNone(self.move(owned=frozenset({self.NAME})))
-        for current in ("", "cmux-gcp-nightly-jit-x64", "mac-nightly", "glaeda-std-xcode-27.2"):
+        for current in ("", "cmux-need-secret-nightly", "mac-nightly", "glaeda-std-xcode-27.2"):
             with self.subTest(current=current):
                 rows = dict(self.ROWS, **{current: {"queued": 9, "oldest_queued_s": 9999}})
                 self.assertIsNone(self.move(rows, current=current))

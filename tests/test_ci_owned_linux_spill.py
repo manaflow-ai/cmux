@@ -44,17 +44,17 @@ def job(name: str, label: str, waited_min: float, *, status: str = "queued") -> 
 
 class LabelClass(unittest.TestCase):
     def test_the_one_job_class_is_a_pattern(self) -> None:
-        for label in ("cmux-gcp-secret-jit-x64", "cmux-gcp-gate-jit-x64", "cmux-gcp-pr-control-jit-x64",
+        for label in ("cmux-need-secret", "cmux-need-gate", "cmux-need-gate-control",
                       "cmux-need-gate", "cmux-need-secret", "cmux-need-gate-queue", "cmux-gcp-brand-new-role-jit-x64", "cmux-need-brand-new-role"):
             self.assertTrue(spill.one_job(label), label)
 
     def test_sized_and_other_labels_are_not_in_it(self) -> None:
-        for label in ("cmux-gcp-highmem-jit-x64", "cmux-need-xl", "cmux-need-l", "cmux-need-build-l",
+        for label in ("cmux-need-build-highmem", "cmux-need-xl", "cmux-need-l", "cmux-need-build-l",
                       "cmux-need-build-highmem", "cmux-need-quiet-m", "cmux-fleet-linux-x64", "cmux-linux",
-                      "cmux-linux-4vcpu", "cmux-gcp-nightly-x64", "blacksmith-4vcpu-ubuntu-2404", "ubuntu-24.04",
+                      "cmux-linux-4vcpu", "cmux-need-xl", "blacksmith-4vcpu-ubuntu-2404", "ubuntu-24.04",
                       "nscloud-ubuntu-24.04-amd64-4x16", "glaeda-linux-arm64", "",
                       # nightly, deploy, release and signing labels keep their jobs owned on every attempt
-                      "cmux-gcp-nightly-jit-x64", "cmux-need-secret-nightly", "cmux-need-secret-deploy",
+                      "cmux-need-secret-nightly", "cmux-need-secret-nightly", "cmux-need-secret-deploy",
                       "cmux-need-secret-release", "cmux-need-sign"):
             self.assertFalse(spill.one_job(label), label)
 
@@ -80,12 +80,12 @@ class LabelClass(unittest.TestCase):
 
 class Rung(unittest.TestCase):
     def test_a_tail_label_is_written_bare_so_it_still_leads_with_its_jit_label(self) -> None:
-        before = FORK + "'cmux-gcp-secret-jit-x64' }}"
+        before = FORK + "'cmux-need-secret' }}"
         after = spill.rewrite_runs_on(before, SHAPE)
-        self.assertEqual(after, FORK + "github.run_attempt == 1 && 'cmux-gcp-secret-jit-x64' || "
+        self.assertEqual(after, FORK + "github.run_attempt == 1 && 'cmux-need-secret' || "
                                        "'nscloud-ubuntu-24.04-amd64-4x16' }}")
         self.assertTrue(secret_jit.leads_with_jit(after))
-        self.assertTrue(spill.spills_on_rerun(after, "cmux-gcp-secret-jit-x64"))
+        self.assertTrue(spill.spills_on_rerun(after, "cmux-need-secret"))
         self.assertEqual(spill.rewrite_runs_on(after, SHAPE), after, "the rewrite is idempotent")
 
     def test_an_inner_label_is_parenthesized(self) -> None:
@@ -96,11 +96,11 @@ class Rung(unittest.TestCase):
         self.assertTrue(spill.spills_on_rerun(after, "cmux-need-gate"))
 
     def test_a_label_named_twice_spills_only_when_both_are_guarded(self) -> None:
-        half = FORK + "github.ref == 'refs/heads/main' && 'cmux-gcp-gate-jit-x64' || " \
-                      "github.run_attempt == 1 && 'cmux-gcp-gate-jit-x64' || 'nscloud-ubuntu-24.04-amd64-4x16' }}"
-        self.assertFalse(spill.spills_on_rerun(half, "cmux-gcp-gate-jit-x64"))
-        self.assertEqual(spill.unguarded(half), ["cmux-gcp-gate-jit-x64"])
-        self.assertTrue(spill.spills_on_rerun(spill.rewrite_runs_on(half, SHAPE), "cmux-gcp-gate-jit-x64"))
+        half = FORK + "github.ref == 'refs/heads/main' && 'cmux-need-gate' || " \
+                      "github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-4x16' }}"
+        self.assertFalse(spill.spills_on_rerun(half, "cmux-need-gate"))
+        self.assertEqual(spill.unguarded(half), ["cmux-need-gate"])
+        self.assertTrue(spill.spills_on_rerun(spill.rewrite_runs_on(half, SHAPE), "cmux-need-gate"))
 
     def test_a_blacksmith_spill_is_not_a_spill(self) -> None:
         runs_on = FORK + "github.run_attempt == 1 && 'cmux-need-gate' || 'blacksmith-4vcpu-ubuntu-2404' }}"
@@ -197,8 +197,8 @@ class BacklogPass(unittest.TestCase):
         self.dir = Path(self.tmp.name)
         (self.dir / "gate.yml").write_text(
             "jobs:\n  gate:\n    name: gate\n    runs-on: " + FORK
-            + "github.run_attempt == 1 && 'cmux-gcp-gate-jit-x64' || 'nscloud-ubuntu-24.04-amd64-4x16' }}\n"
-            "  old:\n    name: old\n    runs-on: " + FORK + "'cmux-gcp-gate-jit-x64' }}\n")
+            + "github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-4x16' }}\n"
+            "  old:\n    name: old\n    runs-on: " + FORK + "'cmux-need-gate' }}\n")
         self.changed = NOW - dt.timedelta(hours=1)
         self.routes = rescue.RerunRoutes({"main": self.dir}, None, spill_since=lambda base, wf: self.changed)
 
@@ -211,38 +211,38 @@ class BacklogPass(unittest.TestCase):
                 "pull_requests": [{"number": 7, "base": {"ref": "main"}}]}
 
     def test_ten_minutes_alone_on_the_label_is_stalled(self) -> None:
-        self.assertTrue(rescue.backlog_stalled(job("gate", "cmux-gcp-gate-jit-x64", 10), NOW))
-        self.assertFalse(rescue.backlog_stalled(job("gate", "cmux-gcp-gate-jit-x64", 9), NOW))
+        self.assertTrue(rescue.backlog_stalled(job("gate", "cmux-need-gate", 10), NOW))
+        self.assertFalse(rescue.backlog_stalled(job("gate", "cmux-need-gate", 9), NOW))
         self.assertTrue(rescue.backlog_stalled(job("gate", "cmux-need-gate", 12), NOW))
         self.assertFalse(rescue.backlog_stalled(job("gate", "cmux-need-gate", 40, status="in_progress"), NOW))
         self.assertFalse(rescue.backlog_stalled(job("big", "cmux-need-xl", 40), NOW))
 
     def test_a_run_created_after_the_rung_moves(self) -> None:
         spills = self.routes.spills_for_run(self.run_of(NOW - dt.timedelta(minutes=20)))
-        stuck = [job("gate", "cmux-gcp-gate-jit-x64", 15)]
+        stuck = [job("gate", "cmux-need-gate", 15)]
         self.assertTrue(spills(stuck[0]))
         self.assertEqual(rescue.backlog_rerun_moves(stuck, "gate.yml", spills), "")
 
     def test_a_run_created_before_the_rung_stays_its_re_run_reuses_its_commit(self) -> None:
         spills = self.routes.spills_for_run(self.run_of(self.changed - dt.timedelta(minutes=1)))
-        stuck = [job("gate", "cmux-gcp-gate-jit-x64", 90)]
-        self.assertEqual(rescue.backlog_rerun_moves(stuck, "gate.yml", spills), "cmux-gcp-gate-jit-x64")
+        stuck = [job("gate", "cmux-need-gate", 90)]
+        self.assertEqual(rescue.backlog_rerun_moves(stuck, "gate.yml", spills), "cmux-need-gate")
 
     def test_a_job_without_the_rung_stays(self) -> None:
         spills = self.routes.spills_for_run(self.run_of(NOW - dt.timedelta(minutes=20)))
-        stuck = [job("old", "cmux-gcp-gate-jit-x64", 15)]
+        stuck = [job("old", "cmux-need-gate", 15)]
         self.assertFalse(spills(stuck[0]))
-        self.assertEqual(rescue.backlog_rerun_moves(stuck, "gate.yml", spills), "cmux-gcp-gate-jit-x64")
+        self.assertEqual(rescue.backlog_rerun_moves(stuck, "gate.yml", spills), "cmux-need-gate")
 
     def test_an_unread_change_date_never_moves(self) -> None:
         routes = rescue.RerunRoutes({"main": self.dir}, None, spill_since=lambda base, wf: None)
         spills = routes.spills_for_run(self.run_of(NOW - dt.timedelta(minutes=20)))
-        self.assertFalse(spills(job("gate", "cmux-gcp-gate-jit-x64", 15)))
+        self.assertFalse(spills(job("gate", "cmux-need-gate", 15)))
 
     def test_the_legacy_moved_label_keeps_its_workflow_exception(self) -> None:
-        stuck = [job("hop", "cmux-gcp-pr-control-jit-x64", 40)]
+        stuck = [job("hop", "cmux-need-gate-control", 40)]
         self.assertEqual(rescue.backlog_rerun_moves(stuck, "cmux-next.yml"), "")
-        self.assertEqual(rescue.backlog_rerun_moves(stuck, "other.yml"), "cmux-gcp-pr-control-jit-x64")
+        self.assertEqual(rescue.backlog_rerun_moves(stuck, "other.yml"), "cmux-need-gate-control")
 
     def test_namespace_busy_vcpus_count_each_busy_runners_shape(self) -> None:
         class Client:
@@ -262,8 +262,8 @@ class BacklogPass(unittest.TestCase):
 
     def test_a_spill_asks_namespace_for_its_shapes_cores(self) -> None:
         cost = self.routes.spill_cores_for_run(self.run_of(NOW - dt.timedelta(minutes=20)))
-        self.assertEqual(cost(job("gate", "cmux-gcp-gate-jit-x64", 15)), 4)
-        self.assertEqual(cost(job("old", "cmux-gcp-gate-jit-x64", 15)), 0)
+        self.assertEqual(cost(job("gate", "cmux-need-gate", 15)), 4)
+        self.assertEqual(cost(job("old", "cmux-need-gate", 15)), 0)
 
     def test_last_change_reader_reads_once_per_file(self) -> None:
         calls = []

@@ -47,10 +47,10 @@ ADMIT_COMMAND = (
     '--out "$RUNNER_TEMP/nightly-sign-source"'
 )
 # Literal labels only (no variable moves the job): a fork the hosted image; a first attempt the
-# one-job JIT nightly VM (cmux-gcp-nightly-jit-x64: ephemeral, no ingress, deleted after its job),
+# one-job JIT nightly VM (cmux-need-secret-nightly: ephemeral, no ingress, deleted after its job),
 # so the nightly's sign path does not queue behind vendor pools; a re-run the one-job secret JIT VM.
 LINUX_RUNNER = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                "github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}")
+                "github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-secret' }}")
 # The shared GitHub API call log hook (#49486): BASH_ENV loads the checkout's env.sh, else the same files at a pinned commit.
 API_CALL_LOG_ENV = "scripts/ci/api_call_log/env.sh"
 API_CALL_LOG_URL = re.compile(r"^https://raw\.githubusercontent\.com/manaflow-ai/cmux/[0-9a-f]{40}/scripts/ci/api_call_log/\$x$")
