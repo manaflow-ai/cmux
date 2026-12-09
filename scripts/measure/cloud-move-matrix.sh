@@ -137,6 +137,18 @@ for h in ${harness//,/ }; do
   fi
   echo "CMM harness $h installed: $(tail -n 1 "$out/harness-install-$h.log")"
 done
+# Codex's Cloud sign-in, before the copy's daemon starts: the stub's made-up ChatGPT login imported into the copy's
+# acpmux home as a Cloud-serving connection (codex-stub-home.py cloud-login). Without it run 48257106572 refused 9 of
+# 10 Codex moves to Cloud "team unreachable ... not signed in". A refusal is printed and the rows run on as before.
+if [[ ",$harness," == *",codex,"* && -z "$install_fail" ]]; then
+  # The copy's acpmux home: cli-env names it only for a --fresh copy; otherwise the managed install's path is under it.
+  login_home="${ACPMUX_HOME:-}"
+  if [[ -z "$login_home" ]]; then
+    login_home="$(tail -n 1 "$out/harness-install-codex.log" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path") or "")' 2>/dev/null || true)"
+    [[ "$login_home" == */codex-runtime/* ]] && login_home="${login_home%%/codex-runtime/*}" || login_home=""
+  fi
+  echo "CMM codex Cloud login (home ${login_home:-none}): $(ACPMUX_HOME="$login_home" python3 scripts/measure/codex-stub-home.py cloud-login "$app" 2>&1 | tail -n 1)"
+fi
 launch_env=()
 [[ -n "${CMUX_NEXT_CLOUD_BACKEND:-}" ]] && launch_env=(--env "CMUX_NEXT_CLOUD_BACKEND=$CMUX_NEXT_CLOUD_BACKEND")
 "$side" launch "$name" ${launch_env[@]+"${launch_env[@]}"} -- --skip-onboarding >&2 || exit 3
@@ -277,6 +289,14 @@ else
 fi
 if [[ "$status" != 0 ]]; then
   while IFS= read -r log; do [[ -f "$log" ]] && tail -n 400 "$log" >"$out/$(basename "$log")"; done < <("$side" logs "$name")
+  # The copy's agent daemon: why a turn never ended or a move was refused (run 48251194150 kept the app's logs only).
+  # A cmux-ci step's HOME is its own folder, but the app keeps its acpmux home under the account's (side-instance.sh
+  # cli-env): run 48264688618 globbed only "$HOME" and kept no daemon log.
+  account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')"
+  for log in "$HOME"/.acpmux/builds/*"$name"*/daemon.log "$account"/.acpmux/builds/*"$name"*/daemon.log \
+    ${ACPMUX_HOME:+"$ACPMUX_HOME/daemon.log"}; do
+    [[ -f "$log" ]] && tail -n 600 "$log" >"$out/acpmux-$(basename "$(dirname "$log")").log"
+  done
 fi
 rm -f "$out/token-store-path"
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null || true
