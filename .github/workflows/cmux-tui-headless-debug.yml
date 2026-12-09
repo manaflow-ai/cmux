@@ -59,12 +59,27 @@ env:
   CMUX_GHOSTTY_VT_ZIG_CPU: baseline
 
 jobs:
+  # One run per 30-minute window on the feat-cmux-next tip (base-coalesce.yml, RFD 0200 tier 3): the first push of
+  # each window runs the job, covering every push since; the other pushes' run reports it skipped, with no runner
+  # taken. Pull requests and dispatches are unchanged (the coalesce job runs on push only).
+  # vars.CMUX_TUI_HEADLESS_DEBUG_COALESCE = '0' runs every push again.
+  coalesce:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
+    permissions:
+      actions: read
+    uses: ./.github/workflows/base-coalesce.yml
+    with:
+      key: cmux-tui-headless-debug
+      hold_minutes: 30
+      no_coalesce: ${{ format('{0}', vars.CMUX_TUI_HEADLESS_DEBUG_COALESCE) == '0' }}
+
   build:
     name: headless debug cmux-tui
     # A feat-cmux-next push saves the cargo build to R2; only next-cache-writer holds the write credentials, and its
     # deployment branches are feat-cmux-next only (tests/test_ci_pull_request_caches_are_read_only.py).
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
-    if: github.repository_owner == 'manaflow-ai'
+    needs: coalesce
+    if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && (github.repository_owner == 'manaflow-ai') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 30
     env:
