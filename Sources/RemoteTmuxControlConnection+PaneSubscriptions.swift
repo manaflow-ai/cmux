@@ -325,7 +325,8 @@ extension RemoteTmuxControlConnection {
     /// ``paneForegroundStates`` so the synchronous consumers (batch close,
     /// workspace close, quit warning) get the freshness for free. `completion` is
     /// called exactly once, on the main actor; `nil` means the query could not be
-    /// issued or the stream reset first (caller falls back to the cache).
+    /// issued, the stream reset first, or the stream stopped answering (caller
+    /// falls back to the cache).
     func queryWindowActivity(windowId: Int, completion: @escaping ([Int: PaneForegroundState]?) -> Void) {
         sendActivityQuery(Self.windowActivityQueryCommand(windowId: windowId), completion: completion)
     }
@@ -341,7 +342,10 @@ extension RemoteTmuxControlConnection {
     func sendActivityQuery(
         _ command: String, completion: @escaping ([Int: PaneForegroundState]?) -> Void
     ) {
-        guard connectionState == .connected else {
+        // A stream that stopped answering and is left to resume by itself (see
+        // handleUnansweredStream) cannot answer before the close decision is
+        // needed, so that decision is made on the cache, as on a dead stream.
+        guard connectionState == .connected, unansweredSince == nil else {
             completion(nil)
             return
         }
@@ -374,15 +378,23 @@ extension RemoteTmuxControlConnection {
     }
 
 
+    /// Answers every in-flight close-time activity query with `nil`, so each close
+    /// decision proceeds on the cached state. Each query keeps its place in the
+    /// command queue: a reply that arrives later is consumed there and dropped,
+    /// because no completion is left for it, and the replies after it stay
+    /// matched to their own commands.
+    func releasePendingActivityQueriesToCache() {
+        guard !activityQueryCompletions.isEmpty else { return }
+        let completions = Array(activityQueryCompletions.values)
+        activityQueryCompletions.removeAll()
+        for completion in completions { completion(nil) }
+    }
+
     /// Fails every in-flight activity query — called whenever the control stream
     /// becomes unusable (reconnect begins, deliberate stop, genuine `%exit`), so
     /// a pending close decision falls back to the cached classification.
     func failPendingActivityQueries() {
-        if !activityQueryCompletions.isEmpty {
-            let completions = Array(activityQueryCompletions.values)
-            activityQueryCompletions.removeAll()
-            for completion in completions { completion(nil) }
-        }
+        releasePendingActivityQueriesToCache()
         // Raw-line queries share the stream's fate: fail them here too so a
         // coordinator awaiting a reorder/quit verification never hangs on reset.
         if !rawQueryCompletions.isEmpty || !rawQueryTimeoutTasks.isEmpty {
@@ -396,9 +408,10 @@ extension RemoteTmuxControlConnection {
 
     /// Sends `command` and awaits its `%end` reply lines, giving up after `timeout`
     /// seconds instead of awaiting forever. Only callers that pass
-    /// `reconnectOnTimeout` drop and re-establish the control stream on timeout;
-    /// others just resolve this one query so a slow quit/new-workspace command does
-    /// not flap an otherwise healthy stream.
+    /// `reconnectOnTimeout` treat a timeout as a stream that stopped answering (see
+    /// ``handleUnansweredStream(cause:)``, which replaces it unless the transport
+    /// resumes its own stream); others just resolve this one query so a slow
+    /// quit/new-workspace command does not flap an otherwise healthy stream.
     ///
     /// A `%error` reply is reported as `.error`, separately from `.unanswered`. The
     /// two say opposite things about the stream: the server that answers `%error`
@@ -422,12 +435,15 @@ extension RemoteTmuxControlConnection {
                 rawQueryCompletions.removeValue(forKey: token)?(.unanswered)
                 return
             }
+            let wait = rawQueryTimeoutWait
             rawQueryTimeoutTasks[token] = Task { @MainActor [weak self] in
-                await RemoteTmuxRetryDelay.wait(milliseconds: Int(max(0, timeout) * 1_000))
+                await wait(timeout)
                 guard !Task.isCancelled, let self,
                       let completion = self.rawQueryCompletions.removeValue(forKey: token) else { return }
                 self.rawQueryTimeoutTasks.removeValue(forKey: token)
-                if reconnectOnTimeout { self.beginReconnecting() }
+                if reconnectOnTimeout {
+                    self.handleUnansweredStream(cause: "raw-query-timeout after=\(Int(timeout))s")
+                }
                 completion(.unanswered)
             }
         }
