@@ -1,7 +1,7 @@
 // l10n-allow-file: bench fixture, not shipped UI.
 // The page bench/idle-frame-sources.bench.ts measures: the agent pane's always-on page parts that can draw while
 // nothing changes, on the pane's own stylesheets: the flicker detector (its batches go nowhere), the page-key
-// mark, the Chief dock with its mascot, and one label whose text changes once a second (a minute label or a
+// mark, the Chief dock, and one label whose text changes once a second (a minute label or a
 // presence row: the DOM change a chat at rest still gets).
 import "../../src/agent-session/acpmux/mount";
 import { createRoot } from "react-dom/client";

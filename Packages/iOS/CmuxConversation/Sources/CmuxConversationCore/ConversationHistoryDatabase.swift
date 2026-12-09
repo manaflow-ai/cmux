@@ -260,10 +260,14 @@ final class ConversationHistoryDatabase {
         try exec("PRAGMA incremental_vacuum")
     }
 
-    /// What is stored of a message: no image bytes picked on the phone (the server has them).
+    /// What is stored of a message: no image bytes picked on the phone and no video poster (the
+    /// server has them; a poster is read again with the page).
     static func stored(_ message: ConversationMessage) -> ConversationMessage {
         var message = message
-        for index in message.attachments.indices { message.attachments[index].localData = nil }
+        for index in message.attachments.indices {
+            message.attachments[index].localData = nil
+            message.attachments[index].video?.poster = nil
+        }
         return message
     }
 

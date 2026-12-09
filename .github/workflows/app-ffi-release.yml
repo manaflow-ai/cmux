@@ -74,7 +74,6 @@ on:
       - "cmux-tui/crates/cmux-browser-rules/**"
       - "cmux-tui/crates/cmux-app-closed-tabs/**"
       - "cmux-tui/crates/cmux-app-workspace-creation/**"
-      - "cmux-tui/crates/cmux-cloud-tasks/**"
       - "cmux-tui/crates/cmux-config/**"
       - "cmux-tui/crates/cmux-home-rules/**"
       - "cmux-tui/crates/cmux-cookie-sync/**"
@@ -112,6 +111,7 @@ on:
       - "cmux-tui/crates/cmux-rd-ffi/**"
       - "cmux-tui/crates/cmux-sdk-ffi/**"
       - "cmux-tui/crates/cmux-sign-clone-sweep/**"
+      - "cmux-tui/crates/cmux-signed-envelope/**"
       - "cmux-tui/crates/cmux-app-feed/**"
       - "cmux-tui/crates/cmux-feed-push-core/**"
       - "cmux-tui/bindings/rust/**"
@@ -155,6 +155,8 @@ on:
       # cmux-cloud-start-core's client_ops_catalog_tests.rs names "/tests/" (a path filter), which check-app-ffi-pin.sh
       # --list-excluded reads as naming its tests/ (app_ffi_pin.py not_built), so that directory stays an input.
       - "cmux-tui/crates/cmux-cloud-start-core/tests/**"
+      # cmux-signed-envelope's hybrid_tests.rs includes tests/fixtures/production_ml_dsa_87_partner.json.
+      - "cmux-tui/crates/cmux-signed-envelope/tests/**"
   workflow_dispatch:
     inputs:
       rescue:
@@ -697,7 +699,7 @@ jobs:
     # !cancelled(): the placement is an ancestor, and a failed placement must
     # not skip what follows a build that ran past it.
     if: ${{ !cancelled() && needs.build.result == 'success' && github.ref == 'refs/heads/feat-cmux-next' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 45
     continue-on-error: true
     permissions:

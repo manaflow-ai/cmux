@@ -1,20 +1,31 @@
 /* The task-list checkbox shared by agent replies and the markdown page. Keep the control a
-   visual mark: task lists do not expose a browser checkbox or a hover affordance. */
+   visual mark: task lists do not expose a browser checkbox or a hover affordance.
+
+   It is drawn like a native macOS checkbox at the size of the text beside it: a quiet filled box
+   when open, the accent with the on-accent check when done. Size, corner and check scale with the
+   item's font size (14 px at 16 px text, never smaller than 14 px), so a larger markdown text size
+   or a smaller chat size keeps the same proportions. Each surface places it with
+   `top: var(--cmux-markdown-checkbox-top)`: the box is centered on the item's first line box
+   (`1lh` is the line height the box inherits from its item), plus 0.03em: the system font's
+   cap-height center sits that far below the line box's center (measured in WebKit at 13-24 px
+   text, within 0.6 px without it). */
 .cmux-markdown-checkbox {
+  --cmux-markdown-checkbox-size: max(14px, 0.875em);
+  --cmux-markdown-checkbox-top: calc((1lh - var(--cmux-markdown-checkbox-size)) / 2 + 0.03em);
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  width: 14px;
-  height: 14px;
+  width: var(--cmux-markdown-checkbox-size);
+  height: var(--cmux-markdown-checkbox-size);
   border: 1px solid color-mix(
     in srgb,
-    var(--cmux-markdown-checkbox-secondary, currentColor) 52%,
+    var(--cmux-markdown-checkbox-secondary, currentColor) 45%,
     transparent
   );
-  border-radius: 4px;
-  background: transparent;
+  border-radius: calc(var(--cmux-markdown-checkbox-size) * 0.28);
+  background: color-mix(in srgb, var(--cmux-markdown-checkbox-secondary, currentColor) 10%, transparent);
   color: var(--cmux-markdown-checkbox-ink, Canvas);
   pointer-events: none;
   vertical-align: top;
@@ -28,13 +39,13 @@
 
 .cmux-markdown-checkbox svg {
   display: block;
-  /* icon-scale-allow: the check sits inside the 14 px checkbox */
-  width: 10px;
-  height: 10px;
+  /* icon-scale-allow: the check scales with the checkbox (10 px in the 14 px box) */
+  width: calc(var(--cmux-markdown-checkbox-size) * 0.72);
+  height: calc(var(--cmux-markdown-checkbox-size) * 0.72);
   overflow: visible;
   color: var(--cmux-markdown-checkbox-ink, Canvas);
   stroke: currentColor;
-  stroke-width: 1.8;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }

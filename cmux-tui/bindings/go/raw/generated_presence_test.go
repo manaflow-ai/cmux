@@ -27717,6 +27717,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "keep_focus", true, "true")
 	})
+	t.Run("MoveTabToSplitRequest.PaneID", func(t *testing.T) {
+		var missing MoveTabToSplitRequest
+		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"pane\":1,\"surface\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.PaneID.IsAbsent() {
+			t.Fatal("PaneID did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "pane_id", false, "")
+		var nullValue MoveTabToSplitRequest
+		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"pane\":1,\"surface\":1,\"pane_id\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.PaneID.IsNull() {
+			t.Fatal("PaneID did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "pane_id", true, "null")
+		var presentValue MoveTabToSplitRequest
+		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"pane\":1,\"surface\":1,\"pane_id\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.PaneID.Get(); !ok {
+			t.Fatal("PaneID did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "pane_id", true, "\"value\"")
+	})
 	t.Run("MoveTabToSplitRequest.Ratio", func(t *testing.T) {
 		var missing MoveTabToSplitRequest
 		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"pane\":1,\"surface\":1}"), &missing); err != nil {
@@ -27842,6 +27868,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("KeepFocus lost its value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "keep_focus", true, "true")
+	})
+	t.Run("MoveTabToSplitOptions.PaneID", func(t *testing.T) {
+		var missing MoveTabToSplitOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.PaneID.IsAbsent() {
+			t.Fatal("PaneID did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "pane_id", false, "")
+		var nullValue MoveTabToSplitOptions
+		if err := json.Unmarshal([]byte("{\"pane_id\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.PaneID.IsNull() {
+			t.Fatal("PaneID did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "pane_id", true, "null")
+		var presentValue MoveTabToSplitOptions
+		if err := json.Unmarshal([]byte("{\"pane_id\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.PaneID.Get(); !ok {
+			t.Fatal("PaneID did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "pane_id", true, "\"value\"")
 	})
 	t.Run("MoveTabToSplitOptions.Ratio", func(t *testing.T) {
 		var missing MoveTabToSplitOptions
@@ -71567,8 +71619,8 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2017
-	generatedOptionalNullableFieldCount    = 1399
+	generatedFieldShapeCount               = 2019
+	generatedOptionalNullableFieldCount    = 1401
 	generatedRequiredNullableFieldCount    = 181
 	generatedOptionalNonnullableFieldCount = 437
 	generatedRequiredFieldCount            = 1685

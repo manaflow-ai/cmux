@@ -2109,9 +2109,11 @@ class FastTierBuildsLibghosttyVt(unittest.TestCase):
         cargo_size = sizes["linux_sizes"]["jobs"]["cmux-next.yml#fast-tier-cargo"]
         self.assertEqual(cargo_size.get("size"), 16)
         self.assertNotIn("failover", cargo_size)
-        # Beside the frozen label it asks for a cap only pool VMs register, so no fsr-* runner (which registers
-        # cmux-fleet-linux-x64 too) can start it: 255 of 387 fsr runs timed out on 2026-11-27 (note-206).
-        self.assertIn("|| fromJSON('[\"cmux-fleet-linux-x64\",\"cmux-has-netem\"]') }}", runs_on)
+        # It asks for a label only our own hosts serve, so no fsr-* runner (which registers cmux-fleet-linux-x64 too)
+        # can start it: 255 of 387 fsr runs timed out on 2026-11-27 (note-206). Not cmux-has-netem: only a few jailed
+        # Netem guests carry it now, and the job queued for hours on it (cmux#76218).
+        self.assertIn("|| 'cmux-owned-build-x64' }}", runs_on)
+        self.assertNotIn("cmux-has-netem", runs_on)
         self.assertEqual(str(cargo["timeout-minutes"]), "30")  # the fix is the runner, not a longer timeout
         self.assertNotIn("vars.", runs_on, "no variable picks the cargo job's runner")
         # The same gate, except that the Mac half follows the Mac route (MacFastTierFollowsTheRoute) and a pull
@@ -3310,8 +3312,10 @@ class ChecksAndRouterTakeOneLabel(unittest.TestCase):
                 self.assertNotIn("vars.", LINUX_OVERFLOW_SWITCH.sub("|| 'cmux-linux' }}", runs_on))
                 self.assertNotIn("needs.", runs_on)
                 # Switch on: an own run takes the overflow label; a fork never reads it.
+                # path_route is frozen-label (it holds a secret that must not reach a vendor runner): it reads no variable.
                 switched = {"vars.CI_OVERFLOW_LINUX": "overflow-linux"}
-                self.assertEqual(evaluate(runs_on, self.context(**switched)), "overflow-linux")
+                want = "cmux-linux" if name == "path_route" else "overflow-linux"
+                self.assertEqual(evaluate(runs_on, self.context(**switched)), want)
                 self.assertEqual(evaluate(runs_on, self.context(**switched, **{"github.repository_owner": "someone"})),
                                  "ubuntu-24.04")
                 for attempt in (1, 2, 3):
@@ -5119,9 +5123,15 @@ class FastTierCargoRoute(unittest.TestCase):
         for path in ("cmux-tui/crates/cmux-tui-core/src/lib.rs", "cmux-tui/Cargo.lock", "ghostty-next",
                      "scripts/cmux-next/fast-tier.json", ".github/workflows/cmux-next.yml",
                      ".github/actions/setup-cmux-tui-rust/action.yml", "scripts/perf-bench/budget.py",
-                     "scripts/cmux-next/tests/test_perf_completeness.py"):
+                     "scripts/cmux-next/tests/test_perf_completeness.py", "scripts/cmux-next/perf-budgets.py",
+                     "scripts/cmux-next/perf-budgets.json"):
             with self.subTest(path=path):
                 self.assertTrue(self.reaches("docs/x.md", path))
+
+    def test_the_fast_tier_shell_fixture_does_not_reach_the_perf_script(self):
+        fixture = "scripts/cmux-next/tests/fast-tier.test.sh"
+        self.assertFalse(self.reaches(fixture))
+        self.assertTrue(self.reaches(fixture, "scripts/cmux-next/tests/test_perf_completeness.py"))
 
     def test_a_dependency_crate_or_tree_input_change_waits_for_the_base_run(self):
         # The feat-cmux-next push run and the merge car's cargo_affected.py test these after the merge.

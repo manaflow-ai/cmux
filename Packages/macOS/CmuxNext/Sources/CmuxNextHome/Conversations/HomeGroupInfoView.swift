@@ -2,6 +2,7 @@ import CmuxHomeCore
 import CmuxNextDesign
 import CmuxNextHomeModel
 import SwiftUI
+import CmuxNextCompat
 
 /// The group info sheet (styled as the Home page's other sheets: the sheet's glass, a
 /// title, the content, a status line, then the buttons). A group shows its name (editable),
@@ -14,6 +15,7 @@ struct HomeGroupInfoView: View {
     private static let width: CGFloat = 420
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: Metrics.space3) {
             Text(model.info.isGroup ? HomeConversationStrings.infoGroupTitle : HomeConversationStrings.infoDirectTitle)
                 .font(Font(Typography.title))

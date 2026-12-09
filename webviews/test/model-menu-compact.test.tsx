@@ -1041,82 +1041,47 @@ test.each([
   expect(menu()).toBeNull();
 });
 
+// Add account opens Settings > Models, where every account and provider is added. The chat draws no
+// sign-in sheet and sends no account.add of its own.
 test.each(["claude", "codex"])(
-  "Add account submits a local native request and refreshes the picker without switching routes (%s)",
+  "Add account opens Settings > Models and adds nothing from the chat (%s)",
   async (family) => {
-    const { postNative, setNativeHost } = await import("../src/agent-session/acpmux/native");
-    const calls: { method: string; params: Record<string, unknown> }[] = [];
-    const listed = {
-      family,
-      routes: [{ id: "personal", name: "Personal", kind: "direct-subscription", serves: true }],
-      active: { routeId: "personal", scope: "chat" },
-    };
-    setNativeHost(async (method, params) => {
-      if (method !== "account.add") return undefined;
-      calls.push({ method, params });
-      listed.routes.push({
-        id: String(params.id),
-        name: String(params.name),
-        kind: String(params.kind),
-        serves: true,
-      });
-      return { id: params.id };
+    const { setNativeHost } = await import("../src/agent-session/acpmux/native");
+    const calls: string[] = [];
+    setNativeHost(async (method) => {
+      if (method === "account.add") calls.push(method);
+      return undefined;
     });
-    const addDialog = () => doc().querySelector<HTMLElement>(".acpmux-add-account");
+    const opened: string[] = [];
+    const hear = (event: Event) => {
+      const link = event.composedPath().find((node) => node instanceof dom.window.HTMLAnchorElement);
+      if (!link) return;
+      opened.push((link as HTMLAnchorElement).href);
+      event.preventDefault();
+    };
+    dom.window.addEventListener("click", hear);
     try {
-      const state = await mount(listed, {
-        addAccount: async (params) => {
-          await postNative("account.add", params);
+      const state = await mount(
+        {
+          family,
+          routes: [{ id: "personal", name: "Personal", kind: "direct-subscription", serves: true }],
+          active: { routeId: "personal", scope: "chat" },
         },
-      });
+        { addAccount: async () => undefined },
+      );
       await open();
       const add = (await openCard()).querySelector<HTMLElement>('.acpmux-cols-add[role="button"]');
       expect(add?.textContent).toContain("Add account…");
       await click(add!);
-      // The menu gives way to the dialog.
+      expect(opened).toHaveLength(1);
+      expect(opened[0]).toMatch(/^[a-z][a-z0-9+.-]*:\/\/settings\/models$/);
+      // The menu closes; no sheet opens in its place.
       expect(cols()).toBeNull();
-      const dialog = addDialog()!;
-      expect(dialog).not.toBeNull();
-      const fill = async (name: string, value: string) => {
-        const input = dialog.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
-        await act(async () => {
-          Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
-          input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-        });
-      };
-      // No id or folder to type: the new login's id comes from its name, its folder from the id.
-      expect(dialog.querySelector('input[name="id"], input[name="accountHome"]')).toBeNull();
-      await fill("name", "Work login");
-      await act(async () =>
-        dialog
-          .querySelector("form")!
-          .dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })),
-      );
-      await settle();
-      expect(calls).toEqual([
-        {
-          method: "account.add",
-          params: {
-            id: "work-login",
-            name: "Work login",
-            kind: "direct-subscription",
-            family,
-            accountHome: "~/.cmux/accounts/work-login",
-            ...(family === "codex" ? { shadow: true } : {}),
-          },
-        },
-      ]);
+      expect(doc().querySelector(".acpmux-add-account")).toBeNull();
+      expect(calls).toEqual([]);
       expect(state.sent.filter((item) => item.method === "route")).toEqual([]);
-      expect(addDialog()).toBeNull();
-      // The menu comes back with the new account in the card; the chat stays on its own.
-      if (!cols()) await open();
-      const card = await openCard();
-      expect(cardName(card)).toBe("Personal");
-      const work = cardRows(card).find((row) => nameOf(row) === "Work login");
-      expect(work).toBeDefined();
-      expect(work!.getAttribute("aria-disabled")).not.toBe("true");
-      expect(state.asked.length).toBeGreaterThanOrEqual(2);
     } finally {
+      dom.window.removeEventListener("click", hear);
       setNativeHost(undefined);
     }
   },
