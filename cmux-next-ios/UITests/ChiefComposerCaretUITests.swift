@@ -1132,8 +1132,46 @@ private final class SystemKeyboardSettings {
             while !(row.exists && row.isHittable), tries < 4 { settings.swipeUp(); tries += 1 }
             guard row.exists else { log.append("no \(label) row"); return false }
             row.tap()
-            _ = settings.staticTexts[next].firstMatch.waitForExistence(timeout: 5)
+            guard settings.staticTexts[next].firstMatch.waitForExistence(timeout: 5) else {
+                log.append("no \(next) row after \(label)")
+                settings.terminate()
+                return false
+            }
         }
+        return true
+    }
+
+    /// The Predictive (QuickType) switch on the open Keyboard page set to `on`, its value read back
+    /// once it has changed. Returns "Predictive on" or "off", or "Predictive -" when there is none.
+    private func predictiveOnPage(_ on: Bool) -> String {
+        let match = NSPredicate(format: "label CONTAINS[c] 'Predictive' AND NOT (label CONTAINS[c] 'Inline')")
+        let toggle = settings.switches.matching(match).firstMatch
+        var tries = 0
+        while !(toggle.exists && toggle.isHittable), tries < 5 { settings.swipeUp(); tries += 1 }
+        guard toggle.exists else {
+            log.append("no Predictive switch; switches: \(settings.switches.allElementsBoundByIndex.map(\.label))")
+            return "Predictive -"
+        }
+        let isOn = (toggle.value as? String) == "1"
+        if isOn != on {
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", on ? "1" : "0"), object: toggle)
+            _ = XCTWaiter.wait(for: [changed], timeout: 3)
+        }
+        let after = (toggle.value as? String) == "1" ? "on" : "off"
+        log.append("\(toggle.label) \(isOn ? "on" : "off") -> \(after)")
+        return "Predictive \(after)"
+    }
+
+    /// From the open Keyboard page to its Keyboards list (scrolled back up to the row first).
+    private func showKeyboardsList() -> Bool {
+        let row = settings.staticTexts["Keyboards"].firstMatch
+        var tries = 0
+        while !(row.exists && row.isHittable), tries < 5 { settings.swipeDown(); tries += 1 }
+        guard row.exists else { log.append("no Keyboards row"); return false }
+        row.tap()
+        let add = settings.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")).firstMatch
+        guard add.waitForExistence(timeout: 5) else { log.append("no Add New Keyboard row"); return false }
         return true
     }
 
@@ -1142,28 +1180,15 @@ private final class SystemKeyboardSettings {
     @discardableResult
     func setPredictive(_ on: Bool) -> String {
         guard openKeyboardPage() else { return "Predictive -" }
-        let predictive = NSPredicate(format: "label CONTAINS[c] 'Predictive' AND NOT (label CONTAINS[c] 'Inline')")
-        let toggle = settings.switches.matching(predictive).firstMatch
-        var tries = 0
-        while !(toggle.exists && toggle.isHittable), tries < 5 { settings.swipeUp(); tries += 1 }
-        guard toggle.exists else {
-            log.append("no Predictive switch; switches: \(settings.switches.allElementsBoundByIndex.map(\.label))")
-            settings.terminate()
-            return "Predictive -"
-        }
-        let isOn = (toggle.value as? String) == "1"
-        if isOn != on { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
-        let after = (toggle.value as? String) == "1" ? "on" : "off"
-        log.append("\(toggle.label) \(isOn ? "on" : "off") -> \(after)")
+        let after = predictiveOnPage(on)
         settings.terminate()
-        return "Predictive \(after)"
+        return after
     }
 
     func addKeyboard(searching language: String) {
         guard openKeyboardPage() else { return }
-        settings.staticTexts["Keyboards"].firstMatch.tap()
+        guard showKeyboardsList() else { settings.terminate(); return }
         let add = settings.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")).firstMatch
-        guard add.waitForExistence(timeout: 5) else { log.append("no Add New Keyboard row"); return }
         if settings.staticTexts[language].exists { log.append("\(language) keyboard already there"); settings.terminate(); return }
         add.tap()
         let search = settings.searchFields.firstMatch
@@ -1187,14 +1212,6 @@ private final class SystemKeyboardSettings {
     /// The keyboards a stock simulator lists. Any other one was added, by this suite or by a run
     /// that ended before it could take it out, and `resetToStock()` removes it.
     static let stockKeyboards = ["English", "Emoji"]
-
-    private func openKeyboardsList() -> Bool {
-        guard openKeyboardPage() else { return false }
-        settings.staticTexts["Keyboards"].firstMatch.tap()
-        let add = settings.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")).firstMatch
-        guard add.waitForExistence(timeout: 5) else { log.append("no Add New Keyboard row"); settings.terminate(); return false }
-        return true
-    }
 
     /// The rows of General > Keyboard > Keyboards, in order, without "Add New Keyboard…". The list
     /// page must be open.
@@ -1226,16 +1243,18 @@ private final class SystemKeyboardSettings {
             let done = settings.navigationBars.buttons["Done"]
             if done.waitForExistence(timeout: 3) { done.tap() }
         }
-        _ = cell.waitForNonExistence(timeout: 3)
-        log.append("removed \(name): \(!cell.exists)")
+        let gone = cell.waitForNonExistence(timeout: 8)
+        log.append("removed \(name): \(gone)")
     }
 
-    /// QuickType on and only the stock keyboards. Returns the settings as they are after: the
-    /// Predictive switch, then the keyboards in order, for the before-and-after check.
+    /// QuickType on and only the stock keyboards, in one visit to Settings. Returns the settings as
+    /// they are after: the Predictive switch, then the keyboards in order, for the before-and-after
+    /// check.
     @discardableResult
     func resetToStock() -> [String] {
-        let predictive = setPredictive(true)
-        guard openKeyboardsList() else { return [predictive, "no Keyboards list"] }
+        guard openKeyboardPage() else { return ["no Keyboard page"] }
+        let quickType = predictiveOnPage(true)
+        guard showKeyboardsList() else { settings.terminate(); return [quickType, "no Keyboards list"] }
         let found = keyboardRows()
         for name in found where !Self.stockKeyboards.contains(where: { name.hasPrefix($0) }) {
             remove(name)
@@ -1243,7 +1262,7 @@ private final class SystemKeyboardSettings {
         let rows = keyboardRows()
         log.append("keyboards \(found) -> \(rows)")
         settings.terminate()
-        return [predictive] + rows
+        return [quickType] + rows
     }
 }
 
