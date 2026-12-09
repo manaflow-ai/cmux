@@ -20,6 +20,8 @@ measure_linux_build_env() {
     rm -f "$zig_env"
     [ -z "$zig_line" ] || export "$zig_line"
   fi
-  command -v clang >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq clang libclang-dev pkg-config; } || return 1
+  # Through scripts/ci/apt-ensure.sh: a runner that already carries the packages installs nothing, one with sudo
+  # installs only what is missing (with the mirror-sync retry), and one with neither names what to provision.
+  "$root/scripts/ci/apt-ensure.sh" clang libclang-dev pkg-config || return 1
   export PATH="$HOME/.cargo/bin:$PATH"
 }
