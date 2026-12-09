@@ -1207,7 +1207,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// credential, a changed Full access: ``AcpmuxHub/isChannelFailure``; an older Mac's first
     /// `device.revoked`: ``AcpmuxHub/mayBeRefusedChannel(_:)``), so it goes on the next one; or
     /// the Mac refused the prompt (the draft comes back with the reason). True when it is held
-    /// for a channel the Mac refused, which the hub replaces.
+    /// for a channel the Mac refused, which the hub replaces: the message shows in the chat
+    /// meanwhile, its working row saying "Reconnecting to <Mac>…" (``reconnectingRefused``).
     @discardableResult
     private func promptFailed(_ prompt: HeldPrompt, _ error: any Error, written: Bool) -> Bool {
         let refused = error is AcpmuxConnection.RPCError
@@ -1227,9 +1228,22 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             // never started again, so refusals that repeat end within its window.
             if !refused || again.waitingSince == nil { again.waitingSince = now() }
         }
+        if refused {
+            // Before, nothing showed it: the message left the composer and the chat drew nothing
+            // until the fresh channel's record of it came. Shown before it is held, so a hold that
+            // ends its window at once takes it away again with the draft.
+            reconnectingRefused = true
+            show(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID)
+            shownLinkChanged()
+        }
         hold(again)
         return refused
     }
+
+    /// Prompts wait for a channel to replace one the Mac refused (its credential replaced, its
+    /// Full access changed: ``AcpmuxHub/isChannelFailure``), which the hub is opening: their
+    /// shown turns say "Reconnecting to <Mac>…" until a channel is ready.
+    private(set) var reconnectingRefused = false
 
     /// The Mac refused the fresh channel too, with `device.revoked`: the prompts held for an
     /// older Mac's first `device.revoked` (``HeldPrompt/revokedOnce``) were a removal after all,
@@ -1238,6 +1252,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         guard heldPrompts.contains(where: \.revokedOnce) else { return }
         let dropped = heldPrompts
         heldPrompts = []
+        reconnectingRefused = false
         let reason = Self.message(error, macName: summary.macName)
         for prompt in dropped {
             giveBack(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID, reason: reason)
@@ -1273,6 +1288,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         guard heldPrompts.contains(where: { instant - $0.waitStart >= window }) else { return false }
         let dropped = heldPrompts
         heldPrompts = []
+        reconnectingRefused = false
         let seconds = max(1, Int(window.components.seconds))
         let reason = AgentChatStore.unreachableNotSentReason(macName: summary.macName, seconds: seconds)
         log.notice("\(dropped.count, privacy: .public) held prompt(s) of \(self.sessionID, privacy: .public) not sent: the link was down past the window")
@@ -1328,8 +1344,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         ]
     }
 
-    /// A shown turn's working row: what it waits for while the link is down, else "Working".
-    private var shownLabel: String? { hub?.isReady == true ? nil : AgentStartCopy.waiting(summary.macName) }
+    /// A shown turn's working row: "Reconnecting to <Mac>…" while a channel the Mac refused is
+    /// replaced (``reconnectingRefused``), what it waits for while the link is down, else "Working".
+    private var shownLabel: String? {
+        if reconnectingRefused { return LinkError.reconnectingLine(macName: summary.macName) }
+        return hub?.isReady == true ? nil : AgentStartCopy.waiting(summary.macName)
+    }
 
     /// Every message waiting, for a reader that comes now (``events()``).
     private func shownEvents() -> [AgentSessionEvent] {
@@ -2089,6 +2109,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     static let pageTimeout: Duration = .seconds(30)
 
     func linkUp() {
+        // A channel is ready: prompts held for one the Mac refused go on it now.
+        if let hub, hub.isReady { reconnectingRefused = false }
         // Prompts a blip held go first, in order.
         flushHeldPrompts()
         if let hub, hub.isReady { shownLinkChanged() }
