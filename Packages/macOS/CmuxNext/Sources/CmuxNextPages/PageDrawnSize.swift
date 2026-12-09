@@ -24,6 +24,9 @@ import os
 /// back (``redrawIfStale()``). A pane's paint hold then keeps what it showed until the frame exists, as it does for a
 /// page that never painted. Each such wait is kept and logged (``lastArrival``).
 ///
+/// A kept page's first return to a window owes its frame too, at the size it drew at (``returns()``): WebKit shows
+/// that view empty until the web process drew again.
+///
 /// A page nobody asks about does none of this (``tracks``): no timer, no call into the page.
 @MainActor
 public final class PageDrawnSize {
@@ -37,7 +40,8 @@ public final class PageDrawnSize {
     public struct Arrival: Sendable, Equatable {
         /// `document`: a new document's or a claim's first paint. `resized`: the page was shown at another size than
         /// the frame it held.
-        public enum Cause: String, Sendable { case document, resized }
+        /// `returned`: a kept page's first return to a window, at the size of the frame it held (``returns()``).
+        public enum Cause: String, Sendable { case document, resized, returned }
         public var cause: Cause
         /// The size the frame was laid out for.
         public var size: CGSize
@@ -80,6 +84,11 @@ public final class PageDrawnSize {
     /// When the wait began (system uptime), and the size of the frame held then.
     private var owedSince: TimeInterval = 0
     private var heldSize: CGSize?
+    /// The page presented a frame in a window once, and came back into one since (``returns()``).
+    private var presented = false
+    private var cameBack = false
+    /// Its first return's frame is owed: taken back once the page is in its place (``redrawIfStale()``).
+    private var returnOwed = false
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "page")
     /// The clock ``settle`` runs on (tests end it at once); set before the first resize.
     var clock: any Clock<Duration> = ContinuousClock()
@@ -136,12 +145,37 @@ public final class PageDrawnSize {
     public func redrawIfStale() {
         tracks = true
         guard owes == nil, let page, !page.showsChromium, page.hasPainted, let now = drawableSize else { return }
-        if let size, Self.same(size, now) { return }
+        let returned = returnOwed
+        returnOwed = false
+        if !returned, let size, Self.same(size, now) { return }
         let held = size ?? heldSize
         page.paintedUptime = nil // forgets the size; the wait starts at the event that showed the page
         heldSize = held
-        owes = .resized
+        let sameSize = held.map { Self.same($0, now) } ?? false
+        owes = returned && sameSize ? Arrival.Cause.returned : .resized
         step(settled: true)
+    }
+
+    /// Its keeper shows the page again, out of any window since its tab closed (Settings, kept between opens). The
+    /// first time, the frame it holds is owed again even at the size it drew at: the kept Settings page came back
+    /// EMPTY for 1 or 2 refreshes wherever no hold covered it (10 of 10 launches of a Release build, none of the 9
+    /// later reopens; films 2026-12-08; 3 refreshes before the page was kept back for anything). Why only the first,
+    /// as WebKit's source reads (not proved): it waits for the web process before it shows a view put back into a
+    /// window only once it saw that view come back into one. ``redrawIfStale()`` takes the paint back once the page
+    /// is in its place, and its pane keeps what it showed until the page presented a frame there (2 refreshes where
+    /// a change of size already asked the same). A page that presented no frame yet has none to come back with, and
+    /// one whose paint is owed already is kept back for that.
+    func returns() {
+        guard presented, !cameBack, let page else { return }
+        cameBack = true
+        returnOwed = page.hasPainted && !page.showsChromium
+    }
+
+    /// The same from a keeper in another module, with the route its host asks for now, if any
+    /// (``PageWebView/reopen(route:)``): one call where it shows the page again.
+    public func returns(at route: String?) {
+        if let route { page?.reopen(route: route) }
+        returns()
     }
 
     /// The view that hosts the page (a page tab's) came on screen: into a window, or unhidden, with the frame it has
@@ -164,6 +198,7 @@ public final class PageDrawnSize {
         size = nil
         heldSize = nil
         owes = nil
+        returnOwed = false // whatever cleared the paint keeps the page back
         owedSince = Self.eventTime()
         if tracks { settleTimer.cancel() }
     }
@@ -239,6 +274,7 @@ public final class PageDrawnSize {
         // Hidden, out of its window or resized meanwhile: the answer says nothing about the frame it holds now.
         guard let now = drawableSize, Self.same(now, asked) else { return step(settled: false) }
         size = asked
+        presented = true
         if let cause = owes, let page {
             arrived(Arrival(cause: cause, size: asked, held: heldSize, milliseconds: owedMilliseconds), at: page)
         }

@@ -140,7 +140,7 @@ final class SettingsWindowService: InternalPageProvider {
         let route = pendingRoute
         pendingRoute = nil
         if let webPage, webPage.superview == nil {
-            if let route { webPage.reopen(route: route) }
+            webPage.drawn.returns(at: route) // shown again: at `route` when asked, its first return owing its frame
             return webPage
         }
         guard let page = PageFactory(services: services).settingsPage(route: route) else { return NSView() }
