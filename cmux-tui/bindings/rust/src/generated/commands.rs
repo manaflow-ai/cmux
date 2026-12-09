@@ -1858,6 +1858,16 @@ pub type DetachClientResult = T::EmptyResult;
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DetachedConversationRequest {
+    /// The detached conversation id.
+    pub id: String,
+}
+
+#[rustfmt::skip]
+pub type DetachedConversationResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeviceSetupRequest {
     /// Turn on the agents permission (the person's click in the app).
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
@@ -2750,6 +2760,19 @@ pub struct NewConversationTabResult {
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewDetachedConversationRequest {
+    /// The agent the chat runs, as agent-session-start takes it.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub harness: Optional<String>,
+    /// Client-minted id: 32 lowercase hex digits. The same id again answers the conversation it made (replayed: true).
+    pub id: String,
+}
+
+#[rustfmt::skip]
+pub type NewDetachedConversationResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NewFrontendBrowserTabRequest {
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub activate: Option<bool>,
@@ -2851,6 +2874,40 @@ pub struct NewPaneRightRequest {
 
 #[rustfmt::skip]
 pub type NewPaneRightResult = T::PaneSurfaceResult;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NewRemoteTabRequestKind {
+    #[serde(rename = "terminal")]
+    Terminal,
+    #[serde(rename = "conversation")]
+    Conversation,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewRemoteTabRequest {
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub cols: Optional<u16>,
+    /// The terminal host id or detached conversation id: 32 lowercase hex digits.
+    pub id: String,
+    /// What the tab references on that session: a terminal (by its host id) or a detached conversation (detached-conversations-v1).
+    pub kind: NewRemoteTabRequestKind,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub pane: Optional<T::Id>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub rows: Optional<u16>,
+    pub session_id: String,
+    pub session_name: String,
+    /// With pane: the tab goes in a new pane on that side of pane, in one pane.split commit whose one pane-added delta holds the pane with the tab; pane never lists it.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub split: Optional<T::ConversationTabSplit>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub title: Optional<String>,
+}
+
+#[rustfmt::skip]
+pub type NewRemoteTabResult = T::JsonValue;
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -5301,6 +5358,10 @@ impl CmuxClient {
         self.execute(&DETACH_CLIENT_METADATA, &request)
     }
 
+    pub fn detached_conversation(&mut self, request: DetachedConversationRequest) -> Result<DetachedConversationResult> {
+        self.execute(&DETACHED_CONVERSATION_METADATA, &request)
+    }
+
     pub fn device_setup(&mut self, request: DeviceSetupRequest) -> Result<DeviceSetupResult> {
         self.execute(&DEVICE_SETUP_METADATA, &request)
     }
@@ -5669,6 +5730,10 @@ impl CmuxClient {
         self.execute(&NEW_CONVERSATION_TAB_METADATA, &request)
     }
 
+    pub fn new_detached_conversation(&mut self, request: NewDetachedConversationRequest) -> Result<NewDetachedConversationResult> {
+        self.execute(&NEW_DETACHED_CONVERSATION_METADATA, &request)
+    }
+
     pub fn new_frontend_browser_tab(&mut self, request: NewFrontendBrowserTabRequest) -> Result<NewFrontendBrowserTabResult> {
         if !request.place.is_missing() {
             self.require_capability_field("new-frontend-browser-tab", "tab-create-place-v1")?;
@@ -5759,6 +5824,13 @@ impl CmuxClient {
             self.require_capability_field("new-pane-right", "pane-browser-kind-v1")?;
         }
         self.execute(&NEW_PANE_RIGHT_METADATA, &request)
+    }
+
+    pub fn new_remote_tab(&mut self, request: NewRemoteTabRequest) -> Result<NewRemoteTabResult> {
+        if !request.split.is_missing() {
+            self.require_capability_field("new-remote-tab", "remote-object-tabs-v1")?;
+        }
+        self.execute(&NEW_REMOTE_TAB_METADATA, &request)
     }
 
     pub fn new_remote_terminal_tab(&mut self, request: NewRemoteTerminalTabRequest) -> Result<NewRemoteTerminalTabResult> {
