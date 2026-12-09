@@ -66,7 +66,12 @@ def changed_since(base: str) -> set[str] | None:
     shallow fetch of BASE first; a tree that still lacks it falls back to the whole-list check, never an error."""
     have = subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", f"{base}^{{commit}}"], capture_output=True)
     if have.returncode != 0:
-        subprocess.run(["git", "-C", str(ROOT), "fetch", "--quiet", "--depth=1", "origin", base],
+        # Depth only where the tree is already shallow: a full job checkout stays full for the tests beside this one
+        # (tests/test_ci_no_shallow_dev_fetch.py, cmux#40871).
+        shallow = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
+                                 capture_output=True, text=True).stdout.strip() == "true"
+        depth = ["--depth=1"] if shallow else ["--filter=blob:none"]
+        subprocess.run(["git", "-C", str(ROOT), "fetch", "--quiet", *depth, "origin", base],
                        capture_output=True, timeout=120)
     out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"],
                          capture_output=True)
