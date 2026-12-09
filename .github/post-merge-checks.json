@@ -292,6 +292,10 @@
       "kind": "publish",
       "why": "puts the Stripe test key and reported teams on the cmux-platform Workers; a deploy of secrets, no verdict about a change"
     },
+    "pq-crypto-watch.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only post-quantum deadline and pin watch (#78427); its job skips, and pull requests run its no-new-classical check in ci-guards.yml"
+    },
     "punch-pair-staging.yml": {
       "kind": "publish",
       "why": "a push of its own file only registers this dispatch-only punch measurement against live staging (#69598); its job skips"
