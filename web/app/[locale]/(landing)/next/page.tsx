@@ -12,7 +12,7 @@ import {
 import { Link } from "@/i18n/navigation";
 import { buildAlternates, openGraphDefaults, twitterSummary } from "@/i18n/seo";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
-import { AppleMark } from "@/app/[locale]/components/apple-mark";
+import { DownloadButton } from "@/app/[locale]/components/download-button";
 import { GitHubButton } from "@/app/[locale]/components/github-button";
 import { NextShot } from "./next-shot";
 import { LiveDemo } from "./live-demo/live-demo";
@@ -316,12 +316,6 @@ export default function NextLandingPage() {
   const tagline = t("landing.tagline");
   const subtitle = t("landing.subtitle");
 
-  const downloadCta = (
-    <a href={CMUX_NEXT_DOWNLOAD_PATH} className="next-cta-primary">
-      <AppleMark />
-      <span>{t("download")}</span>
-    </a>
-  );
 
   const stripTags = (s: string) => s.replace(/<\/?[a-zA-Z]+>/g, "");
   const faqJsonLd = {
@@ -370,7 +364,9 @@ export default function NextLandingPage() {
 
             <HeroSubtitle subtitle={subtitle} />
 
-            <div className="next-hero-actions">{downloadCta}</div>
+            <div className="next-hero-actions">
+              <DownloadButton location="next-hero" macHref={CMUX_NEXT_DOWNLOAD_PATH} />
+            </div>
 
             <p className="next-hero-meta">
               <span className="text-foreground/85 font-medium">{t("landing.requirements")}</span>
@@ -526,7 +522,7 @@ export default function NextLandingPage() {
             </div>
             <p className="mt-4 text-[12.5px] text-muted">{t("landing.requirements")}</p>
             <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
-              {downloadCta}
+              <DownloadButton location="next-bottom" macHref={CMUX_NEXT_DOWNLOAD_PATH} />
               <GitHubButton location="next" />
             </div>
           </div>
