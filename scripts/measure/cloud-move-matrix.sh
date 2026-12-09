@@ -278,7 +278,11 @@ fi
 if [[ "$status" != 0 ]]; then
   while IFS= read -r log; do [[ -f "$log" ]] && tail -n 400 "$log" >"$out/$(basename "$log")"; done < <("$side" logs "$name")
   # The copy's agent daemon: why a turn never ended or a move was refused (run 48251194150 kept the app's logs only).
-  for log in "$HOME"/.acpmux/builds/*"$name"*/daemon.log; do
+  # A cmux-ci step's HOME is its own folder, but the app keeps its acpmux home under the account's (side-instance.sh
+  # cli-env): run 48264688618 globbed only "$HOME" and kept no daemon log.
+  account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')"
+  for log in "$HOME"/.acpmux/builds/*"$name"*/daemon.log "$account"/.acpmux/builds/*"$name"*/daemon.log \
+    ${ACPMUX_HOME:+"$ACPMUX_HOME/daemon.log"}; do
     [[ -f "$log" ]] && tail -n 600 "$log" >"$out/acpmux-$(basename "$(dirname "$log")").log"
   done
 fi
