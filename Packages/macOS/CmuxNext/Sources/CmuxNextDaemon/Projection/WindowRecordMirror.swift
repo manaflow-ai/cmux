@@ -95,7 +95,9 @@ public final class WindowRecordMirror {
     /// for a record with every list: the lists, and the small fields a patch writes with them
     /// (the shown workspace, the focused pane, the screen, open, the order). A patch writes those
     /// and the lists it changes at once, so the window they describe is one the window was, also
-    /// when the save that wrote them stopped before its head document (`WindowHeadDocument`).
+    /// when the save that wrote them stopped before its head document (`WindowHeadDocument`). A
+    /// change of several patches is the exception: its fields come with the last one, and between
+    /// two of them the record shows a workspace it may no longer list (`WindowHeadDocument.restored`).
     static func window(_ record: WindowRecord, holding image: WindowRecordImage) -> WindowRecord {
         var window = record
         window.workspaceKeys = image.workspaceKeys.map { WorkspaceKey(rawValue: $0) }

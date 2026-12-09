@@ -62,10 +62,16 @@ public struct WindowHeadDocument: Codable, Sendable, Hashable {
     /// and the small fields a record keeps, `WindowRecordMirror.window(_:holding:)`), and from
     /// `whole` what only the whole document keeps. A save writes the records before this document,
     /// so a record is as new as this document or newer (a save that stopped before its head
-    /// document), and what a record holds was written at once: the shown workspace is one of the
-    /// workspaces listed with it. Nil when a window has no record, or one that a build which does
+    /// document). Nil when a window has no record, or one that a build which does
     /// not keep every list in it wrote last (`WindowRecordImage.holdsEveryList`): its lists are not
     /// all stored, and the whole document is the saved state.
+    ///
+    /// A record is not always written at once: a change of several patches states the small fields
+    /// with its last one (`WindowRecordPatch.patches`), so a save that stopped between two of them
+    /// left the workspace the window showed before, which an earlier patch may have taken off its
+    /// list. A shown workspace that no window lists is that one, and the window shows the first it
+    /// lists instead. One that another window lists stays: a window shows the workspaces of a
+    /// space it shares without listing them (the app's `WindowRegistry.record`).
     public func restored(lists: [String: WindowRecordImage], whole: WindowStateDocument) -> WindowStateDocument? {
         var restored = document
         restored.legacyAgentTabs = whole.legacyAgentTabs
@@ -74,7 +80,13 @@ public struct WindowHeadDocument: Codable, Sendable, Hashable {
             guard let image = lists[window.id], image.holdsEveryList else { return nil }
             windows.append(WindowRecordMirror.window(window, holding: image))
         }
-        restored.windows = windows
+        let listed = Set(windows.flatMap(\.workspaceKeys))
+        restored.windows = windows.map { window in
+            guard let shown = window.workspaceKey, !listed.contains(shown), let first = window.workspaceKeys.first else { return window }
+            var window = window
+            window.workspaceKey = first
+            return window
+        }
         return restored
     }
 

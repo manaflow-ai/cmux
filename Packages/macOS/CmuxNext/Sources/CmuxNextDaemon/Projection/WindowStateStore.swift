@@ -199,7 +199,8 @@ public actor WindowStateStore {
     /// workspace this save moved between two windows is listed by both or by neither (the launch
     /// keeps it in the front one, or lists it again), a window this save opened is not named yet,
     /// a window keeps the frame of the save before, and a window whose change took several patches
-    /// (the whole document past its limit) lists part of it. Nothing stored is lost in any of them.
+    /// (the whole document past its limit) lists part of it and shows a workspace it lists
+    /// (`WindowHeadDocument.restored`). Nothing stored is lost in any of them.
     ///
     /// Returns the write of the lists that the daemon refused; throws when a document is not stored.
     @discardableResult
