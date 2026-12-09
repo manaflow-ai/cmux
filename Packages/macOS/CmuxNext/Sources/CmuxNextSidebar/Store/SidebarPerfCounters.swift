@@ -122,6 +122,10 @@ nonisolated enum SidebarPerfCounters {
         case nodesScanned = "nodes_scanned"
         /// Nodes a structural set encoded for the `sidebar_sections` op (the changed window's).
         case nodesEncoded = "nodes_encoded"
+        /// Rows a sidebar snapshot converted for the next launch (`SidebarSnapshot.init(sections:)`), on any thread.
+        case snapshotRows = "snapshot_rows"
+        /// The ones of ``snapshotRows`` converted on the main thread: none with `SidebarSnapshot.defersConversion`.
+        case snapshotRowsMain = "snapshot_rows_main"
     }
 
     private static let counts = Mutex<[Counter: Int]>([:])

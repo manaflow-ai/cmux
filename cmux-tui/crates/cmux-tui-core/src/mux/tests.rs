@@ -75,6 +75,8 @@ mod layout_undo;
 mod layout_undo_commit;
 mod lone_dock;
 mod matrix;
+#[cfg(unix)]
+mod new_tab_presentation_cost;
 mod new_terminal_folder_delta;
 mod notifications;
 mod notifications_program_finish;

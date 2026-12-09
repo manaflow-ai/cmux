@@ -37,10 +37,21 @@ enum PageImageBackground {
         pageIsOpaque || image.cgImage(forProposedRect: nil, context: nil, hints: nil)?.keepsClearPixels == true
     }
 
+    /// The picture a pane may draw for its page (the rule above ``covers(_:pageIsOpaque:)``), drawn into a bitmap of
+    /// its own off the main actor (``drawn(_:over:)``), with whether the main thread drew it after all (it is counted,
+    /// ``PagePictureCounts``); nil when no picture can stand in for the page.
     @MainActor
-    static func cover(_ page: NSImage?, color: ThemeRGB, pageIsOpaque: Bool, keepsClearAreas: Bool) -> NSImage? {
-        guard let page, keepsClearAreas || pageIsOpaque else { return nil }
-        return fill(page, color)
+    static func cover(_ page: NSImage?, color: ThemeRGB, pageIsOpaque: Bool, keepsClearAreas: Bool) async -> (image: NSImage, drawnOnMain: Bool)? {
+        guard let page, keepsClearAreas || pageIsOpaque,
+              let encoded = page.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let drawn = await drawnOffMain(encoded, over: color)
+        return (NSImage(cgImage: drawn.image, size: page.size), drawn.onMain)
+    }
+
+    /// ``drawn(_:over:)`` on a thread of the concurrent pool, never the caller's.
+    @concurrent
+    private nonisolated static func drawnOffMain(_ image: CGImage, over color: ThemeRGB) async -> (image: CGImage, onMain: Bool) {
+        drawn(image, over: color)
     }
 
     /// `image` drawn over `color` when `color` is opaque (the page's clear pixels take it); `image` itself, clear
@@ -73,19 +84,31 @@ enum PageImageBackground {
         return context.makeImage() ?? page
     }
 
-    /// `page` drawn over `color` at the snapshot's pixel size when `color` is opaque; `page`
-    /// itself, clear pixels kept, when the page is transparent (`color` with alpha below 1).
-    @MainActor
-    static func fill(_ page: NSImage, _ color: ThemeRGB) -> NSImage {
-        guard isOpaque(color) else { return page }
-        guard let image = page.cgImage(forProposedRect: nil, context: nil, hints: nil),
+    /// `image` drawn into a bitmap of its own at its pixel size: over `color` when `color` is opaque (the page's clear
+    /// pixels take it), its clear pixels kept when the page is transparent (`color` with alpha below 1; the window's
+    /// backdrop shows through, as it does through the live page). `onMain` says whether the main thread drew it.
+    ///
+    /// Always a new bitmap, never `image` itself. An engine hands its picture over encoded (Chromium: a JPEG), and an
+    /// encoded picture decodes where it is first drawn, which for a layer's contents is the main thread. The decode,
+    /// the color match and the copy of a full window's page took 50 to 170 ms there (24 of 128 stalls while chats
+    /// opened, 2026-12-07), so this runs on any thread but the main one
+    /// (``cover(_:color:pageIsOpaque:keepsClearAreas:)``).
+    nonisolated static func drawn(_ image: CGImage, over color: ThemeRGB) -> (image: CGImage, onMain: Bool) {
+        let onMain = Thread.isMainThread, opaque = color.alpha >= 1
+        // Alpha only where there are clear pixels to keep: a picture without any stays one (it is saved as a JPEG).
+        let alpha: CGImageAlphaInfo = opaque || !image.keepsClearPixels ? .noneSkipLast : .premultipliedLast
+        guard image.width > 0, image.height > 0,
               let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return page }
+                                      bitmapInfo: alpha.rawValue) else { return (image, onMain) }
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        context.setFillColor(color.cgColor)
-        context.fill(bounds)
+        if opaque {
+            context.setFillColor(color.cgColor)
+            context.fill(bounds)
+        } else {
+            context.clear(bounds) // the picture's clear pixels stay clear, whatever the new bitmap held
+        }
         context.draw(image, in: bounds)
-        return context.makeImage().map { NSImage(cgImage: $0, size: page.size) } ?? page
+        return (context.makeImage() ?? image, onMain)
     }
 }
