@@ -776,6 +776,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
 
         let environment: [String: String] = [
             "HOME": root.path,
+            "CFFIXED_USER_HOME": root.path,
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
             "PWD": root.path,
             "CMUX_SOCKET_PATH": socketPath,

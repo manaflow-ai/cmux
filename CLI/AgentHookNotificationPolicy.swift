@@ -244,31 +244,172 @@ enum AgentHookNotificationClassifier {
     }
 
     /// A failure word doesn't count when its clause negates it ("no test
-    /// failures remain") or says it was fixed ("the failures I hit were
-    /// fixed"), so a successful summary isn't shown as an error.
+    /// failures remain", "this is not an error") or says it was fixed or
+    /// resolved ("the failures I hit were fixed", "the failures are resolved"),
+    /// so a successful summary isn't shown as an error.
     static func containsFailureCue(_ lowercasedText: String) -> Bool {
-        lowercasedText.split(whereSeparator: { $0.isNewline || ".,;:!?".contains($0) }).contains { clause in
-            let tokens = notificationCueTokens(String(clause))
-            let fixedIndex = tokens.indices.last(where: { index in
-                index > 0
-                    && (tokens[index] == "fixed" || tokens[index] == "resolved")
-                    && failureFixedQualifiers.contains(tokens[index - 1])
-            })
+        failureClauses(lowercasedText).contains { clause in
+            let tokens = notificationCueTokens(clause)
             return tokens.indices.contains { index in
-                let token = tokens[index]
-                guard token.contains("error") || token.contains("failed")
-                    || token.contains("failure") || token.contains("exception") else {
+                guard isFailureToken(tokens[index]) else {
                     return false
                 }
-                let negated = tokens[max(0, index - 3)..<index].contains(where: failureNegators.contains)
-                let fixedLater = fixedIndex.map { $0 > index } ?? false
-                return !negated && !fixedLater
+                return !isFailureNegated(tokens, at: index)
+                    && !isFailureResolvedLater(tokens, at: index)
             }
         }
     }
 
+    private static func failureClauses(_ lowercasedText: String) -> [String] {
+        var clauses: [String] = []
+        var clauseStart = lowercasedText.startIndex
+        var index = lowercasedText.startIndex
+        while index < lowercasedText.endIndex {
+            let char = lowercasedText[index]
+            let isDashSeparator: Bool = {
+                guard char == "-" else { return false }
+                let prevIsWordChar = index > lowercasedText.startIndex
+                    && isClauseWordChar(lowercasedText[lowercasedText.index(before: index)])
+                let nextIndex = lowercasedText.index(after: index)
+                let nextIsWordChar = nextIndex < lowercasedText.endIndex
+                    && isClauseWordChar(lowercasedText[nextIndex])
+                return !(prevIsWordChar && nextIsWordChar)
+            }()
+            if char.isNewline || ".,;:!?—–|()[]".contains(char) || isDashSeparator {
+                if clauseStart < index {
+                    clauses.append(String(lowercasedText[clauseStart..<index]))
+                }
+                clauseStart = lowercasedText.index(after: index)
+            }
+            index = lowercasedText.index(after: index)
+        }
+        if clauseStart < lowercasedText.endIndex {
+            clauses.append(String(lowercasedText[clauseStart..<lowercasedText.endIndex]))
+        }
+        return clauses
+    }
+
+    private static func isClauseWordChar(_ char: Character) -> Bool {
+        char.isLetter || char.isNumber
+    }
+
+    private static func isFailureToken(_ token: Substring) -> Bool {
+        token.contains("error") || token.contains("failed")
+            || token.contains("failure") || token.contains("exception")
+    }
+
+    private static func isContractionNegator(_ tokens: [Substring], at index: Int) -> Bool {
+        tokens[index] == "t"
+            && index > 0
+            && negatedContractionPrefixes.contains(tokens[index - 1])
+    }
+
+    private static func isFailureNegated(_ tokens: [Substring], at index: Int) -> Bool {
+        guard index > 0 else { return false }
+
+        // Direct negation of the failure phrase itself ("this is not an error",
+        // "isn't a failure", "has not failed") without catching phrases like
+        // "file not found error".
+        var cursor = index - 1
+        while cursor >= 0, failureNegationDeterminers.contains(tokens[cursor]) {
+            cursor -= 1
+        }
+        if cursor >= 0, tokens[cursor] == "not" || isContractionNegator(tokens, at: cursor) {
+            return true
+        }
+
+        // "nothing failed", "none failed", "none of the tests failed".
+        if tokens[index] == "failed" {
+            if tokens[index - 1] == "nothing" || tokens[index - 1] == "none" {
+                return true
+            }
+            let noneStart = max(0, index - 4)
+            if noneStart < index - 1 {
+                for pos in noneStart..<(index - 1) where tokens[pos] == "none" && tokens[pos + 1] == "of" {
+                    let intervening = tokens[(pos + 2)..<index]
+                    if !intervening.contains(where: { negationClauseBreakers.contains($0) || isFailureToken($0) }) {
+                        return true
+                    }
+                }
+            }
+        }
+
+        // "no open test failures", "without errors", "never failed".
+        let windowStart = max(0, index - 3)
+        for pos in stride(from: index - 1, through: windowStart, by: -1) {
+            let candidate = tokens[pos]
+            if negationClauseBreakers.contains(candidate) {
+                break
+            }
+            if failureNegators.contains(candidate) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func isFailureResolvedLater(_ tokens: [Substring], at index: Int) -> Bool {
+        // Partial failure subjects ("some failures were fixed", "only one error
+        // was fixed", "one of the test failures was fixed") still leave failures open.
+        for pos in stride(from: index - 1, through: 0, by: -1) {
+            let token = tokens[pos]
+            if resolutionClauseConjunctions.contains(token) || isFailureToken(token) {
+                break
+            }
+            if partialResolutionModifiers.contains(token) {
+                return false
+            }
+            if token == "one", pos + 1 < index, tokens[pos + 1] == "of" {
+                return false
+            }
+        }
+
+        guard index + 1 < tokens.count else { return false }
+        for pos in (index + 1)..<tokens.count {
+            let token = tokens[pos]
+            if resolutionClauseConjunctions.contains(token)
+                || isFailureToken(token)
+                || partialResolutionModifiers.contains(token)
+                || resolutionNegators.contains(token)
+                || isContractionNegator(tokens, at: pos) {
+                return false
+            }
+            if (token == "fixed" || token == "resolved"),
+               failureFixedQualifiers.contains(tokens[pos - 1]) {
+                let partiallyFixedAfter = pos + 1 < tokens.count
+                    && partialResolutionModifiers.contains(tokens[pos + 1])
+                if !partiallyFixedAfter {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     private static let failureNegators: Set<Substring> = ["no", "without", "never"]
-    private static let failureFixedQualifiers: Set<Substring> = ["was", "were", "been", "now"]
+    private static let failureNegationDeterminers: Set<Substring> = ["a", "an", "the", "any"]
+    private static let negatedContractionPrefixes: Set<Substring> = [
+        "isn", "aren", "wasn", "weren",
+        "hasn", "haven", "hadn",
+        "didn", "doesn", "don",
+        "can", "couldn", "won", "wouldn", "shouldn",
+    ]
+    private static let negationClauseBreakers: Set<Substring> = [
+        "and", "but", "so", "because", "when", "while", "if", "then",
+        "after", "before", "since", "yet", "though", "although", "whereas",
+        "where", "until", "unless",
+    ]
+    private static let failureFixedQualifiers: Set<Substring> = ["is", "are", "was", "were", "been", "now"]
+    private static let resolutionClauseConjunctions: Set<Substring> = [
+        "and", "but", "or", "while", "yet", "so", "because", "though",
+        "although", "whereas", "if", "when", "after", "before", "since",
+        "once", "unless", "until",
+    ]
+    private static let resolutionNegators: Set<Substring> = ["not", "no", "never", "cannot", "cant", "neither"]
+    private static let partialResolutionModifiers: Set<Substring> = [
+        "some", "only", "half", "most", "several", "few",
+        "partially", "partly", "incompletely",
+    ]
 
     static func containsWaitingCue(_ lowercasedText: String) -> Bool {
         let tokens = notificationCueTokens(lowercasedText)
