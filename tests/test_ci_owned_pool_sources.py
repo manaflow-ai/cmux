@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The owned-pool rescue watches every workflow that can take an owned pool, on main and on feat-cmux-next.
 
-ci-owned-pool-rescue.yml and owned_pool_rescue.py run from cmux main's own copy for
+ci-owned-pool-rescue.yml and scripts/ci/owned_pool_rescue.py run from main for
 both branches, and the rescue acts only on the workflow files it lists
 (owned_pool_rescue.WATCHED_WORKFLOW_PATHS). Run 39638669325
 (cmux-next-base-autofix.yml, a feat-cmux-next push, 2026-10-21) had its Mac job

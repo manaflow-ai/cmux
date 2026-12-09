@@ -563,10 +563,11 @@ class NightlyGateTest(unittest.TestCase):
         # web-typecheck stayed red on feat-cmux-next until #62788.
         start, why, (jobs, only) = self.landing(["web/tests/vm-image-pin-cmux-tui.test.ts"])
         self.assertIn("pr-pipeline.yml", start)
-        self.assertIn("runs only python-tests-reading-changes, web-typecheck", why["pr-pipeline.yml"])
-        # python-tests-reading-changes: a Python test reads this web test file (ci/test-reads.txt).
+        self.assertIn("runs only web-typecheck", why["pr-pipeline.yml"])
+        # No python-tests-reading-changes: only this test spells the file, as data, and a path spelled as data is
+        # not a read (scripts/ci/focused_tests.py, #76039).
         # The web test shards read web/ too (#67105).
-        self.assertEqual((jobs, only), (["linux"], ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4"]))
+        self.assertEqual((jobs, only), (["linux"], ["web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4"]))
         start, why, (jobs, only) = self.landing(["docs/x.md"])
         self.assertNotIn("web-typecheck", only)
 
@@ -804,7 +805,7 @@ class NightlyGateTest(unittest.TestCase):
                 # python-tests-reading-changes (inputs_from ci/test-reads.txt) joins when a Python test reads the file,
                 # shell-guards-reading-changes (inputs_from ci/shell-guard-reads.txt, #70777) when a shell guard does.
                 expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
-                                ["egress-scan-guards", "python-tests-reading-changes", "persisted-formats",
+                                ["egress-scan-guards", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
                             "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "ios-link-echo-budget",

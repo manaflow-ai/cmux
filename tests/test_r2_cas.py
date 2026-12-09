@@ -19,8 +19,9 @@ import urllib.error
 import warnings
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import r2_cas  # noqa: E402
+_spec = importlib.util.spec_from_file_location("r2_cas", ROOT / "scripts/ci/r2_cas.py")
+r2_cas = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(r2_cas)
 
 ENV = {
     "AWS_ACCESS_KEY_ID": "test-key",

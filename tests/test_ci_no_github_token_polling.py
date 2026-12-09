@@ -138,8 +138,8 @@ ALLOWED: dict[str, str] = {
         'waits at most 120 s when every pool is spent',
     'ci-macos.yml: Try parallel GitHub artifact transport':
         'retry only: an artifact download is retried after a failure, at most 4 tries, 1-8 s apart',
-    'cloud-chat-proof.yml: Read the pinned zip\'s artifact again, resumably':
-        'a download, not a poll: at most 8 resumed reads of one artifact, 5 s growing between them, each bounded at 10 min and ending when the zip tests whole; one API call per read (the signed-URL redirect), none to learn a state',
+    'ci-owned-pool-rescue.yml: Watch runs on persistent pools':
+        'watches owned-pool runs (up to 5 h for a sweeper): reads and mutations use the existing cmux-bot token, with github.token fallback; the routing App is never used',
     'cmux-next-batch.yml: Run the batch':
         'a batch, only when CMUX_NEXT_BATCH_ENABLED=1: the flagged loop pages GraphQL with one 10 s retry on a timeout; the batch also waits for its dispatched runs, one read every 15 s to find a run (10 min) and every 90 s for it to finish',
     'cmux-next-batch.yml: Wait for quiet, then dispatch a batch':
@@ -306,14 +306,19 @@ ALLOWED: dict[str, str] = {
         'retry only: ios_internal_builder.py _gh_api tries 4 times, 10/20/40 s apart, only after a failed call',
     "nightly-golden-compile.yml: Release compile (the nightly's Xcode, defines and settings)":
         'bounded wait: nightly-app-ffi-tip-pin.sh waits for the published FFI source only within its configured deadline, then compiles from the checkout',
+    "cloud-chat-proof.yml: Read the pinned zip's artifact again, resumably":
+        'bounded retry: at most 7 resumed reads of one artifact (one redirect lookup each, 5..35 s apart), only after '
+        'the host and release fetches failed; it stops at the first whole zip (#77954)',
+    "nightly-golden-compile.yml: Record the green golden status from the compile job (the verdict's second writer)":
+        'retry only: one status write tried 3 times (0/10/30 s) inside its 2-min step timeout, then left to the '
+        'verdict job, which writes it again (#77343)',
+    'nightly-golden-compile.yml: Advance the golden compile ref':
+        'retry only: nightly_golden.py gh_run retries a transient GitHub answer four times with 5/15/25 s waits, '
+        'App token first, github.token only as the fallback writer (#77316)',
     'nightly-golden-compile.yml: Collect the first compiler diagnostic':
         'local-only: nightly_golden.py error-line reads the build log and makes no GitHub calls; the scanner sees the shared rate-limit writer loop but this mode never reaches it',
     'nightly-golden-compile.yml: Record the verdict and alert on a failure':
         'retry only: nightly_golden.py retries transient GitHub reads four times with 5/15/25 s waits, then fails; rate-limit writes have the job budget',
-    "nightly-golden-compile.yml: Record the green golden status from the compile job (the verdict's second writer)":
-        'retry only: one status write, tried at most 3 times (0/10/30 s apart) and only after a failed write, inside the step\'s 2-min bound; the verdict job writes it again',
-    'nightly-golden-compile.yml: Advance the golden compile ref':
-        'retry only: nightly_golden.py advance-ref writes one ref (move_golden: a few writes over MOVE_WAITS) and gh_run retries a transient failure four times 5/15/25 s apart; the job installs gh_app_token.sh, so its gh calls go as the cmux-bot App first (its own budget), github.token only as the fallback',
     'nightly.yml: Build nightly app (Release)':
         'bounded watcher: the nightly hedge checks the primary golden verdict every 20 s and exits when the primary records a result or the job ends',
     'release.yml: Install universal Ghostty CLI helper':

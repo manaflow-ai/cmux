@@ -94,7 +94,7 @@ class RetryExhausted(unittest.TestCase):
             fake.chmod(0o755)
             env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", RETRY="2", SHA=SHA, RUN_ID="7",
                        RUN_ATTEMPT="1", GITHUB_REPOSITORY="o/r")
-            subprocess.run(["bash", str(RETRY)], env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
+            subprocess.run(["bash", str(RETRY)], env=env, check=True, capture_output=True)
             called = (Path(tmp) / "called").read_text()
         self.assertIn("nightly_next_retry_exhausted.py", called)
         self.assertIn(f"--sha {SHA}", called)
@@ -115,7 +115,7 @@ class RetryExhausted(unittest.TestCase):
         fake.chmod(0o755)
         env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", RETRY="0", SHA=SHA, RUN_ID="7",
                    RUN_ATTEMPT="1", GITHUB_REPOSITORY="o/r", RETRY_BACKOFF_SECONDS=backoff)
-        return subprocess.run(["bash", str(RETRY)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        return subprocess.run(["bash", str(RETRY)], env=env, capture_output=True, text=True)
 
     def test_a_failed_dispatch_backs_off_and_tries_again(self):
         # Run 45744507889: one HTTP 500 on the dispatch ended the retry loop. Now it backs off and dispatches again,
@@ -124,11 +124,9 @@ class RetryExhausted(unittest.TestCase):
             done = self._retry_with_fake_gh(tmp, dispatch_failures=1, backoff="0 0")
             calls = (Path(tmp) / "calls").read_text().splitlines()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        # Read the head, then ask the same-commit check (nightly_next_same_sha_run.py) and the retry guard, one runs
-        # read each, before each dispatch. Ask about the tip only once.
-        self.assertEqual([c.split()[0] for c in calls],
-                         ["api", "api", "api", "api", "workflow", "api", "api", "api", "workflow"])
-        self.assertTrue(all("/actions/workflows/nightly.yml/runs?" in calls[i] for i in (2, 3, 6, 7)), calls)
+        # Read the head and check for a publisher before each dispatch. Ask about the tip only once.
+        self.assertEqual([c.split()[0] for c in calls], ["api", "api", "api", "workflow", "api", "api", "workflow"])
+        self.assertTrue(all("/actions/workflows/nightly.yml/runs?" in calls[i] for i in (2, 5)), calls)
         self.assertIn("trying again in 0 s", done.stdout)
 
     def test_dispatch_failures_past_the_backoff_fail_the_job(self):
