@@ -215,6 +215,8 @@ if ! spm_artifact_preflight 2>&1 | tee "$spm_preflight_log" >&2; then
   spm_artifact_preflight >&2
 fi
 rm -f "$spm_preflight_log"
+# shellcheck source=scripts/ci/lib/compile-output-cache.sh
+source scripts/ci/lib/compile-output-cache.sh
 # run_release_build 0: the fleet cache; 1: Xcode's local cache; 2: no compilation cache at all.
 run_release_build() (
   local disable_fleet_cache="${1:-0}"
@@ -228,6 +230,7 @@ run_release_build() (
     settings=("${local_cache_settings[@]}")
   fi
   cd "$build_root"
+  cmux_compile_cache_run root-nightly "$PWD" "$derived_data/Build/Products/Release" cmux.app -- \
   python3 scripts/ci/run-with-helper-prebuild.py \
     --derived-data "$derived_data" --configuration Release --archs "$archs" \
     --log "$RUNNER_TEMP/helper-prebuild.log" -- \

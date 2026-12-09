@@ -95,6 +95,8 @@ class FleetCacheTests(unittest.TestCase):
         scripts = self.root / "scripts/ci"
         scripts.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(SETTINGS, scripts / SETTINGS.name)
+        (scripts / "lib").mkdir(exist_ok=True)
+        shutil.copyfile(ROOT / "scripts/ci/lib/compile-output-cache.sh", scripts / "lib/compile-output-cache.sh")
         cache_lib = self.root / "scripts/cmux-next/lib"
         cache_lib.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / "scripts/cmux-next/lib/compilation-cache.sh",
@@ -154,7 +156,9 @@ class FleetCacheTests(unittest.TestCase):
         prelude = step[step.index("          nightly_fail_fast() {") : step.index("          if [[ \"${GITHUB_JOB:-}\" == nightly-next-hedge")]
         command = prelude + step[start:]
         command = "\n".join(line[10:] for line in command.splitlines() if line.startswith("          "))
-        return warm_cache(step, command)
+        # The extracted cache section starts after the full step's hedge/fail-fast setup.
+        setup = 'hedge_marker="$RUNNER_TEMP/hedge-primary-compile-failed"; nightly_fail_fast() { :; }\n'
+        return setup + warm_cache(step, command)
 
     def _run_nightly_release_stub(self, diagnostic, **extra_env):
         self._stage_nightly_release_scripts()
