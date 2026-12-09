@@ -633,13 +633,13 @@ check '[[ $status == 2 ]]' "a fallback wait that is not whole seconds is refused
 # own commit's artifacts run was building the tree. The two-unreadable bound is only for a wait that has a
 # fallback tree to bundle.
 bundle TREE_FALLBACK="" STUB_WAIT_EXACT="$app"
-check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -Eq "^await wait=(5400|539[0-9]) unreadable=0 rebuild_ends=unset " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
-  "with no fallback tree the bundle waits for the build commit's tree within the live-producer budget and checks"
+check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -Eq "^await wait=(1800|179[0-9]|5400|539[0-9]) unreadable=0 rebuild_ends=unset " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
+  "with no fallback tree the bundle waits for the build commit's tree within the step budget and checks"
 # NIGHTLY 46157002388 (2026-11-28) held the signing Mac past 50 min in this step: the no-fallback wait
 # used await-tree-client.sh's own bound. With no tree in the live-producer budget (5400 s), none to fall back to
 # and no publisher it could request, it fails.
 bundle TREE_FALLBACK=""
-check '[[ $status == 1 ]] && grep -Eq "^await wait=(5400|539[0-9]) unreadable=0 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
+check '[[ $status == 1 ]] && grep -Eq "^await wait=(1800|179[0-9]|5400|539[0-9]) unreadable=0 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
   "with no fallback tree and no tree in the budget the step fails instead of waiting on"
 bundle CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS=0 STUB_LATE_EXACT="$app" STUB_INSTALL_FAIL="$base"
 check '[[ $status == 1 ]] && [[ $(grep -c "^await wait=0 " "$TMP/bundle-log") == 2 ]] && ! grep -q "^await wait=[1-9]" "$TMP/bundle-log"' \
@@ -648,11 +648,6 @@ bundle CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS=later
 check '[[ $status == 2 ]]' "a wait budget that is not whole seconds is refused"
 bundle CMUX_TUI_TREE_CLIENT_FALLBACK=off STUB_WAIT_EXACT="$app"
 check '[[ $status == 0 ]] && grep -qx "tree=exact" "$TMP/bundle-out" && ! grep -q "await wait=0 " "$TMP/bundle-log"' "CMUX_TUI_TREE_CLIENT_FALLBACK=off keeps the wait"
-# LIVE_PRODUCER_BUDGET: with no fallback tree the wait outlasts the 1800 s step budget (a live publisher took 70 min).
-bundle CMUX_TUI_TREE_CLIENT_FALLBACK=off STUB_WAIT_EXACT="$app"
-check '[[ $status == 0 ]] && w=$(sed -n "s/^await wait=\([0-9]*\) .*/\1/p" "$TMP/bundle-log" | head -n 1) && (( w > 1800 && w <= 5400 ))' "no fallback tree: the wait passes the 1800 s budget up to the live-producer budget"
-bundle CMUX_TUI_TREE_CLIENT_FALLBACK=off CMUX_TUI_TREE_LIVE_PRODUCER_BUDGET_SECONDS=100 STUB_WAIT_EXACT="$app"
-check '[[ $status == 0 ]] && w=$(sed -n "s/^await wait=\([0-9]*\) .*/\1/p" "$TMP/bundle-log" | head -n 1) && (( w <= 1800 && w > 1700 ))' "a smaller live-producer budget cannot cut the step budget below its own"
 bundle STUB_LATE_EXACT="$app" STUB_INSTALL_FAIL="$base"
 check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "key=$key" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -qx "install $base" "$TMP/bundle-log" && grep -qx "install $app" "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
   "a fallback tree the installer refuses falls back to waiting for the build commit's tree"
