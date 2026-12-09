@@ -1,6 +1,8 @@
 //! Which harness a new chat starts with when the config names none.
 
-use crate::config::{CHIEF_FAMILY, HarnessKind, HarnessProfile, UNIICHAT_PROFILE};
+use crate::config::{
+    CHIEF_FAMILY, CLOUD_V2_PROFILE, HarnessKind, HarnessProfile, UNIICHAT_PROFILE,
+};
 
 /// The default harness when the config names none: Claude, then Codex, then the first other
 /// installed one. A terminal harness (an installed `muse`, say) runs no ACP session, so it
@@ -11,6 +13,11 @@ use crate::config::{CHIEF_FAMILY, HarnessKind, HarnessProfile, UNIICHAT_PROFILE}
 /// the alphabetically first profile won, so any discovered agent sorting before "claude"
 /// silently made new chats start elsewhere
 /// (dogfood 2026-10-26: "It was codex? Not claude?").
+///
+/// Cloud v2's bridge harness (`cloud-v2`, discovered beside every app's binary) runs its chats in
+/// Cloud, not on this Mac, so it is never the This Mac default either: alphabetically first of the
+/// rest, it became the default on a Mac with no Claude Code or Codex, and `cmux chat --on here`
+/// started a Cloud chat (chat-move readback run 48209129703: "this chat is already a Cloud chat").
 pub(crate) fn auto_default_harness<'a, I>(harnesses: I) -> Option<String>
 where
     I: IntoIterator<Item = (&'a String, &'a HarnessProfile)>,
@@ -21,6 +28,7 @@ where
             profile.kind != HarnessKind::Terminal
                 && profile.family.as_deref() != Some(CHIEF_FAMILY)
                 && profile.family.as_deref() != Some(UNIICHAT_PROFILE)
+                && profile.family.as_deref() != Some(CLOUD_V2_PROFILE)
         })
         .map(|(name, _)| name)
         .collect();
