@@ -139,6 +139,12 @@ class FetchRunsRetryTest(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             return mop.fetch_runs(*args, **kwargs)
 
+    @staticmethod
+    def call_resolve(*args, **kwargs):
+        # This test injects fetch below; suppress its simulated rate-limit diagnostics too.
+        with contextlib.redirect_stderr(io.StringIO()):
+            return mop.resolve(*args, **kwargs)
+
     def _err(self, code, reset=None):
         import email.message, io, urllib.error
         h = email.message.Message(); h["x-ratelimit-remaining"] = "0"
