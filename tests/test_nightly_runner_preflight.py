@@ -260,7 +260,7 @@ class VmPoolRoute(unittest.TestCase):
             e.pop("GITHUB_STEP_SUMMARY", None)
             e.pop("GITHUB_TOKEN", None)  # a token would make the preflight read the live runner list over the network
             subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_runner_preflight.py")], env=e, check=True,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
             lines = dict(line.split("=", 1) for line in out.read_text().splitlines())
         self.assertEqual(lines["vm_host"], "offline")  # no token here, so no live read either
         self.assertEqual(json.loads(lines["vm_route"]), [])

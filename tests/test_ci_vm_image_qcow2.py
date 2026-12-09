@@ -84,7 +84,7 @@ class Qcow2ExportTest(unittest.TestCase):
 
     def test_refuses_bad_arguments(self) -> None:
         for args in ([], ["--raw", "x.raw"], ["--raw", "x", "--out", "x.img"], ["--raw", "a", "--rootfs-tar", "b", "--out", "x.qcow2"]):
-            r = subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, env={**os.environ, "PATH": os.environ.get("PATH", "")})
+            r = subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, env={**os.environ, "PATH": os.environ.get("PATH", "")}, stdin=subprocess.DEVNULL)
             self.assertEqual(r.returncode, 2, (args, r.stderr))
 
 
@@ -96,7 +96,7 @@ class PresignTest(unittest.TestCase):
         url = subprocess.run(
             ["python3", str(PRESIGN), "--endpoint-url", "https://acct.r2.cloudflarestorage.com", "--bucket",
              "cmux-fleet-artifacts", "--key", "cmux-vm-image/ci-1-1/rootfs a+b.tar.zst", "--method", "PUT"],
-            check=True, capture_output=True, text=True, env=env).stdout.strip()
+            check=True, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL).stdout.strip()
         self.assertEqual(url, (
             "https://acct.r2.cloudflarestorage.com/cmux-fleet-artifacts/cmux-vm-image/ci-1-1/rootfs%20a%2Bb.tar.zst"
             "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIDEXAMPLE%2F20260102%2Fauto%2Fs3%2Faws4_request"
@@ -106,7 +106,7 @@ class PresignTest(unittest.TestCase):
     def test_presign_refuses_without_key(self) -> None:
         env = {k: v for k, v in os.environ.items() if not k.startswith("AWS_")}
         r = subprocess.run(["python3", str(PRESIGN), "--endpoint-url", "https://a.example", "--bucket", "b", "--key", "k"],
-                           capture_output=True, text=True, env=env)
+                           capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 2)
 
 
@@ -127,7 +127,7 @@ class RootfsExportTest(unittest.TestCase):
                                 "rootfs_only": "true" if rootfs_only else "false"}}
             (t / "event.json").write_text(json.dumps(event))
             env = dict(os.environ, GITHUB_EVENT_PATH=str(t / "event.json"), RUNNER_TEMP=tmp, GITHUB_ENV=str(t / "env"))
-            run = subprocess.run([sys.executable, "-c", step["run"]], env=env, capture_output=True, text=True)
+            run = subprocess.run([sys.executable, "-c", step["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             return run, (t / "env").read_text() if (t / "env").exists() else ""
 
     def test_rootfs_only_takes_three_urls_and_skips_the_qcow2(self) -> None:

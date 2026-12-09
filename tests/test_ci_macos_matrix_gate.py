@@ -53,7 +53,7 @@ VERIFY_JOBS = ("nightly-next-one", "verify-final-dmg-nightly", "verify-recovered
 
 
 def tool(*args: str) -> str:
-    run = subprocess.run([sys.executable, "-I", str(TOOL), *args], capture_output=True, text=True, check=True)
+    run = subprocess.run([sys.executable, "-I", str(TOOL), *args], capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
     return run.stdout.strip()
 
 
@@ -358,7 +358,7 @@ class PoolDecisionsTest(unittest.TestCase):
             self.assertIn("| 27 |", summary.read_text())
             (Path(d) / "macos-matrix-leg-1-27-primary/leg.json").write_text(json.dumps(self.leg("27", "fail")))
             run = subprocess.run([sys.executable, "-I", str(TOOL), "aggregate", "--images", str(IMAGES), "--legs", d,
-                                  "--github-output", str(out)], capture_output=True, text=True)
+                                  "--github-output", str(out)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(run.returncode, 1, "a fail holds the build")
             self.assertIn("::error", run.stdout)
             self.assertIn("verdict=fail", out.read_text().splitlines()[2:])
@@ -638,7 +638,7 @@ exit 0
         self.assertFalse(any("home=14" in c and ("delete" in c or "stop" in c) for c in self.calls()))
 
     def test_the_gate_is_a_shell_script_that_parses(self) -> None:
-        subprocess.run(["bash", "-n", str(GATE)], check=True)
+        subprocess.run(["bash", "-n", str(GATE)], check=True, stdin=subprocess.DEVNULL)
 
     def run_against_api(self, waiter_status: str = "in_progress", *args: str) -> tuple[subprocess.CompletedProcess, str, list]:
         """The gate on its --artifact path against a stand-in GitHub API; the waiting signing job in `waiter_status`."""
@@ -884,7 +884,7 @@ class MatrixJobWiringTest(unittest.TestCase):
         self.assertLess(names.index(check["name"]), first_publish)
         for checked, source, ok in (("own", "own", 0), ("own", "recovered", 1), ("", "own", 1), ("recovered", "recovered", 0)):
             run = subprocess.run(["bash", "-c", check["run"]], env={"CHECKED": checked, "SOURCE": source, "PATH": "/usr/bin:/bin"},
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(run.returncode, ok, (checked, source))
 
     def test_the_wait_covers_the_whole_check(self) -> None:
