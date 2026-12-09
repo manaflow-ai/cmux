@@ -972,6 +972,10 @@ path = "tests/test_cloud_probe_team_grant.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_phone_sim_rig_grant.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cloud_vm_skill_coverage.py"
 lane = "linux-guard"
 
@@ -2415,6 +2419,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fix_cause_labels_start_no_jobs.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_nightly_label_nightly_only.py"
 lane = "linux-guard"
 
 [[test]]
