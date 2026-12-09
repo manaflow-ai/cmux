@@ -20,9 +20,13 @@ class FinishOffSigner(unittest.TestCase):
         block = job_block("generate-nightly-deltas")
         self.assertIn("*shared-runs-on-10", block)
         self.assertNotIn("*hold-the-whole-mac", block)
-        self.assertNotIn("*claim-publication-mac", block)
+        self.assertIn("*claim-publication-mac", block)
         self.assertIn("NIGHTLY_DELTAS_PREPARE_ONLY", block)
         self.assertNotIn("SPARKLE_NEXT_PRIVATE_KEY", block)
+        workflow = WORKFLOW.read_text()
+        claim = re.search(r"      - &claim-publication-mac\n(?P<body>.*?)(?=\n      - &|\n      - \*|\Z)", workflow, re.S)
+        self.assertIsNotNone(claim)
+        self.assertIn("if: env.NIGHTLY_DELTAS_PREPARE_ONLY != '1'", claim.group("body"))
 
     def test_delta_sign_is_on_signer(self) -> None:
         block = job_block("sign-nightly-deltas")

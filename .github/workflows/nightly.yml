@@ -5160,6 +5160,7 @@ jobs:
 
       - &claim-publication-mac
         name: Claim the whole Mac for signing
+        if: env.NIGHTLY_DELTAS_PREPARE_ONLY != '1'
         run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-checkout-publish-ref-2.md
@@ -6226,6 +6227,8 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - *ci-infra-scripts
+      # Why: docs/ci/nightly-workflow-notes/2026-11-28-generate-nightly-deltas-comments.md
+      - *claim-publication-mac
 
       - *gh-app-token-read
 
