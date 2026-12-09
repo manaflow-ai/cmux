@@ -716,6 +716,10 @@ jobs:
         if: ${{ matrix.group == 'preflight' }}
         run: python3 tests/test_cloud_probe_team_grant.py
 
+      - name: Test the phone-sim rig account grant
+        if: ${{ matrix.group == 'preflight' }}
+        run: python3 tests/test_phone_sim_rig_grant.py
+
       - name: Test XCStrings catalog lint
         if: ${{ matrix.group == 'preflight' }}
         run: python3 tests/test_lint_xcstrings.py
