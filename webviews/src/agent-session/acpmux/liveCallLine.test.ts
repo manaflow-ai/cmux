@@ -307,3 +307,41 @@ test("with followed readers, a call into the last turn after it ended moves only
     expect(shaped.find((row) => row.id === to.id)).toEqual(to);
   }
 });
+
+test("with followed readers, a call into an ended turn whose open fold draws a reply twice moves only the rows it changed", () => {
+  // The agent wrote the answer under one id twice (a part, then the whole): opened, the fold holds the
+  // earlier one (`settled`, `foldedReply`) and the answer draws beside it, both by that id. Before, the
+  // transcript's rows kept one row an id and the bypass let the turn go, so each call redrew the pane
+  // (replay-under-load RENDERS=1, `drewShaped/differs:assistant@settled-,foldedReply-`).
+  const idle = { now: 10_000, working: false };
+  const run = (id: string, at: number) =>
+    ({ id, version: 1, at, kind: "activity", items: [read(`${id}r`, "completed")] }) as AcpmuxRow;
+  const part = { id: "m2", version: 1, at: 3_000, kind: "assistant", text: "Done part." } as AcpmuxRow;
+  const whole = { id: "m2", version: 2, at: 5_000, kind: "assistant", text: "Done." } as AcpmuxRow;
+  const summary = {
+    id: "s1",
+    version: 1,
+    at: 6_000,
+    kind: "turnSummary",
+    status: "completed",
+    durationMs: 5_000,
+  } as AcpmuxRow;
+  const late = (version: number, items: AcpmuxActivity[]): AcpmuxRow =>
+    ({ id: "a3", version, at: 7_000, kind: "activity", items }) as AcpmuxRow;
+  const expanded = new Set([`${WORKED}-${prompt.id}`]);
+  const turn = [prompt, run("a1", 2_000), part, run("a2", 4_000), whole, summary];
+  const first = snapshot([...turn, late(1, [read("r1", "in_progress", "execute")])]);
+  liveCallLine.redraw(first);
+  const drew = turnView(first.rows as AcpmuxRow[], expanded, idle);
+  expect(drew.filter((row) => row.id === "m2")).toHaveLength(2);
+  drewThoughts(drew);
+  drewLiveLine(drew);
+  const ended = after(first, [...turn, late(2, [read("r1", "completed", "execute")])], turn.length);
+  const call = callOnly(first, ended, true);
+  expect(call).toBeDefined();
+  const shaped = turnView(ended.rows as AcpmuxRow[], expanded, idle);
+  for (const [from, to] of call!.rows) {
+    expect(drew).toContain(from);
+    expect(shaped.find((row) => row.id === to.id)).toEqual(to);
+  }
+});
