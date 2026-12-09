@@ -37,7 +37,7 @@ from safe_log import safe_print  # noqa: E402
 from state_wait import wait_until  # noqa: E402
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--tag", required=True)
+parser.add_argument("--tag", required=True, help="the app's build tag (its socket is /tmp/cmux-debug-<tag>.sock)")
 parser.add_argument("--host", required=True, help="ssh destination reached with key-only ssh")
 parser.add_argument("--app", required=True, help="the tagged DEBUG .app")
 parser.add_argument("--out", default=os.environ.get("NX_ARTIFACTS") or tempfile.mkdtemp(prefix="remote-space-"))
@@ -48,7 +48,8 @@ SOCKET = f"/tmp/cmux-debug-{opts.tag}.sock"
 PORT = opts.port or random.randint(41000, 48999)
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-REMOTE_DIR = f"/tmp/rs-proof-{opts.tag}"
+RUN = f"{random.randint(16**5, 16**6):x}"
+REMOTE_DIR = f"/tmp/rs-proof-{opts.tag}-{RUN}"
 HARNESS = "rs-proof"
 HARNESS_FILE = f"~/.config/cmux/harnesses/{HARNESS}.toml"
 BIG_MB = 64
@@ -376,8 +377,9 @@ def setup_and_terminal():
     # (RemoteSpaceCoordinator.bind: update-profile default_session_id, set-profile-follows). No action or CLI verb
     # binds a Space to a computer, so the bind is the bundled daemon CLI, run as a terminal of this app runs it.
     before = set(workspaces())
-    act("space.new", {"name": f"rs-proof {opts.tag}"}, focus=False)
-    space = S["space"] = wait(lambda: find_space(f"rs-proof {opts.tag}"), "the new space", 20)
+    name = f"rs-proof {opts.tag} {RUN}"  # a run of its own: the tag's daemon keeps an earlier run's spaces
+    act("space.new", {"name": name}, focus=False)
+    space = S["space"] = wait(lambda: find_space(name), "the new space", 20)
     note("workspaces space.new made on this Mac (the composer closes such a provisional one)",
          made=sorted(set(workspaces()) - before - remote_workspace_ids()))
     bound = cli(["room", space, "update", "--default-session", session])
