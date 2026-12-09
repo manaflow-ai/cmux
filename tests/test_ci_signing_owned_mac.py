@@ -453,9 +453,11 @@ def check(documents: dict[str, dict]) -> tuple[list[str], int]:
                                              re.escape(read), runs_on) for clause in clauses)
                     route_shape = f"{' or '.join(clauses)} && {read}"
                 else:
-                    route_ok = any(re.search(re.escape(clause).replace(r"\ ", r"\s*") + r"\s*&&\s*" + re.escape(read)
-                                             + r"\s*&&\s*(?:startsWith\(\s*" + re.escape(read) + r"\s*,\s*'[^']*'\s*\)\s*&&\s*)?"
-                                             + r"fromJSON\(\s*" + re.escape(read) + r"\s*\)", runs_on)
+                    # The pin is read as `read && fromJSON(read)` or, since #76932, behind a startsWith check of
+                    # its own shape: `startsWith(read, '[...') && fromJSON(read)`.
+                    route_ok = any(re.search(re.escape(clause).replace(r"\ ", r"\s*") + r"\s*&&\s*(?:" + re.escape(read)
+                                             + r"|startsWith\(\s*" + re.escape(read) + r"\s*,\s*'[^']*'\s*\))"
+                                             + r"\s*&&\s*fromJSON\(\s*" + re.escape(read) + r"\s*\)", runs_on)
                                    for clause in clauses)
                     route_shape = f"{' or '.join(clauses)} && {read} && fromJSON({read})"
                 if not route_ok:
