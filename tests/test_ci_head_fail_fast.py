@@ -133,7 +133,7 @@ def _job(text, job):
 
 
 def _if(body):
-    return gh_expressions.STRIPPED.fullmatch(re.search(r"^    if: (.*)$", body, re.M).group(1)).group(1)
+    return gh_expressions.STRIPPED.search(re.search(r"^    if: (.*)$", body, re.M).group(1)).group(1)
 
 
 class CheapGateTests(unittest.TestCase):

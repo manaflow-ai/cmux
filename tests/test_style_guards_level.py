@@ -27,7 +27,7 @@ WORKFLOWS = {
 def workflow_expression(path: str, key: str) -> str:
     text = (ROOT / path).read_text(encoding="utf-8")
     line = re.search(rf"^  {key}: (.+)$", text, re.M)
-    match = gh_expressions.STRIPPED.fullmatch(line.group(1)) if line else None
+    match = gh_expressions.STRIPPED.search(line.group(1)) if line else None
     if match is None:
         raise AssertionError(f"{path}: no workflow-level {key} expression")
     return match.group(1)

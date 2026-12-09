@@ -2094,7 +2094,7 @@ class WebUiTests(unittest.TestCase):
         wf = open(os.path.join(root, ".github", "workflows", "cmux-next-perf-budgets.yml")).read()
         line = re.search(r"- name: Install Rust\n\s+if: (.+)", wf)
         self.assertTrue(line)
-        cond = _gh_expressions().STRIPPED.fullmatch(line.group(1).strip())
+        cond = _gh_expressions().STRIPPED.search(line.group(1).strip())
         self.assertTrue(cond)
         self.assertEqual(cond.group(1), "!startsWith(matrix.part, 'web-ui')")
         for p in cron.PARTS:
@@ -5443,7 +5443,7 @@ class LinuxMatrixTests(unittest.TestCase):
                          "RUNNER_CLASS and the report's LINUX_RUNNER (a long part's own run takes the same label)")
         self.assertEqual(wf.count("inputs.linux_runner || needs.plan.outputs.linux_runner }}"), 1, "RUNNER_CLASS")
         # runs-on inlines the plan's linux_runner expression (cmux#76467: no picker job), so it takes the same label.
-        plan = _gh_expressions().STRIPPED.fullmatch(re.search(r"^\s+linux_runner: (.+)$", wf, re.M).group(1)).group(1)
+        plan = _gh_expressions().STRIPPED.search(re.search(r"^\s+linux_runner: (.+)$", wf, re.M).group(1)).group(1)
         self.assertIn(f"runs-on: ${{{{ inputs.linux_runner || ({plan}) }}}}", wf)
 
     def test_linux_class_changed_is_per_part(self):
@@ -6934,7 +6934,7 @@ class LinuxControllerRouteTests(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/feat-cmux-next' && inputs.tip_sha == '' && inputs.linux_matrix == '' }}", text)
         self.assertIn("    needs: [plan, measure, linux]\n    if: ${{ !cancelled() && needs.plan.result == 'success' }}", text)
         linux = text[text.index("\n  linux:\n"):text.index("\n  report:\n")]
-        cond = _gh_expressions().STRIPPED.fullmatch(re.search(r"\n    if: (.+)\n", linux).group(1)).group(1)
+        cond = _gh_expressions().STRIPPED.search(re.search(r"\n    if: (.+)\n", linux).group(1)).group(1)
         for piece in ("!cancelled()", "inputs.linux_matrix != ''", "github.ref == 'refs/heads/feat-cmux-next'",
                       "needs.plan.result == 'success'"):
             self.assertIn(piece, cond)

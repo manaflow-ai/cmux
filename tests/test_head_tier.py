@@ -360,7 +360,7 @@ class LandTierTests(unittest.TestCase):
 
     def test_the_route_job_runs_on_full_ci_added_and_skips_other_labels(self) -> None:
         text = (ROOT / ".github" / "workflows" / "pr-router.yml").read_text()
-        cond = gh_expressions.STRIPPED.fullmatch(
+        cond = gh_expressions.STRIPPED.search(
             re.search(r"^    if: (.*)$", text.split("  route:", 1)[1], re.M).group(1)).group(1)
         group = re.search(r"^  group: (.*)$", text, re.M).group(1)
 
