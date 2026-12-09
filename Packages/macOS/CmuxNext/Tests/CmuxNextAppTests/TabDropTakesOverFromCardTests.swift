@@ -227,7 +227,6 @@ import Testing
             defer { session.finishLanding(); drag.ghost.close() }
 
             let hand = try #require(Self.hand(drag), "a tab's card over a strip's slot hands nothing over")
-            #expect(hand.inRow)
             #expect(abs(hand.card.minX - (held.slot.minX - 62)) < 0.5, "the card's rect is \(hand.card)")
             #expect(abs(hand.card.width - 120) < 0.5, "the card's rect is \(hand.card)")
             strip.view.dropEnded(committed: held.proposal, card: hand.card)
@@ -247,8 +246,10 @@ import Testing
     }
 
     /// Let go while it still falls into the row: the strip's tab starts in the row at the card's left edge and width,
-    /// and the card ends its fall there, fading, instead of going in one frame from another height.
-    @Test func aCardStillFallingIntoTheRowFadesWhereItIs() throws {
+    /// and the card goes in that turn too. It used to end its fall where it stood, fading: the tab was on the glass
+    /// twice for those refreshes, and in the wrong place when the strip moved under the card (a film of 2026-12-08: a
+    /// pane's only tab dropped into the next pane's strip, the card left over the neighbouring pane for 18 refreshes).
+    @Test func aCardStillFallingIntoTheRowGoesInTheDropsTurnToo() throws {
         try TabCloseMotionTests.withMotion(reduce: false) {
             let strip = TabDropRollbackTests.Strip()
             defer { strip.window.close() }
@@ -257,15 +258,15 @@ import Testing
             defer { session.finishLanding(); drag.ghost.close() }
 
             let hand = try #require(Self.hand(drag))
-            #expect(!hand.inRow)
             #expect(abs(hand.card.minY - held.slot.minY) < 0.5, "the tab's start is \(hand.card)")
             #expect(abs(hand.card.minX - (held.slot.minX + 30)) < 0.5, "the tab's start is \(hand.card)")
             strip.view.dropEnded(committed: held.proposal, card: hand.card)
             strip.model.tabs.append(TabItem(id: "dragged", title: "Moved"))
             let taken = hand.take(drag.ghost, sync: {})
-            #expect(taken == 0, "the card still falling does not land faded out (\(String(describing: taken)))")
+            #expect(taken == 1, "the hand-over of a card still falling was not taken (\(String(describing: taken)))")
             #expect(strip.view.showsDropped("dragged"))
-            #expect(!drag.ghost.isHidden)
+            #expect(drag.ghost.isHidden, "the card is still drawn beside the strip's tab")
+            #expect(drag.ghost.awaited == nil)
         }
     }
 
