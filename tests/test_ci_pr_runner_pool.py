@@ -4830,7 +4830,7 @@ class SharedRunnerStateTests(unittest.TestCase):
         # it onto an unrelated appcast/build/test step.
         picker_scripts = {
             "simple_pool_picker.py", "side_lane_placement.py",
-            "e2e_runner_pool.py", "ios_runner_pool.py", "owned_pool_rescue.py",
+            "e2e_runner_pool.py", "ios_runner_pool.py",
             "signing_runner.py", "nightly_build_runner.py", "nightly_sign_runner.py",
             "cmux_next_media_runner.py",
             "dev_landing_place.py",
