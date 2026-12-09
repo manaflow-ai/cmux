@@ -360,6 +360,9 @@ jobs:
 
       # Owned runners clear runner.temp after each job. Keep downloaded dependencies
       # across workers without granting the test access to any release cache secrets.
+      # The Playwright browsers (about 350 MB for chromium + webkit) ride along: without
+      # them every webviews/playwright run on a fleet runner downloaded them again. v2:
+      # a v1 key was saved without the browsers and, being a hit, would never be saved again.
       - name: Restore fast-check dependencies on fleet runners
         if: needs.admit.outputs.runner && !startsWith(needs.admit.outputs.runner, 'blacksmith-')
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -367,7 +370,8 @@ jobs:
           path: |
             ${{ runner.temp }}/fast-checks-cache/cargo/registry/cache
             ${{ runner.temp }}/fast-checks-cache/bun
-          key: fast-checks-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.setup }}-${{ hashFiles('.fast-checks-checkout/**/Cargo.lock', '.fast-checks-checkout/**/bun.lock', '.fast-checks-checkout/**/bun.lockb') }}
+            ${{ runner.temp }}/fast-checks-cache/browsers
+          key: fast-checks-deps-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.setup }}-${{ hashFiles('.fast-checks-checkout/**/Cargo.lock', '.fast-checks-checkout/**/bun.lock', '.fast-checks-checkout/**/bun.lockb') }}
 
       - name: Read repository Bun pin
         if: inputs.setup == 'webviews' || inputs.setup == 'playwright'
@@ -430,12 +434,102 @@ jobs:
             (cd backend && bun install --frozen-lockfile)
           fi
 
+      # Both Playwright setups install through this helper. `playwright install --with-deps` ran
+      # an apt update and install as root (175 packages, 156 MB) on every run with no time
+      # limit: on 2026-12-08 the Ubuntu mirror stalled ("Ign:" every 20 s) and cmux#77485's two
+      # gallery captures (runs 48087996517, 48087997507) sat 10 min in "Install gallery
+      # dependencies and browsers" until they were cancelled; run 48084728928 sat 30+ min in
+      # "Prepare full webview tests" the same way. On a fleet runner without sudo the same
+      # command failed at once ("sudo: I'm sorry runner", run 48057965775) even when the host
+      # already had every library. The helper (1) downloads the browsers into the cached
+      # PLAYWRIGHT_BROWSERS_PATH under a time limit, (2) launches each browser and runs apt only
+      # when one cannot start, (3) bounds apt (Acquire timeouts, `timeout`, one retry that reuses
+      # the debs already fetched) and (4) on a runner without sudo names the missing libraries
+      # instead of a sudo prompt.
+      - name: Write the Playwright install helper
+        if: inputs.setup == 'webviews' || inputs.setup == 'playwright'
+        working-directory: ${{ github.workspace }}
+        run: |
+          cat > "$RUNNER_TEMP/playwright-ensure.sh" <<'HELPER'
+          #!/usr/bin/env bash
+          # playwright-ensure.sh DIR [--only-shell] BROWSER...
+          set -uo pipefail
+          dir=$1; shift
+          cd "$dir" || exit 2
+          flags=(); browsers=()
+          for arg in "$@"; do case $arg in --*) flags+=("$arg") ;; *) browsers+=("$arg") ;; esac; done
+          pw=./node_modules/.bin/playwright
+          [[ -x $pw ]] || { echo "setup: $dir has no node_modules/.bin/playwright" >&2; exit 2; }
+          # attempt LIMIT WHAT CMD...: run CMD under LIMIT seconds, once more if it fails.
+          attempt() {
+            local limit=$1 what=$2 try rc; shift 2
+            for try in 1 2; do
+              timeout --kill-after=15 "$limit" "$@" && return 0
+              rc=$?
+              echo "::warning title=Playwright setup::$what, attempt $try, exited $rc (124: past its ${limit}s limit)"
+            done
+            return 1
+          }
+          launch_check() {
+            timeout 90 node -e '
+              const pw = require("playwright");
+              (async () => {
+                let bad = 0;
+                for (const name of process.argv.slice(1)) {
+                  try { const b = await pw[name].launch({ headless: true }); await b.close(); }
+                  catch (e) { bad = 1; console.log(`${name} cannot launch: ${String((e && e.message) || e).split("\n").slice(0, 4).join(" | ")}`); }
+                }
+                process.exit(bad);
+              })();' "${browsers[@]}"
+          }
+          start=$SECONDS
+          attempt 150 "browser download (${browsers[*]})" "$pw" install "${flags[@]}" "${browsers[@]}" || {
+            echo "::error title=Playwright setup::could not download ${browsers[*]} into ${PLAYWRIGHT_BROWSERS_PATH:-the default path} in two 150 s tries"
+            exit 1
+          }
+          echo "browsers ready after $((SECONDS - start)) s in ${PLAYWRIGHT_BROWSERS_PATH:-the default path}"
+          if launch_check; then
+            echo "every browser launches: the host has its libraries, no apt"
+            exit 0
+          fi
+          if ! sudo -n true 2>/dev/null; then
+            echo "::error title=Playwright setup::[cmux-ci machine: apt-provision] runner ${RUNNER_NAME:-?} lacks the host libraries for ${browsers[*]} and has no sudo; provision them on its image (the list: playwright install-deps --dry-run ${browsers[*]})"
+            "$pw" install-deps --dry-run "${browsers[@]}" || true
+            exit 1
+          fi
+          printf 'Acquire::http::Timeout "15";\nAcquire::https::Timeout "15";\nAcquire::Retries "2";\n' \
+            | sudo -n tee /etc/apt/apt.conf.d/99cmux-acquire-timeouts >/dev/null || true
+          start=$SECONDS
+          # A stalled mirror is not retried as is: run 48094139211 timed out its first try with one
+          # "Ign:" package every 30 s from the runner's preset mirror, and its retry found the first
+          # apt still holding the dpkg lock: timeout(1) had signalled sudo, whose command runs in its
+          # own session. So timeout runs as root, inside sudo, where its process group holds apt, and
+          # the second try uses archive.ubuntu.com.
+          deps() { sudo -n env "PATH=$PATH" timeout --kill-after=15 210 "$pw" install-deps "${browsers[@]}"; }
+          if ! deps; then
+            echo "::warning title=Playwright setup::host library install (${browsers[*]}), attempt 1, past its 210 s limit or failed; retrying on archive.ubuntu.com"
+            for _ in $(seq 30); do pgrep -x apt-get >/dev/null || pgrep -x dpkg >/dev/null || break; sleep 1; done
+            sudo -n timeout 120 dpkg --configure -a || true
+            sudo -n sed -i -E -e 's#mirror\+file:[^ ]+#http://archive.ubuntu.com/ubuntu/#g' \
+              -e 's#https?://[a-z0-9.-]+\.ec2\.archive\.ubuntu\.com/ubuntu/?#http://archive.ubuntu.com/ubuntu/#g' \
+              /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null || true
+            deps || {
+              echo "::error title=Playwright setup::apt could not install the host libraries for ${browsers[*]} in two 210 s tries, the second on archive.ubuntu.com (a stalled package mirror shows as Ign: lines above)"
+              exit 1
+            }
+          fi
+          echo "host libraries installed in $((SECONDS - start)) s"
+          launch_check
+          HELPER
+          chmod +x "$RUNNER_TEMP/playwright-ensure.sh"
+
       - name: Prepare full webview tests
         if: inputs.setup == 'webviews'
         # The bundles here only feed this run's webview tests; they never ship. A missing translation must not hide
         # the webview verdict (cmux#58259: ~80 missing strings failed this step at 5c1d06c3, so no webview test ran).
         # Strictness stays where it is a verdict of its own: pr-router's `compile preflight / web bundle build` and the
         # nightly and release builds, which run gen-strings.mjs without this flag.
+        timeout-minutes: 20
         env:
           CMUX_STRINGS_BEST_EFFORT: "1"
         run: |
@@ -443,24 +537,25 @@ jobs:
             ./scripts/cmux-next/build-web-bundles.sh --force
           fi
           if [[ -x webviews/node_modules/.bin/playwright ]]; then
-            cd webviews
-            ./node_modules/.bin/playwright install --with-deps --only-shell chromium webkit
+            "$RUNNER_TEMP/playwright-ensure.sh" webviews --only-shell chromium webkit
           fi
 
       - name: Install gallery dependencies and browsers
         if: inputs.setup == 'playwright'
+        # Normally about a minute; the helper's own bounds total 12 min, this is the backstop.
+        timeout-minutes: 13
         run: |
           if [[ -f scripts/gallery-matrix/package.json ]]; then
             # Its dependencies were installed with the other script workspaces.
-            cd scripts/gallery-matrix
+            workspace=scripts/gallery-matrix
           else
-            cd webviews
-            if [[ ! -x node_modules/.bin/playwright ]]; then
+            workspace=webviews
+            if [[ ! -x webviews/node_modules/.bin/playwright ]]; then
               echo 'setup: playwright requires Playwright dependencies in the source snapshot.' >&2
               exit 2
             fi
           fi
-          bunx --no-install playwright install --with-deps chromium webkit
+          "$RUNNER_TEMP/playwright-ensure.sh" "$workspace" chromium webkit
           echo 'CMUX_GALLERY_IN_VM=1' >> "$GITHUB_ENV"
 
       # A script outside the checkout (a capture written to /tmp and run with bun) finds no
@@ -517,8 +612,7 @@ jobs:
             bash scripts/ci/init-submodule.sh ghostty-next
           fi
           echo "GHOSTTY_ZIG_SOURCE=$GHOSTTY_ZIG_SOURCE" >> "$GITHUB_ENV"
-          sudo apt-get update
-          sudo apt-get install -y clang libclang-dev pkg-config
+          bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
           ./scripts/install-zig-ci.sh
 
       - name: Set up pinned Rust

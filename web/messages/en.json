@@ -5286,31 +5286,52 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Preview builds of the next cmux app",
-    "metaTitle": "cmux NEXT — Ghostty terminals and Chromium tabs, laid out your way",
-    "metaDescription": "cmux NEXT is the next cmux for Mac: real Ghostty terminals and Chromium browser tabs with Chrome extensions, in scrolling columns, screens and spaces, with notification rings and a CLI for everything.",
+    "metaTitle": "cmux NEXT — terminals, browser and agents in one Mac app",
+    "metaDescription": "cmux NEXT puts Ghostty terminals, a Chromium browser with your Chrome extensions and your coding agents in one native Mac app, laid out with vertical tabs, horizontal tabs, scrolling columns, screens and Spaces. Open source, written in Rust and Swift.",
     "description": "cmux NEXT NIGHTLY is a preview of the next version of cmux, built automatically from its latest commit. It installs as cmux NIGHTLY (bundle ID com.cmuxterm.app.nightly), so it replaces cmux NIGHTLY and runs alongside cmux. It requires a Mac with Apple silicon.",
     "download": "Download NEXT NIGHTLY for Mac",
     "warning": "NEXT NIGHTLY builds may contain bugs or incomplete features. If something breaks, report it on <githubLink>GitHub</githubLink> or in <discordLink>#nightly-bugs on Discord</discordLink>, and switch back to the stable release.",
     "landing": {
-      "tagline": "Real Ghostty terminals. Real Chromium tabs, with your Chrome extensions. One native Mac app.",
-      "subtitle": "Lay them out your way: workspaces down the sidebar, tabs across each pane, columns that scroll sideways and rows that scroll down, screens and spaces. Panes light up when an agent needs you, and a CLI, socket API and MCP server drive every part of it.",
+      "tagline": "Your terminals, your browser and your agents. One app.",
+      "subtitle": "Ghostty terminals, a Chromium browser with your Chrome extensions, and agent chats, laid out with vertical tabs, horizontal tabs, panes and screens.",
+      "proof": "Open source · Rust + Swift · No Electron",
       "requirements": "Apple silicon · macOS 14 or later · Runs alongside cmux",
       "heroAlt": "cmux NEXT: Ghostty terminal columns in a strip that scrolls sideways, with colored workspace groups in the sidebar",
       "docsLink": "Read the docs",
-      "engines": {
-        "title": "Real engines",
+      "oneApp": {
+        "title": "One app",
         "items": {
           "ghostty": {
             "title": "Ghostty terminals",
             "body": "Every terminal is Ghostty, drawn on the GPU by libghostty. Your Ghostty config, themes, fonts and keybindings carry over."
           },
           "chromium": {
-            "title": "Chromium browser tabs",
-            "body": "Browser tabs run Chromium, the engine Chrome is built on. Install extensions from the Chrome Web Store, open DevTools with ⌥⌘I, and keep sign-ins apart with profiles."
+            "title": "Chromium browser",
+            "body": "Browser tabs run Chromium, the engine Chrome is built on, with DevTools (⌥⌘I) and profiles. Any tab or site can use WebKit instead."
           },
-          "webkit": {
-            "title": "WebKit when you want it",
-            "body": "Pick Chromium or WebKit for each tab or site. Import cookies from Chrome so tabs start signed in."
+          "extensions": {
+            "title": "Chrome extensions",
+            "body": "Install them from the Chrome Web Store: password managers, ad blockers and developer tools work. Import cookies from Chrome so tabs start signed in."
+          },
+          "sidebar": {
+            "title": "Sidebar and Spaces",
+            "body": "Workspaces stack down the sidebar like browser tabs. Spaces keep sets of them apart, like Work and Personal, each with its own color and theme."
+          },
+          "layout": {
+            "title": "Layout your way",
+            "body": "Vertical tabs, horizontal tabs in every pane, splits and screens. Columns scroll sideways, like in a tiling window manager."
+          },
+          "agents": {
+            "title": "Agent chats with a real GUI",
+            "body": "Claude Code, Codex, OpenCode and Pi run as chat tabs that show their tool calls and diffs. Every other agent runs in a terminal."
+          },
+          "phone": {
+            "title": "iPhone app (beta)",
+            "body": "Answer an agent's permission prompt from your phone."
+          },
+          "open": {
+            "title": "Open source",
+            "body": "The source is on GitHub. A native app written in Rust and Swift: no Electron, no Tauri."
           }
         }
       },
@@ -5356,14 +5377,28 @@
         }
       },
       "demosTitle": "See it",
+      "demosPrevious": "Previous",
+      "demosNext": "Next",
       "demos": {
         "columns": {
           "caption": "Columns scroll sideways; each keeps its width.",
           "alt": "Ghostty terminal columns in a strip that scrolls sideways, with colored workspace groups in the sidebar"
         },
         "browser": {
-          "caption": "A Chromium tab with its extensions, beside the terminal.",
-          "alt": "A Chromium browser tab with the extensions menu open next to a terminal"
+          "caption": "A Chromium tab beside a terminal, with the extensions button in its toolbar.",
+          "alt": "A Ghostty terminal column beside a Chromium browser column showing the Ghostty docs, with the extensions button and profile badge in the browser toolbar"
+        },
+        "agentsSide": {
+          "caption": "A chat beside Claude Code and Codex, each in its own Ghostty terminal.",
+          "alt": "A cmux window with an agent chat on the left, and Claude Code and Codex running in two terminal panes on the right"
+        },
+        "diff": {
+          "caption": "An agent's chat beside the diff it is making.",
+          "alt": "A cmux window with an agent chat on the left and a Swift diff with added and removed lines on the right"
+        },
+        "newTab": {
+          "caption": "New Tab: one box for a question, a command or a URL.",
+          "alt": "A cmux window showing New Tab over a Starry Night wallpaper: one box to type a question, a command or a URL, with project and machine pickers above it"
         },
         "screens": {
           "caption": "Several screens in one workspace, in the screen bar.",
@@ -5434,10 +5469,6 @@
           "title": "Home",
           "body": "One chat list for Chief and every agent, with unread dots when one needs you."
         },
-        "agents": {
-          "title": "Any coding agent",
-          "body": "Claude Code, Codex, Gemini CLI, OpenCode, Pi and more, as real chats with their edits and diffs in view."
-        },
         "floating": {
           "title": "Floating Chief",
           "body": "⌘I brings Chief over the workspace you're in. ⌥⇧Space brings it up from any app."
@@ -5457,10 +5488,6 @@
         "sidebar": {
           "title": "Your own sidebar",
           "body": "Add sidebar sections as lists or grids, built as small JavaScript apps."
-        },
-        "phone": {
-          "title": "iPhone (beta)",
-          "body": "Answer an agent's permission prompt from your phone."
         }
       },
       "faqTitle": "FAQ",
@@ -8037,7 +8064,6 @@
     "remixTitle": "Fork and customize {name}",
     "remixIntro": "Opening cmux with an agent ready to copy {name} into a repo of your own and change it the way you want.",
     "notListed": "{name} is not listed on cmux.com, so the cmux team has not reviewed it. cmux shows what it can access before you install it.",
-  
     "listOrLink": "Or skip the pull request: link your repo from GitHub and it gets its page now, kept up to date from the repo.",
     "linkYourRepo": "Link your repo",
     "linkMetaTitle": "Link your repo | cmux extensions",
@@ -8073,5 +8099,5 @@
     "linkErrorNoMarker": "No manifest at the root of {repo}: add cmux-app.json (a plugin), cmux-theme.json, cmux-snippet.json or cmux-setup.json, then press Link again.",
     "linkErrorNotOwner": "{repo} is not one cmux can see through your GitHub connection, or it is private.",
     "linkErrorUnavailable": "The extension registry could not be reached. Try again in a minute."
-}
+  }
 }

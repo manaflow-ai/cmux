@@ -11,8 +11,8 @@ first can land on a shared, reused VM, where its secret could outlive the job. T
 after it.
 
 So after the fork branch (a fork keeps the literal 'ubuntu-24.04'), and after any fork-PR clause that yields
-'ubuntu-24.04', the runs-on chain must yield a cmux-gcp-*-jit-x64 label first. On main no Linux `runs-on` reads a
-variable (#53905), so the jobs moved here name the label literally: `<fork branch> || 'cmux-gcp-secret-jit-x64' }}`.
+'ubuntu-24.04', the runs-on chain must yield a cmux-need-* label first. On main no Linux `runs-on` reads a
+variable (#53905), so the jobs moved here name the label literally: `<fork branch> || 'cmux-need-secret' }}`.
 Jobs that already led with their own JIT label (repair, PR control, gate, nightly, queue) keep it.
 
 EXCEPTIONS lists the jobs that stay where they are, each with its reason. The test also fails when an exception is no
@@ -28,7 +28,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
-SECRET_JIT_LABEL = "cmux-gcp-secret-jit-x64"  # cmuxterm-hq runner_pool.py SECRET_JIT_LABEL
+SECRET_JIT_LABEL = "cmux-need-secret"  # cmuxterm-hq runner_pool.py SECRET_JIT_LABEL
 FORK_BRANCH = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 SECRET = re.compile(r"secrets\.(?!GITHUB_TOKEN\b)[A-Za-z_]+|create-github-app-token|secrets\[")
 # A signing step: a signing tool, a gpg/openssl/ssh-keygen signing flag, or a signing key, certificate or password.
@@ -40,13 +40,13 @@ SIGN = re.compile(
     r"|\b[A-Z0-9_]*(?:SIGNING|_SIGN)_?(?:KEY|CERT|CERTIFICATE|PASSWORD|PASSPHRASE|P12)(?:_[A-Z0-9]+)*\b"
     r"|\b[A-Z0-9_]*PRIVATE_KEY\b|\b[A-Z0-9_]*_P12(?:_[A-Z0-9_]+)?\b")
 # A Linux runner label: hosted and Blacksmith Ubuntu, the GCP fleet, cmux-linux, or a RUNNER_POOLS linux key.
-LINUX_LABEL = re.compile(r"ubuntu-[0-9a-z.]+|blacksmith-\d+vcpu-ubuntu-\d+(?:-arm)?|cmux-gcp-[a-z0-9-]+-x64"
-                         r"|cmux-linux|cmux-fleet-linux(?:-[a-z0-9-]+)?")
+LINUX_LABEL = re.compile(r"ubuntu-[0-9a-z.]+|blacksmith-\d+vcpu-ubuntu-\d+(?:-arm)?|cmux-need-[a-z0-9-]+"
+                         r"|cmux-linux(?:-\d+vcpu)?|cmux-fleet-linux(?:-[a-z0-9-]+)?")
 LINUX_POOL = re.compile(r"fromJSON\(vars\.RUNNER_POOLS\)\.linux_\w+")
 # A Mac selector: macOS labels, the owned glaeda Macs, or the CI_NIGHTLY_* Mac runner variables.
 MAC = re.compile(r"macos|cmux-mac|glaeda-|vars\.CI_NIGHTLY_(?:MINI|SIGN_RUNNER|ONLY_RUNNER)\b", re.I)
 SKIP_SWITCH = f"vars.CI_SECRET_SKIP_FLEET != '1' && '{SECRET_JIT_LABEL}'"
-JIT_LABEL = re.compile(r"'cmux-gcp-[a-z-]+-jit-x64'")
+JIT_LABEL = re.compile(r"'cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*'")
 LABEL_LITERAL = re.compile(r"'([a-z0-9][a-z0-9.-]*)'")
 
 AD_HOC_SIGN = ("runs rcodesign/codesign ad hoc and holds no secret; it stays on Leo's #49325 CI_OVERFLOW_LINUX "
@@ -85,7 +85,7 @@ RELEASE_ENVIRONMENT = re.compile(r"release|sign|promote|notar")
 # one-job VMs, SPOT_AFTER_WAIT_LABELS alike). The nightly's own control jobs take the nightly one, which the scaler ranks
 # NIGHTLY_PRIORITY: on the secret one they queued FIFO behind ~116 PR jobs (p50 45.9 min, 2026-12-06 06:30-08:30Z) and
 # every 15-min tick was cancelled before decide-main started. Every other one-job JIT label stays refused.
-KEY_JIT_LABELS = frozenset({SECRET_JIT_LABEL, "cmux-gcp-nightly-jit-x64"})
+KEY_JIT_LABELS = frozenset({SECRET_JIT_LABEL, "cmux-need-secret-nightly"})
 RELEASE_LABELS = KEY_JIT_LABELS | {"ubuntu-24.04"}
 
 
@@ -210,17 +210,17 @@ class SecretJobsSecretJitTest(unittest.TestCase):
         self.assertTrue(leads_with_jit(FORK_BRANCH + operand + "'blacksmith-4vcpu-ubuntu-2404' }}"))
         self.assertTrue(leads_with_jit(FORK_BRANCH + fork_pr + operand + "'blacksmith-4vcpu-ubuntu-2404' }}"))
         self.assertTrue(leads_with_jit(
-            FORK_BRANCH + "github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-2vcpu-ubuntu-2404' }}"))
+            FORK_BRANCH + "github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'blacksmith-2vcpu-ubuntu-2404' }}"))
         self.assertTrue(leads_with_jit(FORK_BRANCH + f"'{SECRET_JIT_LABEL}' }}}}"))
         self.assertFalse(leads_with_jit(FORK_BRANCH + "'blacksmith-4vcpu-ubuntu-2404' }}"))
         self.assertFalse(leads_with_jit("blacksmith-4vcpu-ubuntu-2404"))
         self.assertFalse(leads_with_jit("ubuntu-24.04"))
         self.assertFalse(leads_with_jit(FORK_BRANCH + "'blacksmith-4vcpu-ubuntu-2404' }}"))
-        self.assertFalse(leads_with_jit(FORK_BRANCH + "vars.LINUX_RUNNER || 'cmux-gcp-secret-jit-x64' }}"))
+        self.assertFalse(leads_with_jit(FORK_BRANCH + "vars.LINUX_RUNNER || 'cmux-need-secret' }}"))
         self.assertFalse(leads_with_jit(
             "${{ " + operand + "'blacksmith-4vcpu-ubuntu-2404' }}"))  # no fork branch
         self.assertFalse(leads_with_jit(
-            FORK_BRANCH + "vars.X != '1' && 'cmux-fleet-linux-x64' || 'cmux-gcp-repair-jit-x64' }}"))
+            FORK_BRANCH + "vars.X != '1' && 'cmux-fleet-linux-x64' || 'cmux-need-secret-repair' }}"))
 
 
     def test_release_jobs_take_only_a_key_jit_label(self) -> None:

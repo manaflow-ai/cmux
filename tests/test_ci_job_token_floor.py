@@ -36,6 +36,8 @@ EXEMPT = {
     "nightly.yml:pick-classic-sign-runner": NIGHTLY_MAIN,
     "nightly.yml:prepare-nightly-variant": NIGHTLY_MAIN,
     "nightly.yml:publish-nightly": NIGHTLY_MAIN,
+    "nightly.yml:build-nightly-app": NIGHTLY_MAIN + ("; github.token reads only the free /rate_limit "
+                                                    "(gh_budget_wait --reserve) before the second attestation"),
     "nightly.yml:verify-signed-nightly": NIGHTLY_MAIN + "; its artifact waits poll every 10 s to a 5100 s deadline",
     "storage-maintenance.yml:r2-binaries": "job route permits only the daily 07:53 schedule or manual dispatch; not hourly",
     "storage-maintenance.yml:pr-media": "job route permits only the Monday 06:41 schedule or manual dispatch; not hourly",
@@ -61,6 +63,8 @@ EXEMPT = {
     "or as spare reads (one runs listing and at most one dispatch a tick)",
     "cmux-next-post-merge-dispatch.yml:tick": "a dispatch path (two reads a tick); cmux#55829 moves it to the "
                                               "cmux bot App's own budget",
+    "cmux-next-tip-swift-suite-dispatch.yml:dispatch": "bounded dispatch path: App first, at most ten job listings "
+    "per suite per 30-minute tick, then at most one dispatch per suite; unavailable credentials fail the tick",
     "ios-appstore-upload.yml:decide": "one compare read an hour",
     "merge-freeze.yml:check": "the glaeda-route App first; github.token only on its refusal",
     "merge-freeze.yml:expire": "the glaeda-route App first; github.token only on its refusal",

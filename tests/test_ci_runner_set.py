@@ -13,9 +13,9 @@ matrix value. A label picked by a condition (`vars.CI_CLOUD_OVERFLOW_SAVED && 'a
 passed in as a dispatch input is still a label written down: on 2026-10-30 Fast checks named
 `blacksmith-32vcpu-ubuntu-2404` that way and only a re-dispatch could move it.
 
-PINNED lists the jobs that still fail the rule on main, each with why it moves in its own PR (most
-are signing jobs, which must name an ephemeral label literally). It only shrinks: a job not in it
-fails, and an entry whose job no longer fails (or no longer exists) fails too, so it is removed.
+PINNED lists jobs with a documented reason to use a literal label. Signing jobs that require an
+ephemeral label keep an explicit pin. Stale entries fail the test and must be removed as jobs move
+to a pool.
 """
 
 from __future__ import annotations
@@ -83,6 +83,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'admission-placement', 'late-placement'}),
     'cmux-next-post-merge-dispatch.yml': ('repair jobs on the one-job repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'tick'}),
+    'cmux-next-tip-swift-suite-dispatch.yml': ('tip suite dispatcher holds the cmux-bot App key: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'dispatch'}),
     'cmux-tui-channel-heal.yml': ('repair jobs on the one-job repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'heal'}),
     'ci-main-full-suite.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
@@ -103,7 +105,7 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'tick'}),
     'fast-checks.yml': ('the admission picker is a light read-only job on Blacksmith 2 vCPU; checks use its live fleet output',
      {'admit'}),
-    'web-complexity-trusted.yml': ('reads untrusted pull request source: only the one-job cmux-gcp-pr-control-jit-x64, never a pool a variable can move',
+    'web-complexity-trusted.yml': ('reads untrusted pull request source: only the one-job cmux-need-gate-control, never a pool a variable can move',
      {'complexity'}),
     'auto-resume-nightly-notarization.yml': ('nightly signing and notarization: an ephemeral label the signing rule checks literally',
      {'preflight', 'poll', 'wait-and-staple', 'poll-outer', 'staple-outer', 'poll-stapled', 'staple-stapled', 'verify-stapled', 'publish', 'generate-deltas', 'republish-deltas'}),
@@ -115,11 +117,11 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'sweep'}),
     'billing-nightly.yml': ('holds the App Store In-App Purchase key and health token: the fork-routing secret rule forbids a variable-movable runner',
      {'alert', 'apple-api', 'apple-delivery', 'apple-post-release'}),
-    'ci-queue-janitor.yml': ('the queue repair job must not depend on the pools it repairs: the one-job cmux-gcp-repair-jit-x64, '
+    'ci-queue-janitor.yml': ('the queue repair job must not depend on the pools it repairs: the one-job cmux-need-secret-repair, '
                              'or cmux-fleet-linux-x64 for a dispatch with on_fleet (check_queue_janitor_runs_off_the_pools_it_judges)',
      {'sweep'}),
     'ci-queue-janitor-watchdog.yml': ("watches the sweep's label from off it: cmux-fleet-linux-x64 while the sweep is on "
-                                      'cmux-gcp-repair-jit-x64, and dispatches the fleet sweep when it is stale (test_ci_janitor_watchdog_route)',
+                                      'cmux-need-secret-repair, and dispatches the fleet sweep when it is stale (test_ci_janitor_watchdog_route)',
      {'watch'}),
     'cmux-next-cua-helper-dev-sign.yml': ('DEV Computer Use helper signing: an ephemeral label the signing rule checks literally',
      {'sign'}),
@@ -178,8 +180,10 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'publish'}),
     'sdk-bootstrap-pypi.yml': ('GitHub OIDC trusted publishing: moves to fromJSON(vars.RUNNER_POOLS).provenance',
      {'publish'}),
-    'sdk-release-cut.yml': ('GitHub OIDC provenance: moves to fromJSON(vars.RUNNER_POOLS).provenance',
-     {'publish-npm', 'verify-stable-provenance', 'publish-crate-sdk', 'publish-crate-sidebar', 'publish-python-wheel', 'publish-python-sdist'}),
+    'sdk-release-cut.yml': ('tag revalidation and creation use the one-job secret JIT label for the protected SDK release environment; '
+                            'GitHub OIDC provenance jobs move to fromJSON(vars.RUNNER_POOLS).provenance',
+     {'revalidate-tags', 'cut-tags', 'publish-npm', 'verify-stable-provenance', 'publish-crate-sdk', 'publish-crate-sidebar',
+      'publish-python-wheel', 'publish-python-sdist'}),
     'tui-publish-pypi.yml': ('GitHub OIDC trusted publishing: moves to fromJSON(vars.RUNNER_POOLS).provenance',
      {'publish'}),
     'tui-publish-npm.yml': ('GitHub OIDC provenance: moves to fromJSON(vars.RUNNER_POOLS).provenance',
@@ -283,7 +287,6 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'risk-tier.yml': {'evidence'},
     'screen-stream-eval-dispatch.yml': {'dispatch'},
     'sdk-bootstrap-crates.yml': {'publish-sdk', 'publish-sidebar'},
-    'sdk-release-cut.yml': {'cut-tags'},
     'stale-agent-prs.yml': {'stale-agent-prs'},
     'test-e2e.yml': {'runner'},
     'test-ios.yml': {'ios-simulator-cache-seed', 'runner'},
@@ -406,6 +409,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("needs.admit.outputs.runner", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
         self.assertIn("cmux-linux", runs_on)
+
+    def test_sdk_tag_revalidation_uses_the_tag_cut_runner(self) -> None:
+        path = WORKFLOWS / "sdk-release-cut.yml"
+        sdk_jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        self.assertEqual(sdk_jobs["revalidate-tags"]["runs-on"], sdk_jobs["cut-tags"]["runs-on"])
 
     def test_no_job_names_only_literal_labels(self) -> None:
         pinned = {(path, job) for path, (_, names) in PINNED.items() for job in names}

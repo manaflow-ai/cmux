@@ -3547,31 +3547,52 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Yeni cmux uygulamasının önizleme sürümleri",
-    "metaTitle": "cmux NEXT — Ghostty terminalleri ve Chromium sekmeleri, istediğiniz düzende",
-    "metaDescription": "cmux NEXT, Mac için yeni cmux'tır: gerçek Ghostty terminalleri ve Chrome uzantılarıyla Chromium tarayıcı sekmeleri; kayan sütunlar, ekranlar ve alanlar, bildirim halkaları ve her şey için bir CLI.",
+    "metaTitle": "cmux NEXT — terminaller, tarayıcı ve ajanlar tek bir Mac uygulamasında",
+    "metaDescription": "cmux NEXT; Ghostty terminallerini, Chrome uzantılarınızla çalışan Chromium tarayıcıyı ve kodlama ajanlarınızı tek bir yerel Mac uygulamasında toplar. Dikey sekmeler, yatay sekmeler, kayan sütunlar, ekranlar ve Alanlar ile düzenlenir. Açık kaynak, Rust ve Swift ile yazıldı.",
     "description": "cmux NEXT NIGHTLY, son commit'ten otomatik olarak derlenen bir sonraki cmux sürümünün önizlemesidir. cmux NIGHTLY olarak yüklenir (bundle ID com.cmuxterm.app.nightly); bu yüzden cmux NIGHTLY'nin yerini alır ve cmux ile yan yana çalışır. Apple çipli bir Mac gerektirir.",
     "download": "Mac için NEXT NIGHTLY'yi indir",
     "warning": "NEXT NIGHTLY sürümleri hatalar veya tamamlanmamış özellikler içerebilir. Bir sorun olursa <githubLink>GitHub</githubLink> üzerinden veya <discordLink>Discord'daki #nightly-bugs</discordLink> kanalında bildirin ve kararlı sürüme geri dönün.",
     "landing": {
-      "tagline": "Gerçek Ghostty terminalleri. Chrome uzantılarınızla gerçek Chromium sekmeleri. Tek bir yerel Mac uygulaması.",
-      "subtitle": "İstediğiniz gibi düzenleyin: kenar çubuğunda alt alta çalışma alanları, her bölmede yan yana sekmeler, yana kayan sütunlar ve aşağı kayan satırlar, ekranlar ve alanlar. Bir ajan size ihtiyaç duyduğunda bölmesi yanar. CLI, soket API'si ve MCP sunucusu uygulamanın her parçasını yönetir.",
+      "tagline": "Terminalleriniz, tarayıcınız ve ajanlarınız. Tek uygulama.",
+      "subtitle": "Ghostty terminalleri, Chrome uzantılarınızla Chromium tarayıcı ve ajan sohbetleri; dikey sekmeler, yatay sekmeler, bölmeler ve ekranlarla düzenlenir.",
+      "proof": "Açık kaynak · Rust + Swift · Electron yok",
       "requirements": "Apple silicon · macOS 14 veya üzeri · cmux ile yan yana çalışır",
       "heroAlt": "cmux NEXT: Yana kayan bir şeritte Ghostty terminal sütunları, kenar çubuğunda renkli çalışma alanı grupları",
       "docsLink": "Belgeleri okuyun",
-      "engines": {
-        "title": "Gerçek motorlar",
+      "oneApp": {
+        "title": "Tek uygulama",
         "items": {
           "ghostty": {
             "title": "Ghostty terminalleri",
             "body": "Her terminal Ghostty'dir ve libghostty ile GPU üzerinde çizilir. Ghostty yapılandırmanız, temalarınız, yazı tipleriniz ve kısayollarınız aynen gelir."
           },
           "chromium": {
-            "title": "Chromium tarayıcı sekmeleri",
-            "body": "Tarayıcı sekmeleri, Chrome'un temelindeki motor olan Chromium ile çalışır. Chrome Web Store'dan uzantı yükleyin, ⌥⌘I ile DevTools'u açın ve oturumları profillerle ayrı tutun."
+            "title": "Chromium tarayıcı",
+            "body": "Tarayıcı sekmeleri, Chrome'un temelindeki motor olan Chromium ile çalışır; DevTools (⌥⌘I) ve profiller de vardır. İstediğiniz sekme veya site bunun yerine WebKit kullanabilir."
           },
-          "webkit": {
-            "title": "İstediğinizde WebKit",
-            "body": "Her sekme veya site için Chromium ya da WebKit seçin. Sekmelerin oturum açık başlaması için çerezleri Chrome'dan içe aktarın."
+          "extensions": {
+            "title": "Chrome uzantıları",
+            "body": "Chrome Web Store'dan yükleyin: parola yöneticileri, reklam engelleyiciler ve geliştirici araçları çalışır. Sekmelerin oturum açık başlaması için çerezleri Chrome'dan içe aktarın."
+          },
+          "sidebar": {
+            "title": "Kenar çubuğu ve Alanlar",
+            "body": "Çalışma alanları, tarayıcı sekmeleri gibi kenar çubuğunda alt alta dizilir. Alanlar bunları İş ve Kişisel gibi kümelere ayırır; her birinin kendi rengi ve teması vardır."
+          },
+          "layout": {
+            "title": "İstediğiniz gibi düzen",
+            "body": "Dikey sekmeler, her bölmede yatay sekmeler, bölmeler ve ekranlar. Sütunlar, döşemeli pencere yöneticilerindeki gibi yana kayar."
+          },
+          "agents": {
+            "title": "Gerçek arayüzlü ajan sohbetleri",
+            "body": "Claude Code, Codex, OpenCode ve Pi, araç çağrılarını ve diff'lerini gösteren sohbet sekmeleri olarak çalışır. Diğer tüm ajanlar terminalde çalışır."
+          },
+          "phone": {
+            "title": "iPhone uygulaması (beta)",
+            "body": "Bir ajanın izin isteğini telefonunuzdan yanıtlayın."
+          },
+          "open": {
+            "title": "Açık kaynak",
+            "body": "Kaynak kodu GitHub'da. Rust ve Swift ile yazılmış yerel bir uygulama: Electron yok, Tauri yok."
           }
         }
       },
@@ -3617,14 +3638,28 @@
         }
       },
       "demosTitle": "Görün",
+      "demosPrevious": "Önceki",
+      "demosNext": "Sonraki",
       "demos": {
         "columns": {
           "caption": "Sütunlar yana kayar; her biri genişliğini korur.",
           "alt": "Yana kayan bir şeritte Ghostty terminal sütunları, kenar çubuğunda renkli çalışma alanı grupları"
         },
         "browser": {
-          "caption": "Terminalin yanında, uzantılarıyla bir Chromium sekmesi.",
-          "alt": "Bir terminalin yanında uzantılar menüsü açık bir Chromium tarayıcı sekmesi"
+          "caption": "Bir terminalin yanında bir Chromium sekmesi; araç çubuğunda uzantılar düğmesi var.",
+          "alt": "Ghostty belgelerini gösteren bir Chromium tarayıcı sütununun yanında bir Ghostty terminal sütunu; tarayıcı araç çubuğunda uzantılar düğmesi ve profil rozeti var"
+        },
+        "agentsSide": {
+          "caption": "Claude Code ve Codex’in yanında bir sohbet; her biri kendi Ghostty terminalinde.",
+          "alt": "Solda bir ajan sohbeti, sağda iki terminal bölmesinde çalışan Claude Code ve Codex bulunan bir cmux penceresi"
+        },
+        "diff": {
+          "caption": "Ajanın oluşturduğu diff’in yanında sohbeti.",
+          "alt": "Solda bir ajan sohbeti, sağda eklenen ve kaldırılan satırları gösteren bir Swift diff’i bulunan cmux penceresi"
+        },
+        "newTab": {
+          "caption": "Yeni Sekme: soru, komut veya URL için tek kutu.",
+          "alt": "Starry Night duvar kâğıdı üzerinde Yeni Sekme’yi gösteren bir cmux penceresi; soru, komut veya URL yazmak için bir kutu ve üstünde proje ve makine seçicileri"
         },
         "screens": {
           "caption": "Tek çalışma alanında birden çok ekran, ekran çubuğunda.",
@@ -3695,10 +3730,6 @@
           "title": "Home",
           "body": "Chief ve tüm ajanlar için tek bir sohbet listesi. Biri size ihtiyaç duyduğunda okunmamış noktası görünür."
         },
-        "agents": {
-          "title": "Her kodlama ajanı",
-          "body": "Claude Code, Codex, Gemini CLI, OpenCode, Pi ve daha fazlası, düzenlemeleri ve diff'leri görünen gerçek sohbetler olarak."
-        },
         "floating": {
           "title": "Yüzen Chief",
           "body": "⌘I, Chief'i bulunduğunuz çalışma alanının üzerine getirir. ⌥⇧Space, onu herhangi bir uygulamadan çağırır."
@@ -3718,10 +3749,6 @@
         "sidebar": {
           "title": "Kendi kenar çubuğunuz",
           "body": "Kenar çubuğuna liste veya ızgara olarak bölümler ekleyin; küçük JavaScript uygulamaları olarak yazılır."
-        },
-        "phone": {
-          "title": "iPhone (beta)",
-          "body": "Bir ajanın izin isteğini telefonunuzdan yanıtlayın."
         }
       },
       "faqTitle": "SSS",

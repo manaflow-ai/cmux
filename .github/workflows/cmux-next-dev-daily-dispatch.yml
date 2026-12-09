@@ -32,7 +32,7 @@ jobs:
     # environment cmux-next.yml mints the same App's token under
     # (test_supplychain_security.py).
     environment: ci-routing-agent
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     permissions:
       actions: write
       contents: read
@@ -128,27 +128,53 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           APP_TOKEN: ${{ steps.app-spend.outputs.low != 'true' && steps.app-token.outputs.token || '' }}
+          # If the App and GITHUB_TOKEN are spent, gh_budget_wait.cjs moves read
+          # requests to this CI pool token instead of waiting for the shared
+          # installation budget to reset. Writes still stay on GITHUB_TOKEN.
+          SPARE_READ_TOKEN: ${{ steps.pool-read.outputs.token }}
           # Minutes between DEV builds; 5 restores the old rate (the spacing below says why it is 30).
           DEV_BUILD_MIN_INTERVAL_MIN: ${{ vars.CI_DEV_BUILD_MIN_INTERVAL_MIN || '30' }}
           POOL_READ_TOKEN: ${{ steps.pool-read.outputs.token }}
         with:
           script: |
-            if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core });
+            if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core, spare: process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : undefined });
             const { owner, repo } = context.repo;
             // `api` (the App token when minted) for reads and the publisher
-            // dispatch. The DEV build dispatch below stays on GITHUB_TOKEN
-            // (`github`): cmux-next.yml routes re-runs on
-            // triggering_actor == 'github-actions[bot]', and a run another token
-            // dispatches would start workflow_run listeners of cmux-next.
+            // dispatch. The DEV build dispatch starts on GITHUB_TOKEN
+            // (`github`) so normal runs keep their existing actor and routing.
+            // When that shared installation budget is exhausted, the dispatcher
+            // uses the already-minted App token as a write fallback so a quota
+            // outage does not turn the scheduled tick red.
             const appApi = process.env.APP_TOKEN ? getOctokit(process.env.APP_TOKEN) : github;
             let api = appApi;
             // Reads go on the CI pool token when one was picked; a refused or rate-limited
             // pool read is sent again on the App token (then GITHUB_TOKEN, as below).
             const pool = process.env.POOL_READ_TOKEN ? getOctokit(process.env.POOL_READ_TOKEN) : null;
+            if (pool && process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github: pool, core });
+            const retryTransient = async (request, label) => {
+              let delay = 10;
+              const jobEndEpoch = Number(process.env.JOB_END_EPOCH || 0);
+              for (let attempt = 1; ; attempt += 1) {
+                try {
+                  return await request();
+                } catch (error) {
+                  const status = Number(error.status);
+                  const message = String(error.message || error);
+                  const transient = status >= 500 || /timeout|timed out|socket hang up|ECONNRESET|server error/i.test(message);
+                  if (!transient || attempt >= 4) throw error;
+                  core.warning(`${label} got a transient GitHub error (${status || message}); retrying in ${delay}s (attempt ${attempt + 1} of 4)`);
+                  if (jobEndEpoch && Date.now() + delay * 1000 >= jobEndEpoch * 1000) {
+                    throw new Error(`${label} retry would pass JOB_END_EPOCH`);
+                  }
+                  await new Promise((resolve) => setTimeout(resolve, delay * 1000));
+                  delay *= 2;
+                }
+              }
+            };
             const read = async (request) => {
               if (pool) {
                 try {
-                  return await request(pool);
+                  return await retryTransient(() => request(pool), 'CI pool read');
                 } catch (error) {
                   if (![401, 403, 404, 429].includes(error.status)) throw error;
                   core.warning(`The CI pool token was refused (${error.status}); the App token reads instead`);
@@ -163,7 +189,7 @@ jobs:
             // rest of the tick to GITHUB_TOKEN; any other error still fails.
             const call = async (request) => {
               try {
-                return await request(api);
+                return await retryTransient(() => request(api), 'GitHub API read');
               } catch (error) {
                 const limited = [403, 429].includes(error.status) &&
                   (String(error.response?.headers?.['x-ratelimit-remaining']) === '0' ||
@@ -172,6 +198,18 @@ jobs:
                 core.warning(`The App token is rate limited (${error.message}); GITHUB_TOKEN takes the rest of this tick`);
                 api = github;
                 return await request(api);
+              }
+            };
+            const dispatchSource = async (request) => {
+              try {
+                return await retryTransient(() => request(github), 'DEV source dispatch');
+              } catch (error) {
+                const limited = [403, 429].includes(error.status) &&
+                  (String(error.response?.headers?.['x-ratelimit-remaining']) === '0' ||
+                   /rate limit/i.test(error.message || ''));
+                if (!limited || !process.env.APP_TOKEN) throw error;
+                core.warning(`GITHUB_TOKEN is rate limited (${error.message}); the dispatcher App takes the source dispatch`);
+                return await retryTransient(() => request(appApi), 'DEV source dispatch via App token');
               }
             };
             const source = 'feat-cmux-next';
@@ -197,38 +235,43 @@ jobs:
             }));
             // Publish: GitHub starts no workflow_run for a run that GITHUB_TOKEN
             // dispatched, so cmux-next-dev-daily.yml never fires for these runs
-            // by itself. Hand it the newest finished dev run that built the
-            // app, once per run. A newer run that failed before its app
-            // compile is passed over: the publisher would skip it ("no
-            // successful app-producing job"), and handing over only the newest
-            // run left an older built app unpublished (source run 38565180800
-            // behind failed run 38584136265 on 2026-10-14). The app-producing
-            // job names match cmux-next-dev-daily.yml SOURCE_APP_PRODUCER_JOBS.
-            const appProducers = new Set([
-              'cmux NEXT DEV Release compile',
-              'cmux app scheme compile (Debug)',
-              'cmux-next Release compile (Xcode 26)',
-            ]);
+            // by itself. The source workflow uploads this exact-SHA artifact
+            // only after its Release app compile succeeds. Reconcile those
+            // artifacts instead of reading every historical run's jobs. A newer
+            // run that failed before its app compile is passed over, so an
+            // older built app remains eligible for publication.
             const finishedRuns = data.workflow_runs.filter((run) =>
               run.status === 'completed' && run.conclusion !== 'cancelled' &&
               (run.name === `cmux NEXT DEV daily · ${run.head_sha}` ||
                run.display_title === `cmux NEXT DEV daily · ${run.head_sha}`));
-            let finishedDev;
-            // Inspect the complete page. A burst of source runs without an
-            // app must not hide an older successful app from the handoff.
-            for (const run of finishedRuns) {
-              const { data: jobs } = await read((client) => client.rest.actions.listJobsForWorkflowRun({
+            const sourceRuns = new Map(finishedRuns.map((run) => [String(run.id), run]));
+            const appArtifactPrefix = 'cmux-next-dev-daily-unsigned-';
+            const appRuns = new Set();
+            // Artifacts are returned newest first. Five pages cover the normal
+            // two-day retention window even when each source run leaves several
+            // timing and cache artifacts. Stop as soon as the page is older than
+            // the oldest finished source run we could hand over.
+            const oldestSource = finishedRuns[finishedRuns.length - 1];
+            const oldestSourceAt = oldestSource ? Date.parse(oldestSource.created_at || '') : 0;
+            for (let page = 1; page <= 5 && sourceRuns.size > appRuns.size; page += 1) {
+              const { data: artifacts } = await call((client) => client.rest.actions.listArtifactsForRepo({
                 owner,
                 repo,
-                run_id: run.id,
-                filter: 'latest',
                 per_page: 100,
+                page,
               }));
-              if (jobs.jobs.some((job) => appProducers.has(job.name) && job.conclusion === 'success')) {
-                finishedDev = run;
-                break;
+              for (const artifact of artifacts.artifacts || []) {
+                if (artifact.expired || !artifact.name?.startsWith(appArtifactPrefix)) continue;
+                const source = sourceRuns.get(String(artifact.workflow_run?.id || ''));
+                if (!source || artifact.name !== `${appArtifactPrefix}${source.head_sha}`) continue;
+                appRuns.add(String(source.id));
               }
+              const last = artifacts.artifacts?.[artifacts.artifacts.length - 1];
+              const lastAt = Date.parse(last?.created_at || '');
+              if (!artifacts.artifacts?.length || artifacts.artifacts.length < 100 ||
+                  (oldestSourceAt && lastAt && lastAt < oldestSourceAt)) break;
             }
+            const finishedDev = finishedRuns.find((run) => appRuns.has(String(run.id)));
             if (finishedDev) {
               const publishTitle = `cmux NEXT DEV daily · publish ${finishedDev.id}`;
               const { data: published } = await read((client) => client.rest.actions.listWorkflowRuns({
@@ -337,14 +380,14 @@ jobs:
               core.notice(`feat-cmux-next moved from ${sha} to ${fresh.object.sha} during this tick; asking for ${fresh.object.sha}`);
               sha = fresh.object.sha;
             }
-            await github.rest.actions.createWorkflowDispatch({
+            await dispatchSource((client) => client.rest.actions.createWorkflowDispatch({
               owner,
               repo,
               workflow_id: workflow,
               // Fully qualified: a tag named feat-cmux-next must never be picked.
               ref: `refs/heads/${source}`,
               inputs: { dev_daily: 'true', dev_daily_sha: sha },
-            });
+            }));
             core.notice(`Requested cmux NEXT DEV Release build for feat-cmux-next ${sha}`);
 
       # This tick's spend: the pool again and the difference from the reading above, when both

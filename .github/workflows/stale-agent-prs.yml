@@ -1,7 +1,10 @@
 name: Stale agent PRs
 
 # Nightly list of agent PRs that landed elsewhere or went quiet
-# (scripts/ci/stale_agent_prs.py). Dry run: the schedule only writes the list
+# (stale_agent_prs.py, in the private manaflow-ai/cmux-ci at ops/cmux/scripts/ci/: fleet and CI scripts live there,
+# Leo 2026-12-05: "why are a lot of these infra ones still in the monorepo tho?"; cmux-ci's README, "cmux scripts:
+# the bridge"). The job mints a cmux-ci read token with the cmux-bot App and checks it out beside this repo; holding
+# that key in a dispatchable job needs an environment, ci-bot, as in ci-shed-superseded-runs.yml. Dry run: the schedule only writes the list
 # to the job summary. Closing needs a workflow_dispatch with close=true, or the
 # STALE_AGENT_PRS_CLOSE repository variable set to "1" once Leo turns it on.
 on:
@@ -38,10 +41,13 @@ env:
 jobs:
   stale-agent-prs:
     if: github.repository == 'manaflow-ai/cmux'
+    environment:
+      name: ci-bot
+      deployment: false
     permissions:
       contents: read
       pull-requests: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: pull-requests:write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: pull-requests:write token
     # A full pass reads every scored PR's files: about 12 minutes for 300 PRs locally.
     timeout-minutes: 45
     steps:
@@ -59,6 +65,24 @@ jobs:
             fetch --no-tags --depth=1 origin \
             +refs/heads/main:refs/remotes/origin/main \
             +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
+      - name: Mint the cmux-ci read token
+        id: cmux-ci-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: manaflow-ai
+          repositories: cmux-ci
+          permission-contents: read
+      - name: Check out the cmux scripts from cmux-ci
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: manaflow-ai/cmux-ci
+          ref: refs/heads/main
+          path: .cmux-ci
+          token: ${{ steps.cmux-ci-token.outputs.token }}
+          persist-credentials: false
+          sparse-checkout: ops/cmux
       - name: List or close stale agent PRs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,4 +90,4 @@ jobs:
           CLOSE: ${{ (github.event_name == 'workflow_dispatch' && inputs.close) && '1' || (github.event_name == 'schedule' && vars.STALE_AGENT_PRS_CLOSE == '1') && '1' || '0' }}
           STALE_DAYS: ${{ inputs.stale_days || '14' }}
           MAX_CLOSE: ${{ inputs.max_close || '25' }}
-        run: python3 scripts/ci/stale_agent_prs.py
+        run: python3 .cmux-ci/ops/cmux/scripts/ci/stale_agent_prs.py

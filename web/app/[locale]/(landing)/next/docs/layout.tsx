@@ -1,7 +1,7 @@
 import { NextIntlClientProvider } from "next-intl";
 import { getMessages } from "next-intl/server";
 import { pruneClientMessages } from "@/i18n/client-messages";
-import { nextEditionLaunched } from "@/app/lib/next-edition";
+import { nextEditionLaunched, nextEditionShortName } from "@/app/lib/next-edition";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
 import { nextDocPage } from "@/data/next-docs/pages";
 import { nextDocSections, nextEditionDocHref } from "@/data/next-docs/sections";
@@ -29,7 +29,7 @@ export default async function NextDocsLayout({ children }: { children: React.Rea
   return (
     <NextIntlClientProvider messages={messages}>
       <div className="min-h-screen">
-        <SiteHeader section="NEXT docs" edition="next" wide />
+        <SiteHeader section={`${nextEditionShortName()} docs`} edition="next" wide />
         <div className="mx-auto flex w-full max-w-6xl flex-col px-6 pb-16 pt-6 lg:flex-row lg:gap-10 lg:pt-10">
           <NextDocsSidebar sections={sections} />
           <main className="min-w-0 flex-1">

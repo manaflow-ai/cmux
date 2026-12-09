@@ -3549,31 +3549,52 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "下一代 cmux 应用的预览构建",
-    "metaTitle": "cmux NEXT — Ghostty 终端和 Chromium 标签页，按你的方式布局",
-    "metaDescription": "cmux NEXT 是下一代 cmux for Mac：真正的 Ghostty 终端和支持 Chrome 扩展的 Chromium 浏览器标签页，放在可滚动的列、屏幕和空间中，配有通知光环，每项操作都有 CLI 命令。",
+    "metaTitle": "cmux NEXT — 终端、浏览器和智能体，尽在一款 Mac 应用",
+    "metaDescription": "cmux NEXT 把 Ghostty 终端、支持你的 Chrome 扩展的 Chromium 浏览器和你的编程智能体放进一款原生 Mac 应用，用纵向标签页、横向标签页、可滚动的列、屏幕和空间来布局。开源，用 Rust 和 Swift 编写。",
     "description": "cmux NEXT NIGHTLY 是下一版 cmux 的预览版，从最新提交自动构建。它以 cmux NIGHTLY（Bundle ID com.cmuxterm.app.nightly）的身份安装，因此会替换 cmux NIGHTLY，并可与 cmux 并行运行。需要搭载 Apple 芯片的 Mac。",
     "download": "下载 Mac 版 NEXT NIGHTLY",
     "warning": "NEXT NIGHTLY 构建可能包含错误或不完整的功能。如果遇到问题，请在 <githubLink>GitHub</githubLink> 或 <discordLink>Discord 的 #nightly-bugs</discordLink> 上报告，并切换回稳定版。",
     "landing": {
-      "tagline": "真正的 Ghostty 终端。真正的 Chromium 标签页，支持你的 Chrome 扩展。一款原生 Mac 应用。",
-      "subtitle": "按你的方式布局：工作区沿侧边栏纵向排列，每个窗格有自己的横向标签页，列可横向滚动，行可向下滚动，还有屏幕和空间。智能体需要你时，窗格会亮起。CLI、socket API 和 MCP 服务器可以控制它的每个部分。",
+      "tagline": "你的终端、你的浏览器、你的智能体。一款应用。",
+      "subtitle": "Ghostty 终端、支持你的 Chrome 扩展的 Chromium 浏览器，还有智能体对话，用纵向标签页、横向标签页、窗格和屏幕来布局。",
+      "proof": "开源 · Rust + Swift · 不用 Electron",
       "requirements": "Apple silicon · macOS 14 或更高版本 · 可与 cmux 并行运行",
       "heroAlt": "cmux NEXT: 可横向滚动的条带中排列着多列 Ghostty 终端，侧边栏中显示带颜色的工作区分组",
       "docsLink": "阅读文档",
-      "engines": {
-        "title": "真正的引擎",
+      "oneApp": {
+        "title": "一款应用",
         "items": {
           "ghostty": {
             "title": "Ghostty 终端",
             "body": "每个终端都是 Ghostty，由 libghostty 在 GPU 上渲染。你的 Ghostty 配置、主题、字体和快捷键都会沿用。"
           },
           "chromium": {
-            "title": "Chromium 浏览器标签页",
-            "body": "浏览器标签页运行 Chromium，也就是 Chrome 所用的引擎。可从 Chrome Web Store 安装扩展，用 ⌥⌘I 打开 DevTools，并用配置文件隔离不同的登录。"
+            "title": "Chromium 浏览器",
+            "body": "浏览器标签页运行 Chromium，也就是 Chrome 所用的引擎，带 DevTools（⌥⌘I）和配置文件。任意标签页或网站也可改用 WebKit。"
           },
-          "webkit": {
-            "title": "需要时也可用 WebKit",
-            "body": "可为每个标签页或网站选择 Chromium 或 WebKit。从 Chrome 导入 Cookie，标签页打开时即已登录。"
+          "extensions": {
+            "title": "Chrome 扩展",
+            "body": "从 Chrome Web Store 安装：密码管理器、广告拦截器和开发者工具都能用。从 Chrome 导入 Cookie，标签页打开时即已登录。"
+          },
+          "sidebar": {
+            "title": "侧边栏和空间",
+            "body": "工作区像浏览器标签页一样沿侧边栏纵向排列。空间把不同的工作区集合分开，比如工作和个人，每个都有自己的颜色和主题。"
+          },
+          "layout": {
+            "title": "按你的方式布局",
+            "body": "纵向标签页、每个窗格里的横向标签页、分屏和屏幕。列可横向滚动，就像平铺式窗口管理器。"
+          },
+          "agents": {
+            "title": "有真正图形界面的智能体对话",
+            "body": "Claude Code、Codex、OpenCode 和 Pi 以对话标签页的形式运行，工具调用和差异都看得见。其他智能体都在终端中运行。"
+          },
+          "phone": {
+            "title": "iPhone 应用（测试版）",
+            "body": "在手机上回应智能体的权限请求。"
+          },
+          "open": {
+            "title": "开源",
+            "body": "源代码在 GitHub 上。用 Rust 和 Swift 编写的原生应用：不用 Electron，不用 Tauri。"
           }
         }
       },
@@ -3619,14 +3640,28 @@
         }
       },
       "demosTitle": "看看效果",
+      "demosPrevious": "上一张",
+      "demosNext": "下一张",
       "demos": {
         "columns": {
           "caption": "列横向滚动，每列保持自己的宽度。",
           "alt": "可横向滚动的条带中排列着多列 Ghostty 终端，侧边栏中显示带颜色的工作区分组"
         },
         "browser": {
-          "caption": "带扩展的 Chromium 标签页，就在终端旁边。",
-          "alt": "打开了扩展菜单的 Chromium 浏览器标签页，旁边是终端"
+          "caption": "终端旁的 Chromium 标签页，工具栏里有扩展按钮。",
+          "alt": "一列 Ghostty 终端，旁边是一列 Chromium 浏览器，显示着 Ghostty 文档，浏览器工具栏里有扩展按钮和配置文件标记"
+        },
+        "agentsSide": {
+          "caption": "Claude Code 和 Codex 旁边的聊天，它们各自在自己的 Ghostty 终端中运行。",
+          "alt": "一个 cmux 窗口，左侧是智能体聊天，右侧两个终端窗格中运行着 Claude Code 和 Codex"
+        },
+        "diff": {
+          "caption": "智能体聊天旁边是它正在生成的差异。",
+          "alt": "一个 cmux 窗口，左侧是智能体聊天，右侧是带有新增和删除行的 Swift 差异"
+        },
+        "newTab": {
+          "caption": "新标签页：一个输入框，用于输入问题、命令或 URL。",
+          "alt": "一个 cmux 窗口，在 Starry Night 壁纸上显示新标签页：一个用于输入问题、命令或 URL 的输入框，上方有项目和机器选择器"
         },
         "screens": {
           "caption": "一个工作区中的多个屏幕，显示在屏幕栏里。",
@@ -3697,10 +3732,6 @@
           "title": "Home",
           "body": "Chief 和所有智能体共用一个对话列表，有智能体需要你时会显示未读圆点。"
         },
-        "agents": {
-          "title": "任意编程智能体",
-          "body": "Claude Code、Codex、Gemini CLI、OpenCode、Pi 等以真实对话的形式运行，修改和差异都看得见。"
-        },
         "floating": {
           "title": "悬浮的 Chief",
           "body": "⌘I 让 Chief 出现在你当前的工作区上方。⌥⇧Space 可在任何应用中唤出它。"
@@ -3720,10 +3751,6 @@
         "sidebar": {
           "title": "你自己的侧边栏",
           "body": "以列表或网格的形式添加侧边栏分区，用小型 JavaScript 应用构建。"
-        },
-        "phone": {
-          "title": "iPhone（测试版）",
-          "body": "在手机上回应智能体的权限请求。"
         }
       },
       "faqTitle": "常见问题",

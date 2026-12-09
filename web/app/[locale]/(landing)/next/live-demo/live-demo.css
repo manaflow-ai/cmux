@@ -1,0 +1,1594 @@
+/* The live cmux NEXT demo on /next, scoped under .cmux-demo. Generated from
+   the pixel-matched mock (measured against the real NIGHTLY captures in
+   /public/next on Mac WebKit, Chromium, Firefox and WebKit on Linux); every
+   selector and keyframe is scoped so nothing leaks into the site. */
+
+/* JetBrains Mono (SIL OFL 1.1, /next/live/OFL-JetBrainsMono.txt) with the
+   terminal cell baked into its hhea and OS/2 metrics (ascent 975, descent
+   300): the line box is exactly Ghostty's 17 px cell in every engine, Safari
+   included (it ignores ascent-override). */
+@font-face {
+  font-family: "Term Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("/next/live/term-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
+    U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Term Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("/next/live/term-mono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF,
+    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* Inter (SIL OFL 1.1, /next/live/OFL-Inter.txt) stands in for SF Pro off
+   Apple platforms; Macs never fetch it (the system font comes first). */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("/next/live/inter-latin.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
+    U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* The demo was measured on browser defaults; undo the site's preflight inside
+   it (SVG keeps its presentation attributes, which `all` would override). */
+.cmux-demo :where(*:not(svg, svg *)) {
+  all: revert;
+  box-sizing: border-box;
+}
+.cmux-demo svg {
+  display: inline;
+  vertical-align: baseline;
+  box-sizing: border-box;
+}
+
+/* The page shell: a 1100x720 stage scaled to the column's width. */
+.cmux-demo {
+  position: relative;
+  aspect-ratio: 1100 / 720;
+  font-family: var(--ui);
+  font-size: 16px;
+  line-height: normal;
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.cmux-demo:not([data-ready]) .stage {
+  visibility: hidden;
+}
+
+
+/* Measured from the cmux NEXT NIGHTLY captures in web/public/next (1100x720,
+   Ghostty "GitHub Dark" theme, JetBrains Mono 13.3px on a 17px grid). */
+.cmux-demo {
+  --bg: #0d1116;
+  --fg: #e7ebf0;
+  --muted: #8b949e;
+  --hair: #1c2025;
+  --pill: #161a20;
+  --sel: #1d2328;
+  --mono: "Term Mono", "JetBrains Mono Variable", ui-monospace, monospace;
+  /* The captures draw SF Pro: Macs (most visitors) get it from the system.
+     Elsewhere the bundled Inter stands in, with the tracking that brings its
+     widths to SF's (the :root[data-ui="inter"] rules below). */
+  --ui:
+    -apple-system, BlinkMacSystemFont, "System Font", ".SF NS", "Inter Variable", system-ui,
+    sans-serif;
+  --out: cubic-bezier(0.32, 0.72, 0, 1);
+  --space-spring: linear(
+    0,
+    0.1125 6.25%,
+    0.3165 12.5%,
+    0.511 18.75%,
+    0.6656 25%,
+    0.7783 31.25%,
+    0.8562 37.5%,
+    0.9083 43.75%,
+    0.9423 50%,
+    0.9641 56.25%,
+    0.9778 62.5%,
+    0.9864 68.75%,
+    0.9917 75%,
+    0.995 81.25%,
+    0.997 87.5%,
+    0.9982 93.75%,
+    1
+  );
+  --move: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+
+
+
+
+.cmux-demo .stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1100px;
+  height: 720px;
+  transform-origin: 0 0;
+}
+
+
+/* ---------- window ---------- */
+.cmux-demo .window {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--bg);
+  box-shadow:
+    0 0 0 0.5px rgba(255, 255, 255, 0.14) inset,
+    0 30px 80px rgba(0, 0, 0, 0.55),
+    0 0 0 0.5px rgba(0, 0, 0, 0.9);
+  animation: cmd-window-in 700ms var(--out) both;
+  color: var(--fg);
+  isolation: isolate;
+}
+.cmux-demo .window.leaving {
+  animation: cmd-window-out 600ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+@keyframes cmd-window-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.965);
+  }
+}
+@keyframes cmd-window-out {
+  to {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+  }
+}
+.cmux-demo .wallpaper {
+  position: absolute;
+  inset: 0;
+  transition: opacity 650ms ease;
+  z-index: 0;
+}
+/* With a wallpaper the theme turns translucent, like Ghostty's background-opacity. */
+.cmux-demo .tint {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: rgba(13, 17, 22, 0);
+  transition: background 650ms ease;
+}
+.cmux-demo .window.glass .tint {
+  background: rgba(13, 17, 22, 0.62);
+}
+
+.cmux-demo .window.glass .term,
+.cmux-demo .window.glass .tabbar,
+.cmux-demo .window.glass .sidebar {
+  background: transparent;
+}
+
+/* ---------- sidebar ---------- */
+.cmux-demo .sidebar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 227px;
+  background: var(--bg);
+  z-index: 1;
+  transition: background 650ms ease;
+}
+.cmux-demo .sb-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--hair);
+  z-index: 1;
+}
+.cmux-demo .titlebar {
+  position: relative;
+  height: 40px;
+}
+.cmux-demo .lights {
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  display: flex;
+  gap: 9px;
+}
+.cmux-demo .lights span {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: linear-gradient(#3c4046, #30343a);
+  box-shadow:
+    inset 0 0.6px 0 rgba(255, 255, 255, 0.46),
+    inset 0 -0.6px 0 rgba(255, 255, 255, 0.36);
+  transition:
+    background 200ms ease,
+    box-shadow 200ms ease;
+}
+.cmux-demo .lights.on span {
+  box-shadow: none;
+}
+.cmux-demo .lights.on span:nth-child(1) {
+  background: #ff5f57;
+}
+.cmux-demo .lights.on span:nth-child(2) {
+  background: #febc2e;
+}
+.cmux-demo .lights.on span:nth-child(3) {
+  background: #28c840;
+}
+.cmux-demo .tb-icon {
+  position: absolute;
+  top: 12px;
+  color: #a3a7ad;
+}
+.cmux-demo .tb-icon.dim {
+  color: #7c8086;
+}
+.cmux-demo .rows {
+  padding: 0 7px 0 2px;
+}
+.cmux-demo .row {
+  position: relative;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  letter-spacing: -0.1px;
+}
+.cmux-demo .row-in {
+  animation: cmd-row-in 420ms var(--out) both;
+}
+@keyframes cmd-row-in {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+}
+.cmux-demo .chief {
+  height: 35px;
+  padding-left: 12px;
+}
+.cmux-demo .chief-icon {
+  position: relative;
+  top: 2px;
+  color: #8a8e94;
+}
+.cmux-demo .chief-label {
+  color: #d6dbe1;
+  position: relative;
+  top: 0.5px;
+  margin-left: 11px;
+}
+.cmux-demo .group-pill {
+  height: 30px;
+  margin: 1px 0 1px 1px;
+  border-radius: 8px;
+  padding: 0 3px 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.22) inset,
+    0 -1px 0 rgba(255, 255, 255, 0.05) inset;
+}
+.cmux-demo .group-chev {
+  color: rgba(255, 233, 214, 0.72);
+}
+/* Group header unread roll-up dot (SidebarStyle.statusDotSize 8 pt, StatusDotHue.unread). */
+.cmux-demo .group-ring-dot {
+  width: 8px;
+  height: 8px;
+  margin-right: 5.5px;
+  border-radius: 50%;
+  background: #0a84ff;
+  flex: none;
+  animation: cmd-dot-in 260ms var(--out) both;
+}
+.cmux-demo .group-bar {
+  position: absolute;
+  left: 2.4px;
+  top: 0;
+  bottom: 0;
+  width: 1.6px;
+}
+.cmux-demo .sel {
+  position: absolute;
+  left: 1px;
+  right: 0;
+  top: 1px;
+  bottom: 1px;
+  border-radius: 9px;
+  background: var(--sel);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.cmux-demo .sel.on {
+  opacity: 1;
+}
+/* In a group the selection starts right of the group's bar, which stays drawn beside it
+   (hero capture: bar at x 4-5, selection from x 7.6; rows start at x 2). */
+.cmux-demo .ws-row .sel {
+  left: 5.6px;
+}
+.cmux-demo .ws-label {
+  font-weight: 450;
+  position: relative;
+  top: -0.5px;
+  margin-left: 12px;
+  color: #d3d9de;
+}
+/* Sidebar row unread dot (SidebarStyle.statusDotSize 8 pt, StatusDotHue.unread #0a84ff). */
+.cmux-demo .ring-dot {
+  position: absolute;
+  right: 8.5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #0a84ff;
+  animation: cmd-dot-in 260ms var(--out) both;
+}
+@keyframes cmd-dot-in {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+}
+.cmux-demo .sb-footer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 42px;
+}
+.cmux-demo .avatar {
+  position: absolute;
+  left: 14.5px;
+  top: 13.5px;
+  width: 16.5px;
+  height: 16.5px;
+  border-radius: 50%;
+  background: #cfd4d9;
+  color: #0d1116;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  padding-top: 0.5px;
+  display: grid;
+  place-items: center;
+}
+/* The spaces: pages side by side, moved together on one critically damped spring
+   (SidebarSpacePaging.switchResponse 0.44 s: 1 - (1 + wt) e^-wt, w = 2 pi / 0.44, sampled). */
+.cmux-demo .space-pages {
+  overflow: hidden;
+}
+.cmux-demo .space-track {
+  display: flex;
+  transition: transform 640ms var(--space-spring);
+}
+.cmux-demo .space-page {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+/* The strip, measured off the spaces capture: a 24 pt selection chip (rowCornerRadius = 8), 9 pt dots 28 pt apart, "+". */
+.cmux-demo .space-chip {
+  position: absolute;
+  left: 88px;
+  top: 10px;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  background: #1f2228;
+  transition: transform 640ms var(--space-spring);
+}
+.cmux-demo .space-dot {
+  position: absolute;
+  top: 17px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.cmux-demo .space-plus {
+  position: absolute;
+  left: 147px;
+  top: 13px;
+  color: #8b8f94;
+}
+.cmux-demo .sb-search {
+  position: absolute;
+  top: 16px;
+  color: #9b9fa5;
+}
+
+/* ---------- content ---------- */
+.cmux-demo .content {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  overflow: hidden;
+  z-index: 1;
+}
+.cmux-demo .ws-view {
+  position: absolute;
+  inset: 0;
+  animation: cmd-ws-in 260ms var(--out) both;
+}
+@keyframes cmd-ws-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+}
+.cmux-demo .strip {
+  display: flex;
+  height: 100%;
+  transition: transform 520ms var(--move);
+}
+.cmux-demo .col {
+  display: flex;
+  height: 100%;
+  animation: cmd-col-in 520ms var(--out) both;
+}
+@keyframes cmd-col-in {
+  from {
+    opacity: 0;
+  }
+}
+.cmux-demo .col-divider {
+  width: 2px;
+  background: #1c2025;
+  flex: none;
+}
+.cmux-demo .pane {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-width: 0;
+}
+.cmux-demo .tabbar {
+  position: relative;
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  background: var(--bg);
+  transition: background 650ms ease;
+}
+.cmux-demo .tab {
+  height: 30px;
+  width: 198px;
+  margin-top: 2px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  gap: 10px;
+  font-size: 14px;
+  color: #9da3a8;
+  min-width: 0;
+  transition:
+    background 150ms ease,
+    color 150ms ease;
+}
+/* The active tab of a pane that does not hold focus keeps the pill but grays its title. */
+.cmux-demo .pane:not(.current) .tab.on {
+  color: #8f949a;
+}
+.cmux-demo .tab.on {
+  background: var(--pill);
+  box-shadow: 0 0 0 1px #181b21 inset;
+  color: #f6f9fc;
+  font-weight: 600;
+}
+.cmux-demo .window.glass .tab.on {
+  background: rgba(255, 255, 255, 0.07);
+}
+.cmux-demo .tab-in {
+  animation: cmd-tab-in 240ms var(--out) both;
+}
+@keyframes cmd-tab-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+.cmux-demo .tab-ic {
+  flex: none;
+  color: #b4b8be;
+}
+.cmux-demo .tab-title {
+  position: relative;
+  top: -1.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Tab unread dot (TabTunables.badgeSize 6 pt, StatusDotHue.notification on GitHub Dark). */
+.cmux-demo .tab-unread {
+  margin-left: auto;
+  margin-right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #4585f4;
+  flex: none;
+}
+.cmux-demo .tab-fav {
+  width: 16px;
+  height: 16px;
+  margin: 0 -2px;
+  border-radius: 4px;
+  flex: none;
+}
+.cmux-demo .tab-fav.app {
+  background: linear-gradient(135deg, #7c5cff, #2ec5ff);
+}
+.cmux-demo .tab-plus {
+  width: 32px;
+  height: 28px;
+  margin: 2px 0 0 1.5px;
+  display: grid;
+  place-items: center;
+  color: #8b8f95;
+  border-radius: 7px;
+  flex: none;
+}
+.cmux-demo .tab-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+  padding-right: 4px;
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+.cmux-demo .pane.focused .tab-actions {
+  opacity: 1;
+}
+.cmux-demo .tab-act {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  color: #9da3a8;
+  border-radius: 6px;
+}
+
+/* ---------- tab groups ---------- */
+/* feat-cmux-next TabGroupChipCell + TabGroupBandCell + TabStripMetrics:
+   22 px glass chip (6 px horizontal padding, 2 px outer inset, 5 px concentric radius)
+   with specular rim, 30 px tinted member wash (9 px radius), and 2 px group underline
+   from chip pill leading edge to last member trailing edge. */
+.cmux-demo .tabbar.has-groups {
+  gap: 0;
+  padding: 0 4px;
+}
+.cmux-demo .tabbar.has-groups .tab {
+  position: relative;
+  flex: 1 1 0;
+  width: 0;
+  max-width: 198px;
+  height: 30px;
+  margin-top: 1px;
+  border-radius: 9px;
+  padding: 0 10px;
+  gap: 10px;
+  font-size: 14px;
+  letter-spacing: -0.15px;
+  color: #9ba0a6;
+}
+.cmux-demo .tabbar.has-groups .tab-title {
+  position: relative;
+  top: -0.5px;
+}
+.cmux-demo .tabbar.has-groups .tab-ic {
+  position: relative;
+  top: -0.5px;
+}
+.cmux-demo .tabbar.has-groups .tab.on {
+  background: #161a20;
+  box-shadow: none;
+  color: #f1f5fb;
+  font-weight: 550;
+}
+.cmux-demo .tabbar.has-groups .tab.on .tab-ic {
+  color: #a6aab3;
+}
+.cmux-demo .tabbar.has-groups .tab:not(.on) .tab-ic {
+  color: #72767c;
+}
+.cmux-demo .tabbar.has-groups .tab.sep::after {
+  content: "";
+  position: absolute;
+  right: 1px;
+  top: 7px;
+  width: 1px;
+  height: 17px;
+  background: rgba(255, 255, 255, 0.2);
+  pointer-events: none;
+}
+.cmux-demo .tab-group {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 30px;
+  margin-top: 1px;
+  flex: var(--tg-count, 1) 1 auto;
+  min-width: 0;
+}
+.cmux-demo .tab-group.collapsed {
+  flex: none;
+}
+.cmux-demo .tab-group-chip {
+  position: relative;
+  flex: none;
+  height: 22px;
+  margin: 0 2px;
+  padding: 0 6.5px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--tg-fill);
+  color: var(--tg-ink);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  box-shadow:
+    inset 0 1px 0 var(--tg-rim-top),
+    inset 0 -1px 0 var(--tg-rim-bot),
+    inset 1px 0 0 rgba(255, 255, 255, 0.16),
+    inset -1px 0 0 rgba(255, 255, 255, 0.16);
+}
+.cmux-demo[data-ui="inter"] .tab-group-chip {
+  padding: 0 6px;
+  letter-spacing: 0.25px;
+}
+.cmux-demo .tab-group-name {
+  white-space: nowrap;
+}
+.cmux-demo .tab-group-count {
+  opacity: 0.7;
+}
+.cmux-demo .tab-group-members {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  border-radius: 9px;
+  background: var(--tg-wash);
+}
+.cmux-demo .tab-group-members .tab {
+  margin-top: 0;
+}
+.cmux-demo .tab-group-line {
+  position: absolute;
+  left: 2px;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--tg-line);
+  z-index: 2;
+  pointer-events: none;
+}
+.cmux-demo .tabbar.has-groups .tab-plus {
+  margin: 1px 0 0 5px;
+}
+.cmux-demo .tabbar.has-groups .tab-actions {
+  padding-right: 8px;
+}
+.cmux-demo .surface {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  animation: cmd-surface-in 220ms ease-out both;
+}
+/* Pane attention ring (PaneOverlayView: 2 pt stroke, Palette.accentFill #e6edf3 at
+   AttentionHighlightLook.subtle steady 0.75, Glow.ring opacity 0.35 radius 3 pt). */
+.cmux-demo .pane-ring {
+  position: absolute;
+  top: 1px;
+  left: -1px;
+  right: 0;
+  bottom: 4px;
+  border: 2px solid rgba(230, 237, 243, 0.77);
+  box-shadow:
+    0 0 6px rgba(230, 237, 243, 0.2),
+    inset 0 0 5px rgba(230, 237, 243, 0.18);
+  clip-path: inset(-8px -8px 0 -8px);
+  pointer-events: none;
+  z-index: 2;
+}
+.cmux-demo .chat-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  /* The page is the app's agent pane over a see-through window: it paints no background of its
+     own, and a frame whose scheme matches its page stays transparent. */
+  color-scheme: dark;
+  background: transparent;
+  visibility: hidden;
+  pointer-events: none;
+}
+.cmux-demo .chat-frame.on {
+  visibility: visible;
+}
+@keyframes cmd-surface-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---------- terminal ---------- */
+/* On a Mac, a hairline stroke moves WebKit onto CoreText's stroked-glyph path,
+   which matches how Ghostty rasterizes (Mac WebKit: terminal 90.8 -> 94.7 exact).
+   Linux engines would draw it heavier, so it stays Mac-only. */
+.cmux-demo[data-ui="system"] .term {
+  -webkit-text-stroke: 0.001px currentColor;
+}
+.cmux-demo .term {
+  letter-spacing: 0;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  padding: 5px 3px 8px;
+  background: var(--bg);
+  font-family: var(--mono);
+  font-size: 13.33px;
+  line-height: 17px;
+  color: var(--fg);
+  /* Ghostty draws JetBrains Mono with its ligatures (calt) on. */
+  transition: background 650ms ease;
+}
+.cmux-demo .tl {
+  white-space: pre;
+  height: 17px;
+}
+/* Reverse-video cells fill the 17px cell, not the font's taller content box. */
+.cmux-demo .tl .rv {
+  display: inline-block;
+  height: 17px;
+  vertical-align: top;
+}
+.cmux-demo .tcursor {
+  display: inline-block;
+  width: 8px;
+  height: 17px;
+  vertical-align: top;
+  box-shadow: 0 0 0 1px #5e7dac inset;
+}
+.cmux-demo .tcursor.on {
+  background: #5a8dee;
+  box-shadow: none;
+}
+
+/* ---------- browser ---------- */
+.cmux-demo .browser {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: #0f0f11;
+}
+.cmux-demo .b-toolbar {
+  position: relative;
+  height: 32px;
+  flex: none;
+  background: var(--bg);
+}
+.cmux-demo .window.glass .b-toolbar {
+  background: rgba(13, 17, 22, 0.7);
+}
+.cmux-demo .b-ic {
+  position: absolute;
+  top: 8px;
+  color: #f1f5fa;
+}
+.cmux-demo .b-ic.dim {
+  color: #5b5f64;
+}
+.cmux-demo .b-url {
+  position: absolute;
+  left: 105px;
+  right: 110px;
+  top: 1px;
+  height: 30px;
+  border-radius: 10px;
+  background: #181b21;
+  display: flex;
+  align-items: center;
+  /* Text ink starts where Chromium's does; the glyphs are placed absolutely. */
+  padding: 0 64px 0 31px;
+  font-size: 14px;
+  color: #f5f8fe;
+  transition: box-shadow 150ms ease;
+}
+.cmux-demo .b-url.focus {
+  box-shadow: 0 0 0 2px #7aa7ff inset;
+  background: #0f1216;
+}
+.cmux-demo .b-url-ic {
+  position: absolute;
+  color: #f0f4f9;
+}
+.cmux-demo .b-url-text {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.cmux-demo .b-url-text.ph {
+  color: #8b949e;
+}
+.cmux-demo .caret {
+  display: inline-block;
+  width: 1.5px;
+  height: 16px;
+  margin-left: 1px;
+  vertical-align: -3px;
+  background: #e6ecf1;
+  animation: cmd-blink 1s steps(1) infinite;
+}
+@keyframes cmd-blink {
+  50% {
+    opacity: 0;
+  }
+}
+.cmux-demo .b-avatar {
+  position: absolute;
+  /* Anchored right like Chrome's toolbar, so a wider pane keeps it clear of the star. */
+  right: 48px;
+  top: 6.5px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #1c1f25;
+  color: #d5d9df;
+  font-size: 10px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+}
+.cmux-demo .b-page {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+}
+.cmux-demo .b-progress {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 2px;
+  width: 100%;
+  background: #7aa7ff;
+  transform-origin: 0 0;
+  animation: cmd-progress 520ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+@keyframes cmd-progress {
+  from {
+    transform: scaleX(0.05);
+  }
+  to {
+    transform: scaleX(0.9);
+  }
+}
+/* The demo page the dev server serves. */
+.cmux-demo .page-app {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(80% 50% at 50% 0%, rgba(124, 92, 255, 0.25), transparent 70%), #0b0b10;
+  color: #f2f2f5;
+  font-family: var(--ui);
+  padding: 0 24px;
+}
+.cmux-demo .up {
+  animation: cmd-up 480ms var(--out) both;
+}
+@keyframes cmd-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.cmux-demo .pa-nav {
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.cmux-demo .pa-logo {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: linear-gradient(135deg, #7c5cff, #2ec5ff);
+}
+.cmux-demo .pa-links {
+  display: flex;
+  gap: 16px;
+  margin-left: 18px;
+  color: #9a9aa8;
+  font-size: 13px;
+}
+.cmux-demo .pa-cta {
+  margin-left: auto;
+  font-size: 12px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.cmux-demo .pa-hero {
+  padding-top: 44px;
+  text-align: center;
+}
+.cmux-demo .pa-badge {
+  display: inline-block;
+  font-size: 11.5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: #c9bfff;
+  background: rgba(124, 92, 255, 0.14);
+  box-shadow: 0 0 0 0.5px rgba(124, 92, 255, 0.5) inset;
+}
+.cmux-demo .pa-hero h1 {
+  margin: 16px 0 10px;
+  font-size: 34px;
+  line-height: 1.08;
+  letter-spacing: -0.8px;
+  font-weight: 650;
+}
+.cmux-demo .pa-hero p {
+  margin: 0 auto;
+  max-width: 380px;
+  color: #9a9aa8;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.cmux-demo .pa-buttons {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 22px;
+  font-size: 13px;
+}
+.cmux-demo .pa-primary {
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: #f2f2f5;
+  color: #0b0b10;
+  font-weight: 600;
+}
+.cmux-demo .pa-secondary {
+  padding: 8px 14px;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14) inset;
+}
+.cmux-demo .pa-cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-top: 44px;
+}
+.cmux-demo .pa-card {
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08) inset;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+.cmux-demo .pa-card-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: rgba(124, 92, 255, 0.3);
+}
+.cmux-demo .pa-line {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.cmux-demo .pa-line.short {
+  width: 60%;
+}
+
+/* ---------- command palette ---------- */
+/* feat-cmux-next PaletteLayout: a 750 x 475 pt card (58 pt field, 417 pt body with a 50 pt foot),
+   26 pt corners, centered and 18% down the window (cardTop); 8 pt list inset, 38 pt rows, 10 pt row
+   corners, 22 pt icon tiles at the 16 pt gutter, 12 pt gaps; ThemeTokens colors for GitHub Dark Default. */
+.cmux-demo .cp {
+  position: absolute;
+  left: 175px;
+  top: 123px;
+  width: 750px;
+  height: 475px;
+  border-radius: 26px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: rgba(30, 34, 40, 0.84);
+  -webkit-backdrop-filter: blur(28px) saturate(1.6);
+  backdrop-filter: blur(28px) saturate(1.6);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.24),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.1),
+    0 0 0 0.5px rgba(0, 0, 0, 0.55),
+    0 2px 6px rgba(0, 0, 0, 0.11),
+    0 20px 56px rgba(0, 0, 0, 0.45);
+  color: #e6edf3;
+  z-index: 5;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.cmux-demo .cp.open {
+  opacity: 1;
+  visibility: visible;
+}
+.cmux-demo .cp-field {
+  flex: 0 0 58px;
+  display: flex;
+  align-items: center;
+}
+.cmux-demo .cp-mag {
+  margin-left: 17px;
+  color: #94999f;
+}
+.cmux-demo .cp-input {
+  position: relative;
+  margin-left: 13px;
+  font-size: 20px;
+  line-height: 24px;
+  letter-spacing: -0.2px;
+  white-space: pre;
+}
+.cmux-demo .cp-input.ph {
+  color: #94999f;
+}
+.cmux-demo .cp-input .caret {
+  height: 22px;
+  vertical-align: -4px;
+}
+.cmux-demo .cp-input .caret.empty {
+  position: absolute;
+  left: -1px;
+  top: 50%;
+  transform: translateY(-50%);
+  margin-left: 0;
+}
+.cmux-demo .cp-list {
+  flex: 0 0 367px;
+  overflow: hidden;
+  padding: 8px 8px;
+}
+/* ScrollEdgeFadeView: smoothstep bottom fade (44 pt) when rows overflow below the list band. */
+.cmux-demo .cp-list.fade-bottom {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - 44px),
+    rgba(0, 0, 0, 0.84) calc(100% - 33px),
+    rgba(0, 0, 0, 0.5) calc(100% - 22px),
+    rgba(0, 0, 0, 0.16) calc(100% - 11px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - 44px),
+    rgba(0, 0, 0, 0.84) calc(100% - 33px),
+    rgba(0, 0, 0, 0.5) calc(100% - 22px),
+    rgba(0, 0, 0, 0.16) calc(100% - 11px),
+    transparent 100%
+  );
+}
+.cmux-demo .cp-header {
+  padding: 12px 8px 6px;
+  font-size: 12px;
+  line-height: 15px;
+  color: #94999f;
+}
+.cmux-demo .cp-section.first .cp-header {
+  padding-top: 4px;
+}
+.cmux-demo .cp-row {
+  height: 38px;
+  padding: 0 8px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+}
+.cmux-demo .cp-row.on {
+  background: rgba(230, 237, 243, 0.08);
+}
+.cmux-demo .cp-tile {
+  flex: 0 0 22px;
+  height: 22px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  background: rgba(230, 237, 243, 0.05);
+  box-shadow: inset 0 0 0 0.5px rgba(230, 237, 243, 0.08);
+}
+.cmux-demo .cp-title {
+  margin-left: 12px;
+  font-size: 13.5px;
+  white-space: pre;
+}
+.cmux-demo .cp-title.matched {
+  color: rgba(230, 237, 243, 0.78);
+}
+.cmux-demo .cp-title b {
+  font-weight: 600;
+  color: #e6edf3;
+}
+.cmux-demo .cp-keys {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+}
+.cmux-demo .cp-key {
+  min-width: 20px;
+  height: 20px;
+  padding: 0;
+  box-sizing: border-box;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  background: rgba(230, 237, 243, 0.14);
+  color: #94999f;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1;
+}
+.cmux-demo .cp-foot {
+  position: relative;
+  flex: 0 0 50px;
+}
+/* The empty root's scope hints: each prefix emphasized in the secondary ink, its title in the tertiary, 4 apart,
+   14 between hints, 12 pt (PaletteFooterView.hintText). */
+.cmux-demo .cp-hints {
+  position: absolute;
+  left: 16px;
+  top: 0;
+  height: 50px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 12px;
+  color: #6f7479;
+}
+.cmux-demo .cp-hints i {
+  font-style: normal;
+  font-weight: 600;
+  color: #94999f;
+  margin-right: 4px;
+}
+/* The active page's symbol and title when a query replaces the root scope hints (PaletteFooterView). */
+.cmux-demo .cp-page {
+  position: absolute;
+  left: 16px;
+  top: 0;
+  height: 50px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  color: #94999f;
+}
+.cmux-demo .cp-page-ic {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  line-height: 1;
+}
+/* The foot's capsule: 34 high, 8 from the card's right and bottom, 2 around its buttons (Yab's glass pill). */
+.cmux-demo .cp-pill {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  height: 34px;
+  padding: 2px;
+  box-sizing: border-box;
+  display: flex;
+  border-radius: 17px;
+  background: rgba(230, 237, 243, 0.06);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.14),
+    inset 0 0 0 0.5px rgba(230, 237, 243, 0.08);
+}
+.cmux-demo .cp-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 5px 0 14px;
+  height: 30px;
+  border-radius: 15px;
+  font-size: 13.5px;
+  color: rgba(230, 237, 243, 0.72);
+}
+.cmux-demo .cp-button.primary {
+  color: #e6edf3;
+}
+.cmux-demo .cp-kind {
+  margin-left: auto;
+  font-size: 13.5px;
+  color: #94999f;
+}
+
+/* The keys pressed, as a screencast shows them: key caps under the window's middle. */
+.cmux-demo .key-hud {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 30px;
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  z-index: 9;
+  opacity: 0;
+  transition: opacity 160ms ease;
+  pointer-events: none;
+}
+.cmux-demo .key-hud.on {
+  opacity: 1;
+}
+.cmux-demo .key-cap {
+  min-width: 34px;
+  height: 34px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: rgba(35, 39, 44, 0.92);
+  box-shadow:
+    inset 0 0 0 1px rgba(230, 237, 243, 0.14),
+    0 6px 18px rgba(0, 0, 0, 0.45);
+  color: #e6edf3;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* ---------- cursor ---------- */
+.cmux-demo .cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 10;
+  pointer-events: none;
+  opacity: 0;
+  transition-property: transform, opacity;
+  transition-timing-function: var(--move);
+  will-change: transform;
+}
+.cmux-demo .cursor.shown {
+  opacity: 1;
+}
+.cmux-demo .cursor .arrow {
+  display: block;
+  margin: -2px 0 0 -2px;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
+  transition: transform 110ms ease-out;
+  transform-origin: 2px 2px;
+}
+.cmux-demo .cursor.down .arrow {
+  transform: scale(0.88);
+}
+.cmux-demo .click-ring {
+  position: absolute;
+  left: -14px;
+  top: -14px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+  opacity: 0;
+  transform: scale(0.4);
+}
+.cmux-demo .cursor.down .click-ring {
+  animation: cmd-ring 420ms ease-out;
+}
+@keyframes cmd-ring {
+  from {
+    opacity: 0.9;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmux-demo *,
+.cmux-demo *::before,
+.cmux-demo *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Inter stand-in (not a Mac): tracking measured against the SF Pro captures. */
+.cmux-demo[data-ui="inter"] {
+  --ui: "Inter Variable", system-ui, sans-serif;
+}
+.cmux-demo[data-ui="inter"] .ws-label {
+  letter-spacing: -0.015em;
+}
+.cmux-demo[data-ui="inter"] .tab-title {
+  letter-spacing: 0.04em;
+}
+
+/* ---------- list sidebar (New Tab capture) ---------- */
+/* The New Tab capture's flat list: 21.86 px rows at 0.75 (measured on a real Mac), starting 12 px higher. */
+.cmux-demo .sidebar.list .titlebar {
+  height: 32px;
+}
+.cmux-demo .sidebar.list .chief {
+  height: 29.1px;
+}
+.cmux-demo .list-row {
+  height: 29.15px;
+  padding-left: 8.33px;
+  color: #fff;
+}
+.cmux-demo .sidebar.list .rows {
+  transform: translateY(1.6px);
+}
+.cmux-demo .sidebar.list .chief-label,
+.cmux-demo .sidebar.list .chief-icon {
+  color: #fff;
+}
+.cmux-demo .list-label {
+  position: relative;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: calc(100% - 14px);
+}
+.cmux-demo .pin-ic {
+  position: relative;
+  margin-right: 10px;
+  color: #d8d8dc;
+  transform: rotate(45deg);
+  flex: none;
+}
+.cmux-demo .row-busy {
+  position: absolute;
+  right: 12px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.6px solid #c9c9cf;
+  border-right-color: transparent;
+  animation: cmd-spin 900ms linear infinite;
+}
+@keyframes cmd-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.cmux-demo .row-alert {
+  position: absolute;
+  right: 11px;
+  color: #ef5350;
+}
+.cmux-demo .row-dot {
+  position: absolute;
+  right: 14px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3b82f6;
+}
+.cmux-demo .window.glass .sel.on {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+
+
+
+
+
+.cmux-demo .newtab {
+  position: absolute;
+  inset: 0;
+}
+/* Placed from the New Tab capture (k = 0.75): pickers centered 17 px above the
+   box, the box 73 px tall with its two rows at 23 and 55 px. */
+.cmux-demo .nt-group {
+  position: absolute;
+  left: 50%;
+  /* 339 of 886 px in the capture; narrow columns keep a 20 px margin. */
+  top: 38.26%;
+  width: min(696px, calc(100% - 40px));
+  transform: translateX(-50%);
+}
+.cmux-demo .nt-pickers {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  margin-bottom: 5px;
+  gap: 8px;
+  padding: 0 16px;
+  font-size: 12.6px;
+  font-weight: 600;
+  color: #ececf0;
+}
+.cmux-demo .nt-pick {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.cmux-demo .nt-proj-ic {
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  background: #3a7bd5;
+  display: grid;
+  place-items: center;
+}
+.cmux-demo .nt-chev {
+  color: #a0a0a8;
+}
+.cmux-demo .ntc-box {
+  position: relative;
+  height: 80px;
+  border-radius: 14px;
+  background: rgba(47, 46, 49, 0.96);
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08) inset;
+}
+.cmux-demo .ntc-input {
+  position: absolute;
+  left: 13px;
+  top: 11px;
+  font-size: 13.7px;
+  line-height: 24px;
+  color: #f0f0f2;
+}
+.cmux-demo .ntc-input.ph {
+  color: #c4c4c7;
+}
+.cmux-demo .ntc-bar {
+  position: absolute;
+  left: 11px;
+  right: 17px;
+  top: 43px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  color: #d6d6da;
+  font-size: 12.7px;
+}
+.cmux-demo .nt-perm,
+.cmux-demo .nt-model {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cmux-demo .nt-model {
+  margin-left: auto;
+  gap: 7px;
+}
+.cmux-demo .nt-model b {
+  font-weight: 600;
+  color: #e6e6ea;
+}
+.cmux-demo .nt-model span {
+  color: #9a9aa0;
+}
+
+
+
+
+
+
+
+/* The New Tab capture's build: smaller lights further left, closer toolbar
+   buttons, Chief row tighter (measured, k = 0.75; sweeps on tinybox). */
+.cmux-demo .sidebar.list .lights {
+  left: 10.5px;
+  top: 11px;
+  gap: 9.7px;
+}
+.cmux-demo .sidebar.list .lights span {
+  width: 12.5px;
+  height: 12.5px;
+}
+.cmux-demo .sidebar.list .tb-icon:nth-of-type(1) {
+  left: 85.5px !important;
+}
+.cmux-demo .sidebar.list .tb-icon:nth-of-type(2) {
+  left: 114px !important;
+}
+.cmux-demo .sidebar.list .tb-icon:nth-of-type(3) {
+  left: 140px !important;
+}
+.cmux-demo .sidebar.list .chief {
+  padding-left: 10px;
+}
+.cmux-demo .sidebar.list .chief-label {
+  margin-left: 6px;
+}
+.cmux-demo .sidebar.list .row-busy {
+  right: 5px;
+}
+
+
+
+.cmux-demo .ntc-bar {
+  transform: translate(-1.33px, -1.67px);
+}
+/* Measured on a real Mac (WKWebView): Chrome's toolbar glyphs 0.75 x 0.5 px
+   right-down, the address pill 0.75 px higher. */
+.cmux-demo .b-url {
+  top: 0.25px;
+  /* Rest fill measured off the real nightly (AddressBarSurface: a tonal step of the text over the toolbar). */
+  background: #161a20;
+}
+/* The real omnibar draws its URL with AppKit's default (subpixel-off) smoothing, one pixel right of ours. */
+.cmux-demo .b-toolbar {
+  -webkit-font-smoothing: auto;
+}
+.cmux-demo .b-url-text {
+  transform: translate(1px, 0.5px);
+}
+
+/* App-rendered icon masks (Snapped): the PNG's alpha over the current color. */
+.cmux-demo .px-ic {
+  display: block;
+  background: currentColor;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+/* New Tab's toolbar row (Toolbar newTab): half-muted ink (the window ground 66% toward the text,
+   Palette.newTabMutedInk), disabled back/forward at 32% and reload at 40%, a clear omnibar. */
+.cmux-demo .b-toolbar.nt .b-ic,
+.cmux-demo .b-toolbar.nt .b-url-ic,
+.cmux-demo .b-toolbar.nt .b-url-text.ph {
+  color: #9da1a6;
+}
+.cmux-demo .b-toolbar.nt .dim-back,
+.cmux-demo .b-toolbar.nt .dim {
+  color: #9da1a6;
+  opacity: 0.32;
+}
+.cmux-demo .b-toolbar.nt .dim-reload {
+  opacity: 0.4;
+}
+.cmux-demo .b-toolbar.nt .b-url:not(.focus) {
+  background: transparent;
+}
+/* New Tab's row lies on the window's material like the tab row above it: no band of its own. */
+.cmux-demo .b-toolbar.nt,
+.cmux-demo .window.glass .b-toolbar.nt {
+  background: transparent;
+}

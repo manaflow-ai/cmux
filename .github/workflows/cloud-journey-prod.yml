@@ -67,6 +67,10 @@ on:
         description: "Run acpmux exec-router conformance on the journey's machine, every routed side on a run VM (dispatch only: it forks one run VM per case)"
         type: boolean
         default: false
+      idle_pause:
+        description: "Times the idle pause and the resume by a message (--idle-pause default): paused after idle, resume by a message, then a person's pause and resume, each its own row. Dispatch only; the hourly run skips them."
+        type: boolean
+        default: false
       mac_back:
         description: "Times the Mac side is cut mid-turn and the reconnect timed to the client catching up with the turn the VM finished (0-100; 0 skips it). p50/p95 land in summary.md under Time until useful work without your computer"
         type: string
@@ -79,7 +83,7 @@ permissions:
 # pending run per group and cancels the older one, so one shared 'dispatch' group let any newer dispatch (a different
 # journey_ref, model or preclaim) silently cancel another lane's queued measurement (run 46233985782).
 concurrency:
-  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref) }}
+  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.idle_pause) }}
   cancel-in-progress: false
 
 env:
@@ -104,7 +108,7 @@ jobs:
           - agent: codex
             model: stub
             crons: ["7,22,37,52 * * * *"]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     # The cmux-tui build (warm from the rust cache) comes before the journey's own 25 minutes.
     timeout-minutes: 75
     environment: cmux-next-cloud-journey
@@ -224,7 +228,7 @@ jobs:
       - name: Install Linux cmux-tui build dependencies
         if: env.SELECTED == 'true'
         continue-on-error: true
-        run: sudo apt-get update && sudo apt-get install -y clang libclang-dev pkg-config
+        run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
       - name: Set up cmux-tui Rust
         if: env.SELECTED == 'true'
         continue-on-error: true
@@ -262,6 +266,12 @@ jobs:
           # `v0-rust-journey-...` entry that nothing read (feat-cmux-next tests/test_ci_no_run_scoped_cache_keys.py).
           shared-key: journey-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           add-rust-environment-hash-key: false
+      - name: Free cmux-tui target disk before build
+        if: env.SELECTED == 'true'
+        continue-on-error: true
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target
+        run: python3 scripts/ci/cargo-disk-room.py
       - name: Build the shipped Linux cmux-tui
         id: build-cmux-tui
         if: env.SELECTED == 'true'
@@ -274,6 +284,7 @@ jobs:
           CMUX_TUI_BUILD_COMMIT: ${{ steps.journey-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
+          CARGO_INCREMENTAL: "0"
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
         run: |
@@ -299,6 +310,11 @@ jobs:
             exit 0
           fi
           echo "::warning title=cmux-tui build failed::the journey runs a published cmux-tui instead"
+          # The failed build's output goes first: a build that stopped on a full work disk left it full, so the
+          # published build's download, setup-bun and the red-journey report all failed ENOSPC after it (runs
+          # 48087048573, 48091245515, 48096232040). The journey runs the published binary, never this target.
+          df -h cmux-tui 2>/dev/null | tail -1 | sed 's/^/work disk before freeing the failed build: /'
+          rm -rf cmux-tui/target
           if [ -f scripts/cmux-next/cloud-journey-prebuilt-tui.py ] \
             && python3 -I scripts/cmux-next/cloud-journey-prebuilt-tui.py --commit "$COMMIT" --dest "$RUNNER_TEMP/cmux-tui-prebuilt" > "$RUNNER_TEMP/tui.out"; then
             cat "$RUNNER_TEMP/tui.out" >> "$GITHUB_OUTPUT"
@@ -327,6 +343,7 @@ jobs:
           # The sweep reads whether an earlier run that named a machine (` gh<run>-<attempt>`) has finished.
           GH_TOKEN: ${{ github.token }}
           MAC_BACK: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_back || '0' }}
+          IDLE_PAUSE: ${{ github.event_name == 'workflow_dispatch' && inputs.idle_pause && '1' || '' }}
           # The dedicated private sandbox repository (OWNER/REPO) the test team's GitHub connection lists: the live
           # GitHub cells. Unset (the repository variable is not set): skipped.
           CMUX_JOURNEY_GITHUB_REPO: ${{ vars.CMUX_JOURNEY_GITHUB_REPO }}
@@ -350,6 +367,8 @@ jobs:
           # the claude stub (hourly) still proves a cold create boots at the size it asked for.
           skip=sync,pause
           if [ "$AGENT" = codex ] && [ "$MODEL" = stub ]; then skip=sync,pause,cold; fi
+          # idle_pause (dispatch): the pause and resume rows run, the idle one at the deployment's default policy.
+          if [ "$IDLE_PAUSE" = 1 ]; then skip="${skip/pause,/}"; skip="${skip/,pause/}"; home_chat_args+=(--idle-pause default); fi
           # mac_back (dispatch): the Mac side cut mid-turn N times, the turn left to the VM, each reconnect timed.
           case "$MAC_BACK" in ''|*[!0-9]*) echo "::error::mac_back must be a whole number 0-100, got '$MAC_BACK'"; exit 2;; esac
           if [ "$MAC_BACK" -gt 0 ]; then home_chat_args+=(--mac-back "$MAC_BACK"); fi
@@ -498,7 +517,7 @@ jobs:
   # the production API or checks out a PR head.
   preclaim:
     if: github.repository_owner == 'manaflow-ai' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next') && inputs.preclaim
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 60
     environment: cmux-next-vm-image-dev
     permissions:
@@ -511,7 +530,7 @@ jobs:
           ref: refs/heads/feat-cmux-next
           submodules: recursive
       - name: Install Linux cmux-tui build dependencies
-        run: sudo apt-get update && sudo apt-get install -y clang libclang-dev pkg-config
+        run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
       - name: Set up cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Resolve Ghostty Zig version
@@ -525,6 +544,10 @@ jobs:
           use-cache: false
       - name: Restore the Zig global cache
         uses: ./.github/actions/zig-global-cache
+      - name: Free cmux-tui target disk before build
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target
+        run: python3 scripts/ci/cargo-disk-room.py
       - name: Build the shipped Linux cmux-tui
         id: build-cmux-tui
         working-directory: cmux-tui
@@ -532,6 +555,7 @@ jobs:
           CMUX_TUI_BUILD_COMMIT: ${{ steps.preclaim-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
+          CARGO_INCREMENTAL: "0"
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
         run: |

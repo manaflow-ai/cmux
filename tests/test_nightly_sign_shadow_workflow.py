@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """nightly-sign.yml in shadow mode cannot sign, notarize or publish (no network).
 
-nightly-sign.yml runs from main on every completed "Nightly macOS build" run
-(cmuxterm-hq#2053). Until the comparison runs are done it must stay inert:
+nightly-sign.yml runs from main when dispatched for one completed "Nightly
+macOS build" run (cmuxterm-hq#2053; dispatch only since RFD 0272 phase 0).
+Until the comparison runs are done it must stay inert:
 
 - every job is gated `vars.NIGHTLY_SIGN == 'shadow' && (...)`, so with the
   variable unset (the default) or set to any other value no job runs;
@@ -46,10 +47,10 @@ ADMIT_COMMAND = (
     '--out "$RUNNER_TEMP/nightly-sign-source"'
 )
 # Literal labels only (no variable moves the job): a fork the hosted image; a first attempt the
-# one-job JIT nightly VM (cmux-gcp-nightly-jit-x64: ephemeral, no ingress, deleted after its job),
+# one-job JIT nightly VM (cmux-need-secret-nightly: ephemeral, no ingress, deleted after its job),
 # so the nightly's sign path does not queue behind vendor pools; a re-run the one-job secret JIT VM.
 LINUX_RUNNER = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                "github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}")
+                "github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-secret' }}")
 # The shared GitHub API call log hook (#49486): BASH_ENV loads the checkout's env.sh, else the same files at a pinned commit.
 API_CALL_LOG_ENV = "scripts/ci/api_call_log/env.sh"
 API_CALL_LOG_URL = re.compile(r"^https://raw\.githubusercontent\.com/manaflow-ai/cmux/[0-9a-f]{40}/scripts/ci/api_call_log/\$x$")
@@ -129,10 +130,12 @@ def check_workflow() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
     document = yaml.safe_load(text)
     on = triggers(document)
-    workflow_run = on.get("workflow_run") or {}
-    check(workflow_run.get("workflows") == ["Nightly macOS build"], "nightly-sign.yml must trigger on Nightly macOS build only")
-    check(workflow_run.get("types") == ["completed"], "nightly-sign.yml must trigger on completed runs")
-    check(set(on) <= {"workflow_run", "workflow_dispatch"}, f"nightly-sign.yml has extra triggers: {sorted(on)}")
+    # Dispatch only (RFD 0272 phase 0): a workflow_run trigger created a run per Nightly macOS build that
+    # skipped every job while NIGHTLY_SIGN is unset; the controller dispatches a source run in shadow mode.
+    check(set(on) == {"workflow_dispatch"}, f"nightly-sign.yml must be dispatch only, got triggers: {sorted(on)}")
+    inputs = (on.get("workflow_dispatch") or {}).get("inputs") or {}
+    check({"source_run_id", "source_run_attempt"} <= set(inputs),
+          "nightly-sign.yml dispatch must take source_run_id and source_run_attempt")
     check(document.get("permissions") == {}, "nightly-sign.yml must grant no workflow-level permissions")
     check(not re.search(r"\bsecrets\b", text), "nightly-sign.yml must not name secrets in any form")
     check(set(document) <= WORKFLOW_KEYS, f"nightly-sign.yml has unexpected top-level keys {sorted(map(str, document))}")
@@ -213,7 +216,7 @@ def check_nightly_producer() -> None:
         "sha256=${digest} publish=${NIGHTLY_SHOULD_PUBLISH} fast=${NIGHTLY_FAST_BUILD}"
     )
     check(echo in run, "nightly.yml must record the digest in the format the admit tool parses")
-    check(record_step["env"].get("NIGHTLY_SHOULD_PUBLISH") == "${{ (needs.decide-main.outputs.should_publish || needs.decide.outputs.should_publish) }}",
+    check(record_step["env"].get("NIGHTLY_SHOULD_PUBLISH") == "${{ needs.decide.outputs.should_publish }}",
           "nightly.yml must record decide's should_publish")
     sample = "variant=arm64 artifact=cmux-nightly-prepared-app-arm64-cc2280f sha256=" + "a" * 64 + " publish=true fast=false"
     check(bool(nightly_sign_admit.DIGEST_MESSAGE.match(sample)), "the admit tool must parse the recorded format")

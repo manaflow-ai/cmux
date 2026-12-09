@@ -1304,10 +1304,23 @@ class AttributionGate(unittest.TestCase):
         # A skipped or failed gate leaves need empty: only an explicit `false` skips attribute.
         self.assertTrue(attribute["if"].startswith("${{ !cancelled() && "), attribute["if"])
         self.assertIn("needs.gate.outputs.need != 'false'", attribute["if"])
-        self.assertIn("cmux-gcp-secret-jit-x64", attribute["runs-on"])
+        self.assertIn("cmux-need-secret", attribute["runs-on"])
         step = next(s for s in gate["steps"] if s.get("id") == "gate")
         self.assertTrue(step["continue-on-error"])
         self.assertEqual(step["run"], "python3 scripts/ci/classify_failures.py gate")
+
+    def test_workflow_supports_controller_gate_switch_and_dispatch(self) -> None:
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        on_block = workflow.get("on", workflow.get(True))
+        self.assertIn("workflow_dispatch", on_block)
+        self.assertIn("run_id", on_block["workflow_dispatch"]["inputs"])
+        gate, attribute = workflow["jobs"]["gate"], workflow["jobs"]["attribute"]
+        self.assertIn("vars.CI_CONTROLLER_ATTRIBUTION_GATE != '1'", gate["if"])
+        self.assertIn("vars.CI_CONTROLLER_ATTRIBUTION_GATE != '1'", attribute["if"])
+        self.assertIn("github.event_name == 'workflow_dispatch'", attribute["if"])
+        act_step = next(s for s in attribute["steps"] if s.get("name") == "Attribute failures and re-run machine failures")
+        self.assertIn("--run-id", act_step["run"])
+        self.assertEqual(act_step["env"]["DISPATCH_RUN_ID"], "${{ inputs.run_id }}")
 
 
 class WebTestTests(unittest.TestCase):

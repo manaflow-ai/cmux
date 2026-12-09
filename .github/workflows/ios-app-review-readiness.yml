@@ -71,7 +71,7 @@ jobs:
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 10
     environment: release
     steps:
@@ -103,7 +103,7 @@ jobs:
     permissions:
       actions: write # dispatch and read ios-review-gate.yml
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }} # mints the bot App token: ephemeral, by literal
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-secret' }} # mints the bot App token: ephemeral, by literal
     # Gate runs have taken up to about 2 hours (the reviewer-path jobs and their
     # macOS queue), and a followed successor waits behind the run holding the
     # gate's group first, so up to about 4; past this the push run is red with
@@ -112,6 +112,26 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Checkout the gh rate-limit wait
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          path: .gh-budget-tooling
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
+            scripts/ci/github_token_pace.py
+            scripts/ci/app_spend_mark.py
+            scripts/ci/job_deadline.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Set the GitHub API wait deadline
+        run: bash .gh-budget-tooling/scripts/ci/job_deadline.sh --set 360
+
+      - name: Wait through GitHub API rate limits in this job's gh calls
+        run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
+
       # The job token shares the repository's per-hour Actions budget with every
       # other workflow: 26 of the 90 failed push runs from 2026-11-19 to 11-26
       # ended in this step on "API rate limit exceeded for installation" after
@@ -293,7 +313,7 @@ jobs:
     if: github.repository == 'manaflow-ai/cmux'
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
@@ -330,7 +350,7 @@ jobs:
       contents: read
     # It holds the App Store Connect key, so it takes an ephemeral Linux
     # machine, as ios-asc-ops.yml's key-holding job does; nothing here needs a Mac.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 20
     env:
       ASC_APP_ID: ${{ vars.IOS_APPSTORE_APP_ID }}

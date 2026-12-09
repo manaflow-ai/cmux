@@ -545,7 +545,7 @@ class Workflow(unittest.TestCase):
         self.assertIn("needs.pick-nightly-app-runner.outputs.trusted != 'false' && fromJSON(", runs_on)
         self.assertIn("|| needs.pick-nightly-app-runner.outputs.cloud || 'blacksmith-6vcpu-macos-26' }}", runs_on)
         # A failed or skipped picker never skips the build.
-        self.assertRegex(re.search(r"^    if: (.+)$", job, re.MULTILINE).group(1), r"^\"!cancelled\(\) && \(needs\.decide\.result == 'success' \|\| needs\.decide-main\.result == 'success' && needs\.decide-main\.outputs\.should_build != ''\)")
+        self.assertRegex(re.search(r"^    if: (.+)$", job, re.MULTILINE).group(1), r"^\"!cancelled\(\) && needs\.decide\.result == 'success'")
 
     def test_the_build_and_sign_picks_put_6vcpu_first(self) -> None:
         # #39585 F1: the build pick's `cloud` is never empty, so runs-on's literal 6 vCPU fallback alone never
@@ -587,7 +587,7 @@ class Workflow(unittest.TestCase):
 
     def check_picker(self, name: str) -> None:
         job = self.job(name)
-        self.assertIn("'cmux-gcp-secret-jit-x64'", job)
+        self.assertIn("'cmux-need-secret'", job)
         self.assertNotIn("macos", re.search(r"^    runs-on: (.+)$", job, re.MULTILINE).group(1).split("||")[-1])
         # Every step continues on error and their budgets fit inside the job's, so the job ends green.
         steps = job[job.index("    steps:"):]

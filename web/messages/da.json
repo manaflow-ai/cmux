@@ -3546,31 +3546,52 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Forhåndsversioner af den næste cmux-app",
-    "metaTitle": "cmux NEXT — Ghostty-terminaler og Chromium-faner, sat op på din måde",
-    "metaDescription": "cmux NEXT er den næste cmux til Mac: rigtige Ghostty-terminaler og Chromium-browserfaner med Chrome-udvidelser, i rullende kolonner, skærme og rum, med notifikationsringe og en CLI til alt.",
+    "metaTitle": "cmux NEXT — terminaler, browser og agenter i én Mac-app",
+    "metaDescription": "cmux NEXT samler Ghostty-terminaler, en Chromium-browser med dine Chrome-udvidelser og dine kodeagenter i én indbygget Mac-app, sat op med lodrette faner, vandrette faner, rullende kolonner, skærme og rum. Open source, skrevet i Rust og Swift.",
     "description": "cmux NEXT NIGHTLY er en forhåndsvisning af den næste version af cmux, bygget automatisk fra det seneste commit. Den installeres som cmux NIGHTLY (bundle-ID com.cmuxterm.app.nightly), så den erstatter cmux NIGHTLY og kører ved siden af cmux. Kræver en Mac med Apple silicon.",
     "download": "Download NEXT NIGHTLY til Mac",
     "warning": "NEXT NIGHTLY-builds kan indeholde fejl eller ufærdige funktioner. Hvis noget går i stykker, så rapportér det på <githubLink>GitHub</githubLink> eller i <discordLink>#nightly-bugs på Discord</discordLink>, og skift tilbage til den stabile version.",
     "landing": {
-      "tagline": "Rigtige Ghostty-terminaler. Rigtige Chromium-faner med dine Chrome-udvidelser. Én indbygget Mac-app.",
-      "subtitle": "Sæt dem op på din måde: arbejdsområder ned ad sidebjælken, faner hen over hver rude, kolonner der ruller sidelæns og rækker der ruller nedad, skærme og rum. Ruder lyser op, når en agent har brug for dig, og en CLI, en socket-API og en MCP-server styrer hver eneste del.",
+      "tagline": "Dine terminaler, din browser og dine agenter. Én app.",
+      "subtitle": "Ghostty-terminaler, en Chromium-browser med dine Chrome-udvidelser og agentchats, sat op med lodrette faner, vandrette faner, ruder og skærme.",
+      "proof": "Open source · Rust + Swift · Ingen Electron",
       "requirements": "Apple silicon · macOS 14 eller nyere · Kører ved siden af cmux",
       "heroAlt": "cmux NEXT: Ghostty-terminalkolonner i en strimmel, der ruller sidelæns, med farvede arbejdsområdegrupper i sidebjælken",
       "docsLink": "Læs dokumentationen",
-      "engines": {
-        "title": "Rigtige motorer",
+      "oneApp": {
+        "title": "Én app",
         "items": {
           "ghostty": {
             "title": "Ghostty-terminaler",
             "body": "Hver terminal er Ghostty, tegnet på GPU'en af libghostty. Din Ghostty-konfiguration, temaer, skrifttyper og genvejstaster følger med."
           },
           "chromium": {
-            "title": "Chromium-browserfaner",
-            "body": "Browserfaner kører Chromium, motoren som Chrome er bygget på. Installér udvidelser fra Chrome Web Store, åbn DevTools med ⌥⌘I, og hold logins adskilt med profiler."
+            "title": "Chromium-browser",
+            "body": "Browserfaner kører Chromium, motoren som Chrome er bygget på, med DevTools (⌥⌘I) og profiler. Enhver fane eller hjemmeside kan bruge WebKit i stedet."
           },
-          "webkit": {
-            "title": "WebKit, når du vil",
-            "body": "Vælg Chromium eller WebKit for hver fane eller hjemmeside. Importér cookies fra Chrome, så faner starter logget ind."
+          "extensions": {
+            "title": "Chrome-udvidelser",
+            "body": "Installér dem fra Chrome Web Store: adgangskodeadministratorer, annonceblokkere og udviklerværktøjer virker. Importér cookies fra Chrome, så faner starter logget ind."
+          },
+          "sidebar": {
+            "title": "Sidebjælke og rum",
+            "body": "Arbejdsområder stables ned ad sidebjælken som browserfaner. Rum holder sæt af dem adskilt, som Arbejde og Privat, hvert med sin egen farve og sit eget tema."
+          },
+          "layout": {
+            "title": "Layout på din måde",
+            "body": "Lodrette faner, vandrette faner i hver rude, opdelinger og skærme. Kolonner ruller sidelæns, som i en tiling window manager."
+          },
+          "agents": {
+            "title": "Agentchats med en rigtig GUI",
+            "body": "Claude Code, Codex, OpenCode og Pi kører som chatfaner, der viser deres værktøjskald og diffs. Alle andre agenter kører i en terminal."
+          },
+          "phone": {
+            "title": "iPhone-app (beta)",
+            "body": "Svar på en agents tilladelsesforespørgsel fra din telefon."
+          },
+          "open": {
+            "title": "Open source",
+            "body": "Kildekoden ligger på GitHub. En indbygget app skrevet i Rust og Swift: ingen Electron, ingen Tauri."
           }
         }
       },
@@ -3616,14 +3637,28 @@
         }
       },
       "demosTitle": "Se det",
+      "demosPrevious": "Forrige",
+      "demosNext": "Næste",
       "demos": {
         "columns": {
           "caption": "Kolonner ruller sidelæns; hver beholder sin bredde.",
           "alt": "Ghostty-terminalkolonner i en strimmel, der ruller sidelæns, med farvede arbejdsområdegrupper i sidebjælken"
         },
         "browser": {
-          "caption": "En Chromium-fane med sine udvidelser, ved siden af terminalen.",
-          "alt": "En Chromium-browserfane med udvidelsesmenuen åben ved siden af en terminal"
+          "caption": "En Chromium-fane ved siden af en terminal, med udvidelsesknappen i værktøjslinjen.",
+          "alt": "En kolonne med en Ghostty-terminal ved siden af en kolonne med en Chromium-browser, der viser Ghostty-dokumentationen, med udvidelsesknappen og profilmærket i browserens værktøjslinje"
+        },
+        "agentsSide": {
+          "caption": "En chat ved siden af Claude Code og Codex, hver i sin egen Ghostty-terminal.",
+          "alt": "Et cmux-vindue med en agentchat til venstre og Claude Code og Codex kørende i to terminalruder til højre"
+        },
+        "diff": {
+          "caption": "En agents chat ved siden af den diff, den laver.",
+          "alt": "Et cmux-vindue med en agentchat til venstre og en Swift-diff med tilføjede og fjernede linjer til højre"
+        },
+        "newTab": {
+          "caption": "Ny fane: ét felt til et spørgsmål, en kommando eller en URL.",
+          "alt": "Et cmux-vindue, der viser Ny fane over et Starry Night-baggrundsbillede, med ét felt til at skrive et spørgsmål, en kommando eller en URL og projekt- og maskinvælgere ovenfor"
         },
         "screens": {
           "caption": "Flere skærme i ét arbejdsområde, i skærmbjælken.",
@@ -3694,10 +3729,6 @@
           "title": "Home",
           "body": "Én chatliste til Chief og alle agenter, med ulæste prikker, når en har brug for dig."
         },
-        "agents": {
-          "title": "Enhver kodeagent",
-          "body": "Claude Code, Codex, Gemini CLI, OpenCode, Pi og flere, som rigtige chats, hvor du kan se ændringer og diffs."
-        },
         "floating": {
           "title": "Svævende Chief",
           "body": "⌘I henter Chief ind over det arbejdsområde, du er i. ⌥⇧Space henter den frem fra enhver app."
@@ -3717,10 +3748,6 @@
         "sidebar": {
           "title": "Din egen sidebjælke",
           "body": "Tilføj sektioner til sidebjælken som lister eller gitre, bygget som små JavaScript-apps."
-        },
-        "phone": {
-          "title": "iPhone (beta)",
-          "body": "Svar på en agents tilladelsesforespørgsel fra din telefon."
         }
       },
       "faqTitle": "Ofte stillede spørgsmål",

@@ -3549,31 +3549,52 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Vorschau-Builds der nächsten cmux-App",
-    "metaTitle": "cmux NEXT — Ghostty-Terminals und Chromium-Tabs, so angeordnet, wie Sie es wollen",
-    "metaDescription": "cmux NEXT ist das nächste cmux für den Mac: echte Ghostty-Terminals und Chromium-Browser-Tabs mit Chrome-Erweiterungen, in scrollenden Spalten, Screens und Bereichen, mit Benachrichtigungsringen und einer CLI für alles.",
+    "metaTitle": "cmux NEXT — Terminals, Browser und Agenten in einer Mac-App",
+    "metaDescription": "cmux NEXT vereint Ghostty-Terminals, einen Chromium-Browser mit Ihren Chrome-Erweiterungen und Ihre Coding-Agenten in einer nativen Mac-App, angeordnet mit vertikalen Tabs, horizontalen Tabs, scrollenden Spalten, Screens und Bereichen. Open Source, geschrieben in Rust und Swift.",
     "description": "cmux NEXT NIGHTLY ist eine Vorschau der nächsten cmux-Version und wird automatisch aus dem neuesten Commit erstellt. Es wird als cmux NIGHTLY installiert (Bundle-ID com.cmuxterm.app.nightly), ersetzt daher cmux NIGHTLY und läuft neben cmux. Erfordert einen Mac mit Apple silicon.",
     "download": "NEXT NIGHTLY für Mac herunterladen",
     "warning": "NEXT NIGHTLY Builds können Fehler oder unfertige Funktionen enthalten. Falls Probleme auftreten, melden Sie diese auf <githubLink>GitHub</githubLink> oder in <discordLink>#nightly-bugs auf Discord</discordLink> und wechseln Sie zur stabilen Version.",
     "landing": {
-      "tagline": "Echte Ghostty-Terminals. Echte Chromium-Tabs, mit Ihren Chrome-Erweiterungen. Eine native Mac-App.",
-      "subtitle": "Ordnen Sie alles an, wie Sie wollen: Workspaces untereinander in der Seitenleiste, Tabs in jedem Pane, Spalten, die seitwärts scrollen, Zeilen, die nach unten scrollen, dazu Screens und Bereiche. Panes leuchten auf, wenn ein Agent Sie braucht, und eine CLI, eine Socket-API und ein MCP-Server steuern jeden Teil davon.",
+      "tagline": "Ihre Terminals, Ihr Browser und Ihre Agenten. Eine App.",
+      "subtitle": "Ghostty-Terminals, ein Chromium-Browser mit Ihren Chrome-Erweiterungen und Agenten-Chats, angeordnet mit vertikalen Tabs, horizontalen Tabs, Panes und Screens.",
+      "proof": "Open Source · Rust + Swift · Kein Electron",
       "requirements": "Apple silicon · macOS 14 oder neuer · Läuft neben cmux",
       "heroAlt": "cmux NEXT: Ghostty-Terminalspalten in einem seitlich scrollenden Streifen, mit farbigen Workspace-Gruppen in der Seitenleiste",
       "docsLink": "Dokumentation lesen",
-      "engines": {
-        "title": "Echte Engines",
+      "oneApp": {
+        "title": "Eine App",
         "items": {
           "ghostty": {
             "title": "Ghostty-Terminals",
             "body": "Jedes Terminal ist Ghostty, von libghostty auf der GPU gerendert. Ihre Ghostty-Konfiguration, Themes, Schriften und Tastenbelegungen werden übernommen."
           },
           "chromium": {
-            "title": "Chromium-Browser-Tabs",
-            "body": "Browser-Tabs laufen mit Chromium, der Engine, auf der Chrome basiert. Installieren Sie Erweiterungen aus dem Chrome Web Store, öffnen Sie DevTools mit ⌥⌘I und trennen Sie Anmeldungen mit Profilen."
+            "title": "Chromium-Browser",
+            "body": "Browser-Tabs laufen mit Chromium, der Engine, auf der Chrome basiert, mit DevTools (⌥⌘I) und Profilen. Jeder Tab und jede Website kann stattdessen WebKit nutzen."
           },
-          "webkit": {
-            "title": "WebKit, wenn Sie es möchten",
-            "body": "Wählen Sie Chromium oder WebKit für jeden Tab oder jede Website. Importieren Sie Cookies aus Chrome, damit Tabs bereits angemeldet starten."
+          "extensions": {
+            "title": "Chrome-Erweiterungen",
+            "body": "Installieren Sie sie aus dem Chrome Web Store: Passwortmanager, Werbeblocker und Entwicklertools funktionieren. Importieren Sie Cookies aus Chrome, damit Tabs bereits angemeldet starten."
+          },
+          "sidebar": {
+            "title": "Seitenleiste und Bereiche",
+            "body": "Workspaces stehen untereinander in der Seitenleiste, wie Browser-Tabs. Bereiche halten Gruppen davon getrennt, etwa Arbeit und Privat, jeweils mit eigener Farbe und eigenem Theme."
+          },
+          "layout": {
+            "title": "Layout, wie Sie es wollen",
+            "body": "Vertikale Tabs, horizontale Tabs in jedem Pane, Teilungen und Screens. Spalten scrollen seitwärts, wie in einem Tiling-Window-Manager."
+          },
+          "agents": {
+            "title": "Agenten-Chats mit echter GUI",
+            "body": "Claude Code, Codex, OpenCode und Pi laufen als Chat-Tabs, die ihre Tool-Aufrufe und Diffs anzeigen. Jeder andere Agent läuft in einem Terminal."
+          },
+          "phone": {
+            "title": "iPhone-App (Beta)",
+            "body": "Beantworten Sie die Berechtigungsabfrage eines Agenten von Ihrem Handy aus."
+          },
+          "open": {
+            "title": "Open Source",
+            "body": "Der Quellcode liegt auf GitHub. Eine native App, geschrieben in Rust und Swift: kein Electron, kein Tauri."
           }
         }
       },
@@ -3619,14 +3640,28 @@
         }
       },
       "demosTitle": "So sieht es aus",
+      "demosPrevious": "Zurück",
+      "demosNext": "Weiter",
       "demos": {
         "columns": {
           "caption": "Spalten scrollen seitwärts; jede behält ihre Breite.",
           "alt": "Ghostty-Terminalspalten in einem seitlich scrollenden Streifen, mit farbigen Workspace-Gruppen in der Seitenleiste"
         },
         "browser": {
-          "caption": "Ein Chromium-Tab mit seinen Erweiterungen, neben dem Terminal.",
-          "alt": "Ein Chromium-Browser-Tab mit geöffnetem Erweiterungsmenü neben einem Terminal"
+          "caption": "Ein Chromium-Tab neben einem Terminal, mit der Erweiterungen-Schaltfläche in der Symbolleiste.",
+          "alt": "Eine Spalte mit einem Ghostty-Terminal neben einer Spalte mit einem Chromium-Browser, der die Ghostty-Dokumentation zeigt, mit der Erweiterungen-Schaltfläche und dem Profil-Badge in der Symbolleiste des Browsers"
+        },
+        "agentsSide": {
+          "caption": "Ein Chat neben Claude Code und Codex, jeweils in einem eigenen Ghostty-Terminal.",
+          "alt": "Ein cmux-Fenster mit einem Agenten-Chat links sowie Claude Code und Codex in zwei Terminal-Panes rechts"
+        },
+        "diff": {
+          "caption": "Der Chat eines Agenten neben dem von ihm erstellten Diff.",
+          "alt": "Ein cmux-Fenster mit einem Agenten-Chat links und einem Swift-Diff mit hinzugefügten und entfernten Zeilen rechts"
+        },
+        "newTab": {
+          "caption": "Neuer Tab: ein Feld für eine Frage, einen Befehl oder eine URL.",
+          "alt": "Ein cmux-Fenster mit „Neuer Tab“ vor einem Starry-Night-Hintergrund, mit einem Feld zum Eingeben einer Frage, eines Befehls oder einer URL sowie Projekt- und Rechnerauswahl darüber"
         },
         "screens": {
           "caption": "Mehrere Screens in einem Workspace, in der Screen-Leiste.",
@@ -3697,10 +3732,6 @@
           "title": "Home",
           "body": "Eine Chatliste für Chief und jeden Agenten, mit Punkten für Ungelesenes, wenn einer Sie braucht."
         },
-        "agents": {
-          "title": "Jeder Coding-Agent",
-          "body": "Claude Code, Codex, Gemini CLI, OpenCode, Pi und mehr, als echte Chats mit sichtbaren Änderungen und Diffs."
-        },
         "floating": {
           "title": "Schwebendes Chief",
           "body": "⌘I holt Chief über den aktuellen Workspace. ⌥⇧Space ruft es aus jeder App auf."
@@ -3720,10 +3751,6 @@
         "sidebar": {
           "title": "Ihre eigene Seitenleiste",
           "body": "Fügen Sie Seitenleisten-Bereiche als Listen oder Raster hinzu, gebaut als kleine JavaScript-Apps."
-        },
-        "phone": {
-          "title": "iPhone (Beta)",
-          "body": "Beantworten Sie die Berechtigungsabfrage eines Agenten von Ihrem Handy aus."
         }
       },
       "faqTitle": "FAQ",
