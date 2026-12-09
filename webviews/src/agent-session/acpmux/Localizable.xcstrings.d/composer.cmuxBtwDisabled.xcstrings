@@ -8,127 +8,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تم تعطيل الأسئلة الجانبية في إعدادات التصحيح"
+            "value" : "الأسئلة الجانبية غير متاحة في Quick Composer."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sporedna pitanja su onemogućena u postavkama za otklanjanje grešaka"
+            "value" : "Sporedna pitanja nisu dostupna u prozoru Quick Composer."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sidespørgsmål er deaktiveret i fejlfindingsindstillinger"
+            "value" : "Sidespørgsmål er ikke tilgængelige i Quick Composer."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Seitenfragen sind in den Debug-Einstellungen deaktiviert"
+            "value" : "Seitenfragen sind im Quick Composer nicht verfügbar."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Side questions are disabled in Debug Settings"
+            "value" : "Side questions aren't available in the Quick Composer."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las preguntas laterales están desactivadas en la configuración de depuración"
+            "value" : "Las preguntas laterales no están disponibles en el Quick Composer."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les questions secondaires sont désactivées dans les réglages de débogage"
+            "value" : "Les questions secondaires ne sont pas disponibles dans le Quick Composer."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le domande laterali sono disabilitate nelle impostazioni di debug"
+            "value" : "Le domande laterali non sono disponibili nel Quick Composer."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "デバッグ設定でサイド質問が無効になっています"
+            "value" : "Quick Composer ではサイド質問を使用できません。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "សំណួរចំហៀងត្រូវបានបិទក្នុងការកំណត់ Debug"
+            "value" : "សំណួរចំហៀងមិនមានក្នុង Quick Composer ទេ។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "디버그 설정에서 사이드 질문이 비활성화되어 있습니다"
+            "value" : "Quick Composer에서는 사이드 질문을 사용할 수 없습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sidespørsmål er deaktivert i feilsøkingsinnstillingene"
+            "value" : "Sidespørsmål er ikke tilgjengelige i Quick Composer."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pytania poboczne są wyłączone w ustawieniach debugowania"
+            "value" : "Pytania poboczne nie są dostępne w Quick Composer."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "As perguntas paralelas estão desativadas nas configurações de depuração"
+            "value" : "As perguntas paralelas não estão disponíveis no Quick Composer."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Боковые вопросы отключены в настройках отладки"
+            "value" : "Боковые вопросы недоступны в Quick Composer."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "คำถามด้านข้างถูกปิดใช้งานในการตั้งค่า Debug"
+            "value" : "คำถามด้านข้างใช้ไม่ได้ใน Quick Composer"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yan sorular Hata Ayıklama Ayarları'nda devre dışı"
+            "value" : "Yan sorular Quick Composer'da kullanılamaz."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Бічні запитання вимкнено в налаштуваннях налагодження"
+            "value" : "Бічні запитання недоступні в Quick Composer."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Câu hỏi phụ đã bị tắt trong Cài đặt gỡ lỗi"
+            "value" : "Câu hỏi phụ không khả dụng trong Quick Composer."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "调试设置中已禁用旁支问题"
+            "value" : "Quick Composer 中无法使用旁支问题。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "偵錯設定中已停用旁支問題"
+            "value" : "Quick Composer 中無法使用旁支問題。"
           }
         }
       }

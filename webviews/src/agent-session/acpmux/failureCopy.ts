@@ -459,18 +459,24 @@ export function failureCopy(t: Translate, message: string | undefined, route?: F
     }
     case "gateway-stalled": {
       const time = message ? GATEWAY_STALLED.exec(message)?.[1] : undefined;
-      return t("turn.failure.gatewayStalled", { harness, time: time ?? "60s" });
+      // The wait only when the gateway named it: never a made-up one.
+      return time
+        ? t("turn.failure.gatewayStalled", { harness, time })
+        : t("turn.failure.gatewayStalledNoTime", { harness });
     }
     case "unreachable":
       return via ? t("turn.failure.unreachableVia", { harness, via }) : t("turn.failure.unreachable", { harness });
     case "invalid-key":
       return t("turn.failure.invalidKey", { harness });
     case "proxy-auth":
-      return t("turn.failure.proxyAuth", { harness, via: via ?? "", status: status ?? "401" });
+      // The status only when the refusal named one: never a made-up 401.
+      return status
+        ? t("turn.failure.proxyAuth", { harness, via: via ?? "", status })
+        : t("turn.failure.proxyAuthNoStatus", { harness, via: via ?? "" });
     case "subscription-login":
       return t("turn.failure.signedOut", { harness });
     case "auth":
-      return t("turn.failure.auth", { harness, status: status ?? "401" });
+      return status ? t("turn.failure.auth", { harness, status }) : t("turn.failure.authNoStatus", { harness });
     case "disk-full":
       return t("turn.failure.diskFull", { harness });
     case "context-full":
