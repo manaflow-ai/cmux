@@ -91,14 +91,15 @@ jobs:
     name: web-tests (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.required == 'true' && github.event_name != 'pull_request' && github.event_name != 'merge_group'
-    # The whole Bun suite in one process outgrew an 8 GB runner: main run 48272511885 (2026-12-09) was
-    # SIGKILLed 8 min into `bun run test` on nscloud 4x8. ci-web.yml's web-tests already runs the same
-    # suite in four shards; this job does the same, and the instant-navigation tests run once, on shard 1.
+    # Two fixes for `bun run test` being OOM-killed (SIGKILL, exit 137) on the raw overflow label (nscloud 4x8, 8 GB),
+    # main runs 48223928188 and 48272511885: overflow takes the 4 vCPU / 16 GB size class (every web-tests pass on
+    # overflow ran on blacksmith-4vcpu, 16 GB), and the suite runs in four shards like ci-web.yml's web-tests, which
+    # cuts each process's memory and the job's wall time. The instant-navigation tests run once, on shard 1.
     strategy:
       fail-fast: false
       matrix:
         shard: ["1/4", "2/4", "3/4", "4/4"]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_m || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
     defaults:
       run:
