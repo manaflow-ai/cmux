@@ -65,7 +65,8 @@ describe("images/cmux-vm/inputs.lock.json", () => {
     const lock = readInputsLock();
     expect(lock.programs.map((p) => p.name).sort()).toEqual([...KNOWN_PROGRAMS, "cmux-cua", "chrome-for-testing", "cmux-browser-host", "agent-desktop", "cmux-rd", "optchat-chief"].sort());
     expect(lock.apt.ubuntu.uri).toContain(lock.apt.ubuntu.snapshot);
-    expect(lock.apt.ubuntu.snapshot).toBe("20261122T000000Z");
+    // The lock is the snapshot's one source (#77702 moved it): a whole-day snapshot.ubuntu.com timestamp.
+    expect(lock.apt.ubuntu.snapshot).toMatch(/^\d{8}T000000Z$/);
     // An alias link (acpmux is the cmux-tui binary); CodeRouter's `cr` left the image (Leo, 2026-11-25:
     // "For cmux next, just rip it out for now then").
     const commands = profileLinks(lock).map((l) => l.command);
