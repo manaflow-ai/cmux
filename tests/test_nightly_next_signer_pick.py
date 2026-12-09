@@ -274,6 +274,57 @@ class PickTests(unittest.TestCase):
         self.assertEqual((host, pin), (SIGNER_A, LABEL_ONLY), why)
 
 
+class LongDrainTests(unittest.TestCase):
+    """LONG_DRAIN_REFUSED: run 48365329391 (2026-12-09) picked a free signer whose Mac's trusted-main runner ran the
+    main nightly's build-nightly-app (47 min); glaeda's hook refused nightly-next-one after its 600 s drain bound."""
+
+    TRUSTED_MAIN = f"{SIGNER_B}-{POOL}-trusted-main"
+
+    def runners(self):
+        return fleet(primary_pool=runner(f"{SIGNER_A}-{POOL}", busy=True),
+                     secondary_pool_trusted_main=runner(self.TRUSTED_MAIN, busy=True, signer=False))
+
+    def test_a_long_build_to_drain_ranks_after_a_building_host(self):
+        holders = [one("in_progress", f"{SIGNER_A}-{POOL}", started="2026-11-21T00:00:00Z")]
+        host, _, why = pick_mod.pick(self.runners(), holders)
+        self.assertEqual(host, SIGNER_B, why)  # unchanged without the long build
+        host, pin, why = pick_mod.pick(self.runners(), holders,
+                                       long_drains={self.TRUSTED_MAIN: "build-nightly-app since 17:22"})
+        self.assertEqual(host, SIGNER_A, why)
+        self.assertIn("started first", why)
+
+    def test_the_only_host_left_still_takes_it(self):
+        runners = fleet(secondary_pool_trusted_main=runner(self.TRUSTED_MAIN, busy=True, signer=False),
+                        primary_pool=runner(f"{SIGNER_A}-{POOL}", status="offline"),
+                        primary_pool_1=runner(f"{SIGNER_A}-{POOL}-1", status="offline"))
+        host, _, why = pick_mod.pick(runners, [], long_drains={self.TRUSTED_MAIN: "build-nightly-app"})
+        self.assertEqual(host, SIGNER_B, why)
+        self.assertIn("long build", why)
+
+    def test_evaluate_reads_the_main_nightly_only_when_a_signer_must_drain(self):
+        build = {"name": "build-nightly-app", "status": "in_progress", "runner_name": self.TRUSTED_MAIN,
+                 "started_at": "2026-11-20T23:30:00Z"}
+        main_run = {"id": 9, "status": "in_progress", "event": "schedule", "display_title": "Nightly",
+                    "head_branch": "main"}
+        loop = loop_run(1)
+        holders = {1: [one("in_progress", f"{SIGNER_A}-{POOL}", started="2026-11-21T00:00:00Z")], 9: [build]}
+
+        class TwoListings(Api):
+            def __call__(self, path):
+                self.paths.append(path)
+                if path.startswith("actions/workflows/nightly.yml/runs?"):
+                    return {"workflow_runs": [main_run, loop] if "status=in_progress" in path else [loop]}
+                return {"jobs": self.jobs.get(int(path.split("/")[2]), [])}
+
+        api = TwoListings([], holders)
+        host, _, why = pick_mod.evaluate(env(self.runners()), api, now=NOW)
+        self.assertEqual(host, SIGNER_A, why)
+        self.assertTrue(any("status=in_progress" in p for p in api.paths), api.paths)
+        api = TwoListings([], {1: holders[1]})
+        host, _, why = pick_mod.evaluate(env(fleet()), api, now=NOW)
+        self.assertFalse(any("status=in_progress" in p for p in api.paths), api.paths)
+
+
 class SignerOrderTests(unittest.TestCase):
     """SIGNER_ORDER: the repository variable NIGHTLY_NEXT_SIGNER_ORDER puts the fastest signer first."""
 

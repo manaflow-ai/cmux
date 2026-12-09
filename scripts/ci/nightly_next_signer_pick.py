@@ -178,6 +178,16 @@ WAITING = ("queued", "pending", "waiting", "requested")
 # the tie went to the host name, so signer A won and nightly-next-one waited 58 min (15:42Z to 16:39Z) while signer B
 # was free within minutes. Such a host now ranks with the building ones, by the tail's start.
 LONG_TAIL_JOBS = ("sign-live-code-variant",)
+# LONG_DRAIN_REFUSED (2026-12-09): a free signer that must drain waits in glaeda's runner hook, which refuses
+# nightly-next-one after NEXT_ONE_DRAIN_WAIT_S (600 s) if an earlier job still runs on the Mac (a guard, kept as is).
+# Run 48365329391's pick took signer A at 17:52Z ("the build first drains" its trusted-main runner), whose
+# trusted-main runner ran the scheduled main nightly's build-nightly-app (run 48360480997, 17:22:55Z to 18:09:47Z);
+# the hook refused nightly-next-one 148528717668 at 18:03:31Z and the loop retried. A drain behind a build in
+# LONG_DRAIN_JOBS outlasts that bound, so such a host is no free signer: it ranks after every host the build can
+# queue behind (a busy signer runner queues the job in GitHub, with no hook wait). The pick reads the open runs of
+# nightly.yml off nightly-next only when some signer Mac must drain, so the usual pick makes no extra call.
+LONG_DRAIN_JOBS = ("build-nightly-app", "build-sign-notarize-nightly")
+MAX_DRAIN_RUNS = 4
 RUNNER_PIN = re.compile(r"^glaeda-runner-[a-z0-9._-]+$")
 READ_TIMEOUT = 10.0
 MAX_RUNS = 6
@@ -396,18 +406,19 @@ def dead_pin(job: Mapping[str, Any], runners: Sequence[Mapping[str, Any]]) -> bo
 
 def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, Any]],
          sick: set[str] | frozenset[str] = frozenset(), pending: int = 0, *,
-         warm: set[str] | frozenset[str] = frozenset()) -> tuple[str, str, str]:
+         warm: set[str] | frozenset[str] = frozenset(),
+         long_drains: Mapping[str, str] | None = None) -> tuple[str, str, str]:
     """(host, pin, why) from the census runners and the open loop runs' nightly-next-one jobs.
     Prefer recent Release receipts among free signers with equal health and drain priority. Earlier pending picks
     each take the host the same pick gives them first, as a waiting claim on it."""
     claimed = []
     for _ in range(pending):
-        host, pin, _ = pick(runners, [*holders, *claimed], sick, warm=warm)
+        host, pin, _ = pick(runners, [*holders, *claimed], sick, warm=warm, long_drains=long_drains)
         if pin == FALLBACK_PIN:
             break
         claimed.append({"name": ONE_JOB, "status": "queued", "runner_name": "", "labels": json.loads(pin)})
     if claimed:
-        host, pin, why = pick(runners, [*holders, *claimed], sick, warm=warm)
+        host, pin, why = pick(runners, [*holders, *claimed], sick, warm=warm, long_drains=long_drains)
         return host, pin, f"{why}; after {len(claimed)} earlier pick(s) whose build job is not listed yet"
     by_host = signers(runners)
     order = sorted(by_host, key=lambda host: host in sick)
@@ -427,6 +438,9 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
     idle = {host: [r for r in found if str(r.get("name")) not in busy_names] for host, found in online.items()}
     busy = {host: any(str(r.get("name")) in busy_names for r in found) for host, found in by_host.items()}
     others = drain_holders(busy_names, by_host)
+    long_drains = long_drains or {}
+    blocked = {host: [f"{name} ({long_drains[name]})" for name in others[host] if name in long_drains]
+               for host in by_host}  # LONG_DRAIN_REFUSED
     long_tails: dict[str, list[Mapping[str, Any]]] = {host: [] for host in by_host}
     for job in holders:  # LONG_TAIL_IS_A_BUILD: a long signer tail running (or set up) on a signer Mac
         if job.get("name") in LONG_TAIL_JOBS and job.get("status") == "in_progress" and job.get("runner_name"):
@@ -443,7 +457,7 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
     for host in sorted(order, key=lambda host: (host in sick, bool(others[host]), host not in warm)):
         if others[host] and finishing_host:
             continue
-        if idle[host] and not busy[host] and not claims[host]:
+        if idle[host] and not busy[host] and not claims[host] and not blocked[host]:
             runner = str(idle[host][0].get("name"))
             note = "; its last nightly-next-one failed and no healthy signer is free" if host in sick else ""
             if others[host]:
@@ -457,7 +471,10 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
             continue
         runner = str((idle[host] or online[host])[0].get("name"))
         if not claims[host]:
-            if long_tails[host]:
+            if blocked[host]:
+                ranked.append(((host in sick, 3, "~"), host, runner,
+                               f"it must first drain the long build {', '.join(blocked[host])}, past the hook's bound"))
+            elif long_tails[host]:
                 tail = min(long_tails[host], key=lambda job: str(job.get("started_at") or "~"))
                 started = str(tail.get("started_at") or "")
                 ranked.append(((host in sick, 2, started or "~"), host, runner,
@@ -553,6 +570,29 @@ def api_get(repo: str, tokens: Sequence[str]) -> Callable[[str], Any]:
     return get
 
 
+def long_drain_runners(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, Any]],
+                       own: str, get: Callable[[str], Any]) -> dict[str, str]:
+    """LONG_DRAIN_REFUSED: drain-holder runner -> the LONG_DRAIN_JOBS build it runs, from the open nightly.yml runs
+    off nightly-next. No call unless a signer Mac must drain; advisory: a failed read keeps the pick without it."""
+    by_host = signers(runners)
+    drains = {name for names in drain_holders(busy_runner_names(runners, holders), by_host).values() for name in names}
+    if not drains:
+        return {}
+    out: dict[str, str] = {}
+    try:
+        others = get("actions/workflows/nightly.yml/runs?" + urllib.parse.urlencode(
+            {"status": "in_progress", "per_page": 20}))["workflow_runs"]
+        runs = [run for run in others if run.get("head_branch") != "nightly-next" and str(run.get("id")) != own]
+        for run in runs[:MAX_DRAIN_RUNS]:
+            for job in get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"]:
+                name = str(job.get("runner_name") or "")
+                if job.get("status") == "in_progress" and job.get("name") in LONG_DRAIN_JOBS and name in drains:
+                    out[name] = f"{job.get('name')} since {job.get('started_at') or '?'}"
+    except Exception as error:  # noqa: BLE001
+        print(f"::warning title=nightly-next signer pick::long drain read failed ({type(error).__name__})")
+    return out
+
+
 def evaluate(env: Mapping[str, str], get: Callable[[str], Any] | None = None,
              now: dt.datetime | None = None) -> tuple[str, str, str]:
     """(host, pin, why); any failure is the fallback (FALLBACK_HOST, the label alone)."""
@@ -617,7 +657,9 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
         if low_disk:
             print(f"nightly-next signer pick: under {DISK_FLOOR_GB:g} GB free, picked last: {', '.join(sorted(low_disk))}")
         warm = recent_release_hosts(done, now or dt.datetime.now(dt.timezone.utc))
-        chosen = pick(runners, holders, set(sick) | set(overloaded) | set(low_disk), pending, warm=warm)
+        long_drains = long_drain_runners(runners, holders, own, get)
+        chosen = pick(runners, holders, set(sick) | set(overloaded) | set(low_disk), pending, warm=warm,
+                      long_drains=long_drains)
         if chosen[1] == FALLBACK_PIN:
             return chosen, ("", "", "no hedge: the pick fell back to the signer label alone")
         return chosen, hedge(runners, holders, chosen[0], sick)
