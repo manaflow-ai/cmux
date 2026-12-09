@@ -14,6 +14,8 @@ The case-insensitive filesystem is simulated, so the test bites on Linux too.
 from __future__ import annotations
 
 import importlib.util
+import io
+import json
 import os
 import sys
 import tempfile
@@ -172,6 +174,95 @@ class GlobReadsCase(unittest.TestCase):
 
     def test_a_pattern_literal_is_a_pattern_read(self):
         self.assertEqual(self.graph.literal_reads(self.tests), ["webviews/src/pages/*/main.tsx"])
+
+
+class DroppedTargetCase(unittest.TestCase):
+    """A dump that lacks a target the manifest still declares writes nothing (exit 3).
+
+    The base autofix at 22c399fcf71e (0355502c4020) wrote a graph from a dump of another manifest:
+    CmuxNextFeedbackTests left the graph while Package.swift kept it, and no check ran its tests.
+    """
+
+    MANIFEST = (
+        'let package = Package(\n'
+        '    name: "CmuxNext",\n'
+        '    targets: [\n'
+        '        .target(name: "Core"),\n'
+        '        .target(\n'
+        '            name: "Feedback",\n'
+        '            dependencies: ["Core"]\n'
+        '        ),\n'
+        '        .testTarget(\n'
+        '            // Help > Send Feedback\n'
+        '            name: "FeedbackTests",\n'
+        '            dependencies: ["Feedback"]\n'
+        '        ),\n'
+        '    ]\n'
+        ')\n'
+    )
+
+    def setUp(self):
+        self.graph = load_graph_module()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.package = self.root / "Packages" / "macOS" / "CmuxNext"
+        (self.package / "Tests" / "FeedbackTests").mkdir(parents=True)
+        (self.package / "Package.swift").write_text(self.MANIFEST, encoding="utf-8")
+        self.path = self.package / "ci-target-graph.json"
+        for name, value in (("ROOT", self.root), ("PACKAGE", self.package), ("GRAPH", self.path)):
+            patcher = mock.patch.object(self.graph, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        full = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]),
+                         ("FeedbackTests", "test", ["Feedback"]), ("Removed", "regular", []))
+        self.assertEqual(self.graph.main(["--dump", str(full)]), 0)
+        self.committed = self.path.read_text(encoding="utf-8")
+
+    def dump(self, *targets) -> Path:
+        manifest = {"dependencies": [], "targets": [
+            {"name": name, "type": kind, "dependencies": [{"byName": [d, None]} for d in deps]}
+            for name, kind, deps in targets
+        ]}
+        path = self.root / f"dump-{len(targets)}-{targets[-1][0]}.json"
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        return path
+
+    def test_a_dump_without_a_declared_target_writes_nothing(self):
+        stale = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]))
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(self.graph.main(["--dump", str(stale)]), self.graph.REFUSED)
+            self.assertEqual(self.graph.main(["--check", "--dump", str(stale)]), self.graph.REFUSED)
+        self.assertIn("FeedbackTests", err.getvalue())
+        self.assertNotIn("Removed", err.getvalue())
+        self.assertEqual(self.path.read_text(encoding="utf-8"), self.committed)
+
+    def test_a_target_the_manifest_no_longer_declares_leaves_the_graph(self):
+        current = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]), ("FeedbackTests", "test", ["Feedback"]))
+        self.assertEqual(self.graph.main(["--dump", str(current)]), 0)
+        targets = json.loads(self.path.read_text(encoding="utf-8"))["targets"]
+        self.assertEqual(sorted(targets), ["Core", "Feedback", "FeedbackTests"])
+
+    def test_every_target_call_counts_as_a_declaration(self):
+        text = (
+            '.target(name: "A") .testTarget(\n /* why */ name: "B") .plugin(name: "C", capability: .buildTool())\n'
+            '.executableTarget(name: "D") .binaryTarget(name: "E", path: "e") .systemLibrary(name: "F")\n'
+            'let appleOnly: Set<String> = ["G"]\n'
+        )
+        self.assertEqual(self.graph.dropped_declared({"targets": dict.fromkeys("ABCDEFG")}, {"targets": {}}, text),
+                         ["A", "B", "C", "D", "E", "F"])
+
+    def test_a_commented_out_target_is_not_declared(self):
+        text = (
+            '// .testTarget(name: "Line"),\n'
+            '/* .target(\n    name: "Block") */\n'
+            '.target(name: "Kept", url: "https://example.com/x") // .target(name: "Trailing")\n'
+        )
+        previous = {"targets": dict.fromkeys(["Line", "Block", "Kept", "Trailing"])}
+        self.assertEqual(self.graph.dropped_declared(previous, {"targets": {}}, text), ["Kept"])
+
+    def test_the_refusal_is_not_argparse_usage_status(self):
+        self.assertNotEqual(self.graph.REFUSED, 2)
 
 
 if __name__ == "__main__":
