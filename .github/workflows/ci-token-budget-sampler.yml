@@ -51,6 +51,7 @@ jobs:
     timeout-minutes: 130
     permissions:
       contents: read
+      actions: read # the consumers step lists the window's runs (a few calls)
     steps:
       - name: Check out the sampler
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -71,6 +72,17 @@ jobs:
         run: |
           if [ -s "$RUNNER_TEMP/budget-$SLOT.csv" ]; then
             python3 scripts/ci/token_budget_sampler.py summary "$RUNNER_TEMP/budget-$SLOT.csv" || true
+          fi
+      # Who spent it: token-budget-consumer lines, one per workflow, most first (an estimate; see the script).
+      - name: Attribute the spend to workflows
+        if: always()
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SLOT: ${{ matrix.slot }}
+        run: |
+          if [ -s "$RUNNER_TEMP/budget-$SLOT.csv" ]; then
+            python3 scripts/ci/token_budget_sampler.py consumers "$RUNNER_TEMP/budget-$SLOT.csv" || true
           fi
       - name: Upload the series
         if: always()
