@@ -386,6 +386,76 @@ test("classic folder Tab completion remains a submitable absolute path", async (
   expect(calls).toEqual(["/work/atlas"]);
 });
 
+test("classic folder: a typed path comes after matching folders, so Tab completes and / never picks", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ComposerContext } = await import("../src/agent-session/acpmux/ComposerContext");
+  const calls: string[] = [];
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <ComposerContext
+        summary={{ sessionId: "folder", harness: "claude", cwd: "/work/atlas", hostKind: "local" }}
+        onProject={(cwd) => calls.push(cwd)}
+      />,
+    ),
+  );
+  await click(host.querySelector<HTMLButtonElement>('[aria-label="Folder"]')!);
+  const field = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+  await type(field, "/work/at");
+  await key(field, "Tab");
+  expect(field.value).toBe("/work/atlas");
+  // The host refuses `/` as a chat folder.
+  await type(field, "/");
+  await key(field, "Enter");
+  expect(calls).toEqual([]);
+});
+
+test("a partial typed project path picks the matching project, and / is never a pick", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ProjectChooser } = await import("../src/agent-session/acpmux/ProjectChooser");
+  const calls: string[] = [];
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <ProjectChooser
+        projects={[{ cwd: "/demo/atlas", label: "atlas" }]}
+        icon={null}
+        onPick={(cwd) => calls.push(cwd)}
+        onNoProject={() => calls.push("none")}
+        onBrowse={() => {
+          calls.push("browse");
+          return Promise.resolve(undefined);
+        }}
+      />,
+    ),
+  );
+  await click(host.querySelector<HTMLButtonElement>("button")!);
+  const field = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+  await type(field, "/demo/at");
+  await key(field, "Enter");
+  expect(calls).toEqual(["/demo/atlas"]);
+  await act(async () =>
+    root!.render(
+      <ProjectChooser
+        projects={[]}
+        icon={null}
+        onPick={(cwd) => calls.push(cwd)}
+        onNoProject={() => calls.push("none")}
+        onBrowse={() => {
+          calls.push("browse");
+          return Promise.resolve(undefined);
+        }}
+      />,
+    ),
+  );
+  await click(host.querySelector<HTMLButtonElement>("button")!);
+  const empty = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+  await type(empty, "/");
+  expect([...document.querySelectorAll('[role="option"]')].some((row) => row.textContent?.trim() === "/")).toBe(false);
+  await key(empty, "Enter");
+  expect(calls).toEqual(["/demo/atlas"]);
+});
+
 test("classic folders with duplicate names retain distinct accessible paths", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ComposerContext } = await import("../src/agent-session/acpmux/ComposerContext");

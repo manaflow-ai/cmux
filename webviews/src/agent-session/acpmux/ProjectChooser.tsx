@@ -15,6 +15,7 @@ import { chooserRows, type ProjectRepo } from "./projectRepos";
 import { machineColor } from "./machineColor";
 import { emptyFolderLabel } from "./composerContextModel";
 import { byMachine, machineHeadings, rowKey } from "./projectMachines";
+import { isTypedFolderPath } from "./folderPathSearch";
 
 /// A folder to start a chat in. `peer` (with its display name `host`) is another machine's folder:
 /// it lists under that machine's heading (its symbol, in the machine's own color, and its name), and
@@ -114,7 +115,8 @@ export function ProjectChooser({
     rowsByKey.has(key) && (key === currentKey || (noneChecked && key === NO_PROJECT_KEY));
   const typedPath = useMemo(() => {
     const value = query.trim();
-    return value.startsWith("/") || value.startsWith("~/") ? value : undefined;
+    // `/`, `/Users`, `/home`: the host refuses them as a chat folder, so they are never a pick.
+    return isTypedFolderPath(value) ? value : undefined;
   }, [query]);
   const show = () => {
     setQuery("");
@@ -152,8 +154,11 @@ export function ProjectChooser({
 
   // Under the folders (Leo, 2026-11-06: "it's just folder"): Add folder…, then No folder.
   const pinned = [...(onBrowse ? [ADD_PROJECT_KEY] : []), ...(onNoProject ? [NO_PROJECT_KEY] : [])];
-  const suggestions = [...pinned, ...rows.filter((row) => row.key !== NO_PROJECT_KEY).map((row) => row.key)];
-  if (typedPath && shown.length === 0) suggestions.push(typedPath);
+  const listedKeys = rows.filter((row) => row.key !== NO_PROJECT_KEY).map((row) => row.key);
+  // A typed path comes after the projects it matches, so Return and Tab take a matching project
+  // (`/Users/me/fun/cm` -> cmux), never a partial path that may not exist.
+  const typedPathRow = typedPath && !rowsByKey.has(typedPath) ? [typedPath] : [];
+  const suggestions = [...pinned, ...listedKeys, ...typedPathRow];
   const rowLabel = (key: string) => {
     if (key === ADD_PROJECT_KEY) return t("composer.addFolder");
     const project = rowsByKey.get(key)?.project;

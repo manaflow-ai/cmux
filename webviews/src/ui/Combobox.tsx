@@ -99,6 +99,9 @@ export interface ComboboxProps {
   completionText?(value: string): string;
   /** Set false to let Tab move focus on. */
   completeOnTab?: boolean;
+  /** Rows that only open: choosing one (Return or click) completes its `completionText` into the field,
+   * as Tab does, and never submits it (a folder picker stepping into a folder it cannot pick). */
+  opensOnly?(value: string): boolean;
   /** The highlighted suggestion changed (undefined: none). `by` says whether arrow keys ("keyboard")
    * or the pointer moved it, so callers can treat a passing pointer as less deliberate. */
   onHighlight?(value: string | undefined, by: "keyboard" | "pointer" | "none"): void;
@@ -152,6 +155,7 @@ export function Combobox({
   isItemCurrent,
   completionText,
   completeOnTab = true,
+  opensOnly,
   onHighlight,
   native,
   virtualRows,
@@ -382,6 +386,13 @@ export function Combobox({
   };
   const submit = (next: string) => {
     if (isItemDisabled?.(next)) return;
+    if (opensOnly?.(next)) {
+      const completed = completionText?.(next) ?? next;
+      if (completed === value) return;
+      changeQuery(completed);
+      completionRef.current = { text: completed, key: next };
+      return;
+    }
     if (native && !popupActionByValue(native.model, next)?.keepOpen) setNativeSessionOpen(false);
     onSubmit(next);
   };
@@ -432,7 +443,7 @@ export function Combobox({
       event.preventDefault();
       event.preventBaseUIHandler?.();
       completionRef.current = { text: completed, key: next };
-      update(completed);
+      changeQuery(completed);
     }
   };
   const renderItemContent = (item: string) => (renderItem ? renderItem(item) : item);

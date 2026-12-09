@@ -2761,6 +2761,8 @@ export function NewTabScreen(props: Props) {
           if (machine) props.onCloudMachinePicked?.(machine);
         }}
         {...(props.machineName ? { localName: props.machineName } : {})}
+        {...(home ? { home } : {})}
+        {...(props.completeFolder ? { completeFolder: props.completeFolder } : {})}
         projectChoices={props.projects ?? NO_PROJECTS}
         pickedBefore={cloudDefault ?? (picked && !checkedOutRepo ? project : cloudMode ? cloudChipFolder : undefined)}
         onProject={(cwd, peer) => (peer ? pickMachine({ peer, folder: cwd }) : pickProject(cwd))}

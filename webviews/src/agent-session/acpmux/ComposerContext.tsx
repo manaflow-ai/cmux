@@ -109,6 +109,7 @@ import { useMachineCard } from "./useMachineCard";
 import { AutoIcon } from "./AutoWhere";
 import { AUTO_LOOK } from "./autoWhereModel";
 import { useSameValue } from "./session-info/sameValue";
+import { isTypedFolderPath } from "./folderPathSearch";
 /// How a new chat's strip asks where it runs (gallery seam; `where-machine` ships). Leo, 2026-11-03,
 /// on Codex desktop's strip: "chatgpt codex has nicer ways to deal with stuff".
 /// - `where-machine`: Project | Where (This Mac, Cloud, Other devices). Other devices lists the person's
@@ -228,6 +229,8 @@ export function ComposerContext({
   unavailableExpanded,
   cloudStartOut = false,
   github: githubSeam,
+  home,
+  completeFolder,
 }: {
   summary?: Summary;
   sessions?: readonly Session[];
@@ -353,6 +356,10 @@ export function ComposerContext({
   /// Gallery and test seam: the folder menu's GitHub part (githubRepos.ts); defaults to the page's store.
   /// Shown only for a new chat with Cloud picked.
   github?: GitHubPicker;
+  /// This Mac's home folder, forwarded to FolderPopover for `~` path completion.
+  home?: string;
+  /// Host `folder.complete` override forwarded to FolderPopover.
+  completeFolder?: import("./newtab/omnibarReads").CompleteFolder;
 }) {
   acpmuxPerf.render("composer:context");
   // Machines and folders read only where each chat runs (`placeFields`): other changes (status, unread,
@@ -1252,6 +1259,8 @@ export function ComposerContext({
               cloningRepository={cloningRepository}
               {...(pendingRepository ? { pendingRepository } : {})}
               macPaths={cloudSide && cloudListsThisMac}
+              {...(home ? { home } : {})}
+              {...(completeFolder ? { completeFolder } : {})}
               onNewWorktree={
                 !cloudSide && currentFolder && onNewWorktree ? () => onNewWorktree(currentFolder) : undefined
               }
@@ -1870,8 +1879,9 @@ function LocationPicker({
     setQuery("");
   };
   const button = <LocationFace icon={icon} value={value} chevron middle={middle} />;
-  // The folder field suggests paths; a typed path matching none is offered as typed.
-  const typedPath = allowPath && /^(?:\/|~\/)/.test(query.trim()) ? query.trim() : undefined;
+  // The folder field suggests paths; a typed path matching none is offered after them, so Tab completes
+  // the matching folder. `/`, `/Users` and `/home` are never offered: the host refuses them.
+  const typedPath = allowPath && isTypedFolderPath(query.trim()) ? query.trim() : undefined;
   const suggestions = shown.map((option) => option.id);
   if (typedPath && !suggestions.includes(typedPath)) suggestions.push(typedPath);
   return (
@@ -1911,7 +1921,7 @@ function LocationPicker({
           onSubmit={(id) => {
             const option = options.find((candidate) => candidate.id === id);
             if (option?.disabled) return;
-            if (option || (allowPath && /^(?:\/|~\/)/.test(id))) pick(id);
+            if (option || (allowPath && isTypedFolderPath(id))) pick(id);
           }}
           onCancel={() => changeOpen(false)}
           cancelOnBlur={false}

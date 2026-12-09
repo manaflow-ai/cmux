@@ -13,6 +13,15 @@ import { LockIcon, GitHubGlyph } from "./GitHubIcons";
 import { folderUsedAt, mergeByRecentUse, readAddedRepos, rememberAddedRepo, type AddedRepo } from "./addedRepos";
 import { githubFolder, githubFolderRepo, type GitHubStatus, reopenAfterConnect } from "./githubRepos";
 import { isGitHubLocation, keptRows, shownRows, type RowBlock, type ShownRows } from "./folderRows";
+import {
+  completeNativeFolder,
+  folderPathCompletion,
+  folderPathRows,
+  folderPathTarget,
+  inferLocalHome,
+  type FolderPathRow,
+} from "./folderPathSearch";
+import { useFolderListing, type CompleteFolder } from "./newtab/omnibarReads";
 import { useT } from "./i18n";
 import { FOLDER_MENU_LIST_CAP, folderMenuShortest, useLocationOpener, useLocationPopover } from "./locationPopover";
 import { ProjectBadge } from "./ProjectBadge";
@@ -59,6 +68,8 @@ export function FolderPopover({
   pendingRepository,
   macPaths = false,
   remote = false,
+  home,
+  completeFolder,
 }: {
   label: string;
   /// The name automation opens it by (`openPicker`).
@@ -68,6 +79,10 @@ export function FolderPopover({
   folders: FolderChoice[];
   /// The folders belong to another machine (SSH environment, remote chat), so rows never ask this Mac for a project icon (ProjectBadge reads this Mac's disk).
   remote?: boolean;
+  /// This Mac's home directory, for `~` path expansion and completion; inferred from local folders when omitted.
+  home?: string;
+  /// Host `folder.complete` override for tests and gallery; defaults to the native bridge on this Mac.
+  completeFolder?: CompleteFolder;
   current?: string;
   currentPeer?: string;
   onPick(cwd: string): void;
@@ -209,7 +224,32 @@ export function FolderPopover({
       return next;
     });
   };
-  const typedPath = (!cloud || macPaths) && /^(?:\/|~\/)/.test(typed) && !shown.has(typed) ? typed : undefined;
+  const allowTypedPath = !cloud || macPaths;
+  const resolvedHome = useMemo(
+    () => (remote ? undefined : inferLocalHome(home, currentPeer && currentPeer !== "local" ? undefined : current, folders)),
+    [remote, home, current, currentPeer, folders],
+  );
+  const pathTarget = useMemo(
+    () => (allowTypedPath ? folderPathTarget(typed, resolvedHome, remote) : undefined),
+    [allowTypedPath, typed, resolvedHome, remote],
+  );
+  const pathListing = useFolderListing(
+    open && !remote ? pathTarget?.parent : undefined,
+    remote ? undefined : (completeFolder ?? completeNativeFolder),
+  );
+  const pathEntries = useMemo(
+    () => (pathTarget ? folderPathRows(pathTarget, offered, pathListing) : NO_PATH_ROWS),
+    [pathTarget, offered, pathListing],
+  );
+  const pathByValue = useMemo(() => new Map(pathEntries.map((entry) => [entry.value, entry])), [pathEntries]);
+  // Tab's text for a row. `Use {path}` already in the field (`~/`, `/Users/me/`) completes into its
+  // first child instead, so Tab after a slash keeps stepping down as a shell does.
+  const completionFor = (value: string) => {
+    const own = folderPathCompletion(value, pathTarget, resolvedHome);
+    if (pathByValue.get(value)?.kind !== "use" || own !== query) return own;
+    const child = pathEntries.find((entry) => entry.kind === "directory");
+    return child ? folderPathCompletion(child.value, pathTarget, resolvedHome) : own;
+  };
   // GitHub repos added as projects, read as the menu opens.
   const [added, setAdded] = useState<readonly AddedRepo[]>(NO_REPOS);
   // Repos a listed folder is a clone of: that folder is their row. Listing account repos beside folders drew a local clone twice.
@@ -239,8 +279,8 @@ export function FolderPopover({
   // Add project… and No folder (always there; checked while nothing is picked and no new project is chosen).
   const pinned = sources ? [ACTION_ADD, ...(onNoProject ? [ACTION_NONE] : [])] : onBrowse ? [ACTION_BROWSE] : [];
   const rowBlocks = useMemo(
-    () => orderedRows({ cloud, cloudRows, githubRows, shown, typed, typedPath }),
-    [cloud, cloudRows, githubRows, shown, typed, typedPath],
+    () => orderedRows({ cloud, cloudRows, githubRows, shown, typed, pathEntries, pathTarget }),
+    [cloud, cloudRows, githubRows, shown, typed, pathEntries, pathTarget],
   );
   // The rows first shown, kept while the menu stays open with nothing typed (keptRows). Typing, or opening/closing a repo's worktrees, deliberately restarts from the current list.
   const folds = typed ? undefined : expanded;
@@ -278,23 +318,30 @@ export function FolderPopover({
   // The list mounts only visible rows, so they give the popup no width: the longest rows' words are listed again, unseen, and measured.
   // Only while open. Every worktree a repo can open counts, open or not, in one order expanding never changes: the widest lines are picked by estimate, so a different order measured a different line and moved the width a few px.
   const listed = new Set(listValues);
-  const worktreeLines: FitLine[] = open
-    ? rows
-        .filter(({ group }) => listed.has(group.lead.id))
-        .flatMap(({ group, worktrees }) =>
-          (typed ? worktrees : group.members.filter((member) => member !== group.lead)).map((member): FitLine => ({
-            text: worktreeLabel(member),
-            kind: "worktree",
-          })),
-        )
-    : [];
+  const worktreeLines: FitLine[] =
+    open && pathEntries.length === 0
+      ? rows
+          .filter(({ group }) => listed.has(group.lead.id))
+          .flatMap(({ group, worktrees }) =>
+            (typed ? worktrees : group.members.filter((member) => member !== group.lead)).map((member): FitLine => ({
+              text: worktreeLabel(member),
+              kind: "worktree",
+            })),
+          )
+      : [];
   if (open && !typed && worktreeActionGroup !== undefined)
     worktreeLines.push({ text: t("project.newWorktree"), kind: "worktree" });
   const fit = widestLines([
     ...(open ? listValues : [])
-      .filter((value) => value !== ACTION_WORKTREE && !shown.get(value)?.worktree)
+      .filter((value) => value !== ACTION_WORKTREE && (pathEntries.length > 0 || !shown.get(value)?.worktree))
       .map((value): FitLine => {
         if (value === ACTION_NONE) return { text: t("project.noFolder"), kind: "row" };
+        const pathEntry = pathByValue.get(value);
+        if (pathEntry)
+          return {
+            text: pathEntry.kind === "use" ? t("project.usePath", { path: pathEntry.label }) : pathEntry.label,
+            kind: "row",
+          };
         const repo = githubRows.get(value);
         if (repo) return { text: repo.fullName, kind: repo.private ? "lock" : "row" };
         const folder = cloudRows.get(value);
@@ -372,6 +419,8 @@ export function FolderPopover({
       browse();
       return;
     }
+    // Combobox steps into these (opensOnly); never pick one.
+    if (pathByValue.get(value)?.opensOnly) return;
     const cloudFolder = cloudRows.get(value);
     const repo = githubRows.get(value);
     close();
@@ -382,7 +431,7 @@ export function FolderPopover({
       rememberAddedRepo(repo);
       const folder = githubFolder(repo.fullName);
       if (folder !== current) onPick(folder);
-    } else if (value && value !== current && (shown.has(value) || value === typedPath)) onPick(value);
+    } else if (value && value !== current && (shown.has(value) || pathByValue.has(value))) onPick(value);
   };
   const row = (value: string) => {
     if (value === ACTION_ADD || value === ACTION_BROWSE)
@@ -447,6 +496,46 @@ export function FolderPopover({
           {cloudFolder?.stage && <span className="acpmux-source-status">{cloudFolder.stage}</span>}
           <span className="acpmux-location-check" aria-hidden="true">
             {checked && <CheckIcon />}
+          </span>
+        </span>
+      );
+    }
+    const pathEntry = pathByValue.get(value);
+    if (pathEntry) {
+      if (pathEntry.kind === "use")
+        return (
+          <span className="acpmux-location-row" data-use-path="" data-current={value === current ? "" : undefined}>
+            <span className="acpmux-location-action-icon" aria-hidden="true">
+              <MenuFolderIcon />
+            </span>
+            <span className="acpmux-menu-text acpmux-location-name">
+              <span className="acpmux-menu-label">{t("project.usePath", { path: pathEntry.label })}</span>
+            </span>
+            <span className="acpmux-location-check" aria-hidden="true">
+              {value === current && <CheckIcon />}
+            </span>
+          </span>
+        );
+      const known = pathEntry.known;
+      return (
+        <span
+          className="acpmux-location-row"
+          data-directory=""
+          data-path={pathEntry.value}
+          data-current={pathEntry.value === current ? "" : undefined}
+        >
+          {!remote && known ? (
+            <ProjectBadge project={{ cwd: known.id, label: known.label, ...(known.repo ? { repo: known.repo } : {}) }} />
+          ) : (
+            <span className="acpmux-location-action-icon" aria-hidden="true">
+              <MenuFolderIcon />
+            </span>
+          )}
+          <span className="acpmux-menu-text acpmux-location-name">
+            <span className="acpmux-menu-label">{pathEntry.label}</span>
+          </span>
+          <span className="acpmux-location-check" aria-hidden="true">
+            {pathEntry.value === current && <CheckIcon />}
           </span>
         </span>
       );
@@ -556,7 +645,7 @@ export function FolderPopover({
   };
   // While searching, horizontal arrows edit text until the person navigates to a row.
   const arrow = (key: string) => {
-    if ((typed && highlightBy !== "keyboard") || (key !== "ArrowRight" && key !== "ArrowLeft")) return false;
+    if (pathTarget || (typed && highlightBy !== "keyboard") || (key !== "ArrowRight" && key !== "ArrowLeft")) return false;
     const place = highlighted.current ? shown.get(highlighted.current) : undefined;
     if (!place?.disclosure) return false;
     const open = key === "ArrowRight";
@@ -643,19 +732,29 @@ export function FolderPopover({
             setHighlightBy(by);
           }}
           // Tab completes a folder's path into the field, never an action's or GitHub row's.
+          completionText={completionFor}
+          // `/`, `/Users`, `/home`: the host refuses them as a chat folder, so choosing one steps into it.
+          opensOnly={(value) => pathByValue.get(value)?.opensOnly === true}
           onCommand={(event) => {
             if (event.nativeEvent.isComposing) return;
             const worktreeArrow =
               !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && arrow(event.key);
             if (event.key === "Escape") escaped.current = true;
             if (worktreeArrow) event.preventDefault();
-            if (
-              event.key === "Tab" &&
-              !event.shiftKey &&
-              (highlighted.current ?? listValues[0] ?? pinned[0])?.startsWith("\u0000")
-            ) {
-              event.preventDefault();
-              event.preventBaseUIHandler?.();
+            if (event.key === "Tab" && !event.shiftKey) {
+              const active =
+                (highlighted.current && (listed.has(highlighted.current) || pinned.includes(highlighted.current))
+                  ? highlighted.current
+                  : undefined) ??
+                listValues[0] ??
+                pinned[0];
+              if (
+                active?.startsWith("\u0000") ||
+                (pathTarget && active !== undefined && completionFor(active) === query)
+              ) {
+                event.preventDefault();
+                event.preventBaseUIHandler?.();
+              }
             }
           }}
           label={t("composer.folderSearch")}
@@ -663,8 +762,9 @@ export function FolderPopover({
           inputClassName="acpmux-location-search"
           listClassName="acpmux-location-folders"
           itemClassName="acpmux-menu-item"
-          isItemCurrent={(value) => shown.has(value) && value === current}
+          isItemCurrent={(value) => (shown.has(value) || pathByValue.has(value)) && value === current}
           itemLabel={(value) => {
+            if (pathByValue.has(value)) return undefined;
             const place = shown.get(value);
             if (!place?.disclosure) return undefined;
             return [place.group.name, leadSuffix(place.group.lead), disclosureLabel(place.disclosure)]
@@ -720,22 +820,36 @@ export function FolderPopover({
   );
 }
 
-/// The list's values in order: each repo's rows (lead, New Worktree, open worktrees) stay together, placed by its newest folder's use, with added repos among them by theirs. With words typed: folders in search order, the typed path, then matching repos. Cloud appends each machine's folders.
+const NO_PATH_ROWS: readonly FolderPathRow[] = [];
+
+/// The list's values in order: each repo's rows (lead, New Worktree, open worktrees) stay together, placed by its newest folder's use, with added repos among them by theirs. In path mode (typing `/…` or `~/…`), directory navigation rows lead alone. With words typed: folders in search order, then matching repos. Cloud appends each machine's folders.
 function orderedRows({
   cloud,
   cloudRows,
   githubRows,
   shown,
   typed,
-  typedPath,
+  pathEntries,
+  pathTarget,
 }: {
   cloud: boolean;
-  cloudRows: ReadonlyMap<string, { at?: number | undefined }>;
+  cloudRows: ReadonlyMap<string, { id: string; at?: number | undefined }>;
   githubRows: ReadonlyMap<string, AddedRepo>;
   shown: ReadonlyMap<string, { group: { key: string; members: readonly FolderChoice[] } }>;
   typed: string;
-  typedPath: string | undefined;
+  pathEntries: readonly FolderPathRow[];
+  pathTarget: ReturnType<typeof folderPathTarget>;
 }): RowBlock[] {
+  if (pathEntries.length > 0) {
+    const blocks = pathEntries.map((entry) => ({ key: entry.value, rows: [entry.value], ids: [entry.value] }));
+    if (cloud && pathTarget && pathTarget.bare !== "/") {
+      const needle = pathTarget.bare.toLowerCase();
+      cloudRows.forEach((folder, value) => {
+        if (folder.id.toLowerCase().startsWith(needle)) blocks.push({ key: value, rows: [value], ids: [value] });
+      });
+    }
+    return blocks;
+  }
   const repos: { repo: { at: number }; block: RowBlock }[] = [];
   githubRows.forEach((repo, value) => repos.push({ repo, block: { key: value, rows: [value], ids: [value] } }));
   // With nothing typed, the Cloud folders chats worked in last join the recents by when (recentCloudRows); the rest
@@ -761,15 +875,14 @@ function orderedRows({
     }
     blocks[blocks.length - 1]!.block.rows.push(value);
   });
-  const path = typedPath ? [{ key: typedPath, rows: [typedPath], ids: [typedPath] }] : [];
   // Cloud: the machines' own folders under their headings, after the one list.
   const machines = cloud
     ? [...cloudRows.keys()]
         .filter((value) => !recentCloud.has(value))
         .map((value) => ({ key: value, rows: [value], ids: [value] }))
     : [];
-  if (typed) return [...blocks.map(({ block }) => block), ...path, ...repos.map(({ block }) => block), ...machines];
-  return [...mergeByRecentUse(blocks, repos), ...path, ...machines];
+  if (typed) return [...blocks.map(({ block }) => block), ...repos.map(({ block }) => block), ...machines];
+  return [...mergeByRecentUse(blocks, repos), ...machines];
 }
 
 /// How many Cloud folders join the recent list: the ones chats worked in last. With many Cloud chats the rest stay
