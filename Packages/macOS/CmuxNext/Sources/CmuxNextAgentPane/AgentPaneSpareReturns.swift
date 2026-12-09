@@ -17,8 +17,10 @@ import CmuxNextWakeups
 /// close's own turn: two layouts of the page there, and with the spare context that followed, 20 to 30 ms at the end
 /// of the turn of a Close Tab key (47 to 57 ms against 26 before pages came back, 1,500 workspaces, 2026-12-08). Now
 /// a close's turn and a release's turn move nothing and lay nothing out; ``next(in:of:)`` moves one page, in a turn
-/// its caller picks (the pool: a turn at rest, its warm, or a New Tab key that finds no page ready). Only a pane that
-/// goes away moves its page at once (`moving` true): the page would leave the window with it.
+/// its caller picks (the pool: a turn at rest, its warm, or a New Tab key that finds no page ready). Two pages move
+/// at once, since they would leave the window otherwise: the page of a pane that goes away (`moving` true), and a
+/// page its pane still shows when its release comes (the pane's only tab, a tab closed from elsewhere): that pane
+/// takes its content out of the window next and asks nobody.
 @MainActor
 public final class AgentPaneSpareReturns {
     private struct Waiting {
@@ -33,7 +35,8 @@ public final class AgentPaneSpareReturns {
     public struct Counts: Equatable, Sendable {
         /// Pages a close noted and left where they were: nothing moved in the close's turn.
         public var noted = 0
-        /// Pages moved into the parking view in a close's own turn (their pane went away).
+        /// Pages moved into the parking view in a close's own turn: their pane went away, or still showed them when
+        /// their release came.
         public var movedNow = 0
         /// Releases the pool took: each page then waits for its turn.
         public var released = 0
@@ -91,11 +94,13 @@ public final class AgentPaneSpareReturns {
         }
     }
 
-    /// The tab's release came and the pool takes `view` back: true when it is in `parking`, or in a pane of `window`
-    /// (its tab's release came before its pane dropped it). Nothing moves and nothing is laid out here: this is a
-    /// close's own turn, or a release's. The page waits where it is, with no deadline, for ``next(in:of:)``. It holds
-    /// the keyboard no more. False for a page of another window or of none: the pool holds no spare that a Cmd-T would
-    /// attach to the window in the key's turn.
+    /// The tab's release came and the pool takes `view` back: true when it is in `parking`, or in a pane of `window`.
+    /// A page its pane already hid (the close's turn dropped it) does not move and is not laid out here: this is a
+    /// close's own turn, or a release's. It waits where it is, with no deadline, for ``next(in:of:)``. A page its pane
+    /// still shows (the release came before the pane dropped it) moves into `parking` now, one move inside the
+    /// window: its pane removes its content next, and a page that only waited there left the window then, held by
+    /// nothing, and was closed where the pool had taken it back. It holds the keyboard no more. False for a page of
+    /// another window or of none: the pool holds no spare that a Cmd-T would attach to the window in the key's turn.
     public func released(_ view: AgentPaneView, in parking: NSView, of window: NSWindow?) -> Bool {
         let held = waiting.first { $0.view === view }
         waiting.removeAll { $0.view == nil || $0.view === view }
@@ -103,6 +108,10 @@ public final class AgentPaneSpareReturns {
         if view.superview !== parking {
             guard let window, view.window === window, parking.window === window else { return false }
             yieldKeyboard(of: view, in: window)
+            if !view.isHidden {
+                parking.addSubview(view)
+                counts.movedNow += 1
+            }
         }
         waiting.append(Waiting(view: view, since: held?.since ?? .now, released: true))
         counts.released += 1

@@ -179,8 +179,42 @@ import Testing
         #expect(rig.spares.count == 1 && rig.parked.returns.counts.movedAtSettle == 0, "\(rig.parked.returns.counts)")
     }
 
-    /// A page that a person used while it waited (its tab's release came while its pane still showed it) is closed in
-    /// its turn, and so is one that is in no window by then: neither becomes a spare.
+    /// The order of a Close Tab on a pane's only tab (a closed split), and of a tab closed from elsewhere while its
+    /// pane shows it: the tab's release comes while the pane still shows the page, and the pane removes its content
+    /// right after, asking nobody (`PaneContentView.detachContent`). The page moves into the parking view at its
+    /// release, so the window still holds it when the pane lets go, and its turn at rest makes it a spare with no
+    /// further move.
+    ///
+    /// When the release only marked such a page, the pane's removal took it out of the window: it was closed and the
+    /// pool made another, where a page that came back had been kept before (by count on a running copy:
+    /// `returns_released` +1, `returns_moved_now` +0, one page fewer).
+    @Test func aPageItsPaneStillShowsAtItsReleaseMovesThenAndIsKept() async throws {
+        let rig = Rig()
+        defer { rig.tearDown() }
+        let page = try rig.closedPage()
+        page.isHidden = false // no strip update came before the release: its pane still shows it
+        let before = rig.parking.subviews.count
+
+        #expect(rig.parked.released(page, atRest: true), "the pool refused a page of its own window")
+        #expect(page.superview === rig.parking, "a page its pane still showed at its release was left in that pane")
+        // What its pane does next: it removes its content, if it still holds it.
+        if page.superview === rig.pane { page.removeFromSuperview() }
+        #expect(page.window === rig.window, "the page left the window with its pane's content")
+        #expect(rig.parking.subviews.count == before + 1)
+        let counts = rig.parked.returns.counts
+        #expect(counts.released == 1 && counts.movedNow == 1 && counts.noted == 0 && counts.settled == 0, "\(counts)")
+        #expect(rig.spares.isEmpty, "the release's own turn handed the page to the pool")
+        #expect(rig.parked.returns.pending() == 1 && rig.parked.returns.holds(page), "the pool does not hold the page for its turn")
+
+        try await rig.rest()
+        #expect(rig.spares.count == 1 && rig.spares.first === page, "the page did not come back at rest")
+        #expect(!page.model.pageClosed && page.superview === rig.parking, "the page was closed, or is not in the parking view")
+        let after = rig.parked.returns.counts
+        #expect(after.settled == 1 && after.movedAtSettle == 0 && after.movedNow == 1 && after.left == 0, "\(after)")
+    }
+
+    /// A page that a person used while it waited is closed in its turn, and so is one that is in no window by then:
+    /// neither becomes a spare.
     @Test func aPageUsedOrGoneByItsTurnIsClosed() async throws {
         let rig = Rig()
         defer { rig.tearDown() }

@@ -141,6 +141,87 @@ struct NewTabCloseTurnMovesNoPageTests {
         #expect(counts.settled == closes && counts.left == 0, "\(counts)")
     }
 
+    /// Close Tab on a pane's only tab (a closed split), in the app's order: the tab's release comes while the pane
+    /// still shows the page (there is no tab to switch to first), and the pane then lets its content go as for any
+    /// released tab (`PaneController.letGo`: `detachContent()`, which asks nobody). The page must still be in the
+    /// window after that, held by the pool, and the next New Tab key must get it.
+    ///
+    /// When the release only marked a page its pane still showed, the pane's `detachContent()` took it out of the
+    /// window: it was closed and the pool made another (on a running copy: `returns_released` +1,
+    /// `returns_moved_now` +0, one page fewer), where it had been kept before closed pages waited for a turn at rest.
+    @Test(.timeLimit(.minutes(2)))
+    func aPageItsPaneStillShowsAtItsReleaseStaysInTheWindow() async throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        AppActions.bind(services)
+        services.windows.ordersWindowsIn = false
+        let store = services.machines.local.store
+        let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-local","generation":"g1"}"#.utf8))
+        store.noteHandshake(identity)
+        store.connectionState = .connected(identity)
+        store.apply(snapshot: Self.tree())
+        let controller = try #require(services.windows.openWindow(workspaces: ["close-turn-ws"], frame: CGRect(x: 200, y: 200, width: 1100, height: 720)))
+        let folder = FileManager.default.temporaryDirectory.appending(path: "close-shown-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let pool = services.newTabSpares
+        var pages: [AgentPaneView] = []
+        defer {
+            pool.makeSpare = nil
+            pool.dropAll()
+            pages.forEach { $0.close() }
+            controller.teardown()
+            controller.window?.close()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        for _ in 0..<200 where controller.workspaceContent?.panes.count != 1 { try await Task.sleep(for: .milliseconds(10)) }
+        let content = try #require(controller.workspaceContent)
+        content.contentView.layoutSubtreeIfNeeded()
+        let window = try #require(controller.window)
+        let pane = try #require(content.panes.values.first)
+
+        let html = folder.appending(path: "index.html")
+        try Data("<html><body>New Tab close fixture</body></html>".utf8).write(to: html)
+        let made: (AgentPaneNewTab) -> AgentPaneView? = { page in
+            let model = AgentPaneModel(host: services.agentTabs.host, newTab: page)
+            guard let view = AgentPaneView(model: model, source: .bundled(html)) else { return nil }
+            model.hasHandshake = true
+            model.markPainted()
+            view.redraw.nextFrameOverride = { body in body() }
+            return view
+        }
+        pool.dropAll()
+        pool.capacity = 2
+        pool.makeSpare = made // a timer of the pool that runs after the test makes no real page
+        pool.retarget(window)
+        try #require(pool.target === window, "fixture: the pool has no target window")
+        try #require(pool.spares.isEmpty, "fixture: the pool holds \(pool.spares.count) spares before the run")
+
+        // The pane shows an untouched New Tab page, its only tab. From here on the test keeps its turn.
+        let page = try #require(made(NewTabPage.sparePage(services)), "fixture: no page")
+        pages.append(page)
+        pane.view.install(page)
+        try #require(page.window === window && page.superview === pane.view.contentHost && !page.isHidden, "fixture: the pane does not show the page")
+        let queued = pool.spares.count
+
+        // Cmd-W: the release first (the pane still shows the page), then the pane lets its content go.
+        try #require(pool.recycle(page, atRest: true), "fixture: the pool refused the closed page (\(pool.lastRecycleRefusal ?? "no reason"))")
+        pane.view.detachContent()
+        content.contentView.layoutSubtreeIfNeeded()
+        #expect(page.window === window, "the closed page left the window when its pane let it go")
+        #expect(page.superview === pool.parking, "the closed page is not in the pool's parking view")
+        #expect(!page.model.pageClosed, "the closed page was closed")
+        #expect(pool.role(of: page) == .returning && pool.spares.count == queued, "the pool does not hold the page for its turn, or put it in its queue in the close's turn")
+        let counts = pool.parked.returns.counts
+        #expect(counts.released == 1 && counts.movedNow == 1 && counts.noted == 0, "\(counts)")
+
+        // The next New Tab key: no page is ready, so it takes the page that waits.
+        let taken = try #require(pool.take(for: window, size: NewTabSparePool.newTabContentSize(in: pane))?.view, "the New Tab key found no page")
+        if !pages.contains(where: { $0 === taken }) { pages.append(taken) }
+        #expect(taken === page, "the New Tab key did not get the page that was closed")
+        let after = pool.parked.returns.counts
+        #expect(after.settled == 1 && after.movedAtSettle == 0 && after.left == 0, "\(after)")
+    }
+
     /// The closed pages that wait for their turn at rest hold their room in the pool: with the pool's own page and two
     /// that wait, a third close is refused, as it is when the two are in the queue. Then each one comes back in a turn
     /// of its own (the test runs the turns: `settleReturned`).
