@@ -56,6 +56,9 @@ public final class TerminalSurfaceView: NSView {
         let coalescer = gridReports.coalescer
         guard let dropped = coalescer.pending else { return }
         coalescer.cancel()
+        #if DEBUG || CMUX_BENCH_HOOKS
+        frameOwnership.gridTrace.dropped()
+        #endif
         if dropped != coalescer.lastSent { resendsShownGrid = true }
     }
 
@@ -508,6 +511,9 @@ public final class TerminalSurfaceView: NSView {
         defer { if !drawingAhead { copyMode.syncCursor() } }
         setSurfacePixels(pixels, on: surface)
         let size = ghostty_surface_size(surface)
+        #if DEBUG || CMUX_BENCH_HOOKS
+        frameOwnership.gridTrace.asked(frameOwnership.inFlight ?? frameOwnership.ahead ?? bounds.size, grid: Self.grid(fitting: size))
+        #endif
         let keyResize = followsKeyResize
         let coalescedLive = keyResize || isFollowingResizeGesture || TerminalFramePresenter.ridesCommitMotion(self)
         let sizeFitsWanted = frameOwnership.inFlight == nil || frameOwnership.inFlight == frameOwnership.wanted?.size
