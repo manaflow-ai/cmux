@@ -10,6 +10,11 @@ name: webviews base verdict
 on:
   push:
     branches: [feat-cmux-next]
+  # A change to this workflow judges its own merge parent, so the same pull request's react-apps-base-check reads the
+  # verdict the changed workflow made (a workflow off the default branch cannot be dispatched).
+  pull_request:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/webviews-base-verdict.yml]
   workflow_dispatch:
     inputs:
       sha:
@@ -18,7 +23,7 @@ on:
         default: ""
 
 concurrency:
-  group: webviews-base-verdict-${{ inputs.sha || github.sha }}
+  group: webviews-base-verdict-${{ inputs.sha || github.event.pull_request.base.sha || github.sha }}
   cancel-in-progress: false
 
 permissions:
@@ -29,7 +34,7 @@ env:
 
 jobs:
   plan:
-    if: ${{ github.repository_owner == 'manaflow-ai' }}
+    if: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: cmux-lane-host-linux
     timeout-minutes: 5
     permissions:
@@ -43,7 +48,7 @@ jobs:
       - name: Checkout the commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ inputs.sha || github.sha }}
+          ref: ${{ inputs.sha || github.event.pull_request.base.sha || github.sha }}
           fetch-depth: 1
           persist-credentials: false
 

@@ -541,7 +541,8 @@ class ReactAppsBaseCheckBudget(unittest.TestCase):
 
     def test_the_verdict_runs_once_per_feat_cmux_next_commit_in_shards(self):
         self.assertRegex(self.verdict, r"on:\n  push:\n    branches: \[feat-cmux-next\]\n")
-        self.assertIn("group: webviews-base-verdict-${{ inputs.sha || github.sha }}", self.verdict)
+        self.assertIn("group: webviews-base-verdict-${{ inputs.sha || github.event.pull_request.base.sha || github.sha }}",
+                      self.verdict)
         self.assertIn("include: ${{ fromJSON(needs.plan.outputs.matrix) }}", self.verdict)
         self.assertGreaterEqual(int(re.search(r"CMUX_WEB_BASE_VERDICT_SHARDS \|\| '(\d+)'", self.verdict).group(1)), 4)
         # The names early-known and fetch-verdict read.
