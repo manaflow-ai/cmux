@@ -183,20 +183,41 @@ final class AgentPageHibernation: HiddenChatPagesHost {
 
     /// A chat of this Mac's acpmux with a session, off screen, not a New Tab page, and no shell
     /// command run in it.
-    func pageMayRelease(_ key: String, onScreen: Bool) -> Bool {
-        guard let tabs = store() else { return false }
+    func pageMayRelease(_ key: String, onScreen: Bool) -> Bool { releaseBlocker(key, onScreen: onScreen) == nil }
+
+    /// Which of ``pageMayRelease(_:onScreen:)``'s reasons keeps tab `key`'s page, by name, or nil when none does: the
+    /// same checks, so `cmux app perf doctor` can say why hidden chats keep their renderers (RFD 0242).
+    func releaseBlocker(_ key: String, onScreen: Bool) -> String? {
+        guard let tabs = store() else { return "no_store" }
         let scoped = scopedKey(key, in: tabs)
         let resolved = tabs.resolvedKey(scoped)
         if pages.newTabIsExcess(key), pageIsUntouchedNewTab(key), let view = tabs.views[resolved] {
-            return !(onScreen && AgentPaneHibernationCapture(view: view).isOnScreen)
+            return onScreen && AgentPaneHibernationCapture(view: view).isOnScreen ? "on_screen" : nil
         }
+        guard let view = tabs.views[resolved] else { return "no_page" }
         // A crashed page keeps its notice: a rebuild would reload it without the person's Reload.
-        guard let view = tabs.views[resolved], !view.showsCrashNotice, !(onScreen && AgentPaneHibernationCapture(view: view).isOnScreen), view.model.newTab == nil, !view.model.shell.hasRuns,
-              tabs.newTabPages[resolved] == nil, let (record, _) = tabs.record(for: resolved),
-              tabs.hostKind(record, listedHere: true) == .local,
-              tabs.daemon(for: resolved)?.isLocal != false else { return false }
-        return (tabs.sessions[resolved] ?? view.model.sessionId ?? record.session) != nil
-            && tabs.remoteSeeds[resolved] == nil && tabs.remoteCreations[resolved] == nil && tabs.remoteStarts[resolved] == nil
+        if view.showsCrashNotice { return "crash_notice" }
+        if onScreen && AgentPaneHibernationCapture(view: view).isOnScreen { return "on_screen" }
+        if view.model.newTab != nil || tabs.newTabPages[resolved] != nil { return "new_tab" }
+        if view.model.shell.hasRuns { return "shell_runs" }
+        guard let (record, _) = tabs.record(for: resolved) else { return "no_record" }
+        // Another machine's chat stays loaded (the class doc).
+        guard tabs.hostKind(record, listedHere: true) == .local, tabs.daemon(for: resolved)?.isLocal != false else { return "remote" }
+        guard (tabs.sessions[resolved] ?? view.model.sessionId ?? record.session) != nil else { return "no_session" }
+        guard tabs.remoteSeeds[resolved] == nil, tabs.remoteCreations[resolved] == nil, tabs.remoteStarts[resolved] == nil else { return "starting" }
+        return nil
+    }
+
+    /// Each live chat page's state for `agent.chat.memory` (`cmux app perf doctor`, RFD 0242): the planner's
+    /// ``HiddenChatPages/pageState(_:)``, with `unsupported` named by ``releaseBlocker(_:onScreen:)``. Reads only.
+    func pageStates() -> [AgentTabKey: String] {
+        guard let tabs = store() else { return [:] }
+        let duplicates = AgentTabMap<AgentPaneView>.duplicateIDs(tabs.views.entries.map(\.key))
+        return tabs.views.entries.reduce(into: [:]) { out, entry in
+            let key = entry.key.relaunchStorageKey(duplicateIDs: duplicates)
+            let state = pages.pageState(key)
+            out[entry.key] = state == HibernationPlanner.Exemption.unsupported.rawValue ? (releaseBlocker(key, onScreen: false) ?? state) : state
+        }
     }
 
     /// A page in Chromium (or still making its browser), not a crashed or New Tab page, not a Chief chat.
