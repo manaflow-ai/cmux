@@ -17,6 +17,8 @@ MEASURE = Path(__file__).resolve().parent.parent
 EXEMPT = {
     "first-run-setup-walk.sh": "walks the onboarding itself",
     "meet-browser.py": "its caller passes the launch arguments",
+    "onboarding-window-ax.sh": "reads Make cmux Yours' own window on a first launch, as the onboarding walk launches it",
+    "settings-switch-ax.sh": "launches as the feature-flow walk does (no flag), the launch whose Settings read it checks",
 }
 # `"$side" launch ...` in shell; `[SIDE, "launch", ...]` / `[str(SIDE), "launch", ...]` in Python.
 LAUNCH = re.compile(r'"\$side" launch |\$side launch |SIDE\)?, "launch"')
