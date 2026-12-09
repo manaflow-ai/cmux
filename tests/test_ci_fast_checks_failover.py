@@ -47,6 +47,32 @@ def checks_runs_on() -> str:
 
 
 class FastChecksFailoverTests(unittest.TestCase):
+    def test_checks_route_without_a_secret_bearing_picker(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        self.assertFalse("admit" in jobs, "secret-bearing admit job still exists")
+        checks = jobs["checks"]
+        self.assertNotIn("needs", checks)
+        self.assertNotIn("GLAEDA_ROUTE_APP_KEY", WORKFLOW.read_text(encoding="utf-8"))
+        self.assertNotIn("CMUX_BOT_APP_KEY", WORKFLOW.read_text(encoding="utf-8"))
+
+        selector = checks["runs-on"]
+        expression = parse_expression(selector[3:-2])
+        cases = (
+            ("", "", "cmux-linux"),
+            ("", "blacksmith-8vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404"),
+            ("blacksmith-8vcpu-ubuntu-2404", "", "blacksmith-8vcpu-ubuntu-2404"),
+            ("blacksmith-16vcpu-ubuntu-2404", "", "blacksmith-16vcpu-ubuntu-2404"),
+            ("blacksmith-32vcpu-ubuntu-2404", "", "blacksmith-32vcpu-ubuntu-2404"),
+            (POOL, "", POOL),
+            ("self-hosted", "", "cmux-linux"),
+            ("ubuntu-latest", "", "cmux-linux"),
+        )
+        for requested, overflow, expected in cases:
+            with self.subTest(requested=requested, overflow=overflow):
+                self.assertEqual(evaluate_runs_on(expression, {
+                    "inputs.runner": requested, "vars.CI_OVERFLOW_LINUX": overflow,
+                }), expected)
+
     def test_broker_overflow_also_moves_queued_admission(self) -> None:
         selector = yaml.safe_load(WORKFLOW.read_text())["jobs"]["admit"]["runs-on"]
         for requested in (
