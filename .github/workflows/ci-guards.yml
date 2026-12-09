@@ -139,6 +139,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_rust_cache_runner_cargo_home.py
 
+      - name: Validate every cache save waits for a good build when a failed build or a delete could empty it
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_cache_saves_only_built_output.py
+
       # Fleet rules as a shrink-only ratchet: no fleet sudo keychain reads, no
       # new kill by process name or pattern, nothing depends on the personal
       # Linux workstation (tests/fleet-rule-allowlist.json).
@@ -1393,9 +1397,16 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v tesseract >/dev/null && [ "${GITHUB_ACTIONS:-}" = true ] && command -v apt-get >/dev/null; then
-            sudo apt-get -o DPkg::Lock::Timeout=120 update -qq
-            sudo apt-get -o DPkg::Lock::Timeout=120 install -y -qq --no-install-recommends \
-              tesseract-ocr tesseract-ocr-eng >/dev/null
+            # Bounded fetches: apt-get sets no network timeout of its own, so one stalled mirror
+            # read held this step, and CI fast guards with it, to the 10-minute job timeout
+            # (run 48247644543; the tests themselves take about 2 s once tesseract is there).
+            apt=(sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::http::Timeout=30
+                 -o Acquire::https::Timeout=30 -o Acquire::Retries=3)
+            timeout 150 "${apt[@]}" update -qq \
+              || { echo "::error::apt-get update for tesseract did not finish in 150 s"; exit 1; }
+            timeout 150 "${apt[@]}" install -y -qq --no-install-recommends \
+              tesseract-ocr tesseract-ocr-eng >/dev/null \
+              || { echo "::error::apt-get install of tesseract did not finish in 150 s"; exit 1; }
           fi
           python3 tests/test_ci_pr_media_privacy.py -v SeededTermEndToEndTests
 

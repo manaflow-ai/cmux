@@ -1,7 +1,7 @@
 "use client";
 
-import { ClaudeMark, GitHubMark, TerminalGlyph, XMark } from "./brand-marks";
-import { Globe, SquarePlus } from "./icons";
+import { XMark } from "./brand-marks";
+import { TabLeadingIcon } from "./pane-renderer";
 import type { PaneTab } from "./pane-tree";
 
 type Props = {
@@ -10,18 +10,10 @@ type Props = {
   y: number;
 };
 
-function TabIconSmall({ tab }: { tab: PaneTab }) {
-  if (tab.kind === "chat") return <ClaudeMark size={11} fill="currentColor" className="cm-tab-spark" />;
-  if (tab.kind === "terminal") return <TerminalGlyph size={11} />;
-  if (tab.kind === "newtab") return <SquarePlus size={11} strokeWidth={1.8} />;
-  if (tab.browserTab === "github-pr") return <GitHubMark size={11} />;
-  if (tab.browserTab === "x-home") return <XMark size={10} />;
-  return <Globe size={11} strokeWidth={1.8} />;
-}
-
 /**
- * Floating translucent drag preview card matched to cmux NEXT's TabDragGhostPanel
- * (Lucas's reference screenshot: miniature live preview card following cursor when detached).
+ * cmux NEXT's TabDragGhostPanel at full cardness (TabDragGeometry.cardSize): a 264 pt glass card,
+ * the tab drawn on the glass at its top-left 6 pt in, and the content thumbnail below it, 6 pt
+ * from every edge, at the default 0.62 aspect. The pointer keeps its grab point on the tab.
  */
 export function PaneDragGhost({ tab, x, y }: Props) {
   return (
@@ -31,7 +23,7 @@ export function PaneDragGhost({ tab, x, y }: Props) {
       aria-hidden="true"
     >
       <div className="cm-drag-ghost-head">
-        <TabIconSmall tab={tab} />
+        <TabLeadingIcon tab={tab} />
         <span className="cm-drag-ghost-title">{tab.title}</span>
       </div>
 

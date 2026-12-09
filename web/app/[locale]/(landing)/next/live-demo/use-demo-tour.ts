@@ -108,14 +108,17 @@ async function runChiefChapter(ctx: StepCtx): Promise<boolean> {
   ctx.setChapter(0);
   if (!(await ctx.sleep(360))) return false;
   if (
-    !(await ctx.clickAt("[data-tour='sb-chief']", [94, 51], () => ctx.driver.selectChief(), {
+    !(await ctx.clickAt("[data-tour='sb-chief']", [113, 59], () => ctx.driver.selectChief(), {
       durationMs: 520,
     }))
   ) {
     return false;
   }
   if (!(await ctx.sleep(340))) return false;
-  ctx.focus(820, 580, 1.205);
+  // Bottom-right corner at 1.24x: the view starts just past the 227px
+  // sidebar and keeps Chief's whole composer row (228-1180, 664-710) with
+  // its icons on screen.
+  ctx.focus(1180, 710, 1.24);
   if (!(await ctx.sleep(360))) return false;
 
   if (
@@ -167,7 +170,7 @@ async function runModelsChapter(ctx: StepCtx): Promise<boolean> {
   if (
     !(await ctx.clickAt(
       "[data-tour='sb-plus']",
-      [176, 18],
+      [207, 21],
       () => ctx.driver.createTourWorkspace(),
       { durationMs: 540 },
     ))
@@ -391,7 +394,7 @@ async function runPaletteChapter(ctx: StepCtx): Promise<boolean> {
   if (
     !(await ctx.clickAt(
       "[data-tour='sb-search']",
-      [176, 686],
+      [209, 691],
       () => ctx.driver.openPalette(""),
       { durationMs: 540 },
     ))

@@ -125,6 +125,10 @@ PUBLISHED_MARKER = re.compile(r"<!--\s*cmux-published-sha:\s*([0-9a-f]{40})\s*--
 RESUME_TITLE = re.compile(r"^Resume nightly-next run ([1-9][0-9]*) attempt ([1-9][0-9]?)$")
 # nightly.yml's run-name for the loop's own retry of a failed run, which takes the push group's place.
 RETRY_TITLE = re.compile(r"^Retry nightly-next \([1-9][0-9]* of [1-9][0-9]*\)$")
+# The feed-writing run dispatches this advisory tail only after publication.
+# It builds/signs no app, so it must never make the starvation guard wait while
+# a newer landing still needs an installable build.
+FINISH_TITLE = "Finish a published nightly-next build"
 # The coordinator alarm (feed_alarm). cmuxterm-hq's base-red-watch reads ALARM_MARKER and the ALARM_HEAD line
 # from the open nightly-next-feed-stale issue's body and pages the coordinator once per marker: keep the three
 # in step with its nightly_alarm_pass.
@@ -649,6 +653,8 @@ def run_is_building(run: dict, jobs: list[dict], now: dt.datetime,
     `queued_minutes`). A job `waiting` on an environment is gated, not stuck,
     so it keeps the run.
     """
+    if run.get("event") == "workflow_dispatch" and str(run.get("display_title") or "").startswith(FINISH_TITLE):
+        return False
     if any(job.get("name") == PUBLISH_JOB and job.get("status") == "completed" for job in jobs):
         return False
     return run_holds_group(run, jobs, now, unstarted_minutes)
