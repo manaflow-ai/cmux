@@ -137,7 +137,11 @@ jobs:
           FROM: ${{ steps.fetch.outputs.from }}
           TO: ${{ steps.fetch.outputs.to }}
           # Stop at a chunk boundary after 10 min; the marker step then records that commit and the next tick resumes.
-          PR_MEDIA_SCAN_BUDGET_SECONDS: ${{ vars.PR_MEDIA_SCAN_BUDGET_SECONDS || '600' }}
+          PR_MEDIA_SCAN_BUDGET_SECONDS: ${{ vars.PR_MEDIA_SCAN_BUDGET_SECONDS || '300' }}
+          # Secret JIT runners are reclaimed after ten minutes. Keep each OCR
+          # unit to one publisher commit so the marker advances before reclaim,
+          # even when one tick has a large backlog.
+          PR_MEDIA_SCAN_CHUNK_COMMITS: ${{ vars.PR_MEDIA_SCAN_CHUNK_COMMITS || '1' }}
         run: |
           set -uo pipefail
           git config user.name "github-actions[bot]"
