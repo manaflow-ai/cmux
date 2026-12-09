@@ -17,7 +17,6 @@
 //! landing it in an empty folder.
 
 use super::*;
-use cmux_json::JsonSet as _;
 use crate::cli::session_move_carry::Carry;
 use crate::cli::session_move_plan::Folder;
 

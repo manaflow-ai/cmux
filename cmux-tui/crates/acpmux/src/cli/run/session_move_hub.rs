@@ -684,7 +684,7 @@ impl Moving<'_> {
             let carried = read.as_ref().is_some_and(|r| r.meta.get("carry").is_some());
             let files_go = read.as_ref().is_some_and(|r| r.meta.get("files").is_some());
             for (key, value) in read.iter().flat_map(|r| r.sent.iter()) {
-                sent.set(key, value.clone());
+                sent.set(*key, value.clone());
             }
             let dirty = checkout.as_ref().is_some_and(|c| c.dirty);
             if dirty && !carried {
