@@ -276,11 +276,15 @@ else
   status=${PIPESTATUS[0]}
 fi
 if [[ "$status" != 0 ]]; then
-  while IFS= read -r log; do [[ -f "$log" ]] && tail -n 400 "$log" >"$out/$(basename "$log")"; done < <("$side" logs "$name")
-  # The copy's agent daemon: why a turn never ended or a move was refused (run 48251194150 kept the app's logs only).
-  for log in "$HOME"/.acpmux/builds/*"$name"*/daemon.log; do
-    [[ -f "$log" ]] && tail -n 600 "$log" >"$out/acpmux-$(basename "$(dirname "$log")").log"
-  done
+  # The app's logs and the copy's agent daemon's (`side-instance.sh logs`): why a turn never ended or a move was
+  # refused. The daemon's keeps more lines: a lap's moves and turns are hundreds of them.
+  while IFS= read -r log; do
+    [[ -f "$log" ]] || continue
+    case "$(basename "$log")" in
+      daemon.log*) tail -n 6000 "$log" >"$out/acpmux-$(basename "$log")" ;;
+      *) tail -n 400 "$log" >"$out/$(basename "$log")" ;;
+    esac
+  done < <("$side" logs "$name")
 fi
 rm -f "$out/token-store-path"
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null || true
