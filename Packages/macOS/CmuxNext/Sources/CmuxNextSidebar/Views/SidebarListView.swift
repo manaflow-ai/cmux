@@ -149,7 +149,7 @@ final class SidebarListView: NSView {
     let middleClick = SidebarMiddleClick()
     /// A click on a group's name waits out the double-click interval before it folds.
     let groupNameClick = SidebarGroupNameClick()
-    var drag: Drag?
+    var drag: Drag? { didSet { if drag !== oldValue { heldDrag.runs(drag, asked: model.userIntentAt) } } }
     /// The rect the shown group lines were made for (`lineWindow`; nil: the whole list): a scroll past it makes the
     /// lines it reaches.
     var lineCover: NSRect?
@@ -166,6 +166,7 @@ final class SidebarListView: NSView {
     var pointerIsOverList: @MainActor (SidebarListView) -> Bool = { $0.pointerIsOverVisibleRows }
     /// A model change held while the pointer was over the list; it shows when the pointer leaves (`releaseHeldModelChange`).
     var holdsModelChange = false
+    var heldDrag = SidebarHeldDragChange() // The held drag's standing through row changes (`SidebarListView+HeldDragChange`).
     /// The sections the list lays out. The drag's hit geometry and the shown rows use the same ones.
     var listSections: [SidebarSection] { model.sections }
     /// Workspaces a pin drop took to the band: out of the list until its card lands (cx-odqn).

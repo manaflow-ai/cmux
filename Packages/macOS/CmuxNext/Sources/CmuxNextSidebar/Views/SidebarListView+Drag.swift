@@ -158,6 +158,7 @@ extension SidebarListViewComponents {
     /// look change: a move builds no options, lays out nothing and crosses into Rust with the card's points only, so its
     /// cost does not grow with the rows the list holds (`SidebarDragMoveCostTests`, `SidebarDragFullMoveCostTests`).
     func dragBase(_ drag: Drag) -> (layout: SidebarLayout, rules: DropResolver.DragRules?) {
+        if let held = baseUnderHeldChange(drag) { return held } // a change waits under the drag: its base stands
         let key = dragBaseKey(drag)
         if let base = drag.base, base.key == key { return (base.layout, base.rules) }
         let sections = listSections
@@ -176,6 +177,7 @@ extension SidebarListViewComponents {
             look = SidebarDragLook(base: layout, sections: sections, options: SidebarDragLook.shown(o, leaving: leaving), moving: ids)
         }
         drag.base = (key, layout, rules, look)
+        heldDrag.made(key, rows: model.sectionsRevision)
         return (layout, rules)
     }
     /// What the drag's base is made from now: while it equals the base's key, the base and its look hold.
@@ -184,6 +186,7 @@ extension SidebarListViewComponents {
                            ungroupedFirst: model.ungroupedFirst, openZone: drag.openZone)
     }
     func finishDrag(at windowPoint: NSPoint? = nil) {
+        showChangeHeldUnderDrag(anchored: true) // a change that waited under the drag: the drop is read among the model's rows
         guard let drag else { return }
         autoscroll.stop()
         if SidebarListPinDrop.finish(self, drag) { return }
@@ -554,11 +557,18 @@ extension SidebarListViewComponents {
     /// rows keep their views and content; only geometry moves. A retarget
     /// mid-flight continues from what is on screen (`SidebarDragSpring`).
     func showDragLayout() {
-        withRowGeometry { showDragLook() } // every frame the look reads: the row geometry once (`SidebarListView+DragLookPass`)
+        // Every frame the look reads: the row geometry once (`SidebarListView+DragLookPass`).
+        guard !withRowGeometry({ showDragLook() }) else { return }
+        // A change waits under the drag and the drag's base does not draw this look: the change shows first.
+        showChangeHeldUnderDrag()
+        _ = withRowGeometry { showDragLook() }
     }
-    /// The look itself (`showDragLayout` makes it one pass over the rows it reads).
-    private func showDragLook() {
-        let layout = displayLayout()
+    /// The look itself (`showDragLayout` makes it one pass over the rows it reads). False, showing nothing, for a
+    /// look the base of a drag that holds a change does not draw (`heldDragLook`).
+    private func showDragLook() -> Bool {
+        let held = holdsChangeUnderDrag ? drag.flatMap { heldDragLook($0) } : nil
+        if held == nil, holdsChangeUnderDrag { return false }
+        let layout = held ?? displayLayout()
         displayed = layout
         spliceBase = nil // the drag's look is no full layout of the model
         updateDocumentHeight()
@@ -621,6 +631,7 @@ extension SidebarListViewComponents {
         let lines = groupLineViews.update(groupLines(layout), from: groupLines(layout, current: true), in: self, above: decorations, animated: true)
         SidebarDragSpring.move(lines.springs, in: self)
         Motion.sidebar.animate(.move, in: self, { lines.changes() }, completion: { [leaving = lines.leaving] in leaving.forEach { $0.removeFromSuperview() } })
+        return true
     }
 
     /// How far in the held drag's gap starts: the x of the rows of the group its drop joins (`SidebarIndent`).
