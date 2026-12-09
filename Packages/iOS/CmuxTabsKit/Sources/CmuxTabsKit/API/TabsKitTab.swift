@@ -173,19 +173,16 @@ public struct TabsKitMenuItem: Identifiable {
     public var systemImage: String
     public var isEnabled: Bool
     public var isDestructive: Bool
-    /// A short value at the row's trailing edge: a count ("3").
-    public var detail: String?
     /// Runs after the menu starts closing.
     public var action: @MainActor () -> Void
 
     public init(id: String? = nil, title: String, systemImage: String, isEnabled: Bool = true, isDestructive: Bool = false,
-                detail: String? = nil, action: @escaping @MainActor () -> Void) {
+                action: @escaping @MainActor () -> Void) {
         self.id = id ?? title
         self.title = title
         self.systemImage = systemImage
         self.isEnabled = isEnabled
         self.isDestructive = isDestructive
-        self.detail = detail
         self.action = action
     }
 }

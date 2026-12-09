@@ -10,10 +10,14 @@ import XCTest
 ///   and rows are exactly the expected ones, in order (so a row added later is a choice someone made here),
 ///   every row the drawer cut is still in the Command Palette, and each row is tapped and shows its
 ///   result.
-/// - `testMergedRows…`: the choosers and the question the merged rows open.
+/// - `testNameAndMove…`: a tab renamed from the drawer has Clear Tab Name there at once, and Move
+///   Tab to Workspace… moves it.
 /// - `testCapture…`: each kind's drawer from top to end, a screenshot per screenful, in light and
-///   dark and at three other text sizes. It reads only the drawer's own identifiers, so the same
-///   test runs on the commit before the cleanup for the before pictures.
+///   dark. It reads only the drawer's own identifiers, so the same test runs on the commit before
+///   the cleanup for the before pictures.
+///
+/// The cut is a trim: the drawer's look, its bar and the rows' order, titles and glyphs are the
+/// ones it had (Aziz, 2026-12-07: "i just wanted you to do trimming, not to change the look").
 ///
 ///     cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
 ///       --arg test --arg ui=TabDrawerUITests --arg video --artifact artifacts/ios-sim/evidence.zip
@@ -44,24 +48,17 @@ final class TabDrawerUITests: XCTestCase {
     private var pasteBaseline = 0
     /// Launch arguments every launch of this test adds.
     private var launchExtras: [String] = []
-    /// The content size category this test launches the app at (else `CMUX_DRAWER_TEXT_SIZE`'s).
-    private var textSize: String? = TabDrawerUITests.textSize
 
     @MainActor func testCaptureLight() { capture("light") }
     @MainActor func testCaptureDark() { capture("dark") }
-    /// The drawer at other text sizes: the smallest, the largest of the standard ones, and an
-    /// accessibility size past the one the drawer follows (`TabDrawer.largestType`).
-    @MainActor func testCaptureTextExtraSmall() { capture("light", textSize: "UICTContentSizeCategoryXS", prefix: "xs-") }
-    @MainActor func testCaptureTextExtraExtraExtraLarge() { capture("light", textSize: "UICTContentSizeCategoryXXXL", prefix: "xxxl-") }
-    @MainActor func testCaptureTextAccessibility3() { capture("light", textSize: "UICTContentSizeCategoryAccessibilityXL", prefix: "ax3-") }
     @MainActor func testAgentRowsLight() { rows("light", "agent") }
     @MainActor func testAgentRowsDark() { rows("dark", "agent") }
     @MainActor func testTerminalRowsLight() { rows("light", "terminal") }
     @MainActor func testTerminalRowsDark() { rows("dark", "terminal") }
     @MainActor func testBrowserRowsLight() { rows("light", "browser") }
     @MainActor func testBrowserRowsDark() { rows("dark", "browser") }
-    @MainActor func testMergedRowsLight() { mergedRows("light") }
-    @MainActor func testMergedRowsDark() { mergedRows("dark") }
+    @MainActor func testNameAndMoveLight() { nameAndMove("light") }
+    @MainActor func testNameAndMoveDark() { nameAndMove("dark") }
 
     /// Copy Link, and nothing after it: the page's address is the simulator's pasteboard when this
     /// ends (`xcrun simctl pbpaste`), which a UI test cannot read without iOS asking to allow it.
@@ -81,31 +78,32 @@ final class TabDrawerUITests: XCTestCase {
 
     /// The drawer's rows for each kind on the mock workspace (three panes, one screen, other
     /// workspaces on the Mac, no tab groups yet), by identifier: the bar's three buttons, then the
-    /// rows. The bar is the one the drawer had before the cut (Aziz, 2026-12-06).
+    /// rows, a line here for a group of the drawer. The bar is the one the drawer had before the
+    /// cut (Aziz, 2026-12-06), and the rows are in the order they had then.
     static let expected: [String: [String]] = [
         "agent": [
             "Agent Edits", "chat.sessionInfo", "chat.copy",
             "Files and Artifacts",
-            "chat.subagents", "Checkpoints", "Find in Chat…",
-            "fork-conversation", "Continue in…", "agentChat.toggleNotificationMute", "Archive",
-            "Rename Tab…", "Pin Tab", "New Tab Group", "tab.move",
-            "panes", "palette.open",
+            "chat.subagents", "Checkpoints", "Continue in…", "fork-conversation", "Archive", "agentChat.toggleNotificationMute",
+            "Find in Chat…",
+            "palette.open", "panes",
+            "Rename Tab…", "Pin Tab", "New Tab Group", "Move Tab to Workspace…",
             "Close Tab",
         ],
         // No Panes row on a terminal (Aziz, 2026-12-06).
         "terminal": [
             "Paste", "Find…", "Clear",
             "Files and Links", "Select Text…",
-            "Rename Tab…", "Pin Tab", "Duplicate Tab", "New Tab Group", "tab.move",
             "palette.open",
+            "Rename Tab…", "Pin Tab", "Duplicate Tab", "New Tab Group", "Move Tab to Workspace…",
             "Close Tab",
         ],
         "browser": [
             // The mock's page is this iPhone's own web view: Find… and Hard Reload are a mirrored
             // page's rows.
             "Copy Link", "Reload", "Open in Safari",
-            "Rename Tab…", "Pin Tab", "Duplicate Tab", "New Tab Group", "tab.move",
-            "panes", "palette.open",
+            "palette.open", "panes",
+            "Rename Tab…", "Pin Tab", "Duplicate Tab", "New Tab Group", "Move Tab to Workspace…",
             "Close Tab",
         ],
     ]
@@ -123,15 +121,14 @@ final class TabDrawerUITests: XCTestCase {
                   "New Tab to the Right", "Duplicate Tab", "Move Tab to New Workspace", "Reopen Saved Tab Group…", "All Workspaces",
                   "Reveal in Workspaces List", "Stop Agent"],
         "terminal": ["Select All", "Send Text…", "Scroll to Top", "Scroll to Bottom", "Copy Directory", "Copy Tab Link",
-                     "New Tab to the Right", "Move Tab to Workspace…", "Delete Saved Tab Group…", "Reveal in Workspaces List", "Panes"],
+                     "New Tab to the Right", "Move Tab to New Workspace", "Delete Saved Tab Group…", "Reveal in Workspaces List", "Panes"],
         "browser": ["Copy Tab ID", "New Tab at End", "Move Tab to New Workspace", "All Workspaces", "Reveal in Workspaces List"],
     ]
 
     // MARK: Capture (before and after)
 
     @MainActor
-    private func capture(_ appearance: String, textSize: String? = nil, prefix: String = "") {
-        if let textSize { self.textSize = textSize }
+    private func capture(_ appearance: String, prefix: String = "") {
         let app = launch(appearance)
         defer { app.terminate() }
         for (id, kind) in Self.kinds {
@@ -340,7 +337,10 @@ final class TabDrawerUITests: XCTestCase {
             test.pause(0.8)
             return nil
         },
-        "tab.move": { app, _ in app.buttons["move-to.new"].waitForExistence(timeout: 3) ? nil : "no Move Tab chooser with New Workspace" },
+        "Move Tab to Workspace…": { app, _ in
+            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'move-to.ws-'")).firstMatch.waitForExistence(timeout: 3)
+                ? nil : "no chooser listing another workspace"
+        },
         "panes": { app, _ in anyText(app, ["Panes"]) },
         "palette.open": { app, _ in (app.textFields.firstMatch.waitForExistence(timeout: 3) || app.searchFields.firstMatch.exists) ? nil : "no palette field" },
         "Close Tab": { app, _ in
@@ -378,93 +378,45 @@ final class TabDrawerUITests: XCTestCase {
         return "\(identifier) is still there"
     }
 
-    // MARK: The merged rows (after)
+    // MARK: Naming and moving (after)
 
-    /// Move Tab…'s chooser moves to a new workspace and to an existing one; Add Tab to Group…'s
-    /// chooser makes a group and adds to one; Rename Tab…'s question renames and clears the name.
+    /// A tab renamed from the drawer has Clear Tab Name in the drawer at once, and that clears the
+    /// name; Move Tab to Workspace…'s chooser moves the tab to the workspace picked.
     @MainActor
-    private func mergedRows(_ appearance: String) {
-        var app = launch(appearance)
+    private func nameAndMove(_ appearance: String) {
+        let app = launch(appearance)
         defer { app.terminate() }
-        let zsh = "t-strip-zsh", docs = "t-strip-docs"
+        let zsh = "t-strip-zsh"
 
-        // Rename, then Clear Tab Name from the same question.
         guard select(app, zsh), openDrawer(app) else { return XCTFail("\(appearance): no drawer on zsh\n\(app.debugDescription)") }
+        XCTAssertFalse(row(app, "Clear Tab Name").exists, "\(appearance): no Clear Tab Name for a tab nobody named")
         row(app, "Rename Tab…").tap()
         let rename = app.alerts["Rename Tab"]
         XCTAssertTrue(rename.waitForExistence(timeout: 4), "\(appearance): the Rename Tab question")
-        XCTAssertFalse(rename.buttons["Clear Tab Name"].exists, "\(appearance): no Clear Tab Name for a tab nobody named")
-        shot(app, "\(appearance)-merged-rename-1-question")
+        shot(app, "\(appearance)-name-1-question")
         rename.textFields.firstMatch.typeText("builds")
         rename.buttons["Rename"].tap()
         let chip = app.buttons["tabs.strip.chip.\(zsh)"].firstMatch
         XCTAssertTrue(waitFor(4) { chip.label.contains("builds") }, "\(appearance): the chip says builds (\(chip.label))")
-        shot(app, "\(appearance)-merged-rename-2-renamed")
+        shot(app, "\(appearance)-name-2-renamed")
         if openDrawer(app) {
-            row(app, "Rename Tab…").tap()
-            XCTAssertTrue(rename.waitForExistence(timeout: 4), "\(appearance): the Rename Tab question again")
-            let clear = rename.buttons["Clear Tab Name"]
+            let clear = row(app, "Clear Tab Name")
             XCTAssertTrue(clear.waitForExistence(timeout: 2), "\(appearance): Clear Tab Name for a named tab\n\(app.debugDescription)")
-            shot(app, "\(appearance)-merged-rename-3-clear-offered")
-            if clear.exists { clear.tap() } else { rename.buttons["Cancel"].tap() }
+            shot(app, "\(appearance)-name-3-clear-row")
+            if clear.exists { clear.tap() } else { closeDrawer(app) }
             XCTAssertTrue(waitFor(4) { chip.label.contains("zsh") }, "\(appearance): the chip says zsh again (\(chip.label))")
-            shot(app, "\(appearance)-merged-rename-4-cleared")
+            shot(app, "\(appearance)-name-4-cleared")
         }
 
-        // New Tab Group on the terminal, then the page's Add Tab to Group… chooser offers both.
-        if openDrawer(app) {
-            row(app, "New Tab Group").tap()
-            pause(1.0)
-        }
-        guard select(app, docs), openDrawer(app) else { return XCTFail("\(appearance): no drawer on docs\n\(app.debugDescription)") }
-        XCTAssertFalse(row(app, "New Tab Group").exists, "\(appearance): one group row once the workspace has a group")
-        shot(app, "\(appearance)-merged-group-1-drawer")
-        row(app, "Add Tab to Group…").tap()
-        XCTAssertTrue(app.buttons["add-to-group.new"].waitForExistence(timeout: 4), "\(appearance): the chooser's New Tab Group\n\(app.debugDescription)")
-        shot(app, "\(appearance)-merged-group-2-chooser")
-        let group = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'add-to-group.' AND identifier != 'add-to-group.new'")).firstMatch
-        XCTAssertTrue(group.exists, "\(appearance): the chooser lists the terminal's group")
-        if group.exists { group.tap() } else { app.buttons["Cancel"].firstMatch.tap() }
-        pause(1.0)
-        if openDrawer(app) {
-            XCTAssertTrue(row(app, "Remove Tab from Group").exists, "\(appearance): the page is in the group")
-            XCTAssertTrue(row(app, "tab-group-actions").exists, "\(appearance): its group's page row")
-            shot(app, "\(appearance)-merged-group-3-grouped")
-            row(app, "tab-group-actions").tap()
-            XCTAssertTrue(app.descendants(matching: .any)["tabGroup.page"].firstMatch.waitForExistence(timeout: 4), "\(appearance): the group's page")
-            shot(app, "\(appearance)-merged-group-4-page")
-            recover(&app, appearance, docs)
-        }
-        if select(app, docs), openDrawer(app) {
-            row(app, "Remove Tab from Group").tap()
-            pause(0.8)
-        }
-
-        // Move Tab…: an existing workspace, then New Workspace.
-        guard select(app, docs), openDrawer(app) else { return XCTFail("\(appearance): no drawer on docs for the move\n\(app.debugDescription)") }
-        row(app, "tab.move").tap()
-        XCTAssertTrue(app.buttons["move-to.new"].waitForExistence(timeout: 4), "\(appearance): the chooser's New Workspace\n\(app.debugDescription)")
-        shot(app, "\(appearance)-merged-move-1-chooser")
-        let other = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'move-to.ws-'")).firstMatch
-        XCTAssertTrue(other.exists, "\(appearance): the chooser lists another workspace")
-        if other.exists { other.tap() } else { app.buttons["Cancel"].firstMatch.tap() }
-        XCTAssertNil(Self.gone(app, "tabs.strip.chip.\(docs)"), "\(appearance): the page moved to the other workspace")
-        XCTAssertNil(Self.anyText(app, ["Moved Swift docs to"]), "\(appearance): the move's line")
-        shot(app, "\(appearance)-merged-move-2-moved")
-        pause(3.5)
         guard select(app, zsh), openDrawer(app) else { return XCTFail("\(appearance): no drawer on zsh for the move\n\(app.debugDescription)") }
-        row(app, "tab.move").tap()
-        let new = app.buttons["move-to.new"]
-        XCTAssertTrue(new.waitForExistence(timeout: 4), "\(appearance): the chooser's New Workspace again")
-        if new.exists { new.tap() }
-        XCTAssertNil(Self.gone(app, "tabs.strip.chip.\(zsh)"), "\(appearance): the terminal moved to a new workspace")
-        XCTAssertNil(Self.anyText(app, ["Moved builds to", "Moved zsh to"]), "\(appearance): the move's line")
-        shot(app, "\(appearance)-merged-move-3-new-workspace")
-        // Settled: the strip is on another tab, without the one that moved.
-        pause(2.5)
-        let selected = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex.first { $0.isSelected }
-        XCTAssertNotEqual(selected?.identifier, "tabs.strip.chip.\(zsh)", "\(appearance): the strip moved on to another tab")
-        shot(app, "\(appearance)-merged-move-4-settled")
+        row(app, "Move Tab to Workspace…").tap()
+        let other = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'move-to.ws-'")).firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 4), "\(appearance): the chooser lists another workspace\n\(app.debugDescription)")
+        shot(app, "\(appearance)-move-1-chooser")
+        if other.exists { other.tap() } else { app.buttons["Cancel"].firstMatch.tap() }
+        XCTAssertNil(Self.gone(app, "tabs.strip.chip.\(zsh)"), "\(appearance): the terminal moved to the other workspace")
+        XCTAssertNil(Self.anyText(app, ["Moved zsh to"]), "\(appearance): the move's line")
+        shot(app, "\(appearance)-move-2-moved")
     }
 
     // MARK: Driving the app
@@ -480,7 +432,7 @@ final class TabDrawerUITests: XCTestCase {
                                 "-AppleInterfaceStyle", appearance == "dark" ? "Dark" : "Light",
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                 "-devswitch.shell.toolbarPlacement", "top"]
-        if let size = textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
+        if let size = Self.textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launchArguments += launchExtras
         app.launch()
         app.passFirstRunSetup()

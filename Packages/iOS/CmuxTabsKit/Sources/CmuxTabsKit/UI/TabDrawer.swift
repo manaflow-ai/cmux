@@ -7,16 +7,6 @@ import SwiftUI
 /// as the screen, the chip's glyph and title slide to the card's header beside a close button, and
 /// the rows come in under them; closing runs it back into the chip. The card is laid out at its
 /// width of the moment, so its buttons widen with it, and is clipped to its height.
-///
-/// Under the header: the bar, a row of outlined buttons (Aziz, 2026-12-06: that bar stays as it
-/// is), which the menu's owner names or the drawer makes of the menu's first short titles
-/// (`TabDrawerLayout.split`); then the menu's groups, a hairline between two. The
-/// rows are the body text style at the person's text size, up to the first accessibility size, with
-/// a glyph column that grows with the text, and a count at the trailing edge where a row has one.
-/// The type is the system's sans serif whatever the page's own design is (never a serif; Aziz,
-/// 2026-11-18). The card is light or dark as the bar it opens out of is over the page
-/// (`TabsKitTab.glassScheme`): over a black terminal in light mode it is the bar's dark glass with
-/// white rows, not a grey card with black ones.
 struct TabDrawer: View {
     var tab: TabsKitTab?
     var groups: [[TabsKitMenuItem]]
@@ -35,21 +25,14 @@ struct TabDrawer: View {
     var onSelect: (TabsKitMenuItem) -> Void
 
     @Environment(\.tabsKitTheme) private var theme
-    @Environment(\.colorScheme) private var colorScheme
     @State private var measured: CGFloat?
-    /// A row's least height and its glyph column: with the text's size.
-    @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 44
-    @ScaledMetric(relativeTo: .body) private var glyphColumn: CGFloat = 30
 
     private static let header: CGFloat = 52
     private static let close: CGFloat = 44
     private static let quickHeight: CGFloat = 38
-    private static let groupGap: CGFloat = 17
-    /// The card's side padding for the quick buttons, and a row's highlight's.
+    private static let row: CGFloat = 42
+    private static let groupGap: CGFloat = 13
     private static let inset: CGFloat = 12
-    private static let rowInset: CGFloat = 6
-    /// The largest text size the drawer follows.
-    static let largestType = DynamicTypeSize.accessibility1
 
     private var split: (quick: [TabsKitMenuItem], rows: [[TabsKitMenuItem]]) {
         guard let bar else { return TabDrawerLayout.split(groups, title: \.title, id: \.id) }
@@ -71,7 +54,7 @@ struct TabDrawer: View {
     private func estimate(_ s: (quick: [TabsKitMenuItem], rows: [[TabsKitMenuItem]])) -> CGFloat {
         let rows = CGFloat(s.rows.reduce(0) { $0 + $1.count })
         return Self.header + (s.quick.isEmpty ? 0 : Self.quickHeight + 10)
-            + rows * rowHeight + CGFloat(max(0, s.rows.count - 1)) * Self.groupGap + 8
+            + rows * Self.row + CGFloat(max(0, s.rows.count - 1)) * Self.groupGap + 8
     }
 
     var body: some View {
@@ -93,10 +76,8 @@ struct TabDrawer: View {
                         // visible-only: a tab's menu, bounded by its builder (under 60 rows); the card's height is its rows' sum
                         ForEach(Array(s.rows.enumerated()), id: \.element.first?.id) { index, group in
                             if index > 0 {
-                                // From the rows' glyphs to their trailing edge, as the rows' own inset.
                                 Rectangle().fill(theme.colors.separator)
                                     .frame(height: 0.5)
-                                    .padding(.horizontal, Self.rowInset + 10)
                                     .frame(height: Self.groupGap)
                             }
                             // visible-only: the same bounded menu rows
@@ -111,9 +92,6 @@ struct TabDrawer: View {
                 .blur(radius: contentVisible ? 0 : 6)
             }
             .frame(width: r.width, height: r.height, alignment: .top)
-            // The system's sans serif at the person's text size, whatever the page under it uses.
-            .fontDesign(.default)
-            .dynamicTypeSize(...Self.largestType)
             .clipShape(shape)
             .glassEffect(.regular, in: shape)
             .overlay { shape.strokeBorder(theme.colors.label.opacity(expanded ? 0.12 : 0), lineWidth: 0.5) }
@@ -124,8 +102,6 @@ struct TabDrawer: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("tabs.tabDrawer")
             .accessibilityAddTraits(.isModal)
-            // The bar's own light or dark over this page, for the glass and everything on it.
-            .environment(\.colorScheme, tab?.glassScheme(in: colorScheme) ?? colorScheme)
         }
     }
 
@@ -225,29 +201,23 @@ struct TabDrawer: View {
         Button {
             onSelect(item)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 0) {
                 Image(systemName: item.systemImage)
-                    .font(.body)
-                    .frame(width: glyphColumn)
+                    .font(.system(size: 16))
+                    .frame(width: 26)
                 Text(item.title)
-                    .font(.body)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
+                    .font(.system(size: 16))
+                    .padding(.leading, 12)
+                    .lineLimit(1)
                 Spacer(minLength: 8)
-                if let detail = item.detail {
-                    Text(detail)
-                        .font(.body.monospacedDigit())
-                        .foregroundStyle(item.isEnabled ? theme.colors.secondaryLabel : theme.colors.glyphDisabled)
-                }
             }
             .foregroundStyle(tint(item))
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(minHeight: rowHeight)
+            .frame(height: Self.row)
             .contentShape(.rect)
         }
-        .buttonStyle(TabDrawerPressStyle(radius: 12))
-        .padding(.horizontal, Self.rowInset)
+        .buttonStyle(TabDrawerPressStyle(radius: 10))
+        .padding(.horizontal, 6)
         .disabled(!item.isEnabled)
         .accessibilityIdentifier("tabs.tabMenu.\(item.id)")
     }

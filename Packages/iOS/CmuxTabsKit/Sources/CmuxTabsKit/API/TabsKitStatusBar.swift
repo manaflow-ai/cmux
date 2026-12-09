@@ -76,20 +76,4 @@ public final class TabsKitHostingController<Content: View>: UIHostingController<
         func apply(_ style: TabsKitStatusBarStyle?) { controller?.apply(style) }
     }
 }
-
-extension TabsKitTab {
-    /// Light or dark for the kit's glass over this tab's page, from the page's top color
-    /// (`pageColor`), as the status bar takes its style: a black terminal in light mode reads white
-    /// titles, not black ones. The top bar and the drawer out of its chip both read it, so the
-    /// drawer is the bar's own glass, grown. Nil: the page names no color, follow the screen.
-    ///
-    /// The color is resolved for the screen's own appearance: `UITraitCollection.current` is not
-    /// dark while SwiftUI draws, so an adaptive color (the chat's background) read as its light
-    /// value and turned the bar light in dark mode: the neighbors' titles went black on black.
-    func glassScheme(in scheme: ColorScheme) -> ColorScheme? {
-        guard let pageColor else { return nil }
-        let trait = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
-        return TabsKitStatusBarStyle(over: UIColor(pageColor).resolvedColor(with: trait)) == .lightContent ? .dark : .light
-    }
-}
 #endif

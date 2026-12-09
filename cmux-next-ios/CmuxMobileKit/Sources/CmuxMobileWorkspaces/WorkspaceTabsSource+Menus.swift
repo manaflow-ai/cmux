@@ -155,10 +155,10 @@ extension WorkspaceTabsSource {
         guard canEditTabs else { return [] }
         var items: [TabsKitMenuItem] = []
         if let group = tab.group {
-            items.append(TabsKitMenuItem(title: TabGroupEdit.remove.title, systemImage: "rectangle.stack.badge.minus") { [weak self] in
+            items.append(TabsKitMenuItem(title: TabGroupEdit.remove.title, systemImage: "rectangle.badge.minus") { [weak self] in
                 Task { await self?.editGroup(.remove, tab.id) }
             })
-            items.append(TabsKitMenuItem(id: "tab-group-actions", title: "Tab Group: \(group.displayName)…", systemImage: "rectangle.stack") { [weak self] in
+            items.append(TabsKitMenuItem(id: "tab-group-actions", title: "Tab Group: \(group.displayName)…", systemImage: "folder") { [weak self] in
                 self?.route = .tabGroup(group.id)
             })
         } else if !tab.isPinned {
@@ -281,7 +281,7 @@ extension WorkspaceTabsSource {
                 ] + (store.source.supportsCheckpoints
                     ? [TabsKitMenuItem(title: "Checkpoints", systemImage: "clock.arrow.circlepath") { surface.parityRoute = .checkpoints }]
                     : []) + [
-                    TabsKitMenuItem(title: "Continue in…", systemImage: "arrowshape.turn.up.right") { surface.parityRoute = .handoff },
+                    TabsKitMenuItem(title: "Continue in…", systemImage: "arrow.triangle.branch") { surface.parityRoute = .handoff },
                 ] + chatItems(tab) + muteItems(tab),
                 [
                     TabsKitMenuItem(title: "Find in Chat…", systemImage: "magnifyingglass", isEnabled: !store.turns.isEmpty) {
@@ -377,15 +377,13 @@ extension WorkspaceTabsSource {
     // MARK: The tab's menu: the drawer out of its chip
 
     static let subagentsItemID = "chat.subagents"
-    static let moveItemID = "tab.move"
-    /// The drawer's merged rows' titles.
-    public static let moveTitle = "Move Tab…"
 
-    /// The tab's menu, as its drawer and the page menu show it: what a person does to this tab
-    /// from a phone, at most about twenty rows where the Mac's whole list ran to forty-six on an
-    /// agent tab (Aziz, 2026-12-05). Every row is one of ``allTabActions(for:)``'s, so a row here
-    /// and its palette row are one action; the rows that are not here stay in the palette, which
-    /// the menu's own Command Palette… row opens. What left, and why:
+    /// The tab's menu, as its drawer and the page menu show it: ``allTabActions(for:)`` with rows
+    /// taken out and nothing else changed (Aziz, 2026-12-05: "keep only valuable ones and cut the
+    /// item count by about half"; 2026-12-07: "i just wanted you to do trimming, not to change the
+    /// look of things"). The rows that stay keep their order, their groups, their titles and their
+    /// glyphs; the rows that left are still rows of the command palette, which the menu's own
+    /// Command Palette… row opens. What left, and why:
     ///
     /// - Said twice on the screen: All Workspaces (Back), the four New Tab rows (the strip's +),
     ///   Stop Agent (the composer's stop button), Send Text… (the terminal's composer), Scroll to
@@ -395,72 +393,47 @@ extension WorkspaceTabsSource {
     ///   List, Send Message…, Open Chat Folder in Terminal.
     /// - Plumbing: Copy Tab Link, Copy Tab ID, Copy Pane Link, Copy Pane ID, Copy IDs, Copy
     ///   Directory.
-    /// - Rare from a phone: Jump to Turn…, Text and Width…, Select All, Close Tabs to the Left /
-    ///   Right (also on a card in the grid), an agent tab's Duplicate Tab (Fork Conversation…
-    ///   copies a chat).
+    /// - Rare from a phone: Jump to Turn…, Text and Width…, Select All, Move Tab to New Workspace
+    ///   (Move Tab to Workspace… stays), Close Tabs to the Left / Right (also on a card in the
+    ///   grid), an agent tab's Duplicate Tab (Fork Conversation… copies a chat).
     /// - Only where they have something to show: Panes and Screens with two or more (Panes never
-    ///   on a terminal), Subagents with one or more.
-    /// - Merged: Move Tab to Workspace… and Move Tab to New Workspace are one row, Move Tab…,
-    ///   whose chooser starts with New Workspace; New Tab Group joins Add Tab to Group…'s chooser;
-    ///   Clear Tab Name is a button of Rename Tab…'s question.
+    ///   on a terminal; Aziz, 2026-12-06), Subagents with one or more.
     ///
-    /// The drawer's bar under its header is not this menu's to change: `drawerBar(for:)`.
+    /// A row the whole list gains later is a palette row until its identifier is added here.
     public func pageMenu(for kit: TabsKitTab) -> [[TabsKitMenuItem]] {
         if kit.id == Self.screenSharingTabID { return screenSharingPageMenu }
         guard let workspace, let tab = workspaceTab(kit.id) else { return [] }
-        let all = Dictionary(allTabActions(for: kit).joined().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        // The first of `ids` the tab offers now (a row with two titles: Pin Tab or Unpin Tab).
-        func row(_ ids: String...) -> TabsKitMenuItem? { ids.lazy.compactMap { all[$0] }.first }
-        // A row that names how many it leads to, shown only when it has `least` or more.
-        func counted(_ id: String, _ title: String, _ count: Int, least: Int) -> TabsKitMenuItem? {
-            guard count >= least, var item = all[id] else { return nil }
-            item.title = title
-            item.detail = "\(count)"
-            return item
-        }
-        // Show Chat / Show Terminal leads on half of a pair, as the Mac's tab right-click leads with Toggle.
-        // The tab's own rows keep the whole list's order.
-        let face = row("tab.toggleTerminalChat")
-        let own: [[TabsKitMenuItem?]]
-        var duplicates = true
+        let kept = menuRows(tab, in: workspace)
+        return allTabActions(for: kit).map { group in group.filter { kept.contains($0.id) } }.filter { !$0.isEmpty }
+    }
+
+    /// The identifiers of the whole list's rows the tab's menu keeps.
+    func menuRows(_ tab: WorkspaceTab, in workspace: Workspace) -> Set<String> {
+        // Every kind: the palette, the tab's name and pin, its group, one move, Close Tab; Show
+        // Chat / Show Terminal on half of a pair.
+        var kept: Set<String> = [
+            "tab.toggleTerminalChat", Self.paletteItemID, "Rename Tab…", "Clear Tab Name", "Pin Tab", "Unpin Tab",
+            TabGroupEdit.create.title, TabGroupEdit.add(group: "").title, TabGroupEdit.remove.title, "tab-group-actions",
+            "Move Tab to Workspace…", "Close Tab",
+        ]
+        if workspace.screens.count >= 2 { kept.insert("screens") }
+        if tab.kind != .terminal, (layout?.panes.count ?? 0) >= 2 { kept.insert("panes") }
         switch tab.kind {
         case .agent:
-            // A chat is copied with Fork Conversation…, which asks where the copy opens.
-            duplicates = false
-            own = [
-                [face],
-                // The bar's three, then what the chat holds: Files and Artifacts is not left a
-                // group of its own under the bar.
-                [row("Agent Edits"), row("chat.sessionInfo"), row("chat.copy")],
-                [row("Files and Artifacts"),
-                 counted(Self.subagentsItemID, "Subagents", chatStore(tab, workspace).subagents.count, least: 1),
-                 row("Checkpoints"), row("Find in Chat…")],
-                [row("fork-conversation"), row("Continue in…"), row("agentChat.toggleNotificationMute"), row("Archive")],
-            ]
+            // No Duplicate Tab: a chat is copied with Fork Conversation…, which asks where the copy opens.
+            kept.formUnion(["Agent Edits", "Files and Artifacts", "chat.sessionInfo", "chat.copy", "Checkpoints", "Continue in…",
+                            "fork-conversation", "Archive", "agentChat.toggleNotificationMute", "Find in Chat…"])
+            if !chatStore(tab, workspace).subagents.isEmpty { kept.insert(Self.subagentsItemID) }
         case .terminal:
-            // Restart Shell Here leads an ended shell's menu, as on the Mac.
-            own = [
-                [face],
-                [row(Self.restartShellTitle)],
-                [row("Connected Devices…"), row("Files and Links"), row("Paste"), row("Find…"), row("Clear"), row("Select Text…")],
-            ]
+            kept.formUnion([Self.restartShellTitle, "Connected Devices…", "Files and Links", "Paste", "Find…", "Clear", "Select Text…",
+                            "Duplicate Tab"])
         case .browser:
-            own = [
-                [row("Copy Link"), row("Reload"), row("Hard Reload"), row("browser.find"), row("Open in Safari")],
-                [row("browser.mirrorFromMac", "browser.openOnPhone")],
-            ]
+            kept.formUnion(["Copy Link", "Reload", "Hard Reload", "browser.find", "Open in Safari", "browser.mirrorFromMac",
+                            "browser.openOnPhone", "Duplicate Tab"])
         case .simulator:
-            own = [[row("Home"), row("Lock")]]
+            kept.formUnion(["Home", "Lock", "Duplicate Tab"])
         }
-        let edit: [TabsKitMenuItem?] = [row("Rename Tab…"), row("Pin Tab", "Unpin Tab"), duplicates ? row("Duplicate Tab") : nil]
-            + drawerGroupItems(tab) + drawerMoveItems(tab)
-        let places: [TabsKitMenuItem?] = [
-            // Not on a terminal (Aziz, 2026-12-06); the palette still lists Panes there.
-            tab.kind == .terminal ? nil : counted("panes", "Panes", layout?.panes.count ?? 0, least: 2),
-            counted("screens", "Screens", workspace.screens.count, least: 2),
-            row(Self.paletteItemID),
-        ]
-        return (own + [edit, places, [row("Close Tab")]]).map { $0.compactMap(\.self) }.filter { !$0.isEmpty }
+        return kept
     }
 
     /// The drawer's bar under its header: the buttons the tab's whole list gives it by the
@@ -470,28 +443,5 @@ extension WorkspaceTabsSource {
     public func drawerBar(for kit: TabsKitTab) -> [TabsKitMenuItem]? {
         TabsKitMenuItem.drawerBar(of: allTabActions(for: kit))
     }
-
-    /// The drawer's group rows. A tab in no group: one row, Add Tab to Group…, whose chooser
-    /// starts with New Tab Group (New Tab Group alone while the workspace has no other group). A
-    /// grouped tab: Remove Tab from Group, and its group's own page.
-    func drawerGroupItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
-        let items = groupItems(tab)
-        guard tab.group == nil, items.count > 1 else { return items }
-        return items.filter { $0.title == TabGroupEdit.add(group: "").title }
-    }
-
-    /// The drawer's move row: Move Tab…, whose chooser lists the Mac's other workspaces under New
-    /// Workspace. With one place to go (no other workspace, or a Home tab, which stays in Home's
-    /// workspaces), the row is that move itself, under the Mac's title.
-    func drawerMoveItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
-        let items = moveItems(tab)
-        guard items.count > 1 else { return items }
-        return [TabsKitMenuItem(id: Self.moveItemID, title: Self.moveTitle, systemImage: "arrow.right.square") { [weak self] in
-            self?.movingTab = tab
-        }]
-    }
-
-    /// Whether Move Tab…'s chooser offers New Workspace (Home's tabs stay in Home, as on the Mac).
-    var movesToNewWorkspace: Bool { canEditTabs && workspace?.isHome != true }
 }
 #endif

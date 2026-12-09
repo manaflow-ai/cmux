@@ -60,8 +60,6 @@ public struct WorkspaceScreen: View {
     @State private var renameText = ""
     @State private var renameID: String?
     @State private var renamePlaceholder = "Name"
-    /// The tab being renamed has a name a person gave it: the question offers Clear Tab Name.
-    @State private var renameClears = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     /// Developer switch `devswitch.shell.toolbarPlacement`: one toolbar at the top, or the bottom thumb row.
@@ -200,7 +198,6 @@ public struct WorkspaceScreen: View {
                 // Typing replaces the name, as the Mac's inline rename starts with it
                 // selected; the current name is the field's placeholder.
                 renamePlaceholder = source.renamingTab?.title ?? "Name"
-                renameClears = source.canEditTabs && source.renamingTab?.hasCustomName == true
                 renameText = ""
             }
             .alert("Rename Tab", isPresented: Binding(
@@ -216,12 +213,6 @@ public struct WorkspaceScreen: View {
                     if let id = renameID { Task { await source.rename(id, to: renameText) } }
                 }
                     .keyboardShortcut(.defaultAction)
-                // The Mac's Clear Tab Name, for a tab a person named: its own title comes back.
-                if renameClears {
-                    Button("Clear Tab Name", role: .destructive) {
-                        if let id = renameID { Task { await source.clearName(id) } }
-                    }
-                }
             }
             .modifier(TabMoveAndGroupSheets(source: source))
             // Closing a tab with a running program asks first (Codex QA F9).

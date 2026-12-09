@@ -351,8 +351,9 @@ import SwiftUI
             == [["Rename Tab…", "Pin Tab", "Duplicate Tab"], ["New Tab Group"], ["Close Tabs to the Left", "Close Tabs to the Right"]])
         let page = source.allTabActions(for: terminal).flatMap { $0 }.map(\.title)
         #expect(page.contains("Move Tab to Workspace…") && page.contains("Move Tab to New Workspace"))
-        // The tab's menu has the two moves as one row (TabDrawerMenuTests).
-        #expect(source.pageMenu(for: terminal).flatMap { $0 }.contains { $0.title == WorkspaceTabsSource.moveTitle })
+        // The tab's menu keeps the first; the second is a palette row (TabDrawerMenuTests).
+        let menu = source.pageMenu(for: terminal).flatMap { $0 }.map(\.title)
+        #expect(menu.contains("Move Tab to Workspace…") && !menu.contains("Move Tab to New Workspace"))
         #expect(source.pageMenu(for: source.tabs[0]).flatMap { $0 }.contains { $0.title == "Rename Tab…" })
         // A chat duplicates too (a second tab of the same chat, as on the Mac): a palette row.
         #expect(source.allTabActions(for: source.tabs[0]).flatMap { $0 }.contains { $0.title == "Duplicate Tab" })
@@ -655,10 +656,9 @@ import SwiftUI
         let workspace = try #require(source.workspace)
         #expect(workspace.screenLabel(ofTab: ids[0]) == "Screen 1" && workspace.screenLabel(ofTab: ids.last!) == "logs")
         let kit = try #require(source.tabs.first)
-        #expect(source.allTabActions(for: kit).flatMap { $0 }.first { $0.id == "screens" }?.title == "Screens (2)")
-        // The tab's menu shows the row for two screens or more, the count at its trailing edge.
+        // The tab's menu shows the row for two screens or more.
         let item = try #require(source.pageMenu(for: kit).flatMap { $0 }.first { $0.id == "screens" })
-        #expect(item.title == "Screens" && item.detail == "2")
+        #expect(item.title == "Screens (2)")
         item.action()
         #expect(source.route == .screens)
         #expect(source.tabs(on: second).map(\.id) == [ids.last!])

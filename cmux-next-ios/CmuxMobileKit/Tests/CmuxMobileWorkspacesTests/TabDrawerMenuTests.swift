@@ -7,8 +7,9 @@ import Testing
 @testable import CmuxTabsKit
 
 /// The tab's menu (the drawer out of its chip, and the page menu) holds about half of the tab's
-/// whole list (Aziz, 2026-12-05: "keep only valuable ones and cut the item count by about half").
-/// Every row of it is one of the whole list's actions, and what it leaves out is still a row of
+/// whole list (Aziz, 2026-12-05: "keep only valuable ones and cut the item count by about half"),
+/// and is that list with rows taken out and nothing else changed (Aziz, 2026-12-07: "i just wanted
+/// you to do trimming, not to change the look of things"). What it leaves out is still a row of
 /// the command palette, which the menu's own Command Palette… row opens.
 @MainActor @Suite struct TabDrawerMenuTests {
     /// The mock `ws-cmux` (an agent, a terminal, a web page) on a Mac whose tabs this phone edits.
@@ -31,17 +32,32 @@ import Testing
         #expect(Set(menu.map(\.id)).count == menu.count, "no row twice")
     }
 
-    /// A row of the menu is the tab's own action under the same identifier (so the palette's row
-    /// and the menu's are one action); the one made here is Move Tab…, which stands for two.
+    /// Trimming only: each group of the menu is a group of the whole list with rows taken out. The
+    /// rows that stay are in the same order, under the same title and glyph, and no two groups
+    /// are joined or reordered.
     @Test(arguments: ["t-claude", "t-zsh", "t-docs"])
-    func everyRowIsOneOfTheTabsActions(_ tab: String) throws {
+    func theMenuIsTheWholeListWithRowsTakenOut(_ tab: String) throws {
         let (source, kit) = try make(tab)
-        let all = Set(source.allTabActions(for: kit).flatMap { $0 }.map(\.id))
-        let menu = source.pageMenu(for: kit).flatMap { $0 }.map(\.id)
-        #expect(Set(menu).subtracting([WorkspaceTabsSource.moveItemID]).isSubset(of: all))
-        #expect(menu.contains(WorkspaceTabsSource.paletteItemID), "the menu opens the palette, which lists the rest")
-        #expect(menu.last == "Close Tab")
-        #expect(source.pageMenu(for: kit).last?.count == 1, "Close Tab stands alone at the end")
+        let all = source.allTabActions(for: kit)
+        let menu = source.pageMenu(for: kit)
+        func look(_ items: [TabsKitMenuItem]) -> [String] { items.map { "\($0.id)|\($0.title)|\($0.systemImage)|\($0.isDestructive)" } }
+        var from = 0
+        for group in menu {
+            let rows = look(group)
+            // The next group of the whole list that holds these rows, in this order.
+            let match = all[from...].firstIndex { whole in
+                var rest = look(whole)[...]
+                return rows.allSatisfy { row in
+                    guard let at = rest.firstIndex(of: row) else { return false }
+                    rest = rest[(at + 1)...]
+                    return true
+                }
+            }
+            let index = try #require(match, "\(group.map(\.title)) is no group of the whole list after group \(from)")
+            from = index + 1
+        }
+        #expect(menu.flatMap { $0 }.contains { $0.id == WorkspaceTabsSource.paletteItemID }, "the menu opens the palette, which lists the rest")
+        #expect(menu.last?.map(\.title) == ["Close Tab"], "Close Tab stands alone at the end")
     }
 
     /// What left the menu is still found: the palette lists every action of the tab.
@@ -85,44 +101,40 @@ import Testing
         #expect(!source.pageMenu(for: kit).flatMap { $0 }.contains { $0.id == "panes" })
     }
 
-    /// Move Tab to Workspace… and Move Tab to New Workspace are one row, whose chooser offers both.
-    @Test func oneRowMovesTheTab() throws {
+    /// One move stays: Move Tab to Workspace…, as the whole list has it. Move Tab to New Workspace
+    /// is a palette row.
+    @Test func oneMoveRowStays() throws {
         let (source, kit) = try make("t-zsh")
         let menu = source.pageMenu(for: kit).flatMap { $0 }
-        #expect(!menu.contains { $0.title.hasPrefix("Move Tab to") })
-        let move = try #require(menu.first { $0.id == WorkspaceTabsSource.moveItemID })
-        #expect(move.title == WorkspaceTabsSource.moveTitle)
-        #expect(source.movesToNewWorkspace && !source.otherWorkspaces.isEmpty)
-        move.action()
+        #expect(menu.filter { $0.title.hasPrefix("Move Tab") }.map(\.title) == ["Move Tab to Workspace…"])
+        try #require(menu.first { $0.title == "Move Tab to Workspace…" }).action()
         #expect(source.movingTab?.id == "t-zsh")
     }
 
-    /// Clear Tab Name is a button of Rename Tab…'s question, not a row; New Tab Group is the one
-    /// group row while the workspace has no group to add the tab to.
+    /// The name and group rows are the whole list's own: Clear Tab Name for a tab a person named,
+    /// New Tab Group while the workspace has no group to add the tab to.
     @Test func renameAndGroupRows() throws {
         let (source, kit) = try make("t-zsh")
+        #expect(!source.pageMenu(for: kit).flatMap { $0 }.contains { $0.title == "Clear Tab Name" })
         let store = source.store
         let ws = try #require(store.workspaces.firstIndex { $0.id == "ws-cmux" })
         let index = try #require(store.workspaces[ws].tabs.firstIndex { $0.id == kit.id })
         store.workspaces[ws].tabs[index].hasCustomName = true
         source.refreshTabs()
-        #expect(source.allTabActions(for: kit).flatMap { $0 }.contains { $0.title == "Clear Tab Name" })
         let titles = source.pageMenu(for: kit).flatMap { $0 }.map(\.title)
-        #expect(titles.contains("Rename Tab…") && !titles.contains("Clear Tab Name"))
+        #expect(titles.contains("Rename Tab…") && titles.contains("Clear Tab Name"))
         #expect(titles.contains("New Tab Group") && !titles.contains("Add Tab to Group…"))
     }
 
-    /// A tab this phone just named is named at once: Rename Tab…'s question can offer Clear Tab
-    /// Name before the Mac's list says so, and clearing shows the title it had.
+    /// A tab this phone just named is named at once: its menu has Clear Tab Name before the Mac's
+    /// list says so, and clearing shows the title it had.
     @Test func aRenamedTabCanBeClearedAtOnce() async throws {
         let (source, kit) = try make("t-zsh")
         #expect(source.workspaceTab(kit.id)?.hasCustomName != true)
         await source.rename(kit.id, to: "builds")
         #expect(source.workspaceTab(kit.id)?.title == "builds")
         #expect(source.workspaceTab(kit.id)?.hasCustomName == true)
-        source.startRename(kit.id)
-        #expect(source.renamingTab?.hasCustomName == true)
-        source.renamingTab = nil
+        #expect(source.pageMenu(for: kit).flatMap { $0 }.contains { $0.title == "Clear Tab Name" })
         await source.clearName(kit.id)
         #expect(source.workspaceTab(kit.id)?.title == "zsh")
         #expect(source.workspaceTab(kit.id)?.hasCustomName == false)
