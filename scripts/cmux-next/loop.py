@@ -343,7 +343,8 @@ def cmd_status(args) -> int:
         lease = s.get("lease") or {}
         held = (f"LEASED {lease.get('holder')} ({lease.get('id')}, {int(lease.get('expires_at', 0) - time.time())} s left)"
                 if lease and not lease.get("lapsed") else None)
-        print(f"{s['host']}/{s['slot']}  {held or ('BUSY ' + str(s.get('owner')) if s.get('busy') else 'free')}  "
+        unhealthy = "UNHEALTHY " + "; ".join(s["unhealthy"]) if s.get("unhealthy") else None
+        print(f"{s['host']}/{s['slot']}  {held or ('BUSY ' + str(s.get('owner')) if s.get('busy') else unhealthy or 'free')}  "
               f"{s.get('branch')} @ {str(s.get('sha'))[:12]} (built {str(s.get('built_sha'))[:12]})  "
               f"last: {last.get('rung')} {last.get('total_s')} s  load {s.get('load')}")
     return 0
@@ -396,7 +397,8 @@ def split_lease(lease_id: str) -> tuple[str, str, str]:
 
 def lease_free(s: dict, now: float) -> bool:
     lease = s.get("lease")
-    return bool(s.get("slot") and s.get("ready")) and (not lease or (lease.get("expires_at") or 0) <= now)
+    return (bool(s.get("slot") and s.get("ready")) and s.get("state") != "unhealthy" and not s.get("unhealthy")
+            and (not lease or (lease.get("expires_at") or 0) <= now))
 
 
 def cmd_lease(args) -> int:
@@ -574,6 +576,7 @@ def jobs(state) -> int:
 
 def build_env(p, state) -> dict:
     """The environment every build step runs in: the xcodebuild shim first on PATH, its -jobs from LOOP_JOBS."""
+    ensure_shim(p, state)
     env = dict(os.environ)
     env["PATH"] = f"{p['bin']}:{Path.home()}/.local/bin:{TOOLCHAIN_BIN}:/opt/homebrew/bin:{env.get('PATH', '')}"
     env["LOOP_JOBS"] = str(jobs(state))
@@ -609,10 +612,9 @@ def slot_cas(p) -> Path:
 
 def write_shim(p, cores: int) -> None:
     """xcodebuild on the slot's PATH: the real one with -jobs capped to the slot's cores (RFD 0106) and,
-    unless LOOP_CAS=0, the compilation cache on with one CAS per Mac that every slot reads and fills
+    unless LOOP_CAS=0, the compilation cache on in the slot's own CAS (slot_cas)
     (hq docs/findings/2026-12-05-xcode-path-keyed-state.md): scripts/ci/fleet-compilation-cache.sh's
-    prefix maps, with this slot's DerivedData mapped too, so a job one slot compiled replays in every
-    other slot's build at once, whatever its seat path."""
+    prefix maps, with this slot's DerivedData mapped too, so a job the slot compiled replays in its next build."""
     p["bin"].mkdir(parents=True, exist_ok=True)
     real = run(["xcrun", "--find", "xcodebuild"]).stdout.strip() or "/usr/bin/xcodebuild"
     # One CAS per slot, not per Mac: a store another slot's checkout filled crashed Xcode's build service when it
@@ -629,7 +631,7 @@ def write_shim(p, cores: int) -> None:
             pass
     shim = p["bin"] / "xcodebuild"
     body = f"""#!/bin/bash
-# loop.py's xcodebuild for slot {p['cache'].name}: capped jobs, the Mac's shared compilation cache.
+# loop.py's xcodebuild for slot {p['cache'].name}: capped jobs, the slot's own compilation cache.
 real={shlex.quote(real)}
 case " $* " in
   *" -version "*|*" -showsdks "*|*" -list "*|*" -showBuildSettings "*|*" -find"*|*" -resolvePackageDependencies "*) exec "$real" "$@" ;;
@@ -641,6 +643,10 @@ if [[ -n "$cas" && -x "$script" ]]; then
   extra+=(COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=$cas")
   while IFS= read -r s; do [[ -n "$s" ]] && extra+=("$s"); done < <(
     CMUX_CI_FLEET_CACHE_OFF=1 CMUX_FLEET_CAS_DERIVED_DATA={shlex.quote(str(p['dd']))} "$script" 2>/dev/null)
+  # One Swift file per job wherever the cache is on: Xcode 27.2 crashes replaying a cached batch job's diagnostics
+  # (cmux#77461). Here, not only from the checkout's fleet-compilation-cache.sh, which may predate the macros.
+  extra+=('SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))'
+          CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO CMUX_CI_SWIFT_BATCH_WHEN_CACHE_NO=YES)
 fi
 tail=()
 # A live code build links CmuxNextApp statically, so there is no framework to embed; Xcode 27.2 names the
@@ -651,8 +657,22 @@ fi
 exec "$real" "${{extra[@]}}" "$@" "${{tail[@]}}"
 """
     if not shim.is_file() or shim.read_text() != body:
-        shim.write_text(body)
-        shim.chmod(0o755)
+        # Replaced whole, never rewritten in place: a build still running the old shim keeps reading its own copy.
+        tmp = shim.with_suffix(".tmp")
+        tmp.write_text(body)
+        tmp.chmod(0o755)
+        tmp.replace(shim)
+
+
+def ensure_shim(p, state) -> None:
+    """The slot's shim as this loop.py writes it, before any build uses it. Only `setup` wrote it before, so a slot
+    set up before a shim change kept the old one: one slot's still pointed at the per-Mac shared CAS after
+    the move to one CAS per slot, and every push and lease there crashed SWBBuildService replaying another slot's
+    diagnostics (2026-12-09). Once per process: write_shim rewrites only when the contents differ."""
+    if state.get("_shim"):
+        return
+    write_shim(p, int(state.get("cores") or 6))
+    state["_shim"] = True
 
 
 def side(p, *args, check=True, timeout=600) -> subprocess.CompletedProcess:
@@ -792,6 +812,7 @@ def cargo_build(p, state, force: bool = False) -> float | None:
     sha = git(p, "rev-parse", "HEAD")
     if not force and not rust_changed(p, state, sha):
         return None
+    budget_profile(p, [])
     t = time.monotonic()
     env = build_env(p, state)
     run(low_priority(["cargo", "build", "-j", str(jobs(state)), "--message-format=short", "--profile",
@@ -1161,7 +1182,7 @@ def remote_setup(args) -> int:
         if f"{os.environ.get('USER')} " not in sessions or "console" not in sessions:
             raise SystemExit(f"loop setup: {os.environ.get('USER')} has no GUI login session here; a side instance needs one")
         state["console_user"] = console
-        write_shim(p, args.cores)
+        ensure_shim(p, state)
         # Fresh: no clone yet, or a first setup that died before its checkout finished (an ssh drop mid-clone left
         # a .git with no tree and no submodules, and every later setup then skipped the checkout and failed on
         # missing scripts, then on an empty ghostty-next, 2026-12-09). The tree's own copy of this
@@ -1445,6 +1466,7 @@ CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
 SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
 INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
 TRY_KEEP_H = float(os.environ.get("LOOP_TRY_KEEP_H", "24"))
+PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
 SIDE_ROOT = Path.home() / "Library/Application Support/cmux-side"
 ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/disk-alarm.jsonl"
 
@@ -1551,6 +1573,80 @@ def trim_stale_deps(deps: Path, report: list) -> None:
         aside.rmdir()
 
 
+PROFILE_CACHES = ("deps", "incremental", "build", ".fingerprint", "examples")
+
+
+def entry_bytes(path: Path) -> int:
+    """Allocated bytes of one file or tree (st_blocks, as du counts), without a du process per entry."""
+    try:
+        st = path.lstat()
+    except OSError:
+        return 0
+    if not path.is_dir() or path.is_symlink():
+        return st.st_blocks * 512
+    total = 0
+    for root, dirs, files in os.walk(path):
+        for name in files + dirs:
+            try:
+                total += os.lstat(os.path.join(root, name)).st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
+    """The loop's own cargo profile (`try`) under a byte budget, least recently written first. Run at the start of
+    every cargo build and by keep-warm. LOOP_CARGO_CAP_GB bounds the whole target at 40 GiB and trim_stale_deps
+    only drops what no build wrote for 6 h, so a run of try builds an hour apart (each PR's crates under new
+    hashes) grew one slot's try/ well past its share on a Mac that had run out of disk, and its next try build
+    failed with ENOSPC. Over LOOP_PROFILE_CAP_GB, entries of deps/, incremental/, build/, .fingerprint/
+    and examples/ go oldest first until the profile is at 80% of the budget, moved aside as one folder and dropped;
+    cargo remakes any a later build needs. The profile's own binaries (cmux-tui, acpmux: what a running slot
+    app execs) are never touched. Returns the bytes freed."""
+    cap = (PROFILE_CAP_GB if cap_gb is None else cap_gb) * GIB
+    prof = cargo_out(p)
+    if cap <= 0 or not prof.is_dir():
+        return 0
+    entries = []
+    for sub in PROFILE_CACHES:
+        d = prof / sub
+        if not d.is_dir():
+            continue
+        for e in os.scandir(d):
+            try:
+                mtime = e.stat(follow_symlinks=False).st_mtime
+            except OSError:
+                continue
+            entries.append((mtime, Path(e.path)))
+    sized = [(m, path, entry_bytes(path)) for m, path in entries]
+    total = sum(b for _, _, b in sized) + sum(
+        f.stat().st_blocks * 512 for f in prof.iterdir() if f.is_file() and not f.is_symlink())
+    if total <= cap:
+        return 0
+    goal = cap * 0.8
+    aside = prof.with_name(f".{prof.name}-budget-{os.getpid()}")
+    freed = moved = 0
+    try:
+        aside.mkdir(exist_ok=True)
+        for _, path, size in sorted(sized, key=lambda r: r[0]):
+            if total - freed <= goal:
+                break
+            try:
+                os.rename(path, aside / f"{path.parent.name}--{path.name}")
+            except OSError:
+                continue
+            freed += size
+            moved += 1
+    except OSError as e:
+        report.append({"path": str(prof), "error": str(e)})
+        return 0
+    if moved:
+        drop(aside, f"cargo {prof.name} over {cap / GIB:g} GiB: {moved} least recently written entries", report)
+    else:
+        aside.rmdir()
+    return freed
+
+
 def trim_snapshots(p, report: list) -> None:
     """Keep the newest DerivedData base snapshot per seat; older ones are superseded."""
     snaps = p["cache"] / "snapshots"
@@ -1626,6 +1722,7 @@ def trim_disk(slots: list) -> dict:
                         not held(inactive)):
                     drop(inactive, f"inactive DerivedData over {INACTIVE_SEAT_KEEP_H:g} h old", report)
             if not held(p["cargo"]):
+                budget_profile(p, report)
                 trim_cargo(p, report)
     trim_cas(report)
     trim_tries(slots, report)
@@ -1758,8 +1855,75 @@ def window_title(slot: str) -> str:
     return f"cmux warm {slot}"
 
 
+# loop.py travels alone: warm-slot fetches this one file, and `remote` installs it on the slot Mac as
+# ~/.cache/cmux-loop/loop-HASH.py, so no scripts/measure/ sits beside it there. Reading the gate by its repo-relative
+# path made every lease die after the build with FileNotFoundError ~/.cache/measure/unattended_capture.py while the
+# slot read free (2026-12-09). The sibling gate answers when it is there (a checkout); otherwise this file's copy of
+# its rule does (tests/test_loop_lease.py's StandaloneCopy holds the two equal and runs loop.py alone).
+_CAPTURE_BYPASS_KEY = "forceBypassScreenCaptureAlert"
+_CAPTURE_MANAGED = Path("/Library/Managed Preferences/com.apple.applicationaccess.plist")
+
+
+def capture_gate_path() -> Path | None:
+    """scripts/measure/unattended_capture.py beside this file's checkout, or None when this copy travels alone."""
+    parents = SCRIPT.parents
+    gate = parents[1] / "measure/unattended_capture.py" if len(parents) > 1 else None
+    return gate if gate is not None and gate.is_file() else None
+
+
+def capture_refusal_inline(environ=None, managed: Path = _CAPTURE_MANAGED) -> str | None:
+    """unattended_capture.capture_refusal's rule, for a loop.py without scripts/measure/ beside it."""
+    import plistlib
+    env = os.environ if environ is None else environ
+    if (env.get("CMUX_CAPTURE_ATTENDED") or "").strip() == "1":
+        return None
+    if not any((env.get(name) or "").strip() not in ("", "0", "false") for name in ("CMUX_CI_JOB_ID", "GITHUB_ACTIONS", "CI")):
+        return None
+    try:
+        with Path(managed).open("rb") as stream:
+            if plistlib.load(stream).get(_CAPTURE_BYPASS_KEY) is True:
+                return None
+    except (OSError, ValueError, plistlib.InvalidFileException, AttributeError):
+        pass
+    return (f"unattended Mac without the MDM {_CAPTURE_BYPASS_KEY} restriction: a ScreenCaptureKit capture would leave "
+            f"macOS's screen-capture acknowledgement up with nobody to answer it (set CMUX_CAPTURE_ATTENDED=1 when a person "
+            "watches this screen)")
+
+
+def capture_refusal() -> str | None:
+    """scripts/measure/unattended_capture.py's verdict: on an unattended Mac without the MDM screen-capture bypass,
+    a Computer Use capture leaves macOS's acknowledgement up with nobody to answer it."""
+    gate = capture_gate_path()
+    if gate is None:
+        return capture_refusal_inline()
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("unattended_capture", gate)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.capture_refusal()
+
+
+def slot_unmet(p, state: dict) -> list[str]:
+    """What a lease of this slot needs and this Mac lacks. A ready slot with any reads `unhealthy` in status, never
+    free, and `lease` refuses it before taking the lease or building (exit 4: the caller tries the next slot)."""
+    unmet = []
+    if not (p["checkout"] / "scripts/cmux-next/side-instance.sh").is_file():
+        unmet.append(f"no scripts/cmux-next/side-instance.sh in {p['checkout']}")
+    try:
+        capture_refusal()
+    except Exception as e:  # noqa: BLE001 - any failure of the gate is the reason the lease would die later
+        unmet.append(f"the capture gate does not load ({type(e).__name__}: {e})"[:300])
+    return unmet
+
+
 def shot(p, slot: str, out_png: str) -> dict:
     t = time.monotonic()
+    try:
+        refused = capture_refusal()
+    except Exception as e:  # noqa: BLE001 - a broken gate skips the capture; it never takes the lease down
+        refused = f"capture gate failed ({type(e).__name__}: {e})"[:300]
+    if refused:
+        return {"ok": False, "path": out_png, "seconds": 0.0, "detail": refused, "skipped": True}
     res = side(p, "cli", side_name(slot), "--", "computer-use", "screenshot", "--out", out_png, "--window",
                window_title(slot), check=False, timeout=90)
     ok = res.returncode == 0 and Path(out_png).is_file() and Path(out_png).stat().st_size > 0
@@ -1809,12 +1973,34 @@ def fetch_target(p, args) -> tuple[str, str]:
 
 
 def remote_lease(args) -> int:
+    """A lease that dies after it was written gives the slot back: the capture gate's FileNotFoundError left the
+    lease file behind, so the slot read leased to a holder that had nothing for up to its TTL (2026-12-09)."""
+    try:
+        return _remote_lease(args)
+    except Exception as e:  # noqa: BLE001 - any crash after the lease was written must not keep the slot
+        p = slot_paths(args.slot)
+        with LeaseLock(p):
+            held = read_lease(p)
+            if held and held.get("id") == args.id:
+                write_lease(p, None)
+        print(json.dumps({"ok": False, "slot": args.slot,
+                          "error": f"lease {args.id} failed and was given back: {type(e).__name__}: {e}"[-800:]}))
+        return 1
+
+
+def _remote_lease(args) -> int:
     T = time.monotonic()
     p = slot_paths(args.slot)
     state = load_state(p)
     out: dict = {"ok": False, "slot": args.slot, "side": side_name(args.slot), "window": window_title(args.slot)}
     if not state.get("ready"):
         out["error"] = f"slot-{args.slot} is not set up"
+        print(json.dumps(out))
+        return EXIT_NONE_FREE
+    unmet = slot_unmet(p, state)
+    if unmet:
+        out.update(error=f"slot-{args.slot} is unhealthy: {'; '.join(unmet)}", unhealthy=unmet,
+                   next=f"scripts/cmux-next/loop setup HOST --slot {args.slot} (repairs it), or lease another slot")
         print(json.dumps(out))
         return EXIT_NONE_FREE
     now = time.time()
@@ -1882,7 +2068,8 @@ def remote_lease(args) -> int:
         out["shows_note"] = ("the app runs an older build with this commit's live patches or web code on top"
                              if applied.get("rung") in ("swift-live", "web-live", "rust-swap", "none") else
                              "the app's CMUXCommit is not the leased commit")
-    out["ok"] = bool(applied.get("ok") and h["ok"] and s["ok"])
+    # A capture the unattended-Mac gate skipped proves nothing either way; it does not fail a lease that built and answers.
+    out["ok"] = bool(applied.get("ok") and h["ok"] and (s["ok"] or s.get("skipped")))
     if args.release:
         # RFD 0152's Release row: that commit's published Release app beside the slot's (`cmux app try REF --beside`;
         # it never builds here, an open PR's head goes into a NIGHTLY copy instead).
@@ -1970,8 +2157,11 @@ def remote_status(args) -> int:
         if lease:
             lease["lapsed"] = (lease.get("expires_at") or 0) <= time.time()
         state["lease"] = lease
+        unmet = slot_unmet(p, state) if state.get("ready") else []
+        state["unhealthy"] = unmet or None
         state["state"] = ("leased" if lease and not lease["lapsed"] else
-                          "busy" if state.get("busy") else "free" if state.get("ready") and state["running"] is not False
+                          "busy" if state.get("busy") else "unhealthy" if unmet else
+                          "free" if state.get("ready") and state["running"] is not False
                           else "down" if state.get("ready") else "setup")
         state["mode"] = MODES.get((state.get("last") or {}).get("rung") or "", "incremental")
         state["app_path"] = state.get("app")
