@@ -40,7 +40,7 @@ final class SettingsWindowService: InternalPageProvider {
     }
 
     /// The page kept warm for the next open: made, loaded and drawn at rest, taken at the key (``KeptPage``).
-    private(set) lazy var kept = KeptPage(pool: services.pageHostPool, size: { [weak services] in services?.newTabSpares.targetPaneSize },
+    private(set) lazy var kept = KeptPage(pool: services.pageHostPool, quiet: { [weak services] in services?.inputDispatch.inputQuiet(for: $0) == true }, size: { [weak services] in services?.newTabSpares.targetPaneSize },
                                           make: { [weak services] route in services.flatMap { PageFactory(services: $0).settingsPage(route: route) } })
     /// Customize Menu… opens so far (``showMenus(_:)``).
     private var menusOpens = 0

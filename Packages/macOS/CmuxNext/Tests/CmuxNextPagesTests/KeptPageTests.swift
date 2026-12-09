@@ -8,11 +8,17 @@ import Testing
 /// The ask, 2026-12-08: "always keep a Settings tab warm so that cmd , is instant". Cmd-, claimed the pool's parked
 /// spare at the key: the tab showed 16 refreshes before its page did (film, a session of 1,500 workspaces), after
 /// the claim's round trip, the page's first reads and a frame at the pane's size. The page is now made, loaded and
-/// drawn at rest (``KeptPage``), and the key only takes it.
+/// drawn at rest (``KeptPage``), and the key only takes it. "Always": rest is quiet input alone, so terminals that
+/// print all the time do not hold it.
 @MainActor @Suite(.serialized) struct KeptPageTests {
-    /// What the test moves by hand: the app's activity, an open menu, the pane Cmd-, fills, and the pages made.
+    /// What the test moves by hand: the person's input, the app's activity (terminal output, frames), an open menu,
+    /// the pane Cmd-, fills, and the pages made.
     private final class Hands {
+        /// Whether the person's input has rested for the interval asked about.
+        var inputQuiet = true
         var activity: UInt64 = 0
+        /// Terminals print all the time: no two reads of the app's activity agree, so the pool's own deadline never passes.
+        var printing = false
         var menuOpen = false
         var paneSize: CGSize? = CGSize(width: 640, height: 480)
         var makes = 0
@@ -45,14 +51,18 @@ import Testing
             policy.idleInput = .milliseconds(5)
             let pool = PageHostPool(memoryPressure: MemoryPressureEvents(source: memory), policy: policy,
                                     options: SettingsOpensFromParkedSpareTests.settingsOptions,
-                                    activity: { hands.activity }, isTrackingMenu: { hands.menuOpen },
+                                    activity: {
+                                        if hands.printing { hands.activity += 1 }
+                                        return hands.activity
+                                    },
+                                    isTrackingMenu: { hands.menuOpen },
                                     engineDecision: { page, options in
                                         PageEnginePolicy(preference: webKitOnly ? .webkit : .chromium, chromiumAvailable: true)
                                             .decide(for: page, options: options)
                                     })
             pool.follow(window)
             let clock = ManualClock()
-            let kept = KeptPage(pool: pool, clock: clock, size: { hands.paneSize }) { [weak pool, weak window] route in
+            let kept = KeptPage(pool: pool, clock: clock, quiet: { _ in hands.inputQuiet }, size: { hands.paneSize }) { [weak pool, weak window] route in
                 guard let pool else { return nil }
                 hands.makes += 1
                 let routes = [PageRoute(prefix: "cmux.settings.", provider: provider)]
@@ -218,18 +228,19 @@ import Testing
         #expect(rig.provider.streams.count == before.streams, "the page subscribed again at its key: \(rig.provider.streams)")
     }
 
-    /// A page is made only at rest, by the pool's rule: not while anything happens in the idle interval, not under
-    /// an open menu, and again at rest after the one that waited was taken.
+    /// A page is made only at rest: not while the person acts in the idle interval, not under an open menu, and
+    /// again at rest after the one that waited was taken.
     @Test func aPageIsMadeOnlyAtRest() async throws {
         let rig = Rig()
         defer { rig.close() }
         try await rig.spareIsReady()
 
-        rig.hands.activity += 1 // input, a frame or terminal output inside the interval
+        rig.hands.inputQuiet = false // a key, a click or a scroll inside the interval
         try await rig.intervalPasses()
         try await rig.clock.waitForSleeper() // the deadline ran, and waits for the next interval
-        #expect(rig.hands.makes == 0 && rig.kept.page == nil, "a page was made while the app was busy")
+        #expect(rig.hands.makes == 0 && rig.kept.page == nil, "a page was made while the person was acting")
 
+        rig.hands.inputQuiet = true
         rig.hands.menuOpen = true
         try await rig.intervalPasses()
         try await rig.clock.waitForSleeper()
@@ -336,8 +347,8 @@ import Testing
         #expect(rig.hands.makes == makes && rig.kept.counts.madeAtKey == 0, "a reopen made a page")
     }
 
-    /// With no spare ready nothing is made ahead (no page loads cold for a key that may never come), and the open
-    /// makes its page at the key, as before.
+    /// With no spare ready, and a pool that expects no page, nothing is made ahead (no page loads cold for a key
+    /// that may never come), and the open makes its page at the key, as before.
     @Test func withNoSpareReadyNothingIsMadeAhead() async throws {
         let rig = Rig()
         defer { rig.close() }
@@ -349,6 +360,36 @@ import Testing
         #expect(rig.hands.makes == 1 && rig.kept.counts.madeAtKey == 1 && rig.kept.counts.taken == 0)
         rig.closeTab("tab", showing: opened)
         #expect(rig.kept.page === opened, "the page made at its key is not the one kept")
+    }
+
+    /// "Always" (2026-12-08): a session whose terminals print without a pause never rests by the pool's own rule,
+    /// which counts terminal output and frames, so the pool made no spare and Settings was made at the key every
+    /// time. The kept page's rest is quiet input alone: at it the spare is built, and at the next it is claimed, while
+    /// the terminals print. It costs one page made while they do. A key or a click inside the interval still holds it.
+    @Test func terminalsThatPrintAllTheTimeDoNotHoldThePageAndInputDoes() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.hands.printing = true
+        rig.pool.noteLikely() // the app expects a page; the pool's own deadline is armed and never passes
+        rig.kept.warm() // the launch's want
+
+        rig.hands.inputQuiet = false
+        try await rig.intervalPasses()
+        try await rig.clock.waitForSleeper() // the deadline ran, and waits for the next interval
+        #expect(rig.hands.makes == 0 && !rig.pool.isBuilding && rig.pool.spare == nil,
+                "a page was made, or its spare built, while the person was acting")
+
+        rig.hands.inputQuiet = true
+        try await rig.intervalPasses() // at rest by quiet input: no spare is ready, so it is built now
+        await rig.until { rig.pool.isSpareReady }
+        try #require(rig.pool.isSpareReady, "no spare was built while the terminals print: the pool's own rule held it")
+        #expect(rig.hands.makes == 0 && rig.kept.page == nil, "the spare's readiness made the page in its own turn")
+
+        let page = try await rig.rested() // claimed at the next rest
+        #expect(rig.pool.claims.last?.page == PageDescriptor.settings.id && rig.pool.claims.last?.spare == true,
+                "no Settings claim is listed while the terminals print: \(rig.pool.claims)")
+        #expect(rig.hands.makes == 1 && rig.kept.counts.madeAhead == 1 && rig.pool.holdsAhead)
+        #expect(rig.open("tab") === page && rig.kept.counts.madeAtKey == 0, "the key made its page in a session that prints")
     }
 
     /// What a page made ahead costs: it is the pool's one host (the spare it was), and no other is built until it

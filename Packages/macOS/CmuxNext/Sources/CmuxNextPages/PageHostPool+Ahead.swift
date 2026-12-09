@@ -42,6 +42,19 @@ extension PageHostPool {
         return true
     }
 
+    /// The page made ahead is wanted, its owner is at rest by its own rule (quiet input alone, ``KeptPage``) and no
+    /// spare is ready: the spare is built now. This pool's own deadline also waits for terminal output and frames
+    /// to stop, so a session whose terminals never pause got no spare, and its Settings page was made at the key.
+    /// Whatever else holds a build holds this one (``shouldBuild``, memory pressure, an open menu), and the spare's
+    /// readiness tells the owner (``onSpareReady``). It costs one page made while terminals print.
+    public func buildAhead() {
+        guard shouldBuild, !isTrackingMenu() else { return }
+        watchMemoryPressure()
+        guard memoryPressure.allowsWarming() else { return }
+        timer.cancel()
+        startBuild()
+    }
+
     /// Whether a host claimed ahead waits for its first show.
     public var holdsAhead: Bool { ahead != nil }
 

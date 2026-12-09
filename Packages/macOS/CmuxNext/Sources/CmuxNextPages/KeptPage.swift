@@ -6,10 +6,14 @@ import CmuxNextWakeups
 ///
 /// Cmd-, claimed the pool's parked spare at the key: the claim's round trip, the page's first reads, then a frame
 /// at the pane's size, with the pane holding what it showed. 16 refreshes from the tab to the page in a session of
-/// 1,500 workspaces (film 2026-12-08). All of that is now done at rest (``warm()``: the pool's own rule, so never
-/// in the launch's turn nor in a key's):
+/// 1,500 workspaces (film 2026-12-08). All of that is now done at rest (``warm()``), so never in the launch's turn
+/// nor in a key's. Rest is quiet input alone, the New Tab pool's rule: no key, click, drag or scroll for the pool's
+/// idle interval, and no menu open. Terminal output and frames do not hold it: the pool's own rule counts them, and
+/// a session whose terminals print without a pause never rested by it, so its Settings page was always made at the
+/// key. It costs one page made while terminals print.
 ///
-/// - The pool's ready spare is claimed ahead (``PageHostPool/claimingAhead(_:dropped:)``). The page reads its values
+/// - The pool's ready spare is claimed ahead (``PageHostPool/claimingAhead(_:dropped:)``); with none ready the pool
+///   builds one now (``PageHostPool/buildAhead()``) and it is claimed at the next rest. The page reads its values
 ///   then, and the subscriptions every open page has bring it each later change.
 /// - The page the next open takes waits in the target window, out of sight (``PageOffscreenParking``, where the New
 ///   Tab spare waits), at the size of the pane content that open fills, and draws there. The open moves it into its
@@ -43,6 +47,7 @@ public final class KeptPage {
     }
 
     private weak var pool: PageHostPool?
+    private let quiet: @MainActor (Duration) -> Bool
     private let size: @MainActor () -> CGSize?
     private let make: @MainActor (String?) -> PageWebView?
     /// A page a tab showed, kept since that tab closed: the next open's page.
@@ -54,16 +59,18 @@ public final class KeptPage {
     /// Where the next open's page waits and draws, in the pool's target window.
     let parking = PageOffscreenParking()
     private let timer: DemandTimer
-    private var activityMark: UInt64 = 0
     public private(set) var counts = Counts()
 
     /// - Parameters:
+    ///   - quiet: whether the person's input has rested for a time (the app's `inputQuiet(for:)`).
     ///   - size: the size of the pane content the next open fills (the target window's focused pane); nil when
     ///     there is none, and the page then waits out of any window and draws at its open.
     ///   - make: makes the page as an open does: a claim of the pool's spare, else a page made cold.
     public init(pool: PageHostPool?, clock: any Clock<Duration> = ContinuousClock(),
+                quiet: @escaping @MainActor (Duration) -> Bool,
                 size: @escaping @MainActor () -> CGSize?, make: @escaping @MainActor (String?) -> PageWebView?) {
         self.pool = pool
+        self.quiet = quiet
         self.size = size
         self.make = make
         timer = DemandTimer(owner: "KeptPage.warm", clock: clock)
@@ -72,30 +79,29 @@ public final class KeptPage {
     /// The page the next open is handed, if one waits.
     public var page: PageWebView? { kept ?? ahead }
 
-    /// A want of the next open's page: the pool's spare is ready, a page was taken or its tab closed, the pane the
-    /// open fills changed. Nothing is done here (it is called from a key's turn and from each frame of a divider
-    /// drag): the work runs once the app is at rest by the pool's rule, no expected activity for its idle interval
-    /// and no menu open.
+    /// A want of the next open's page: the launch's, the pool's spare is ready, a page was taken, dropped or its tab
+    /// closed, the pane the open fills changed. Nothing is done here (it is called from a key's turn and from each
+    /// frame of a divider drag): the work runs once the person's input has rested for the pool's idle interval with
+    /// no menu open.
     public func warm() {
         guard let pool, !timer.isScheduled else { return }
-        activityMark = pool.activity()
         timer.schedule(after: pool.policy.idleInput) { @MainActor [weak self] in self?.rested() }
     }
 
     private func rested() {
         guard let pool else { return }
-        guard !pool.isTrackingMenu(), pool.activity() == activityMark else { return warm() }
+        guard !pool.isTrackingMenu(), quiet(pool.policy.idleInput) else { return warm() }
         settle()
     }
 
-    /// At rest: makes the next open's page when none waits and the pool's spare is ready, and puts the one that waits
-    /// where it draws at the size that open gives it.
+    /// At rest: makes the next open's page when none waits (from the pool's ready spare, which is built now when
+    /// there is none), and puts the one that waits where it draws at the size that open gives it.
     func settle() {
         guard let pool else { return }
         if kept?.isClosed == true { kept = nil }
         if kept == nil, ahead == nil {
             ahead = pool.claimingAhead({ make(nil) }) { [weak self] in self?.aheadDropped() }
-            if ahead != nil { counts.madeAhead += 1 }
+            if ahead != nil { counts.madeAhead += 1 } else { pool.buildAhead() } // its readiness asks again (``warm()``)
         }
         guard let page, page.superview == nil || page.superview === parking, let content = pool.target?.contentView,
               let pane = size(), pane.width >= 1, pane.height >= 1 else { return }
@@ -164,9 +170,10 @@ public final class KeptPage {
         return other.value
     }
 
-    /// The pool dropped the page made ahead, or gave its host to another page's open.
+    /// The pool dropped the page made ahead, or gave its host to another page's open: the next one is wanted.
     private func aheadDropped() {
         ahead?.removeFromSuperview()
         ahead = nil
+        warm()
     }
 }

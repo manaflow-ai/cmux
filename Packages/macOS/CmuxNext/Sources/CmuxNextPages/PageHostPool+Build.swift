@@ -38,6 +38,12 @@ extension PageHostPool {
             scheduleBuild()
             return
         }
+        startBuild()
+    }
+
+    /// Builds the spare from here on, in turns of its own: at this pool's rest, or at the rest of the page made
+    /// ahead of its open (``buildAhead()``).
+    func startBuild() {
         building = true
         Task { @MainActor [weak self] in await self?.build() }
     }

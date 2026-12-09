@@ -103,6 +103,6 @@ extension AppServices {
                            fallback: { [weak self] window in self?.windows.controllers.compactMap(\.window).first { $0 !== window && $0.isVisible } })
         pageHostPool.onSpareReady = { [weak self] _ in self?.settingsWindow.kept.warm() } // Settings, made ahead of its key
         newTabSpares.onPaneLayoutChange = { [weak self] in self?.settingsWindow.kept.warm() } // and drawn at the size of the pane it opens in
-        pageHostPool.noteLikely()
+        pageHostPool.noteLikely(); settingsWindow.kept.warm() // the launch's want of Settings: made once input is quiet, whatever the terminals print
     }
 }
