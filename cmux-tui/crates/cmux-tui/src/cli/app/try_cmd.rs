@@ -745,11 +745,10 @@ fn find_app(
 
 /// The app around the running CLI, else the app around `CMUX_BUNDLED_CLI_PATH`: the CLI the rest
 /// of cmux resolves to (Resources/bin/cmux-claude-wrapper resolve_hook_cmux_bin, the shell
-/// integrations). A CLI run from a copy outside its app keeps its app this way: the fleet's
-/// Gatekeeper-wedge route (cmux-infra tools/codex_host_heal.sh, tools/acpmux-shim) runs a clone of
-/// NIGHTLY's own CLI while syspolicyd's verdict on the bundle path hangs every exec of it
-/// (2026-12-09, nine Macs). The variable only names which app; it grants nothing the caller could
-/// not do by running that app's CLI.
+/// integrations). A CLI run from a copy outside its app keeps its app this way: while macOS's
+/// policy daemon stalls on the bundle path, every exec of the bundled CLI waits in the kernel and
+/// a copy of the same signed CLI elsewhere still launches. The variable only names which app; it
+/// grants nothing the caller could not do by running that app's CLI.
 fn exe_app(exe: Option<&Path>, bundled_cli: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
     exe.and_then(crate::app_identity::containing_app_bundle).or_else(|| {
         let cli = Path::new(bundled_cli.filter(|cli| !cli.is_empty())?);

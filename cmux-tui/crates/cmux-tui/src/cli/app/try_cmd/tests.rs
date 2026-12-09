@@ -391,12 +391,12 @@ fn nightly_live_channel_takes_daemon_from_past_the_whole_app_floor() {
 #[test]
 fn a_cli_outside_its_app_finds_the_app_through_the_bundled_cli_path() {
     let nightly = "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux";
-    let clone = Path::new("/Users/u/.local/lib/cmux-gatekeeper/1-2-3/cmux");
+    let clone = Path::new("/Users/u/.local/lib/cmux-copy/cmux");
     let app = Some(PathBuf::from("/Applications/cmux NIGHTLY.app"));
     // The bundle's own CLI is its app, whatever the variable says.
     let stable = "/Applications/cmux.app/Contents/Resources/bin/cmux";
     assert_eq!(super::exe_app(Some(Path::new(nightly)), Some(stable.as_ref())), app);
-    // A clone outside the bundle (the Gatekeeper-wedge route) is the app the variable names.
+    // A copy outside the bundle is the app the variable names.
     assert_eq!(super::exe_app(Some(clone), Some(nightly.as_ref())), app);
     // Neither: no app, as before.
     assert_eq!(super::exe_app(Some(clone), None), None);
