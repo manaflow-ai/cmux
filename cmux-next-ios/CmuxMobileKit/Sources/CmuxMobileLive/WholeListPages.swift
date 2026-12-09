@@ -344,7 +344,15 @@ extension WorkspaceSync {
         }
         let still: Bool = changed.isEmpty && removed.isEmpty && order == nil && groups == nil
         fields.removeValue(forKey: "tree_revision")
-        if still, let snapshotRevision { fields["tree_revision"] = snapshotRevision }
+        // A daemon that says the catch-up's revision (read before the tree the delta was cut from):
+        // the joined tree with the delta is that tree, so it holds that revision, and the next list
+        // is `unchanged` instead of the whole tree again. Else only an empty catch-up keeps the
+        // snapshot's revision.
+        if let caught = delta["tree_revision"] as? String {
+            fields["tree_revision"] = caught
+        } else if still, let snapshotRevision {
+            fields["tree_revision"] = snapshotRevision
+        }
         if wrapped != nil { whole["data"] = fields } else { whole = fields }
         return (try? JSONSerialization.data(withJSONObject: whole)) ?? joined
     }

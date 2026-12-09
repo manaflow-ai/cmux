@@ -8,7 +8,6 @@ pub use crate::workspace_delta::WORKSPACE_LIST_DELTA_CAPABILITY;
 pub(crate) use crate::workspace_delta::{Delta, WorkspaceDeltaRing};
 
 use serde_json::Value;
-#[cfg(test)]
 use serde_json::json;
 #[cfg(test)]
 use std::sync::Arc;
@@ -31,6 +30,10 @@ pub(super) fn list_workspaces_reply_delta(
 ) -> anyhow::Result<Value> {
     // As with `known`: a branch switch reaches the tree through the background refresh.
     mux.revalidate_git_heads();
+    // Read before the tree: the tree the delta is cut from is at least this new, so a client
+    // that holds the catch-up's result at this revision reads the list again on the next
+    // `known`, never misses a change.
+    let revision = limit.then(|| mux.tree_revision());
     let mut reply = mux.workspace_delta.reply_or_stale(
         || mux.tree_revision(),
         || super::list_workspaces_reply(mux),
@@ -40,6 +43,14 @@ pub(super) fn list_workspaces_reply_delta(
     if limit {
         for row in reply.get_mut("changed").and_then(Value::as_array_mut).into_iter().flatten() {
             shape.apply(row);
+        }
+        // The catch-up after a snapshot's pages: the joined tree with this delta is the tree at
+        // `tree_revision`, so the client holds a revision and its next list is `unchanged`
+        // instead of the whole tree again.
+        if let (Some(revision), Some(fields)) = (revision, reply.as_object_mut())
+            && fields.get("delta") == Some(&json!(true))
+        {
+            fields.insert("tree_revision".into(), json!(revision));
         }
     }
     Ok(reply)

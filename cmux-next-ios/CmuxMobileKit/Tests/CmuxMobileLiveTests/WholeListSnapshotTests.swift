@@ -238,6 +238,16 @@ import Testing
         #expect(Self.data(merged)["tree_revision"] == nil)
     }
 
+    /// A catch-up that says its revision (a daemon that reads it before the tree the delta was cut
+    /// from): the merged tree holds it even when rows changed, so the next list is `unchanged`
+    /// rather than the whole tree read again.
+    @Test func aCatchUpWithItsRevisionIsHeldAtIt() throws {
+        let fields: [String: Any] = ["changed": [SnapshotDaemon.row(1)], "removed": [2], "tree_revision": "rev9"]
+        let merged = WorkspaceSync.mergeCatchUp(joined: Self.joined([0, 1, 2]), catchUp: Self.delta(fields), snapshotRevision: "rev")
+        #expect(Self.ids(merged) == [0, 1])
+        #expect(Self.data(merged)["tree_revision"] as? String == "rev9")
+    }
+
     @Test func mergeThatChangedNothingHoldsTheSnapshotRevision() throws {
         let merged = WorkspaceSync.mergeCatchUp(joined: Self.joined([0, 1, 2]), catchUp: Self.delta([:]), snapshotRevision: "rev")
         #expect(Self.ids(merged) == [0, 1, 2])

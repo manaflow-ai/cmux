@@ -144,6 +144,9 @@ fn changes_between_pages_neither_skip_nor_repeat_a_row_and_the_catch_up_ends_cur
         json!({"cmd": "list-workspaces", "limit": 100_000,
                "since": {"epoch": first["epoch"], "seq": first["seq"]}}),
     );
+    // The catch-up says the revision the joined tree with it is at: nothing changed since, so it
+    // is the daemon's revision now, and the phone's next `known` list is `unchanged`.
+    assert_eq!(catch_up["tree_revision"], json!(mux.tree_revision()), "{catch_up}");
     let mut caught_up = joined;
     merge(&mut caught_up, &catch_up);
     let now = run(&mux, json!({"cmd": "list-workspaces"}));
