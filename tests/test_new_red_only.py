@@ -63,6 +63,16 @@ class WrapperTest(unittest.TestCase):
         rc, out = self.run_pair(base, head)
         self.assertEqual(rc, 0, out)
 
+    def test_python_lane_colon_form_is_an_id_too(self):
+        # run_python_test_lane.py prints "FAILED: path (exit N)"; cmux#78334 (2026-12-09) found that form compared
+        # line by line, so a base run's setup lines and a head run's differed and read as a new red.
+        base = "Submodule 'g' registered for path 'g'\nFAILED: tests/test_a.py (exit 1)\n"
+        head = "ios-live: made sim-ABCD-1F2E\nFAILED tests/test_a.py (exit 1)\n"
+        self.assertEqual(self.run_pair(base, head)[0], 0)
+        rc, out = self.run_pair(base, head + "FAILED: tests/test_b.py (exit 1)\n")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("tests/test_b.py", out)
+
     def test_a_guard_the_base_passes_is_still_the_changes_red(self):
         rc, out = self.run_pair("FAILED tests/test_a.sh (exit 1)\n",
                                 "FAILED tests/test_a.sh (exit 1)\nFAILED tests/test_b.sh (exit 1)\n")

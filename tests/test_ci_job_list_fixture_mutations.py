@@ -460,6 +460,37 @@ class MatrixReadsNothingResolves(unittest.TestCase):
         self.assertEqual(workflow_jobs.runs_on_values(job), ({"}}"}, {"vars.LINUX_RUNNER"}))
 
 
+class EmbeddedMatrixReads(unittest.TestCase):
+    """A dot-form `matrix.KEY` inside a runs-on expression resolves per cell (cmux#73944's macos-matrix-vm picks
+    `matrix.i == 0 && needs.runner-preflight.outputs.vm_host_0 || ...`; never_blacksmith read `vm_host_N` without
+    a cell). A literal matrix gives the cells; a fromJSON matrix whose key is only compared with literals takes those
+    literals plus MATRIX_OTHER, so the fall-through is a cell too. Any other read of such a key stays unresolved."""
+
+    def test_a_literal_matrix_read_inside_an_expression_is_one_cell_per_value(self) -> None:
+        runs_on = "${{ matrix.os == 'mac' && 'macos-26' || 'cmux-linux' }}"
+        job = {"runs-on": runs_on, "strategy": {"matrix": {"os": ["mac", "linux"]}}}
+        self.assertEqual(workflow_jobs.expand_matrix(job, runs_on),
+                         ["${{ 'mac' == 'mac' && 'macos-26' || 'cmux-linux' }}",
+                          "${{ 'linux' == 'mac' && 'macos-26' || 'cmux-linux' }}"])
+        self.assertEqual(workflow_jobs.runs_on_values(job)[0], {"macos-26", "cmux-linux"})
+
+    def test_a_fromjson_key_compared_with_literals_takes_them_and_any_other(self) -> None:
+        runs_on = "${{ matrix.i == 0 && needs.a.outputs.h0 || matrix.i == 1 && needs.a.outputs.h1 }}"
+        job = {"runs-on": runs_on, "strategy": {"matrix": {"include": "${{ fromJSON(needs.a.outputs.route) }}"}}}
+        cells = workflow_jobs.expand_matrix(job, runs_on)
+        self.assertEqual(len(cells), 3)
+        self.assertTrue(cells[0].startswith("${{ 0 == 0 && "), cells)
+        self.assertTrue(cells[1].startswith("${{ 1 == 0 && "), cells)
+        self.assertIn(workflow_jobs.MATRIX_OTHER, cells[2])
+
+    def test_a_fromjson_key_read_any_other_way_stays_unresolved(self) -> None:
+        job = {"strategy": {"matrix": {"include": "${{ fromJSON(needs.a.outputs.route) }}"}}}
+        for runs_on in ("${{ matrix.i == 0 && 'a' || format('x-{0}', matrix.i) }}", "${{ matrix.i }}",
+                        "${{ matrix.i.label == 'a' && 'a' || 'b' }}"):
+            with self.subTest(runs_on=runs_on):
+                self.assertIsNone(workflow_jobs.expand_matrix({**job, "runs-on": runs_on}, runs_on))
+
+
 HERE = __name__
 # Fixtures whose fix added a guard rather than changed a reader: the guard as it was before (absent), per list.
 PRE_FIX_GUARDS = {

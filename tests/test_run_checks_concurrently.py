@@ -217,7 +217,7 @@ exec "$REAL_CAT" "$@"
             self.assertIn('fake_clock_install "$TMP/clock"', source)
 
 class APoolDeadlineEndsInAVerdict(unittest.TestCase):
-    """cmux#42669's checks job (job 132210422131, cmuxs-mac-mini-6-glaeda-3) was cancelled at its 35 min cap inside
+    """cmux#42669's checks job (job 132210422131, a fleet mini's runner 3) was cancelled at its 35 min cap inside
     "Tier routing": that step waited 8 min for its 7 background commands, which had run since 22:38:10, and the cap
     cancelled it at 23:05:55 with no line naming the command still running. A command past the pool's deadline
     stops, fails by name and says why, so the job reaches its verdict step before the cap."""

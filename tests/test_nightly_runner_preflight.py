@@ -393,9 +393,14 @@ class Wiring(unittest.TestCase):
 
     def test_the_judged_labels_match_decides_route(self) -> None:
         # #75070 folded vars.CI_NIGHTLY_MINI (set nowhere) out of decide's and the build's routes.
-        self.assertIn(f"vars.CI_NIGHTLY_ONLY_RUNNER || '{preflight.DEDICATED}'",
-                      workflow_jobs.single_runs_on(self.JOBS["decide"]))
-        self.assertNotIn("CI_NIGHTLY_MINI", workflow_jobs.single_runs_on(self.JOBS["decide"]))
+        decide = self.JOBS["decide"]
+        route = workflow_jobs.single_runs_on(decide)
+        if decide.get("needs") == "runner-preflight":
+            self.assertIn(f"vars.CI_NIGHTLY_ONLY_RUNNER || '{preflight.DEDICATED}'", route)
+        else:
+            self.assertIn(f"'refs/heads/nightly-next' && 'cmux-need-xl' || '{preflight.DEDICATED}'", route)
+            self.assertNotIn("vars.", route)
+        self.assertNotIn("CI_NIGHTLY_MINI", route)
 
 
 if __name__ == "__main__":
