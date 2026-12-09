@@ -3,10 +3,10 @@ import { createContext, useEffect, useRef, useState } from "react";
 import { renderFrameCSS } from "./renderBase";
 import { RENDER_FRAME_MIN_HEIGHT } from "./renderCall";
 
-/// The tallest a frame draws (RenderInline.tsx sends a taller page to the side panel).
-const EXPANDED_MAX_HEIGHT = 6000;
+/// The tallest a frame draws unless its caller passes `maxHeight` (RenderInline.tsx passes 6000).
+const EXPANDED_MAX_HEIGHT = 4000;
 const RENDER_FRAME_REPORTED_MIN_HEIGHT = 40;
-/// The page's own height is kept up to this, so a caller can tell a page past `EXPANDED_MAX_HEIGHT`.
+/// The page's own height is kept up to this, so a caller can tell a page past its drawn cap.
 const MEASURED_MAX_HEIGHT = 50_000;
 
 export type RenderActionPayload =
@@ -108,6 +108,8 @@ export function useRenderFrame(
     onAction?: (payload: RenderActionPayload) => Promise<void>;
     /// Rules after the base stylesheet (RenderInline.tsx's seamless margins).
     extraCss?: string;
+    /// The tallest the frame draws (default `EXPANDED_MAX_HEIGHT`).
+    maxHeight?: number;
   },
 ) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -116,6 +118,7 @@ export function useRenderFrame(
   const onActionRef = useRef(options?.onAction);
   onActionRef.current = options?.onAction;
   const extraCss = options?.extraCss;
+  const maxHeight = options?.maxHeight ?? EXPANDED_MAX_HEIGHT;
   const actionsEnabled = Boolean(options?.onAction);
   const actionPending = useRef(false);
 
@@ -151,7 +154,7 @@ export function useRenderFrame(
         if (actionPending.current) return;
         const measured = Math.max(RENDER_FRAME_REPORTED_MIN_HEIGHT, Math.ceil(message.height));
         setRawHeight(Math.min(MEASURED_MAX_HEIGHT, measured));
-        setHeight(Math.min(EXPANDED_MAX_HEIGHT, measured));
+        setHeight(Math.min(maxHeight, measured));
       } else if (message.type === "cmux-render-action") {
         const handler = onActionRef.current;
         if (!handler || !actionToken || message.token !== actionToken || actionPending.current) return;
@@ -168,7 +171,7 @@ export function useRenderFrame(
     };
     addEventListener("message", onMessage);
     return () => removeEventListener("message", onMessage);
-  }, [html, actionsEnabled, extraCss]);
+  }, [html, actionsEnabled, extraCss, maxHeight]);
   return {
     frame,
     height: reportedHeight ?? RENDER_FRAME_MIN_HEIGHT,

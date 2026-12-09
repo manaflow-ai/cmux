@@ -12,8 +12,10 @@ public nonisolated struct PageArtifactFrame {
     static let host = "cmux.render"
     public static let parentIDs: Set<String> = ["cmux.agent", "cmux.artifacts"]
     public static let prefix = "__artifact"
+    /// Every page's shared chunks. The frame is no longer a path of its parents (it is served on
+    /// `cmux.render` alone), so a parent's `__artifact` path is not dynamic and answers nothing.
     public static func extraDynamicPrefixes(for pageID: String) -> Set<String> {
-        parentIDs.contains(pageID.lowercased()) ? ["__shared", prefix] : ["__shared"]
+        ["__shared"]
     }
     static let path = "/__artifact"
     static let csp = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors cmux-page://cmux.agent cmux-page://cmux.artifacts"

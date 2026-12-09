@@ -1,6 +1,7 @@
 // A render card for a reply's ```cmux-render fence and the gallery (renderCall.ts): the agent's HTML,
 // live, in the isolated offline artifact frame (`cmux-agent://render/artifact` or
-// `cmux-page://cmux.render/__artifact`). A render tool call draws inline instead (RenderInline.tsx).
+// `cmux-page://cmux.render/__artifact`), and a render tool call's card in the WebKit pane. A `cmux.agent`
+// chat draws a render tool call inline instead (RenderInline.tsx).
 // The frame is an origin of its own, sandboxed without same-origin, so the HTML cannot reach the
 // pane, its bridge or acpmux; its policy allows no network connection. The frame asks for the HTML
 // once it loads and reports its height; the card grows to it, up to a cap a reader can lift.
@@ -11,9 +12,8 @@ import { useT } from "../i18n";
 import { ArtifactContext } from "./artifactPreview";
 import { ChevronDown, Expand, PlayTriangle } from "./icons";
 import "./cardFit.css";
-import type { AcpmuxActivity } from "../model";
 import { ranRenders, rememberRanRender, renderRunKey, RenderActionContext, useRenderFrame } from "./renderFrame";
-import { RenderPages, renderCall, type RenderCall } from "./renderCall";
+import type { RenderCall } from "./renderCall";
 import { renderFrameURL } from "./renderCardModel";
 /// The tallest a card draws until the reader expands it.
 const COLLAPSED_MAX_HEIGHT = 560;
@@ -117,16 +117,4 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
       )}
     </div>
   );
-}
-
-/// A render tool call's card (renderCall.ts `renderPages`). A call that starts a card draws it with the
-/// card's latest page (cx-ncc.94); an update that joined an earlier card draws nothing of its own. Each
-/// page is its own card instance, so a new page waits for Run like any other.
-export function RenderToolCard({ tool }: { tool: NonNullable<AcpmuxActivity["tool"]> }) {
-  const pages = useContext(RenderPages);
-  const { sessionId } = useContext(RenderActionContext);
-  const page = pages?.get(tool.id);
-  if (page && page.first !== tool.id) return null;
-  const shown = page?.calls.at(-1) ?? renderCall(tool);
-  return shown ? <RenderCard key={`${sessionId ?? ""}:${shown.html}`} call={shown} card={page?.first} /> : null;
 }
