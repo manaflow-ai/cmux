@@ -29,8 +29,12 @@ extension BrowserChromeView {
             tab.load(url)
         case .didEndEditing(.open(let url, let disposition)):
             onOpenURL.map { $0(url, disposition) } ?? tab.load(url)
+        case .didOpenInBackground(let url):
+            onOpenURL.map { $0(url, .newBackgroundTab) } ?? tab.load(url)
         case .didEndEditing(.keyword(let extensionID, let text, let disposition)):
             provider?.omniboxKeywordEntered(extensionID, text: text, disposition: disposition)
+        case .didEnterKeywordInBackground(let extensionID, let text):
+            provider?.omniboxKeywordEntered(extensionID, text: text, disposition: .newBackgroundTab)
         case .didEndEditing(.switchToTab(let key)):
             addressBar.suggestionEngine.revealTab(key)
         case .didEndEditing(.cancel), .didEndEditing(.blur):

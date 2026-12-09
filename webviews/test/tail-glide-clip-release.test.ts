@@ -259,7 +259,7 @@ describe("tail glide clip release", () => {
 
 // No glide starts out of the view (cmuxterm-hq docs/design/transcript-animation-rules.md: "An animation
 // plays only for a change the reader caused or is looking at, and only where the reader can see it").
-// Leo, 2026-11-22: "some bullshit ABOVE folds...? and plays an animation!?". The fold fuzzer's stray
+// Leo, 2026-11-22: "some nonsense ABOVE folds...? and plays an animation!?". The fold fuzzer's stray
 // sweep (scripts/fold-fuzz.ts --sweep --look wipe) found tail glides and their clips starting on rows
 // outside the scroller's box: a row out of the view is drawn at its place at once, and never clipped.
 describe("tail glide out of view", () => {

@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextDevices
 import Observation
@@ -114,8 +115,9 @@ final class MacScreenCardView: MacScreenThemedView {
         background.frame = bounds
     }
 
+    private var tracking: CancellableTracking.Held? // the armed tracking below; ends with the view
     private func render() {
-        let next = withObservationTracking { () -> Shown in
+        let (next, registration) = CancellableTracking.track { () -> Shown in
             var next = Shown(card: model.card, name: model.name, failedDetail: Self.failedDetail(model.card, model), look: model.viewerLook, setup: Self.setup(model))
             next.retriesOnItsOwn = model.retriesOnItsOwn(next.card)
             if next.look.style.cardLayout == .fullPane { next.linkConnected = model.session?.linkConnected ?? false }
@@ -123,6 +125,7 @@ final class MacScreenCardView: MacScreenThemedView {
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.render() }
         }
+        tracking = registration.held
         guard next != shown else { return }
         shown = next
         let heldKeyboard = paneHoldsKeyboard

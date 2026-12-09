@@ -64,8 +64,16 @@ const HEADER: usize = 5;
 mod quiet;
 #[cfg(test)]
 pub(crate) use quiet::IDLE_KEEPALIVE;
-use quiet::serving;
-pub(crate) use quiet::{KeepaliveTick, PAUSING_NOTE, announce_pausing, keepalive_tick};
+#[cfg(all(test, acpmux_tests_rest))]
+use quiet::close_idle_dialers;
+use quiet::{dialing, serving};
+pub(crate) use quiet::{
+    KeepaliveTick, PAUSING_NOTE, announce_pausing, close_idle_dialer_circuits, keepalive_tick,
+};
+
+/// The refusal of an acpmux stream by a daemon that handed its listeners to the one replacing it
+/// (RFD 0082 path 5). Its kept circuit closes once that daemon registered the slot.
+pub(crate) const HANDED_OVER: &str = "service.handed_over";
 
 /// Each stream's credit: bytes a sender may have in flight before the receiver wrote them on.
 pub(crate) const WINDOW_BYTES: u32 = 256 * 1024;
@@ -228,19 +236,6 @@ impl Mux {
         self.heard().elapsed()
     }
 
-    /// Whether the circuit ended under its dialer, not by the dialer's choice: the carrier opens
-    /// it again rather than leave the next dial a whole new handshake.
-    /// Not while the far machine is paused ([`Self::far_pausing`]): the reopen would wake it,
-    /// and the next real dial opens a circuit anyway.
-    pub(crate) fn wants_reopen(&self) -> bool {
-        self.is_closed() && self.reopen.load(Ordering::SeqCst) && !self.far_pausing()
-    }
-
-    /// Whether the far machine said it is pausing and nothing came from it since.
-    pub(crate) fn far_pausing(&self) -> bool {
-        self.far_pausing.load(Ordering::SeqCst)
-    }
-
     /// Hold the circuit: no idle close and no idle give-up on reopen (`hub_carrier_hold.rs`).
     pub(crate) fn hold(&self) {
         self.held.store(true, Ordering::SeqCst);
@@ -288,6 +283,21 @@ impl Mux {
 
     /// Close the circuit and end every stream on it (their readers see the end, their writers an
     /// error, an open waiting on its answer an error).
+    /// Waits, at most `bound`, for the circuit to close: true once it has.
+    pub(crate) async fn closed_within(&self, bound: Duration) -> bool {
+        let closed = async {
+            loop {
+                let next = self.closing.notified();
+                if self.is_closed() {
+                    return;
+                }
+                next.await;
+            }
+        };
+        // timeout: the caller's bound (`handover::HANDOVER_BOUND`).
+        tokio::time::timeout(bound, closed).await.is_ok()
+    }
+
     pub(crate) async fn close(&self) {
         if self.closed.swap(true, Ordering::SeqCst) {
             return;
@@ -541,6 +551,19 @@ impl Mux {
                 }
                 Err(refusal) => refuse(refusal).await,
             },
+            // A daemon that handed its listeners to the one replacing it (RFD 0082 path 5)
+            // takes no new acpmux stream: one would ride this daemon's circuit to the listener
+            // and end with it as it exits, mid-handshake. The dialer, refused so, waits for this
+            // circuit to close (`HubCarrier::dial_acpmux`): the relay keeps this daemon's
+            // registration until the next one's replaces it, so a fresh circuit before then
+            // would reach this daemon too.
+            Ok(CircuitService::Acpmux) if incoming.carrier.handover.on() => {
+                refuse(ServiceRefusal::new(
+                    HANDED_OVER,
+                    "this daemon handed its listeners to the one replacing it",
+                ))
+                .await
+            }
             // The acpmux listener, reached as a plain circuit with no hello reaches it: the
             // peer link and its hub probe ride the pair's one kept circuit.
             Ok(CircuitService::Acpmux)
@@ -764,8 +787,9 @@ impl Mux {
                 return;
             }
             let quiet = self.quiet_for() >= idle;
-            // A paused far machine hears nothing from here: no ping, and its silence is no death.
-            let tick = if self.far_pausing() {
+            // A paused far machine hears nothing from here, and while this machine is pausing
+            // (`pause_quiet.rs`) no outbound keepalive leaves either.
+            let tick = if self.far_pausing() || crate::pause_quiet::quiet() {
                 KeepaliveTick::Wait
             } else {
                 // A held circuit is pinged like a busy one: it exists so the next dial finds it
@@ -832,6 +856,7 @@ pub(crate) fn start_dialer(
     idle: Duration,
 ) -> (Arc<Mux>, HelloAnswer) {
     let mux = Mux::new(link, Role::Dialer, stats);
+    dialing(&mux);
     let (said, answer) = oneshot::channel();
     *mux.hello.lock().unwrap_or_else(|e| e.into_inner()) = Some(said);
     scope().spawn_named("hub carrier kept circuit reader", mux.clone().read(None));

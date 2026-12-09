@@ -19,8 +19,12 @@ pub(super) const IDLE_DIAL_WAIT: std::time::Duration = std::time::Duration::from
 
 /// The peer request `m` with `params` is for, when it is one: a chat there, or its trust.
 fn target_peer(hub: &Hub, m: &str, params: &Value) -> Option<Arc<crate::peer::Peer>> {
-    if let Ok(Some(name)) = super::peer_forward::trust_peer(m, params) {
-        return hub.peer_by_name(name);
+    match super::peer_forward::trust_peer(m, params) {
+        Ok(Some(name)) => {
+            return super::peer_forward::explicit_trust_target(hub, name, params).ok();
+        }
+        Err(_) => return None,
+        Ok(None) => {}
     }
     if !super::peer_forward::names_a_session(m) {
         return None;

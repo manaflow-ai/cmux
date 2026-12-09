@@ -9,7 +9,8 @@ import Foundation
 @MainActor
 public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, WorkspaceArrangementBackend, NotificationClearing, WorkspaceGroupBackend,
     AgentChatsBackend, WorkspacePaneBackend, TerminalChatBackend {
-    private weak var coordinator: LiveCoordinator?
+    /// Internal so this backend's other files (LiveMacFolders.swift) reach the Macs' links.
+    weak var coordinator: LiveCoordinator?
 
     public init(coordinator: LiveCoordinator) {
         self.coordinator = coordinator
@@ -299,6 +300,9 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
     }
     public func updateGroup(_ group: MacWorkspaceGroup, on macID: String, name: String?, color: WorkspaceColor?, collapsed: Bool?) async throws {
         try await backend(macID).updateGroup(group, on: macID, name: name, color: color, collapsed: collapsed)
+    }
+    public func clearGroupColor(_ group: MacWorkspaceGroup, on macID: String) async throws {
+        try await backend(macID).clearGroupColor(group, on: macID)
     }
     public func deleteGroup(_ group: MacWorkspaceGroup, on macID: String) async throws {
         try await backend(macID).deleteGroup(group, on: macID)

@@ -25,7 +25,9 @@ import type { VmCreateWait } from "../services/vms/createWait";
 const USER_ID = "user-park";
 const TEAM_ID = "team-park";
 const ON = { CMUX_VM_PAUSED_ADDRESS_RELEASE_HOURS: "24" };
-const NOW = Date.parse("2026-11-28T12:00:00Z");
+// Real time, not a fixed date: resumeVm reads the clock for the free-access window, so a fixed NOW aged the
+// rows out of it (VmFreeAccessExpiredError on feat-cmux-next from 2026-12-03).
+const NOW = Date.now();
 const LONG_AGO = new Date(NOW - 48 * 3_600_000);
 
 // A /29 holds 6 addresses, so six paused machines fill it.

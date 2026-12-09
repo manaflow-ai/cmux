@@ -413,7 +413,7 @@ public final class WebBundleServedViews {
         guard !views.isEmpty else { return }
         let pages = PageRegistry.pages()
         for webView in views {
-            guard let page = pages.first(where: { $0.webKitView === webView }) else {
+            guard let page = pages.first(where: { $0.webKitViewIfLoaded === webView }) else {
                 // An agent chat's pane (not a page view): the same hand-off and still (WebViewSwap.swift).
                 // task-owner: one swap per view; it ends with the view's restored frame or its cover limit
                 Task { await WebViewSwap.reload(webView) }

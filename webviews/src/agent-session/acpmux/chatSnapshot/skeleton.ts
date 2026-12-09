@@ -109,9 +109,25 @@ export function drawSkeleton(doc: Document, copy: ParentNode, prompt: HTMLElemen
     if (placeholder) placeholder.style.visibility = typed ? "hidden" : "";
     doc.documentElement.toggleAttribute(SNAPSHOT_TYPED_ATTRIBUTE, typed);
   });
+  // Track IME composition so `handOverSkeleton` never unmounts this field mid-composition.
+  let composing = false;
+  field.addEventListener("compositionstart", () => {
+    composing = true;
+    field.dataset.cmuxComposing = "1";
+  });
+  field.addEventListener("compositionupdate", () => {
+    composing = true;
+    field.dataset.cmuxComposing = "1";
+  });
+  field.addEventListener("compositionend", () => {
+    composing = false;
+    delete field.dataset.cmuxComposing;
+  });
   // It never sends: Enter is held, a line only with Shift. The live composer sends once it is up.
   field.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) event.preventDefault();
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !composing) {
+      event.preventDefault();
+    }
   });
   doc.body.appendChild(field);
   const active = doc.activeElement;

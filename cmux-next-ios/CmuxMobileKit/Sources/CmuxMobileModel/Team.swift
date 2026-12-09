@@ -156,14 +156,35 @@ public struct MacDevice: Identifiable, Hashable, Sendable, Codable {
     /// build of one account on one Mac. Lists do not group by it (``MacRoster``
     /// lists each build as its own Mac). Nil when the Mac never said (an older host).
     public var machineID: String?
+    /// Why the Mac is offline, as it said before it let go (``MacOfflineReason``); nil while it is
+    /// online and for a Mac that went away without saying.
+    public var offlineReason: MacOfflineReason?
 
     public init(id: String, name: String, isOnline: Bool, lastSeenAt: Date? = nil, ownerUserID: String? = nil,
-                machineID: String? = nil) {
+                machineID: String? = nil, offlineReason: MacOfflineReason? = nil) {
         self.id = id
         self.name = name
         self.isOnline = isOnline
         self.lastSeenAt = lastSeenAt
         self.ownerUserID = ownerUserID
         self.machineID = machineID
+        self.offlineReason = offlineReason
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, isOnline, lastSeenAt, ownerUserID, machineID, offlineReason
+    }
+
+    /// A snapshot from an older build has no reason, and one from a newer build may name a reason this
+    /// build does not know: both read as none, never as a snapshot that fails to load.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        isOnline = try c.decode(Bool.self, forKey: .isOnline)
+        lastSeenAt = try c.decodeIfPresent(Date.self, forKey: .lastSeenAt)
+        ownerUserID = try c.decodeIfPresent(String.self, forKey: .ownerUserID)
+        machineID = try c.decodeIfPresent(String.self, forKey: .machineID)
+        offlineReason = MacOfflineReason(wire: try? c.decodeIfPresent(String.self, forKey: .offlineReason))
     }
 }

@@ -228,8 +228,6 @@ keyed! {
     AgentHomeParams: ["sessionId"];
     /// `_acpmux/agent_home_resolve`.
     AgentHomeResolveParams: ["sessionId", "accept", "drop"];
-    /// `_acpmux/prompt_coach`.
-    PromptCoachParams: ["sessionId", "coachId"];
     PullRequestActionParams: ["sessionId", "url", "headSha", "action"];
     /// `_acpmux/btw`.
     BtwParams: ["sessionId", "question", "model", "inline", "targetHarness"];

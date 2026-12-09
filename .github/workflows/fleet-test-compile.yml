@@ -50,7 +50,7 @@ name: fleet test-compile
 # targets.
 #
 # Since 2026-11-21 a pull request runs it only with the full-ci label. Leo,
-# 2026-11-21: "id rather we simply cut shit now and revisit later." Each run
+# 2026-11-21: "id rather we simply cut stuff now and revisit later." Each run
 # held a Mac gateway runner while its client waited on the Linux pool: 132
 # runner-hours a day over 11-13..21 (ci-dash's Mac job log, 4,393 jobs at a
 # median 0.01 cores), the largest share of the Mac runner time spent waiting.
@@ -62,7 +62,7 @@ name: fleet test-compile
 # to run it on every same-repository pull request again.
 
 # Cut from pull requests on 2026-11-21 (ci-time-map: advisory, read by nothing; ~6.9k fleet runner-min a day,
-# when it held a Mac gateway runner on every push). Leo, 2026-11-21: "id rather we simply cut shit now and revisit
+# when it held a Mac gateway runner on every push). Leo, 2026-11-21: "id rather we simply cut stuff now and revisit
 # later." Revisited 2026-11-28: with nothing compiling a pull request's CmuxNext test targets, #63900 and #64065
 # merged test targets that did not compile, 40 minutes apart, and every CmuxNext compile check after them was red
 # until cmux#65314. It now runs on the land tier only (a pull request labeled ready-to-land, or a push to one),
@@ -102,7 +102,7 @@ jobs:
     # A pull request does not compile Swift test targets on the fleet. The tip compile does, after the merge.
     if: ${{ github.event_name == 'pull_request' && github.event_name == 'workflow_dispatch' && github.repository_owner == 'manaflow-ai' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-land') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && github.event.label.name != 'ready-to-land' || github.event.action == 'unlabeled')) }}
     # Blacksmith, behind the fork branch, so a GitHub billing block cannot stop it (tests/test_ci_self_hosted_guard.sh).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       contents: read
       checks: read    # the carry step reads the previous head's fleet/test-compile check runs
@@ -203,7 +203,7 @@ jobs:
     name: fleet/test-compile
     needs: plan
     # A Linux runner reads the controller's verdict; no Mac waits on the pool (2026-11-25).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       contents: read
     # The read waits up to 3600 s for the pool's compile (a cold build of a purged package took over 55 minutes).

@@ -216,28 +216,28 @@
       "owner": "cloud:TeamDO",
       "class": "read",
       "risk": "read",
-      "digest": "e4c76e9eee176516"
+      "digest": "0fa2804e0d5c84e1"
     },
     "team.policy.history": {
       "source": "cloud",
       "owner": "cloud:TeamDO",
       "class": "read",
       "risk": "read",
-      "digest": "a224b6c7efd9c25f"
+      "digest": "aeed5ef46886426b"
     },
     "team.policy.rollback": {
       "source": "cloud",
       "owner": "cloud:TeamDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "7a15ae2fe8d4c3f0"
+      "digest": "26161c0ef6fef6ec"
     },
     "team.policy.update": {
       "source": "cloud",
       "owner": "cloud:TeamDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "9b43dc446aa21fa7"
+      "digest": "9cfa9b897ecfa688"
     },
     "team.provider_key.remove": {
       "source": "cloud",

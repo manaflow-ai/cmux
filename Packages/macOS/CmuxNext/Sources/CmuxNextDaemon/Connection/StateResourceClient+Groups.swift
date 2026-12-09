@@ -54,8 +54,12 @@ extension StateResourceClient {
     }
 
     /// Closes every member tab.
-    public func closeTabGroup(_ group: String) async throws {
-        try await stateMutation("tab_group.close", ["tab_group": .string(group)])
+    public func closeTabGroup(_ group: String, closeSizing: CloseSizingPolicy? = nil) async throws {
+        var params: [String: JSONValue] = ["tab_group": .string(group)]
+        if let closeSizing, await ExtraWire.supports(.closeSizingPolicy, on: connection) {
+            params["close_sizing"] = .object(["even": .bool(closeSizing.even), "fit_columns": .bool(closeSizing.fitColumns)])
+        }
+        try await stateMutation("tab_group.close", params)
     }
 
     // MARK: Screens

@@ -83,6 +83,16 @@ pub fn verdict(answer: &Answer, object: Option<&Map<String, Value>>) -> Verdict 
     Verdict::Refused { code, reason }
 }
 
+/// Names in `reply` the chat's agent `link agent preflight` named (its `agent`), whatever the
+/// verdict: the app picks the login the move carries by it, not by the tab's record, which a chat
+/// started from the CLI leaves without one (a Codex chat carried a Claude login, 2026-12-05).
+pub fn name_agent(object: Option<&Map<String, Value>>, reply: &mut Map<String, Value>) {
+    let agent = object.and_then(|object| object.get("agent")).and_then(Value::as_str);
+    if let Some(agent) = agent.filter(|agent| !agent.is_empty()) {
+        reply.insert("agent".into(), Value::String(agent.to_owned()));
+    }
+}
+
 #[cfg(test)]
 #[path = "target_ask_tests.rs"]
 mod tests;

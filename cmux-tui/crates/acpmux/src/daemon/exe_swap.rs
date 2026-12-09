@@ -179,7 +179,9 @@ pub(crate) fn same_build(installed: &Path) -> bool {
     }
 }
 
-/// Whether `a` and `b` hold the same bytes; false when either cannot be read.
+/// Whether `a` and `b` hold the same bytes; false when either cannot be read. Only Linux reads
+/// its own executable this way (`same_build`).
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn same_bytes(a: &Path, b: &Path) -> bool {
     use std::io::Read as _;
     let (Ok(mut fa), Ok(mut fb)) = (std::fs::File::open(a), std::fs::File::open(b)) else {

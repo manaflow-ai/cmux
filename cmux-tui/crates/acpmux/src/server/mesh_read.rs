@@ -42,6 +42,9 @@ use std::time::Duration;
 #[path = "mesh_read_parts.rs"]
 pub(crate) mod parts;
 
+#[path = "mesh_read_mirror.rs"]
+pub(crate) mod mirror;
+
 #[path = "mesh_read_wait.rs"]
 pub(crate) mod hub_wait;
 
@@ -104,6 +107,7 @@ const EVENT_PARAMS: &[&str] = &[
     "recordMaxBytes",
     "match",
     "promptIndex",
+    "includeReplies",
     "subagent",
     "waitLogs",
 ];
@@ -439,7 +443,19 @@ pub(crate) async fn forward(
         return Some(settle(conn, device.as_deref(), reply));
     }
     let reply = if READ_METHODS.contains(&m) {
-        read_shared(hub, mesh, host, rest, m, params).await
+        // An older page read before with this daemon's own identity is answered from its copy
+        // (`mesh_read_mirror.rs`); a device's read always goes to the hub.
+        let kept = device.is_none().then(|| mirror::Key::of(host, rest, m, params)).flatten();
+        match kept.as_ref().and_then(|key| hub.mesh_read_flights.mirror.get(key)) {
+            Some(page) => Ok(page),
+            None => {
+                let reply = read_shared(hub, mesh, host, rest, m, params).await;
+                if let (Some(key), Ok(reply)) = (&kept, &reply) {
+                    hub.mesh_read_flights.mirror.keep(params, key, reply);
+                }
+                reply
+            }
+        }
     } else {
         read(mesh.as_ref(), host, rest, m, params).await
     };
@@ -725,6 +741,14 @@ async fn read_body(
     Ok(reply)
 }
 
+/// The hub's reads of chats only the hub reaches (`Hub::mesh_read_flights`): one network read
+/// shared by callers while it is in flight, and the older pages kept once read (`mirror`).
+#[derive(Default)]
+pub(crate) struct Reads {
+    flights: crate::single_flight::SingleFlight<ReadKey, Result<Value, RpcError>>,
+    pub(crate) mirror: mirror::Mirror,
+}
+
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub(crate) struct ReadKey {
     client: usize,
@@ -751,6 +775,7 @@ async fn read_shared(
         body: body(m, params),
     };
     hub.mesh_read_flights
+        .flights
         .run(request.clone(), || async move {
             read_body(mesh.as_ref(), &request.host, &request.session, request.body).await
         })

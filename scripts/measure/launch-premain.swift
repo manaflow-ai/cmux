@@ -240,8 +240,17 @@ case "stub":
     while now() - started < 5000 { if waitpid(pid, &status, WNOHANG) == pid { exited = true; break }; usleep(500) }
     let wall = now() - started
     if !exited { kill(pid, SIGKILL); waitpid(pid, &status, 0) }
-    emit(["label": args[3], "mode": "stub", "file": (args[2] as NSString).lastPathComponent, "wall_ms": round1(wall),
-          "exited": exited, "system_pageins": systemPageins() - sysBefore, "resident_before": fraction(before)])
+    var row: [String: Any] = ["label": args[3], "mode": "stub", "file": (args[2] as NSString).lastPathComponent,
+        "wall_ms": round1(wall), "exited": exited,
+        "system_pageins": systemPageins() - sysBefore, "resident_before": fraction(before)]
+    if !exited {
+        row["timed_out"] = true
+    } else if status & 0x7f == 0 {
+        row["exit_status"] = Int((status >> 8) & 0xff)
+    } else {
+        row["exit_signal"] = Int(status & 0x7f)
+    }
+    emit(row)
 
 case "exec":
     guard args.count >= 5 else { usage() }

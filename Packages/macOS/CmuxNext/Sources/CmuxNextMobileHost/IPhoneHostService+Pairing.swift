@@ -366,12 +366,15 @@ extension IPhoneHostService {
         pushListedPhones()
     }
 
-    /// The paired phones the account lists get their own acpmux credential (their Full-access
-    /// setting); every other phone's record is revoked. Until the account's list is read (or
-    /// connections are off), none gets one and none is revoked for being unlisted.
+    /// Every paired phone gets its own acpmux credential (its Full-access setting, on by default),
+    /// whether or not the account's phone list has been read
+    /// (``MobileHostPairedDevices/credentialed(connections:signedIn:)``); every other phone's record
+    /// is revoked. With connections off none gets one. Before the pairings or the setting are
+    /// read, none gets one and none is revoked.
     func pushListedPhones() {
         let paired = pairedStore.current ?? MobileHostPairedDevices(userID: "")
-        approverSync?.updatePhones(paired: Set(paired.hostdDevices.map(\.id)),
-                                   listed: phonesKnown ? paired.listed(in: knownPhones) : nil)
+        let listed = pairedStore.current == nil ? nil
+            : paired.credentialed(connections: allowedRead ? allowed : nil, signedIn: account != nil)
+        approverSync?.updatePhones(paired: Set(paired.hostdDevices.map(\.id)), listed: listed)
     }
 }

@@ -274,3 +274,48 @@ fn a_steer_read_after_a_carry_names_it() {
     // codex-acp answers a steer with the turn's end.
     assert_eq!(steer_carry(&Ok(json!({"stopReason": "end_turn"}))), None);
 }
+
+/// The agent's own next turn on a steer the phone sent as the app (a Local one), or after that
+/// phone's own turn, is that phone's (`TurnInfo::device`): it starts only while the phone's Full
+/// access holds (`start_carried`, `Hub::phone_as_app_ended`). The person's alone is no device's.
+#[tokio::test]
+async fn a_carried_turn_on_the_phone_as_the_apps_steer_holds_to_its_full_access() {
+    let (hub, s) = chat().await;
+    let (phone, _) = hub.pairing.issue_phone("phone").unwrap();
+    let sent = |device: Option<&str>| SteerSent {
+        client: "test".into(),
+        text: "steer".into(),
+        line: "steer".into(),
+        control: Control::Local,
+        needs_withdrawal: false,
+        continues: Continues::default(),
+        device: device.map(str::to_owned),
+    };
+    {
+        let mut now = s.steer_now.lock().unwrap();
+        now.sent.insert("p-phone".into(), sent(Some(&phone.id)));
+        now.sent.insert("p-person".into(), sent(None));
+    }
+    let person = TurnInfo::prompted("person", "work", "t-0", "p-0", Control::Local);
+    let mut phones = TurnInfo::prompted("phone", "work", "t-1", "p-1", Control::Local);
+    phones.device = Some(phone.id.clone());
+    let cases: [(&TurnInfo, &[&str], bool); 5] = [
+        (&person, &[], false),
+        (&person, &["p-person"], false),
+        (&person, &["p-phone"], true),
+        (&person, &["p-person", "p-phone"], true),
+        (&phones, &[], true),
+    ];
+    for (seq, (from, ids, theirs)) in cases.into_iter().enumerate() {
+        let prompt_ids = ids.iter().map(|p| p.to_string()).collect();
+        let carried = Carried { seq: seq as u64, prompt_ids };
+        let (next, _) = hub.carried_turn(&s, Some(from), &carried);
+        let want = theirs.then_some(phone.id.as_str());
+        assert_eq!(next.device.as_deref(), want, "{} {ids:?}", from.turn_id);
+        assert!(hub.phone_as_app_ended(next.control, next.device.as_deref()).is_none());
+    }
+    hub.pairing.set_full_access(&phone.id, false).unwrap();
+    let ended = hub.phone_as_app_ended(Control::Local, Some(&phone.id));
+    let reason = ended.and_then(|e| e.data).map(|d| d["reason"].clone());
+    assert_eq!(reason, Some(json!("remote.full_access_ended")));
+}

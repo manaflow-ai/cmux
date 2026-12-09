@@ -26,7 +26,9 @@ owned=""
 case "${RUNNER_NAME:-}" in
   *-glaeda|*-glaeda-*) owned="runner ${RUNNER_NAME} is a glaeda runner" ;;
 esac
-if [ -z "$owned" ] && [ -d "$FLEET_DIR" ]; then
+# An owned Mac is a macOS host. A Linux runner can also have $FLEET_DIR (git mirror, recipes) and is
+# ephemeral for signing: run 47526535868's republish-nightly-deltas failed here on one (2026-12-05).
+if [ -z "$owned" ] && [ -d "$FLEET_DIR" ] && [ "${RUNNER_OS:-$(uname -s | sed 's/^Darwin$/macOS/')}" = macOS ]; then
   owned="$FLEET_DIR exists"
 fi
 

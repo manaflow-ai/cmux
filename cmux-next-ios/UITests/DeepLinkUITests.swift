@@ -20,7 +20,7 @@ final class DeepLinkUITests: XCTestCase {
     func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"]
         app.launch()
         app.passFirstRunSetup()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "shell\n\(app.debugDescription)")
@@ -52,11 +52,14 @@ final class DeepLinkUITests: XCTestCase {
         // An agent link: the Claude tab of ws-cmux (workspace 1) runs harness session mock-t-claude.
         app.open(URL(string: "cmux://agent/claude/mock-t-claude?host=mac-studio")!)
         expectWorkspace(app, "ws-cmux", showing: "Refactor transport layer", "04-agent-link")
-        // A Home conversation link opens Chief.
-        app.open(URL(string: "cmux://conversation/home/message/m1")!)
-        // The Chief conversation is pushed on Home and hides the tab bar.
-        let tabBarGone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.tabBars.firstMatch)
-        wait(for: [tabBarGone], timeout: 15)
+        // A link to the main Chief's conversation (the mock Chief's, `conv_chief_local`), from a workspace:
+        // the Chief tab, whose root is that conversation, with the tab bar shown as on every tab's root.
+        app.open(URL(string: "cmux://conversation/conv_chief_local")!)
+        let chiefTab = app.tabBars.buttons["Chief"]
+        let selected = expectation(for: NSPredicate(format: "selected == true"), evaluatedWith: chiefTab)
+        wait(for: [selected], timeout: 15)
+        XCTAssertTrue(app.textViews["conversation.composer.text"].waitForExistence(timeout: 10),
+                      "the Chief tab's root is the conversation\n\(app.debugDescription)")
         attach(app, "05-conversation-link")
         // A link to nothing the phone lists says so and stays put.
         app.open(URL(string: "cmux://tab/\(Self.id("tab_", 0xffff))")!)

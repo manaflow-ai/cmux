@@ -1,0 +1,16 @@
+{
+  "id": "top-bar-scroll-edge",
+  "title": "Every scrolling screen softens its content under its top bar with the system's scroll edge effect: a workspace tab's agent chat, terminal and web page under TabsKit's bar (the edge covers the bar's row, not just the status bar), and the shell's lists, Settings, Chief, New Message, a file preview and a diff under their navigation bars, light and dark",
+  "source": ["regression:top-bar-scroll-edge"],
+  "ui": ["TopScrollEdgeAuditUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/TopBarEdgeShelf.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ScrollEdgeProbe.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserTab.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/ArtifactPreview.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
+    "cmux-next-ios/UITests/TopScrollEdgeAuditUITests.swift"
+  ]
+}

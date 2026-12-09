@@ -8,33 +8,6 @@ import CmuxNextSidebar
 import CmuxNextWakeups
 import Foundation
 
-/// What `workspace.importClassic` opened and what it left in classic.
-struct ClassicImportSummary: Equatable {
-    var opened = 0
-    var settingsOnly = false
-    /// Cloud VM workspaces: cmux-next cannot reach a classic VM.
-    var leftCloudVMs = false
-    /// SSH workspaces whose host did not connect.
-    var leftSSH = false
-    /// Scrollback of SSH terminals: their shells run on the host, where this
-    /// Mac's replay file is not.
-    var leftSSHScrollback = false
-    /// Markdown and file preview tabs: nothing here shows them.
-    var leftTabs = false
-    /// Classic workspaces an earlier run brought over that are still open here.
-    var alreadyHere = 0
-
-    /// Adds what `other` (one workspace's import) opened and left.
-    mutating func merge(_ other: ClassicImportSummary) {
-        opened += other.opened
-        leftCloudVMs = leftCloudVMs || other.leftCloudVMs
-        leftSSH = leftSSH || other.leftSSH
-        leftSSHScrollback = leftSSHScrollback || other.leftSSHScrollback
-        leftTabs = leftTabs || other.leftTabs
-        alreadyHere += other.alreadyHere
-    }
-}
-
 /// Classic cmux session import (Leo, cx-aha.5): one workspace at a time, for
 /// `workspace.importClassic` (cx-rwlb, cx-1uacm) and for the one-time
 /// migration at launch (`AppOnboardingServices+ClassicMigration.swift`).
@@ -214,7 +187,8 @@ extension AppOnboardingServices {
             daemon: daemon, connection: connection,
             key: WorkspaceKey(rawValue: workspaceID),
             browsers: browsers,
-            defaultEngine: engine
+            defaultEngine: engine,
+            targetSize: servicesSinglePaneTerminalSize(services, in: nil)
         )
         // A replaying terminal names its own environment: this Mac's terminal one.
         if daemon.isLocal { builder.replayEnvironment = await services.environment.terminalEnvironmentProvider(prefersGhosttyTerm: { [weak services] in services?.settings?.snapshot.terminalTerm == .xtermGhostty })() }

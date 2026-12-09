@@ -233,16 +233,22 @@ export function chipPick(
 
 /// ``chipPick`` for this page: isolated from other tabs' writes while open, and refreshed when a
 /// parked spare page is adopted by a new tab.
-export function useChipPick(folder?: string): LastPick | undefined {
+/// `startAs`: the chat a split left (chatStartPick.ts), which stands in for the folder's last pick until a
+/// pick is made on this page; it is never remembered, so the next Cmd+N keeps the last pick.
+export function useChipPick(folder?: string, startAs?: LastPick): LastPick | undefined {
   const state = usePageStored();
+  const startHarness = startAs?.harness;
+  const startModel = startAs?.model;
   return useMemo(
     () =>
       chipPick(
-        pickIn(state.stored, folder),
+        startHarness
+          ? { harness: startHarness, model: startModel ?? DEFAULT_PICK_MODEL }
+          : pickIn(state.stored, folder),
         { ...(state.stored.global ? { pick: state.stored.global } : {}), seq: state.pageSeq },
         state.seqAtOpen,
       ),
-    [state.stored, state.pageSeq, state.seqAtOpen, folder],
+    [state.stored, state.pageSeq, state.seqAtOpen, folder, startHarness, startModel],
   );
 }
 

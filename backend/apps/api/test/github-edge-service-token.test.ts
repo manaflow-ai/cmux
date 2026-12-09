@@ -1,9 +1,11 @@
 import { exports } from "cloudflare:workers"
-import { describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 import { mintAccessToken } from "../src/auth.ts"
 import { edgeGithubToken, handleGithubToken } from "../src/integrations/github-token-route.ts"
+import { resetUserTokensForTest, storeUserGrant } from "../src/integrations/github-user-tokens.ts"
 import { signedInWithInstall } from "./cloud-bind-support.ts"
-import { inDO, linkGitHub, testEnv } from "./github-token-support.ts"
+import { inDO, linkGitHub, ok, policy, read, testEnv } from "./github-token-support.ts"
+import { fireAlarm } from "./setup/alarm.ts"
 
 /**
  * The platform edge's GitHub token mint without a platform-held signing key (MachineEdgeSignin.githubToken,
@@ -12,9 +14,9 @@ import { inDO, linkGitHub, testEnv } from "./github-token-support.ts"
  */
 const MACHINE = `vm_${"4".repeat(20)}`, OTHER_MACHINE = `vm_${"5".repeat(20)}`
 
-const setup = async (sub: string) => {
+const setup = async (sub: string, linkSetup?: Parameters<typeof linkGitHub>[2]) => {
   const a = await signedInWithInstall(sub, "cli")
-  const { gh } = await linkGitHub(a.session, a.team)
+  const { gh } = await linkGitHub(a.session, a.team, linkSetup)
   const userDO = testEnv.USER_DO.get(testEnv.USER_DO.idFromName(a.user))
   const edit = (f: (s: any) => void) => inDO(userDO, async (i) => f(i.boundEngine.currentState))
   const vmInstall = async (classes: Array<string> = ["vm-self"], extra: Record<string, unknown> = {}) => {
@@ -38,6 +40,8 @@ const setup = async (sub: string) => {
   const env = { ...testEnv, PLATFORM } as any
   return { a, gh, edit, vmInstall, live, edged, reads, env }
 }
+
+beforeEach(() => resetUserTokensForTest())
 
 describe("edge service GitHub token", { timeout: 60_000 }, () => {
   it("mints for an edge machine's live vm install under its grant, and the reply is the /token answer", async () => {
@@ -114,5 +118,173 @@ describe("edge service GitHub token", { timeout: 60_000 }, () => {
     const r = await (exports as any).MachineEdgeSignin.githubToken({ team: t.a.team, machine: MACHINE, creator: t.a.user, ...vm, repo: "acme/web", permissions: { contents: "read" } })
     // The test Worker binds no PLATFORM: vmGate cannot read the machine, so it retries and mints nothing.
     expect([r.status, r.body.error.code, JSON.stringify(r).includes("ghs_")]).toEqual([503, "integration.unavailable", false])
+  })
+
+  it("edge-only as_user returns the linking user's token with seamless refresh, force_refresh, and app-token fallback", async () => {
+    let refreshCount = 0
+    const t = await setup("gh-edge-as-user", (gh) => {
+      gh.routes["https://github.com/login/oauth/access_token"] = (_req, body) => {
+        const params = new URLSearchParams(body)
+        if (params.get("grant_type") === "refresh_token") {
+          refreshCount++
+          if (params.get("refresh_token") === "ghr_initial") {
+            return ok({ access_token: "ghu_refreshed_1", refresh_token: "ghr_rotated_1", expires_in: 28800, refresh_token_expires_in: 15811200 })
+          }
+          if (params.get("refresh_token") === "ghr_rotated_1") {
+            return ok({ access_token: "ghu_refreshed_2", refresh_token: "ghr_rotated_2", expires_in: 28800, refresh_token_expires_in: 15811200 })
+          }
+          return ok({ error: "bad_refresh_token" })
+        }
+        return ok({ access_token: "ghu_initial", refresh_token: "ghr_initial", expires_in: 28800, refresh_token_expires_in: 15811200 })
+      }
+    })
+    const vm = await t.vmInstall()
+    const base = { team: t.a.team, machine: MACHINE, creator: t.a.user, ...vm, sso_team: null, repo: "acme/web", permissions: { contents: "write" as const } }
+
+    // Default (without as_user): scoped installation token (actor: "app").
+    const asApp = await edgeGithubToken(t.env, base)
+    expect(asApp.status).toBe(200)
+    expect(asApp.body).toMatchObject({ actor: "app", repo: "acme/web", permissions: { contents: "write" } })
+    expect((asApp.body as any).token).toMatch(/^ghs_/)
+
+    // With as_user: true: returns linking user's ghu_ token (actor: "user"), passing all gates.
+    const first = await edgeGithubToken(t.env, { ...base, as_user: true })
+    expect(first.status, JSON.stringify(first.body)).toBe(200)
+    expect(first.body).toMatchObject({ token: "ghu_initial", actor: "user", repo: "acme/web", permissions: { contents: "write" } })
+    expect(/^[0-9a-f]{16}$/.test((first.body as any).token_id)).toBe(true)
+    expect(refreshCount).toBe(0)
+
+    // When cached user access token is near expiry (< 10 min left), seamlessly refreshes using KMS-sealed ghr_.
+    const connId = (first.body as any).connection_id as string
+    const connDO = testEnv.CONNECTION_DO.get(testEnv.CONNECTION_DO.idFromName(t.a.team))
+    await inDO(connDO, async (instance) => {
+      const now = Date.now()
+      await storeUserGrant(instance.ctx.storage.sql, instance.env, instance.http, connId, t.a.user, {
+        access_token: "ghu_expiring",
+        refresh_token: "ghr_initial",
+        expires_at: now + 5 * 60_000,
+        refresh_expires_at: now + 180 * 86400_000,
+      }, now)
+    })
+    const refreshed = await edgeGithubToken(t.env, { ...base, as_user: true })
+    expect(refreshed.status).toBe(200)
+    expect(refreshed.body).toMatchObject({ token: "ghu_refreshed_1", actor: "user" })
+    expect(refreshCount).toBe(1)
+
+    // force_refresh: true (e.g. after upstream 401 on PlatformEdge) bypasses the fresh in-memory cache and rotates ghr_.
+    const forced = await edgeGithubToken(t.env, { ...base, as_user: true, force_refresh: true })
+    expect(forced.status).toBe(200)
+    expect(forced.body).toMatchObject({ token: "ghu_refreshed_2", actor: "user" })
+    expect(refreshCount).toBe(2)
+
+    // If refresh fails (bad_refresh_token) with force_refresh: true, seamlessly falls back to a FRESH installation token.
+    const mintsBefore = t.gh.mints().length
+    const fallback = await edgeGithubToken(t.env, { ...base, as_user: true, force_refresh: true })
+    expect(fallback.status).toBe(200)
+    expect(fallback.body).toMatchObject({ actor: "app", repo: "acme/web" })
+    expect((fallback.body as any).token).toMatch(/^ghs_/)
+    expect((fallback.body as any).token).not.toBe((asApp.body as any).token)
+    expect(t.gh.mints().length).toBe(mintsBefore + 1)
+
+    // Audit records never leak any raw token (ghu_, ghr_, or ghs_).
+    let audit: Array<any> = []
+    for (let i = 0; i < 10; i++) {
+      await fireAlarm(connDO)
+      audit = ((await read(t.a.session, "team.audit.list", {})).body.value?.entries ?? []).filter((e: any) => e.op === "team.github.token_minted")
+      if (audit.some((e) => e.detail.token_id === (first.body as any).token_id)) break
+    }
+    const auditJson = JSON.stringify(audit)
+    expect(audit.some((e) => e.detail.token_id === (first.body as any).token_id)).toBe(true)
+    expect(auditJson).not.toContain("ghu_")
+    expect(auditJson).not.toContain("ghr_")
+    expect(auditJson).not.toContain("ghs_")
+  })
+
+  it("as_user enforces all repo, allowlist, workflow, SSO, and edge-only gates and is never honored on HTTP routes", async () => {
+    const t = await setup("gh-edge-as-user-gates", (gh) => {
+      gh.routes["https://github.com/login/oauth/access_token"] = () =>
+        ok({ access_token: "ghu_secret_user", refresh_token: "ghr_secret_user", expires_in: 28800, refresh_token_expires_in: 15811200 })
+    })
+    const vm = await t.vmInstall()
+    const ask = (over: Record<string, unknown> = {}) =>
+      edgeGithubToken(t.env, { team: t.a.team, machine: MACHINE, creator: t.a.user, ...vm, sso_team: null, repo: "acme/web", permissions: { contents: "write" }, as_user: true, ...over } as any)
+
+    // Unlinked repo: refused BEFORE user token lookup; never leaks ghu_.
+    const unlinked = await ask({ repo: "acme/unlinked" })
+    expect([unlinked.status, JSON.stringify(unlinked.body).includes("ghu_")]).toEqual([403, false])
+
+    // workflows: write without allow_workflows policy: refused BEFORE user token; never leaks ghu_.
+    const wf = await ask({ permissions: { workflows: "write" } })
+    expect([wf.status, (wf.body as any).error.reason, JSON.stringify(wf.body).includes("ghu_")]).toEqual([403, "workflows_not_allowed", false])
+
+    // Not on platform_edge: refused; never leaks ghu_.
+    t.edged.delete(MACHINE)
+    const noEdge = await ask()
+    expect([noEdge.status, JSON.stringify(noEdge.body).includes("ghu_")]).toEqual([403, false])
+    t.edged.add(MACHINE)
+
+    // Bad as_user / force_refresh types: 400.
+    expect((await ask({ as_user: "yes" })).status).toBe(400)
+    expect((await ask({ force_refresh: 1 })).status).toBe(400)
+
+    // Allowlist excludes acme/web: refused; never leaks ghu_.
+    await policy(t.a.session, t.a.team, { github: { repo_allowlist: ["acme/api"] } })
+    const notAllowed = await ask({ repo: "acme/web" })
+    expect([notAllowed.status, (notAllowed.body as any).error.reason, JSON.stringify(notAllowed.body).includes("ghu_")]).toEqual([403, "repo_not_allowed", false])
+
+    // Allowed repo passes and gets ghu_secret_user.
+    const okApi = await ask({ repo: "acme/api" })
+    expect(okApi.status).toBe(200)
+    expect(okApi.body).toMatchObject({ token: "ghu_secret_user", actor: "user", repo: "acme/api" })
+
+    // workflows: write allowed only once team policy explicitly enables allow_workflows.
+    await policy(t.a.session, t.a.team, { github: { allow_workflows: true, repo_allowlist: ["acme/api"] } })
+    const wfAllowed = await ask({ repo: "acme/api", permissions: { workflows: "write" } })
+    expect(wfAllowed.status).toBe(200)
+    expect(wfAllowed.body).toMatchObject({ token: "ghu_secret_user", actor: "user" })
+
+    // HTTP /v1/integrations/github/token and /machine-token NEVER accept as_user or force_refresh (400 request.invalid),
+    // and never return ghu_ even for a valid session or edge-claimed bearer over HTTP.
+    const edgeBearer = (await mintAccessToken(t.env, { user: t.a.user, team: t.a.team, install: vm.install, grant: vm.grant, vm: true, edge: true })).token
+    for (const sub of ["token", "machine-token"] as const) {
+      const envIn = sub === "machine-token" ? { ...t.env, ENVIRONMENT: "production" } : t.env
+      const bearer = sub === "machine-token"
+        ? (await mintAccessToken(envIn, { user: t.a.user, team: t.a.team, install: vm.install, grant: vm.grant, vm: true, edge: true })).token
+        : edgeBearer
+      const rejected = await handleGithubToken(
+        new Request(`https://api.test/v1/integrations/github/${sub}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${bearer}` },
+          body: JSON.stringify({ team: t.a.team, repo: "acme/api", permissions: { contents: "read" }, as_user: true }),
+        }),
+        envIn,
+        sub,
+      )
+      const text = await rejected.text()
+      expect([sub, rejected.status, JSON.parse(text).error.code, text.includes("ghu_")]).toEqual([sub, 400, "request.invalid", false])
+
+      // Without as_user over HTTP, always returns installation token (actor: "app"), never ghu_.
+      const normal = await handleGithubToken(
+        new Request(`https://api.test/v1/integrations/github/${sub}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${bearer}` },
+          body: JSON.stringify({ team: t.a.team, repo: "acme/api", permissions: { contents: "read" } }),
+        }),
+        envIn,
+        sub,
+      )
+      const normalJson = (await normal.json()) as any
+      expect([sub, normal.status, normalJson.actor, String(normalJson.token).startsWith("ghs_")]).toEqual([sub, 200, "app", true])
+    }
+  })
+
+  it("falls back to scoped installation token when no user refresh token is stored", async () => {
+    // Default fakeGitHub returns only { access_token: "ghu_user" } without refresh_token, so nothing is stored.
+    const t = await setup("gh-edge-no-refresh")
+    const vm = await t.vmInstall()
+    const r = await edgeGithubToken(t.env, { team: t.a.team, machine: MACHINE, creator: t.a.user, ...vm, sso_team: null, repo: "acme/web", permissions: { contents: "write" }, as_user: true })
+    expect(r.status).toBe(200)
+    expect(r.body).toMatchObject({ actor: "app", repo: "acme/web" })
+    expect((r.body as any).token).toMatch(/^ghs_/)
   })
 })

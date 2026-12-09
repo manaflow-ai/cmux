@@ -1101,8 +1101,31 @@ fn a_held_copy_whose_source_is_deleted_mid_fill_keeps_what_landed_and_resumes() 
     let status = w.machine("git.seed.status", json!({"job": job}));
     assert!(status.to_string().contains("seed.partial"), "{status}");
 
+    // RFD 0206 option 3: the folder comes back into a new folder with what landed, marked
+    // partial so it never reads as whole; the mark stays on this Mac.
+    let back = w.root.join("plain (from Cloud)");
+    let (socket, into, machine) =
+        (w.socket.to_str().unwrap(), back.to_str().unwrap(), remote.to_str().unwrap());
+    let (ok, fetched, _) = w.seed(&["fetch", "--socket", socket, into, machine]);
+    assert!(ok, "{fetched}");
+    assert_eq!(fetched["partial"], json!("source_missing"), "{fetched}");
+    assert_eq!(std::fs::read_to_string(back.join(".cmux-partial")).unwrap(), "source_missing\n");
+    assert_eq!(std::fs::read_to_string(back.join("app/notes.md")).unwrap(), "notes\n");
+    assert!(!remote.join(".cmux-partial").exists(), "the mark never reaches the machine");
+
     // The source is back: the next start's copy holds the folder again and fills what it lacks.
     let plain = plain_project(&w.root);
+    // Bring Back Local refuses the partial folder (RFD 0206, settled 2026-11-29): its missing
+    // files would read as deleted over the restored source. The refusal names the next step,
+    // and the source keeps every file.
+    let before = files(&plain);
+    let (socket, local, machine) =
+        (w.socket.to_str().unwrap(), plain.to_str().unwrap(), remote.to_str().unwrap());
+    let (ok, refused, _) = w.seed(&["pull", "--socket", socket, local, machine, "--or-copy"]);
+    assert!(!ok, "{refused}");
+    assert_eq!(refused["error_code"], json!("seed.partial_folder"), "{refused}");
+    assert!(refused["error"].as_str().unwrap().contains("Start a chat there again"), "{refused}");
+    assert_eq!(files(&plain), before, "nothing came back over the restored source");
     let (ok, copied) = w.push_head_first(&plain, &remote, "app");
     assert!(ok, "{copied}");
     cmux_git::sync_barrier::wait_ready(&remote, std::time::Duration::from_secs(60)).unwrap();
@@ -1110,6 +1133,74 @@ fn a_held_copy_whose_source_is_deleted_mid_fill_keeps_what_landed_and_resumes() 
     assert_eq!(std::fs::read_to_string(remote.join("app/src/c.rs")).unwrap(), "fn c() {}\n");
     let landed = files(&remote);
     assert_eq!(landed.len(), 8, "{:?}", landed.keys());
+}
+
+/// RFD 0206, Leo, 2026-11-25 (#17): "it can go partial and resume whenever." A held copy whose
+/// source was deleted mid-fill ended partial; the source is back, and the Mac's next
+/// `--since-last` resumes the copy through a new hold instead of answering `seed.partial`,
+/// saying so on stderr first. The resumed copy clears the partial note. A source deleted again
+/// refuses with `source_folder_missing` and leaves the Cloud copy as it is.
+#[test]
+fn since_last_resumes_a_partial_held_copy_once_its_source_is_back() {
+    let w = World::new(Serves::Hold);
+    let plain = plain_project(&w.root);
+    let remote = w.remote("plain");
+    let held = w.machine(
+        "git.seed.hold",
+        json!({"folder": remote, "key": "since-last-partial", "lease_ms": 60_000}),
+    );
+    let job = held["data"]["job"].as_str().unwrap_or_else(|| panic!("{held}")).to_owned();
+    for head in ["README.md", "CLAUDE.md"] {
+        write(&remote.join(head), &std::fs::read_to_string(plain.join(head)).unwrap());
+    }
+    let marked = w.machine("git.seed.hold.head", json!({"job": job}));
+    assert_eq!(marked["data"]["head_ready"], json!(true), "{marked}");
+    std::fs::remove_dir_all(&plain).unwrap();
+    let rest = Command::new(env!("CARGO_BIN_EXE_cmux-tui"))
+        .env("CMUX_TUI_STATE_DIR", w.root.join("state"))
+        .args(["link", "seed", "copy-rest", "--socket"])
+        .arg(&w.socket)
+        .args(["--job", &job])
+        .arg(&plain)
+        .arg(&remote)
+        .output()
+        .unwrap();
+    assert!(!rest.status.success(), "the copy is not whole");
+    cmux_git::sync_barrier::wait_ready(&remote, std::time::Duration::from_secs(10)).unwrap();
+    assert_eq!(cmux_git::sync_barrier::partial(&remote).as_deref(), Some("source_missing"));
+
+    // The source is back, and this Mac's record still names the held copy's job as filling,
+    // as the start's answer left it.
+    let plain = std::fs::canonicalize(plain_project(&w.root)).unwrap();
+    let mut key = sha2::Sha256::new();
+    key.update(plain.as_os_str().as_encoded_bytes());
+    key.update([0]);
+    key.update(remote.to_str().unwrap().as_bytes());
+    let name: String = key.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+    let record = w.root.join("state/link-seed").join(format!("{name}.json"));
+    write(&record, &json!({"mode": "copy", "filling": job}).to_string());
+
+    let (ok, resumed, progress) = w.push(&plain, &remote, true);
+    assert!(ok, "{resumed}");
+    assert!(
+        progress.iter().any(|line| line["progress"]["phase"] == json!("resume")),
+        "{progress:?}"
+    );
+    cmux_git::sync_barrier::wait_ready(&remote, std::time::Duration::from_secs(60)).unwrap();
+    let whole = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while cmux_git::sync_barrier::partial(&remote).is_some() && std::time::Instant::now() < whole {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(cmux_git::sync_barrier::partial(&remote), None);
+    assert_eq!(std::fs::read_to_string(remote.join("app/src/c.rs")).unwrap(), "fn c() {}\n");
+    assert_eq!(files(&remote).len(), 8, "{:?}", files(&remote).keys());
+
+    // Deleted again: refused by name, the Cloud copy untouched.
+    std::fs::remove_dir_all(&plain).unwrap();
+    let (ok, refused, _) = w.push(&plain, &remote, true);
+    assert!(!ok, "{refused}");
+    assert_eq!(refused["error_code"], json!("source_folder_missing"), "{refused}");
+    assert_eq!(files(&remote).len(), 8);
 }
 
 /// A copy-rest that fails while its source is still there leaves the folder failed, as

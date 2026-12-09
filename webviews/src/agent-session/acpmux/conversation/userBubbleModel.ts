@@ -22,7 +22,7 @@ export function recordedFiles(
 /// as the link to its saved original (promptBudget.ts `originalLink`, no type or size), as does a
 /// dropped image file's link chip. The bubble draws it as the image it is, read from its file
 /// (UserBubble.tsx `SentLinkedImage`), never as a nameless "0 byte" file chip (Leo, 2026-11-22:
-/// "WHAT THE FUCK IS THIS SITUATION MAN WITH THESE ATTACHMENTS!?"). Its path, or undefined.
+/// "What is this situation man with these attachments!?"). Its path, or undefined.
 export function linkedImagePath(file: {
   kind?: string;
   name?: string;

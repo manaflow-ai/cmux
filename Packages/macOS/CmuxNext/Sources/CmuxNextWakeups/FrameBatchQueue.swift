@@ -11,8 +11,8 @@
 ///   ``MainWorkClass/frame`` task of its owner, so the watchdog names it and its time is in the owner's record.
 /// - A budgeted queue (``init(owner:budgeted:on:)``: agent and CLI requests) ticks on
 ///   the app's one ``MainWorkScheduler`` after the higher classes: its work one task at a time, in
-///   order, while ``MainFrameBudget`` lets the class run (never while a person's input is pending),
-///   and keeps the rest for the next frame. The first task of a frame always runs.
+///   order, while ``MainFrameBudget`` lets the class run (never while a motion hold or a person's
+///   pending input withholds it), and keeps the rest for the next frame.
 ///
 /// ```swift
 /// let requests = FrameBatchQueue(owner: "Control.frames", budgeted: .automation, on: mainWork)
@@ -104,15 +104,16 @@ public final class FrameBatchQueue {
     /// Work queued and not run yet.
     public var count: Int { pending.count - head }
 
-    /// Runs the work queued before this frame, from the front, while the class may run (the
-    /// scheduler let the first task start); the rest stays in place, ahead of work queued
-    /// meanwhile, which waits for the next frame. No copy and no re-insert: a backlog of N costs
-    /// O(N) over all its frames. True while work is left.
+    /// Runs the work queued before this frame, from the front, while the class may run (checked
+    /// before the first task too, so motion holds, pending input, and exhausted render budgets are
+    /// never bypassed); the rest stays in place, ahead of work queued meanwhile, which waits for the
+    /// next frame. No copy and no re-insert: a backlog of N costs O(N) over all its frames. True
+    /// while work is left.
     private func drain(_ budget: MainFrameBudget, _ mainClass: MainWorkClass, _ taskOwner: MainTaskOwner) -> Bool {
         let end = pending.count
         var ran = 0
         while head < end {
-            if ran > 0, !budget.mayRun(mainClass) { break }
+            guard budget.mayRun(mainClass, recordIdle: ran > 0) else { break }
             let work = takeHead()
             budget.run(mainClass, owner: taskOwner) { work?() }
             ran += 1

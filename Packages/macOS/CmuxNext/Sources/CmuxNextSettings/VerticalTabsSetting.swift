@@ -1,10 +1,9 @@
-/// Vertical tabs in cmux.json (Leo 2026-10-20: "a per-workspace Vertical tabs option, off by default,
-/// and a Use vertical tabs for all workspaces control"):
-/// - `tabs.verticalTabs`: every workspace shows its tabs as a vertical list beside its panes, unless the
-///   workspace turned them off itself. Off by default: tabs stay a horizontal strip.
+/// Vertical tabs in cmux.json:
+/// - `tabs.verticalTabs`: every workspace shows its tabs as a vertical list beside its panes. Off by default:
+///   tabs stay a horizontal strip. No workspace has a choice of its own (Lucas 2026-12-05).
 /// - `tabs.verticalTabsExpandOnHover`: a collapsed list (icons only) widens to show titles while the
 ///   pointer is over it, as Chrome's and Edge's do. On by default.
-/// The tab list's empty-area menu (Use Vertical Tabs for All Workspaces, Auto-Expand Tabs on Hover),
+/// The tab list's empty-area menu (Turn On / Turn Off Vertical Tabs, Auto-Expand Tabs on Hover),
 /// the palette and Settings write them.
 public nonisolated struct VerticalTabsSetting: Sendable {
     public init() {}

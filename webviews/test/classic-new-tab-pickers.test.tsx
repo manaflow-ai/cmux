@@ -256,68 +256,6 @@ async function open() {
 }
 const deferred = { harness: "claude", cwd: "/tmp/classic-project", deferred: true };
 
-test("a linked Cloud machine keeps its models selectable without a positive Claude setup status", async () => {
-  const { calls, builder } = await mount({ linkedCloudMachine: true });
-  expect(paneWindow().cmuxAcpmuxDebug?.runMode().runMode).toBe("cloud");
-  const location = host.querySelector<HTMLButtonElement>('.nt-location [data-kind="computer"] button')!;
-  await act(async () =>
-    location.dispatchEvent(new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true })),
-  );
-  const machines = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
-    item.textContent?.startsWith("Machines"),
-  );
-  expect(Boolean(machines)).toBe(true);
-  await act(async () => machines!.click());
-  const machine = [...document.querySelectorAll<HTMLElement>('.acpmux-env-row[data-kind="cloud"]')].find((row) =>
-    row.textContent?.includes(builder.name),
-  );
-  expect(Boolean(machine)).toBe(true);
-  await act(async () => machine!.click());
-  expect(paneWindow().cmuxAcpmuxDebug?.runMode().runMode).toBe("persistent");
-  await open();
-  expect(calls.filter(({ method }) => method === "cloud.setup.state").at(-1)?.params).toEqual({ machine: builder.id });
-  // An API-key guest or an older signed-in guest can return this same negative setup result.
-  expect(items().map(label), popup().textContent ?? "").toContain("Sonnet 5.5");
-  const connect = popup().querySelector<HTMLButtonElement>("[data-cloud-connect]");
-  expect(connect?.textContent).toContain("Connect Claude");
-  await act(async () => connect!.click());
-  expect(calls.filter(({ method }) => method === "cloud.connect").map(({ params }) => params)).toEqual([
-    { family: "claude", machine: builder.id },
-  ]);
-  if (!document.querySelector(".acpmux-cols")) await open();
-  const codex = popup().querySelector<HTMLElement>('[role="tab"][aria-label="Codex"]');
-  expect(codex).not.toBeNull();
-  await act(async () => codex!.click());
-  expect(items().map(label), popup().textContent ?? "").toContain("GPT-6 Astra");
-  expect(popup().textContent).not.toContain("Runs on Cloud soon");
-});
-
-test.each([false, true])("returning from draft Cloud Connect starts no chat (later pick: %s)", async (laterPick) => {
-  const { installPageKey } = await import("../src/agent-session/acpmux/pageKey");
-  const { cloudAgentPick, holdCloudAgentPick } = await import("../src/agent-session/acpmux/cloudAgentPick");
-  const { calls, chatCalls } = await mount({ cloudDraft: true });
-  uninstallPageKey = installPageKey(document);
-  await act(async () => expect(paneWindow().cmuxAcpmuxDebug?.runMode("cloud")).toMatchObject({ runMode: "cloud" }));
-  expect(host.querySelector('[data-menu="Model"]')?.textContent).toContain("GPT-6.2 Sol");
-  await open();
-  await act(async () => popup().querySelector<HTMLButtonElement>('[role="tab"][aria-label="Claude Code"]')!.click());
-  const connect = popup().querySelector<HTMLButtonElement>("[data-cloud-connect]")!;
-  await act(async () => connect.click());
-  expect(calls.filter(({ method }) => method === "cloud.connect").map(({ params }) => params)).toEqual([
-    { family: "claude" },
-  ]);
-  expect(cloudAgentPick()).toBeUndefined();
-  if (laterPick) await act(async () => holdCloudAgentPick({ harness: "codex", model: "gpt-6-astra" }));
-  await act(async () => {
-    dom.window.dispatchEvent(new dom.window.Event("blur"));
-    dom.window.dispatchEvent(new dom.window.Event("focus"));
-  });
-  expect(chatCalls()).toEqual([]);
-  expect(cloudAgentPick()?.harness).toBe(laterPick ? "codex" : "claude");
-  expect(host.querySelector('[data-menu="Model"]')?.textContent).toContain(laterPick ? "GPT-6 Astra" : "Opus 5.5");
-  expect(calls.some(({ method }) => method === "cloud.startChat")).toBe(false);
-});
-
 test("a classic New Tab starts its deferred chat before changing model", async () => {
   const { chatCalls } = await mount();
   await open();

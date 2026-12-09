@@ -11,12 +11,13 @@ use serde_json::{Value, json};
 
 use super::super::base;
 use super::build::{self, BuiltProjection};
+use super::cache;
 use super::registry;
 use super::snapshot::Snapshot;
 use super::{
     CarryFiles, GIVE_UP_AFTER, Offer, code, dial, elapsed_ms, note_failure, ok, packs, print_ready,
-    projection_carry, ready_timing, record_listing, redial, retry_wait, serve_full, serve_reads,
-    serving_identity, stamp_ready, supports,
+    ready_timing, record_listing, redial, retry_wait, serve_full, serve_reads, serving_identity,
+    stamp_ready, supports,
 };
 
 /// The head: the root's own entries and its folders, and the harness folders' files (`.claude`,
@@ -26,14 +27,23 @@ pub(super) fn list_head(folder: &Path) -> anyhow::Result<BuiltProjection> {
 }
 
 /// The whole folder as the copy lists it, the carry files too, and the head's folders, so it holds
-/// every entry the head mounted (`projection.extend_not_superset`).
+/// every entry the head mounted (`projection.extend_not_superset`). Reuses the shared per-folder
+/// projection cache (single-flight locked) when fresh.
 pub(super) fn list_full(
     folder: &Path,
     dirs: &[String],
     want_base: bool,
 ) -> anyhow::Result<(BuiltProjection, Option<CarryFiles>)> {
-    let carry = projection_carry(folder);
-    let built = build::build(folder, false, dirs, carry.as_ref(), want_base)?;
+    let (built, carry, cached) = cache::load_or_build(folder, dirs, want_base, None)?;
+    if cached {
+        eprintln!(
+            "cmux link project: cache hit {}",
+            json!({
+                "entries": built.entries,
+                "manifest_bytes": built.snapshot.len(),
+            })
+        );
+    }
     Ok((built, carry))
 }
 

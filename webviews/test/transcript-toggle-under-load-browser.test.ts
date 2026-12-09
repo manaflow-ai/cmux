@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture prompts, answers and commands, not shipped UI.
 // A disclosure clicked while the page is slow and a turn streams opens in place (Leo, 2026-11-10, on
 // a recording of a chat at load ~260: "when things get slow this tool call expansion situatoin gets
-// insanely f***ed"). The hold that keeps the clicked line where it was clicked (foldAnchor.ts) was
+// insanely broken"). The hold that keeps the clicked line where it was clicked (foldAnchor.ts) was
 // timed from the click: a render that took longer than it found the hold over, so the pass that drew
 // the opened body neither held the line nor stopped following the latest row, and the view jumped to
 // the bottom with the clicked line and the group's header gone from it.

@@ -167,10 +167,7 @@ fn auto_cloud_is_the_files_boolean_flat_or_nested_and_false_wins() {
     assert_eq!(auto_cloud(""), None);
     assert_eq!(auto_cloud("{}"), None);
     // AutoCloud is behind the labs.autoCloud flag: each file that turns it on has the flag on too.
-    assert_eq!(
-        auto_cloud(r#"{"labs.autoCloud": true, "cloud": {"autoCloud": true}}"#),
-        Some(true)
-    );
+    assert_eq!(auto_cloud(r#"{"labs.autoCloud": true, "cloud": {"autoCloud": true}}"#), Some(true));
     assert_eq!(auto_cloud(r#"{"cloud": {"autoCloud": false}}"#), Some(false));
     assert_eq!(
         auto_cloud(r#"{"labs.autoCloud": true, "cloud.autoCloud": true}"#),

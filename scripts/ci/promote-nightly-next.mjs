@@ -11,9 +11,9 @@
 //       the gate workflow is itself on the release surface. Off, the nightly
 //       build of the promoted commit is the compile gate: nightly.yml compiles
 //       the app itself and a failed compile publishes nothing, so the feed
-//       keeps its last good build. Leo, 2026-10-26: "SKIP THE OLD FUCKING
-//       NIGHTLY BUILDS THEN WE'RE JSUT BUILDING FROM THE TIP OR FUKCING / JUST
-//       FUCKING USE MORE LINUX FIX THE FUCKING BUILDS". The cost: a tip that
+//       keeps its last good build. Leo, 2026-10-26: "Skip the old
+//       nightly builds then we're jsut building from the tip or / JUST
+//       use more linux fix the builds". The cost: a tip that
 //       does not compile is promoted and its nightly fails, where G2 refused it
 //       up front;
 //   G3  only with requireApproval (off by default since 2026-10-27): the

@@ -91,10 +91,6 @@ ALLOWED = {
     # `superseded`); a cancel would read as a red run. The batch job is never
     # cancelled. See OWN_SUPERSESSION in test_ci_required_checks_are_bounded.py.
     "cmux-next-batch.yml": "debounce runs supersede themselves; the batch is never cancelled",
-    # Opt-in measurements (a marker line in the body): a new head runs beside the one running, never cancelled
-    # (cloud-resume-matrix.yml's header), so an hour of samples on staging machines is not thrown away mid-cell.
-    "cloud-resume-matrix.yml": "opt-in resume measurement; a new head runs beside the running one, never cancelled",
-    "cloud-wake-echo.yml": "opt-in wake measurement, as cloud-resume-matrix.yml: a new head runs beside the running one",
     # One image bake and boot per pull request (#65993): a newer push queues behind the running one, which is never
     # cancelled, so its always() cleanup deletes the staging VM and image it made.
     "cloud-vm-image-canary.yml": "a running bake is never cancelled, so its always() cleanup removes its staging VM and image",
@@ -775,12 +771,9 @@ RELEASE_NAME = re.compile(r"nightly|release|promot|stable|dev-daily|appcast|nota
 RELEASE_BRANCHES = ("nightly-next", "rc/", "stable-next", "release/")
 RELEASE_EVENTS = ("schedule", "workflow_dispatch", "workflow_run", "repository_dispatch")
 
-# Release-named workflows whose cancelled run publishes nothing, and why.
-RELEASE_CANCEL_ALLOWED = {
-    "release-rails.yml": "tests the release rails on fakes; it deploys and publishes nothing",
-    "cmux-browser-host-release.yml": "a feat-cmux-next push only builds and packages; its tag push publishes, and "
-    "keeps cancel-in-progress false (github.ref_type == 'tag')",
-}
+# Release-named workflows whose cancelled run publishes nothing, and why. Empty since #75068: release-rails.yml and
+# cmux-browser-host-release.yml no longer cancel a push run (`github.event_name != 'push'`), so neither needs it.
+RELEASE_CANCEL_ALLOWED: dict[str, str] = {}
 
 
 def release_context(workflow: dict, event: str, ref: str, run: int, inputs: dict[str, Any] | None = None) -> dict:

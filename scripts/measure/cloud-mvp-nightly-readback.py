@@ -4,7 +4,7 @@
   cloud-mvp-nightly-readback.py prepare --app APP --config DIR --out DIR
   cloud-mvp-nightly-readback.py run --app APP --pid-file F --config DIR --folder DIR --out DIR [--control-socket S]
 
-prepare, before the copy's first launch: experiments.cloudToggle and cloud.autoCloud on in the copy's own
+prepare, before the copy's first launch: experiments.cloudToggle, labs.autoCloud and cloud.autoCloud on in the copy's own
 cmux-next.json, and the step's agent session (CMUX_CI_SIGNIN_FILE) in the copy's own token store file
 (stage-signin.py's way); the token is in no argv, environment, stdout or artifact.
 run, once the copy is up: every step read through the accessibility tree CuaDriver reports (a NIGHTLY has no debug.*
@@ -41,7 +41,9 @@ spec = importlib.util.spec_from_file_location("lkr", HERE / "look-keys-readback.
 lkr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lkr)
 
-SETTINGS = {"experiments.cloudToggle": True, "cloud.autoCloud": True}
+# AutoCloud is behind the labs.autoCloud flag (#74266, off by default): cloud.autoCloud alone leaves it off, and a
+# move to AutoCloud answers autocloud.unavailable. The copy opts in, as the Auto journeys do (#75345).
+SETTINGS = {"experiments.cloudToggle": True, "labs.autoCloud": True, "cloud.autoCloud": True}
 # The server's plan answer for this run (server_plan), for the failure line.
 PLAN: dict = {}
 

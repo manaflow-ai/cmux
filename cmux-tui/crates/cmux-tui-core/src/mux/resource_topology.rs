@@ -162,6 +162,7 @@ pub(super) use structural_move::structural_tab_move_plan;
 struct LayoutMutationContext<'a> {
     coalesce: Option<LayoutMutationKey>,
     expected_revision: Option<u64>,
+    expected_layout_revision: Option<u64>,
     mutation: &'a WorkspaceMutation,
     fingerprint: &'a Value,
 }

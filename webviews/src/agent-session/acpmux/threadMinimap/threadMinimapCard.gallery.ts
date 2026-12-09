@@ -98,6 +98,24 @@ const openOn =
     await ctx.waitFor(() => ctx.document.querySelector(".acpmux-minimap__card[data-open]"));
   };
 
+/// The card open on the code reply, then the reader wheels the transcript with the pointer still on the
+/// rail (Leo: "bro the text getting overly hidden bug is here again"): the card goes and leaves the
+/// lines being read in sight, and the pointer event a settled scroll sends at the same spot does not
+/// bring it back (readerWheel.ts).
+const readerScrolls: Play = async (ctx) => {
+  await pointAt(4)(ctx);
+  const view = ctx.document.defaultView!;
+  const box = ctx.document.querySelector(tick(4))?.getBoundingClientRect();
+  const at = { clientX: (box?.left ?? 0) + 2, clientY: (box?.top ?? 0) + 2 };
+  // The wheel comes from where the pointer rests; a later jiggle at that same spot must not bring the card back.
+  ctx
+    .find({ selector: ".acpmux-scroll" })
+    .dispatchEvent(new view.WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true, ...at }));
+  await ctx.waitFor(() => !ctx.document.querySelector(".acpmux-minimap__card"), { capMs: 1500 });
+  ctx.document.querySelector(tick(4))?.dispatchEvent(new view.PointerEvent("pointermove", { bubbles: true, ...at }));
+  await ctx.waitFor(() => !ctx.document.querySelector(".acpmux-minimap__card"), { capMs: 300 });
+};
+
 /// Twelve of forty prompts loaded and the index not answered: an old tick's card holds a blank line.
 const TOTAL = 40;
 const heldRows = rows.slice(-12 * 3);
@@ -118,6 +136,7 @@ export default agentPaneEntry({
   covers: [
     "agent-session/acpmux/threadMinimap/PreviewCard.tsx#PreviewCard",
     "agent-session/acpmux/threadMinimap/ThreadMinimap.tsx#ThreadMinimap",
+    "agent-session/acpmux/threadMinimap/readerWheel.ts#hideOnReaderWheel",
   ],
   experiment: {
     definition: threadMinimapCard,
@@ -151,6 +170,11 @@ export default agentPaneEntry({
       note: "A short prompt and reply: the card stays at its least width, sized to its words.",
       snapshot: chat(rows, { title: "Hover card: short turn" }),
       play: pointAt(8),
+    },
+    "reader-scrolls": {
+      note: "The pointer rests on the rail with the code reply's card open and the reader wheels the transcript: the card goes, so it never sits over the lines being read; only a real pointer move on the rail brings it back.",
+      snapshot: chat(rows, { title: "Hover card: reader scrolls" }),
+      play: readerScrolls,
     },
     unloaded: {
       note: "An unloaded prompt's card (the prompt index not answered yet): a blank title line where its words go, at the card's least width.",

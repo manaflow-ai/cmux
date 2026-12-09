@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fails a change that adds code inside, or new calls into, a superseded path (docs/superseded.toml).
 
-Leo, 2026-12-04: "we've already done tons of r&d on that sh*t. we can't be having old bullsh*t use old
-bullsh*t paths". Move to Cloud still ran the 10-11 transfer path (a whole-folder scan and copy before the
+Leo, 2026-12-04: "we've already done tons of r&d on that stuff. we can't be having old nonsense use old
+nonsense paths". Move to Cloud still ran the 10-11 transfer path (a whole-folder scan and copy before the
 machine) while AutoCloud's 11-24 runtime (projected folders, fast start, spare claim) existed, and nothing
 said so. The registry names each old path, what replaced it and since when; this check reads the change's
 added lines and, for each one that lands in an old path or calls into one, prints the replacement to use.

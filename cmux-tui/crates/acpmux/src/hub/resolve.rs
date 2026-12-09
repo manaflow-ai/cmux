@@ -233,10 +233,12 @@ pub(super) fn admit_remote_profile(
     refuse_remote_launch_shape(
         profile.argv.iter().chain(profile.env.values()).chain(defaults_env.values()),
     )?;
-    let effective_codex = crate::codex_app_server::is_profile_launch(&profile.argv)
-        .then(|| profile.env.get("CODEX_PATH").or_else(|| defaults_env.get("CODEX_PATH")))
-        .flatten()
-        .filter(|program| !program.is_empty());
+    // A gateway launcher (`sr2 codex app-server`) runs as itself: its `CODEX_PATH` is unused.
+    let effective_codex = (crate::codex_app_server::is_profile_launch(&profile.argv)
+        && !crate::codex_app_server::is_profile_launcher(&profile.argv))
+    .then(|| profile.env.get("CODEX_PATH").or_else(|| defaults_env.get("CODEX_PATH")))
+    .flatten()
+    .filter(|program| !program.is_empty());
     if let Some(program) = effective_codex {
         remote_executable(program)?;
     } else {
@@ -392,6 +394,7 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         html_previews: false,
         modes: None,
         mode_set_by_cmux: None,
+        mode_held: None,
         config_options: None,
         models: None,
         permission_policy: d.policy.map(|p| p.to_string()),
@@ -416,6 +419,7 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         cmux_context_delivered: false,
         cmux_rules_in_transcript: false,
         cmux_rules_seq: None,
+        cmux_rules_session: None,
         usage_limits: None,
         available_commands: None,
         goal: None,
@@ -485,7 +489,6 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         turn_cap_noticed: None,
         delegator: None,
         cold: None,
-        auto_session: None,
         fork_of_subagent: None,
         // A new chat starts on Auto; a pick is the chat's own and never a default.
         place_mode: None,
@@ -517,5 +520,29 @@ mod tests {
         };
         assert_eq!(class(&claude), DEFAULT);
         assert_eq!(class(&launcher), CpuClass::Normal);
+    }
+
+    /// A remote start of a gateway launcher's Codex (`sr2 codex app-server`) checks the launcher it
+    /// runs, never a `CODEX_PATH` it does not.
+    #[test]
+    fn a_remote_gateway_launcher_is_checked_not_its_codex_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let sr2 = dir.path().join("sr2");
+        std::fs::write(&sr2, "").unwrap();
+        let mut profile = HarnessProfile {
+            kind: HarnessKind::Acp,
+            argv: vec![sr2.to_string_lossy().into_owned(), "codex".into(), "app-server".into()],
+            env: [("CODEX_PATH".to_owned(), "/no/such/codex".to_owned())].into(),
+            description: None,
+            fallback: None,
+            family: Some("codex".into()),
+            models: vec![],
+            model: None,
+            effort: None,
+            policy: None,
+        };
+        let cfg = crate::config::Config::default();
+        admit_remote_profile(&cfg, "codex-sr2", &mut profile, &Default::default()).unwrap();
+        assert_eq!(profile.argv[0], std::fs::canonicalize(&sr2).unwrap().to_string_lossy());
     }
 }

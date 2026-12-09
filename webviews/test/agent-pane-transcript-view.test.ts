@@ -121,7 +121,7 @@ await requireBrowserLane("agent-pane-transcript-view.test.ts", async () => {
 
   async function pick(page: Page, view: string): Promise<void> {
     await page.getByRole("button", { name: "Chat actions" }).click();
-    await page.getByRole("menuitem", { name: "Transcript view" }).click();
+    await page.getByRole("menuitem", { name: "Transcript View" }).click();
     await page.getByRole("menuitemradio", { name: view }).click();
     await page.getByRole("menu").first().waitFor({ state: "detached" });
   }
@@ -187,7 +187,7 @@ await requireBrowserLane("agent-pane-transcript-view.test.ts", async () => {
       // Text & Width is no row of its own any more: it ends the Transcript view submenu.
       expect(topRows.some((row) => row.trim().startsWith("Text & Width"))).toBe(false);
 
-      await menu.getByRole("menuitem", { name: "Transcript view" }).click();
+      await menu.getByRole("menuitem", { name: "Transcript View" }).click();
       const radios = page.getByRole("menuitemradio");
       await radios.first().waitFor();
       // Each view by its accessible name (the picked one's check is drawn inside its row).
@@ -241,7 +241,7 @@ await requireBrowserLane("agent-pane-transcript-view.test.ts", async () => {
       const wrapOf = () => page.locator(".cv-shell__body").first().getAttribute("data-wrap");
       const before = await wrapOf();
       await page.getByRole("button", { name: "Chat actions" }).click();
-      await page.getByRole("menuitem", { name: "Transcript view" }).click();
+      await page.getByRole("menuitem", { name: "Transcript View" }).click();
       const toggle = page.getByRole("menuitemcheckbox", { name: "Wrap lines" });
       expect(await toggle.getAttribute("aria-checked")).toBe(before);
       await toggle.click();

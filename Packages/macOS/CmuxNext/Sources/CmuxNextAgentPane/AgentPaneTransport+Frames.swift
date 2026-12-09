@@ -329,10 +329,18 @@ extension AgentPaneTransport {
     }
 
     /// The frame's paths against the pane's roots and the folders the user added.
-    private func checkPathsInScope(_ box: FrameBox) async -> Result<[String], AcpmuxPathPolicy.Refusal> {
-        let scope = AcpmuxPathPolicy.Scope(roots: roots(), gestureRoots: gestureRoots(), fillCwd: primaryRoot(),
-                                           agentHome: agentHome(), home: homeFolder, granted: addedRoots,
+    /// `extraStartRoot` is scoped to this single frame only and never widens `addedRoots`
+    /// (so `fileOpenRoots()` and `replyPathScope()` are untouched without a gesture).
+    private func checkPathsInScope(_ box: FrameBox, extraStartRoot: ExtraStartRoot? = nil,
+                                   includeGestureRoots: Bool = true) async -> Result<[String], AcpmuxPathPolicy.Refusal> {
+        var scopeRoots = roots()
+        if case .underHome(let folder) = extraStartRoot, !scopeRoots.contains(folder) { scopeRoots.append(folder) }
+        let confirmedExact: [String] = if case .confirmedExact(let folder) = extraStartRoot { [folder] } else { [] }
+        var scope = AcpmuxPathPolicy.Scope(roots: scopeRoots, gestureRoots: includeGestureRoots ? gestureRoots() : [],
+                                           fillCwd: primaryRoot(), agentHome: agentHome(), home: homeFolder,
+                                           granted: addedRoots, confirmedExactFolders: confirmedExact,
                                            workspaceID: workspaceID(), inheritedCwds: inheritedFolders())
+        scope.endsTerminal = endsTerminal
         return await Self.checkPaths(box, scope: scope)
     }
 
@@ -341,7 +349,7 @@ extension AgentPaneTransport {
     /// posted one under their grant too) ends the hold.
     private func automationSeedHolds(_ facts: Facts, personSent: @autoclosure () -> Bool) -> Bool {
         guard facts.method == "session/prompt", gestures.automationSeedWaits else { return false }
-        guard personSent() || gestures.consumePosted(for: "session/prompt") else { return true }
+        guard personSent() || gestures.consumePosted(for: "session/prompt") else { Self.logger.error("agent pane transport held prompt: automation seed waits for the person's Send session=\(facts.sessionId ?? "-", privacy: .public)"); return true }
         gestures.releaseAutomationSeed()
         return false
     }
@@ -362,40 +370,62 @@ extension AgentPaneTransport {
         if facts.needsPathCheck, !remoteWire {
             var result = await checkPathsInScope(box)
             guard id == current, self.socket === socket else { return .stop(.staleConnection) }
+            // A local start/preflight under `~` or a confirmed broad folder passes without widening `addedRoots`.
+            var localStartRoot: ExtraStartRoot?
+            if case .failure(let refusal) = result, refusal.error == .pathOutsideRoots, let folder = refusal.outsidePath,
+               let freeCwd = await extraStartRoot(for: box, refusedPath: folder, facts: facts) {
+                guard id == current, self.socket === socket else { return .stop(.staleConnection) }
+                localStartRoot = freeCwd
+                result = await checkPathsInScope(box, extraStartRoot: freeCwd)
+                guard id == current, self.socket === socket else { return .stop(.staleConnection) }
+            }
             // A folder outside every root that the user typed: their gesture adds it as a root, at
             // once and without a sheet (Lawrence 2026-10-07, "Remove dialogues."). A folder harness
             // never: its program comes from that folder, so outside the roots it stays refused. The
             // home folder (or above it) never by a plain click either: the pane asks about it first
             // (`workspace.useFolder`, cx-nn3e), and only that answer makes it a root.
             if case .failure(let refusal) = result, refusal.error == .pathOutsideRoots, refusal.outsidePath != nil,
-               !facts.harnessEnable, !refusal.outsideIsHomeOrAbove, gestures.consume() {
+               !facts.harnessEnable, !refusal.outsideIsHomeOrAbove, gestures.consumeForStart(connection: id) {
                 startGesture = true
                 // The one gesture grants every typed folder the frame names, not only the first:
                 // a new chat's Add folder… can name several (cmux#34407).
                 guard let checked = await Self.grantTypedFolders(result, grant: { self.grant($0) }, recheck: {
-                    let next = await self.checkPathsInScope(box)
+                    let next = await self.checkPathsInScope(box, extraStartRoot: localStartRoot)
                     return id == self.current && self.socket === socket ? next : nil
                 }) else { return .stop(.staleConnection) }
                 result = checked
             }
             switch result {
             case .success(let gestureRootsUsed):
-                // A folder of the new tab page's scan counts only when the user picked it.
+                // A folder of the new tab page's scan counts when the user picked it; for a local
+                // `session/new` whose primary `cwd` is strictly under `~`, allow the start even if
+                // another frame already spent the gesture (only widening `addedRoots` on a gesture).
                 if !gestureRootsUsed.isEmpty {
-                    guard gestures.consume() else {
+                    if gestures.consumeForStart(connection: id) {
+                        startGesture = true
+                        addedRoots += gestureRootsUsed.filter { !addedRoots.contains($0) }
+                    } else if let extra = await extraStartRoot(for: box, refusedPath: nil, facts: facts) {
+                        guard id == current, self.socket === socket else { return .stop(.staleConnection) }
+                        // Re-check with gestureRoots disabled and ONLY the canonical primary `cwd`
+                        // added so sibling `additionalDirectories` under a broader gestureRoot cannot ride through.
+                        let recheck = await checkPathsInScope(box, extraStartRoot: extra, includeGestureRoots: false)
+                        guard id == current, self.socket === socket else { return .stop(.staleConnection) }
+                        guard case .success(let remaining) = recheck, remaining.isEmpty else {
+                            return Self.refuse(.refuse(.pathOutsideRoots, method: facts.method, requestID: facts.pageID), socket: socket)
+                        }
+                    } else {
                         return Self.refuse(.refuse(.pathOutsideRoots, method: facts.method, requestID: facts.pageID), socket: socket)
                     }
-                    startGesture = true
-                    addedRoots += gestureRootsUsed.filter { !addedRoots.contains($0) }
                 }
             case .failure(let refusal):
                 // A folder that is gone: its path, which the page names ("The folder X no longer exists").
                 let detail = refusal.reason == AgentPaneGitHubFolder.cloudOnlyReason ? AgentPaneModel.gitHubFolderCloudOnlyMessage : (refusal.detail ?? refusal.missingPath)
-                return Self.refuse(.refuse(refusal.error, method: refusal.method, requestID: refusal.requestID), socket: socket, detail: detail, reason: refusal.reason)
+                return Self.refuse(.refuse(refusal.error, method: refusal.method, requestID: refusal.requestID), socket: socket, detail: detail, reason: refusal.reason, folder: refusal.outsidePath ?? refusal.missingPath)
             }
         }
         // The gesture rule: a ticket for its exact pick (R1: nothing else in `_meta`), else a live gesture.
         var ticketPick = false
+        let needsGesture = Self.requiresGesture(facts)
         if !facts.isFirst {
             let granted: Bool
             var redeemedQuestion = false
@@ -417,7 +447,7 @@ extension AgentPaneTransport {
                 } ?? false
                 let redeemed = redeemedQuestion || gestures.redeem(ticket, connection: id, pick: facts.pick, sessionId: facts.sessionId)
                 // A frame that needs no gesture (a Send) is never refused for a ticket that did not redeem.
-                granted = (!facts.needsGesture || (redeemed && AgentPaneGestureIntent.methods[facts.method ?? ""] != nil
+                granted = (!needsGesture || (redeemed && AgentPaneGestureIntent.methods[facts.method ?? ""] != nil
                     && (facts.method == "chat.fix_from_link" || facts.sessionId.map(sessions.contains) == true)))
                     && !automationSeedHolds(facts, personSent: redeemed || gestures.consumeForSend())
                 ticketPick = granted
@@ -465,7 +495,7 @@ extension AgentPaneTransport {
                 // given. Asking for a second one refused a Trust click on a folder outside the
                 // roots with "Couldn't save that" (cmux#66062).
                 granted = !automationSeedHolds(facts, personSent: sent || credit)
-                    && (redeemedQuestion || !facts.needsGesture || (startGesture && AcpmuxPaneMethods.answerAllowed(facts.method, gestures)) || (AcpmuxPaneMethods.answerAllowed(facts.method, gestures)
+                    && (redeemedQuestion || !needsGesture || (startGesture && AcpmuxPaneMethods.answerAllowed(facts.method, gestures)) || (AcpmuxPaneMethods.answerAllowed(facts.method, gestures)
                     && (facts.method == "session/prompt" ? gestures.consumeForSend() : gestures.consume())) || credit
                     || gestures.consumePosted(for: facts.method))
                 // A new chat on this Mac needs no gesture, but its send's (or the folder pick's) goes with its first
@@ -630,6 +660,9 @@ extension AgentPaneTransport {
         }
         if let method = facts.method {
             sessions.sent(method: method, id: facts.pageID, handoff: facts.handoffId, owned: facts.foreignSource)
+        }
+        if facts.method == "session/prompt" {
+            lastPromptSentMs = UInt64(max(0, (Date().timeIntervalSince1970 * 1000).rounded()))
         }
     }
 }

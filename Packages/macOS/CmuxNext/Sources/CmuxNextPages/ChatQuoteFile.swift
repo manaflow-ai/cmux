@@ -9,6 +9,12 @@ public nonisolated struct ChatQuoteFile: Sendable {
     /// A writer into `folder`.
     public init(folder: URL) { self.folder = folder }
 
+    /// A writer into a new folder under the temporary directory, so two quotes of one file never collide.
+    public static func temporary() -> ChatQuoteFile {
+        ChatQuoteFile(folder: FileManager.default.temporaryDirectory.appendingPathComponent("cmux-viewer-quotes", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true))
+    }
+
     /// Writes `quote` and returns the file.
     /// - Throws: A Cocoa file error when the folder or the file cannot be written.
     public func write(_ quote: ChatQuote) throws -> URL {

@@ -15,17 +15,13 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// `$XDG_RUNTIME_DIR/cmux/browser-host.sock`, else `$TMPDIR/cmux-<uid>/browser-host.sock`.
+/// The host a client reaches (`cmux_tui_platform::browser_host_socket`, one
+/// rule with the `cmux` MCP server and acpmux): the host of the daemon named
+/// in `CMUX_TUI_SOCKET` (a link followed) when it runs one, else
+/// `CMUX_BROWSER_HOST_SOCKET`, else `$XDG_RUNTIME_DIR/cmux/browser-host.sock`,
+/// else `$TMPDIR/cmux-<uid>/browser-host.sock`.
 pub fn default_socket_path() -> PathBuf {
-    if let Some(path) = std::env::var_os("CMUX_BROWSER_HOST_SOCKET").filter(|p| !p.is_empty()) {
-        return PathBuf::from(path);
-    }
-    let base = match std::env::var_os("XDG_RUNTIME_DIR").filter(|p| !p.is_empty()) {
-        Some(dir) => PathBuf::from(dir).join("cmux"),
-        // SAFETY: getuid(2) has no failure modes or memory effects.
-        None => std::env::temp_dir().join(format!("cmux-{}", unsafe { libc::getuid() })),
-    };
-    base.join("browser-host.sock")
+    cmux_tui_platform::browser_host_socket::resolve_current().0
 }
 
 /// Binds the socket, replacing a stale one. One host per socket: a lock

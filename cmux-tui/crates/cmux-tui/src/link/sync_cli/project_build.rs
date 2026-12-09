@@ -10,7 +10,7 @@
 //! into `ManifestStreamWriter` and `CatalogWriter` without holding `Manifest` or `Served` in RAM.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -31,7 +31,7 @@ use super::sort::{
     StagedRecord,
 };
 use super::stream;
-use super::{CarryFiles, fit, mtime_ns};
+use super::{CarryFiles, fit, fit_hint, mtime_ns};
 
 /// Bincode bytes of one `Entry` besides its name (matches `project_fit::ENTRY_BYTES`).
 const ENTRY_BYTES: u64 = 8 + 4 + 4 + 4 + 8 + 8 + 4 + 4 + 1;
@@ -47,6 +47,7 @@ pub(super) struct BuiltProjection {
 }
 
 /// Discovers `folder` and builds its wire snapshot and disk-backed serving catalog in bounded RAM.
+/// A whole listing walks none of the folders the last one left on this Mac ([`fit_hint`]).
 pub(super) fn build(
     folder: &Path,
     head_only: bool,
@@ -54,9 +55,11 @@ pub(super) fn build(
     carry: Option<&CarryFiles>,
     want_base: bool,
 ) -> anyhow::Result<BuiltProjection> {
-    build_with_budget(folder, head_only, extra_dirs, carry, want_base, fit::budget())
+    let hints = if head_only { None } else { fit_hint::Store::user() };
+    build_hinted(folder, head_only, extra_dirs, carry, want_base, fit::budget(), hints.as_ref())
 }
 
+#[cfg(test)]
 pub(super) fn build_with_budget(
     folder: &Path,
     head_only: bool,
@@ -65,10 +68,34 @@ pub(super) fn build_with_budget(
     want_base: bool,
     fit_budget: u64,
 ) -> anyhow::Result<BuiltProjection> {
+    build_hinted(folder, head_only, extra_dirs, carry, want_base, fit_budget, None)
+}
+
+/// [`build`] under `fit_budget`. With `hints`, a whole listing walks none of the folders the last
+/// one left on this Mac, and remembers what this one leaves.
+pub(super) fn build_hinted(
+    folder: &Path,
+    head_only: bool,
+    extra_dirs: &[String],
+    carry: Option<&CarryFiles>,
+    want_base: bool,
+    fit_budget: u64,
+    hints: Option<&fit_hint::Store>,
+) -> anyhow::Result<BuiltProjection> {
     let root_mtime = std::fs::metadata(folder).map(|meta| mtime_ns(&meta)).unwrap_or(0);
-    let mut discovered = stream::discover(folder, head_only, extra_dirs, carry)?;
-    let dirs = discovered.dirs;
     let allow_fit = !head_only;
+    let hinted = match hints {
+        Some(store) if allow_fit => store.load(folder, fit_budget),
+        _ => Vec::new(),
+    };
+    let skip: HashSet<String> = hinted.iter().map(|left| left.path.clone()).collect();
+    let mut discovered = stream::discover(folder, head_only, extra_dirs, carry, &skip)?;
+    let dirs = discovered.dirs;
+    let skipped: Vec<fit_hint::Folder> = hinted
+        .into_iter()
+        .filter(|left| discovered.skipped.binary_search(&left.path).is_ok())
+        .collect();
+    let hint = Hint { skipped: &skipped, store: hints };
 
     match try_build(
         folder,
@@ -79,6 +106,7 @@ pub(super) fn build_with_budget(
         true,
         &dirs,
         fit_budget,
+        &hint,
     ) {
         Ok(built) => Ok(built),
         Err(AttemptError::KeptConflict(error)) => {
@@ -92,6 +120,7 @@ pub(super) fn build_with_budget(
                 false,
                 &dirs,
                 fit_budget,
+                &hint,
             ) {
                 Ok(built) => Ok(built),
                 Err(AttemptError::Fatal(err) | AttemptError::KeptConflict(err)) => Err(err),
@@ -99,6 +128,13 @@ pub(super) fn build_with_budget(
         }
         Err(AttemptError::Fatal(error)) => Err(error),
     }
+}
+
+/// The folders the last whole listing left on this Mac that this one met and left unwalked, and
+/// where to remember what this one leaves.
+struct Hint<'a> {
+    skipped: &'a [fit_hint::Folder],
+    store: Option<&'a fit_hint::Store>,
 }
 
 #[allow(clippy::too_many_arguments, reason = "retries pass 1 and pass 2 cleanly")]
@@ -111,9 +147,18 @@ fn try_build(
     include_kept: bool,
     dirs: &[String],
     fit_budget: u64,
+    hint: &Hint<'_>,
 ) -> Result<BuiltProjection, AttemptError> {
-    let attempt =
-        build_attempt(folder, root_mtime, runs, allow_fit, want_base, include_kept, fit_budget)?;
+    let attempt = build_attempt(
+        folder,
+        root_mtime,
+        runs,
+        allow_fit,
+        want_base,
+        include_kept,
+        fit_budget,
+        hint,
+    )?;
     let made_bytes = runs.clone_made_bytes().map_err(|e| AttemptError::Fatal(e.into()))?;
     let alt_roots = runs.alt_roots().to_vec();
     match run_pass2(folder, attempt.buckets, made_bytes, alt_roots) {
@@ -147,7 +192,7 @@ enum AttemptError {
 }
 
 struct Pass1Output {
-    buckets: DepthBuckets,
+    buckets: Option<DepthBuckets>,
     folder_costs: Option<File>,
     total_bincode_bytes: u64,
     saw_kept: bool,
@@ -160,6 +205,7 @@ struct AttemptOutcome {
     saw_kept: bool,
 }
 
+#[allow(clippy::too_many_arguments, reason = "one fit across both passes")]
 fn build_attempt(
     folder: &Path,
     root_mtime: i64,
@@ -168,11 +214,57 @@ fn build_attempt(
     want_base: bool,
     include_kept: bool,
     fit_budget: u64,
+    hint: &Hint<'_>,
 ) -> Result<AttemptOutcome, AttemptError> {
-    let first = run_pass1(runs, root_mtime, allow_fit, &[], &[], include_kept, want_base)?;
-    if !allow_fit || first.total_bincode_bytes <= fit_budget {
+    // Folders the walk left unwalked are already on this Mac: the first pass lists them empty,
+    // with the note naming them, so a listing the hint brought under the budget takes one pass.
+    let hinted = hinted_left(hint.skipped);
+    let (first_prefixes, first_injected) = match &hinted {
+        // A tracked file kept here below one (a repository above it) stays out, as in the fit's pass.
+        Some(left) => (left_prefixes(left), left_records(folder, root_mtime, runs, left)?),
+        None => (Vec::new(), Vec::new()),
+    };
+    // The note is not counted against the budget, as when the fit itself adds it below.
+    let note_cost = match &hinted {
+        Some(_) => ENTRY_BYTES.saturating_add(left_note::NAME.len() as u64),
+        None => 0,
+    };
+    let abort_at = allow_fit.then_some(fit_budget.saturating_add(note_cost));
+    let first = run_pass1(
+        runs,
+        root_mtime,
+        allow_fit,
+        abort_at,
+        &first_prefixes,
+        &first_injected,
+        include_kept,
+        want_base,
+    )?;
+    if let Some(left) = &hinted {
+        eprintln!(
+            "cmux link project: {} left on this Mac without a walk {}",
+            folder.display(),
+            json!({
+                "folders": left.folders.len(),
+                "entries": left.folders.iter().map(|(_, files)| files).sum::<u64>(),
+                "bytes": left.saved.values().sum::<u64>(),
+            })
+        );
+    }
+    let total = first.total_bincode_bytes.saturating_sub(note_cost);
+    if !allow_fit || total <= fit_budget {
+        if let Some(store) = hint.store.filter(|_| allow_fit && !hint.skipped.is_empty()) {
+            let unwalked: u64 = hint.skipped.iter().map(|left| left.bytes).sum();
+            if total.saturating_add(unwalked) <= fit_budget {
+                // It might all fit now (checkouts went away): the next listing walks it all.
+                store.forget(folder);
+            }
+        }
+        let Some(buckets) = first.buckets else {
+            return Err(AttemptError::Fatal(anyhow::anyhow!("missing depth buckets after pass 1")));
+        };
         return Ok(AttemptOutcome {
-            buckets: first.buckets,
+            buckets,
             base_stage: first.base_stage,
             saw_kept: first.saw_kept,
         });
@@ -180,9 +272,12 @@ fn build_attempt(
     let Some(mut costs_file) = first.folder_costs else {
         return Err(AttemptError::Fatal(anyhow::anyhow!("missing folder cost tape for fit")));
     };
-    let left =
-        fit::select_left_from_tape(folder, &mut costs_file, first.total_bincode_bytes, fit_budget)
-            .map_err(AttemptError::Fatal)?;
+    let more = fit::select_left_from_tape(folder, &mut costs_file, total, fit_budget)
+        .map_err(AttemptError::Fatal)?;
+    let left = match hinted {
+        Some(hinted) => join_left(hinted, &more),
+        None => more,
+    };
     eprintln!(
         "cmux link project: {} is more than a Cloud machine lists; left on this Mac {}",
         folder.display(),
@@ -193,10 +288,65 @@ fn build_attempt(
             "bytes_after": left.after,
         })
     );
-    let note_bytes = fit::note(folder, &left).into_bytes();
-    let (note_off, note_len) = runs.append_made_bytes(&note_bytes).map_err(AttemptError::Fatal)?;
+    if let Some(store) = hint.store {
+        store.save(folder, fit_budget, &hint_folders(&left));
+    }
+    let injected = left_records(folder, root_mtime, runs, &left)?;
+    let prefixes = left_prefixes(&left);
+    let pruned =
+        run_pass1(runs, root_mtime, false, None, &prefixes, &injected, include_kept, want_base)?;
+    let Some(buckets) = pruned.buckets else {
+        return Err(AttemptError::Fatal(anyhow::anyhow!("missing depth buckets after prune pass")));
+    };
+    Ok(AttemptOutcome { buckets, base_stage: pruned.base_stage, saw_kept: pruned.saw_kept })
+}
 
-    let mut left_prefixes: Vec<Vec<u8>> = left
+/// What the hint left unwalked, as a [`fit::Left`]; none for no hint.
+fn hinted_left(skipped: &[fit_hint::Folder]) -> Option<fit::Left> {
+    if skipped.is_empty() {
+        return None;
+    }
+    let mut folders: Vec<(String, u64)> =
+        skipped.iter().map(|left| (left.path.clone(), left.entries)).collect();
+    folders.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let saved: BTreeMap<String, u64> =
+        skipped.iter().map(|left| (left.path.clone(), left.bytes)).collect();
+    Some(fit::Left { folders, saved, before: 0, after: 0 })
+}
+
+/// The hint's folders and the ones the fit left besides. A hinted folder lists empty, so the fit
+/// never leaves one inside it; one inside a folder the fit left counts in that folder.
+fn join_left(hinted: fit::Left, more: &fit::Left) -> fit::Left {
+    let mut folders = more.folders.clone();
+    let mut saved = more.saved.clone();
+    for (path, files) in hinted.folders {
+        let bytes = hinted.saved.get(&path).copied().unwrap_or(0);
+        let outer = more.folders.iter().map(|(outer, _)| outer).find(|outer| {
+            path.strip_prefix(outer.as_str()).is_some_and(|rest| rest.starts_with('/'))
+        });
+        match outer {
+            Some(outer) => {
+                if let Some(found) = folders.iter_mut().find(|(at, _)| at == outer) {
+                    found.1 = found.1.saturating_add(files);
+                }
+                if let Some(total) = saved.get_mut(outer) {
+                    *total = total.saturating_add(bytes);
+                }
+            }
+            None => {
+                folders.push((path.clone(), files));
+                saved.insert(path, bytes);
+            }
+        }
+    }
+    folders.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let unwalked: u64 = hinted.saved.values().sum();
+    fit::Left { folders, saved, before: more.before.saturating_add(unwalked), after: more.after }
+}
+
+/// Each folder of `left` as the sorted key prefix of what is below it.
+fn left_prefixes(left: &fit::Left) -> Vec<Vec<u8>> {
+    let mut prefixes: Vec<Vec<u8>> = left
         .folders
         .iter()
         .map(|(path, _)| {
@@ -205,8 +355,30 @@ fn build_attempt(
             key
         })
         .collect();
-    left_prefixes.sort();
+    prefixes.sort();
+    prefixes
+}
 
+fn hint_folders(left: &fit::Left) -> Vec<fit_hint::Folder> {
+    left.folders
+        .iter()
+        .map(|(path, entries)| fit_hint::Folder {
+            path: path.clone(),
+            entries: *entries,
+            bytes: left.saved.get(path).copied().unwrap_or(0),
+        })
+        .collect()
+}
+
+/// The note naming `left` and an empty folder for each, sorted to merge into a pass.
+fn left_records(
+    folder: &Path,
+    root_mtime: i64,
+    runs: &mut SortedRuns,
+    left: &fit::Left,
+) -> Result<Vec<StagedRecord>, AttemptError> {
+    let note_bytes = fit::note(folder, left).into_bytes();
+    let (note_off, note_len) = runs.append_made_bytes(&note_bytes).map_err(AttemptError::Fatal)?;
     let mut injected: Vec<StagedRecord> = Vec::with_capacity(left.folders.len().saturating_add(1));
     injected.push(StagedRecord {
         nul_key: StagedRecord::key_bytes(left_note::NAME),
@@ -243,14 +415,7 @@ fn build_attempt(
         });
     }
     injected.sort_by(StagedRecord::cmp_order);
-
-    let pruned =
-        run_pass1(runs, root_mtime, false, &left_prefixes, &injected, include_kept, want_base)?;
-    Ok(AttemptOutcome {
-        buckets: pruned.buckets,
-        base_stage: pruned.base_stage,
-        saw_kept: pruned.saw_kept,
-    })
+    Ok(injected)
 }
 
 struct ActiveDir {
@@ -316,16 +481,18 @@ fn is_under_left(key: &[u8], left_prefixes: &[Vec<u8>], cursor: &mut usize) -> b
     false
 }
 
+#[allow(clippy::too_many_arguments, reason = "pass 1 streaming state parameters")]
 fn run_pass1(
     runs: &mut SortedRuns,
     root_mtime: i64,
     record_costs: bool,
+    fit_budget_abort: Option<u64>,
     left_prefixes: &[Vec<u8>],
     injected: &[StagedRecord],
     include_kept: bool,
     want_base: bool,
 ) -> Result<Pass1Output, AttemptError> {
-    let mut buckets = DepthBucketsWriter::new().map_err(|e| AttemptError::Fatal(e.into()))?;
+    let mut buckets = Some(DepthBucketsWriter::new().map_err(|e| AttemptError::Fatal(e.into()))?);
     let root_record = StagedRecord {
         nul_key: Vec::new(),
         priority: 0,
@@ -342,7 +509,9 @@ fn run_pass1(
         text_a: Vec::new(),
         text_b: Vec::new(),
     };
-    buckets.push(0, &root_record).map_err(|e| AttemptError::Fatal(e.into()))?;
+    if let Some(writer) = buckets.as_mut() {
+        writer.push(0, &root_record).map_err(|e| AttemptError::Fatal(e.into()))?;
+    }
 
     let mut costs_writer = if record_costs {
         Some(BufWriter::with_capacity(
@@ -367,6 +536,7 @@ fn run_pass1(
 
     let mut dir_stack: Vec<ActiveDir> = Vec::new();
     let mut root_total: u64 = ENTRY_BYTES;
+    let mut live_total: u64 = ENTRY_BYTES;
     let mut last_key: Option<Vec<u8>> = None;
     let mut last_kind: u8 = REC_DIR;
     let mut last_non_dir: Option<(Vec<u8>, bool)> = None;
@@ -455,26 +625,34 @@ fn run_pass1(
                 let prefix = rec.nul_key.get(..pos).unwrap_or_default();
                 let comp = rec.nul_key.get(split_pos..pos).unwrap_or_default();
                 if dir_stack.len() < depth {
-                    let implicit = StagedRecord {
-                        nul_key: prefix.to_vec(),
-                        priority: PRIO_EXPLICIT_DIR,
-                        rec_kind: REC_DIR,
-                        origin_kind: ORIGIN_NONE,
-                        has_id: false,
-                        mode: 0o755,
-                        size: 0,
-                        mtime_ns: root_mtime,
-                        dev: 0,
-                        ino: 0,
-                        aux_a: 0,
-                        aux_b: 0,
-                        text_a: Vec::new(),
-                        text_b: Vec::new(),
-                    };
-                    buckets.push(depth, &implicit).map_err(|e| AttemptError::Fatal(e.into()))?;
+                    let dir_cost = ENTRY_BYTES.saturating_add(comp.len() as u64);
+                    live_total = live_total.saturating_add(dir_cost);
+                    if fit_budget_abort.is_some_and(|budget| live_total > budget) {
+                        buckets = None;
+                        base_writer = None;
+                    }
+                    if let Some(writer) = buckets.as_mut() {
+                        let implicit = StagedRecord {
+                            nul_key: prefix.to_vec(),
+                            priority: PRIO_EXPLICIT_DIR,
+                            rec_kind: REC_DIR,
+                            origin_kind: ORIGIN_NONE,
+                            has_id: false,
+                            mode: 0o755,
+                            size: 0,
+                            mtime_ns: root_mtime,
+                            dev: 0,
+                            ino: 0,
+                            aux_a: 0,
+                            aux_b: 0,
+                            text_a: Vec::new(),
+                            text_b: Vec::new(),
+                        };
+                        writer.push(depth, &implicit).map_err(|e| AttemptError::Fatal(e.into()))?;
+                    }
                     dir_stack.push(ActiveDir {
                         nul_key: prefix.to_vec(),
-                        subtree_bytes: ENTRY_BYTES.saturating_add(comp.len() as u64),
+                        subtree_bytes: dir_cost,
                         leaf_count: 0,
                     });
                 }
@@ -485,22 +663,34 @@ fn run_pass1(
 
         let name_len = rec.nul_key.len().saturating_sub(split_pos) as u64;
         if rec.rec_kind == REC_DIR {
-            let mut dir_rec = rec.clone();
-            dir_rec.mode = 0o755;
-            dir_rec.size = 0;
-            dir_rec.mtime_ns = root_mtime;
-            buckets.push(depth, &dir_rec).map_err(|e| AttemptError::Fatal(e.into()))?;
+            let dir_cost = ENTRY_BYTES.saturating_add(name_len);
+            live_total = live_total.saturating_add(dir_cost);
+            if fit_budget_abort.is_some_and(|budget| live_total > budget) {
+                buckets = None;
+                base_writer = None;
+            }
+            if let Some(writer) = buckets.as_mut() {
+                let mut dir_rec = rec.clone();
+                dir_rec.mode = 0o755;
+                dir_rec.size = 0;
+                dir_rec.mtime_ns = root_mtime;
+                writer.push(depth, &dir_rec).map_err(|e| AttemptError::Fatal(e.into()))?;
+            }
             dir_stack.push(ActiveDir {
                 nul_key: rec.nul_key.clone(),
-                subtree_bytes: ENTRY_BYTES.saturating_add(name_len),
+                subtree_bytes: dir_cost,
                 leaf_count: 0,
             });
         } else {
-            buckets.push(depth, &rec).map_err(|e| AttemptError::Fatal(e.into()))?;
             if rec.rec_kind != REC_KEPT_FILE {
                 let mut cost = ENTRY_BYTES.saturating_add(name_len);
                 if rec.rec_kind == REC_LINK {
                     cost = cost.saturating_add(8).saturating_add(rec.text_a.len() as u64);
+                }
+                live_total = live_total.saturating_add(cost);
+                if fit_budget_abort.is_some_and(|budget| live_total > budget) {
+                    buckets = None;
+                    base_writer = None;
                 }
                 if let Some(parent) = dir_stack.last_mut() {
                     parent.subtree_bytes = parent.subtree_bytes.saturating_add(cost);
@@ -508,6 +698,9 @@ fn run_pass1(
                 } else {
                     root_total = root_total.saturating_add(cost);
                 }
+            }
+            if let Some(writer) = buckets.as_mut() {
+                writer.push(depth, &rec).map_err(|e| AttemptError::Fatal(e.into()))?;
             }
             if let Some(base) = base_writer.as_mut() {
                 let path = display_nul_key(&rec.nul_key);
@@ -555,7 +748,10 @@ fn run_pass1(
         Some(writer) => Some(writer.finish().map_err(|e| AttemptError::Fatal(e.into()))?),
         None => None,
     };
-    let buckets = buckets.finish().map_err(|e| AttemptError::Fatal(e.into()))?;
+    let buckets = match buckets {
+        Some(writer) => Some(writer.finish().map_err(|e| AttemptError::Fatal(e.into()))?),
+        None => None,
+    };
 
     Ok(Pass1Output { buckets, folder_costs, total_bincode_bytes: root_total, saw_kept, base_stage })
 }

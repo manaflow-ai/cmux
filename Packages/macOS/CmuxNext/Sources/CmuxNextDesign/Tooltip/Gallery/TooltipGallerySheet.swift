@@ -99,7 +99,7 @@ final class TooltipGallerySheet: NSView {
         ])
     }
 
-    /// Leo 2026-11-24: "wack ass glass". The three solid hover surface variants side by side, each over a
+    /// Leo 2026-11-24: "wack bad glass". The three solid hover surface variants side by side, each over a
     /// plain page and over a busy terminal, so the text's contrast shows on both (the setting ships 1).
     private func hoverSurfaceRows() -> [NSView] {
         let heading = ThemedLabel(labelWithString: "Hover surface: plain and over a terminal")

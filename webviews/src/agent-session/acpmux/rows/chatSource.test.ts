@@ -235,6 +235,35 @@ test("a daemon that grants no row store is not asked again on that connection; t
   expect(rows.drawKept("chat-a", next)).toBe(true);
 });
 
+test("a daemon whose handshake names no chat surface is asked for no chat, with no open posted", async () => {
+  const { rows, opens } = source();
+  // Before the field (an older daemon), or with `chat` named: the page asks, as it did.
+  rows.surfaces(undefined);
+  rows.surfaces(["books", "chat", "list"]);
+  expect(rows.asks(HOLDS)).toBe(true);
+  expect(await rows.choose("chat-a", HOLDS)).toBe(true);
+  expect(chatRowsState()).toBe("on");
+  expect(rows.hostSaidOn()).toBe(true);
+  // The client connects again, and that daemon serves no chat rows (`[]`, or surfaces without `chat`).
+  rows.connecting();
+  rows.surfaces(["list"]);
+  expect(rows.asks(HOLDS)).toBe(false);
+  expect(rows.drawKept("chat-a", HOLDS)).toBe(false);
+  expect(await rows.choose("chat-a", HOLDS)).toBe(false);
+  expect(await rows.choose("chat-b", HOLDS)).toBe(false);
+  expect(rows.holds("chat-a")).toBe(false);
+  expect(opens()).toBe(1);
+  // What a host said of its switch is no word on this daemon: the next first open guesses plain, and
+  // the chat's saved copy records no `on` (App.tsx `chat.snapshot.put`).
+  expect(rows.hostSaidOn()).toBe(false);
+  expect(chatRowsState()).toBe("unknown");
+  // A new connection whose daemon names `chat` is asked again.
+  rows.connecting();
+  rows.surfaces(["books", "chat"]);
+  expect(await rows.choose("chat-b", HOLDS)).toBe(true);
+  expect(opens()).toBe(2);
+});
+
 test("a late refusal of a sid the old connection opened says nothing of the new connection's daemon", async () => {
   const fallback = steps("fallback").get("upgrade")!;
   let answer: (value: unknown) => void = () => {};

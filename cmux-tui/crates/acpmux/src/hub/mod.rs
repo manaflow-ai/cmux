@@ -42,10 +42,6 @@ pub(crate) mod audit_log;
 mod auto_background;
 // Idle chats leave this machine on their own while it stays over budget (`autoEvacuate`).
 pub(crate) mod auto_evacuate;
-// A holder gives a chat the person moved: its turn stopped as a move by hand stops one.
-mod auto_give;
-// What Auto mode asks of a chat (`auto_session/`): its work, its record, its freeze.
-mod auto_hold;
 pub(crate) mod auto_resume;
 // Chats settle alone: a merged or closed PR, idle days
 pub(crate) mod auto_settle;
@@ -112,6 +108,7 @@ mod earned_access;
 #[cfg_attr(not(test), allow(dead_code))]
 mod earned_events;
 mod elevation;
+mod elicitation;
 mod ephemeral;
 pub(crate) mod evict;
 mod exit_reason;
@@ -164,6 +161,7 @@ mod health_view;
 mod held_append_bench;
 mod held_asks;
 mod held_lock;
+mod held_mode;
 pub mod here;
 pub(crate) mod history_delete;
 mod history_fold;
@@ -174,6 +172,9 @@ mod history_timing;
 mod host_level;
 #[cfg(test)]
 mod host_notice_tests;
+mod host_view;
+#[cfg(all(test, unix))]
+pub(crate) use host_view::FakeHosts;
 mod hosts;
 pub(crate) mod transcript_offload;
 // Row 3b's first PR: the source, driven by tests. Its second PR (the tee at v1's append and the
@@ -225,10 +226,12 @@ mod live_ages;
 mod live_ages_tests;
 mod live_models;
 mod live_name;
+mod load_history;
 mod locate;
 pub(crate) mod lock_bridge;
 mod log_deferral;
 mod log_load;
+mod login_hosts;
 #[cfg(test)]
 mod long_chat_tests;
 mod loop_detector;
@@ -258,7 +261,6 @@ mod models_view;
 mod outside_hooks;
 mod turn_terminal;
 use message_key::message_key;
-pub(crate) mod move_authority;
 mod moved_forward;
 mod moved_prompt_fence;
 pub(crate) mod native_history;
@@ -348,7 +350,6 @@ mod prompt_accept_tests;
 // The account's rate limit holds every turn of a chat until its reset.
 pub(crate) mod prompt_admission;
 mod prompt_attribution;
-mod prompt_coach;
 pub(crate) mod prompt_images;
 mod prompt_ledger;
 mod prompt_line;
@@ -391,7 +392,6 @@ mod restore_writer;
 pub(crate) mod restricted;
 mod resume;
 mod retention;
-mod review_brief;
 pub(crate) mod review_queue;
 #[cfg(test)]
 mod review_queue_tests;
@@ -480,11 +480,12 @@ mod team_directory;
 pub use team_directory::{TeamView, view_of_book};
 mod best_of_n;
 pub(crate) mod cache_rebuild;
-pub(crate) mod move_ask;
+mod chunk_join;
 mod team_information;
 mod team_sent;
 mod team_settings;
 mod terminal_input;
+pub(crate) mod terminal_owner;
 #[cfg(test)]
 mod time_breakdown_restore_tests;
 mod title_log;
@@ -505,6 +506,7 @@ mod transcript_seq_tests;
 mod transfer;
 mod transfer_agent_files;
 mod transfer_authority;
+mod transfer_cut;
 mod transfer_guard;
 mod transfer_hub_precopy;
 mod transfer_in;
@@ -582,8 +584,7 @@ pub use crate::build_info::{build, install_build, version_line};
 pub(crate) use crate::turn_errors;
 pub use agent_pairs::PairGuard;
 pub use auto_background::AUTO_BACKGROUND_ENV;
-pub(crate) use auto_give::TurnStop;
-pub(crate) use auto_hold::{AUTO_AWAY, AUTO_CLIENT};
+pub(crate) const AUTO_AWAY: &str = "auto-away";
 /// A failed turn's error as auto-resume reads it, for a client that waits on the chat (`cmux cloud
 /// start-chat`): why it is continued by itself (`capacity`, `transport`), and the wait its own
 /// `retry after` names.
@@ -598,6 +599,8 @@ pub use file_uploads::window as file_put_window;
 pub use fork::Retarget;
 pub(crate) use fork::offers_fork;
 pub use handoff::{HANDOFF_OPERATIONS, MAX_CAPSULE_BYTES};
+/// The harness-magic features on now (`harness_magic::on_now`).
+pub use harness_magic::on_now as harness_magic_on_now;
 pub use history_delete::HistoryDeleteRequest;
 pub(crate) use idle::SessionAtWork;
 pub(crate) use idle_census::LaunchServers;
@@ -628,7 +631,6 @@ pub use pool::{
     PrewarmRequest, PrewarmShape, RssProbe, parse_home_shapes, person_spare_shapes, tree_rss_bytes,
 };
 pub(crate) use pool::{SESSION_NEW_BUDGET, breaker_status_line};
-pub use prompt_coach::CoachRewriter;
 pub(crate) use queue::approved_prompts_error;
 pub use queue::{Approver, QueuedPrompt, Withdrawn, supersede::key as supersede_key};
 pub use retention::RetentionRequest;
@@ -653,7 +655,7 @@ pub(crate) use crate::shell_readonly;
 pub(crate) use crate::time_breakdown;
 pub use moved_forward::{MAX_MOVES_FOLLOWED, MOVED_HOPS_FIELD};
 pub use new_request::{
-    NewRequest, SUFFIX_TAKEN_NAME, declared_model_json, profile_takes_model_at_spawn,
+    AdoptShown, NewRequest, SUFFIX_TAKEN_NAME, declared_model_json, profile_takes_model_at_spawn,
     suffixed_name, terminal_harness_refusal,
 };
 pub use paging::{
@@ -972,10 +974,10 @@ pub struct TurnInfo {
     /// once every check that can refuse it has passed (`run_prompt`). Only from then on does a
     /// second copy of the prompt hear this turn (`turns.rs` `pending_turn`).
     pub accepted: bool,
-    /// The paired device that sent this Web turn, while every Web prompt and steer in it came
-    /// from that one device (`Hub::owner_phone_full_access` reads it again); None for a Local
-    /// turn, one another client touched and one recovered after a restart. Set with the turn
-    /// and narrowed beside `control`, under the turn lock (review of cmux#43251, P1-F1).
+    /// The paired device that sent this Web turn while every Web prompt and steer in it came from
+    /// it (`Hub::owner_phone_full_access` reads it again), or the app-pane phone that started this
+    /// Local turn (`Hub::turn_device`); None for another Local turn, one another client touched and
+    /// one recovered after a restart. Narrowed beside `control`, under the turn lock (P1-F1).
     pub device: Option<String>,
 }
 
@@ -991,8 +993,6 @@ pub struct PromptOptions {
     /// (`prompt_admission.rs`: bounded both ways).
     #[doc(hidden)]
     pub admission: Option<Arc<prompt_admission::Admission>>,
-    /// Native-prepared Cloud turn capability; held in memory until claim/finish only.
-    pub cloud_turn: Option<crate::cloud_rewind::CloudTurnEnvelope>,
     /// Client-chosen id (`_meta.acpmux.promptId`); generated when absent.
     pub prompt_id: Option<String>,
     /// The delivery id for a message sent through `_acpmux/send_queue`; direct prompts use the
@@ -1044,10 +1044,6 @@ pub struct PromptOptions {
     /// person's prompt, yet no connection proved the person, so it lifts no protected hold
     /// (`protected_hold.rs`), as #37497 made it.
     pub unproven_owner: bool,
-    /// The text of a prompt a connection proved the person's (`server/requests.rs`
-    /// `person_admitted`), for the prompt coach (`prompt_coach.rs`): recorded by the prompt's
-    /// id once it has one, so its own turn's end settles it.
-    pub coach: Option<String>,
     /// Sender identity carried across a peer link. Provenance is intentionally removed at that
     /// boundary, but the additive message event still needs the sender's stable identity.
     pub message_sender: Option<Value>,
@@ -1251,11 +1247,8 @@ pub struct Hub {
     pub(crate) hub_health: Arc<StdMutex<hub_health::HubHealth>>,
     /// Read answers larger than one hub message, held for their asker (`mesh_read_parts.rs`).
     pub(crate) mesh_read_parts: crate::server::mesh_relay::read::parts::ReadParts,
-    /// Hub-routed session reads shared by callers while the same network read is in flight.
-    pub(crate) mesh_read_flights: crate::single_flight::SingleFlight<
-        crate::server::mesh_relay::read::ReadKey,
-        Result<Value, crate::rpc::RpcError>,
-    >,
+    /// Hub-routed reads: shared while in flight, older pages kept once read (`mesh_read.rs`).
+    pub(crate) mesh_read_flights: crate::server::mesh_relay::read::Reads,
     /// Each parent's children by tag, for an approval card's label (`permissions/display.rs`).
     pub(super) child_tags: permissions::ChildTags,
     /// Leased peers by name, with the generation of the peer each lease
@@ -1303,11 +1296,6 @@ pub struct Hub {
     pub(crate) channels: crate::server::channels::Channels,
     /// The cmux sign-in the app lends for App tokens (`github_app_token.rs`).
     pub(crate) github_app: Arc<crate::github_app_token::AppLease>,
-    /// Auto mode's holder loop, once this daemon started one (`auto_session::spawn_holder`):
-    /// what the Auto methods and a prompt to a chat another holder runs reach it through.
-    pub(crate) auto_holder: std::sync::OnceLock<crate::auto_session::HolderHandle>,
-    /// Whose turn it is to run git in an Auto chat's folder (`auto_session/turns.rs`).
-    pub(crate) auto_turns: crate::auto_session::turns::Turns,
     /// Each peer session's events as this daemon saw them, kept on disk
     /// (`peer_snapshot.rs`): a paused or offline peer's chat paints from it.
     pub(super) peer_snapshots: peer_snapshot::PeerSnapshots,
@@ -1336,13 +1324,12 @@ pub struct Hub {
     /// `model_lists`, stale, for a profile with the same key until its probe answers
     /// (`model_probe.rs`).
     pub(super) acp_cached: StdMutex<HashMap<String, crate::live_models::AcpCachedEntry>>,
+    /// Serializes the snapshot and write so an older ACP list cannot land on disk last.
+    pub(super) acp_cache_write: StdMutex<()>,
     /// What each ACP harness's startup probe's `session/new` answered about a new chat's choices,
     /// by profile name: its `modes` and `configOptions`, as sent. A `_acpmux/harnesses` row's
     /// `reported` falls back to it until a chat of the harness reports (`start_mode.rs`).
     pub(super) probed_choices: StdMutex<HashMap<String, (Option<Value>, Option<Value>)>>,
-    /// Each agent's reasoning levels per model, from the level variants its model list names
-    /// (`model_catalog::variant_efforts`): the `efforts` of its rows in `_acpmux/models`.
-    pub(super) known_efforts: StdMutex<HashMap<String, HashMap<String, Vec<String>>>>,
     /// The model ids Codex chats reported that each live list lacked, by profile name, each
     /// already probed again for once (`recheck_live_models`).
     pub(super) live_rechecks: StdMutex<HashMap<String, std::collections::HashSet<String>>>,
@@ -1354,6 +1341,10 @@ pub struct Hub {
     pub(super) acp_ages: StdMutex<live_ages::LiveAges>,
     /// A check of the ACP lists' binaries and auth files is running (`revalidate_acp_models`): one at a time.
     pub(super) acp_fingerprint_check: std::sync::atomic::AtomicBool,
+    /// The binary each ACP probe last ran (`probe_one_at`), for a harness it left with no list: an
+    /// `agy` older than 1.5.0 has no `agy acp`, so its probe fails and records no fingerprint with a
+    /// list. Updating it then probes again at once (`changed_acp_fingerprints`), not 15 min later.
+    pub(super) probed_binaries: StdMutex<HashMap<String, crate::live_models::CacheKey>>,
     /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
     /// False while the daemon finishes startup work (login environment,
@@ -1506,8 +1497,6 @@ pub struct Hub {
     pub(super) host_moved: StdMutex<HashSet<String>>,
     /// Wakes the recap loop when `recap_due` changes.
     pub(super) recap_wake: Arc<Notify>,
-    /// What writes prompt coach rewrites instead of the small model (tests; `prompt_coach.rs`).
-    pub(super) coach_rewriter: StdMutex<Option<prompt_coach::CoachRewriter>>,
     /// Chats with a surge triage pass due or running, and whether another is asked after it
     /// (`surge_triage.rs`).
     pub(super) surge_triage_due: StdMutex<HashMap<String, bool>>,
@@ -1687,8 +1676,6 @@ pub struct Hub {
     pub(super) mcp_connects: mcp_connect::McpConnects,
     /// Sub-session starts waiting on a folder's trust card, and Not nows (`trust_wait.rs`).
     pub(super) trust_waits: trust_wait::Waits,
-    /// Chat moves asked of the person, with each one's outcome (`move_ask.rs`).
-    pub(crate) move_asks: move_ask::MoveAskBook,
     /// Messages `send --no-wait` handed over, and forwarded prompts waiting for a peer's
     /// acceptance (`outbox.rs`).
     pub(crate) outbox: outbox::Outbox,
@@ -1945,8 +1932,6 @@ impl Hub {
             github_owners: Default::default(),
             channels: Default::default(),
             github_app: Default::default(),
-            auto_holder: std::sync::OnceLock::new(),
-            auto_turns: Default::default(),
             peer_snapshots,
             peer_notices,
             peer_wake,
@@ -1959,13 +1944,14 @@ impl Hub {
             cache_test_save_every_ms: AtomicU64::new(peer_cache::SAVE_EVERY_MS),
             model_lists: model_lists::ModelLists::default(),
             acp_cached: StdMutex::new(HashMap::new()),
+            acp_cache_write: StdMutex::new(()),
             probed_choices: StdMutex::new(HashMap::new()),
-            known_efforts: StdMutex::new(HashMap::new()),
             live_rechecks: StdMutex::new(HashMap::new()),
             live_ages: StdMutex::new(live_ages::LiveAges::default()),
             live_binary_check: std::sync::atomic::AtomicBool::new(false),
             acp_ages: StdMutex::new(live_ages::LiveAges::default()),
             acp_fingerprint_check: std::sync::atomic::AtomicBool::new(false),
+            probed_binaries: StdMutex::new(HashMap::new()),
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
             kept_list_probes: tokio::sync::watch::channel(true).0,
@@ -2038,7 +2024,6 @@ impl Hub {
             recap_due: StdMutex::new(HashMap::new()),
             host_moved: StdMutex::new(HashSet::new()),
             recap_wake: Arc::new(Notify::new()),
-            coach_rewriter: StdMutex::new(None),
             surge_triage_due: StdMutex::new(HashMap::new()),
             surge_triager: StdMutex::new(None),
             surge_inbox: StdMutex::new(None),
@@ -2135,7 +2120,6 @@ impl Hub {
             secrets: Default::default(),
             mcp_connects: Default::default(),
             trust_waits: Default::default(),
-            move_asks: Default::default(),
             outbox: Default::default(),
             outbox_attempts: tokio::sync::Semaphore::new(8),
             ssh_carry_cooldown: Default::default(),
@@ -2158,7 +2142,7 @@ impl Hub {
         if let Ok(c) = hub.config.try_read() {
             hub.refresh_web_modes(&c);
         }
-        hub.recover_staged_replacements();
+        hub.recover_transfers_in();
         hub.watch_rehydrates();
         if loading {
             hub.logs_ready.send_replace(false);
@@ -2525,16 +2509,7 @@ impl Hub {
         let backgrounds_work = crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
         // A chat that moved away stays frozen after a restart: prompts, queue, drafts and
         // policy changes refuse as while it moved (`queue::moving_error`).
-        let moving =
-            meta.moved_to.as_ref().map(|_| transfer_out::MOVED_AWAY.to_owned()).or_else(|| {
-                // A saved Auto chat is frozen from the moment it exists: the store, not this copy,
-                // says whether it is this machine's, and the holder loop frees it when it is
-                // (`auto_session/runtime/run.rs` `resume`). Until then nothing runs it.
-                meta.auto_session
-                    .as_ref()
-                    .filter(|record| record.auto)
-                    .map(|_| AUTO_AWAY.to_owned())
-            });
+        let moving = meta.moved_to.as_ref().map(|_| transfer_out::MOVED_AWAY.to_owned());
         // Its creator may have its starts wait on its harness (`SessionMeta::wait_start`).
         let wait_start = meta.wait_start;
         let parent_print = views::parent_print_of(&meta);
@@ -2593,17 +2568,8 @@ impl Hub {
             sent_seam: Default::default(),
             turn: StdMutex::new(None),
             away: StdMutex::new(Default::default()),
-            coach: Default::default(),
             queued: AtomicU64::new(0),
             queue: StdMutex::new(Vec::new()),
-            prepared: StdMutex::new(std::collections::VecDeque::new()),
-            prepared_done: StdMutex::new(std::collections::VecDeque::new()),
-            cloud_generation: AtomicU64::new(
-                std::env::var("CMUX_CLOUD_GENERATION")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(0),
-            ),
             team_information: Default::default(),
             queue_moved: Notify::new(),
             moving: StdMutex::new(moving),
@@ -2713,6 +2679,8 @@ impl Hub {
             stalled_recheck: AtomicU64::new(0),
             open_tools: StdMutex::new(Default::default()),
             unclosed_tools: StdMutex::new(Default::default()),
+            loaded_replay: StdMutex::new(None),
+            terminal_ran: AtomicBool::new(false),
             loop_detector: Default::default(),
             harness_sandbox_calls: StdMutex::new(Default::default()),
             stalled_counted: StdMutex::new(None),
@@ -3272,8 +3240,7 @@ impl Hub {
         notify: bool,
     ) -> (EventRecord, bool) {
         let msg = restore_writer::marked(msg);
-        // A restore owns the chat: the record waits for it to end (`restore_writer.rs`).
-        let (msg, kept) = match self.parked_write(
+        let (msg, kept) = match self.hold_restore_write(
             session,
             dir,
             kind,
@@ -3284,22 +3251,7 @@ impl Hub {
             kept,
             notify,
         ) {
-            Ok(parked) => return parked,
-            Err(back) => back,
-        };
-        // What a restore's end could not store yet goes in first, and this one after it.
-        let (msg, kept) = match self.behind_unparked(
-            session,
-            dir,
-            kind,
-            msg,
-            host_seq,
-            at,
-            stored_only,
-            kept,
-            notify,
-        ) {
-            Ok(behind) => return behind,
+            Ok(held) => return held,
             Err(back) => back,
         };
         self.write_record_locked(session, dir, kind, msg, host_seq, at, kept, notify)
@@ -3731,6 +3683,7 @@ impl Hub {
                 self.subsession_status(&session.id, link, was, status);
             }
             session.mark_waiting(status == SessionStatus::Waiting);
+            self.hosts_follow_status(session, was, status);
             self.append(session, "mux", "status", json!({"status": status.to_string()}));
             self.save_meta(session);
             self.care_status(status);

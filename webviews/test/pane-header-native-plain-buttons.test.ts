@@ -1,6 +1,6 @@
 // The pane header's native icon buttons are plain glyphs too (Leo 2026-10-25: "why do the icons have their
-// own background border situation instead of just being, you know, good"; Leo 2026-10-31: "AND THE FUCKING
-// BACKGROUND ON THIS FUCKING BUILD ON THESE BUTTONS STILL ISN'T FUCKING REMOVESD"). The pane's toolbar at the
+// own background border situation instead of just being, you know, good"; Leo 2026-10-31: "AND THE
+// background on this build on these buttons still isn't removesd"). The pane's toolbar at the
 // tab row's trailing end (PaneToolbarView: the pinned actions, the content-supplied native row tools of
 // chrome.tabs.nativeRowTools) draws TitlebarBandButton and OverflowButton: borderless, no bezel that
 // shows, no resting layer fill, no vibrancy or glass plate and no shadow. A toggled or lit button reads as on

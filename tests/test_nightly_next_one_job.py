@@ -99,10 +99,16 @@ class NightlyNextOneJobTests(unittest.TestCase):
 
     def test_it_runs_on_the_one_job_label(self) -> None:
         runs_on = one_line(self.job.get("runs-on"))
-        # The signer label alone, a literal (no variable chooses where signing secrets go). No host pin: any Mac carrying
-        # it takes the job, so the nightly never waits on one host. Leo, 2026-11-30 21:58Z: "we have so many base m4s
-        # we have so many macs just stop fuking only fucking havbing one bottleneck".
-        self.assertEqual(runs_on, "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}")
+        # A current-attempt pin must retain the trusted signer label. A stale or missing pin leaves the
+        # job eligible for any trusted signer.
+        self.assertIn("pick-nightly-next-signer", self.job.get("needs") or [])
+        self.assertEqual(
+            runs_on,
+            "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
+            "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
+            "startsWith(needs.pick-nightly-next-signer.outputs.pin, '[\"glaeda-trusted-next-signing\",') && "
+            "fromJSON(needs.pick-nightly-next-signer.outputs.pin) || 'glaeda-trusted-next-signing' }}",
+        )
         self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
 
     def test_no_artifact_carries_the_app_into_or_out_of_it(self) -> None:
@@ -151,7 +157,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
             # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33. No picked host: the run's own slot,
             # never a shared 'cmux15' one, so no run queues behind one Mac.
             "group": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "
-                     "inputs.nightly_next_loop_retry != '') && (vars.NIGHTLY_NEXT_SLOTS == '2' && vars.CI_NIGHTLY_MINI == '' && format('nightly-next-one-push-{0}', "
+                     "inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_SLOTS == '2' || "
+                     "vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && "
+                     "format('nightly-next-one-push-{0}', "
                      "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
                      "needs.pick-nightly-next-signer.outputs.host || github.run_id) || 'nightly-next-one-push') || "
                      "format('nightly-next-one-{0}', github.run_id) }}",
@@ -183,9 +191,11 @@ class NightlyNextOneJobTests(unittest.TestCase):
                      "Finish the webview checks before any signing secret", "Wait for the build commit's tree-commit marker"):
             self.assertIn(name, names)
         notarize = next(s for s in self.job["steps"] if s.get("name") == "Notarize app ticket through final DMG")
-        # One Apple round: only the DMG carries a stapled ticket, and the verify step expects the same
-        # (verify-dmg-artifact.sh --app-ticket-online: Gatekeeper must still call the app notarized).
-        self.assertEqual(notarize["env"]["CMUX_STAPLE_APP_IN_DMG"], "false")
+        # The shipped app carries its own stapled ticket: a copy taken out of the DMG (Sparkle, nightly-update) must
+        # pass Gatekeeper with no online lookup. One round left the app unstapled, and a Mac whose ticket lookup
+        # failed (error 3) blocked the bundled CLI thousands of times. The verify step requires the staple
+        # (verify-dmg-artifact.sh --require-stapled-app), so a build without it never publishes.
+        self.assertEqual(notarize["env"]["CMUX_STAPLE_APP_IN_DMG"], "true")
         verify = next(s for s in self.job["steps"] if s.get("name") == "Verify final DMG artifact")
         self.assertEqual(verify["env"]["CMUX_STAPLE_APP_IN_DMG"], notarize["env"]["CMUX_STAPLE_APP_IN_DMG"])
         # A slow notarization fails the job (the loop retries it) instead of handing an artifact to a later run.
@@ -375,6 +385,8 @@ class NightlyNextOneJobTests(unittest.TestCase):
         blobs = [yaml.safe_dump(s) for s in steps]
         select = names.index("Select Xcode for nightly-next deltas")
         sdk = names.index("Select the SDK of the selected Xcode")
+        read_r2 = names.index("Read the build's DMG from R2")
+        download = names.index("Download the build's DMG")
         stray = names.index("Refuse stray processes before secrets (deltas)")
         build = names.index("Build the nightly-next deltas after the feed")
         upload = names.index("Upload the deltas and give the live item its deltas")
@@ -385,7 +397,19 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(sdk, stray)
         self.assertIn("refuse_stray_processes.py", steps[stray].get("run", ""))
         secrets = [i for i, b in enumerate(blobs) if "secrets." in b]
-        self.assertEqual(secrets, [build, upload])
+        self.assertEqual(secrets, [read_r2, build, upload])
+        self.assertEqual(
+            set(re.findall(r"secrets\.([A-Za-z0-9_]+)", blobs[read_r2])),
+            {"NIGHTLY_NEXT_R2_ACCESS_KEY_ID", "NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY", "NIGHTLY_NEXT_R2_ACCOUNT_ID"},
+        )
+        self.assertIn("deltas-dmg-from-r2.sh", steps[read_r2].get("run", ""))
+        self.assertEqual((steps[read_r2].get("env") or {}).get("DMG_SHA256"),
+                         "${{ needs.nightly-next-one.outputs.deltas_dmg_sha256 }}")
+        self.assertIs(steps[read_r2].get("continue-on-error"), True)
+        self.assertEqual(one_line(steps[download].get("if")), f"steps.{steps[read_r2]['id']}.outcome != 'success'")
+        self.assertLess(read_r2, download)
+        self.assertLess(download, stray)
+        self.assertLess(stray, build)
         self.assertRegex(blobs[build], self.SPARKLE_SECRET)
         self.assertIsNone(re.search(r"secrets\.(APPLE_|ASC_API_)", blobs[build]))
         self.assertIn("appcast-with-nearest-deltas.sh after-feed", steps[build].get("run", ""))
@@ -507,6 +531,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(probe, restore)
         self.assertLess(names.index("Build the cmux-next source archive"), mark)
         self.assertIn("steps.zig-kept.outputs.kept != 'true'", one_line(steps[restore].get("if")))
+        # Restore only: its post-job save uploaded 169 MB in 15-74 s per run (runs 47521795528, 47542281950,
+        # 47549413613) into a 10 GB repository cache that evicted it within hours; no restore ever hit it.
+        self.assertTrue(steps[restore]["uses"].startswith("actions/cache/restore@"))
         # The source archive's own condition, after it passed (it blocks), never its soft outcome.
         archive = steps[names.index("Build the cmux-next source archive")]
         self.assertNotIn("continue-on-error", archive)

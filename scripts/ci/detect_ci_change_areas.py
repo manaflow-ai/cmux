@@ -114,7 +114,6 @@ CI_CONTROL_PLANE_ONLY = frozenset({
     # cache_restore_receipt.py stays out.
     "scripts/ci/actions_artifact_prune.py",
     "scripts/ci/build_graph_health.py",
-    "scripts/ci/cleanup-stale-runs.py",
     "scripts/ci/cmux_workload_profile.py",
     # The portable guard runner and its regression suite execute only in the
     # Linux guard jobs. They are CI control-plane inputs, not native product
@@ -230,11 +229,15 @@ _NON_RUNNING_FILES = frozenset({
     ".github/ios-review-gate-devices.json",
     ".github/labels.json",
     ".github/language-boundaries.toml",
+    # The nightly macOS VM matrix's pool by runner label (#73944): nightly_runner_preflight.py reads it.
+    ".github/macos-vm-pool.json",
     ".github/mobile-worker-prod-deploy/request",
     ".github/nightly-known-bad.json",
     # The NIGHTLY's gate list (#71944): tests/test_nightly_next_gates.py reads it against
     # request-nightly-next.sh's refusals; the scripts it names in prose run from elsewhere.
     ".github/nightly-next-gates.toml",
+    # Every step that can stop a NEXT nightly publishing (a50157a006d): tests/test_nightly_publish_gates.py reads it.
+    ".github/nightly-publish-gates.json",
     ".github/nightly-step-coverage.json",
     ".github/piece-swap.json",
     ".github/post-merge-batch.json",
@@ -681,6 +684,11 @@ def referrer_role(path: str) -> Optional[str]:
         return "documentation"
     if path in _NON_RUNNING_FILES:
         return "data"
+    if path.startswith("ci/steps.d/") and path.endswith(".reads"):
+        # A step's generated input list (#75289: `inputs_from`, derived from the crate graph): paths and prose,
+        # never run. Its header names the script the step runs (cmux-next-member-tests.sh), which made that
+        # script, and every helper it reaches, every area.
+        return "data"
     if _is_run_request_file(path):
         return "data"
     if path.startswith("tests/fixtures/") and path.endswith((".yml", ".yaml", ".json")):
@@ -1015,6 +1023,12 @@ _RUNS_NO_SCRIPT_IT_NAMES = frozenset({
 # cmux-next.yml's path router, the guard wiring test's manual-lane list, and
 # base_red_excuse.py's guard-test input table with its test's fixtures (#30467).
 _TEST_PATH_LISTS = _ROUTING_TABLES | frozenset({
+    # The car guards' and affected tier's tables of tests per changed path: cmux-next-car-guards.yml and the
+    # feat-cmux-next workflows run what they list, none of them in ci.yml's call tree. Followed as scripts, they
+    # carried #74799's tests/test_cmux_next_fast_gates.py (which names feat-parity-check.sh) on to pr_router and
+    # every test it imports, and made scripts/blacksmith-testbox-source-mtimes.py every area.
+    "scripts/ci/affected-jobs.json",
+    "scripts/ci/focused-tests-extra.json",
     "scripts/ci/base_red_excuse.py",
     "scripts/ci/cmux_next_route.py",
     "tests/test_base_red_excuse.py",

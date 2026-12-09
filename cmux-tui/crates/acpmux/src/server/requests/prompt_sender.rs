@@ -40,7 +40,9 @@ pub(in crate::server) fn person_admitted(conn: &Conn, params: &Value) -> bool {
                     .and_then(Value::as_bool)
                     == Some(true)
         }
-        super::super::Origin::Local | super::super::Origin::LocalApp => false,
+        // A paired phone (`pairing.rs` `origin_of`: LocalApp with its own `phone` credential).
+        super::super::Origin::LocalApp => conn.auth == ConnAuth::Device,
+        super::super::Origin::Local => false,
     }
 }
 
@@ -89,7 +91,7 @@ pub(super) fn owner_terminal(conn: &Conn, params: &Value) -> bool {
 /// enroll does not hold it yet. The composer's prompts in that window were recorded as
 /// `unverified` and drawn as "Unverified sender" in the inbox, with the agent told they came
 /// "From a program that did not say who it is, not the person" (Leo, 2026-11-12: "STOP CALLING
-/// ME F***ING UNVERIFIED F***ING SENDER"). The LocalApp token proves more than the unix socket
+/// me unverified sender"). The LocalApp token proves more than the unix socket
 /// an owner's terminal send comes over, so the pane gets the same record. As with
 /// `owner_terminal`, it lifts no protected hold (`PromptOptions::unproven_owner`), is never
 /// an authenticated person and is never forwarded to a peer as the person's; a pane prompt

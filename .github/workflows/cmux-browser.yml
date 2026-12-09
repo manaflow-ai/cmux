@@ -15,7 +15,7 @@ concurrency:
   # Reusable calls inherit the caller's `github.workflow` value. Keep this
   # explicit so a CI call cannot collide with and cancel its own caller.
   group: cmux-browser-${{ github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -25,7 +25,7 @@ jobs:
   host-tests:
     # Browser pull requests are untrusted code and must not run on a
     # configurable self-hosted runner with private network access.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-pr-control-jit-x64' }} # ephemeral-required: browser PRs run untrusted code
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-need-gate-control' }} # ephemeral-required: browser PRs run untrusted code
     timeout-minutes: 5
     steps:
       - name: Checkout

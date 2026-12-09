@@ -11,7 +11,7 @@
 //
 // One record per page: an input moves `lastInputAt` and nothing else; a single timer, armed once
 // per away/back change and re-armed only when it fires early, turns the reader away. No work per
-// pointer move beyond a store. It listens only while something subscribes: a page with no chat
+// pointer move beyond comparing its point and a store. It listens only while something subscribes: a page with no chat
 // client (a guest's fed transcript) keeps no listener, and the last client's dispose removes them.
 
 /// How long without a pointer move, wheel, key or focus on the page before the reader counts as
@@ -19,7 +19,7 @@
 /// leaves what came after unread.
 export const ATTENTION_IDLE_MS = 2 * 60_000;
 
-/// The inputs that say a hand is on the page.
+/// The inputs that say a hand is on the page; a pointer move only where the pointer moved (`pointer`).
 const INPUTS = ["pointermove", "pointerdown", "wheel", "keydown", "touchstart"] as const;
 
 /// Whether a reader whose last input was at `lastInputAt` is still here at `now`.
@@ -70,6 +70,26 @@ export function createAttention(
     here = false;
     changed();
   }
+  // Where the mouse last was, in the page and on the screen. Chromium sends a trusted pointermove
+  // when content moves under a still pointer, to update hover: at the same page point after a layout
+  // or scroll (every 30 to 40 s on a working chat), at the same screen point when the pane itself
+  // moves. That is no hand, and counting it kept a chat left on screen from ever going away. Only
+  // the mouse hovers: a touch or pen counts every time and leaves the mouse's point alone.
+  let clientX = NaN;
+  let clientY = NaN;
+  let screenX = NaN;
+  let screenY = NaN;
+  const pointer = (event?: Event) => {
+    const e = (event ?? {}) as Partial<PointerEvent>;
+    if (e.pointerType !== undefined && e.pointerType !== "" && e.pointerType !== "mouse") return input();
+    const inPage = e.clientX === clientX && e.clientY === clientY;
+    const onScreen = e.screenX === screenX && e.screenY === screenY && (screenX !== 0 || screenY !== 0);
+    clientX = e.clientX ?? NaN;
+    clientY = e.clientY ?? NaN;
+    screenX = e.screenX ?? NaN;
+    screenY = e.screenY ?? NaN;
+    if (e.type !== "pointermove" || !(inPage || onScreen)) input();
+  };
   const input = () => {
     lastInputAt = now();
     if (timer === undefined) arm(idleMs);
@@ -82,17 +102,19 @@ export function createAttention(
     here = false;
     changed();
   };
+  const listen = (name: (typeof INPUTS)[number]) => (name.startsWith("pointer") ? pointer : input);
   const start = () => {
-    for (const name of INPUTS) target.addEventListener(name, input, { capture: true, passive: true });
+    for (const name of INPUTS) target.addEventListener(name, listen(name), { capture: true, passive: true });
     target.addEventListener("focus", input);
     target.addEventListener("blur", blur);
     // Watching starts with a reader here: whoever opened the chat did it by hand.
     lastInputAt = now();
     here = true;
+    clientX = clientY = screenX = screenY = NaN;
     arm(idleMs);
   };
   const stop = () => {
-    for (const name of INPUTS) target.removeEventListener(name, input, { capture: true });
+    for (const name of INPUTS) target.removeEventListener(name, listen(name), { capture: true });
     target.removeEventListener("focus", input);
     target.removeEventListener("blur", blur);
     if (timer !== undefined) timers.clear(timer);

@@ -4,7 +4,7 @@ import Foundation
 /// What Delete Account learns before it asks (App Store Review Guideline
 /// 5.1.1(v)): deleting a cmux account does not cancel an App Store
 /// subscription, and Apple keeps charging until it is cancelled in the App
-/// Store. The cmux web service answers `GET /api/account/deletion-check`
+/// Store. The account Worker answers `GET /api/account/deletion-check`
 /// with `{ appStoreSubscriptionRenews, manageSubscriptionsUrl }`
 /// (`docs/billing/ios-in-app-purchases.md`, "Account deletion").
 public enum AccountDeletionCheck: Equatable, Sendable {
@@ -72,7 +72,7 @@ public struct AccountDeletionCheckClient: Sendable {
     private let load: Loader
 
     /// - Parameters:
-    ///   - origin: The cmux web origin account deletion goes to.
+    ///   - origin: The account Worker account deletion goes to (`AuthConfig.accountDeletionBaseURL`).
     ///   - timeout: Short: the user is waiting on the Delete Account button.
     ///   - load: The transport (tests inject one).
     public init(origin: URL, timeout: TimeInterval = 10, load: @escaping Loader = { try await CmuxEgress.shared(site: "CmuxMobileModel.AccountDeletionCheck").data(for: $0) }) {

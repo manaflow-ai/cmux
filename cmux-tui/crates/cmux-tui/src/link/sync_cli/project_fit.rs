@@ -12,7 +12,7 @@
 //! gets a note at its top ([`super::super::left_note::NAME`]) naming them and how to get a file of
 //! them, so the agent takes them for on the Mac, not missing.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -39,6 +39,8 @@ pub(super) fn budget() -> u64 {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Left {
     pub folders: Vec<(String, u64)>,
+    /// The manifest bytes leaving each folder saved, by its path ([`super::fit_hint`]).
+    pub saved: BTreeMap<String, u64>,
     /// The listing's estimated manifest bytes before and after.
     pub before: u64,
     pub after: u64,
@@ -60,7 +62,7 @@ fn folders_above(path: &str) -> impl Iterator<Item = &str> {
 
 /// Whether [`fit`] may leave `folder`'s contents on the Mac: not a head's (a harness folder,
 /// repository state at the top).
-fn may_leave(folder: &str) -> bool {
+pub(super) fn may_leave(folder: &str) -> bool {
     let top = folder.split('/').next().unwrap_or_default();
     !local::harness(folder) && top != ".git"
 }
@@ -167,7 +169,7 @@ pub(super) fn fit(
         folders.push((picked, gone));
     }
     folders.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let left = Left { folders, before, after: total };
+    let left = Left { folders, saved: BTreeMap::new(), before, after: total };
     set.links.remove(left_note::NAME);
     set.files.insert(
         left_note::NAME.to_owned(),
@@ -244,6 +246,7 @@ pub(super) fn select_left_from_tape(
 
     let mut total = before;
     let mut left: Vec<(String, u64)> = Vec::new();
+    let mut saved_by: BTreeMap<String, u64> = BTreeMap::new();
     while total > budget {
         let excess = total.saturating_sub(budget);
         let saves = |path: &str, bytes: u64| bytes.saturating_sub(entry_cost(path));
@@ -298,10 +301,21 @@ pub(super) fn select_left_from_tape(
             *bytes = entry_cost(&picked);
         }
         left.retain(|(earlier, _)| !earlier.starts_with(&inside));
+        // A folder left before inside this one: its bytes were taken off this one's, so they
+        // count again in what leaving this one saved.
+        let mut whole = saved;
+        saved_by.retain(|earlier, bytes| {
+            let inner = earlier.starts_with(&inside);
+            if inner {
+                whole = whole.saturating_add(*bytes);
+            }
+            !inner
+        });
+        saved_by.insert(picked.clone(), whole);
         left.push((picked, leaves));
     }
     left.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    Ok(Left { folders: left, before, after: total })
+    Ok(Left { folders: left, saved: saved_by, before, after: total })
 }
 
 /// The note at the listing's top: which folders show empty here and how to get a file of them.

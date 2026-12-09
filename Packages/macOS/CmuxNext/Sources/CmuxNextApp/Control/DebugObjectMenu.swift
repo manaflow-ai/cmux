@@ -70,19 +70,11 @@ enum DebugObjectMenu {
             case "browserMore":
                 guard let entry = page(controller) else { return failure("the focused pane shows no browser page") }
                 entry.chrome?.toolbarButtons.presentGlass(BrowserToolbarHandlers.overflowMenu(
-                    for: entry, registry: services.registry, settings: services.settings), from: .overflow)
+                    for: entry, services: services), from: .overflow)
                 answer["menu"] = .string(menu)
             case "browserProfile":
-                // The browser toolbar's profile button menu of the focused pane's page (tour:browser-profile-menu).
-                guard let pane = controller.focusedPane, case .browser(let entry) = pane.currentContent else {
-                    return failure("the focused pane shows no browser page")
-                }
-                let shown = BrowserToolbarHandlers.profileMenu(forTab: entry.key, services: services, style: // `style`: another look, to compare
-                    params["style"]?.stringValue.flatMap(BrowserProfileMenuStyle.init(rawValue:)))
-                let anchor: NSView = entry.chrome ?? pane.view
-                let at = NSPoint(x: anchor.bounds.maxX - 120, y: anchor.isFlipped ? 40 : anchor.bounds.maxY - 40)
-                DelayedPopUp(menu: shown, at: at, in: anchor).schedule()
-                services.debugFixtures.objectMenu = shown
+                guard let entry = page(controller) else { return failure("the focused pane shows no browser page") }
+                entry.chrome?.toolbarButtons.presentGlass(BrowserToolbarHandlers.profileMenu(forTab: entry.key, services: services, scope: entry.chrome?.themeScope.fullStrength ?? window.themeScope.fullStrength), from: .profile)
                 answer["menu"] = .string(menu)
             case "customizations":
                 let item = CustomizationsMenu.item(registry: services.registry, settings: { [weak services] in services?.settings },
@@ -101,7 +93,7 @@ enum DebugObjectMenu {
         let folders = params["folders"]?.arrayValue?.compactMap(\.stringValue) ?? []
         let choice = params["choose"]?.stringValue
         if let glass = page(controller)?.chrome?.toolbarButtons.shownGlassMenu {
-            if params["dismiss"]?.boolValue == true { glass.close() } else if !glass.openSubmenus(folders) { return failure("no \(folders) in More") }
+            if params["dismiss"]?.boolValue == true { glass.close() } else if !folders.isEmpty, !glass.openSubmenus(folders) { return failure("no \(folders) in menu") }
             return .object(answer)
         }
         if !folders.isEmpty || choice != nil {

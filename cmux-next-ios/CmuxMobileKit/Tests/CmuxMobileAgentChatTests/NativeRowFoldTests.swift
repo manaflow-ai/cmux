@@ -86,6 +86,9 @@ import UIKit
         store.nextFrame = nil
         store.apply(.batch(Self.events(turns: 30)))
         let surface = AgentChatSurface()
+        // Each finished turn's work is under its "Worked for" (the Mac's fold): open them all, as
+        // a reader who opened each, so its rows are in the transcript.
+        for turn in store.turns { for key in MacTurnFold.keys(turn) { surface.disclosures.set(key, true) } }
         let controller = ChatTranscriptController(placement: .owned, surface: surface, store: store,
                                                   empty: AnyView(EmptyView()), dock: AnyView(Color.clear.frame(height: 96)), jump: nil)
         controller.reducesMotion = { false }

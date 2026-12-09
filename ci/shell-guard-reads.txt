@@ -18,6 +18,7 @@
 .github/workflows/cmux-tui-testbox-warmup.yml
 .github/workflows/ios-screenshots.yml
 .github/workflows/nightly-compilation-cache.yml
+.github/workflows/nightly-golden-compile.yml
 .github/workflows/nightly-next-tick.yml
 .github/workflows/nightly-tag-permission-probe.yml
 .github/workflows/nightly.yml
@@ -51,6 +52,7 @@ ci/dev_app_linux.py
 ci/drop-previous-nightlies-with-other-sparkle-key.sh
 ci/fetch-previous-nightly-dmgs.py
 ci/finalize-sparkle-deltas.sh
+ci/keep-job-zig-first.sh
 ci/lan_cache_fetch.py
 ci/lib/signing-runtime-guard.sh
 ci/nightly-sparkle-key.sh
@@ -61,6 +63,8 @@ ci/steps.toml
 ci/swift_incremental_diagnostics.py
 ci/verify-binary-archs.sh
 ci/zig-tarball-r2.sh
+cloud-ts/.gitignore
+cloud-ts/apps/cmux-bridge/src/main.ts
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ListStressRig.swift
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefLiveLayoutPerformanceTests.swift
@@ -90,6 +94,7 @@ cmux-tui/build-support/notices/REVIEW.md
 cmux-tui/build-support/notices/toolchains/toolchain_notices.py
 cmux-tui/build-support/notices/toolchains/toolchains.json
 cmux-tui/crates/acpmux/Cargo.toml
+cmux-tui/crates/acpmux/data/protected-folders.json
 cmux-tui/crates/cmux-launch-preread/Cargo.toml
 cmux-tui/crates/cmux-remote-browser-host/Cargo.lock
 cmux-tui/crates/cmux-tailnet/go-version
@@ -102,6 +107,7 @@ cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 cmux.xcodeproj/xcshareddata/xcschemes/cmux.xcscheme
 docs/ci-runners.md
 docs/ci/app-ffi-release.md
+docs/ci/nightly-workflow-notes/2026-12-05-tick-promotes-building-tree.md
 docs/cmux-next/hot-reload.md
 docs/cmux-next/live-code.md
 first-party-apps/cloud/server/Cargo.lock
@@ -124,6 +130,7 @@ plans/cmux-next/web-ota.md
 schemas/keymap/key-styles.json
 scripts/agent-pane/bundle.mjs
 scripts/agent-pane/paneCssComments.mjs
+scripts/agent-pane/prerenderNewTab.mjs
 scripts/agent-pane/snapshotCss.mjs
 scripts/agent-pane/tailwind-css.mjs
 scripts/blacksmith-testbox-busy.sh
@@ -194,7 +201,9 @@ scripts/ci/ios-sim-fetch-commit.sh
 scripts/ci/ios_ffi_cache.py
 scripts/ci/ios_grid_parity.py
 scripts/ci/ios_launch_samples.py
+scripts/ci/ios_pair_mac_dd.py
 scripts/ci/ios_runner_pool.py
+scripts/ci/ios_sim_enospc.py
 scripts/ci/ios_sim_runtime.py
 scripts/ci/ios_sim_test_filter.py
 scripts/ci/ios_sim_time_profile.py
@@ -203,10 +212,12 @@ scripts/ci/ios_ux_parity.py
 scripts/ci/json.py
 scripts/ci/lan_cache_fetch.py
 scripts/ci/lib/fleet-cache-fallback.sh
+scripts/ci/lib/ios-sim-keyboard.sh
 scripts/ci/lib/notarization-ticket.sh
 scripts/ci/lib/notary-auth.sh
 scripts/ci/lib/notary-wait-recover.sh
 scripts/ci/lib/signing-runtime-guard.sh
+scripts/ci/lib/staple-retry.sh
 scripts/ci/linux-archive.py
 scripts/ci/linux-packages.sh
 scripts/ci/linux-release-sign.sh
@@ -234,9 +245,11 @@ scripts/ci/nightly-steps/release-build-summary.sh
 scripts/ci/nightly-steps/report-nightly-failure.cjs
 scripts/ci/nightly-steps/require-app-cmux-tui-tree.sh
 scripts/ci/nightly-steps/resolve-cmux-tui-client-commit.sh
+scripts/ci/nightly-steps/resolve-tree-pending.sh
 scripts/ci/nightly_build_inputs.py
 scripts/ci/nightly_build_state.py
 scripts/ci/nightly_fallback_covers.py
+scripts/ci/nightly_golden.py
 scripts/ci/nightly_next_launch_smoke.py
 scripts/ci/nightly_version.py
 scripts/ci/notarize-nightly-dmg.sh
@@ -261,6 +274,7 @@ scripts/ci/relocate_package_framework_rpaths.py
 scripts/ci/resolve-cmux-tui-client-commit.sh
 scripts/ci/resolve-notarization-recovery.py
 scripts/ci/restore-app-host-test-product.sh
+scripts/ci/restore-linux-gnu-copies.sh
 scripts/ci/resume-nightly-notarization.sh
 scripts/ci/resume-stapled-app-notarization.sh
 scripts/ci/run-in-console-session.sh
@@ -307,6 +321,7 @@ scripts/cmux-next/build-agent-activity-web.sh
 scripts/cmux-next/build-agent-pane-web.sh
 scripts/cmux-next/build-app-ffi.sh
 scripts/cmux-next/build-cef-shim.sh
+scripts/cmux-next/build-cloud-v2-bridge.sh
 scripts/cmux-next/build-cmux-tui-client.sh
 scripts/cmux-next/build-mobile-host.sh
 scripts/cmux-next/build-optchat-chief.sh
@@ -315,6 +330,7 @@ scripts/cmux-next/build-pages-web.sh
 scripts/cmux-next/build-screen-sharing-helper.sh
 scripts/cmux-next/build-web-bundles.sh
 scripts/cmux-next/build-web-host.sh
+scripts/cmux-next/bundle-acpmux.sh
 scripts/cmux-next/bundle-cmux-tui.sh
 scripts/cmux-next/bundle-screen-sharing-helper.sh
 scripts/cmux-next/bundle-size-budget.json
@@ -389,6 +405,7 @@ scripts/cmux-next/side-instance.sh
 scripts/cmux-next/sign-cef.sh
 scripts/cmux-next/stale-module-second-build.sh
 scripts/cmux-next/stale-pcm-retry-needed.sh
+scripts/cmux-next/stamp-app-ffi-mtimes.sh
 scripts/cmux-next/store-package-sign.py
 scripts/cmux-next/swap-binary.sh
 scripts/cmux-next/sync-app-runtime.sh
@@ -423,6 +440,7 @@ scripts/ghosttykit-checksums.txt
 scripts/import-apple-developer-id-intermediates.sh
 scripts/install-cmux-tui-client.sh
 scripts/install-prebuilt-ghostty-cli-helper.sh
+scripts/install-rust-ci.sh
 scripts/install-zig-ci.sh
 scripts/ios-device-process.sh
 scripts/ios-live/README.md
@@ -507,6 +525,7 @@ scripts/web_lint_prepush.py
 scripts/webviews_bun_version.py
 skills/cmux-architecture/references/swift-6-0-compatibility.md
 skills/cmux-dev-workflow/references/dev-build-spaces.md
+tests/ID/rc.pending
 tests/app-ffi-release-paths.test.sh
 tests/beta.test.ts
 tests/check_ghostty_zig_workflows.py
@@ -534,6 +553,8 @@ tests/test_ci_github_egress_direct.sh
 tests/test_ci_guard_check_isolation.py
 tests/test_ci_homebrew_cask_macos_dependency.sh
 tests/test_ci_init_submodule.sh
+tests/test_ci_macos_matrix_gate.py
+tests/test_ci_macos_xcode_selection.py
 tests/test_ci_member_tests_oom_rerun.sh
 tests/test_ci_nightly_prune_python_compat.sh
 tests/test_ci_nightly_xcode_selection.sh
@@ -584,6 +605,7 @@ tests/test_install_zig_ci_no_sudo.sh
 tests/test_install_zig_ci_tree_cache.sh
 tests/test_ios_live_lease_owner.py
 tests/test_ios_live_person_slot.sh
+tests/test_ios_sim_keyboard.py
 tests/test_ios_sim_set_volume.py
 tests/test_ios_sim_warm_dd.py
 tests/test_nightly_cmux_tui_resolve.py
@@ -592,7 +614,6 @@ tests/test_nightly_never_blacksmith.py
 tests/test_nightly_next_arm64_only.py
 tests/test_nightly_next_launch_smoke.py
 tests/test_nightly_next_legacy_tested_digest.sh
-tests/test_nightly_one_mini.py
 tests/test_nightly_owned_minis_only.py
 tests/test_nightly_require_app_cmux_tui_tree.sh
 tests/test_nightly_sparkle_key.sh

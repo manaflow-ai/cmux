@@ -89,7 +89,7 @@ Check: the parity check passes for every list in the inventory.
 | Replay | `CmuxMobileLive/AcpmuxReplay.swift` | yes | yes |
 | Chief transcript | `Packages/iOS/CmuxConversation` (`ConversationTranscriptLayout`, history database) | yes | yes |
 | Chats list and search | `CmuxMobileWorkspaces/AgentChatsScreen.swift`, `CmuxMobileShell/CloudChatsScreen.swift`, `CmuxMobileLive/CloudChatList.swift` | yes | no |
-| Subagents list | `CmuxMobileAgentChat/SubagentsListSource.swift` | yes | no |
+| Subagents list | `CmuxMobileAgentChat/ParityViews.swift` (`SubagentsScreen`, a native `List`) | yes | no |
 | New session list and folder browser | `CmuxMobileWorkspaces/TaskComposerSheets.swift`, `AgentChooser.swift` | long folders | no |
 | Artifacts | `CmuxMobileArtifacts/ArtifactsBrowser.swift` | yes | no |
 | Tab grid and overview | `Packages/iOS/CmuxTabsKit` (`TabOverview`, `GridScroll`) | with many tabs | no |

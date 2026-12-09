@@ -16,8 +16,11 @@ import Foundation
 /// Mac's workspaces and a live workspace of this Mac.
 extension LiveWorkspaceCreationBackend: WorkspaceGroupBackend {
     public func groups(on macID: String) -> [MacWorkspaceGroup] {
-        guard canManage(on: macID), macID == sync.macID, let registry = sync.tree?.registryID,
+        guard canManage(on: macID), macID == sync.macID, let tree = sync.tree, let registry = tree.registryID,
               let arrangement = sync.arrangement, arrangement.rows != nil else { return [] }
+        // With the Mac's sidebar document: its section's groups in its order, each at its place
+        // (`DaemonTree.groups`), so a group with no row here draws where the Mac draws it.
+        if arrangement.documentRows?[registry] != nil { return tree.groups }
         return arrangement.ownGroups(registryID: registry)
     }
 
@@ -73,6 +76,13 @@ extension LiveWorkspaceCreationBackend: WorkspaceGroupBackend {
         await settleGroups()
     }
 
+    public func clearGroupColor(_ group: MacWorkspaceGroup, on macID: String) async throws {
+        let client = try daemonClient(macID)
+        try await resource(client, "workspace_group.update", ["workspace_group": group.id, "color": MacWorkspaceGroup.noColor],
+                           key: "cmux-next-ios-group-update")
+        await settleGroups()
+    }
+
     public func deleteGroup(_ group: MacWorkspaceGroup, on macID: String) async throws {
         let client = try daemonClient(macID)
         try await resource(client, "workspace_group.delete", ["workspace_group": group.id], key: "cmux-next-ios-group-delete")
@@ -82,7 +92,7 @@ extension LiveWorkspaceCreationBackend: WorkspaceGroupBackend {
     /// `workspace.place` params: the workspace's resource id and its group (null: none).
     nonisolated static func placeParams(_ workspace: Workspace, group: String?) throws -> [String: Any] {
         guard let resource = workspace.resourceID else {
-            throw WorkspaceCreationError("This Mac's cmux doesn't group workspaces from a phone yet", isForPerson: true)
+            throw WorkspaceCreationError("This Mac's cmux can't group workspaces yet. Update cmux on the Mac.", isForPerson: true)
         }
         return ["workspace": resource, "group": group.map { $0 as Any } ?? NSNull()]
     }

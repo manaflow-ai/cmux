@@ -1693,8 +1693,12 @@ where
             crate::mux_codec::MuxLineAssembler::<Option<StreamBudget>>::with_maximum(
                 crate::mux_codec::MAX_MUX_UPLOAD_LINE_BYTES,
             );
+        let mut saw_unterminated_line = false;
         while let Some(mut chunk) = remote.receive().await? {
             if !chunk.payload.is_empty() {
+                if saw_unterminated_line {
+                    return Err(crate::mux_codec::MuxCodecError::InvalidPacket.into());
+                }
                 if let Some(input) = crate::mux_input::decode_packet(&chunk.payload)? {
                     tracker.suppress_response(input.request);
                     local_writer.write_all(&input.into_local_line()?).await?;
@@ -1703,8 +1707,12 @@ where
                     if let Some(line) =
                         assembler.push_retaining(chunk.lane, chunk.payload, budget)?
                     {
-                        tracker.observe_request(line.payload(), line.lane());
-                        local_writer.write_all(line.payload()).await?;
+                        let payload =
+                            tracker.prepare_and_observe_request(line.payload(), line.lane());
+                        if !payload.ends_with(b"\n") {
+                            saw_unterminated_line = true;
+                        }
+                        local_writer.write_all(&payload).await?;
                     }
                 }
             }
@@ -1885,6 +1893,10 @@ mod acpmux_service_tests;
 #[cfg(all(test, unix))]
 #[path = "mux_control_role_tests.rs"]
 mod mux_control_role_tests;
+
+#[cfg(test)]
+#[path = "mux_control_attach_frames_tests.rs"]
+mod mux_control_attach_frames_tests;
 
 #[cfg(test)]
 #[path = "services_tests.rs"]

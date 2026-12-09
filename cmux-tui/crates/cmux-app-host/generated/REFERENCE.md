@@ -608,6 +608,7 @@ Ops no app may call:
 - `cloud.machine.resize`
 - `cloud.machine.setup_desktop`
 - `cloud.machine.share_chat`
+- `cloud.owner.account`
 - `cloud.owner.acpmux_keyed_start`
 - `cloud.owner.acpmux_person_holds`
 - `cloud.owner.fork_run`

@@ -81,7 +81,7 @@ export function ChiefRoutePage({
   const route = state.route;
   if (!route || (route.kind !== "newChief" && route.kind !== "editChief") || !state.ready) return null;
   const chief = route.kind === "editChief" ? state.chiefs.get(route.chief) : undefined;
-  const reason = !state.capabilities.chiefs
+  const reason = !state.capabilities.chiefs || (route.kind === "newChief" && !state.canCreateChief)
     ? t("sheet.unavailable.body")
     : route.kind === "editChief" && !chief
       ? t("sheet.chiefMissing")
@@ -106,6 +106,7 @@ export function ChiefRoutePage({
       chief={chief}
       picture={chief ? state.pictures.get(chief.id) : undefined}
       chiefName={(id) => state.chiefs.get(id)?.name}
+      allowChiefsTool={state.canCreateChief}
     />
   );
 }

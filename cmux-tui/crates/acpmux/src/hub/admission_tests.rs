@@ -457,3 +457,27 @@ fn the_saturated_refusal_names_the_next_step() {
         assert_eq!(data["suggestedHost"], json!(peer));
     }
 }
+
+/// Leo 2026-11-21: "lanes dont count if they are idle and out of usage".
+#[test]
+fn an_idle_session_whose_lane_failed_holds_no_lane() {
+    let usage_limit = json!({"status": "ready", "updatedAt": 9, "createdAt": 1,
+        "lastTurn": {"endedAt": 8, "status": "failed",
+                     "errorText": "You've hit your usage limit"}});
+    assert!(lane_failed(&usage_limit));
+    assert!(idle_dead_lane(SessionStatus::Ready, || lane_failed(&usage_limit)));
+    // An agent host still runs it after a restart: idle, its lane dead, not counted.
+    assert!(idle_dead_lane(SessionStatus::Idle, || true));
+    assert!(idle_dead_lane(SessionStatus::Disconnected, || true));
+    // Inside a turn it holds its lane whatever its lane says, and is never asked.
+    assert!(!idle_dead_lane(SessionStatus::Running, || panic!("asked mid-turn")));
+    assert!(!idle_dead_lane(SessionStatus::Waiting, || panic!("asked mid-turn")));
+    // A lane whose last turn completed, or that waits on a person, still counts.
+    let done = json!({"status": "ready", "lastTurn": {"endedAt": 8, "status": "completed"}});
+    assert!(!lane_failed(&done));
+    assert!(!idle_dead_lane(SessionStatus::Ready, || lane_failed(&done)));
+    let asking = json!({"status": "ready", "pendingPermissions": 1,
+        "lastTurn": {"endedAt": 8, "status": "failed"}});
+    assert!(!lane_failed(&asking));
+    assert!(!idle_dead_lane(SessionStatus::Ready, || lane_failed(&asking)));
+}

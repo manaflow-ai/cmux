@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 900,
+  "count": 905,
   "sections": [
     {
       "id": "general",
@@ -1156,6 +1156,18 @@
           }
         },
         {
+          "key": "browser.addressBarLayout",
+          "title": "Search Bar Layout",
+          "help": "Separate gives the search bar its own row. Compact puts it in the tab bar, before the tabs.",
+          "kind": "choice",
+          "default": "separate",
+          "group": "Tabs",
+          "values": [
+            "separate",
+            "compact"
+          ]
+        },
+        {
           "key": "browser.toolbarPosition",
           "title": "Browser Toolbar Position",
           "help": "Where the address bar of browser and Markdown panes sits.",
@@ -2281,7 +2293,7 @@
         {
           "key": "tabs.verticalTabs",
           "title": "Use Vertical Tabs for All Workspaces",
-          "help": "Tabs in a list beside the panes. A tab bar's menu changes one workspace.",
+          "help": "Tabs in a list beside the panes, in every workspace.",
           "kind": "toggle",
           "default": false,
           "group": "Tabs"
@@ -2768,6 +2780,14 @@
           "group": "Agent Chat"
         },
         {
+          "key": "agentPane.display.framesPreview",
+          "title": "Floating Turn Preview",
+          "help": "A floating window over the chat with a live picture of what the agent's turn changes.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Agent Chat"
+        },
+        {
           "key": "agentPane.display.fullWidth",
           "title": "Chat Full Width",
           "help": "The chat fills the whole pane instead of the text width.",
@@ -2823,19 +2843,6 @@
           ]
         },
         {
-          "key": "agentPane.display.layout.messages",
-          "title": "Message Layout",
-          "help": "How your messages sit in the chat: a bubble on the right, a flat row on the left with an accent rule, or a card on the left.",
-          "kind": "choice",
-          "default": "bubbles",
-          "group": "Agent Chat",
-          "values": [
-            "bubbles",
-            "flat",
-            "card"
-          ]
-        },
-        {
           "key": "agentPane.display.liveLineTokens",
           "title": "Tokens on the Working Line",
           "help": "Show how many tokens a running turn has written so far, after its time.",
@@ -2857,7 +2864,6 @@
           "group": "Agent Chat",
           "values": [
             "compact",
-            "full",
             "off"
           ]
         },
@@ -2908,14 +2914,6 @@
           "help": "The model menu offers an update for this chat's agent only, not for every agent on this Mac.",
           "kind": "toggle",
           "default": false,
-          "group": "Agent Chat"
-        },
-        {
-          "key": "agentPane.display.promptCoach",
-          "title": "Prompt Coach",
-          "help": "After a chat with many corrections, shows a better first prompt.",
-          "kind": "toggle",
-          "default": true,
           "group": "Agent Chat"
         },
         {
@@ -6502,6 +6500,14 @@
           ]
         },
         {
+          "key": "ui.haptics.dragReorder",
+          "title": "Drag-to-Reorder Haptics",
+          "help": "Plays a light trackpad tick as items shift while dragging to reorder. Follows System Settings > Trackpad.",
+          "kind": "toggle",
+          "default": true,
+          "group": "Motion"
+        },
+        {
           "key": "ui.paneAnimations",
           "title": "Animate Panes",
           "help": "Splits, closes, moves, zooms and column scrolls slide into place.",
@@ -6535,9 +6541,10 @@
           "title": "Workspace Color Style",
           "help": "How a workspace's color shows in the sidebar.",
           "kind": "choice",
-          "default": "leftRail",
+          "default": "glass",
           "group": "Sidebar",
           "values": [
+            "glass",
             "dot",
             "leftRail",
             "fill"
@@ -8716,7 +8723,7 @@
         {
           "key": "mobile.allowIPhoneConnections",
           "title": "Allow iPhone Connections",
-          "help": "The cmux app on your iPhone, signed in to the same account, can open this Mac's workspaces. You allow each new phone once.",
+          "help": "The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once.",
           "kind": "toggle",
           "default": true,
           "group": "iPhone"
@@ -8730,11 +8737,27 @@
           "group": "iPhone"
         },
         {
+          "key": "mobile.phoneFolderAccess",
+          "title": "Let iPhones Browse Folders",
+          "help": "After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones.",
+          "kind": "toggle",
+          "default": true,
+          "group": "iPhone"
+        },
+        {
           "key": "mobile.siteDataHandoff",
           "title": "Share Cookies and Site Data on iPhone",
           "help": "When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site.",
           "kind": "toggle",
-          "default": false,
+          "default": true,
+          "group": "iPhone"
+        },
+        {
+          "key": "mobile.startFromPhone",
+          "title": "Let Your Phone Start cmux",
+          "help": "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep.",
+          "kind": "toggle",
+          "default": true,
           "group": "iPhone"
         },
         {
@@ -8893,6 +8916,14 @@
             "pluggedIn",
             "always"
           ]
+        },
+        {
+          "key": "phone.keepAwakeWhileConnected",
+          "title": "Stay Awake While a Phone Is Connected",
+          "help": "Also on battery, while a phone is connected and for two minutes after. Closing the lid still puts the Mac to sleep.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Phone Access"
         },
         {
           "key": "ssh.linkAllowedHosts",
@@ -9371,6 +9402,14 @@
           "key": "labs.appStore",
           "title": "Show App Store",
           "help": "Browse, install and update apps for cmux. Still being shaped.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Labs"
+        },
+        {
+          "key": "labs.autoCloud",
+          "title": "AutoCloud",
+          "help": "Offer Auto as a place for chats: it runs each chat on this Mac or in the Cloud.",
           "kind": "toggle",
           "default": false,
           "group": "Labs"

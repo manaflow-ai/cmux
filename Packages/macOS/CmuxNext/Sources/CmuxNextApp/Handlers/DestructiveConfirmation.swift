@@ -32,8 +32,10 @@ enum DestructiveConfirmation {
         var button: String
         /// The toggle "Don't ask again" turns off; nil shows no check box.
         var suppresses: [String]? = nil
-        /// Return presses the button. False for a question that comes up a daemon read after the
-        /// press (WorkspaceCloseFlow): typing on in the terminal must not confirm it.
+        /// Return presses the button, which shows the ⏎ keycap. False only for a delete nothing brings back
+        /// (a Cloud secret, a git worktree, a Chief): the person clicks it. A close the undo toast offers back
+        /// takes Return even when its question comes up a daemon read after the press (WorkspaceCloseFlow,
+        /// #74398): the dialog never takes a Return typed before it showed (`CmuxDialogPresentation.isTypedAheadReturn`).
         var returnConfirms = true
     }
 

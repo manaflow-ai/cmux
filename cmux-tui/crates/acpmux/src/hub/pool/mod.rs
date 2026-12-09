@@ -465,6 +465,10 @@ pub(in crate::hub) fn initialize_params() -> Value {
             // policy and rules gate every harness's edits, not only the ones
             // it chooses to ask about.
             "fs": {"readTextFile": true, "writeTextFile": true},
+            // Structured form questions (`elicitation/create`, e.g.
+            // Antigravity's `ask_question`) ask the person through a blocking
+            // question card (`hub/elicitation.rs`).
+            "elicitation": {"form": {}},
             // Subagents arrive as their own sessions (ACP draft #1992),
             // attributed by `crate::subagents`.
             "subagents": {},
@@ -588,6 +592,7 @@ impl Hub {
             model,
             effort,
             binding: credential.and_then(|c| c.connection()).map(str::to_owned),
+            session_rules: crate::context_inventory::new_session_rules(draft, &spawn),
         };
         Ok(PoolSpec { key, spawn, draft: draft.clone(), answer })
     }
@@ -1309,6 +1314,8 @@ impl Hub {
             self.scope.spawn_named("end-pooled", end_pooled(p));
             return Err(e);
         }
+        // Its record is in the hosts directory now (`host_view.rs`).
+        self.hosts_changed(None);
         self.forget_adopted_caller(&session.id, &p.record.incarnation);
         self.record_preview_format(session, p.preview);
         let tap = self.session_tap(session);
@@ -1377,11 +1384,11 @@ impl Hub {
             );
         } else if let Some(res) = &p.new_result {
             let sid = res.get("sessionId").and_then(Value::as_str).map(str::to_owned);
-            session
-                .meta
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .set_agent_session_id(sid, "non-claude");
+            let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+            // Its `session/new` carried the rules this chat captured (the key matched).
+            m.cmux_rules_session = sid.clone().filter(|_| p.key.session_rules.is_some());
+            m.set_agent_session_id(sid, "non-claude");
+            drop(m);
             self.absorb_session_response(session, res);
         }
         self.append(session, "mux", "pool_taken", json!({"rssBytes": p.rss}));

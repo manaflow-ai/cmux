@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -67,10 +68,62 @@ class TipSwiftSuite(unittest.TestCase):
         self.assertNotIn("tip_swift_suite", condition)
         self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'", condition)
 
-    def test_a_tip_run_is_never_cancelled_by_another_dispatch(self):
-        group = re.search(r"^concurrency:\n(?:  #.*\n)*  group: (.*)$", WORKFLOW, re.MULTILINE).group(1)
-        # Dispatches on feat-cmux-next get a group of their own run id.
-        self.assertIn("github.ref != 'refs/heads/feat-cmux-next'", group)
+    def test_swift_tip_dispatches_serialize_by_head_without_cancelling_the_active_run(self):
+        concurrency = yaml.safe_load(WORKFLOW)["concurrency"]
+        self.assertIn("inputs.tip_swift_suite == true && format('cmux-next-tip-swift-{0}', github.sha)",
+                      concurrency["group"])
+        self.assertIn("github.ref != 'refs/heads/feat-cmux-next'", concurrency["cancel-in-progress"])
+
+    def test_only_first_attempts_read_prior_verdicts_before_placement(self):
+        jobs = yaml.safe_load(WORKFLOW)["jobs"]
+        admit, head = jobs["push-head-preflight"]["steps"]
+        self.assertIn("github.run_attempt == 1", admit["if"])
+        self.assertEqual(head["env"]["SWIFT_TIP_COVERED"], "${{ steps.tip-swift-admission.outputs.covered }}")
+        self.assertIn('if [[ "$SWIFT_TIP_COVERED" == true ]]; then\n  current=false', head["run"])
+        for name in ("macos-placement", "swift-test", "swift-test-fleet"):
+            self.assertIn("needs.push-head-preflight.outputs.current == 'true'", jobs[name]["if"])
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_admission_requires_an_exact_head_swift_verdict(self):
+        steps = yaml.safe_load(WORKFLOW)["jobs"]["push-head-preflight"]["steps"]
+        body = steps[0]["with"]["script"]
+        harness = r"""
+const [body, name, status, conclusion, step, matching] = process.argv.slice(1);
+const context = {repo: {owner: 'manaflow-ai', repo: 'cmux'}, sha: 'a'.repeat(40), runId: 2};
+const core = {setOutput: (key, value) => console.log(key, value), notice: () => {}, warning: () => {}};
+const actions = {
+  listWorkflowRuns: async ({head_sha}) => {
+    if (head_sha !== context.sha) throw Error('wrong head');
+    return {data: {workflow_runs: [{
+      id: matching === 'self' ? 2 : 1,
+      head_sha: matching === 'other' ? 'b'.repeat(40) : context.sha,
+      display_title: 'cmux-next tip Swift suite · ' + context.sha,
+    }]}};
+  },
+  listJobsForWorkflowRun: async () => ({
+    data: {jobs: [{name, status, conclusion, steps: [{name: step, conclusion}]}]},
+  }),
+};
+const fn = new (Object.getPrototypeOf(async function () {}).constructor)('github', 'context', 'core', body);
+fn({rest: {actions}}, context, core).catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        direct = "cmux-next swift test"
+        fleet = "cmux-next swift test (build fleet)"
+        for name, status, conclusion, step, matching, covered in (
+            (direct, "completed", "success", "", "same", True),
+            (direct, "completed", "failure", "Run package tests", "same", True),
+            (direct, "completed", "failure", "Checkout", "same", False),
+            (direct, "completed", "cancelled", "Run package tests", "same", False),
+            (direct, "in_progress", "success", "", "same", False),
+            (direct, "completed", "success", "", "other", False),
+            (direct, "completed", "success", "", "self", False),
+            (fleet, "completed", "success", "Record Swift fleet verdict", "same", True),
+            (fleet, "completed", "success", "Checkout", "same", False),
+        ):
+            with self.subTest(name=name, conclusion=conclusion, step=step, matching=matching):
+                got = subprocess.run(["node", "-e", harness, body, name, status, conclusion, step, matching],
+                                     capture_output=True, text=True, check=True, timeout=10)
+                self.assertEqual(got.stdout.strip(), "covered true" if covered else "")
 
 
 CLASSIFY = ROOT / "scripts/ci/cmux-next-steps/classify-pull-request-paths.sh"
@@ -729,6 +782,78 @@ class CloudBringBackNoVerdictStep(unittest.TestCase):
         self.assertRegex(after, re.compile(r'^\s+if \[\[ -n "\$\{CLOUD_BRING_BACK_NO_VERDICT:-\}" \]\]; then\n'
                                            r'(?:\s+#[^\n]*\n)?\s+step "' + re.escape(NO_VERDICT_STEP) + '"', re.M))
         self.assertIn("""bash -c 'echo "::error title=CloudBringBack no verdict::$CLOUD_BRING_BACK_NO_VERDICT"; exit 1'""", after)
+
+
+def run_fleet_swift_tests(build_exit: int, broad_exit: int = 0) -> tuple[int, str, list[tuple[str, str]]]:
+    """Run the fleet step through its gateway, replacing the commands that require a Mac."""
+    steps = ROOT / "scripts/ci/cmux-next-steps"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "scripts/ci").mkdir(parents=True)
+        (root / "Packages/macOS/CmuxNext").mkdir(parents=True)
+        (root / "cmux-tui").mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        (root / "scripts/ci/timeout.sh").write_text(
+            'shift 2\n'
+            'case "$*" in\n'
+            '  "swift build --build-tests") exit "$BUILD_EXIT" ;;\n'
+            '  *swift-test-find-the-main-thread-heavy-suites.sh*)\n'
+            '    echo "CMUX_NEXT_MAIN_THREAD_HEAVY=HeavyTests" >> "$GITHUB_ENV" ;;\n'
+            '  *swift-test-package-tests.sh*)\n'
+            '    touch "$RUNNER_TEMP/cmux-next-spilled-shards.json"\n'
+            '    exit "$BROAD_EXIT" ;;\n'
+            'esac\n'
+        )
+        client = root / "fleet-client"
+        client.write_text('#!/usr/bin/env bash\nexec bash "$FLEET_STEP"\n')
+        client.chmod(0o755)
+        output, summary = root / "output", root / "summary"
+        done = subprocess.run(
+            ["bash", str(steps / "swift-test-fleet-wait.sh")],
+            cwd=root,
+            env={
+                "PATH": os.environ["PATH"], "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(output),
+                "GITHUB_STEP_SUMMARY": str(summary), "CMUX_CI_CLIENT": str(client), "REF": "f" * 40,
+                "FLEET_STEP": str(steps / "swift-test-fleet-step.sh"), "SWIFT_TARGETS": "all",
+                "BUILD_EXIT": str(build_exit), "BROAD_EXIT": str(broad_exit),
+            },
+            capture_output=True, text=True, timeout=15,
+        )
+        rows = re.findall(r"^- (.*): exit (\d+) \(\d+s\)$", summary.read_text(), re.MULTILINE)
+        return done.returncode, output.read_text().strip(), rows
+
+
+class FleetSwiftTestReceipt(unittest.TestCase):
+    def test_failed_build_stops_before_package_test_setup(self):
+        status, verdict, rows = run_fleet_swift_tests(build_exit=47)
+        self.assertEqual((status, verdict), (1, "verdict=fail"))
+        self.assertEqual(rows, [
+            ("Select Xcode", "0"),
+            ("Test sidebar layout reducer", "0"),
+            ("Script tests (bundle-server-helper)", "0"),
+            ("Web bundles", "0"),
+            ("Build package and tests", "47"),
+        ])
+
+    def test_successful_build_runs_spilled_shards_even_if_the_broad_pass_fails(self):
+        broad = "Run package tests (changed suites first, then selected targets)"
+        for broad_exit, verdict in ((0, "pass"), (7, "fail")):
+            with self.subTest(broad_exit=broad_exit):
+                status, output, rows = run_fleet_swift_tests(build_exit=0, broad_exit=broad_exit)
+                self.assertEqual((status, output), (int(broad_exit != 0), f"verdict={verdict}"))
+                self.assertEqual(rows[4:], [
+                    ("Build package and tests", "0"),
+                    ("Compile string catalogs into the resource bundles", "0"),
+                    ("Find the main-thread-heavy suites", "0"),
+                    (broad, str(broad_exit)),
+                    ("Run package test shards the broad pass spilled", "0"),
+                    ("Run CloudBringBack cases in fresh processes", "0"),
+                    ("Run the commit-boundary audit in its own process", "0"),
+                    ("Run main-thread-heavy suites in their own process", "0"),
+                    ("Run control package tests and callback regressions", "0"),
+                    ("Run CLI parity tests", "0"),
+                    ("Run state-resource regressions", "0"),
+                ])
 
 
 def tip_daemon_branch() -> str:

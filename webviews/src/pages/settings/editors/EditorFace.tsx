@@ -6,6 +6,7 @@
 // that is activated anyway (VoiceOver, a script) does what the control does.
 import { useCallback, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from "react";
 import { useStore } from "../context";
+import { Button } from "../../../ui/Button";
 import type { SchemaRow } from "../schema";
 import { menuChoices, pickMenuChoice } from "./MenuEditor";
 
@@ -24,7 +25,8 @@ export function SwitchFace({
   const store = useStore();
   const state = checked ? { "data-checked": "" } : { "data-unchecked": "" };
   return (
-    <button
+    <Button
+      bare
       type="button"
       role="switch"
       className="ui-switch"
@@ -38,7 +40,7 @@ export function SwitchFace({
       onClick={() => void store.set(row.key, !checked)}
     >
       <span className="ui-switch-thumb" {...state} />
-    </button>
+    </Button>
   );
 }
 
@@ -81,7 +83,8 @@ export function MenuFace({
         ))}
       </select>
       <span className="ui-select ui-select-shared">
-        <button
+        <Button
+          bare
           type="button"
           className="ui-button ui-select-button field"
           aria-labelledby={`${labelId} ${valueId}`}
@@ -96,7 +99,7 @@ export function MenuFace({
             {options.find((option) => option.value === selected)?.label ?? ""}
           </span>
           <span className="ui-select-chevron" aria-hidden="true" />
-        </button>
+        </Button>
       </span>
     </span>
   );

@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery labels are fixture content, not shipped UI.
 // KEY HINT (ui/KeyHint.tsx): the one way the web UI draws a shortcut. Leo 2026-11-22, on the model
-// chip's "Opus 5.5 · 65% of context used ^⌘M" tooltip: "the fuck are we styling our key input hints
-// as? fucking go pick the best and centralize our shit." Each variant draws the same specimens (a
+// chip's "Opus 5.5 · 65% of context used ^⌘M" tooltip: "what are we styling our key input hints
+// as? go pick the best and centralize our stuff." Each variant draws the same specimens (a
 // tooltip, a menu, dialog buttons, a palette row with a chord, a card's answer buttons) in one look:
 // `plain` is the pick (macOS menus, Claude's tooltips: plain glyphs in the secondary ink);
 // `plate` is what shipped before (one filled plate per shortcut, emphasized); `chip` is a filled chip

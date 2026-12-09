@@ -59,12 +59,14 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(by_name["chat-ui"].language, "web")
         self.assertEqual(by_name["acpmux"].language, "rust")
         self.assertEqual(by_name["cmux-tui"].language, "rust")
-        self.assertEqual(by_name["cloud-core-rust"].language, "rust")
+        # Cloud core is TypeScript (cloud-ts/, 2026-12-04): the Rust Cloud crates are no kept area.
+        self.assertNotIn("cloud-core-rust", by_name)
+        self.assertEqual(by_name["cloud-core"].language, "web")
         self.assertEqual(by_name["cloud-core-swift-minimal"].policy, "minimal")
 
     def test_every_area_glob_matches_a_file_in_the_tree_or_a_file_37777_deleted(self) -> None:
         tracked = [str(p.relative_to(ROOT)) for p in (ROOT / "Packages").rglob("*") if p.is_file()]
-        tracked += [str(p.relative_to(ROOT)) for d in ("webviews/src", "cmux-tui/crates")
+        tracked += [str(p.relative_to(ROOT)) for d in ("webviews/src", "cmux-tui/crates", "cloud-ts")
                     for p in (ROOT / d).rglob("*.*") if p.is_file() and "node_modules" not in p.parts]
         tracked += [r.old or r.path for r in records(FIXTURE.read_text())]
         for area in AREAS:
@@ -222,7 +224,10 @@ class KeepTests(unittest.TestCase):
         self.assertEqual(run(f"D\t{ACPMUX}/old.rs\n")[0], 0)  # dead Rust deleted alone
         self.assertEqual(run("D\tcmux-tui/crates/cmux-cloud-wire/src/a.rs\n")[0], 0)
         self.assertEqual(run(f"D\t{ACPMUX}/old.rs\nA\tPackages/macOS/CmuxNext/Sources/CmuxNextPages/Old.swift\n")[0], 1)
-        self.assertEqual(run("D\tcmux-tui/crates/cmux-cloud-wire/src/a.rs\nA\twebviews/src/cloud/a.ts\n")[0], 1)
+        # The Rust Cloud crates removed beside cloud-ts/ is the decided port, not a refused one.
+        self.assertEqual(run("D\tcmux-tui/crates/cmux-cloud-wire/src/a.rs\nA\tcloud-ts/apps/machine/src/a.ts\n")[0], 0)
+        self.assertEqual(run(f"D\t{ACPMUX}/old.rs\nA\tcloud-ts/apps/machine/src/a.ts\n")[0], 1)
+        self.assertEqual(run("A\tcloud-ts/apps/machine/src/a.rs\n")[0], 1)  # cloud-ts stays TypeScript
 
     def test_paths_outside_every_area_pass(self) -> None:
         self.assertEqual(run("D\tPackages/macOS/CmuxNext/Sources/CmuxNextPages/X.swift\nA\twebviews/src/x.swift\n")[0], 0)

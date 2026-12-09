@@ -13,7 +13,7 @@ import WebKit
 /// before it could show, and web type and buttons next to the native toasts. It draws them natively now.
 ///
 /// Earlier asks it keeps: Leo, 2026-11-08: "i dont like this. 1. looks bad. 2. not glass. 3. talks about too
-/// much irrelevant shit" (one line, the toasts' glass). Lawrence, 2026-11-09: the dialog card's grammar
+/// much irrelevant stuff" (one line, the toasts' glass). Lawrence, 2026-11-09: the dialog card's grammar
 /// (the line in the title's weight, Never for Chrome quiet, Not now gray, Import the filled primary). Leo,
 /// 2026-11-24: "with yet another kind of \"glass\"" (the window toasts' own glass).
 @MainActor @Suite(.serialized) struct BrowserCookieImportCardLookTests {

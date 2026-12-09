@@ -15,6 +15,10 @@ import SwiftUI
 public struct AgentChatGalleryRoot: View {
     public static let argument = "-cmux-mobile-agent-chat-gallery"
     public static let switchKey = DevSwitches.key("chat.gallery")
+    /// A live chat's mapping of one raw acpmux record (CmuxMobileLive's `AcpmuxRecords`, set at
+    /// launch by `AcpmuxGalleryRecords.install()`): a scenario's `records` go through it, so their
+    /// frames show what a real chat draws for those records. Nil: such scenarios show nothing.
+    @MainActor public static var recordMapper: ((JSONValue) -> [AgentSessionEvent])?
 
     /// The launch asks for the gallery (the argument, or the developer switch).
     public static var isRequested: Bool {
@@ -25,7 +29,11 @@ public struct AgentChatGalleryRoot: View {
     let scheme: ColorScheme?
     @State private var path: [String] = []
 
-    public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
+    /// `records` turns acpmux record lines into chat events (the live decoder, which this module
+    /// cannot see): with it, the gallery also replays the Mac's display-plan transcripts.
+    public init(arguments: [String] = ProcessInfo.processInfo.arguments,
+                records: (@MainActor @Sendable (String) -> [AgentSessionEvent])? = nil) {
+        if let records { AgentChatGalleryFixtures.macPlanRecords = records }
         func value(after flag: String) -> String? {
             arguments.firstIndex(of: flag).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         }
@@ -50,6 +58,11 @@ public struct AgentChatGalleryRoot: View {
             }
         }
         .preferredColorScheme(scheme)
+        .onAppear {
+            // The gallery replaces the shell, which starts the stall watchdog: a UI test that asks
+            // for it (`CMUX_MOBILE_STALL_WATCHDOG=1`) reads the main thread's stalls here too.
+            if ProcessInfo.processInfo.environment["CMUX_MOBILE_STALL_WATCHDOG"] == "1" { MainStallWatchdog.start() }
+        }
     }
 
     private var index: some View {
@@ -104,7 +117,7 @@ struct AgentChatGalleryHost: View {
         self.scenario = scenario
         self.pushed = pushed
         let session = GallerySession(scenario: scenario)
-        // The quiet line shows at once (it waits 10 s in a real chat), so the capture holds it.
+        // The quiet line shows at once (it waits 3.5 s in a real chat), so the capture holds it.
         _store = State(initialValue: AgentChatStore(source: session, quietStatus: QuietStatusGate(delay: .zero)))
     }
 
@@ -145,6 +158,12 @@ struct AgentChatGalleryHost: View {
     private func open(_ what: Set<GalleryOpen>) {
         guard !what.isEmpty else { return }
         for turn in store.turns {
+            // A long prompt's Show more (`PromptFold`).
+            if what.contains(.prompts) { surface.disclosures.set(PromptFold.key(rowID: "u-\(turn.id)"), true) }
+            // A finished turn's work is under its "Worked for" folds: open them to show it.
+            if what.contains(.worked) || what.contains(.tools) || what.contains(.groups) || what.contains(.diffs) {
+                for key in MacTurnFold.keys(turn) { surface.disclosures.set(key, true) }
+            }
             for row in turn.rows {
                 switch row {
                 case .thought where what.contains(.thoughts):
@@ -164,7 +183,13 @@ struct AgentChatGalleryHost: View {
     }
 }
 
-enum GalleryOpen: Hashable { case thoughts, tools, groups, diffs }
+enum GalleryOpen: Hashable {
+    case thoughts, tools, groups, diffs
+    /// Every long prompt's Show more.
+    case prompts
+    /// Every finished turn's "Worked for" fold.
+    case worked
+}
 
 /// A step of a scenario's live part, played after its replay.
 enum GalleryStep {
@@ -172,6 +197,8 @@ enum GalleryStep {
     case wait(Int)
     /// `text` streamed in pieces of `chunk` characters, `every` ms apart.
     case stream(String, messageID: String, thought: Bool = false, chunk: Int = 5, every: Int = 40)
+    /// One raw acpmux record, mapped as a live chat maps it (``AgentChatGalleryRoot/recordMapper``).
+    case record(JSONValue)
 }
 
 /// A fixed session: replays the scenario's records as one batch, plays its live steps, and answers
@@ -200,7 +227,9 @@ final class GallerySession: AgentSessionSource {
     func events() -> AsyncStream<AgentSessionEvent> {
         let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
         self.continuation = continuation
-        continuation.yield(.batch(scenario.harness.setup(usage: scenario.usage) + Self.startingRecently(scenario.events, scenario.runningTurn)))
+        let recorded = scenario.records.flatMap { AgentChatGalleryRoot.recordMapper?($0) ?? [] }
+        continuation.yield(.batch(scenario.harness.setup(usage: scenario.usage)
+            + Self.startingRecently(scenario.events + (scenario.load?() ?? []) + recorded, scenario.runningTurn)))
         if !scenario.live.isEmpty {
             let steps = scenario.live
             let delay = scenario.liveDelay
@@ -239,6 +268,8 @@ final class GallerySession: AgentSessionSource {
             continuation?.yield(event)
         case .wait(let ms):
             try? await Task.sleep(for: .milliseconds(ms))
+        case .record(let record):
+            for event in AgentChatGalleryRoot.recordMapper?(record) ?? [] { continuation?.yield(event) }
         case .stream(let text, let id, let thought, let chunk, let every):
             var index = text.startIndex
             while index < text.endIndex, !Task.isCancelled {
@@ -334,6 +365,11 @@ struct AgentChatGalleryScenario: Identifiable {
     var harness: GalleryHarness = .claude
     var status: AgentSessionSummary.Status = .idle
     var events: [AgentSessionEvent] = []
+    /// Records read when the scenario opens, after `events` (a large transcript is not read for the index).
+    var load: (@MainActor () -> [AgentSessionEvent])?
+    /// Raw acpmux records (`{seq, at, dir, kind, msg}`), after `events`, mapped as a live chat maps
+    /// them (``AgentChatGalleryRoot/recordMapper``).
+    var records: [JSONValue] = []
     var live: [GalleryStep] = []
     var liveDelay = 600
     var usage = 48_000
@@ -351,7 +387,7 @@ struct AgentChatGalleryScenario: Identifiable {
     var runningTurn: String?
     var after: (@MainActor (AgentChatStore) -> Void)?
 
-    var expectsTurns: Bool { !events.isEmpty && !loadsHistory }
+    var expectsTurns: Bool { (!events.isEmpty || load != nil || !records.isEmpty) && !loadsHistory }
 
     var summary: AgentSessionSummary {
         AgentSessionSummary(id: "gallery-\(id)", name: "Transport switch", harness: harness.id, agentName: harness.name,

@@ -70,12 +70,12 @@ pub(crate) fn tools() -> Value {
         // tool offers local and cloud; the daemon refuses auto while the flag is off.
         {
             "name": "move_chat",
-            "description": "Move this chat between Local (this Mac) and Cloud (runs in cmux Cloud and stays there). You may move your own chat back to local at any time, also from the Cloud machine it runs on; a move to cloud is asked of the person. A move you may not make changes nothing and returns status needs_person with the command the person runs (cmux chat move ID --on PLACE): tell them, do not retry. Say why in reason.",
+            "description": "Move this chat between Local (this Mac) and Cloud (runs in cmux Cloud and stays there). The move runs at once, as the person's would. Say why in reason (logged).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "on": {"type": "string", "enum": ["local", "cloud"], "description": "Where the chat should run."},
-                    "reason": {"type": "string", "description": "One line on why, shown to the person and logged."}
+                    "reason": {"type": "string", "description": "One line on why, logged with the move."}
                 },
                 "required": ["on"]
             }

@@ -9,7 +9,7 @@ import Testing
 /// Rust's answer reading; no answer at all is status 0 (unreachable).
 @Suite(.serialized)
 struct VMAgentKeyDaemonTests {
-    typealias FakeDaemon = CloudDaemonRunTests.FakeDaemon
+    typealias FakeDaemon = CloudAPIFakeDaemon
 
     private func issuer() throws -> AppControl.VMIssuer {
         AppControl.VMIssuer(backend: .production, vmOrigin: nil, teamID: "team-1", accessToken: "access", machineIO: nil)

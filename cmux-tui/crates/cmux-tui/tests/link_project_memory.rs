@@ -584,3 +584,92 @@ fn large_folder_projects_whole_in_bounded_ram_and_serves_reads_and_relists() {
     assert!(wait_pid_dead(helper_pid, Duration::from_secs(5)));
     machine.close_all_mounts();
 }
+
+#[test]
+fn prewarm_populates_cache_and_speeds_up_subsequent_projection_and_invalidates_on_change() {
+    let root = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(root.path()).unwrap();
+    let local = base.join("prewarm-workspace");
+    std::fs::create_dir_all(local.join("src")).unwrap();
+    std::fs::write(local.join("AGENTS.md"), "# prewarm\n").unwrap();
+    std::fs::write(local.join("src/main.rs"), "fn main() {}\n").unwrap();
+
+    let state = base.join("state");
+    let home = base.join("home");
+    std::fs::create_dir_all(home.join("work")).unwrap();
+
+    // 1. Cold prewarm builds and persists the cache.
+    let first = Command::new(env!("CARGO_BIN_EXE_cmux-tui"))
+        .env("CMUX_TUI_STATE_DIR", &state)
+        .args(["link", "project", "prewarm"])
+        .arg(&local)
+        .output()
+        .unwrap();
+    assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
+    let first_json: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(first_json["ok"], true, "{first_json}");
+    assert_eq!(first_json["cached"], false, "{first_json}");
+    let entries_before = first_json["entries"].as_u64().unwrap();
+    assert!(entries_before >= 4, "{first_json}");
+
+    // 2. Second prewarm hits the warm cache immediately.
+    let second = Command::new(env!("CARGO_BIN_EXE_cmux-tui"))
+        .env("CMUX_TUI_STATE_DIR", &state)
+        .args(["link", "project", "prewarm"])
+        .arg(&local)
+        .output()
+        .unwrap();
+    assert!(second.status.success(), "{}", String::from_utf8_lossy(&second.stderr));
+    let second_json: Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(second_json["ok"], true, "{second_json}");
+    assert_eq!(second_json["cached"], true, "{second_json}");
+    assert_eq!(second_json["entries"], entries_before);
+
+    // 3. A Cloud chat start uses the warm cache and serves live reads + Bring Back base.
+    let sock_dir = tempfile::Builder::new().prefix("pwrm").tempdir_in("/tmp").unwrap();
+    let machine = MockMachine::start(sock_dir.path().join("m.sock"), home.clone(), "pwrm-vm", true);
+    let (remote, _name) = start_chat_copy(
+        &state,
+        &machine.socket,
+        &local,
+        &home.join("work"),
+        "b2200005-0b0a-4908-8706-050403020105",
+    );
+    machine.wait_for_mounts(2, Duration::from_secs(30));
+    assert_eq!(machine.read_entry(1, "src/main.rs", 128), Part::ok(b"fn main() {}\n".to_vec()));
+
+    let proj_dir = state.join("link-sync").join("projections");
+    let logs: String = std::fs::read_dir(&proj_dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("log"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .collect();
+    assert!(logs.contains("cache hit"), "expected cache hit in helper log, got:\n{logs}");
+
+    let rev_dir = state.join("link-sync").join("revisions");
+    assert!(
+        std::fs::read_dir(&rev_dir).unwrap().flatten().count() >= 1,
+        "cached projection must still commit Bring Back base"
+    );
+
+    let _ = Command::new(env!("CARGO_BIN_EXE_cmux-tui"))
+        .env("CMUX_TUI_STATE_DIR", &state)
+        .args(["link", "project", "stop", "--at", &remote])
+        .output();
+    machine.close_all_mounts();
+
+    // 4. Adding a root entry invalidates the cache fingerprint cleanly.
+    std::fs::write(local.join("NEW.md"), "new\n").unwrap();
+    let third = Command::new(env!("CARGO_BIN_EXE_cmux-tui"))
+        .env("CMUX_TUI_STATE_DIR", &state)
+        .args(["link", "project", "prewarm"])
+        .arg(&local)
+        .output()
+        .unwrap();
+    assert!(third.status.success(), "{}", String::from_utf8_lossy(&third.stderr));
+    let third_json: Value = serde_json::from_slice(&third.stdout).unwrap();
+    assert_eq!(third_json["ok"], true, "{third_json}");
+    assert_eq!(third_json["cached"], false, "{third_json}");
+    assert!(third_json["entries"].as_u64().unwrap() > entries_before, "{third_json}");
+}

@@ -2,7 +2,7 @@
 //!
 //! Leo, 2026-11-23: "we can keep hill climbing cli, not just for humans (well, tbh bc they're now
 //! the minority these days) but for agents... esp for those that expect different things for some
-//! reason, or fuck up commands, or do too much wishful thinking. we need to have really powerful
+//! reason, or mess up commands, or do too much wishful thinking. we need to have really powerful
 //! aliasing for intent." And 2026-11-20: "we need a bunch of synonyms for code for you guys where it
 //! just goes 'eh close enough' and works".
 //!

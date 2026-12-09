@@ -1461,7 +1461,7 @@ fn projection_matches_a_real_resize_cell_by_cell() {
 // ---------------------------------------------------------------------------
 // What one scroll step costs.
 //
-// Leo, 2026-11-22: "the scroll occurs or whatever on f***ing mac / then it
+// Leo, 2026-11-22: "the scroll occurs or whatever on mac / then it
 // delays on my actual iphone display. thats the asinine part."
 //
 // `claude_code_scroll.vt` is a real Claude Code session (2.1.330, fullscreen
@@ -2304,7 +2304,7 @@ fn duress_wall_clock_400kb_per_second_while_typing() {
 // One recorded Mac session, Fit to Phone against the projection.
 //
 // Leo, 2026-11-30: "it became less literal" (ask-c53af4b8cb), and
-// 2026-12-01: "Styling and sizing and symbols still f***ed on phone tho ...
+// 2026-12-01: "Styling and sizing and symbols still broken on phone tho ...
 // the text symbols are literally what's on the mac" (ask-5cbc1a90f2).
 //
 // The same shell session is drawn twice, the way each path gets it:

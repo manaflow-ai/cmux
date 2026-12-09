@@ -162,13 +162,13 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
                 C.steps([{ Self.openGrid(app) }, { C.longPress(app.buttons.matching(NSPredicate(format: "label ENDSWITH ', tab'")).firstMatch, "a tab card") }])
             },
             Scene(group: g, id: "grid-more-menu", args: Self.list) { app in
-                C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["More"].firstMatch, "grid More", timeout: 2) == nil ? nil : C.longPress(app.buttons["tabs.overview.done"], "grid Done (touch and hold)") }])
+                C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["More"].firstMatch, "grid More") }])
             },
             Scene(group: g, id: "grid-select-mode", args: Self.list) { app in
                 C.steps([{ Self.openGrid(app) }, { C.longPress(app.buttons.matching(NSPredicate(format: "label ENDSWITH ', tab'")).firstMatch, "a tab card") }, { C.tap(C.label(app, contains: "Select Tabs"), "Select Tabs") }])
             },
             Scene(group: g, id: "close-all-confirm", args: Self.list) { app in
-                C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["More"].firstMatch, "grid More", timeout: 2) == nil ? nil : C.longPress(app.buttons["tabs.overview.done"], "grid Done (touch and hold)") }, { C.tap(C.label(app, contains: "Close All"), "Close All Tabs") }])
+                C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["More"].firstMatch, "grid More") }, { C.tap(C.label(app, contains: "Close All"), "Close All Tabs") }])
             },
             Scene(group: g, id: "new-tab-menu", args: Self.list) { app in
                 C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["New"].firstMatch, "New") }])
@@ -176,7 +176,7 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "agent-chooser-sheet", args: Self.list) { app in
                 C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["New"].firstMatch, "New") }, { C.tap(C.label(app, contains: "New Agent Chat With"), "New Agent Chat With…") }])
             },
-            Scene(group: g, id: "screen-sharing-sheet", args: Self.list) { app in
+            Scene(group: g, id: "screen-sharing-sheet", args: Self.list + ["-devswitch.features.screenSharing", "on"]) { app in
                 C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["New"].firstMatch, "New") }, { C.tap(app.buttons["Screen Sharing"].firstMatch, "Screen Sharing") }])
             },
             Scene(group: g, id: "tab-toast", args: Self.list + ["-cmux-mobile-toast-demo"]) { app in Self.openCmux(app) },
@@ -201,9 +201,9 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
                   frames: [("chat-sending", 7.0), ("chat-answered", 11.5), ("grid-from-chat", 13.5), ("browser-docs-tab", 21.0)]),
             Scene(group: g, id: "new-claude-workspace-empty", args: ["-cmux-mobile-demo", "kbd-empty"], settle: 6),
             Scene(group: g, id: "new-workspace-creating-pushed", args: ["-cmux-mobile-demo", "kbd-new", "-cmux-mobile-mock-create-delay", "60"], settle: 4),
-            Scene(group: g, id: "deep-link-unknown-toast", args: ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"],
+            Scene(group: g, id: "deep-link-unknown-toast", args: ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"],
                   env: ["CMUX_MOBILE_OPEN_URL": "cmux://tab/tab_ffffffffffffffffffffffffffffffff"], settle: 4),
-            Scene(group: g, id: "deep-link-tab", args: ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"],
+            Scene(group: g, id: "deep-link-tab", args: ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"],
                   env: ["CMUX_MOBILE_OPEN_URL": "cmux-dev://workspace/ws_00000000000000000000000000000002"], settle: 5),
         ])
     }

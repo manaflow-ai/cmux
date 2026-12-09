@@ -32,8 +32,8 @@ enum WorkspaceSelectionClose {
             // A pinned workspace, a terminal that may run a program, or nothing left to undo it: the rows stay until the person answers.
             mayAsk: { !asked && (!pinned.isEmpty || WorkspaceClose.mayAsk(members, warn: warn, askWithoutUndo: undoWindow == nil)) },
             question: {
-                guard !asked, var prompt = await WorkspaceBulkClose.prompt(members, warn: warn, askWithoutUndo: undoWindow == nil, incognito: incognito, pinned: pinned) else { return nil }
-                prompt.returnConfirms = false
+                // Return closes (#74398); a Return typed before the question showed presses nothing (CmuxDialogPresentation.isTypedAheadReturn).
+                guard !asked, let prompt = await WorkspaceBulkClose.prompt(members, warn: warn, askWithoutUndo: undoWindow == nil, incognito: incognito, pinned: pinned) else { return nil }
                 return { await withCheckedContinuation { answer in
                     DestructiveConfirmation.present(prompt, in: controller?.window ?? windows.active?.window, settings: services.settings) { answer.resume(returning: $0) }
                 } }

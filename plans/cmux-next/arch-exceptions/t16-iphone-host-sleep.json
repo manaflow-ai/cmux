@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-04",
+  "row": "observer_sites",
+  "allow": 1,
+  "why": "The iPhone host tells phones why its Mac goes offline (cmux-next-ios PROTOCOL.md \"Why a Mac is offline\"), and a Mac going to sleep is one of the reasons: NSWorkspace.willSleepNotification is AppKit's only signal for it, and the app has no app-wide system power adapter to put it behind (CloudService, FeedService, SSHService, DesktopWallpaperWatch, StatusIndicatorAppearance and AgentPaneDictation each observe sleep or wake on their own). There is one IPhoneHostService per app (AppServices); it observes willSleep and the didWake it already observed through one MainActorObservation pair (IPhoneHostOffline.observePower), guarded to a running host and dropped in stop(), on an injected NSWorkspace center so its tests post to their own. Removal: one SystemPower adapter that observes willSleep and didWake once and calls its subscribers (moving Cloud's two loops behind it too leaves the row lower than before), or hostd registering for IOKit power events itself, which also drops this didWake observer.",
+  "author": "t16 offline reasons lane (claude opus 5.5)",
+  "owner": "t16 offline reasons lane (claude opus 5.5), for Aziz (iOS)",
+  "receipt": "Review (independent reviewer subagent, claude opus 5.5, t16-offline-reasons arch review): SHIP at 1db991a3a9a629bae6a59b7f568a8729635784cf",
+  "expiry": "2027-03-04",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
+}

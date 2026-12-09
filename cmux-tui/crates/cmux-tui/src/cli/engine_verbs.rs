@@ -62,6 +62,9 @@ pub(crate) const TOP_LEVEL_ENGINE_VERBS: &[&str] = &[
     "bead",
     "channel",
     "trigger",
+    // `cmux mac grants` / `cmux mac revoke ID`: the folders this Mac lets the person's other
+    // machines read (acpmux `cli/mac_read_grants.rs`).
+    "mac",
 ];
 
 #[cfg(test)]

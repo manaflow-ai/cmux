@@ -366,7 +366,7 @@ mod resume_cut_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 mod steer_now_tests;
 // A "success" result after Claude Code's own API error line is the turn's failure.
-mod api_error;
+pub(crate) mod api_error;
 #[cfg(all(test, acpmux_tests_rest))]
 mod api_error_tests;
 // Claude's background shells, a workflow agent's under its agent (`background_shells.rs`).
@@ -615,6 +615,20 @@ fn pinned_mode(argv: &[String]) -> Option<&str> {
     })
 }
 
+/// The mode a Claude Code chat on `profile` starts in when nothing chose one (a pooled spare, a
+/// fresh chat acpmux sets no start mode for): Bypass permissions when the profile's argv passes
+/// `--dangerously-skip-permissions`, else [`OWN_MODE`]. That flag is the profile pinning its mode
+/// (`hub/start_mode.rs` `profile_sets_mode`), so acpmux sets no start mode over it; spawned with
+/// `--permission-mode auto` beside it, a `claude-sr2` chat ran in Auto though the composer named
+/// Bypass permissions. A `--permission-mode` the argv pins still wins (`spawn_mode`).
+pub fn unchosen_mode(profile: &HarnessProfile) -> &'static str {
+    if profile.argv.iter().any(|a| a == "--dangerously-skip-permissions") {
+        "bypassPermissions"
+    } else {
+        OWN_MODE
+    }
+}
+
 /// The mode a Claude Code process that `spawn_plan` starts for `mode` runs in: the mode the
 /// profile's argv pins, else `mode`, with `bypassPermissions` moved to [`OWN_MODE`] when the
 /// process could not take it. The translator starts in this mode, so a chat's first answer
@@ -666,6 +680,9 @@ pub struct Translator {
     dir_rules: Arc<dir_rules::DirRules>,
     /// RFD 0179 build 10: the bytes hooks added to this turn's context (hook_bytes.rs).
     hook_bytes: hook_bytes::HookBytes,
+    /// The partial folders (RFD 0206) this session was told of, once each (`hook_callback.rs`).
+    #[cfg(unix)]
+    partial_said: Arc<std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>>,
     next_control: AtomicI64,
     pub session_id: Mutex<Option<String>>,
     pub acp_session_id: String,
@@ -893,6 +910,8 @@ impl Translator {
             path_rules: Default::default(),
             dir_rules: Default::default(),
             hook_bytes: Default::default(),
+            #[cfg(unix)]
+            partial_said: Default::default(),
             next_control: AtomicI64::new(1),
             session_id: Mutex::new(None),
             acp_session_id,
@@ -1000,7 +1019,7 @@ impl Translator {
     /// without reading them (acpmux always asks for echoes, `--replay-user-messages`,
     /// and Claude Code echoes each line it reads). Each answers `STEER_NO_TURN`, so the
     /// hub runs it as the next prompt (`hub/steer_end.rs`), never "Not sent" (Leo,
-    /// 2026-11-05: "WTF IS THIS").
+    /// 2026-11-05: "What is this").
     async fn fail_steers(&self) -> Vec<Message> {
         let mut batches = self.batches.lock().await;
         let mut steers = self.steers.lock().await;

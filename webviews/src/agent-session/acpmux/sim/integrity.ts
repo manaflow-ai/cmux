@@ -2,7 +2,7 @@
 // draws that hold for any chat, so the same checks run on a simulated scenario at every step and on a real
 // recorded session (scripts/chat-sim.ts --replay DIR --integrity, Leo's NIGHTLY sessions).
 //
-// Leo, 2026-11-22: "there are probably more bullshit scenarios. we need to map them all out and note what
+// Leo, 2026-11-22: "there are probably more nonsense scenarios. we need to map them all out and note what
 // expected behaviours are for all." The rules come from the bugs he found by hand that day: one reply drawn as two
 // bubbles cut mid-bold with a "Worked for" fold between them (images/1158.png), a reply's paragraphs drawn twice
 // (1157.png), and an ended turn still drawing an empty placeholder row (#49992).

@@ -490,6 +490,8 @@ class App:
             subprocess.run(["cp", "-R", opts.src, self.bundle], check=True)
         plist = os.path.join(self.bundle, "Contents/Info.plist")
         subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Set :CFBundleIdentifier {self.bundle_id}", plist], check=True)
+        if subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Set :CrProductDirName {self.bundle_id}/Chromium", plist], capture_output=True).returncode != 0:
+            subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Add :CrProductDirName string {self.bundle_id}/Chromium", plist], check=True)
         subprocess.run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", self.bundle], capture_output=True)
         return True
 
