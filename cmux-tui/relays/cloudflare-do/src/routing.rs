@@ -11,6 +11,8 @@ const MAX_SLOT_ID_BYTES: usize = 128;
 /// `wrangler deploy --var CMUX_SOURCE_REVISION:<sha>` (.github/workflows/cloudflare-relay.yml).
 /// A deploy that does not set it answers `unknown`.
 const SOURCE_REVISION_VAR: &str = "CMUX_SOURCE_REVISION";
+const EDGE_MANIFEST_URL_VAR: &str = "CMUX_EDGE_MANIFEST_URL";
+const EDGE_MANIFEST_SHA256_VAR: &str = "CMUX_EDGE_MANIFEST_SHA256";
 
 #[derive(Debug, Clone, Copy)]
 enum AdmissionRoute<'a> {
@@ -26,7 +28,13 @@ pub(crate) async fn route(request: Request, env: Env) -> Result<Response> {
     }
     if path == "/version" {
         let revision = env.var(SOURCE_REVISION_VAR).map(|value| value.to_string()).ok();
-        return Response::from_json(&version_body(revision.as_deref()));
+        let manifest_url = env.var(EDGE_MANIFEST_URL_VAR).map(|value| value.to_string()).ok();
+        let manifest_sha256 = env.var(EDGE_MANIFEST_SHA256_VAR).map(|value| value.to_string()).ok();
+        return Response::from_json(&version_body(
+            revision.as_deref(),
+            manifest_url.as_deref(),
+            manifest_sha256.as_deref(),
+        ));
     }
     if request.method() != Method::Get {
         return Response::error("Method not allowed", 405);
@@ -96,13 +104,33 @@ pub(crate) async fn route(request: Request, env: Env) -> Result<Response> {
 }
 
 /// GET /version: what the deploy healthcheck compares with the commit it shipped.
-fn version_body(revision: Option<&str>) -> serde_json::Value {
+fn version_body(
+    revision: Option<&str>,
+    manifest_url: Option<&str>,
+    manifest_sha256: Option<&str>,
+) -> serde_json::Value {
     let revision = revision.filter(|value| is_commit_sha(value)).unwrap_or("unknown");
-    serde_json::json!({ "service": "cmux-remote-relay", "source_revision": revision })
+    let manifest_url =
+        manifest_url.filter(|value| is_edge_manifest_url(value, revision)).unwrap_or("unknown");
+    let manifest_sha256 = manifest_sha256.filter(|value| is_sha256(value)).unwrap_or("unknown");
+    serde_json::json!({
+        "service": "cmux-remote-relay",
+        "source_revision": revision,
+        "edge_manifest_url": manifest_url,
+        "edge_manifest_sha256": manifest_sha256,
+    })
 }
 
 fn is_commit_sha(value: &str) -> bool {
     value.len() == 40 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn is_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn is_edge_manifest_url(value: &str, revision: &str) -> bool {
+    value == format!("https://files.cmux.com/cmux-relay/{revision}/cloudflare/manifest.json")
 }
 
 fn authorized_at_edge(
