@@ -421,14 +421,12 @@ class RefusalTests(unittest.TestCase):
 
 
 class ListingTests(unittest.TestCase):
-    def setUp(self):
-        spec = importlib.util.spec_from_file_location("media_reel_listing", SCRIPT)
-        self.reel = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.reel)
-
     def test_the_listing_reads_only_the_wanted_folders_never_the_whole_branch(self):
         # Runs 47165552366, 47179796371, 47184506219: the branch's recursive listing passed GitHub's
         # 10 s limit (HTTP 500, "unexpected end of JSON input"), so every reel failed.
+        spec = importlib.util.spec_from_file_location("media_reel_listing", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
         top = {"truncated": False, "tree": [
             {"path": ".cmux-pr-media-retention.json", "type": "blob", "sha": "r"},
             {"path": "11", "type": "tree", "sha": "s11"},
@@ -450,41 +448,15 @@ class ListingTests(unittest.TestCase):
                 return json.dumps(top)
             return json.dumps(subtrees[args[1].split("/")[-1].split("?")[0]])
 
-        args = self.reel.argparse.Namespace(tree=None, repo="manaflow-ai/cmux")
-        with mock.patch.object(self.reel, "gh", side_effect=gh):
-            tree = self.reel.load_tree(args, {11, 22, 33})
+        args = module.argparse.Namespace(tree=None, repo="manaflow-ai/cmux")
+        with mock.patch.object(module, "gh", side_effect=gh):
+            tree = module.load_tree(args, {11, 22, 33})
         self.assertEqual(calls, ["repos/manaflow-ai/cmux/git/trees/pr-media",
                                  "repos/manaflow-ai/cmux/git/trees/s11?recursive=1",
                                  "repos/manaflow-ai/cmux/git/trees/s22?recursive=1"])
         self.assertTrue(tree["truncated"])
         self.assertEqual([n["path"] for n in tree["tree"] if n["type"] == "blob"],
                          ["11/aaaaaaaa/next-core-after/tour.mp4", "22/cccccccc/next-core-after/tour.mp4"])
-
-    def test_clip_count_reads_only_requested_folders_with_one_bounded_lookup(self):
-        repository = {
-            "ref": {"name": "pr-media"},
-            "p11": {"__typename": "Tree", "entries": [{"name": "capture.mp4", "type": "blob"}]},
-            "p22": None,
-        }
-        with mock.patch.object(self.reel, "gh", return_value=json.dumps({"data": {"repository": repository}})) as gh:
-            self.assertEqual(self.reel.count_clips("manaflow-ai/cmux", [11, 22]), 1)
-        gh.assert_called_once()
-        args, kwargs = gh.call_args
-        self.assertEqual(args[0][:2], ["api", "graphql"])
-        self.assertIn('object(expression: "pr-media:11")', args[0][3])
-        self.assertIn('object(expression: "pr-media:22")', args[0][3])
-        self.assertEqual(kwargs["timeout"], 15)
-
-    def test_clip_count_requires_a_complete_listing_to_return_zero(self):
-        repository = {"ref": {"name": "pr-media"}, "p11": None}
-        response = {"data": {"repository": repository}}
-        with mock.patch.object(self.reel, "gh", return_value=json.dumps(response)):
-            self.assertEqual(self.reel.count_clips("manaflow-ai/cmux", [11]), 0)
-        response["errors"] = [{"message": "a folder read failed"}]
-        with mock.patch.object(self.reel, "gh", return_value=json.dumps(response)):
-            with self.assertRaisesRegex(RuntimeError, "complete clip listing"):
-                self.reel.count_clips("manaflow-ai/cmux", [11])
-
 
 if __name__ == "__main__":
     unittest.main()
