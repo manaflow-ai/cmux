@@ -1,3 +1,4 @@
+import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextDaemon
@@ -67,11 +68,10 @@ extension RemoteTerminalService {
 }
 
 extension RemoteTerminalService {
-    /// A split from another computer's terminal shows in one frame, before that computer answers (remote-spaces-DESIGN.md
-    /// 4.8, "It feels local"), as a split of this Mac's terminal does. The reference tab names a terminal id chosen here; its pane shows now with its stand-in
-    /// (`remote-terminal-tab-split-v1`, ``BrowserTabSplitCommand``), the pane's own daemon makes it, and `machine` makes
-    /// the terminal meanwhile. The pane attaches once both are done; a refusal on either side takes the other back.
-    /// False (nothing done) when the pane is not shown or a daemon cannot: the caller's path then waits for both.
+    /// A split from another computer's terminal shows in one frame, before it answers (design 4.8): the reference tab
+    /// names a terminal id chosen here and its pane shows now with its stand-in (`remote-terminal-tab-split-v1`), while
+    /// `machine` makes the terminal; the pane attaches once both are done, and a refusal on either side takes the other
+    /// back. False (nothing done) when the pane is not shown or a daemon cannot: the caller's path then waits for both.
     func splitNow(on machine: ConnectedMachine, beside pane: PaneModel, home: DaemonService, cwd: String?, direction: SplitDirection,
                   typing: String?, finished: (@MainActor (SurfaceID?) -> Void)?) -> Bool {
         guard BrowserTabSplitCommand.isServed(remoteTerminalsBy: home), machine.daemon.supports(DaemonCapability.detachedTerminals.rawValue),
