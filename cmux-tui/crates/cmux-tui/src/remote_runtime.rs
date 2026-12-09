@@ -17,7 +17,6 @@ use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use base64::Engine;
 use cmux_remote::admin::{MuxBinding, serve_admin_with_mux_binding};
-use cmux_remote::bridge::serve_mux_bridge;
 use cmux_remote::connection::{
     ClientConnection, ClientConnectionConfig, ConnectionError, ReconnectGroupSource,
     ReconnectPolicy,
@@ -60,6 +59,8 @@ use url::Url;
 
 use crate::localization::catalog;
 
+mod link_life;
+pub use link_life::LinkedSession;
 mod link_sidecars;
 pub(crate) use link_sidecars::tunnel_route_record;
 
@@ -690,37 +691,52 @@ impl fmt::Debug for ClientRuntimeInfo {
 
 pub struct ClientRuntimeHandle {
     info: ClientRuntimeInfo,
-    connection: Arc<ClientConnection>,
-    multiplexer: Arc<ServiceMultiplexer>,
+    /// The link's current session: the first connect's, then each relink's (`link_life`).
+    sessions: watch::Receiver<LinkedSession>,
     shutdown: watch::Sender<bool>,
     finished: watch::Receiver<bool>,
     thread: Option<thread::JoinHandle<anyhow::Result<()>>>,
 }
 
 impl ClientRuntimeHandle {
+    /// The first connect's local socket, daemon key and route. The socket and the daemon key
+    /// stay the same across relinks; the current route is [`Self::current_session`]'s.
     pub fn info(&self) -> &ClientRuntimeInfo {
         &self.info
+    }
+
+    /// The link's current session.
+    pub fn current_session(&self) -> LinkedSession {
+        self.sessions.borrow().clone()
+    }
+
+    /// Every session the link links from now on: a relink (the daemon lost the last session)
+    /// sends the new one. A runtime that does not relink sends none.
+    pub fn subscribe_sessions(&self) -> watch::Receiver<LinkedSession> {
+        self.sessions.clone()
     }
 
     /// Whether the daemon offered IK on every link of this connection, to keep for the next cold
     /// connect ([`ClientRuntimeOptions::daemon_took_ik`]).
     pub fn daemon_takes_ik(&self) -> bool {
-        self.connection.daemon_takes_ik()
+        self.sessions.borrow().connection.daemon_takes_ik()
     }
 
-    pub fn multiplexer(&self) -> &Arc<ServiceMultiplexer> {
-        &self.multiplexer
+    /// The current session's services.
+    pub fn multiplexer(&self) -> Arc<ServiceMultiplexer> {
+        self.sessions.borrow().multiplexer.clone()
     }
 
     pub async fn connection_snapshot(&self) -> ClientConnectionSnapshot {
-        self.connection.snapshot().await
+        let connection = self.sessions.borrow().connection.clone();
+        connection.snapshot().await
     }
 
-    /// Whether the daemon no longer has this client's session (it outlived
-    /// the daemon's resume lease, or was closed there). Permanent: the
-    /// connection stops redialing, and only a new session can continue.
+    /// Whether the daemon no longer has this client's current session (it outlived the
+    /// daemon's resume lease, or was closed there). Permanent for that session: a relinking
+    /// runtime opens a new one, any other runtime ends.
     pub fn session_unavailable(&self) -> bool {
-        self.connection.session_unavailable() || self.multiplexer.session_unavailable()
+        self.sessions.borrow().gone()
     }
 
     pub fn is_finished(&self) -> bool {
@@ -841,8 +857,7 @@ fn start_client_runtime_with(
     };
     Ok(ClientRuntimeHandle {
         info: ready.info,
-        connection: ready.connection,
-        multiplexer: ready.multiplexer,
+        sessions: ready.sessions,
         shutdown: shutdown_tx,
         finished: finished_rx,
         thread: Some(thread),
@@ -859,8 +874,7 @@ fn whole_seconds_up(budget: Duration) -> u64 {
 
 struct ClientReady {
     info: ClientRuntimeInfo,
-    connection: Arc<ClientConnection>,
-    multiplexer: Arc<ServiceMultiplexer>,
+    sessions: watch::Receiver<LinkedSession>,
 }
 
 /// The stderr line a recovering link writes once its `PATH.admin` socket is bound. The app
@@ -869,7 +883,10 @@ struct ClientReady {
 pub(crate) const LINK_SOCKET_READY_LINE: &str = "remote connect: link socket ready";
 
 /// `recovering`: the link outlives a failed first connect, and writes
-/// [`LINK_SOCKET_READY_LINE`] once its socket answers.
+/// [`LINK_SOCKET_READY_LINE`] once its socket answers. Such a link also outlives the session:
+/// when the daemon loses it (a cut longer than its resume lease, a daemon restart or update), it
+/// opens a new session on the same local socket and goes on (`link_life`). Other clients hold the
+/// session's services directly (`exec`, `cp`, `forward`, the interactive TUI) and end with it.
 async fn run_client(
     options: ClientRuntimeOptions,
     mut shutdown: watch::Receiver<bool>,
@@ -887,6 +904,7 @@ async fn run_client(
             // any dial reports (a stalled first dial says only that it is still connecting).
             eprintln!("{LINK_SOCKET_READY_LINE}");
         }
+        let link = link_life::Link::connecting();
         let (connection, route) =
             dial_first_connection(&options, shutdown.clone(), sidecars.cell(), sidecars.network())
                 .await?;
@@ -902,22 +920,14 @@ async fn run_client(
         }
         let daemon_public_key = connection.daemon_public_key();
         let multiplexer = ServiceMultiplexer::new(connection.clone(), EndpointRole::Client);
-        let socket = socket_preparation.bind()?;
+        // One socket for every session of the link: bound once, unlinked when the link ends.
+        let socket = Arc::new(socket_preparation.bind()?);
         // The SSH route behind this socket, so a CLI at a version-skew dead
         // end can name the exact upgrade command (cli/skew.rs, cx-ytw1).
         let route_record = link_sidecars::write_tunnel_route(&local_socket, &route);
-        let _sidecars = sidecars.attach(&connection, &multiplexer);
-        let (bridge_shutdown_tx, bridge_shutdown_rx) = tokio::sync::oneshot::channel();
-        let bridge_multiplexer = multiplexer.clone();
-        let mut bridge = tokio::spawn(async move {
-            let mut socket = socket;
-            serve_mux_bridge(bridge_multiplexer, socket.listener(), bridge_shutdown_rx).await;
-            let _ = socket.unlink();
-            if let Some(record) = route_record {
-                let _ = fs::remove_file(record);
-            }
-        });
-        let mut fatal = multiplexer.subscribe_fatal();
+        let mut sidecars = sidecars.attach(&connection, &multiplexer);
+        let (mut link, sessions) =
+            link.linked(LinkedSession { connection, multiplexer, route: route.clone() });
         ready
             .send(Ok(ClientReady {
                 info: ClientRuntimeInfo {
@@ -925,26 +935,59 @@ async fn run_client(
                     daemon_public_key,
                     route,
                 },
-                connection: connection.clone(),
-                multiplexer,
+                sessions,
             }))
             .map_err(|_| anyhow!("remote client owner stopped during startup"))?;
 
-        let outcome = tokio::select! {
-            _ = wait_for_shutdown(&mut shutdown) => Ok(()),
-            message = wait_for_fatal(&mut fatal) => Err(anyhow!(
-                "remote connection terminated: {message}"
-            )),
-            result = &mut bridge => Err(match result {
-                Ok(()) => anyhow!("local remote-control bridge stopped unexpectedly"),
-                Err(error) => anyhow!("local remote-control bridge failed: {error}"),
-            }),
+        let outcome = loop {
+            let session = link.session().clone();
+            let message = match link_life::serve_session(&session, &socket, &mut shutdown).await {
+                link_life::Served::Shutdown => {
+                    let _ = session.connection.close().await;
+                    break Ok(());
+                }
+                link_life::Served::BridgeStopped(error) => {
+                    let _ = session.connection.close().await;
+                    break Err(error);
+                }
+                link_life::Served::Ended(message) => message,
+            };
+            if !recovering || !session.lost(&message) {
+                let _ = session.connection.close().await;
+                break Err(anyhow!("remote connection terminated: {message}"));
+            }
+            let lost = link.lost(message);
+            eprintln!(
+                "{}: {}; opening a new session to the same terminals",
+                link_life::RELINKING_LINE,
+                lost.reason()
+            );
+            let relink = link_life::relink_options(&options, lost.session());
+            let relinking = lost.relink().await;
+            match dial_first_connection(
+                &relink,
+                shutdown.clone(),
+                sidecars.cell(),
+                sidecars.network(),
+            )
+            .await
+            {
+                Ok((connection, route)) => {
+                    let multiplexer =
+                        ServiceMultiplexer::new(connection.clone(), EndpointRole::Client);
+                    sidecars.relink(&connection, &multiplexer).await;
+                    link = relinking.linked(LinkedSession { connection, multiplexer, route });
+                }
+                Err(error) => {
+                    break Err(
+                        error.context("the host lost this session and a new one did not open")
+                    );
+                }
+            }
         };
-        let _ = bridge_shutdown_tx.send(());
-        if !bridge.is_finished() {
-            let _ = bridge.await;
+        if let Some(record) = route_record {
+            let _ = fs::remove_file(record);
         }
-        let _ = connection.close().await;
         outcome
     }
     .await;
@@ -1516,34 +1559,20 @@ fn ssh_bootstrap_failure_is_retryable(error: &anyhow::Error) -> bool {
     })
 }
 
-/// What ssh prints when it reached the host and was refused: a failed authentication or a host
-/// key it will not accept. ssh exits 255 for these as for an unreachable host, but no redial can
-/// fix them, so a link that outlives a failed first connect must not redial them. Matched without
-/// regard to case. The app names the same lines as an authentication or host key failure
-/// (`SSHFailure.hostKeyNeedles` and `authNeedles`), so every one of those is here too.
-const SSH_PERMANENT_REFUSALS: &[&str] = &[
-    // Authentication: ssh's own last word once every method failed. Per-key lines
-    // (`sign_and_send_pubkey: ...`, `no mutual signature algorithm`) are left out: ssh goes on to
-    // the next key, so a later transport failure after one is still worth redialing.
-    "Permission denied",
-    "Too many authentication failures",
-    "No more authentication methods",
-    "Authentication failed",
-    // Host keys: only the lines that end the connection. Warnings (`Permanently added the ...
-    // host key for IP address ...`, the `REMOTE HOST IDENTIFICATION HAS CHANGED` banner, `host
-    // key is known for ...`) can precede a connection that goes on, so no bare prefix matches.
-    "Host key verification failed",
-    "has changed and you have requested strict checking",
-    "No matching host key type",
-];
-
+/// ssh reached the host and was refused: a failed authentication or a host key it will not
+/// accept (`cmux_remote::ssh_control::SSH_PERMANENT_REFUSALS`). ssh exits 255 for these as for an
+/// unreachable host, but no redial can fix them, so a link that outlives a failed first connect
+/// must not redial them. The shared connection's own ssh (`BootstrapError::Connection`) is read
+/// the same way: its stderr is captured and passed on, so an offline start and a refused login
+/// are told apart there too.
 fn ssh_refused_permanently(error: &BootstrapError) -> bool {
-    let (BootstrapError::Remote { stderr, .. } | BootstrapError::Install { stderr, .. }) = error
-    else {
-        return false;
-    };
-    let stderr = stderr.to_lowercase();
-    SSH_PERMANENT_REFUSALS.iter().any(|refusal| stderr.contains(&refusal.to_lowercase()))
+    match error {
+        BootstrapError::Remote { stderr, .. } | BootstrapError::Install { stderr, .. } => {
+            cmux_remote::ssh_control::ssh_refused_permanently(stderr)
+        }
+        BootstrapError::Connection(error) => error.refused_permanently(),
+        _ => false,
+    }
 }
 
 /// Returns when the owner asks the runtime to stop or a termination signal

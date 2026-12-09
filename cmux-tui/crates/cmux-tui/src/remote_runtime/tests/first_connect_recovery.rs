@@ -310,6 +310,24 @@ fn ssh_refusals_are_permanent_and_unreachable_hosts_are_not() {
     ] {
         assert!(ssh_bootstrap_failure_is_retryable(&failure(unreachable)), "{unreachable}");
     }
+    // The shared connection's own ssh (the first thing a connect runs) is read the same way: a
+    // client that starts offline is redialed, a refused login is not.
+    let master = |stderr: &str| {
+        anyhow::Error::new(BootstrapError::Connection(
+            cmux_remote::ssh_control::SshConnectionError::Exited {
+                status: Some(255),
+                stderr: stderr.into(),
+            },
+        ))
+    };
+    assert!(ssh_bootstrap_failure_is_retryable(&master(
+        "ssh: connect to host build port 22: Network is unreachable"
+    )));
+    assert!(ssh_bootstrap_failure_is_retryable(&master("")));
+    assert!(!ssh_bootstrap_failure_is_retryable(&master(
+        "leo@build: Permission denied (publickey)."
+    )));
+    assert!(!ssh_bootstrap_failure_is_retryable(&master("Host key verification failed.")));
     // Warnings and per-key lines that ssh writes before a connection that goes on: a transport
     // failure after one is still retryable, not a refusal.
     for warning in [
@@ -329,4 +347,49 @@ fn ssh_refusals_are_permanent_and_unreachable_hosts_are_not() {
             assert!(ssh_bootstrap_failure_is_retryable(&failure(&stderr)), "{stderr}");
         }
     }
+}
+
+/// The host daemon restarts (or is replaced by an update): the session it held is gone, and the
+/// new daemon refuses to resume it. The link does not end: it opens a new session with the same
+/// identity on the same local socket, its owner sees the new session on the sessions channel, and
+/// the admin socket answers `connected` again with no action by a person. A network cut longer
+/// than the daemon's resume lease ends the same way (the daemon drops the session).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_daemon_that_lost_the_session_is_relinked_with_a_new_one() {
+    let fixture = fixture(fast_policy());
+    let (server, clients) = fixture.serve().await;
+    let options = fixture.options.clone();
+    let runtime = tokio::time::timeout(
+        HANG_GUARD,
+        tokio::task::spawn_blocking(move || start_recovering_client_runtime(options, || true)),
+    )
+    .await
+    .expect("the link did not start")
+    .unwrap()
+    .expect("the link did not start");
+    let admin = link_admin_socket(&fixture.local_socket());
+    let mut sessions = runtime.subscribe_sessions();
+    let first = runtime.current_session();
+
+    // The daemon ends with every session it held, and a new one starts in its place.
+    drop(clients);
+    server.shutdown().await.unwrap();
+    let (server, _clients) = fixture.serve().await;
+
+    tokio::time::timeout(HANG_GUARD, sessions.changed())
+        .await
+        .expect("the link did not open a new session")
+        .unwrap();
+    let second = runtime.current_session();
+    assert!(!Arc::ptr_eq(&first.connection, &second.connection));
+    assert_ne!(first.connection.session_id(), second.connection.session_id());
+    assert!(!second.gone());
+    assert!(!runtime.is_finished(), "the link ended with its lost session");
+    assert!(!runtime.session_unavailable());
+    assert!(runtime.info().local_socket.exists(), "the local socket did not stay bound");
+    let status = link_call(&admin, AdminRequest::AwaitReady { within_ms: 10_000 }).await;
+    assert_eq!(status, LinkStatus { state: "connected".into(), reason: None });
+
+    tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
+    server.shutdown().await.unwrap();
 }

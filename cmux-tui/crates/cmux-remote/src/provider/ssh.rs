@@ -664,8 +664,9 @@ fn validate_remote_word(value: &str) -> Result<(), ProviderError> {
 /// route has worked before, so an `ssh` that exits before it authenticates is first of all a lost
 /// network: with no route `ssh` fails at once ("Network is unreachable", exit 255), which used to
 /// end the link for good. It is a carrier failure the link redials (on network events and capped
-/// backoff, showing the reason), never a configuration error. A first connect keeps it terminal:
-/// there a refused key or an unknown host is the likelier cause and a person must act.
+/// backoff, showing the reason), never a configuration error. A first connect redials it only
+/// when ssh's stderr shows no refusal (`SshConnectionError::is_transient`): a refused key or a
+/// changed host key stays terminal there, since a person must act.
 fn master_open_error(
     error: &crate::ssh_control::SshConnectionError,
     generation: u64,
@@ -675,6 +676,7 @@ fn master_open_error(
         SshConnectionError::Exited { .. } | SshConnectionError::Timeout if generation > 0 => {
             ProviderError::Link(LinkError::Transport(error.to_string()))
         }
+        _ if error.is_transient() => ProviderError::Link(LinkError::Transport(error.to_string())),
         _ => ProviderError::Transport(error.to_string()),
     }
 }

@@ -160,7 +160,7 @@ pub(super) async fn serve_browser_proxy(
     runtime: &crate::remote_runtime::ClientRuntimeHandle,
     parsed: BrowserProxyArgs,
 ) -> anyhow::Result<()> {
-    let client = WorkspaceClient::connect(runtime.multiplexer().clone()).await?;
+    let client = WorkspaceClient::connect(runtime.multiplexer()).await?;
     let workspace = match client
         .request(WorkspaceRequest::OpenWorkspace { root: parsed.workspace_root })
         .await?

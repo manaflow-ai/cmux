@@ -1295,6 +1295,10 @@ impl BootstrapError {
                     | std::io::ErrorKind::WouldBlock
                     | std::io::ErrorKind::UnexpectedEof
             ),
+            // The shared connection's ssh failed before it authenticated: retried when it
+            // says the host or the network is not there now, never when the host refused
+            // it (a key, a host key). Its stderr says which (`SshConnectionError::is_transient`).
+            Self::Connection(error) => error.is_transient(),
             Self::PlatformProbe(_)
             | Self::LocalBinaryIncompatible { .. }
             | Self::WindowsRequiresWsl => false,

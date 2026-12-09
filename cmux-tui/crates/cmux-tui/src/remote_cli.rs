@@ -712,16 +712,39 @@ fn connect_with_flags(
                 // Off by default (`CMUX_ACPMUX_CLOUD_PEER=1`); ends with this loop.
                 let _peer_bridge =
                     acpmux_peer::AcpmuxPeerBridge::spawn(&connected.runtime, vm_owner);
-                let mut previous = None;
+                let mut previous: Option<cmux_remote::observability::ClientConnectionSnapshot> =
+                    None;
                 let mut finished = connected.runtime.subscribe_finished();
+                let mut sessions = connected.runtime.subscribe_sessions();
                 while !crate::shutdown_requested()
                     && !connected.runtime.is_finished()
                     && owner.is_none_or(parent_process_is)
                 {
+                    let renewed = sessions.has_changed().unwrap_or(false);
+                    if renewed {
+                        sessions.borrow_and_update();
+                    }
                     let snapshot = connected.runtime.connection_snapshot().await;
                     let mut topology = snapshot.clone();
                     if let Some(path) = topology.transport.selected_path.as_mut() {
                         path.rtt_micros = None;
+                    }
+                    if renewed {
+                        // The daemon lost the last session (a cut longer than its resume
+                        // lease, a daemon restart or update) and the link opened a new one on
+                        // the same local socket: the same terminals, which the owner attaches
+                        // again. Streams of the old session ended; the local socket did not.
+                        println!(
+                            "{}",
+                            serde_json::json!({
+                                "event": "session-renewed",
+                                "local_socket": connected.runtime.info().local_socket.display().to_string(),
+                                "previous_session": previous.as_ref().map(|previous| previous.session_id.clone()),
+                                "session": snapshot.session_id,
+                                "route": cmux_remote::provider::sanitized_route_text(&connected.runtime.current_session().route),
+                            })
+                        );
+                        io::stdout().flush()?;
                     }
                     if previous.as_ref() != Some(&topology) {
                         println!(
@@ -1315,10 +1338,10 @@ fn run_forward(args: &[String]) -> anyhow::Result<()> {
     let connected = start_connected(flags)?;
     let runtime = tokio_runtime()?;
     let result = runtime.block_on(async {
-        let client = WorkspaceClient::connect(connected.runtime.multiplexer().clone()).await?;
+        let client = WorkspaceClient::connect(connected.runtime.multiplexer()).await?;
         let route = create_loopback_route(&client, workspace_root, host, port).await?;
         let forward =
-            LocalPortForward::bind(connected.runtime.multiplexer().clone(), route, listen).await?;
+            LocalPortForward::bind(connected.runtime.multiplexer(), route, listen).await?;
         println!("{}", forward.webview_url(&scheme)?);
         let mut finished = connected.runtime.subscribe_finished();
         let parent_exit = async {
@@ -1539,7 +1562,7 @@ fn run_rpc(args: &[String]) -> anyhow::Result<()> {
     let connected = start_connected(flags)?;
     let runtime = tokio_runtime()?;
     let result = runtime.block_on(async {
-        let client = WorkspaceClient::connect(connected.runtime.multiplexer().clone()).await?;
+        let client = WorkspaceClient::connect(connected.runtime.multiplexer()).await?;
         if let Some(encoded) = single {
             let request: WorkspaceRequest = serde_json::from_str(&encoded)
                 .map_err(|_| anyhow!(catalog().remote_client.rpc_request_invalid))?;

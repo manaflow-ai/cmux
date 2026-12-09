@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
-use cmux_process::{Child, Command, Stdio};
+use cmux_process::{Child, Command, GroupTether, Stdio};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 use tokio::sync::Mutex;
 
@@ -52,27 +52,63 @@ pub struct SshTarget {
     pub extra_args: Vec<String>,
 }
 
+/// How much of the master's stderr an error keeps: its last bytes.
+const STDERR_TAIL_BYTES: usize = 2048;
+/// How long a master that ended waits for ssh's last stderr words.
+const STDERR_SETTLE: Duration = Duration::from_millis(250);
+
 /// Why the shared connection could not be opened.
 #[derive(Debug)]
 pub enum SshConnectionError {
     /// `ssh` could not be started or its control directory made.
     Io(std::io::Error),
     /// `ssh` exited before it authenticated (wrong password, refused key,
-    /// unreachable host). Its own message already went to the terminal.
-    Exited { status: Option<i32> },
+    /// unreachable host). `stderr` is the end of what it wrote there; every
+    /// byte also went on to this process's stderr as ssh wrote it.
+    Exited { status: Option<i32>, stderr: String },
     /// No authenticated connection within [`SSH_MASTER_AUTH_TIMEOUT`].
     Timeout,
+}
+
+impl SshConnectionError {
+    /// ssh reached the host and was refused: a failed authentication or a
+    /// host key it will not accept ([`ssh_refused_permanently`]). No redial
+    /// can fix that; a person must act.
+    pub fn refused_permanently(&self) -> bool {
+        matches!(self, Self::Exited { stderr, .. } if ssh_refused_permanently(stderr))
+    }
+
+    /// The host or the network is not there now (ssh exits 255 for
+    /// "Network is unreachable", a refused or timed out TCP connect, a
+    /// closed connection; or it was stopped by a signal; or the master never
+    /// became ready in time), and it did not say it was refused: a later
+    /// dial, on a network change or after a capped backoff, may succeed.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Timeout => true,
+            Self::Exited { status: None | Some(255), stderr } => !ssh_refused_permanently(stderr),
+            Self::Exited { .. } | Self::Io(_) => false,
+        }
+    }
 }
 
 impl fmt::Display for SshConnectionError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(error) => write!(formatter, "could not start the SSH connection: {error}"),
-            Self::Exited { status: Some(status) } => {
-                write!(formatter, "SSH could not connect and authenticate (ssh exited {status})")
-            }
-            Self::Exited { status: None } => {
-                formatter.write_str("SSH could not connect and authenticate (ssh was stopped)")
+            Self::Exited { status, stderr } => {
+                match status {
+                    Some(status) => write!(
+                        formatter,
+                        "SSH could not connect and authenticate (ssh exited {status})"
+                    )?,
+                    None => formatter
+                        .write_str("SSH could not connect and authenticate (ssh was stopped)")?,
+                }
+                match stderr.lines().map(str::trim).rfind(|line| !line.is_empty()) {
+                    Some(line) => write!(formatter, ": {line}"),
+                    None => Ok(()),
+                }
             }
             Self::Timeout => write!(
                 formatter,
@@ -84,6 +120,33 @@ impl fmt::Display for SshConnectionError {
 }
 
 impl std::error::Error for SshConnectionError {}
+
+/// What ssh prints when it reached the host and was refused: a failed authentication or a host
+/// key it will not accept. ssh exits 255 for these as for an unreachable host, but no redial can
+/// fix them, so a link that redials must not redial them. Matched without regard to case. The app
+/// names the same lines as an authentication or host key failure (`SSHFailure.hostKeyNeedles` and
+/// `authNeedles`), so every one of those is here too.
+pub const SSH_PERMANENT_REFUSALS: &[&str] = &[
+    // Authentication: ssh's own last word once every method failed. Per-key lines
+    // (`sign_and_send_pubkey: ...`, `no mutual signature algorithm`) are left out: ssh goes on to
+    // the next key, so a later transport failure after one is still worth redialing.
+    "Permission denied",
+    "Too many authentication failures",
+    "No more authentication methods",
+    "Authentication failed",
+    // Host keys: only the lines that end the connection. Warnings (`Permanently added the ...
+    // host key for IP address ...`, the `REMOTE HOST IDENTIFICATION HAS CHANGED` banner, `host
+    // key is known for ...`) can precede a connection that goes on, so no bare prefix matches.
+    "Host key verification failed",
+    "has changed and you have requested strict checking",
+    "No matching host key type",
+];
+
+/// Whether ssh's stderr says the host refused it ([`SSH_PERMANENT_REFUSALS`]).
+pub fn ssh_refused_permanently(stderr: &str) -> bool {
+    let stderr = stderr.to_lowercase();
+    SSH_PERMANENT_REFUSALS.iter().any(|refusal| stderr.contains(&refusal.to_lowercase()))
+}
 
 /// Time spent opening authenticated SSH connections, which startup
 /// deadlines leave out. Shared across threads; reads never block on ssh.
@@ -268,10 +331,42 @@ enum Shared {
 /// One `ssh -N` control master, owned by the share. Dropping it ends ssh,
 /// which removes its socket.
 struct ControlMaster {
-    child: Child,
+    /// `None` only inside `Drop`, which hands it to the thread that ends it.
+    process: Option<MasterProcess>,
     socket: PathBuf,
     /// Held so the socket's private directory is removed with the master.
     _directory: PrivateDirectory,
+}
+
+/// The master's ssh and what ends it with this process.
+struct MasterProcess {
+    child: Child,
+    /// A watchdog in ssh's process group: when this process ends however it
+    /// ends (SIGKILL skips every destructor and the `atexit` hook below), the
+    /// watchdog's pipe reaches end of file and it kills the group, so the
+    /// authenticated connection never outlives its client
+    /// ([`cmux_process::GroupTether`]). `None` when ssh stays in a terminal's
+    /// foreground group (a person ran the client from a shell, where ssh may
+    /// prompt for a password): a group cannot be moved off a terminal
+    /// without stopping its prompts, and the terminal's hangup ends it there.
+    tether: Option<GroupTether>,
+}
+
+impl MasterProcess {
+    /// Starts `command` and ties it to this process.
+    fn spawn(command: &mut Command) -> std::io::Result<Self> {
+        let child = command.spawn()?;
+        live_masters::register(&child);
+        // A child spawned with no controlling terminal leads its own group
+        // (`cmux_process::Command::spawn`); join it at once, while ssh is
+        // still our unreaped child.
+        let tether = child
+            .leads_group()
+            .then(|| i32::try_from(child.id()).ok())
+            .flatten()
+            .and_then(|group| GroupTether::join(group).ok());
+        Ok(Self { child, tether })
+    }
 }
 
 impl ControlMaster {
@@ -295,15 +390,19 @@ impl ControlMaster {
             // ssh prompts for a password on /dev/tty, never stdin.
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
+            // Read, so a failure can say whether the host refused (a key, a
+            // host key) or was not there (the network): every byte still goes
+            // on to this process's stderr as ssh writes it.
+            .stderr(Stdio::piped());
         // Until ssh is ready, dropping this future (a timeout, a shutdown)
         // must end it: a leftover ssh would keep prompting on the terminal.
-        let child = command.spawn().map_err(SshConnectionError::Io)?;
-        live_masters::register(&child);
-        let mut pending = PendingMaster(Some(child));
-        let Some(child) = pending.0.as_mut() else {
-            return Err(SshConnectionError::Exited { status: None });
+        let process = MasterProcess::spawn(&mut command).map_err(SshConnectionError::Io)?;
+        let mut pending = PendingMaster(Some(process));
+        let Some(process) = pending.0.as_mut() else {
+            return Err(SshConnectionError::Exited { status: None, stderr: String::new() });
         };
+        let child = &mut process.child;
+        let stderr = child.stderr.take().map(StderrTail::forward);
         let Some(stdout) = child.stdout.take() else {
             return Err(SshConnectionError::Io(std::io::Error::other(
                 "ssh stdout pipe is unavailable",
@@ -316,18 +415,25 @@ impl ControlMaster {
                 Ok(Ok(ready)) => ready,
             };
         if !ready || !matches!(child.try_wait(), Ok(None)) {
-            // Without the ready line ssh closed stdout because it is exiting.
-            // `cmux_process::Child` is the owner and reaps it on drop; stdout's EOF means
-            // there is no useful async work left here, so do not block the runtime waiting
-            // for a process that may be stuck in its own exit path.
-            let status = child.try_wait().ok().flatten().and_then(|status| status.code());
-            return Err(SshConnectionError::Exited { status });
+            // Without the ready line ssh closed stdout because it is exiting. Its last
+            // stderr words, and then its exit, get a short bound each to arrive: they say
+            // whether a redial can help. Neither waits on the runtime's threads, so an ssh
+            // stuck in its own exit path holds nothing up.
+            let stderr = match stderr {
+                Some(tail) => tail.settled().await,
+                None => String::new(),
+            };
+            let status = match pending.0.take() {
+                Some(process) => exit_code_within(process, STDERR_SETTLE).await,
+                None => None,
+            };
+            return Err(SshConnectionError::Exited { status, stderr });
         }
         // Disarm: from here the master's Drop owns ending ssh.
-        let Some(child) = pending.0.take() else {
-            return Err(SshConnectionError::Exited { status: None });
+        let Some(process) = pending.0.take() else {
+            return Err(SshConnectionError::Exited { status: None, stderr: String::new() });
         };
-        let master = Self { child, socket, _directory: directory };
+        let master = Self { process: Some(process), socket, _directory: directory };
         if !socket_exists(&master.socket) {
             return Ok(None);
         }
@@ -335,10 +441,11 @@ impl ControlMaster {
     }
 
     fn is_alive(&mut self) -> bool {
+        let Some(process) = self.process.as_mut() else { return false };
         // A reaped master's pid could be reused: drop it from the exit hook's
         // list first. The caller drops a dead master right after this.
-        if !matches!(self.child.try_wait(), Ok(None)) {
-            live_masters::unregister(&self.child);
+        if !matches!(process.child.try_wait(), Ok(None)) {
+            live_masters::unregister(&process.child);
             return false;
         }
         socket_exists(&self.socket)
@@ -356,14 +463,23 @@ impl ControlMaster {
 
 impl Drop for ControlMaster {
     fn drop(&mut self) {
-        live_masters::unregister(&self.child);
-        #[cfg(unix)]
-        if let Ok(pid) = libc::pid_t::try_from(self.child.id())
-            && matches!(self.child.try_wait(), Ok(None))
-        {
-            // SAFETY: `pid` is our own unreaped child, so it names that ssh.
-            unsafe {
-                libc::kill(pid, libc::SIGTERM);
+        if let Some(mut process) = self.process.take() {
+            live_masters::unregister(&process.child);
+            let running = matches!(process.child.try_wait(), Ok(None));
+            #[cfg(unix)]
+            if running && let Ok(pid) = libc::pid_t::try_from(process.child.id()) {
+                // SAFETY: `pid` is our own unreaped child, so it names that ssh.
+                unsafe {
+                    libc::kill(pid, libc::SIGTERM);
+                }
+            }
+            if running && process.tether.is_some() {
+                // The watchdog kills the group with SIGKILL when it drops: let ssh end on the
+                // SIGTERM first (an event, bounded), off this thread, then drop both.
+                std::thread::spawn(move || {
+                    let _ = process.child.exited_within(cmux_process::DROP_GRACE);
+                    drop(process);
+                });
             }
         }
         let _ = std::fs::remove_file(&self.socket);
@@ -371,16 +487,74 @@ impl Drop for ControlMaster {
 }
 
 /// An ssh that is not yet a ready master. Dropping it kills and reaps ssh.
-struct PendingMaster(Option<Child>);
+struct PendingMaster(Option<MasterProcess>);
 
 impl Drop for PendingMaster {
     fn drop(&mut self) {
-        if let Some(child) = self.0.as_mut() {
-            live_masters::unregister(child);
-            if matches!(child.try_wait(), Ok(None)) {
-                let _ = child.kill();
+        if let Some(process) = self.0.as_mut() {
+            live_masters::unregister(&process.child);
+            if matches!(process.child.try_wait(), Ok(None)) {
+                let _ = process.child.kill();
             }
         }
+    }
+}
+
+/// The exit code of an ssh that is ending, waited for at most `limit` off the runtime's threads
+/// (an exit event, not a poll): stdout's end of file comes before the exit can be read. `None`
+/// when a signal stopped it or it still runs; it is ended and reaped then, as a pending master is.
+async fn exit_code_within(process: MasterProcess, limit: Duration) -> Option<i32> {
+    tokio::task::spawn_blocking(move || {
+        let mut pending = PendingMaster(Some(process));
+        let child = &mut pending.0.as_mut()?.child;
+        child.wait_timeout(limit).ok().flatten().and_then(|status| status.code())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// What a master's ssh writes to its stderr: passed on to this process's
+/// stderr as it comes (ssh speaks to the person there, as it did when the
+/// stream was inherited), its last [`STDERR_TAIL_BYTES`] kept for the error.
+struct StderrTail {
+    bytes: StdMutex<Vec<u8>>,
+    closed: tokio::sync::watch::Sender<bool>,
+}
+
+impl StderrTail {
+    fn forward(stderr: std::process::ChildStderr) -> Arc<Self> {
+        let closed = tokio::sync::watch::channel(false).0;
+        let tail = Arc::new(Self { bytes: StdMutex::new(Vec::new()), closed });
+        let reader = Arc::clone(&tail);
+        tokio::spawn(async move {
+            if let Ok(mut stderr) = tokio::process::ChildStderr::from_std(stderr) {
+                let mut own = tokio::io::stderr();
+                let mut chunk = [0_u8; 1024];
+                while let Ok(read) = stderr.read(&mut chunk).await {
+                    let Some(bytes) = chunk.get(..read).filter(|bytes| !bytes.is_empty()) else {
+                        break;
+                    };
+                    // A closed stderr of ours never stops the reading.
+                    let _ = tokio::io::AsyncWriteExt::write_all(&mut own, bytes).await;
+                    let mut kept =
+                        reader.bytes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    kept.extend_from_slice(bytes);
+                    let excess = kept.len().saturating_sub(STDERR_TAIL_BYTES);
+                    kept.drain(..excess);
+                }
+            }
+            reader.closed.send_replace(true);
+        });
+        tail
+    }
+
+    /// The kept tail once stderr closed, or once [`STDERR_SETTLE`] passed.
+    async fn settled(&self) -> String {
+        let mut closed = self.closed.subscribe();
+        let _ = tokio::time::timeout(STDERR_SETTLE, closed.wait_for(|closed| *closed)).await;
+        let bytes = self.bytes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        String::from_utf8_lossy(&bytes).into_owned()
     }
 }
 

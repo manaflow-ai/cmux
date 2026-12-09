@@ -91,10 +91,10 @@ impl PendingSidecars {
         let changes = self.changes.clone();
         let forward = tokio::spawn(network_watch::forward(changes, Arc::downgrade(connection)));
         LinkSidecars {
-            _watch: self.watch.clone(),
+            watch: self.watch.clone(),
             forward,
             cell: self.cell.clone(),
-            _ports: self.ports.clone(),
+            ports: self.ports.clone(),
             #[cfg(unix)]
             _admin: self.admin.take(),
         }
@@ -117,12 +117,41 @@ impl Drop for PendingSidecars {
 /// Ends the forwarding, closes the link's port forwards and unlinks the link socket when
 /// dropped.
 pub(super) struct LinkSidecars {
-    _watch: NetworkWatch,
+    watch: NetworkWatch,
     forward: tokio::task::JoinHandle<()>,
     cell: Arc<LinkCell>,
-    _ports: Arc<LinkPorts>,
+    ports: Arc<LinkPorts>,
     #[cfg(unix)]
     _admin: Option<AdminServer>,
+}
+
+impl LinkSidecars {
+    /// The link's state, which a relink's dial publishes as the first dial did.
+    pub(super) fn cell(&self) -> &Arc<LinkCell> {
+        &self.cell
+    }
+
+    /// Network changes from now on, for a relink's dial.
+    pub(super) fn network(&self) -> watch::Receiver<u64> {
+        self.watch.subscribe()
+    }
+
+    /// A relink connected a new session: the link's socket answers for `connection`, its port
+    /// forwards go through `multiplexer` (the lost session's forwards are closed: their routes
+    /// were the lost session's), and network changes go to the new connection.
+    pub(super) async fn relink(
+        &mut self,
+        connection: &Arc<ClientConnection>,
+        multiplexer: &Arc<ServiceMultiplexer>,
+    ) {
+        self.cell.attach(connection);
+        self.ports.relink(multiplexer).await;
+        self.forward.abort();
+        self.forward = tokio::spawn(network_watch::forward(
+            self.watch.subscribe(),
+            Arc::downgrade(connection),
+        ));
+    }
 }
 
 impl Drop for LinkSidecars {

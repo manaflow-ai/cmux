@@ -70,7 +70,7 @@ pub(super) fn run_dial_tcp(args: &[String]) -> anyhow::Result<()> {
                     Err(anyhow!(messages.dial_tcp_session_ended))
                 }
                 dialed = dial_tcp_route(
-                    multiplexer,
+                    &multiplexer,
                     route,
                     tokio::io::stdin(),
                     tokio::io::stdout(),

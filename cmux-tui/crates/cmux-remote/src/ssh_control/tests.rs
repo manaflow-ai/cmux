@@ -30,9 +30,12 @@ enum Mode {
     ServeKeepingStdout,
     AwaitRelease,
     NoSocketOnce,
-    /// Fails authentication after `delay_ms` (wrong password three times).
+    /// Exits 255 after `delay_ms`, with `stderr` as ssh's last words: a
+    /// refused login ("Permission denied") or a host that is not there
+    /// ("Network is unreachable").
     Fail {
         delay_ms: u64,
+        stderr: &'static str,
     },
 }
 
@@ -47,10 +50,12 @@ impl FakeSsh {
         let directory = tempfile::tempdir().unwrap();
         let binary = directory.path().join("ssh");
         let log = directory.path().join("ssh.log");
-        let (fail, delay_ms, keep_stdout) = match mode {
-            Mode::Serve { delay_ms } => (false, delay_ms, false),
-            Mode::ServeKeepingStdout | Mode::AwaitRelease | Mode::NoSocketOnce => (false, 0, true),
-            Mode::Fail { delay_ms } => (true, delay_ms, false),
+        let (fail, delay_ms, keep_stdout, fail_stderr) = match mode {
+            Mode::Serve { delay_ms } => (false, delay_ms, false, ""),
+            Mode::ServeKeepingStdout | Mode::AwaitRelease | Mode::NoSocketOnce => {
+                (false, 0, true, "")
+            }
+            Mode::Fail { delay_ms, stderr } => (true, delay_ms, false, stderr),
         };
         let probe = serde_json::json!({
             "app": "cmux-tui",
@@ -65,6 +70,7 @@ impl FakeSsh {
 import os, signal, socket, sys, time
 LOG = {log:?}
 FAIL = {fail}
+FAIL_STDERR = {fail_stderr:?}
 DELAY = {delay}
 KEEP_STDOUT = {keep_stdout}
 AWAIT_RELEASE = {await_release}
@@ -97,6 +103,8 @@ if master == "yes":
             signal.pause()
     time.sleep(DELAY / 1000)
     if FAIL:
+        sys.stderr.write(FAIL_STDERR + "\n")
+        sys.stderr.flush()
         sys.exit(255)
     assert "-N" in args and option("LocalCommand") == "echo cmux-ssh-master-ready"
     server = socket.socket(socket.AF_UNIX)
@@ -123,6 +131,7 @@ if "remote-probe" in command:
 "#,
             log = log.to_string_lossy(),
             fail = if fail { "True" } else { "False" },
+            fail_stderr = fail_stderr,
             keep_stdout = if keep_stdout { "True" } else { "False" },
             delay = delay_ms,
             await_release = if matches!(mode, Mode::AwaitRelease) { "True" } else { "False" },
@@ -272,17 +281,67 @@ async fn auth_clock_records_master_authentication_time() {
     assert_eq!(clock.excluded(Instant::now() + Duration::from_secs(5)), spent);
 }
 
+const REFUSED_LOGIN: &str = "person@password-host: Permission denied (publickey,password).";
+const UNREACHABLE: &str = "ssh: connect to host password-host port 22: Network is unreachable";
+
 #[tokio::test]
 async fn failed_authentication_reports_ssh_exit_and_is_not_retried() {
-    let fake = FakeSsh::new(Mode::Fail { delay_ms: 0 });
+    let fake = FakeSsh::new(Mode::Fail { delay_ms: 0, stderr: REFUSED_LOGIN });
     let share = SshConnectionShare::new();
     let error = bootstrap(&fake, &share).connect().await.unwrap_err();
     assert!(!error.is_retryable_carrier_failure(), "{error}");
     assert!(
-        error.to_string().contains("SSH could not connect and authenticate (ssh exited 255)"),
+        error.to_string().contains(&format!(
+            "SSH could not connect and authenticate (ssh exited 255): {REFUSED_LOGIN}"
+        )),
         "{error}"
     );
     assert_eq!(fake.authentications(), 1, "{:?}", fake.lines());
+}
+
+/// A client that starts with no network: ssh exits 255 with "Network is
+/// unreachable". Its stderr, read off the master, tells that from a refused
+/// login, so the connect is retried (on a network change or a capped
+/// backoff) instead of ending as a failed login.
+#[tokio::test]
+async fn an_unreachable_host_is_transient_and_says_why() {
+    let fake = FakeSsh::new(Mode::Fail { delay_ms: 0, stderr: UNREACHABLE });
+    let share = SshConnectionShare::new();
+    let error = share.client_arguments(&fake.target()).await.unwrap_err();
+    assert!(error.is_transient(), "{error}");
+    assert!(!error.refused_permanently(), "{error}");
+    assert!(error.to_string().ends_with(UNREACHABLE), "{error}");
+    let error = bootstrap(&fake, &share).connect().await.unwrap_err();
+    assert!(error.is_retryable_carrier_failure(), "{error}");
+}
+
+/// A master started with no controlling terminal is tethered to this
+/// process: the watchdog in its group kills it when this process ends, even
+/// by SIGKILL, so no authenticated ssh outlives its client.
+#[tokio::test]
+async fn a_master_without_a_terminal_is_tethered_to_its_client() {
+    let fake = FakeSsh::new(Mode::Serve { delay_ms: 0 });
+    let share = SshConnectionShare::new();
+    share.client_arguments(&fake.target()).await.unwrap();
+    let pid = fake.master_pid().unwrap();
+    // SAFETY: getpgid only reads the group of a process.
+    let group = unsafe { libc::getpgid(pid) };
+    // SAFETY: as above, for this process.
+    let own_group = unsafe { libc::getpgid(0) };
+    if own_group == group {
+        // The test runs on a terminal: ssh stays in its foreground group.
+        return;
+    }
+    assert_eq!(group, pid, "the master leads its own group");
+    let inner = share.inner.as_ref().expect("an enabled share");
+    let targets: Vec<SharedTarget> = inner.masters.lock().await.values().cloned().collect();
+    let mut tethered = false;
+    for target in targets {
+        if let Some(Shared::Master(master)) = target.lock().await.as_ref() {
+            tethered |= master.process.as_ref().is_some_and(|process| process.tether.is_some());
+        }
+    }
+    assert!(tethered, "the master has a tether");
 }
 
 #[tokio::test]

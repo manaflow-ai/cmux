@@ -101,7 +101,7 @@ impl AcpmuxPeerBridge {
             return None;
         }
         let acpmux_socket = crate::acp::daemon_socket_path()?;
-        let multiplexer = runtime.multiplexer().clone();
+        let multiplexer = runtime.multiplexer();
         let machine_socket = runtime.info().local_socket.clone();
         let task = tokio::spawn(run(multiplexer, machine_socket, acpmux_socket, vm_boundary));
         Some(Self { task })

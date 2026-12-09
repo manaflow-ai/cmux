@@ -6,11 +6,13 @@
 //!
 //! One forward per remote (host, port): a second `port-forward` answers the same local port. A
 //! forward lives as long as the link process (the app's link for the machine) or until
-//! `port-close`; the link's own redials carry it across short drops. Nothing is persisted.
+//! `port-close`; the link's own redials carry it across short drops. A new session (the daemon
+//! lost the last one, [`LinkPorts::relink`]) closes them: their routes were the old session's.
+//! Nothing is persisted.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
 use cmux_remote_protocol::{RouteId, RoutePolicy, WorkspaceRequest, WorkspaceResponse};
@@ -90,7 +92,7 @@ impl Held {
 /// [`LinkPorts::attach`]); held weakly by the link's socket like the link itself.
 #[derive(Default)]
 pub struct LinkPorts {
-    multiplexer: OnceLock<Weak<ServiceMultiplexer>>,
+    multiplexer: RwLock<Weak<ServiceMultiplexer>>,
     forwards: Mutex<BTreeMap<(String, u16), Held>>,
 }
 
@@ -101,7 +103,22 @@ impl LinkPorts {
 
     /// The link's connection is up: forwards go through `multiplexer` from now on.
     pub fn attach(&self, multiplexer: &Arc<ServiceMultiplexer>) {
-        let _ = self.multiplexer.set(Arc::downgrade(multiplexer));
+        *self.multiplexer.write().unwrap_or_else(PoisonError::into_inner) =
+            Arc::downgrade(multiplexer);
+    }
+
+    /// The link opened a new session (the daemon lost the last one): forwards go through
+    /// `multiplexer` from now on, and every forward of the lost session is closed, so the next
+    /// `port-forward` for its port opens one that works instead of answering a dead one.
+    pub async fn relink(&self, multiplexer: &Arc<ServiceMultiplexer>) {
+        let stale = {
+            let mut forwards = self.forwards.lock().await;
+            self.attach(multiplexer);
+            std::mem::take(&mut *forwards)
+        };
+        for held in stale.into_values() {
+            held.forward.shutdown().await;
+        }
     }
 
     /// Forward the machine's `host:port` (host default [`DEFAULT_FORWARD_HOST`], a loopback
@@ -128,8 +145,9 @@ impl LinkPorts {
         }
         let multiplexer = self
             .multiplexer
-            .get()
-            .and_then(Weak::upgrade)
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .upgrade()
             .ok_or_else(|| "the machine's link is not connected yet".to_owned())?;
         let root = workspace_root
             .filter(|r| !r.is_empty())

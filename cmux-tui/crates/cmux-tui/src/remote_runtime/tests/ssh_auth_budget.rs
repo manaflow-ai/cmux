@@ -15,7 +15,7 @@ fn startup_deadline_waits_for_ssh_authentication() {
     write_executable(
         &script,
         format!(
-            "#!/bin/sh\nfor argument in \"$@\"; do\n  if [ \"$argument\" = ControlMaster=yes ]; then\n    echo master >> '{log}'\n    sleep 3\n    exit 255\n  fi\ndone\necho direct >> '{log}'\nexit 255\n",
+            "#!/bin/sh\nfor argument in \"$@\"; do\n  if [ \"$argument\" = ControlMaster=yes ]; then\n    echo master >> '{log}'\n    sleep 3\n    echo 'person@password-host: Permission denied (password).' >&2\n    exit 255\n  fi\ndone\necho direct >> '{log}'\nexit 255\n",
             log = log.display()
         ),
     );
