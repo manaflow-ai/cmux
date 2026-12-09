@@ -103,7 +103,7 @@ pub(super) fn invocation(
 }
 
 /// `--chief-home DIR` among `args`, if given.
-fn explicit_home(args: &[String]) -> Option<PathBuf> {
+pub(super) fn explicit_home(args: &[String]) -> Option<PathBuf> {
     args.iter().enumerate().find_map(|(i, a)| match a.split_once('=') {
         Some(("--chief-home", v)) => Some(PathBuf::from(v)),
         _ if a == "--chief-home" => args.get(i + 1).map(PathBuf::from),
@@ -134,7 +134,7 @@ pub(super) fn run(global: &GlobalArgs, args: &[String]) -> i32 {
             return 2;
         }
     };
-    match std::process::Command::new(&invocation.tool).args(&invocation.args).status() {
+    match cmux_process::Command::new(&invocation.tool).args(&invocation.args).status() {
         Ok(status) => status.code().unwrap_or(1),
         Err(error) => {
             eprintln!("cmux: {}: {error}", invocation.tool.display());

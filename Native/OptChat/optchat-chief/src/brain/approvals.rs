@@ -252,6 +252,11 @@ impl Brain {
             "mcp__optchat__automation" => {
                 return field("action").is_none_or(|a| a == "list");
             }
+            // Nor assign the owner's reds and asks: an ask turn may only
+            // list the ledger.
+            "mcp__optchat__obligation" => {
+                return field("action").is_none_or(|a| a == "list");
+            }
             // Nor read or write a note about the owner: another person's
             // turn keeps loops only.
             "mcp__optchat__memory_read"

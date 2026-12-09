@@ -23,6 +23,7 @@ mod hyperlink;
 mod launch;
 mod link;
 mod messages;
+mod obligations;
 mod pipe;
 mod primary;
 pub(in crate::cli) mod registry;
@@ -265,6 +266,9 @@ fn run(global: GlobalArgs, args: &[String]) -> i32 {
     }
     if args.first().is_some_and(|word| word == "acp") {
         return acp::run(&global, args.get(1..).unwrap_or_default());
+    }
+    if args.first().is_some_and(|word| obligations::WORDS.contains(&word.as_str())) {
+        return obligations::run(&global, args);
     }
     if args.first().is_some_and(|word| word == "usage") {
         return usage::run(&global, &args[1..]);

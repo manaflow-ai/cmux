@@ -32,6 +32,7 @@ optchat-chief import-claude-code dry-run|write [--projects DIR] [--mux-home DIR]
                                                            Claude Code transcripts (default ~/.claude/projects) as messages;
                                                            dry-run prints counts only, write appends them (host stopped)
 optchat-chief memory export|import|search|stats ...         the memory database (see `optchat-chief memory`)
+optchat-chief obligations [list|claim|hold|done|ingest|feed] | obligate KEY TEXT   the ledger of reds and asks, one owner each (see `optchat-chief obligations --help`)
 optchat-chief move --to local:/path|ssh:HOST[:/path] [--stop-host] [--dry-run] | rollback | checkpoint | restore | verify
                                                            move this Chief to another home or host (see `optchat-chief move help`)
 optchat-chief agent-memory search|get|remember|mcp|sync|sources|config ...  long-term memory shared by Codex and Claude Code sessions (see `optchat-chief agent-memory`)
@@ -211,8 +212,8 @@ fn main() -> std::process::ExitCode {
             tool @ ("zoom" | "date" | "recall" | "follow_up" | "follow_ups" | "check_ins"
             | "nothing" | "ask" | "memory_read" | "memory_write" | "memory_forget"
             | "spawn" | "tell" | "peers" | "react" | "reply" | "send" | "stop" | "sleep"
-            | "watch" | "remember" | "transcript" | "control" | "automation" | "profile"
-            | "chiefs" | "escalate-auth" | "escalate_auth" | "cloud-workspace"
+            | "watch" | "remember" | "transcript" | "control" | "automation" | "obligation"
+            | "profile" | "chiefs" | "escalate-auth" | "escalate_auth" | "cloud-workspace"
             | "cloud_workspace"),
         ) => {
             let socket = flags
@@ -517,6 +518,18 @@ fn main() -> std::process::ExitCode {
                 1
             }
         },
+        Some("obligations" | "obligate") => {
+            match optchat_chief::obligations_cli::run(&args, &home(&flags)) {
+                Ok(out) => {
+                    println!("{out}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("optchat-chief obligations: {e}");
+                    1
+                }
+            }
+        }
         Some("memory") => {
             match optchat_chief::memory_cli::run(&flags, &home(&flags), memory_json) {
                 Ok(out) => {

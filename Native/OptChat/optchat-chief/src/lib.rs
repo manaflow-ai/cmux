@@ -76,6 +76,7 @@ pub mod migrate_return;
 pub mod migrate_subagents;
 pub mod native;
 pub mod needs_you_feed;
+pub mod obligations_cli;
 pub mod pacing;
 pub mod paths;
 pub mod peer_chiefs;
