@@ -319,7 +319,7 @@ jobs:
       contents: read
     if: *nightly-decision
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-decide-comments.md
-    runs-on: &nightly-control-runner ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: 50
     outputs:
       should_build: ${{ steps.decide.outputs.should_build }}
@@ -411,11 +411,8 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           ref: ${{ github.sha }}
-          sparse: |
-            scripts/ci
-            .node-version
-            .node-version-22
-            .gitmodules
+          # Cone mode also includes the top-level Node pins and .gitmodules.
+          sparse: scripts/ci
           keep-git: true
       - name: Check out the NEXT decision helper
         if: github.ref == 'refs/heads/nightly-next' && steps.mirror.outputs.served != 'true'
@@ -687,7 +684,7 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-await-release-surface-ack-1.md
     if: false
     environment: ${{ needs.promote-nightly-next.outputs.action == 'needs-ack' && 'release-surface-ack' || '' }}
-    runs-on: *nightly-control-runner
+    runs-on: &nightly-control-runner ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: ${{ 5 }}
     permissions: {}
     concurrency:
@@ -8563,22 +8560,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
-          PR_MEDIA_PRIVATE_TERMS: ${{ secrets.PR_MEDIA_PRIVATE_TERMS }}
         run: |
           # Only skip publication after reading the signed notes and a complete clip listing.
           # If the quick lookup fails, the existing publisher can retry discovery.
           set -euo pipefail
-          python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" --notes "notes/$NIGHTLY_BUILD.json" \
-            --out "$RUNNER_TEMP/reel" --dry-run > /dev/null
-          python3 - "$RUNNER_TEMP/reel/reel.json" <<'PY'
+          counts=$(python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" \
+            --notes "notes/$NIGHTLY_BUILD.json" --clip-count)
+          python3 - "$counts" <<'PY'
           import json
           import os
           import sys
 
-          with open(sys.argv[1], encoding="utf-8") as report:
-              prs = json.load(report)["prs"]
-          count = sum(pr["clip"] != "no clip" for pr in prs)
-          line = f"{len(prs)} pull requests, {count} with clips"
+          report = json.loads(sys.argv[1])
+          count = report["with_clips"]
+          line = f"{report['pull_requests']} pull requests, {count} with clips"
           print(line)
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               print(f"found={str(bool(count)).lower()}", file=output)

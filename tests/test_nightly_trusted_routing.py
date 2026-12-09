@@ -425,9 +425,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         self.assertNotRegex(script, r"github\.rest\.[A-Za-z]+\.(?:create|update|delete|upload)")
         self.assertNotIn('core.exportVariable', script)
 
-    def test_decide_bootstraps_on_the_nightly_only_pool_without_phantom_fleet(self):
-        # No preceding job can give decide a live runner receipt, so it takes the plain nightly-only pool on
-        # every attempt, never hosted Ubuntu or Blacksmith, whatever LINUX_RUNNER holds.
+    def test_decide_bootstraps_on_owned_runners_without_phantom_fleet(self):
         route = runs_on_text(DOC['jobs']['decide'], 'decide').removeprefix('${{').removesuffix('}}')
         for attempt in (1, 2, 3):
             for configured in ('', 'unregistered-fleet', 'blacksmith-16vcpu-ubuntu-2404'):
@@ -436,6 +434,8 @@ class NightlyTrustedRouting(unittest.TestCase):
                            'vars.CI_NIGHTLY_NEXT_BUILD_RUNNER': 'unregistered-mini',
                            'vars.LINUX_RUNNER': configured}
                 self.assertEqual(evaluate(parse_expression(route), context), NIGHTLY_ONLY)
+                self.assertEqual(evaluate(parse_expression(route), {**context, 'github.ref': 'refs/heads/nightly-next'}),
+                                 RESERVED_LINUX)
                 self.assertEqual(evaluate(parse_expression(route), {**context, 'github.repository_owner': 'fork'}),
                                  'ubuntu-24.04')
         self.assertEqual(workflow_jobs.resolve(DOC['jobs']['decide']).environment,
