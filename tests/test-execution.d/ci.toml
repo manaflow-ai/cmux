@@ -110,6 +110,10 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Checks scripts/ci/build_class.py's blaze/app/no-compile classes against the real Cargo manifests and cmux.xcodeproj; run python3 tests/test_ci_build_class.py yourself after changing it or cmux_next_route.py's app_ffi_inputs or scheme_phase_rust_inputs (under a second, no build)."
 
 [[test]]
+path = "tests/test_ci_build_result.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_bun_cache_warm.py"
 lane = "linux-guard"
 
@@ -163,6 +167,10 @@ path = "tests/test_ci_changed_test_files.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_changed_tests_full_tree.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_check_huge_files.py"
 lane = "linux-guard"
 
@@ -180,6 +188,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_checkout_network_diagnostics.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_checkout_widens_sparse.py"
 lane = "linux-guard"
 
 [[test]]
@@ -256,6 +268,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_delta_since_green.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_dispatch_ref_and_lipo_archs.py"
 lane = "linux-guard"
 
 [[test]]
@@ -787,6 +803,10 @@ path = "tests/test_ci_nightly_push_throttle.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_nightly_shelf_warm_target.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_nightly_source.py"
 lane = "linux-guard"
 
@@ -850,6 +870,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_owned_catch_up.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_owned_linux_secret_jobs_no_sudo.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1050,6 +1074,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_pr_size.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_slow_checks.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1554,6 +1582,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_tui_clippy_skipped_stops_job.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_cold_darwin_reroute.py"
 lane = "linux-guard"
 
 [[test]]

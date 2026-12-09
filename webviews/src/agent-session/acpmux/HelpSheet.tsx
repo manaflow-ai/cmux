@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { HELP_SECTIONS, helpRows, searchHelp, type HelpRow } from "./composerHelp";
 import { focusRoute } from "../../ui/focusRoute";
 import { useT } from "./i18n";
@@ -58,16 +58,45 @@ export function HelpSheet({
     }
   };
 
-  // Each group's label sits, unread, at the top of its first row: the list is the shared Listbox
-  // (one row type, its keyboard and active-descendant contract), and the label is decoration.
-  const firstOf = new Set(HELP_SECTIONS.map((section) => rows.find((row) => row.section === section.id)?.id));
-  const labelOf = (row: HelpRow) => HELP_SECTIONS.find((section) => section.id === row.section)?.label;
+  // Each group's label sits above its first row, outside the option itself so the highlight pill
+  // wraps only the option row and keeps every row on `--ui-row-height`.
+  const firstLabelById = useMemo(() => {
+    const map = new Map<string, (typeof HELP_SECTIONS)[number]["label"]>();
+    for (const section of HELP_SECTIONS) {
+      const first = rows.find((row) => row.section === section.id);
+      if (first) map.set(first.id, section.label);
+    }
+    return map;
+  }, [rows]);
+  const renderGroupHeader = useCallback(
+    (row: HelpRow) => {
+      const label = firstLabelById.get(row.id);
+      return label ? <div className="ui-menu-group-label acpmux-help-label">{t(label)}</div> : undefined;
+    },
+    [firstLabelById, t],
+  );
   return (
     <div
       ref={settle}
       className="ui-popup ui-glass acpmux-slash-menu acpmux-help-sheet"
       data-cmux-component="HelpSheet"
       // host-glass-allow: drawn in the `/` list's place and material (SlashMenu, on the web_floating backlog); they move to host glass together.
+      onMouseDown={(event) => {
+        // Keep focus in the search input when clicking non-input chrome (headers, padding, empty state)
+        // while letting scrollbar drags on the list container behave normally.
+        if (event.target === search.current) return;
+        const scroller = list.current;
+        if (scroller && event.target === scroller) {
+          const rect = scroller.getBoundingClientRect();
+          if (
+            event.clientX >= rect.left + scroller.clientWidth ||
+            event.clientY >= rect.top + scroller.clientHeight
+          ) {
+            return;
+          }
+        }
+        event.preventDefault();
+      }}
     >
       <input
         ref={search}
@@ -105,32 +134,25 @@ export function HelpSheet({
         rowClassName="acpmux-slash-row acpmux-help-row"
         itemAttributes={(row) => ({ "data-help-kind": row.kind })}
         empty={<div className="acpmux-slash-empty">{t("help.none")}</div>}
-        renderItem={(row) => {
-          const label = firstOf.has(row.id) ? labelOf(row) : undefined;
-          return (
-            <>
-              {label && (
-                <span className="acpmux-help-label" aria-hidden>
-                  {t(label)}
-                </span>
-              )}
-              <span className="acpmux-slash-name">{row.title}</span>
-              {row.kind === "command" ? (
-                <>
-                  {row.hint && <span className="acpmux-slash-hint">{row.hint}</span>}
-                  {row.detail && <span className="acpmux-slash-description">{row.detail}</span>}
-                  {row.tag && <span className="acpmux-slash-source">{row.tag}</span>}
-                </>
-              ) : (
-                <span className="acpmux-help-keys">
-                  {row.keys.split(" ").map((key, n) => (
-                    <KeyHint key={`${n}:${key}`} keys={key} />
-                  ))}
-                </span>
-              )}
-            </>
-          );
-        }}
+        renderGroupHeader={renderGroupHeader}
+        renderItem={(row) => (
+          <>
+            <span className="acpmux-slash-name">{row.title}</span>
+            {row.kind === "command" ? (
+              <>
+                {row.hint && <span className="acpmux-slash-hint">{row.hint}</span>}
+                {row.detail && <span className="acpmux-slash-description">{row.detail}</span>}
+                {row.tag && <span className="acpmux-slash-source">{row.tag}</span>}
+              </>
+            ) : (
+              <span className="acpmux-help-keys">
+                {row.keys.split(" ").map((key, n) => (
+                  <KeyHint key={`${n}:${key}`} keys={key} />
+                ))}
+              </span>
+            )}
+          </>
+        )}
       />
     </div>
   );

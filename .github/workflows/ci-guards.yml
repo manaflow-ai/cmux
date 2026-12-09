@@ -161,6 +161,25 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_check_team_hosts.py
 
+      # Post-quantum migration: a new classical-only signature or key exchange (Ed25519, P-256, X25519, ES256/EdDSA
+      # JWTs, Noise/HPKE over X25519) needs the hybrid ML-DSA-87 / ML-KEM-1024 form or an allowlist entry with a
+      # reason and a deadline (scripts/ci/classical-crypto-allowlist.json; pq-crypto-watch.yml fails past a deadline).
+      - name: No new classical-only signature or key exchange
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_check_classical_crypto.py
+
+      - name: Post-quantum library floors and guard tests
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_check_pq_libraries.py
+
+      - name: Hybrid Ed25519 + ML-DSA-87 web-ota-pointer tests
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_web_ota_pointer_hybrid.py
+
+      - name: Every envelope job gets OpenSSL with ML-DSA-87 first
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ensure_openssl_pq.py
+
       # No LLM is called in CI/CD (Lawrence, 2026-12-03): no claude -p, codex exec, LLM action, model key or model
       # host in a workflow, composite action or CI script. A test that needs an agent talks to the model stub.
       - name: No language-model call in CI/CD
@@ -183,6 +202,12 @@ jobs:
       - name: Every CI bun is the repository's bun
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_bun_pin.py
+
+      # resolve-dispatch-ref.yml answers the run's own branch without the API (frame pacing's 403), and
+      # every `lipo -verify_arch` names one arch (llvm-lipo on the cv2 VM images broke the release build).
+      - name: Own-branch refs skip the API; lipo verifies one arch per call
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_dispatch_ref_and_lipo_archs.py
 
       - name: Validate shared CAS replay producer and consumers
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -609,6 +634,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_owned_mac_jobs_no_sudo.py
 
+      - name: Validate commands on owned Linux secret runners
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_owned_linux_secret_jobs_no_sudo.py
+
       - name: Validate the Linux batch workflow
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_pr_pipeline_linux_batch.py
@@ -620,6 +649,10 @@ jobs:
       - name: Validate dispatch workflow registration
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflows_registered.py
+
+      - name: Validate a later checkout widens an earlier sparse checkout
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_checkout_widens_sparse.py
 
       - name: Validate workflow read mints take a CI pool token first
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -812,6 +845,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_tmp_compat_link_best_effort.sh
 
+      - name: Validate reload's package resolution skip is keyed by every package input
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: ./tests/test_reload_package_resolution_key.sh
+
       - name: Validate reload refuses DEV tags a shipped build owns
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_refuses_shipped_tags.sh
@@ -827,6 +864,10 @@ jobs:
       - name: Validate reload signs ad hoc unless CMUX_DEV_SIGN_IDENTITY names a present identity
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_dev_sign_identity.sh
+
+      - name: Validate a tagged Debug reload --launch starts the live web UI, and nothing else does
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: ./tests/test_reload_live_web.sh
 
       - name: Validate docs deployment authentication guard
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
@@ -1115,7 +1156,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight-agent-chat' }}
         run: |
           python3 tests/test_auto_journal_nightly_artifact.py
-          bun test scripts/cmux-next/auto-journal-nightly-recovery.test.ts scripts/cmux-next/auto-journey-socket.test.ts scripts/cmux-next/auto-journey-s4.test.ts scripts/cmux-next/autocloud-sync-probe.test.ts scripts/cmux-next/autocloud-readiness.test.ts scripts/cmux-next/cloud-journey.test.ts scripts/cmux-next/cloud-journey-retry.test.ts scripts/cmux-next/cloud-journey-first-text.test.ts scripts/cmux-next/cloud-journey-window.test.ts scripts/cmux-next/cloud-journey-preclaim-login.test.ts scripts/cmux-next/cloud-journey-teammate.test.ts
+          bun test scripts/cmux-next/auto-journal-nightly-recovery.test.ts scripts/cmux-next/auto-journey-socket.test.ts scripts/cmux-next/auto-journey-s4.test.ts scripts/cmux-next/autocloud-sync-probe.test.ts scripts/cmux-next/autocloud-readiness.test.ts scripts/cmux-next/cloud-journey.test.ts scripts/cmux-next/cloud-journey-retry.test.ts scripts/cmux-next/cloud-journey-first-text.test.ts scripts/cmux-next/cloud-journey-v2-start.test.ts scripts/cmux-next/cloud-journey-window.test.ts scripts/cmux-next/cloud-journey-preclaim-login.test.ts scripts/cmux-next/cloud-journey-teammate.test.ts
 
       # The staging test account sweep's picker: age, state, activity and creator decide what goes (pure; no
       # network, no secret).
@@ -1887,6 +1928,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_tui_tree_checkout_retry.py
 
+      - name: Validate registered ci build result reuse
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_build_result.py
+
       - name: Validate registered cmux next media defer keeps clips
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_next_media_defer_keeps_clips.py
@@ -2439,6 +2484,10 @@ jobs:
       - name: Validate feat-cmux-next merges before a green compile are named
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_merged_before_compile.py
+
+      - name: Validate a gate that cannot read GitHub reports unknown, never red
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_gate_read_errors.py
 
       - name: Validate landers compile the merge commit before a feat-cmux-next merge
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -3228,6 +3277,7 @@ jobs:
         run: |
           bash ./tests/test_nightly_universal_build.sh
           python3 tests/test_nightly_trusted_routing.py
+          python3 tests/test_nightly_next_signer_admission.py
           python3 tests/test_nightly_build_state.py
           python3 tests/test_ensure_setup_node.py
 
@@ -3558,10 +3608,6 @@ jobs:
       - name: Validate release asset guard
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: node scripts/release_asset_guard.test.js
-
-      - name: Validate fork runner routing
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_fork_runner_routing.py
 
       - name: Validate write-token jobs lead with a JIT label
         if: ${{ !cancelled() && matrix.group == 'ci' }}

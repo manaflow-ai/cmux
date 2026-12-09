@@ -18,8 +18,10 @@ CI publishes is one every reader takes.
 
 import argparse
 import base64
+import importlib.util
 import json
 import math
+import os
 import re
 import sys
 
@@ -30,8 +32,10 @@ MAX_FLAGS = 512
 MAX_NAME = 64
 MAX_STRING = 1024
 NAME = re.compile(r"^[a-z0-9._-]+$")
-# Payload bytes grow by about 4/3 in base64, plus the envelope and one signature.
-MAX_PAYLOAD_BYTES = (MAX_RING_BYTES - 1024) * 3 // 4
+# Payload bytes grow by 4/3 in base64; reserve 16 KiB for envelope framing + hybrid Ed25519
+# + ML-DSA-87 signatures (including dual-slot PQ rotation, ~6.3 KiB per ML-DSA-87 signature)
+# so the signed file always stays within Rust's MAX_RING_BYTES (64 KiB).
+MAX_PAYLOAD_BYTES = (MAX_RING_BYTES - 16 * 1024) * 3 // 4
 
 
 class Refused(Exception):
@@ -77,17 +81,30 @@ def payload(args):
         out.write(data)
 
 
-def published_seq(path):
-    """The seq of the published file at `path`: 0 when there is none or it is not a ring file
-    (the signature is the reader's to check; this only keeps CI from moving the file back)."""
+def _pointer_module():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cmux-next", "web-ota-pointer.py")
+    spec = importlib.util.spec_from_file_location("web_ota_pointer", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def published_seq(path, keys_path=None):
+    """The seq of the published file at `path`: 0 when there is none, it is not a ring file, or
+    (when `keys_path` is given) its signature does not verify against the trusted keys."""
     try:
+        if keys_path:
+            pointer = _pointer_module()
+            keys = pointer.load_keys(keys_path)
+            body = pointer.verified_payload(path, keys, purpose=PURPOSE, check_expiry=False, require_pq=False)
+            return int(body["seq"])
         with open(path, "rb") as f:
             envelope = json.loads(f.read() or b"null")
-        body = json.loads(base64.b64decode(envelope["payload"]))
+        body = json.loads(base64.b64decode(envelope["payload"], validate=True))
         if body.get("purpose") != PURPOSE:
             return 0
         return int(body["seq"])
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except Exception:
         return 0
 
 
@@ -103,19 +120,21 @@ def main(argv=None):
     p.add_argument("--out", required=True)
     s = sub.add_parser("seq")
     s.add_argument("--published", required=True)
+    s.add_argument("--keys", help="verify the published envelope against this keys file before trusting its seq")
     n = sub.add_parser("newer")
     n.add_argument("--published", required=True)
     n.add_argument("--payload", required=True)
+    n.add_argument("--keys", help="verify the published envelope against this keys file before trusting its seq")
     args = parser.parse_args(argv)
     try:
         if args.command == "payload":
             payload(args)
         elif args.command == "seq":
-            print(published_seq(args.published))
+            print(published_seq(args.published, args.keys))
         else:
             with open(args.payload) as f:
                 new = json.load(f)["seq"]
-            old = published_seq(args.published)
+            old = published_seq(args.published, args.keys)
             # The same seq is a re-sign (a later expiry): readers keep it as unchanged.
             if old > new:
                 print(f"cmux-config-ring: seq {old} is published, newer than {new}: kept")

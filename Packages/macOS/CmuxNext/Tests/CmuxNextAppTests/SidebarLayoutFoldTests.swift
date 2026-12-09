@@ -70,8 +70,32 @@ import Testing
         try check(steps, active: nil)
     }
 
-    @Test func collapsedGroupKeepsItsActiveMember() throws {
-        try check([(GroupID("g1"), true), (GroupID("g1"), false), (GroupID("g1"), true)], active: WorkspaceID("g1-2"))
+    /// A collapsed group hides its active member with the others (user, 2026-12-08: "no exceptions, not even the
+    /// active workspace"): the splice and the full layout both draw the header alone, whichever workspace is active,
+    /// and opening the group brings every member back.
+    @Test func aCollapsedGroupHidesItsActiveMember() throws {
+        let g1 = GroupID("g1")
+        try check([(g1, true), (g1, false), (g1, true)], active: WorkspaceID("g1-2"))
+        let header = SidebarRowKey.group(g1)
+        let members = (0..<4).map { SidebarRowKey.workspace(WorkspaceID("g1-\($0)")) }
+        func drawn(_ layout: SidebarLayout) -> [SidebarRowKey] { layout.rows.filter { $0.group == g1 }.map(\.key) }
+        for active in [WorkspaceID("g1-2"), WorkspaceID("g1-0"), WorkspaceID("lead-0")] {
+            var sections = Self.sections()
+            var o = SidebarLayoutOptions()
+            o.activeWorkspaceID = active
+            let open = SidebarLayout.make(sections: sections, metrics: .standard, options: o)
+            #expect(drawn(open) == [header] + members, "open, \(active.rawValue) active")
+            Self.setCollapsed(g1, true, in: &sections)
+            let group = try #require(Self.group(g1, in: sections))
+            let spliced = try #require(open.folding(group, collapsed: true, in: sections[0], metrics: .standard, options: o))
+            #expect(drawn(spliced) == [header], "the fold kept a member row with \(active.rawValue) active")
+            let folded = SidebarLayout.make(sections: sections, metrics: .standard, options: o)
+            #expect(drawn(folded) == [header], "the layout drew a member row with \(active.rawValue) active")
+            #expect(folded.row(for: header)?.isCollapsed == true)
+            // The header stands for a member it hides; a workspace outside the group keeps its own row.
+            let stands: SidebarRowKey = active == WorkspaceID("lead-0") ? .workspace(active) : header
+            #expect(folded.selectedRowKey(for: .workspace(active), in: sections) == stands)
+        }
     }
 
     /// More folds than the key index keeps splices for (it is built again once): every lookup still answers.

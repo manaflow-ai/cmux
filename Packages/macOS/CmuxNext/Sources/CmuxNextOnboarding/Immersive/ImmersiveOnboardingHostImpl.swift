@@ -26,6 +26,8 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     var didOpenTerminalForWorkStylePreview = false
     var hasAppliedTourDemoSettings = false
     var savedTourSettings: SettingsFileValues?
+    /// The on-disk copy of `savedTourSettings`, so a walk cut off by a quit or an update still puts it back.
+    let tourSettingsStore: ImmersiveTourSettingsStore
     var didHideSidebarBeforeTour = false
     var allowingInternalAction = false
     var tourBrowserTabID: String?
@@ -35,9 +37,9 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     var cursorTask: Task<Void, Never>?
     var computerUseTask: Task<Void, Never>?
     var replayTask: Task<Void, Never>?
-    var jumpWatchTask: Task<Void, Never>?
+    var jumpWatchTask: Task<Void, Never>? { didSet { oldValue?.cancel() } } // a reassign (two overlapping runs) ends the last one
     var shortcutTask: Task<Void, Never>?
-    var urlWatchTask: Task<Void, Never>?
+    var urlWatchTask: Task<Void, Never>? { didSet { oldValue?.cancel() } } // a reassign (two overlapping runs) ends the last one
     var scrubTask: Task<Void, Never>?
     var tourSettingsTask: Task<Void, Never>?
     var apiConfirmTask: Task<String?, Never>?
@@ -49,6 +51,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
 
     public init(adapter: any ImmersiveOnboardingAppAdapter, opticalRegistry: OpticalScalerRegistry, defaults: UserDefaults = .standard) {
         self.adapter = adapter; self.opticalRegistry = opticalRegistry; self.demoTracker = ImmersiveDemoWorkspaceTracker(defaults: defaults)
+        self.tourSettingsStore = ImmersiveTourSettingsStore(defaults: defaults)
     }
 
     public func realAppWindow() -> NSWindow? {
@@ -224,7 +227,8 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         hasAppliedTourDemoSettings = true
         tourSettingsTask = Task { [weak self] in
             guard let self else { return }
-            let snapshot = await self.adapter.readAndResetDemoSettings(paths: ImmersiveDemoContent.tourDemoResetPaths)
+            let snapshot = await self.adapter.readAndResetDemoSettings(paths: ImmersiveDemoContent.tourDemoResetPaths,
+                                                                       store: self.tourSettingsStore)
             if let snapshot, self.savedTourSettings == nil {
                 self.savedTourSettings = snapshot
             }
@@ -236,15 +240,18 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         await tourSettingsTask?.value
     }
 
+    /// Puts the person's settings back. A clear still in flight is waited for, not cancelled: its write
+    /// lands anyway, and a restore that ran before it would leave the person's settings cleared.
     func restoreTourDemoSettings() async {
-        tourSettingsTask?.cancel()
-        tourSettingsTask = nil
         guard hasAppliedTourDemoSettings else { return }
         hasAppliedTourDemoSettings = false
-        let snapshot = savedTourSettings
+        let inFlight = tourSettingsTask
+        tourSettingsTask = nil
+        await inFlight?.value
+        let snapshot = savedTourSettings ?? tourSettingsStore.pending()
         savedTourSettings = nil
         if let snapshot {
-            await adapter.restoreDemoSettings(snapshot)
+            await adapter.restoreDemoSettings(snapshot, store: tourSettingsStore)
         }
     }
 

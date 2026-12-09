@@ -84,7 +84,7 @@ final class TabGroupEditorRow: NSView {
     init(title: String) {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = Metrics.itemCornerRadius
+        layer?.cornerRadius = Metrics.buttonContainer(padding: Metrics.space5).childRadius
         layer?.cornerCurve = .continuous
         label.font = Typography.body
         label.stringValue = title
@@ -127,6 +127,11 @@ final class TabGroupEditorRow: NSView {
             if let layer { ChromeHover.paint(layer, isHovered && DesignSettings.shared.showsHoverFills ? Palette.hoverFill : nil, animated: animated) }
             label.textColor = Palette.textPrimary
         }
+    }
+
+    override func layout() {
+        super.layout()
+        layer?.cornerRadius = Metrics.buttonContainer(padding: Metrics.space5).childRadius(fitting: bounds.size)
     }
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }

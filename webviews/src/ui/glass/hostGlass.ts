@@ -86,10 +86,11 @@ export type HostGlassLevel = "popover" | "menu" | "chip" | "chrome";
 const LEVELS: ReadonlySet<string> = new Set<HostGlassLevel>(["popover", "menu", "chip", "chrome"]);
 
 /** On a surface: the native role whose glass the App draws instead of its level's (`sheet`: a dialog's
- * neutral glass, as CmuxDialogCardSurface; `toast`). */
+ * neutral glass, as CmuxDialogCardSurface; `toast`; `card`: the native hover card's surface, the
+ * theme's solid popup surface by default, Glass.makeHoverCardSurface). */
 export const HOST_GLASS_ROLE_ATTRIBUTE = "data-host-glass-role";
-export type HostGlassRole = "sheet" | "toast";
-const ROLES: ReadonlySet<string> = new Set<HostGlassRole>(["sheet", "toast"]);
+export type HostGlassRole = "sheet" | "toast" | "card";
+const ROLES: ReadonlySet<string> = new Set<HostGlassRole>(["sheet", "toast", "card"]);
 
 /** One surface's box in the page's viewport (CSS px, as shown under a pinch zoom), corner
  * radius and own opacity (a fade). */
