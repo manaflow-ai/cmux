@@ -16,11 +16,10 @@ extension WebKitEngine {
         syncSafeBrowsing()
     }
 
-    /// Applies the current `browser.safeBrowsing` toggle to every open WebKit tab.
+    /// Keeps WebKit's warning off in open tabs. The custom service reads its toggle at admission.
     public func syncSafeBrowsing() {
-        let enabled = safeBrowsing?.isEnabled ?? true
         for tab in openTabs.allObjects where !tab.isClosed {
-            tab.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled = enabled
+            tab.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled = false
         }
     }
 
