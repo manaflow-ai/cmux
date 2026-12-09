@@ -114,7 +114,7 @@ extension AgentPaneView {
         holdsPageAway = true
         pageContent.frame = Self.awayFrame(of: topBar.pageFrame(in: bounds))
         moved?()
-        (bootReveals ? model.whenBootOrPainted : model.whenPainted) { [weak self] in
+        (bootReveals ? model.whenBootShowsOrPainted : model.whenPainted) { [weak self] in
             guard let self, holdsPageAway else { return }
             pageContent.frame = topBar.pageFrame(in: bounds) // back on-screen BEFORE clearing holdsPageAway so didSet syncs Chromium visible
             holdsPageAway = false

@@ -34,9 +34,20 @@ printf "\n// swift-delta %s\n" "$RANDOM" >> "$file"
 t=$SECONDS
 measure_quiet warm "$out/warm.log" ./scripts/live-code/build.sh "$out/warm" swift-delta debug; rc=$?
 echo "warm_one_file_build_s $((SECONDS - t)) rc=$rc" >> "$res"
-# Where the warm seconds go: the build timing summary and the driver, compile and link lines of both passes.
-grep -hE "Build Timing Summary|^[A-Za-z][A-Za-z ]+\(.*\) +[0-9.]+ ?s|[0-9.]+ seconds|Total Time|CompileSwiftSources|SwiftDriver|Ld |Job finished|Compiling" "$out/warm.log" "$out/warm/reload.log" "$out/warm/reload-2.log" 2>/dev/null | cut -c1-200 | head -120 > "$out/warm-breakdown.txt"
-echo "--- warm breakdown ($(wc -l < "$out/warm-breakdown.txt") lines)" >> "$res"; head -60 "$out/warm-breakdown.txt" >> "$res"
+# Where the warm seconds go. build.sh runs reload.sh twice (build, then the relink), each quiet: warm.log holds only
+# the progress lines, the xcodebuild output (timing summary, driver jobs) is in each pass's own "==> log:" file.
+: > "$out/warm-breakdown.txt"
+for pass in reload reload-2; do
+  plog="$(sed -n 's/^==> log: //p' "$out/warm/$pass.log" 2>/dev/null | tail -n 1)"
+  {
+    echo "== $pass: $(grep -h '^==> reload succeeded' "$out/warm/$pass.log" 2>/dev/null | tail -n 1) ($plog)"
+    if [ -n "$plog" ] && [ -f "$plog" ]; then
+      grep -hE "Build Timing Summary|^[A-Za-z][A-Za-z ]+\(.*\) +[0-9.]+ ?s|[0-9.]+ seconds|Total Time|Job finished|CompileSwiftSources|SwiftDriver|Ld |Linking" "$plog" | cut -c1-200 | head -60
+    fi
+    if [ -n "$plog" ] && [ -f "$plog.incremental.json" ]; then echo "-- incremental receipt"; head -c 1500 "$plog.incremental.json"; echo; fi
+  } >> "$out/warm-breakdown.txt"
+done
+echo "--- warm breakdown ($(wc -l < "$out/warm-breakdown.txt") lines)" >> "$res"; head -120 "$out/warm-breakdown.txt" >> "$res"
 git checkout -- "$file"
 printf "\n// swift-delta %s\n" "$RANDOM" >> "$file"
 t=$SECONDS
@@ -62,9 +73,23 @@ echo "patch_new_function_s $((SECONDS - t)) rc=$rc" >> "$res"
 tail -n 1 "$out/patch-newfunc.log" >> "$res"
 dylib="$(sed -n "s/^patch.py: \(.*\.dylib\) lookup_s.*/\1/p" "$out/patch-newfunc.log" | tail -n 1)"
 if [ -f "$dylib" ]; then
-  echo "new_function_symbol_in_dylib $(nm -gU "$dylib" 2>/dev/null | grep -c swiftDeltaHeight) layoutHeight_replaced $(nm -gU "$dylib" 2>/dev/null | grep -c layoutHeight)" >> "$res"
+  # swiftDeltaHeight is private, so a local symbol: `nm -gU` (globals only) counted 0 for a dylib that has it.
+  echo "new_function_symbol_in_dylib $(nm -U "$dylib" 2>/dev/null | grep -c swiftDeltaHeight) layoutHeight_replaced $(nm -gU "$dylib" 2>/dev/null | grep -c layoutHeight)" >> "$res"
 else
   echo "new_function_symbol_in_dylib no-dylib" >> "$res"
 fi
 git checkout -- "$file"
+# In-app: launch the warm build, patch liveCodeProbe() (CmuxNextControl/Routing/LiveCodeProbe.swift) and read the
+# running app's debug.live_probe answer change, so the harness sees the patched function run, not only its symbol.
+app="$(sed -n "/^App path:/{n;s/^ *//;p;}" "$out/warm/reload.log" | tail -n 1)"
+t=$SECONDS
+if [ -d "$app" ]; then
+  measure_quiet live-probe "$out/live-probe.log" python3 scripts/measure/live-probe.py --app "$app" --log "$out/warm/xcodebuild.log" --out "$out"; rc=$?
+else
+  echo "no app at '$app'" > "$out/live-probe.log"; rc=1
+fi
+echo "patched_function_runs_in_app_s $((SECONDS - t)) rc=$rc" >> "$res"
+grep "^live_probe" "$out/live-probe.log" >> "$res" || tail -n 3 "$out/live-probe.log" >> "$res"
+git checkout -- Packages/macOS/CmuxNext/Sources/CmuxNextControl/Routing/LiveCodeProbe.swift
 cat "$res"
+exit "$rc"
