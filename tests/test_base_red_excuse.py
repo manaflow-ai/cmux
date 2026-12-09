@@ -1509,6 +1509,83 @@ class SettledEvidence(unittest.TestCase):
         self.assertEqual(excuse.settled_answer(route)["conclusion"], "failure")
 
 
+FAKE_JOBS_KEEPER = """
+import json
+from pathlib import Path
+STORE = Path(__file__).with_name("kept.json")
+CALLS = []
+
+
+def cached_jobs(repo, run_id, attempt, path, jq, read, now=None):
+    CALLS.append((repo, run_id, attempt, path))
+    kept = json.loads(STORE.read_text()) if STORE.exists() else {}
+    key = json.dumps([repo, run_id, attempt, path, jq])
+    if key in kept:
+        return kept[key]
+    answer = read()
+    kept[key] = answer
+    STORE.write_text(json.dumps(kept))
+    return answer
+"""
+
+
+class JobsKeeper(unittest.TestCase):
+    """A completed run's job list is asked of land-judge's host-wide jobs cache (the module JOBS_KEEPER_ENV names,
+    land_judge_heads.cached_jobs) under the attempt the run completed at, so a second process reads it from there
+    with no GitHub read; a run not known completed, or no module named, reads live as before (forge-land-no-github-read,
+    2026-12-09: the classifier's last_real_jobs and base_run_jobs reads were its own, apart from land-judge's)."""
+
+    ROUTES = (f"repos/{REPO}/actions/runs/20/jobs?filter=all&per_page=100",
+              f"repos/{REPO}/actions/runs/20/jobs?filter=latest&per_page=100")
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.keeper = Path(self.dir.name) / "land_judge_heads.py"
+        self.keeper.write_text(FAKE_JOBS_KEEPER)
+        patch = unittest.mock.patch.dict(os.environ, {excuse.JOBS_KEEPER_ENV: str(self.keeper),
+                                                      excuse.JOBS_CACHE_ENV: "off"})
+        patch.start()
+        self.addCleanup(patch.stop)
+        excuse._JOBS_KEEPER.clear()
+        self.addCleanup(excuse._JOBS_KEEPER.clear)
+        self.state = {"status": "completed", "run_attempt": 1, "updated_at": SettledEvidenceGitHub.UPDATED}
+
+    def read(self, route, state):
+        gh = SettledEvidenceGitHub()
+        with unittest.mock.patch.object(excuse, "run_now", lambda repo, run: state):
+            found = gh.json(route, paginate=True)
+        return found, [read for read in gh.live if "/jobs" in read]
+
+    def test_a_completed_runs_jobs_are_read_once_across_processes(self):
+        for route in self.ROUTES:
+            with self.subTest(route=route):
+                first, live = self.read(route, self.state)
+                self.assertTrue(live)
+                excuse._JOBS_KEEPER.clear()  # a new process: the module is loaded again, its store kept on disk
+                again, live = self.read(route, self.state)
+                self.assertEqual(live, [])
+                self.assertEqual(again, first)
+                self.assertEqual({call[2] for call in excuse.jobs_keeper().CALLS}, {1})
+
+    def test_a_run_not_known_completed_reads_live(self):
+        for state in (None, dict(self.state, status="in_progress")):
+            with self.subTest(state=state):
+                self.read(self.ROUTES[0], state)
+                _, live = self.read(self.ROUTES[0], state)
+                self.assertTrue(live)
+                self.assertEqual(excuse.jobs_keeper().CALLS, [])
+
+    def test_no_keeper_named_reads_live(self):
+        for named in ("", "relative/land_judge_heads.py", str(Path(self.dir.name) / "absent.py")):
+            with self.subTest(named=named), unittest.mock.patch.dict(os.environ, {excuse.JOBS_KEEPER_ENV: named}):
+                excuse._JOBS_KEEPER.clear()
+                self.read(self.ROUTES[0], self.state)
+                _, live = self.read(self.ROUTES[0], self.state)
+                self.assertTrue(live)
+                self.assertIsNone(excuse.jobs_keeper())
+
+
 class PortableGhLog(unittest.TestCase):
 
     def setUp(self):

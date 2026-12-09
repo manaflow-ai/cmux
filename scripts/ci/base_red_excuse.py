@@ -566,6 +566,46 @@ def settle(route: str, found) -> None:
                 and max((job.get("run_attempt") or 1) for job in jobs) == state[0]):
             settled_put(route, found, state)
 
+# land-judge's host-wide jobs cache (2026-12-09, forge-land-no-github-read). This store and land-judge's own
+# (land_judge_heads.cached_jobs: a completed attempt's page, kept for good once every job in it names that attempt)
+# each kept a completed attempt's job list apart, so each process read the same run's jobs live again.
+# When land-judge names its module in JOBS_KEEPER_ENV (engine.classifier_env), each page of a completed run's jobs
+# (last_real_jobs' filter=all, base_run_jobs' filter=latest) is asked of it first, under the attempt run_now says the
+# run completed at, and a live page is kept there once it is that attempt's alone. A run not known completed, or no
+# module named, reads as before. Detector: tests/test_base_red_excuse.py JobsKeeper.
+JOBS_KEEPER_ENV = "BASE_RED_EXCUSE_JOBS_KEEPER"
+_JOBS_KEEPER: list = []
+
+
+def jobs_keeper():
+    """land_judge_heads, loaded from the file JOBS_KEEPER_ENV names (absolute), or None: never raises."""
+    if not _JOBS_KEEPER:
+        named, module = os.environ.get(JOBS_KEEPER_ENV, ""), None
+        if named and os.path.isabs(named) and os.path.isfile(named):
+            try:
+                spec = importlib.util.spec_from_file_location("land_judge_heads", named)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                if not callable(getattr(module, "cached_jobs", None)):
+                    module = None
+            except Exception:  # noqa: BLE001  (no keeper: every page reads as before)
+                module = None
+        _JOBS_KEEPER.append(module)
+    return _JOBS_KEEPER[0]
+
+
+def kept_jobs_page(route: str, url: str, jq: str | None, read: Callable[[], object]):
+    """READ()'s answer for URL (a page of ROUTE, a run's jobs list), through land-judge's jobs cache when the run is
+    known completed (run_now) and a keeper is named; else READ() as before."""
+    found = SETTLED_RUN_JOBS.fullmatch(route)
+    keeper = jobs_keeper() if found is not None else None
+    state = completed_state(run_now(found["repo"], int(found["run"]))) if keeper is not None else None
+    if state is None:
+        return read()
+    # its get and put never raise: whatever does is READ()'s own, the judgement's as before
+    return keeper.cached_jobs(found["repo"], int(found["run"]), state[0], url, jq, read)
+
+
 # Conditional CI reads. Every judgement is a new process, and every landing check of a head judges its reds again: on
 # 2026-11-17 (2 h to 12:58Z on cosmic-gray) this script spent 673 REST under land-judge, 402 of them a run's jobs and
 # 133 of those the exact page read again, mostly base runs that finished long before. When the caller names a folder in
@@ -773,6 +813,11 @@ class GitHub(_evidence.GitHub):
             return json_shape(url, found)
         if not paginate:
             return fetch(route)
+        if SETTLED_RUN_JOBS.fullmatch(route) is not None:
+            read_page = fetch
+
+            def fetch(url: str):  # noqa: F811  (each page of a run's jobs: land-judge's cache first)
+                return kept_jobs_page(route, url, jq, lambda: read_page(url))
         try:
             return _evidence.gh_pages.pages(fetch, route, per_page=per_page)
         except _evidence.gh_pages.PageCapError as error:
