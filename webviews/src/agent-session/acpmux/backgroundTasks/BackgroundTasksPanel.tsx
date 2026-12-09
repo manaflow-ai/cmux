@@ -76,6 +76,7 @@ import { NestedAgents } from "./subagentTranscriptModel";
 import "./backgroundTasks.css";
 import { FINISHED_PAGE, type PanelSection, panelSections } from "./backgroundTasksPanelModel";
 import { Clock } from "../../../ui/Typography";
+import { revealControls } from "../../../ui/revealCover";
 
 /// Whether this chat's subagents stop on their own (Claude Code's do; App.tsx `stopsSubagents`): a
 /// subagent's row shows no stop button where it would do nothing (never a dead click).
@@ -804,28 +805,35 @@ function CommandItem({
         stop={<StopSlot target={task.stop} name={task.title} onStop={onStop} />}
       />
       {fold.present && (
-        <div ref={fold.ref} className="cv-fold acpmux-bg__command-body">
-          {/* The command (muted: the row's title names it), its $ under the row's glyph, and at the line's
-              end Copy output (only when there is output) and Open in terminal, the last word on the block's
-              right edge; then its output in the text colour; then a non-zero exit. */}
+        <div ref={fold.ref} className="cv-fold acpmux-bg__command-body" data-reveal-host="">
+          {/* The command (muted: the row's title names it), its $ under the row's glyph, across the block's
+              whole width; then its output in the text colour; then a non-zero exit. Copy output (only when
+              there is output) and Open in terminal are two icons over the command line's end, shown only
+              while the block is hovered or holds keyboard focus (Leo, 2026-11-24: "the open in terminal is
+              odd as a behaviour and looks bad to be showing all the time"); the line wraps clear of them by
+              their measured width (ui/revealCover.ts), never by a column the labels kept. */}
           <div className="acpmux-bg__command-line">
             <ShellCommand command={task.command!} />
-            <span className="acpmux-bg__command-actions">
+          </div>
+          {(output || terminal) && (
+            <span className="acpmux-bg__command-actions" ref={revealControls}>
               {output && <CopyOutput text={stripAnsi(output)} />}
               {terminal && (
                 <Button
                   variant="ghost"
                   type="button"
                   size="sm"
+                  icon
                   className="acpmux-bg__command-action"
+                  aria-label={t("shell.openInTerminal")}
+                  title={t("shell.openInTerminal")}
                   onClick={terminal}
                 >
                   <TerminalSquare size={12} />
-                  {t("shell.openInTerminal")}
                 </Button>
               )}
             </span>
-          </div>
+          )}
           {(output || failedExit !== undefined) && (
             <div className="acpmux-bg__command-output">
               <ShellBlock
@@ -857,7 +865,10 @@ function CopyOutput({ text }: { text: string }) {
       variant="ghost"
       type="button"
       size="sm"
+      icon
       className="acpmux-bg__command-action"
+      aria-label={t(copied ? "code.copied" : "tools.detail.copyOutput")}
+      title={t(copied ? "code.copied" : "tools.detail.copyOutput")}
       data-copied={copied || undefined}
       onClick={async () => {
         const done = await copyTextResult(text);
@@ -867,7 +878,6 @@ function CopyOutput({ text }: { text: string }) {
       }}
     >
       {copied ? <Check size={12} /> : <Copy size={12} />}
-      {t(copied ? "code.copied" : "tools.detail.copyOutput")}
     </Button>
   );
 }
