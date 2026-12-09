@@ -122,7 +122,7 @@ restore() {
   # The writer is a Linux X64 runner; a fleet step has no RUNNER_OS or RUNNER_ARCH.
   export CI_CACHE_R2_NAMESPACE="${CI_CACHE_R2_NAMESPACE:-Linux-X64}"
   inputs="$(seed_inputs)" || { echo "clippy base seed: miss (no key: $?)"; return 0; }
-  # The overlay holds a whole workspace delta (11-13 GB). It was never removed: a fleet host's runner2 tmp held two,
+  # The overlay holds a whole workspace delta (11-13 GB). It was never removed: ovh-2's runner2 tmp held two,
   # 24 GB together, while the host sat at 91-100% full (2026-11-30). It goes on every exit now, a killed run's
   # included (TERM, INT, HUP exit through the EXIT trap); one a SIGKILL left behind is swept by age on the next restore.
   mkdir -p "$target"

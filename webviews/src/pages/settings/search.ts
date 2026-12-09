@@ -141,8 +141,6 @@ function visibleSearchCandidates(devBuild: boolean) {
 function visibilityBoost(row: SchemaRow): number {
   const section = visibleSectionByKey.get(row.key) ?? homes.get(row.key)?.category;
   if (section && PHASE1_LAYOUT.pages[section]) return 120;
-  const level = ROW_LEVELS.levels[row.key];
-  if (level === "more") return 40;
   return 100;
 }
 

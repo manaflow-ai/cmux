@@ -292,7 +292,7 @@ class EvaluateTests(unittest.TestCase):
         host, _, why = pick_mod.evaluate(env(), api, now=NOW)
         self.assertEqual(host, "cmux15", why)
         self.assertNotIn("earlier pick", why)
-        # the later run: the earlier pick's claim on a fleet host is not listed yet, so it takes ultra1
+        # the later run: the earlier pick's claim on cmux15 is not listed yet, so it takes ultra1
         api = Api(runs, {1: [earlier], 500: [later]})
         host, pin, why = pick_mod.evaluate(env(), api, now=NOW)
         self.assertEqual(host, "ultra1", why)
@@ -366,7 +366,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(host, "ultra1", why)
         host, _, why = pick_mod.evaluate(env(), Api(runs, {7: [failed("ultra1-glaeda")]}), now=NOW)
         self.assertEqual(host, "cmux15", why)
-        # the newest outcome per host wins: a fleet host failed earlier, then built green
+        # the newest outcome per host wins: cmux15 failed earlier, then built green
         api = Api(runs, {7: [passed("cmux15-glaeda")], 6: [failed("cmux15-glaeda")]})
         host, _, why = pick_mod.evaluate(env(), api, now=NOW)
         self.assertEqual(host, "cmux15", why)

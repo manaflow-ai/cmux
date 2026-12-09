@@ -298,7 +298,7 @@ def pending_picks(jobs_by_run: Mapping[Any, Sequence[Mapping[str, Any]]], own: t
 # counted a host free from its signer runners alone, so a free signer whose Mac was mid-way through a trusted-main
 # DerivedData seed was as good as a wholly idle one: nightly-next-one run 46594107161's job 142466895617 on ultra1
 # waited 393 s in "Set up runner" (07:12:59Z to 07:19:35Z) for seed job 142465147304 on ultra1-glaeda-trusted-main
-# (07:08:56Z to 07:19:34Z), and a fleet host's 04:09Z build waited 541 s the same way. Among free signers, a host with no
+# (07:08:56Z to 07:19:34Z), and cmux15's 04:09Z build waited 541 s the same way. Among free signers, a host with no
 # other busy runner now goes first; the order of step 1 is otherwise unchanged (sick last, then HOSTS order), and a
 # free signer that must drain still beats a host with a build on it.
 def drain_holders(runners: Sequence[Mapping[str, Any]],

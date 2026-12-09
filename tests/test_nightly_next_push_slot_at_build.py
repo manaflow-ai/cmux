@@ -157,7 +157,7 @@ one_group = str(one_concurrency.get("group", ""))
 if one_concurrency.get("cancel-in-progress") is not False:
     failures.append("nightly-next-one's group must never cancel a started build (cancel-in-progress: false)")
 # One slot per signer Mac (docs/ci/nightly-workflow-notes.md#note-33): the pick's host on the attempt that made it,
-# else a fleet host (a failed or skipped pick, or a re-run of failed jobs that kept an older pick).
+# else cmux15 (a failed or skipped pick, or a re-run of failed jobs that kept an older pick).
 PICK = "needs.pick-nightly-next-signer.outputs"
 for name, ctx in (("a push run", context()), ("the loop's retry", context("workflow_dispatch", **RETRY))):
     for pick_ctx, want in (({f"{PICK}.host": "ultra1", f"{PICK}.attempt": "1", "github.run_attempt": "1"},
@@ -476,7 +476,7 @@ if time.monotonic() - started > 30 or got != ("superseded=false", ""):
     failures.append(f"each gh call of the leave step is bounded (GH_CALL_SECONDS) and an unanswered read builds, "
                     f"got {got!r} after {time.monotonic() - started:.0f} s")
 # The slot wait ends when nightly-next-one starts, not at this step: retry 46215755555 of b9665b95 (2026-11-29) was
-# admitted at once on a fleet host, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" and left a free Mac.
+# admitted at once on cmux15, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" and left a free Mac.
 got = leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=11, admitted_min_ago=10.5)
 if got != ("superseded=false", ""):
     failures.append(f"a run admitted at once whose runner set-up took 10 min builds its commit, got {got!r}")

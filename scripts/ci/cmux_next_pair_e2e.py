@@ -3156,7 +3156,7 @@ if __name__ == "__main__":
         sys.exit(main())
     except SystemExit as stop:
         # A reason given as text (SystemExit("...")) goes to stderr, which the simulator step's log can
-        # lose (a fleet host, step 39e3f0d5: exit 1 right after "- pairing:", no reason). Say it on stdout
+        # lose (aws-m4pro-4, step 39e3f0d5: exit 1 right after "- pairing:", no reason). Say it on stdout
         # and in SUMMARY.md too, so a failed run names its cause.
         if isinstance(stop.code, str):
             line = f"- FAIL: {stop.code}"

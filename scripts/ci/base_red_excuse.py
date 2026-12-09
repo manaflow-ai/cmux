@@ -567,7 +567,7 @@ def settle(route: str, found) -> None:
             settled_put(route, found, state)
 
 # Conditional CI reads. Every judgement is a new process, and every landing check of a head judges its reds again: on
-# 2026-11-17 (2 h to 12:58Z on a fleet host) this script spent 673 REST under land-judge, 402 of them a run's jobs and
+# 2026-11-17 (2 h to 12:58Z on cosmic-gray) this script spent 673 REST under land-judge, 402 of them a run's jobs and
 # 133 of those the exact page read again, mostly base runs that finished long before. When the caller names a folder in
 # BASE_RED_EXCUSE_ETAGS (land-judge names its own, teamleaderleo/leo-workspace tools/land_judge/engine.py ci_etags_root), a
 # run's jobs, a run, a workflow's runs and a commit's check runs and statuses are read with the ETag of the answer kept

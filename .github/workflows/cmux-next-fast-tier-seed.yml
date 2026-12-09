@@ -432,14 +432,14 @@ jobs:
           python3 -I scripts/ci/e2e_warm_derived_data.py record "$PWD" "$RUNNER_TEMP/cmux-fast-tier-input-mtimes.json"
           mv "$RUNNER_TEMP/cmux-fast-tier-input-mtimes.json" Packages/macOS/CmuxNext/.build/cmux-fast-tier-input-mtimes.json
 
-      # The seed is the build. A red test entry still leaves a good build, so
-      # only the builds decide whether it saves.
+      # The seed needs the compiled Swift test products. The regular fast tier
+      # runs the suites. Leave the seed job's remaining time for publishing.
       - name: Run the fast tier
         id: tier
         if: ${{ steps.root.outputs.root != '' }}
         continue-on-error: true
         working-directory: ${{ matrix.workspace }}
-        run: python3 -I scripts/cmux-next/fast-tier.py --kind swift --receipt "$RUNNER_TEMP/cmux-next-fast-tier.json"
+        run: python3 -I scripts/cmux-next/fast-tier.py --kind swift --build-only --receipt "$RUNNER_TEMP/cmux-next-fast-tier.json"
 
       # Also after a failure or a cancel: end the daemon of this job's home and
       # its agents (shutdown never starts one), then delete the home.

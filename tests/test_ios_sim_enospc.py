@@ -30,7 +30,7 @@ import ios_sim_enospc  # noqa: E402
 
 TOOL = ROOT / "scripts" / "ci" / "ios_sim_enospc.py"
 SIM = ROOT / "scripts" / "ci" / "cmux-next-ios-sim.sh"
-# The a fleet host install failure, as xcodebuild logged it (2026-12-04, ios-live cmux10s/3, ui-test.log).
+# The cmux10s-mac-mini install failure, as xcodebuild logged it (2026-12-04, ios-live cmux10s/3, ui-test.log).
 CMUX10S = ("IDELaunchReport: Launching CmuxMobileApp Finished with error: App installation failed: Unable to Install "
            "“cmux”\nFailure Reason: This app can’t be installed because there isn’t enough storage. "
            "Delete one or more apps, or manage your storage in Settings.\nDomain: MIInstallerErrorDomain\n")

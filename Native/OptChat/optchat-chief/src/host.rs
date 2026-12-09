@@ -106,6 +106,34 @@ pub fn compactor_harness_for(
     default_compactor_harness(turn, family, default_harness(answer))
 }
 
+/// The subagents' harness at host start, from acpmux's start-up `answer`:
+/// the set one (`OPTCHAT_SUBAGENT_HARNESS`), else engine.json's `harness`
+/// when acpmux admits it as a Claude harness, else the host's `turn`. As the
+/// compactor (``compactor_harness_for``): engine.json is the person's choice
+/// of Claude, so a Chief whose turns run on `claude-sr2-pipe` never sends its
+/// subagents to a `claude` route the Mac refuses (reported 2026-12-08: every
+/// spawn said "Chief answers through Claude Code, which is not on this Mac
+/// yet" while every turn answered on Claude Code).
+pub fn subagent_harness_for(
+    answer: &serde_json::Value,
+    set: Option<&str>,
+    turn: &str,
+    engine: &crate::engine::EngineChoice,
+) -> String {
+    if let Some(set) = set {
+        return set.to_owned();
+    }
+    engine
+        .harness
+        .as_deref()
+        .filter(|h| {
+            let plan = crate::harness_gate::plan(answer, h);
+            plan.admitted.is_ok() && plan.family == Family::Claude
+        })
+        .unwrap_or(turn)
+        .to_owned()
+}
+
 /// `ACPMUX_PROBE_HARNESSES` of the acpmux daemon this host starts: the
 /// harnesses the Chief can use, so its model probes never start another
 /// harness's agent (a Claude-only Chief never starts codex-acp). The set
@@ -1046,10 +1074,10 @@ fn start(
         // Nothing set: the user's own Claude CLI (default_harness).
         if chief_set.is_none() {
             harness = default_harness(&answer).to_owned();
-            if sub_set.is_none() {
-                sub_harness = harness.clone();
-            }
         }
+        // Subagents follow engine.json's Claude harness as the compactor does.
+        sub_harness =
+            subagent_harness_for(&answer, sub_set.as_deref(), &harness, &engine_choice_file);
         // The compactor runs on a Claude route unless set otherwise: the
         // turns' engine harness when it is one, else the default route
         // (engine.json may swap the turns to codex per turn).

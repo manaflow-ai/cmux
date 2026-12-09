@@ -2100,6 +2100,41 @@ async fn plain(h: Arc<Hub>) -> C {
     c
 }
 
+#[tokio::test]
+async fn new_chat_on_peer_checks_reachability_before_trust_support() {
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    let says = Lying { created: json!({"sessionId": "would-start"}), ..Lying::default() };
+    let port = lying_peer(says).await;
+    a.add_peer("old", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), None, true)
+        .await
+        .unwrap();
+    let peer = a.peer_by_name("old").unwrap();
+    assert!(peer.ready());
+    assert!(!peer.supports_trust_gate());
+
+    let (tx, input) = mpsc::channel(64);
+    let (output, rx) = mpsc::channel(4096);
+    tokio::spawn(acpmux::server::serve_connection_with(
+        a,
+        input,
+        output,
+        acpmux::server::Origin::LocalApp,
+    ));
+    let mut app = C { tx, rx, next: 0 };
+    let params = json!({
+        "cwd": std::env::temp_dir(),
+        "mcpServers": [],
+        "_meta": {"acpmux": {"peer": "old"}},
+    });
+    let reply = app.raw(method::SESSION_NEW, params.clone()).await;
+    assert_eq!(reply["error"]["data"]["reason"], "trust.peer_unsupported", "{reply}");
+
+    peer.connected.store(false, std::sync::atomic::Ordering::SeqCst);
+    let reply = app.raw(method::SESSION_NEW, params).await;
+    assert_eq!(reply["error"]["data"]["reason"], "peer_unreachable", "{reply}");
+    peer.stop();
+}
+
 /// cx-0q7o slice 2a: an allow for a peer's prompt, sent to this daemon (A),
 /// is decided by the peer (B) with B's own person key. A cannot resolve the
 /// session, so it forwards a proof-carrying allow and B checks the proof: a

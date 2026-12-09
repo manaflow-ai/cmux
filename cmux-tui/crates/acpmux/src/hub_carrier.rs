@@ -1010,6 +1010,18 @@ impl HubCarrier {
         Some(names)
     }
 
+    /// The machines (keys, standard base64) whose last Register ticket advertised `service`,
+    /// the freshest kept link first, then those with none, each group by key.
+    pub fn peers_serving(&self, service: &str) -> Vec<String> {
+        let mut keys: Vec<String> = {
+            let known = self.peer_services.read().unwrap_or_else(|e| e.into_inner());
+            known.iter().filter(|(_, s)| s.contains(service)).map(|(k, _)| k.clone()).collect()
+        };
+        keys.sort();
+        keys.sort_by_key(|k| self.link_age(k).unwrap_or(Duration::MAX));
+        keys
+    }
+
     /// How long since anything came back on a live kept circuit to `daemon`, the freshest of its
     /// circuits: a local read of link liveness, no round trip (RFD 0127 cut 3). The dialer pings
     /// each kept circuit every [`Timings::keepalive`] and closes it after two silent periods, so a

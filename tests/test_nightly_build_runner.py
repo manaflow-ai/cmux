@@ -182,7 +182,7 @@ class DedicatedRoute(unittest.TestCase):
                 self.assertEqual(clock.sleeps, [])
 
     def test_a_pool_runner_carrying_the_label_is_not_the_builder(self) -> None:
-        # Run 40593692340 (2026-10-27): a fleet host's trusted pool runners still carried the label beside
+        # Run 40593692340 (2026-10-27): cmux15's trusted pool runners still carried the label beside
         # the dedicated builder, read as "online and idle", and refused the build at "Set up runner"
         # on attempts 1 and 2 (capacity units, then the attempt-1-only rule).
         pool_runner = runner("self-hosted", "macOS", "glaeda-mini", "glaeda-trusted", DEDICATED)

@@ -26,7 +26,7 @@ REPO = "manaflow-ai/cmux"
 WORKFLOW = ".github/workflows/nightly.yml"
 JOB = "build-nightly-app"
 REF = "refs/heads/nightly-next"
-# Each runner on a fleet host admits one job shape. The role comes from the runner's
+# Each runner on cmux22 admits one job shape. The role comes from the runner's
 # job-started hook script (an argument), never from the job's environment, so
 # a workflow cannot pick its own role. next-gate is the cmux_next_ daemon tests
 # that gate nightly-next promotion (a feat-cmux-next push's owner run).

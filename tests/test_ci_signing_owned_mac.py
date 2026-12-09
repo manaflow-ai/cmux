@@ -903,7 +903,7 @@ class SigningOwnedMacTests(unittest.TestCase):
             runner("cmux15-glaeda", [SIDE], busy=True),
             runner("cmux15-glaeda-nightly", [slot, "glaeda-runner-cmux15-glaeda-nightly"], status="offline"),
         ]
-        # remaining_seconds is at least 60 s, so a fleet host's one runner (50 s, read as 60) ends before a fleet host's two.
+        # remaining_seconds is at least 60 s, so cmux13's one runner (50 s, read as 60) ends before cmux12's two.
         running = {"cmux12-glaeda": started("macOS / Shell regressions (1)", 200),  # 100 s left
                    "cmux12-glaeda-2": started("macOS / Shell regressions (2)", 210),  # 90 s left
                    "cmux13-glaeda": started("macOS / Shell regressions (3)", 250)}  # 50 s left

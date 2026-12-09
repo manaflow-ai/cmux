@@ -15,7 +15,7 @@
 # CMUX_WEB_TEST_TIMEOUT_MS: one test's default limit (bun's own default is 5000); a test or file
 # that sets its own (setDefaultTimeout, a per-test timeout) keeps it. 30000 by default: on a fleet
 # worker that also runs GitHub runner jobs, a render-heavy jsdom test that takes 0.5 s alone took
-# 5-23 s with six files beside it (a fleet host, step 7a7920f90018502137c79111: 110 files over
+# 5-23 s with six files beside it (cmuxs-Mac-mini-3, step 7a7920f90018502137c79111: 110 files over
 # 5 s), and each of those files passed alone on the same worker.
 # CMUX_WEB_TEST_RETRIES: files that fail run once more, one at a time, after every
 # file has run (default 60 files; 0 turns it off). A file that passes alone is reported as a retry

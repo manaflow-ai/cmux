@@ -65,7 +65,7 @@ bun_tmpdir() {
 
 # setup-bun runs mkdirSync("$HOME/.bun/bin", {recursive: true}) and fails the job on anything but EEXIST. On a
 # Mac whose ~/.bun (or ~/.bun/bin) is a link to a directory that is gone, that mkdir answers ENOENT: action
-# exports (Mac) of base autofix run 46214877420 (a fleet host, 11-29 03:05Z) failed so with
+# exports (Mac) of base autofix run 46214877420 (aws-m4pro-4, 11-29 03:05Z) failed so with
 # "ENOENT: no such file or directory, mkdir '/Users/ec2-user/.bun/bin'" while rustup installed into the same
 # HOME a step earlier. Make the directory setup-bun wants before it runs: a dangling link gets its target back
 # (nothing is removed; the link may be another runner instance's), and what still cannot be made is named.
