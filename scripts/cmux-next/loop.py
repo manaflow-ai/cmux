@@ -806,6 +806,7 @@ def cargo_build(p, state, force: bool = False) -> float | None:
     sha = git(p, "rev-parse", "HEAD")
     if not force and not rust_changed(p, state, sha):
         return None
+    budget_profile(p, [])
     t = time.monotonic()
     env = build_env(p, state)
     run(low_priority(["cargo", "build", "-j", str(jobs(state)), "--message-format=short", "--profile",
@@ -1459,6 +1460,7 @@ CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
 SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
 INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
 TRY_KEEP_H = float(os.environ.get("LOOP_TRY_KEEP_H", "24"))
+PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
 SIDE_ROOT = Path.home() / "Library/Application Support/cmux-side"
 ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/disk-alarm.jsonl"
 
@@ -1565,6 +1567,80 @@ def trim_stale_deps(deps: Path, report: list) -> None:
         aside.rmdir()
 
 
+PROFILE_CACHES = ("deps", "incremental", "build", ".fingerprint", "examples")
+
+
+def entry_bytes(path: Path) -> int:
+    """Allocated bytes of one file or tree (st_blocks, as du counts), without a du process per entry."""
+    try:
+        st = path.lstat()
+    except OSError:
+        return 0
+    if not path.is_dir() or path.is_symlink():
+        return st.st_blocks * 512
+    total = 0
+    for root, dirs, files in os.walk(path):
+        for name in files + dirs:
+            try:
+                total += os.lstat(os.path.join(root, name)).st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
+    """The loop's own cargo profile (`try`) under a byte budget, least recently written first. Run at the start of
+    every cargo build and by keep-warm. LOOP_CARGO_CAP_GB bounds the whole target at 40 GiB and trim_stale_deps
+    only drops what no build wrote for 6 h, so a run of try builds an hour apart (each PR's crates under new
+    hashes) grew one slot's try/ well past its share on a Mac that had run out of disk, and its next try build
+    failed with ENOSPC. Over LOOP_PROFILE_CAP_GB, entries of deps/, incremental/, build/, .fingerprint/
+    and examples/ go oldest first until the profile is at 80% of the budget, moved aside as one folder and dropped;
+    cargo remakes any a later build needs. The profile's own binaries (cmux-tui, acpmux: what a running slot
+    app execs) are never touched. Returns the bytes freed."""
+    cap = (PROFILE_CAP_GB if cap_gb is None else cap_gb) * GIB
+    prof = cargo_out(p)
+    if cap <= 0 or not prof.is_dir():
+        return 0
+    entries = []
+    for sub in PROFILE_CACHES:
+        d = prof / sub
+        if not d.is_dir():
+            continue
+        for e in os.scandir(d):
+            try:
+                mtime = e.stat(follow_symlinks=False).st_mtime
+            except OSError:
+                continue
+            entries.append((mtime, Path(e.path)))
+    sized = [(m, path, entry_bytes(path)) for m, path in entries]
+    total = sum(b for _, _, b in sized) + sum(
+        f.stat().st_blocks * 512 for f in prof.iterdir() if f.is_file() and not f.is_symlink())
+    if total <= cap:
+        return 0
+    goal = cap * 0.8
+    aside = prof.with_name(f".{prof.name}-budget-{os.getpid()}")
+    freed = moved = 0
+    try:
+        aside.mkdir(exist_ok=True)
+        for _, path, size in sorted(sized, key=lambda r: r[0]):
+            if total - freed <= goal:
+                break
+            try:
+                os.rename(path, aside / f"{path.parent.name}--{path.name}")
+            except OSError:
+                continue
+            freed += size
+            moved += 1
+    except OSError as e:
+        report.append({"path": str(prof), "error": str(e)})
+        return 0
+    if moved:
+        drop(aside, f"cargo {prof.name} over {cap / GIB:g} GiB: {moved} least recently written entries", report)
+    else:
+        aside.rmdir()
+    return freed
+
+
 def trim_snapshots(p, report: list) -> None:
     """Keep the newest DerivedData base snapshot per seat; older ones are superseded."""
     snaps = p["cache"] / "snapshots"
@@ -1640,6 +1716,7 @@ def trim_disk(slots: list) -> dict:
                         not held(inactive)):
                     drop(inactive, f"inactive DerivedData over {INACTIVE_SEAT_KEEP_H:g} h old", report)
             if not held(p["cargo"]):
+                budget_profile(p, report)
                 trim_cargo(p, report)
     trim_cas(report)
     trim_tries(slots, report)
