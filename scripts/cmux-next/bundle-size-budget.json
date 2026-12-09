@@ -4,9 +4,9 @@
   "variants": {
     "arm64": {
       "dmg_max_bytes": 250000000,
-      "app_max_bytes": 706000000,
+      "app_max_bytes": 702300000,
       "components": {
-        "Contents/Frameworks/Chromium Embedded Framework.framework": 350000000,
+        "Contents/Frameworks/Chromium Embedded Framework.framework": 346300000,
         "Contents/Resources/bin": 109000000,
         "Contents/Frameworks/CmuxNextApp.framework": 104000000,
         "Contents/MacOS/cmux": 1000000,
@@ -20,6 +20,7 @@
       },
       "forbidden": [
         "Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Resources/v8_context_snapshot.x86_64.bin",
+        "Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Resources/webui_code_cache.*.pak",
         "**/*.map",
         "**/node_modules",
         "**/*.dSYM",
