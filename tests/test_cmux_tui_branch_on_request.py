@@ -171,7 +171,7 @@ class TreeAskStep(unittest.TestCase):
             summary = Path(d, "summary")
             env = {"PATH": f"{bin_}:/usr/bin:/bin", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1", "PR": "7",
                    "HEAD_SHA": self.HEAD, "KEY": "k", "LOOK_DISPATCH": dispatch, "GITHUB_STEP_SUMMARY": str(summary)}
-            r = subprocess.run(["bash", "-c", self.script()], env=env, capture_output=True, text=True)
+            r = subprocess.run(["bash", "-c", self.script()], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             calls = log.read_text().splitlines() if log.exists() else []
             return r.returncode, calls, r.stdout + r.stderr
 
