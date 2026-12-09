@@ -23,6 +23,10 @@ extension AppStore {
         teamDataState = .loaded
     }
 
+    /// This store holds the demo account's space (``loadReviewDemo(now:)``): its Mac has no
+    /// live link, so no Mac list is ever on its way (Home lists only the demo Mac's Chief).
+    public var showsReviewDemo: Bool { activeTeamID == Self.reviewDemoTeamID }
+
     /// The demo account's teams and workspaces (see ``loadReviewDemo(now:)``).
     static func reviewDemoContent(now: Date) -> (teams: [Team], activeTeamID: String, workspaces: [Workspace]) {
         let mac = MacDevice(id: reviewDemoMacID, name: "MacBook Pro", isOnline: true)
@@ -33,8 +37,11 @@ extension AppStore {
                 id: "review-ws-web", macID: mac.id, title: "website", directory: "~/Developer/website", branch: "main",
                 tabs: [
                     WorkspaceTab(id: "review-t-web-zsh", kind: .terminal, title: "zsh", subtitle: "~/Developer/website"),
-                    WorkspaceTab(id: "review-t-web-site", kind: .browser, title: "cmux", subtitle: "cmux.com",
-                                 url: URL(string: "https://cmux.com")),
+                    // Apple's WebKit docs, not a cmux.com page: cmux.com's nav and its docs' footer link
+                    // Pricing, whose plans list the iOS app, which App Review reads as the app sold outside
+                    // In-App Purchase (3.1.1) in a v1 build that sells nothing (I23, I37 reviewer walk).
+                    WorkspaceTab(id: "review-t-web-site", kind: .browser, title: "WebKit docs", subtitle: "developer.apple.com",
+                                 url: URL(string: "https://developer.apple.com/documentation/webkit")),
                 ],
                 lastActivityAt: ago(2), hasUnread: true, colorHex: "#0A84FF", icon: "globe"
             ),

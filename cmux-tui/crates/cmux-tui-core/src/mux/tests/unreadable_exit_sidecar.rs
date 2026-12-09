@@ -90,8 +90,7 @@ fn a_start_with_an_unreadable_exit_sidecar_ends_the_terminal_and_starts() {
         assert_eq!(exit["outcome"]["kind"], "unknown");
         assert_eq!(exit["outcome"]["reason"], "missing-host-record");
         assert_eq!(std::fs::read(&exit_path).unwrap(), sidecar, "the sidecar was not kept");
-        mux.shutdown();
-        drop(mux);
+        stop_test_daemon(mux);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Rewrite every Linux x64 runner picker in the workflows to the one label, `cmux-linux`.
 
-Leo, 2026-11-20: "you shouldn't have to think about sizing your f*** CI. Like 4V CPU, 8, 16, 32, who
-gives a shit? Just send it somewhere. It'll scale up if it needs to. Scale down if it doesn't need
+Leo, 2026-11-20: "you shouldn't have to think about sizing your CI. Like 4V CPU, 8, 16, 32, who
+cares? Just send it somewhere. It'll scale up if it needs to. Scale down if it doesn't need
 anything."
 
 A Linux x64 picker (a size pool `fromJSON(vars.RUNNER_POOLS).linux_N`, `vars.LINUX_RUNNER`, a literal
@@ -13,7 +13,7 @@ the old fleet label) becomes:
 
 A fork repository and a fork pull request never reach an owned host: a fork pull request takes
 GitHub-hosted Ubuntu, a literal (no repository variable picks it). Nightly and release pins
-(`cmux-gcp-nightly-*`, `cmux-gcp-lane-build-x64`, `CI_RELEASE_PIN_SLOT`, the darwin cross build lane, a
+(`cmux-need-xl`, `cmux-need-secret-nightly`, `cmux-need-l`, `CI_RELEASE_PIN_SLOT`, the darwin cross build lane, a
 caller's `inputs.*` override) keep their branch, after the fork branch; only the size fallback goes.
 
 Left unchanged, and printed as exceptions: a line whose comment marks it `ephemeral-required`,
@@ -66,7 +66,7 @@ TRIGGER = re.compile(
 )
 # A branch that pins a run to a named owned host or lane; it keeps its place.
 PIN = re.compile(
-    r"cmux-gcp-nightly|cmux-gcp-lane-build-x64|glaeda-nightly-only|CI_NIGHTLY_MINI|CI_RELEASE_PIN_SLOT"
+    r"cmux-need-xl|cmux-need-secret-nightly|cmux-need-l|glaeda-nightly-only|CI_NIGHTLY_MINI|CI_RELEASE_PIN_SLOT"
     r"|vars\.LINUX_RUNNER_DARWIN_CROSS|vars\.LINUX_BUILD_RUNNER|vars\.CI_\w+_GATEWAY|inputs\.\w+"
     # A live placement's answer (fleet Linux, which now places onto cmux-linux, or an owned Mac or side lane).
     r"|needs\.[\w-]+\.outputs\."
@@ -93,23 +93,23 @@ FRESH_VM_JOBS = {
     ("device-hub-logs.yml", "read"): "holds the Cloudflare API token; keeps the ephemeral_only linux_4 pool",
     ("cmux-next-web-pieces.yml", "switch"): "holds the R2 keys and the web OTA signing key; keeps the ephemeral_only linux_4 pool",
     ("nightly-sign.yml", "admit"): "nightly shadow job: reads no repository variable (tests/test_nightly_sign_shadow_workflow.py)",
-    ("cmux-next.yml", "fast-tier-cargo"): "tests/test_cmux_next_checks_workflow.py needs an ephemeral Linux VM, never a reused host",
+    ("cmux-next.yml", "fast-tier-cargo"): "tests/test_cmux_next_checks_workflow.py keeps it on our own Linux hosts, never Freestyle",
     **{("cmux-next.yml", job): _SUBMODULES for job in (
-        "app-compile-placement", "dev-daily-place", "dev-daily-tree-wait", "dev-landing-place", "fast-tier-handback-placement",
-        "fast-tier-rerun-placement", "macos-placement", "release-compile-fast-admission", "same-tree-cmux-tui",
+        "app-compile-placement", "dev-daily-place", "dev-daily-tree-wait", "dev-landing-place",
+        "macos-placement", "release-compile-fast-admission", "same-tree-cmux-tui",
         "same-tree-status-daemon", "same-tree-status-scheme", "swift-exports-cache")},
     ("machine-vault-e2e.yml", "machine_join"): "holds account secrets; frozen to the linux_8 label it read (tests/test_machine_join_e2e_workflow.py)",
     ("cmux-next-web-perf.yml", "validate"): "validates head output with base code; tests/test_web_perf_validation_boundary.py "
                                             "keeps it off any runner the measuring job may have touched",
 }
 # A runner whose label is what it measures: it probes the vendor runner pool, so it keeps its picker.
-PROBE_JOBS = {("ci-cloud-overflow-probe.yml", "probe")}
+PROBE_JOBS: set[tuple[str, str]] = set()
 NOT_LINUX_X64 = re.compile(r"'(?:macos|windows)[\w.-]*'|-arm'|ubuntu-latest|RUNNER_POOLS\)\.provenance")
 EXCEPTION_COMMENT = re.compile(r"ephemeral-required|github-hosted-required|owned-pool-unfit|frozen-label")
 # A credentialed job that leads with its one-job GCP JIT label behind that label's switch
 # (tests/test_ci_write_token_jit_label.py: Blacksmith is the overflow behind `=1`). Freezing it to today's switch value
 # would drop the JIT label and pin the overflow, so it keeps its switch.
-JIT_LEAD = re.compile(r"vars\.CI_[A-Z_]+_SKIP_FLEET != '1' && 'cmux-gcp-[a-z-]+-jit-x64'")
+JIT_LEAD = re.compile(r"vars\.CI_[A-Z_]+_SKIP_FLEET != '1' && 'cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*'")
 # A route that admits only an ephemeral vendor runner (`contains(fromJSON('["<vendor sizes>"]'), vars.X) && vars.X`):
 # a credentialed job the guard tests keep off persistent hosts. cmux-linux is a persistent pool, so it stays.
 EPHEMERAL_ONLY = re.compile(r"contains\(fromJSON\('\[[^\]]*\"blacksmith-")

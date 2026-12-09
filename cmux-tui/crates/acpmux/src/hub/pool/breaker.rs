@@ -173,6 +173,29 @@ impl StartBreaker {
         true
     }
 
+    /// Whether a spare refill paced by a person's own new session of `harness` (`spare.rs`,
+    /// `Start::Used`) may run at `now`. Each such start replaces the spare that session took or
+    /// wanted, one for one, so it cannot loop by itself and spends no budget: a person (or a
+    /// script) opening chats faster than [`HARNESS_PER_MINUTE`] still gets a warm agent for each
+    /// instead of a cold start for every other one (the parity bench's claude, codex and pi
+    /// starts, cold 5 to 7 of 12, 2026-12-03). A tripped scope still refuses it, so a churn loop
+    /// (a spare replaced in another folder before it is taken) stays bounded by its cooldown.
+    pub(super) fn admit_paced(&mut self, harness: &str, now: Duration) -> bool {
+        let scope = self
+            .harnesses
+            .entry(harness.to_owned())
+            .or_insert_with(|| Scope::new(HARNESS_PER_MINUTE));
+        if self.global.open(now) {
+            self.global.refused += 1;
+            return false;
+        }
+        if scope.open(now) {
+            scope.refused += 1;
+            return false;
+        }
+        true
+    }
+
     /// A background entry of `harness` that became ready at `ready_at` ended at `now` without a
     /// chat taking it. Ended soon after it was ready, it counts as churn.
     pub(super) fn note_unused_end(&mut self, harness: &str, ready_at: Duration, now: Duration) {

@@ -407,6 +407,8 @@ export type KeybindingsChangedEvent = { event: "keybindings-changed" } & {
 export type LayoutChangedEvent = { event: "layout-changed" } & {
   "active_pane"?: T.Id;
   "layout"?: T.Layout;
+  /** Monotonic layout revision of the screen after this layout change. */
+  "layout_revision"?: bigint;
   "screen": T.Id;
   "transaction"?: string;
   "workspace"?: T.Id;
@@ -552,6 +554,8 @@ export type ScreenChangedEvent = { event: "screen-changed" } & {
   "entity": T.Screen;
   "index"?: (bigint) | null;
   "screen": T.Id;
+  /** The numeric transaction of the request that changed the screen (set-column-dock, set-row-heights, float-pane), as a decimal string, when it sent one. */
+  "transaction"?: (string) | null;
   "workspace": T.Id;
 };
 

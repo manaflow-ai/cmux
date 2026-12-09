@@ -11,7 +11,7 @@ import CmuxNextTestSupport
 /// mask and moved the page window of every page, the static ones too. A page posts only when what
 /// the fork reads (its screen rect, visible rect, clip inputs, occlusion holes) changed since the
 /// fork last read it.
-@MainActor @Suite(.closesItsWindows) struct PageGeometryPostTests {
+@MainActor @Suite(.closesItsWindows, .inTreePagesOff) struct PageGeometryPostTests {
     /// The app's window with two pages side by side, as the layout places them.
     struct TwoPages {
         /// A plain window: `ShellWindow.setFrame` keeps frames on the test screen, which can undo a move.

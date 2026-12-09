@@ -19,6 +19,8 @@ pub(super) fn message_text(message: &Value) -> String {
         .iter()
         .map(|part| match part.get("type").and_then(Value::as_str) {
             Some("text") => field(part, "text"),
+            // A link card's URL is in no text part: without it a link-only message read empty.
+            Some("link_preview") => field(part, "url"),
             Some("attachment") => m.attachment.replace("{name}", &field(part, "name")),
             Some("work") => {
                 let line = m.work.replace("{status}", &field(part, "status"));

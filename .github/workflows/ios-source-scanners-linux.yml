@@ -1,0 +1,148 @@
+name: iPhone source scanners on Linux
+
+# The iPhone app's pure source scanners, on every pull request push that touches cmux-next-ios/: the kit's test files
+# that read the app's Swift sources as text and import only Foundation and Testing (NoRawTimeoutCopyTests: no "didn't
+# answer" or "timed out" copy; RemovedChiefStatesTests: no removed Chief card, banner or sheet). They need no simulator
+# and no other target, so the real test files compile here alone with the Swift.org Linux toolchain.
+#
+# Why: #72470 took CmuxMobileKit's tests off pull requests (queue time), so they run only after the merge. #74050
+# (merged 2026-12-04, a64cb14d) added a gallery fixture saying "Studio Mac didn't answer, so your message wasn't
+# sent." (AgentChatGalleryFixtures.swift:655) and NoRawTimeoutCopyTests went red on feat-cmux-next, not on the pull
+# request. Swift packages on Linux's ios-kit group cannot carry these: it builds the whole kit, which needs Network
+# and os on Linux, and on a pull request it starts only on the full tier.
+#
+# How: a throwaway manifest at cmux-next-ios/Package.swift (written in this job's checkout only, never committed) with
+# one test target whose path is the kit's real test folder and whose sources are just the scanners. SwiftPM takes no
+# target path outside its package root; the scanners find the sources from their own #filePath, so the files compile
+# where they are, not as copies. A new pure scanner joins by adding its file name to SCANNERS below.
+#
+# Advisory for now (Aziz, iOS app owner, 2026-12-04): no required-checks list, ruleset, land-judge rule or fast-gates
+# verdict reads it; its job name ends "(advisory)", which land-judge and head fail-fast read as gating nothing, and its
+# continue-on-error keeps a red job from failing the run. A red here says the merge would turn the kit's post-merge
+# tests red; drop both "(advisory)" and continue-on-error to make it count.
+
+on:
+  # A feat-cmux-next pull request starts this only through pr-router.yml (scripts/ci/pr_router.json: cmux-next-ios/**
+  # and this file, on every tier, drafts included).
+  workflow_call:
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - cmux-next-ios/**
+      - .github/workflows/ios-source-scanners-linux.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-source-scanners-linux-${{ github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  scanners:
+    name: Swift source scanners (advisory)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 10
+    # Advisory: a red here shows on its own check but fails no run. Without this a red job failed pr-router.yml's whole
+    # run, and land-judge refuses a red run its rollup does not list (rules/ci_required.py), so the scanners blocked a
+    # land; the failed run also broke head_tier's every-run-green carry rules. Drop it with "(advisory)" to gate.
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Only what the scanners read: the kit's Sources, their own test folder and the app target (RemovedChiefStates).
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout: |
+            cmux-next-ios/CmuxMobileKit/Sources
+            cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests
+            cmux-next-ios/App
+            scripts/ci/api_call_log
+
+      - name: Set up Swift 6.2.4
+        env:
+          SWIFT_RELEASE: swift-6.2.4-RELEASE
+        run: |
+          set -euo pipefail
+          if swift --version 2>/dev/null | grep -Fq "($SWIFT_RELEASE)"; then
+            swift --version
+            exit 0
+          fi
+          # The Swift.org Ubuntu 24.04 archives used by the Swift 6.2.4 image.
+          case "$(uname -m)" in
+            x86_64)
+              suffix=""
+              sha256=15608c4fa0364ef906014343d81639cf58169e8a40de2b2d3503c3f35a8bb66d
+              ;;
+            aarch64)
+              suffix="-aarch64"
+              sha256=420bcde2ee4b2a36e49524b15373d0cb24eb4b679103f8cc8349af8a768832b7
+              ;;
+            *) echo "::error title=Swift setup::unsupported Linux architecture $(uname -m)"; exit 1 ;;
+          esac
+          swift_dir=$(mktemp -d "$RUNNER_TEMP/ios-scanner-swift.XXXXXX")
+          archive="$swift_dir/swift.tar.gz"
+          curl -fsSL --retry 2 -o "$archive" \
+            "https://download.swift.org/swift-6.2.4-release/ubuntu2404$suffix/$SWIFT_RELEASE/$SWIFT_RELEASE-ubuntu24.04$suffix.tar.gz"
+          printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check --quiet
+          tar -xzf "$archive" --strip-components=1 -C "$swift_dir"
+          "$swift_dir/usr/bin/swift" --version
+          echo "$swift_dir/usr/bin" >> "$GITHUB_PATH"
+
+      - name: Run the scanners
+        env:
+          # The kit's pure scanners (Foundation and Testing only), in CmuxMobileKit/Tests/CmuxMobileModelTests. One
+          # that is gone (a checkout older than it) is skipped with a warning; none left is a failure.
+          SCANNERS: NoRawTimeoutCopyTests.swift RemovedChiefStatesTests.swift
+        run: |
+          set -euo pipefail
+          dir=cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests
+          sources=""
+          for name in $SCANNERS; do
+            if [ -f "$dir/$name" ]; then
+              sources="$sources\"$name\", "
+            else
+              echo "::warning title=iPhone source scanners::$dir/$name is not in this tree; skipped"
+            fi
+          done
+          if [ -z "$sources" ]; then
+            echo "::error title=iPhone source scanners::none of the scanners ($SCANNERS) is in $dir"
+            exit 1
+          fi
+          # This checkout only: cmux-next-ios/ holds no Package.swift of its own.
+          cat > cmux-next-ios/Package.swift <<SWIFT
+          // swift-tools-version: 6.2
+          import PackageDescription
+
+          let package = Package(
+              name: "IOSSourceScanners",
+              targets: [
+                  .testTarget(name: "IOSSourceScanners", path: "CmuxMobileKit/Tests/CmuxMobileModelTests", sources: [${sources}]),
+              ]
+          )
+          SWIFT
+          cat cmux-next-ios/Package.swift
+          log="$RUNNER_TEMP/scanners.log"
+          rc=0
+          swift test --package-path cmux-next-ios 2>&1 | tee "$log" || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            # Each hit the scanners list ("Folder/File.swift:LINE: text"), as an annotation on the check.
+            hits=$(grep -E '^[[:space:]]*(↳[[:space:]]*)?[^[:space:]]+\.swift:[0-9]+: ' "$log" | sed -E 's/^[[:space:]]*(↳[[:space:]]*)?//' | sort -u || true)
+            if [ -n "$hits" ]; then
+              while IFS= read -r hit; do
+                echo "::error title=iPhone source scanner::${hit//%/%25}"
+              done <<< "$hits"
+            else
+              echo "::error title=iPhone source scanners::swift test failed (exit $rc); see this step's log"
+            fi
+            exit "$rc"
+          fi

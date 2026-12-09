@@ -101,7 +101,7 @@ function knownTrust(): Map<string, FolderTrust> {
   return known;
 }
 
-/// The kept answers as written (``keptTrustText``), each under the folder spelling the chat asked with (`key`): acpmux answers for the resolved path (trust.rs `normalize_cwd`: /var is /private/var, no trailing slash). Kept under `cwd` alone, a relaunch found nothing, drew no question until the read ~1 s later, and the chat jumped 91 px at the swap from the copy (relaunch-shift round 3; Leo, 2026-11-11: "this is so wack idk wtf happened after restarting the loading is so wack"). An older page's list has no `key`: `cwd` is it.
+/// The kept answers as written (``keptTrustText``), each under the folder spelling the chat asked with (`key`): acpmux answers for the resolved path (trust.rs `normalize_cwd`: /var is /private/var, no trailing slash). Kept under `cwd` alone, a relaunch found nothing, drew no question until the read ~1 s later, and the chat jumped 91 px at the swap from the copy (relaunch-shift round 3; Leo, 2026-11-11: "this is so wack idk what happened after restarting the loading is so wack"). An older page's list has no `key`: `cwd` is it.
 export function keptTrustFrom(text: string | null | undefined): Map<string, FolderTrust> {
   const kept = new Map<string, FolderTrust>();
   const saved = JSON.parse(text ?? "[]") as unknown;

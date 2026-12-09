@@ -10,6 +10,16 @@
             "timeout": 120
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c 'f=\"${CLAUDE_PROJECT_DIR:-.}/scripts/agent_scan_guard.py\"; [ -f \"$f\" ] || exit 0; command -v python3 >/dev/null || exit 0; exec python3 -I \"$f\"'",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "PostToolUse": [

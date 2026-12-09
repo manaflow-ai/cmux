@@ -18,6 +18,14 @@ import unittest
 
 import yaml
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -37,8 +45,11 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         for name in ("fast-check-route", "security-holes", "workflow-start-lint"):
             with self.subTest(job=name):
                 runs_on = jobs[name]["runs-on"]
-                # Our own persistent Linux pool, cmux-linux, since #54437 (the linux_2 pool variable is gone).
-                self.assertTrue(runs_on.endswith("|| 'cmux-linux' }}"), runs_on)
+                # The classifier is a small control-plane read on the lane-host pool. The other control jobs stay
+                # on the persistent cmux-linux pool.
+                expected = "cmux-lane-host-linux" if name == "fast-check-route" else "cmux-linux"
+                expected_suffix = f"|| '{expected}' " + "}}"
+                self.assertTrue(runs_on.endswith(expected_suffix), runs_on)
                 self.assertIn("github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'", runs_on)
                 self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
 
@@ -70,14 +81,19 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         self.assertEqual(job["timeout-minutes"], 15)
         script = next(step["run"] for step in job["steps"] if step.get("name") == "Run the release-notary guards")
         call = next(line for line in script.splitlines() if "scripts/ci/guards-local.sh" in line)
-        args = shlex.split(call.split(" || ", 1)[0].replace('"$(getconf _NPROCESSORS_ONLN)"', "4"))
+        args = shlex.split(call.split(" || ", 1)[0].replace('"$workers"', "4"))
         args = args[args.index("scripts/ci/guards-local.sh") + 1:]
         # The run stops itself inside the job's 15 minutes. Not GNU `timeout`: a placed mini has none (exit 127,
         # run 44175871401).
         self.assertLess(float(args[args.index("--deadline") + 1]), 15 * 60 - 60)
         self.assertNotRegex(script, r"(?m)^\s*timeout\b")
-        # A worker per core (4 on the 4 vCPU pool), the whole group and nothing else, every step past a red one.
-        self.assertIn('--jobs "$(getconf _NPROCESSORS_ONLN)"', call)
+        # A worker per core of the slot, not of the host: its cores, its cpu.max quota and 256 MiB of its memory each cap
+        # the count, the quota never under 8 (96 workers on an elastic slot under 8 or 2 GiB ran into the deadline,
+        # jobs 143801484124 and 143704540939; a cpu.max can read 1 CPU for a tick); a failed sizing gives 8, never the
+        # host's threads. The whole group and nothing else, every step past a red one.
+        self.assertIn('--jobs "$workers"', call)
+        self.assertIn('workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --mib-per-job 256 --cpu-quota '
+                      '--quota-floor 8 --max "$(getconf _NPROCESSORS_ONLN)") \\\n  && [ -n "$workers" ] || workers=8\n', script)
         self.assertEqual(args[args.index("--group") + 1], "release-notary")
         self.assertEqual(args.count("--group"), 1)
         for flag in ("--step", "--skip-group", "--feat-routes", "--root"):
@@ -107,18 +123,22 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         # the release-notary job, judged at its tip, so a base red fails the push that caused it.
         workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         triggers = workflow.get(True) or workflow.get("on") or {}
-        pull = triggers.get("pull_request") or {}
-        self.assertIn("feat-cmux-next", pull.get("branches") or [])
-        # No workflow path filter but the docs-only block (scripts/ci/docs_only_paths.py): the CI guard group runs on
-        # every pull request that changes more than prose and routes release-notary inside it, so a change that
-        # skips the group still reports a pass. The group is not a required check, so a docs-only pull request
-        # that starts no run leaves nothing pending (tests/test_ci_docs_only_prs.py).
-        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-        import docs_only_paths  # noqa: PLC0415
-
-        self.assertEqual([str(p) for p in pull.get("paths") or []], list(docs_only_paths.DOCS_ONLY_PATHS),
-                         "the guards' only path filter is the docs-only block")
-        self.assertNotIn("paths-ignore", pull)
+        # Since #75106 a pull request into feat-cmux-next runs this as pr-router.yml's callee, not by a trigger of its
+        # own: the router starts on every feat-cmux-next pull request and calls it.
+        self.assertNotIn("pull_request", triggers)
+        self.assertIn("workflow_call", triggers)
+        router = yaml.safe_load((ROOT / ".github/workflows/pr-router.yml").read_text())
+        router_pull = (router.get(True) or router.get("on") or {})["pull_request"]
+        self.assertIn("feat-cmux-next", router_pull.get("branches") or [])
+        self.assertNotIn("paths", router_pull)
+        self.assertEqual(router["jobs"]["cmux-next-guards"]["uses"], "./.github/workflows/cmux-next-guards.yml")
+        # No filter but the docs-only skip (pr_router.json skip_docs_only, scripts/ci/docs_only_paths.py): the CI guard
+        # group runs on every pull request that changes more than prose and routes release-notary inside it, so a
+        # change that skips the group still reports a pass. The group is not a required check, so a docs-only pull
+        # request that starts none of it leaves nothing pending (tests/test_ci_docs_only_prs.py).
+        callee = json.loads((ROOT / "scripts/ci/pr_router.json").read_text())["callees"]["cmux-next-guards.yml"]
+        self.assertIs(callee.get("skip_docs_only"), True, "the guards' only path filter is the docs-only skip")
+        self.assertNotIn("paths", callee)
         jobs = workflow["jobs"]
         # nightly-guards runs on every event (the submodule forward-only guard, Guard status), never with the
         # release-notary matrix leg: a push runs the group in parallel in the release-notary job.
@@ -158,8 +178,9 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         # then skipped, so the head had no guard verdict: 4 of the 10 heads marked ready while their run was going,
         # 03:34Z-04:40Z 2026-11-27 (cmux#60334's b44fdf65, run 45929725137). So that event gets a group of its own.
         workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
-        triggers = workflow.get(True) or workflow.get("on") or {}
-        self.assertIn("ready_for_review", triggers["pull_request"]["types"])
+        # A pr-router.yml callee since #75106: the router's event types for it (pr_router.json) still include it.
+        callee = json.loads((ROOT / "scripts/ci/pr_router.json").read_text())["callees"]["cmux-next-guards.yml"]
+        self.assertIn("ready_for_review", callee["types"])
         skips = [name for name, job in workflow["jobs"].items()
                  if "github.event.action != 'ready_for_review'" in str(job.get("if") or "")]
         self.assertTrue(skips)
@@ -200,11 +221,10 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         # design; the guard checkout has no submodules.
         workflow = yaml.safe_load((ROOT / ".github/workflows/ci-guards.yml").read_text())
         steps = workflow["jobs"]["workflow-guard-tests"]["steps"]
-        init = [
-            s for s in steps
-            if "release-notary" in str(s.get("if", "")) and "git submodule update --init --depth 1 ghostty-next" in s.get("run", "")
-        ]
-        self.assertTrue(init, "release-notary must initialize ghostty-next before the license compliance test")
+        init = [s for s in steps if s.get("name") == "Initialize ghostty-next for the toolchain notices"]
+        self.assertEqual(len(init), 1, "release-notary must initialize ghostty-next before the license compliance test")
+        self.assertIn("matrix.group == 'release-notary'", init[0].get("if", ""))
+        self.assertIn("bash scripts/ci/init-submodule.sh ghostty-next", init[0].get("run", ""))
         names = [s.get("name") for s in steps]
         self.assertLess(names.index(init[0]["name"]), names.index("Validate app bundle license compliance"))
 
@@ -254,7 +274,8 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                 subprocess.run(git + ["add", "-A"], check=True)
                 subprocess.run(git + ["commit", "-qm", "change"], check=True)
                 out = Path(tmp, "github_output")
-                env = {"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out), "EVENT_NAME": event}
+                env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out),
+                                                   "EVENT_NAME": event})
                 subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=tmp, env=env, check=True,
                                capture_output=True)
                 lines = out.read_text().splitlines()
@@ -314,7 +335,8 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                 subprocess.run(git + ["add", "-A"], check=True)
                 subprocess.run(git + ["commit", "-qm", "change"], check=True)
                 out = Path(tmp, "github_output")
-                env = {"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out), "EVENT_NAME": event}
+                env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out),
+                                                   "EVENT_NAME": event})
                 subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=tmp, env=env, check=True,
                                capture_output=True)
                 self.assertIn(f"egress_sites={want}", out.read_text().splitlines())
@@ -367,7 +389,8 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                 subprocess.run(git + ["add", "-A"], check=True)
                 subprocess.run(git + ["commit", "-qm", "change"], check=True)
                 out = Path(tmp, "github_output")
-                env = {"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out), "EVENT_NAME": event}
+                env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out),
+                                                   "EVENT_NAME": event})
                 subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=tmp, env=env, check=True,
                                capture_output=True)
                 self.assertIn(f"app_store_shelf={want}", out.read_text().splitlines())
@@ -391,14 +414,14 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         self.assertIn("!cancelled()", job["if"])
         # No land tier skip: a cheap head runs it (tests/test_head_tier.py KEEP_ON_EVERY_HEAD).
         self.assertNotIn("ready-to-land') && vars.CI_LAND_FULL_PER_PR", job["if"])
-        # Own branches on the cmux-linux pool, fork pull requests and other owners on GitHub-hosted Ubuntu
-        # (Blacksmith retired, #68244).
+        # Own branches on the cmux-linux pool (overflowing through the switch when it is full, #75392), fork pull
+        # requests and other owners on GitHub-hosted Ubuntu (Blacksmith retired, #68244).
         sys.path.insert(0, str(ROOT / "tests"))
         import workflow_jobs  # noqa: PLC0415
 
         values, unresolved = workflow_jobs.runs_on_values(job)
         self.assertEqual(values, {"ubuntu-24.04", "cmux-linux"})
-        self.assertEqual(unresolved, set())
+        self.assertEqual(unresolved, {"vars.CI_OVERFLOW_LINUX"})
         runs = [s.get("run", "") for s in job["steps"]]
         self.assertIn("python3 -I tests/test_ci_spec_checks.py", runs)
         self.assertTrue(any('python3 -I scripts/ci/spec_checks.py run "${base[@]}"' in r and "--base HEAD^1" in r
@@ -451,7 +474,8 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                 subprocess.run(git + ["add", "-A"], check=True)
                 subprocess.run(git + ["commit", "-qm", "change"], check=True)
                 out = Path(tmp, "github_output")
-                env = {"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out), "EVENT_NAME": event}
+                env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out),
+                                                   "EVENT_NAME": event})
                 subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=tmp, env=env, check=True,
                                capture_output=True)
                 self.assertIn(f"spec_checks={want}", out.read_text().splitlines())
@@ -499,7 +523,8 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                 subprocess.run(git + ["add", "-A"], check=True)
                 subprocess.run(git + ["commit", "-qm", "change"], check=True)
                 out = Path(tmp, "github_output")
-                env = {"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out), "EVENT_NAME": event}
+                env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out),
+                                                   "EVENT_NAME": event})
                 subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=tmp, env=env, check=True,
                                capture_output=True)
                 self.assertIn(f"vt_link_graph={want}", out.read_text().splitlines())

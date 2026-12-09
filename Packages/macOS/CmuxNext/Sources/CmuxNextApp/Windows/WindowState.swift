@@ -1,4 +1,5 @@
 import CmuxNextBridge
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextFocus
 import CmuxNextLayout
@@ -24,8 +25,9 @@ final class WindowState: CloseSelectionWindow {
     private(set) var id: String
     /// `WorkspaceModel.id` of the workspace shown; nil shows the empty state (the only window, with no workspaces).
     var workspaceID: String? {
-        didSet { if workspaceID != oldValue { FileHandle.standardError.write(Data("notification reveal: window \(id) workspace \(oldValue ?? "nil") -> \(workspaceID ?? "nil") via \(shownVia)\n".utf8)); noteShown(workspaceID, after: oldValue); onShownChange?(workspaceID, oldValue) }; latchLeftRestore(); shownVia = "set" } // one stderr line per real change, naming who set it (notify-banner-click-concurrent-chats)
+        didSet { if workspaceID != oldValue { output?.write("notification reveal: window \(id) workspace \(oldValue ?? "nil") -> \(workspaceID ?? "nil") via \(shownVia)"); noteShown(workspaceID, after: oldValue); onShownChange?(workspaceID, oldValue) }; latchLeftRestore(); shownVia = "set" } // one stderr line per real change, naming who set it (notify-banner-click-concurrent-chats)
     }
+    let output: OutputLines? // where each change's line goes: the app's writer for standard error, so a switch never waits for the file or pipe behind it; nil (tests) writes none
     @ObservationIgnored var shownVia = "set" // who sets `workspaceID` next: reveal, claim, repair, reconcile-repair, showWorkspace-fallback, ...
     private(set) var restoreWatch: (shown: String?, left: Bool)? // a relaunch's pending Home landing (`launch::pending_home`): the restored workspace, and whether the window showed another one or a top page but Home since; latched, so coming back does not clear it (F1 of #46087)
     @ObservationIgnored var onShownChange: ((String?, String?) -> Void)? // each change of `workspaceID` (new, old): the close-selection rule's feed
@@ -43,6 +45,9 @@ final class WindowState: CloseSelectionWindow {
     var chiefPanel = ChiefPanel()
     /// The top page this window shows in place of its workspace (TOP-SECTION-ITEMS-ARE-PAGES); nil shows the
     /// workspace. Selecting a workspace clears it (`showWorkspace(_:)`). Persisted in the record.
+    /// Non-destructive display-only sidebar filter active only during the immersive onboarding Tour
+    /// so user workspaces stay untouched yet hidden from the demo sidebar. Always nil outside the Tour.
+    var onboardingVisibleWorkspaceIDs: Set<String>?
     var page: TopPageRoute? { didSet { latchLeftRestore() } }
     /// A New Cloud Workspace this window shows until its terminal opens
     /// (`CloudMachineCreation.id`, cx-lu8f): its progress fills the content
@@ -72,6 +77,10 @@ final class WindowState: CloseSelectionWindow {
     }
     /// The workspace last shown in each profile, restored on switching back.
     var profileWorkspaces: [ProfileID: String] = [:]
+    /// The person changed this window's space with a space action (New Space, Switch to Space) while the sidebar hid
+    /// its switcher: the window's workspaces of other spaces show by switching to their space, as with the switcher
+    /// shown, never by a pin into this one (`WindowManager.keepsView`). Not persisted.
+    var switchesSpaces = false
     /// Profiles this window showed, most recent first (the fallback when the
     /// current profile loses its last workspace here).
     var profileRecency: [ProfileID] = []
@@ -104,8 +113,8 @@ final class WindowState: CloseSelectionWindow {
     /// keep `full_screen` while it is set.
     var restoresFullScreen = false
 
-    init(id: String = UUID().uuidString.lowercased(), workspaceID: String? = nil, machineID: String? = nil, focusInput: FocusInput) {
-        (self.id, focus) = (id, FocusCoordinator(machine: FocusMachine(input: focusInput)))
+    init(id: String = UUID().uuidString.lowercased(), workspaceID: String? = nil, machineID: String? = nil, focusInput: FocusInput, output: OutputLines? = nil) {
+        (self.id, focus, self.output) = (id, FocusCoordinator(machine: FocusMachine(input: focusInput)), output)
         self.workspaceID = workspaceID
         self.machineID = machineID ?? MachineRegistry.localID
     }
@@ -120,8 +129,8 @@ extension WindowState {
     }
 
     /// The state saved for one window.
-    convenience init(record: WindowRecord, focusInput: FocusInput) {
-        self.init(id: record.id, focusInput: focusInput)
+    convenience init(record: WindowRecord, focusInput: FocusInput, output: OutputLines? = nil) {
+        self.init(id: record.id, focusInput: focusInput, output: output)
         adopt(record)
     }
 

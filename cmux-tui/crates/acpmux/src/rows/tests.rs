@@ -633,3 +633,40 @@ proptest! {
         prop_assert_eq!(transcript_prompts(&log), row_prompts(&log));
     }
 }
+
+/// Leo, 2026-12-04 ("wtf happened with chat rendering HERE!?"): one list item,
+/// `- **The alarm** names the reason and has an owner.`, drew as an empty bullet `**` and a paragraph
+/// `The alarm** names...`. A background subagent's tool call (under `chat/toolu_...`, its spawn not
+/// seen yet) and a hook run came between two of the reply's chunks. The subagent's update is the
+/// child's (`SubagentTree::set_chat`), the hook run draws no row, and the item stays one row.
+#[test]
+fn a_reply_split_by_an_unseen_subagents_call_and_a_hook_run_stays_one_row() {
+    let mut tree = crate::subagents::SubagentTree::default();
+    tree.set_chat("chat");
+    let mut child = update(
+        3,
+        json!({"sessionUpdate": "tool_call", "toolCallId": "toolu_c", "title": "repo_diff",
+            "status": "pending", "_meta": {"claude": {"tool": "mcp__repo__repo_diff"}}}),
+    );
+    child.msg["params"]["sessionId"] = json!("chat/toolu_01B0");
+    let owner = tree.annotate(&mut child.msg["params"]);
+    assert_eq!(
+        owner.as_deref(),
+        Some("chat/toolu_01B0"),
+        "an unseen child's update is the child's"
+    );
+    let log = [
+        mux(1, "user_message", json!({"promptId": "p", "turnId": "t", "text": "go"})),
+        chunk(2, "What's changing:\n\n- **", None, Some("t.b.1")),
+        child,
+        update(4, json!({"sessionUpdate": "hook_run", "event": "PreToolUse", "exitCode": 0})),
+        chunk(5, "The alarm** names the reason and has an owner.", None, Some("t.b.1")),
+    ];
+    let table = RowTable::fold(&log);
+    assert_eq!(ids(table.rows()), ["prompt:p", "reply:t.b.1"]);
+    assert_eq!(
+        table.rows()[1].text,
+        "What's changing:\n\n- **The alarm** names the reason and has an owner."
+    );
+    assert!(table.rows()[1].head.streaming, "the reply streams on");
+}

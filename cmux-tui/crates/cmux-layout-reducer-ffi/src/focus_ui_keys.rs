@@ -9,7 +9,7 @@
 //! - `focus_ui_awaited_content`: an op tagged by `kind` (`awaited`,
 //!   `pageHoldKeeps`, `pageReady`).
 //! - `focus_ui_browser_chord`: `{key, chords?}` → `{chromeChord,
-//!   browserOnly, pageHistoryAction?}`.
+//!   browserOnly}`.
 //!
 //! Each state (`park`, `input`, `offer`) is the value the last answer gave;
 //! absent, a new one.
@@ -179,14 +179,10 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Option<Result<Vec<u8>
         b"focus_ui_awaited_content" => awaited(request),
         b"focus_ui_browser_chord" => {
             parse::<ChordRequest>(request).and_then(|ChordRequest { key, chords }| {
-                let mut answer = json!({
+                reply(json!({
                     "chromeChord": browser_chords::is_chrome_chord(&key),
                     "browserOnly": browser_chords::is_browser_only_chord(&key, &chords),
-                });
-                if let Some(action) = browser_chords::page_history_action(&key, &chords) {
-                    answer["pageHistoryAction"] = json!(action);
-                }
-                reply(answer)
+                }))
             })
         }
         _ => return None,

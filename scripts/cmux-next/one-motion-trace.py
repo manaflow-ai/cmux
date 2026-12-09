@@ -29,6 +29,7 @@ import argparse, glob, json, os, signal, subprocess, sys, tarfile, tempfile, tim
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_launch import LaunchError, launch_app  # noqa: E402
+import in_tree_mode  # noqa: E402
 import one_motion_plot  # noqa: E402
 from state_wait import wait_stable, wait_until  # noqa: E402
 from one_motion_series import summarize  # noqa: E402
@@ -318,7 +319,13 @@ def main():
     setup()
     wanted = set(filter(None, opts.motions.split(",")))
     plan = [(n, p, f) for n, p, f in motions() if not wanted or n in wanted]
+    # The page movers come from the trace's page rows (debug.motion's page sampler: a page's own window or layer-hosted
+    # root). In-tree pages (on by default) have neither, so a run in tree has no page mover, and says so.
+    in_tree = in_tree_mode.read(rpc)
+    if in_tree == "on":
+        print("page movers: none (in-tree pages: the page sampler reads no page window)", flush=True)
     report = {"tag": TAG, "macos": macos, "host": host, "content": opts.content, "gap_ms": opts.gap,
+              **in_tree_mode.record("keep", in_tree),
               "commit": os.environ.get("GITHUB_SHA") or subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True,
                                                                      text=True).stdout.strip(), "runs": []}
     for index in range(opts.rounds):

@@ -54,6 +54,11 @@ APP_TOKEN_EXEMPT = {
         "a manual nightly-next restore (#62726) under release-next: restores archived notes and verifies the public "
         "signed pair behind the R2 publish lease; its github.token holds only actions/contents: read, no App key"
     ),
+    "shadow-release-publisher": (
+        "a shadow run (#75046, RFD 0217) under the release environment: reads the nightly-next R2 keys to pick "
+        "the release from git and the manifest store and write the shadow feed; it writes nothing to a release "
+        "and sends no github.token"
+    ),
     "nightly-next-deltas": (
         "builds and uploads the nightly-next deltas after the feed with the Sparkle key and the nightly-next "
         "R2 keys; it writes nothing to a release and sends no github.token"

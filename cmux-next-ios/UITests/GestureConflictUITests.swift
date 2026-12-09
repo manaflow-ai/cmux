@@ -21,6 +21,7 @@ final class GestureConflictUITests: XCTestCase {
     /// the keyboard up and the composer where it is; only the text moves.
     @MainActor
     func testChat_ComposerLongDraft_DragDown_ScrollsText() {
+        Self.expectRolledBackDragClaim()
         let app = launch(demo: "kbd-chat")
         let field = openChatComposer(app)
         field.typeText(Self.longDraft)
@@ -30,6 +31,7 @@ final class GestureConflictUITests: XCTestCase {
     /// The agent chat as a workspace tab (the external dock under the toolbar).
     @MainActor
     func testWorkspaceChat_ComposerLongDraft_DragDown_ScrollsText() {
+        Self.expectRolledBackDragClaim()
         let app = launch(demo: "kbd-tab")
         let field = openChatComposer(app)
         field.typeText(Self.longDraft)
@@ -64,6 +66,7 @@ final class GestureConflictUITests: XCTestCase {
     /// so the next swipe down lowers the keyboard (the text keeps every drag until then).
     @MainActor
     func testChat_ComposerLongDraftAtTop_SwipeDown_LowersKeyboard() {
+        Self.expectRolledBackDragClaim()
         let app = launch(demo: "kbd-chat")
         let field = openChatComposer(app)
         field.typeText(Self.longDraft)
@@ -85,7 +88,8 @@ final class GestureConflictUITests: XCTestCase {
     // MARK: Back swipe: never from text being edited
 
     /// A rightward drag inside the terminal composer while editing moves the caret or selects;
-    /// the workspace's full-width back swipe (iOS 26 content pop) must not take it and leave.
+    /// neither the workspace's back swipe (left edge only, #74938) nor its sideways paging between
+    /// tabs (#75194) may take it and leave.
     @MainActor
     func testTerminal_ComposerEditing_SwipeRight_StaysInWorkspace() {
         let app = launch(demo: "ws-terminal-composer", env: ["CMUX_MOBILE_DEMO_COMPOSER": "short"])
@@ -113,8 +117,10 @@ final class GestureConflictUITests: XCTestCase {
         let from = field.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 220, dy: 0)), withVelocity: .fast,
                    thenHoldForDuration: 0.05)
-        // A pop would have animated the workspace away by now, and the drawer slid it aside.
-        Thread.sleep(forTimeInterval: 1.0)
+        // A pop or a page turn takes the workspace page away within a second; wait that long for it
+        // to go (and stop early if it does), then judge.
+        let left = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: page)
+        _ = XCTWaiter().wait(for: [left], timeout: 1.0)
         attach(app, "after-swipe-right")
         // The field may sit under its own edit menu after the drag selected text, so it is the
         // page and the field's place that tell, not whether a tap would reach the field.
@@ -125,6 +131,19 @@ final class GestureConflictUITests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// Rows 1, 2 and 3b of the gesture matrix are OPEN again: #73277 put the app back to
+    /// 2026-11-22, before `ComposerTextDragClaim`, so a drag down in a long chat draft lowers the
+    /// keyboard instead of scrolling the draft (Leo's 2026-11-23 report). The cell stays here and
+    /// is strict: when the drag claim comes back, the cell passes, this expectation fails, and the
+    /// change that brings it back removes this call and sets the rows to FIXED.
+    @MainActor
+    static func expectRolledBackDragClaim() {
+        let options = XCTExpectedFailure.Options()
+        options.isStrict = true
+        XCTExpectFailure("gesture matrix rows 1, 2, 3b: the chat composer's drag claim was rolled back by #73277",
+                         options: options)
+    }
 
     /// What the screen holds, for a failure message: the log shows it when the run's
     /// attachments cannot be read.
@@ -144,13 +163,16 @@ final class GestureConflictUITests: XCTestCase {
 
     @MainActor
     private func assertDragScrollsText(_ app: XCUIApplication, _ field: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        // Typing at the end leaves the draft scrolled to its bottom.
+        let top = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+        let bottom = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
+        // The draft must have text above the field to pull back in. A typed draft ends scrolled to
+        // its bottom, but a seeded one can open at its top (the terminal demo did on run
+        // 829f36371a66, so the drag below had nothing to scroll): one slow drag up takes it to its end.
+        bottom.press(forDuration: 0.05, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0.1)
         attach(app, "1-long-draft")
         let frameBefore = field.frame
         let textBefore = field.screenshot().pngRepresentation
         // Down inside the field, staying inside it: the reader pulls the draft's start into view.
-        let top = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
-        let bottom = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
         top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 0.1)
         attach(app, "2-after-drag")
         XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays up: the drag was the draft's scroll; \(state(app, field))", file: file, line: line)
@@ -170,7 +192,7 @@ final class GestureConflictUITests: XCTestCase {
         }
         XCTAssertTrue(field.waitForExistence(timeout: 10),
                       "the composer field; capsule exists=\(capsule.exists); \(state(app, field))")
-        field.tap() // the field, not the terminal behind it, takes the keyboard: it is being edited
+        field.tap() // the field takes the keyboard: it is being edited
         expect(app.keyboards.firstMatch, "exists == true", "the keyboard comes up")
         return field
     }

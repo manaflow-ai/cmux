@@ -14,8 +14,9 @@ import SwiftUI
 final class GridScrollTracker {
     /// Scroll offset (content offset plus the top inset).
     var offset: CGFloat = 0
-    /// The scroll view's top content inset and horizontal content offset
-    /// (both 0 for the full-screen grid): with `offset` they place the content.
+    /// The scroll view's top content inset beyond the top bar's band (its content is drawn up
+    /// over that band, `OverviewLayout.topEdgeBand`) and its horizontal content offset (both 0
+    /// for the full-screen grid): with `offset` they place the content.
     var insetTop: CGFloat = 0
     var offsetX: CGFloat = 0
 

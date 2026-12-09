@@ -21,7 +21,11 @@ set -uo pipefail
 
 root="$(git rev-parse --show-toplevel)"
 cd "$root" || exit 1
-work="$(mktemp -d "${TMPDIR:-/tmp}/dev-release-step.XXXXXX")"
+# On the work volume, not in a fleet step's small TMPDIR image (lib/build-scratch.sh): the
+# Release DerivedData goes in RUNNER_TEMP below.
+# shellcheck source=scripts/cmux-next/lib/build-scratch.sh
+source scripts/cmux-next/lib/build-scratch.sh
+work="$(cmux_next_build_scratch_dir dev-release-step)" || exit 1
 trap 'rm -rf -- "$work"' EXIT
 # The job's step scripts write GITHUB_ENV/GITHUB_OUTPUT; a fleet step has neither, so they go to files here
 # and GITHUB_ENV is read back after each step, as Actions does between steps.

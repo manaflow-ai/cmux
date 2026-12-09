@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Wait in the INTERNAL signer until this run's archive job hands off its archive.
 
-The signer job used to `needs: [archive, notes]`: it was placed on a Blacksmith Mac only after the
-archive ended (0.4-2 min of queue, runs 46232340084 and 46233472511, 2026-11-29) and then spent ~35 s
-on checkout, Xcode, asc, the key, the certificate and the profiles, all on the critical path. Now the
-signer starts with the run, does that setup while the archive builds, and this script returns as soon
-as the archive job's hand-off step has uploaded the archive artifact (artifacts are listable the
-moment upload-artifact ends, before the job itself completes).
+The signer job used to `needs: [archive, notes]`, then started with the run (2026-11-29) so its queue
+(0.4-2 min, runs 46232340084 and 46233472511) and ~35 s of setup overlapped the archive build. That
+held a paid Mac idle through the whole build: this wait took 528 s and 656 s (jobs 146323554333,
+146342343518, 2026-12-07). The signers now `needs: archive` again (not notes): this script returns at
+once on the archive artifact and gives the What to Test note its grace, which is all it waits for.
 
 Started from a JavaScript step (the workflow's actions/github-script), it reads this run's artifact
 list every 5 s with the job's runtime token: the artifact service download-artifact uses, outside the

@@ -1,0 +1,163 @@
+import AppKit
+import CoreText
+import CmuxNextDesign
+
+/// Shortcut plates drawn directly (no subviews), as Yab's field draws them (yab-palette-spec.md, KeyGlyphs at 13.5):
+/// one plate per key, each modifier its own (⌘K is ⌘ and K), on the quaternary fill with no edge, the legend in the
+/// muted ink. A single glyph or letter sits on a square plate; a word ("esc", "F12") gets side padding. Return, tab
+/// and delete print as the keyboard's glyphs (↩ ⇥ ⌫), escape as "esc" (``legend(_:)``). `keycaps` keeps the keys as
+/// the shortcut has them (↩, ⇥: what search and the ranker read); a chord's second stroke (⌘J then S) draws after a
+/// plain "then", never as a third plate of one shortcut.
+final class PaletteKeycapsView: NSView {
+    var keycaps: [String] = [] {
+        didSet {
+            guard keycaps != oldValue else { return }
+            invalidateIntrinsicContentSize()
+            needsDisplay = true
+        }
+    }
+
+    nonisolated override var isFlipped: Bool { true }
+
+    /// Plates as a 1 pt outline with no fill: Raycast's foot keys, on the glass pill (Lucas 2026-12-08). Off in rows.
+    var outlined = false {
+        didSet { if outlined != oldValue { needsDisplay = true } }
+    }
+    /// The outline's ink alpha (Raycast's foot keys: 16 % over the pill).
+    static let outlineAlpha: CGFloat = 0.16
+
+    /// The line the legends center on, in this view's coordinates; nil is the view's middle. A foot button sets it
+    /// to the foot's middle: the view's frame snaps to the window's pixel grid, which on a 1x screen moves the plate
+    /// half a point off the label's line when the foot and the plate differ in parity.
+    var legendMidY: CGFloat? {
+        didSet {
+            if legendMidY != oldValue { needsDisplay = true }
+        }
+    }
+
+    /// The legend's font: KeyGlyphs' letters, 13.5 medium.
+    static var font: NSFont { PaletteLayout.rowEmphasizedFont }
+
+    /// The legend a plate prints for `key`: the keyboard's glyph for return, tab and delete (KeyGlyphs draws those
+    /// as art), else what every other keycap in the app prints (`String.keycapLegend`: "esc", or the key itself).
+    static func legend(_ key: String) -> String {
+        switch key {
+        case "↩", "⏎", "↵", "⌅", "\r": "↩"
+        case "⇥", "\t": "⇥"
+        case "⌫", "\u{8}", "\u{7F}": "⌫"
+        case "⌦": "⌦"
+        default: key.keycapLegend
+        }
+    }
+
+    /// theme-scoped: read inside `performWithTheme` (draw) or for measuring.
+    private var attributes: [NSAttributedString.Key: Any] {
+        [.font: Self.font, .foregroundColor: Palette.textSecondary]
+    }
+
+    /// theme-scoped: read inside `performWithTheme` (draw) or for measuring.
+    private var thenAttributes: [NSAttributedString.Key: Any] {
+        [.font: PaletteLayout.rowFont, .foregroundColor: Palette.textTertiary]
+    }
+
+    /// What draws, left to right: each stroke's plates, a "then" between strokes.
+    private enum Piece: Equatable {
+        case cap(String)
+        case then
+    }
+
+    private var pieces: [Piece] {
+        keycaps.keycapStrokes.enumerated().flatMap { index, stroke in
+            (index == 0 ? [] : [Piece.then]) + stroke.map { Piece.cap(Self.legend($0)) }
+        }
+    }
+
+    /// A plate's width for `cap`: square for one glyph or letter, else its legend and the side padding.
+    func capWidth(_ cap: String) -> CGFloat {
+        let legend = Self.legend(cap)
+        let plate = PaletteLayout.keycapSize
+        guard legend.count > 1 else { return plate }
+        let text = (legend as NSString).size(withAttributes: attributes).width
+        return max(plate, ceil(text) + PaletteLayout.keycapPadding * 2)
+    }
+
+    private func width(_ piece: Piece) -> CGFloat {
+        switch piece {
+        case .cap(let legend): capWidth(legend)
+        case .then: ceil((PaletteStrings.keycapThen as NSString).size(withAttributes: thenAttributes).width) + PaletteLayout.keycapPadding * 2
+        }
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let pieces = pieces
+        guard !pieces.isEmpty else { return .zero }
+        return NSSize(width: pieces.map(width).reduce(0, +) + PaletteLayout.keycapGap * CGFloat(pieces.count - 1),
+                      height: PaletteLayout.keycapSize)
+    }
+
+    /// Where `text` draws in `rect` (flipped), on the pixel grid. Its ink is centered left to right. Up and down, a
+    /// symbol key (⌘ ⌥ ⇧ ↩, arrows) or a word ("esc") centers its own ink; single letters, digits and punctuation
+    /// center the font's capitals instead, so "," "'" "." and "_" keep their height on the line. The ink is the
+    /// glyphs' outlines, unrounded (#48512).
+    private func baseline(of text: String, in rect: NSRect, attributes: [NSAttributedString.Key: Any]) -> NSPoint {
+        let font = (attributes[.font] as? NSFont) ?? Self.font
+        // Measured from the baseline, y up.
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+        let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        let isSymbol = !text.isEmpty && text.unicodeScalars.allSatisfy {
+            $0.properties.generalCategory == .otherSymbol || $0.properties.generalCategory == .mathSymbol
+        }
+        let isWord = text.count > 1 && text.allSatisfy(\.isLetter)
+        let y = (isSymbol || isWord) && !ink.isEmpty ? rect.midY + ink.midY : rect.midY + font.capHeight / 2
+        let x = ink.isEmpty ? rect.midX - (text as NSString).size(withAttributes: attributes).width / 2 : rect.midX - ink.midX
+        return onDevicePixels(NSPoint(x: x, y: y))
+    }
+
+    /// `point` on the pixel grid of the context drawing now (the window's backing store, or a bitmap of
+    /// another scale such as a 2x snapshot of a 1x window), else of the window.
+    private func onDevicePixels(_ point: NSPoint) -> NSPoint {
+        guard let context = NSGraphicsContext.current?.cgContext else {
+            let scale = window?.backingScaleFactor ?? 2
+            return NSPoint(x: (point.x * scale).rounded() / scale, y: (point.y * scale).rounded() / scale)
+        }
+        let toDevice = context.userSpaceToDeviceSpaceTransform
+        let device = point.applying(toDevice)
+        return CGPoint(x: device.x.rounded(), y: device.y.rounded()).applying(toDevice.inverted())
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        var x: CGFloat = 0
+        let size = PaletteLayout.keycapSize
+        let y = (bounds.height - size) / 2
+        let radius = PaletteLayout.keycapCornerRadius
+        performWithTheme {
+            for piece in pieces {
+                let width = width(piece)
+                let rect = NSRect(x: x, y: y, width: width, height: size)
+                let legendRect = NSRect(x: x, y: (legendMidY ?? bounds.midY) - size / 2, width: width, height: size)
+                switch piece {
+                case .cap(let legend):
+                    if outlined {
+                        Palette.textPrimary.withAlphaComponent(Self.outlineAlpha).setStroke()
+                        let plate = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
+                        plate.lineWidth = 1
+                        plate.stroke()
+                    } else {
+                        // The quaternary fill of the muted ink (KeyGlyphs' `.quaternary`): the count badge's fill.
+                        Palette.badgeFill.setFill()
+                        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+                    }
+                    let attributes = attributes
+                    (legend as NSString).draw(with: NSRect(origin: baseline(of: legend, in: legendRect, attributes: attributes), size: .zero),
+                                              options: [], attributes: attributes)
+                case .then:
+                    let attributes = thenAttributes
+                    let text = PaletteStrings.keycapThen
+                    (text as NSString).draw(with: NSRect(origin: baseline(of: text, in: legendRect, attributes: attributes), size: .zero),
+                                            options: [], attributes: attributes)
+                }
+                x += width + PaletteLayout.keycapGap
+            }
+        }
+    }
+}

@@ -80,7 +80,8 @@ pub(super) mod exit {
 
 const HELP: &str = "\
 cmux ext: make a cmux extension and watch it change as you work.
-  cmux ext new NAME [--kind K] a working extension folder ./NAME on the SDK this cmux ships;
+  cmux ext new NAME [--kind K]
+                               a working extension folder ./NAME on the SDK this cmux ships;
                                K: sidebar (default, a sidebar section), session-info (a section
                                in an agent chat's Session Info), pane (a view in a tab),
                                newtab (a view over the New Tab composer, picked in tabs.newTabApp),
@@ -107,9 +108,19 @@ cmux ext: make a cmux extension and watch it change as you work.
                                warnings and a picture of the cmux window that shows it; exit 6
                                no picture. --record writes the scene (a widget: each declared size)
                                into DIR/preview/scenes.json; exit 9 when it cannot
+  cmux ext shot [DIR] --no-reload [--out PNG] [--json]
+                               a picture of the running instance as it is now (its live state,
+                               a counter mid-count): no build, no reload, no outline
   cmux ext add SOURCE [--no-install]
                                add someone's extension: a git URL, OWNER/NAME[@REF], a GitHub
-                               /tree/REF/PATH link, URL#PATH, or a folder; again to update it
+                               /tree/REF/PATH link, URL#PATH, or a folder; again to update it.
+                               It asks you to install it (a card in cmux); `ext dev` or `ext shot`
+                               in its own source folder takes it over and says how to go back
+  cmux apps install local/NAME
+                               install a loaded extension (a card in cmux asks you first);
+                               until then it loads as a preview. ext dev and ext add ask for you
+  cmux apps install github.com/OWNER/REPO
+                               install one from its repository the same way
   cmux ext share [DIR]         the link that adds yours (checks it is pushed and built); a
                                folder with no origin yet is published first (below)
   cmux ext search [WORDS]      extensions people tagged cmux-extension on GitHub
@@ -350,6 +361,7 @@ pub(super) fn parse(words: &[String]) -> Result<Request, String> {
             // One `ext dev --once` reload with no install card, plus where the picture goes.
             let mut out = None;
             let mut record = false;
+            let mut no_reload = false;
             let mut dev = vec!["dev".to_string(), "--once".into(), "--no-install".into()];
             let mut words = rest.iter();
             while let Some(word) = words.next() {
@@ -360,6 +372,7 @@ pub(super) fn parse(words: &[String]) -> Result<Request, String> {
                         _ => return Err(usage("--out needs a file path")),
                     },
                     "--record" => record = true,
+                    "--no-reload" => no_reload = true,
                     "--once" | "--keep" | "--remove-on-exit" | "--no-install" => {
                         return Err(usage(&format!(
                             "{word}: ext shot reloads once and installs nothing"
@@ -372,10 +385,15 @@ pub(super) fn parse(words: &[String]) -> Result<Request, String> {
                     _ => dev.push(word.clone()),
                 }
             }
+            if no_reload && record {
+                return Err(usage(
+                    "--record writes the scene a reload draws; --no-reload draws none (drop one)",
+                ));
+            }
             match parse(&dev)? {
                 Request::Dev(mut dev) => {
                     dev.every_size = record;
-                    Ok(Request::Shot(shot::ShotOptions { dev, out, record }))
+                    Ok(Request::Shot(shot::ShotOptions { dev, out, record, no_reload }))
                 }
                 _ => Err(usage("ext shot")),
             }
@@ -1208,7 +1226,7 @@ fn list_or_remove(global: &GlobalArgs, request: Request, json_out: bool) -> i32 
                 }
                 Ok(false) => {
                     eprintln!(
-                        "cmux: cmux ext dev did not load {app}; other apps: cmux apps remove {app}"
+                        "cmux: `cmux ext dev` did not load {app}; other apps: `cmux apps remove {app}`"
                     );
                     1
                 }

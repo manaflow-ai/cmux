@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import UiShellScenes
 import UiShellShootKit
 
 @testable import UiLayerHost
@@ -73,7 +74,28 @@ import UiShellShootKit
 // (`cmux-ci run --class light --script scripts/ci/run-swift-testing-suites.sh --arg Prototypes/UiLayerHost --display`);
 // it writes Prototypes/UiLayerHost/.build/ui-shell (the step's --artifact is that folder's shots.tar).
 @MainActor
-@Suite struct UiShellShootTests {
+// Serialized: every test opens, shows and hides windows in the one NSApp, and the shooter counts the windows a
+// scene made visible, so two tests at once take and hide each other's windows (the suite hung on cmux8, 7c24f6a).
+@Suite(.serialized) struct UiShellShootTests {
+    @Test func shotsAreOpaqueInEachAppearance() throws {
+        // A transparent 4x4 bitmap with one half-clear pixel: the copy has no clear pixel left.
+        let clear = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8,
+                                                  samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        clear.setColor(NSColor(deviceRed: 1, green: 1, blue: 1, alpha: 0.5), atX: 1, y: 1)
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let appearance = try #require(NSAppearance(named: name))
+            let opaque = try UiShellShooter.opaqueCopy(of: clear, backdrop: .windowBackgroundColor, appearance: appearance)
+            for x in 0..<4 {
+                for y in 0..<4 {
+                    #expect(opaque.colorAt(x: x, y: y)?.alphaComponent == 1, "\(name.rawValue) (\(x), \(y))")
+                }
+            }
+            let corner = try #require(opaque.colorAt(x: 0, y: 0)?.usingColorSpace(.deviceRGB))
+            #expect(name == .darkAqua ? corner.brightnessComponent < 0.5 : corner.brightnessComponent > 0.5)
+        }
+    }
+
     @Test func optionsParse() {
         let options = UiShellShootOptions.parse(arguments: ["host", "--shoot", "/tmp/out", "--scene", "tabs, keycaps"],
                                                 defaultThemes: URL(fileURLWithPath: "/themes"))

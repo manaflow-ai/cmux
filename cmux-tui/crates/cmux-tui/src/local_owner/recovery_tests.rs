@@ -21,6 +21,7 @@ pub(super) fn owner_spec(socket: PathBuf) -> OwnerSpec {
         chief_brains: None,
         websocket: None,
         carried_env: Vec::new(),
+        take_over_from: None,
     }
 }
 

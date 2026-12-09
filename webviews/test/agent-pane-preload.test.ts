@@ -35,10 +35,10 @@ describe.skipIf(!built)("agent pane page", () => {
   test("loads pane.js as one classic script and preloads nothing else", () => {
     const html = fs.readFileSync(page, "utf8");
     // Named by its content (pane.js?h=, agent-pane-styles.test.ts), the same URL in both places.
-    expect(html).toMatch(/<script src="pane\.js\?h=[0-9a-f]{16}"><\/script>/);
+    expect(html).toMatch(/<script defer src="pane\.js\?h=[0-9a-f]{16}"><\/script>/);
     expect(html).not.toContain('type="module"');
     expect(html).not.toContain("modulepreload");
-    const script = html.match(/<script src="(pane\.js\?h=[0-9a-f]{16})"><\/script>/)?.[1];
+    const script = html.match(/<script defer src="(pane\.js\?h=[0-9a-f]{16})"><\/script>/)?.[1];
     expect([...html.matchAll(/<link rel="preload"[^>]*>/g)].map((match) => match[0])).toEqual([
       `<link rel="preload" as="script" href="${script}" />`,
     ]);

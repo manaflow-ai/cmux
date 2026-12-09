@@ -110,7 +110,9 @@ describe("video header size", () => {
 describe("video tile shape", () => {
   test("its own shape within the bounds; the square when unknown", () => {
     expect(videoRatio({ width: 2880, height: 1800 })).toBe(1.6);
-    expect(videoRatio({ width: 1920, height: 1080 })).toBe(VIDEO_RATIO.max);
+    expect(videoRatio({ width: 1920, height: 1080 })).toBe(16 / 9);
+    expect(videoRatio({ width: 1406, height: 434 })).toBe(1406 / 434);
+    expect(videoRatio({ width: 5120, height: 1080 })).toBe(VIDEO_RATIO.max);
     expect(videoRatio({ width: 1080, height: 1920 })).toBe(VIDEO_RATIO.min);
     expect(videoRatio(undefined)).toBe(1);
   });

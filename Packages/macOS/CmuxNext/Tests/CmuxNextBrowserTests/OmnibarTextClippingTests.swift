@@ -36,7 +36,6 @@ struct OmnibarTextClippingTests {
         PageInfoIndicator(symbol: PageInfoIndicator.fileSymbol, label: .file, isTriggerable: true),
         PageInfoIndicator(symbol: PageInfoIndicator.notSecureSymbol, label: .notSecure, isTriggerable: true),
         PageInfoIndicator(symbol: PageInfoIndicator.dangerousSymbol, label: .dangerous, tone: .danger, isTriggerable: true),
-        PageInfoIndicator(symbol: PageInfoIndicator.productSymbol, label: .product, isTriggerable: true),
         PageInfoIndicator(symbol: PageInfoIndicator.searchSymbol, label: .keyword("Search Google"), isTriggerable: false),
     ]
 

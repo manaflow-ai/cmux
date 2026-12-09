@@ -87,7 +87,9 @@ pub(super) fn decide(
                     ),
                     json!({"scope": "machine", "selector": selector}),
                 );
-                refusal["retryable"] = json!(true);
+                if let Some(fields) = refusal.as_object_mut() {
+                    fields.insert("retryable".to_owned(), json!(true));
+                }
                 return Route::Refused(refusal);
             }
             return Route::Refused(error(

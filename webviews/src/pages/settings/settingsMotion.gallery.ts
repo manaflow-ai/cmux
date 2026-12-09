@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
 // The Settings motions that change the list's height on purpose, measured apart from
-// pages.settings (whose layout-shift limit stays 0): search filtering collapses rows in place,
+// pages.settings (whose layout-shift limit stays 0): search filtering hides rows in place, at once,
 // a cleared scope override removes its line, and the states in settings.gallery's
 // heightChangingVariants open or drop content above rows. Their layout shift is recorded, not gated at 0.
 import { settingsPageEntry, type SettingsPageVariant } from "../../gallery/format";
@@ -10,13 +10,14 @@ const variants: Record<string, SettingsPageVariant> = {
   ...heightChangingVariants,
   "play-search": {
     section: "general",
-    note: "Typing a search: rows outside it collapse in place (height and opacity), nothing jumps.",
+    note: "Typing a search: rows outside it hide in place at once, with no motion (keys change it many times a minute).",
     play: async (ctx) => {
       await ctx.type("tab", { selector: "[data-settings-search]" });
       await ctx.waitFor(() => ctx.document.querySelector("[data-search-results]"));
       await ctx.type(" bar", { selector: "[data-settings-search]" });
       await ctx.press("Escape");
-      await ctx.waitFor(() => ctx.document.querySelector("[data-section]:not(.result-section)"));
+      // The category page shows again (it stays mounted, hidden, while a search shows).
+      await ctx.waitFor(() => ctx.document.querySelector("[data-category-page][data-shown] [data-section]"));
     },
   },
   "play-override-reset": {

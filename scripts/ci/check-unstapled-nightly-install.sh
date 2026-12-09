@@ -37,7 +37,7 @@ hdiutil detach "$mnt" -force >/dev/null 2>&1 || true
 xattr -w com.apple.quarantine "0081;$(printf '%x' "$(date +%s)");Safari;" "$app"
 step "codesign" codesign --verify --deep --strict "$app"
 out="$(spctl -a -vv --type execute "$app" 2>&1)"; rc=$?; echo "$out"
-if [ "$rc" = 0 ] && grep -Fq 'source=Notarized Developer ID' <<<"$out"; then echo "PASS app Gatekeeper (notarized, online)"; pass=$((pass+1)); else echo "FAIL app Gatekeeper"; fail=$((fail+1)); fi
+if [ "$rc" = 0 ] && grep -Fq 'source=Notarized Developer ID' < <(printf '%s\n' "$out"); then echo "PASS app Gatekeeper (notarized, online)"; pass=$((pass+1)); else echo "FAIL app Gatekeeper"; fail=$((fail+1)); fi
 step "syspolicy_check distribution" syspolicy_check distribution "$app"
 
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"

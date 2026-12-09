@@ -3,6 +3,11 @@ use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::process::{Command, Stdio};
 
+/// A carry with no lane-data roots left out: what a move without registered lane data reads.
+fn snapshot(exec: Exec<'_>, top: &Path, local: bool) -> Result<Carry> {
+    snapshot_excluding(exec, top, local, &[])
+}
+
 /// Runs a fixed script on this machine, as `run/session_move.rs`'s `run_here` does.
 fn here(script: &str, input: &[u8]) -> Result<RemoteOut> {
     let mut child = Command::new("/bin/sh")
@@ -373,15 +378,27 @@ fn intent_modes_survive_target_configuration_and_sparse_cones() {
 }
 
 #[test]
+fn intent_paths_keep_unicode_and_line_breaks() {
+    check_intent_path(std::ffi::OsString::from("intent-é\nfile"));
+}
+
+// APFS rejects invalid UTF-8 before Git or carry can read the fixture. Keep the
+// byte-preservation case on Linux, alongside the portable newline/Unicode case.
+#[cfg(target_os = "linux")]
+#[test]
 fn intent_paths_keep_non_utf8_bytes_and_line_breaks() {
     use std::os::unix::ffi::OsStringExt as _;
+    check_intent_path(std::ffi::OsString::from_vec(b"intent-\xff\nfile".to_vec()));
+}
+
+fn check_intent_path(name: std::ffi::OsString) {
     let src = tempfile::tempdir().unwrap();
     let dst = tempfile::tempdir().unwrap();
     repo(src.path());
-    let name = std::ffi::OsString::from_vec(b"intent-\xff\nfile".to_vec());
     std::fs::write(src.path().join(&name), b"intent bytes\n").unwrap();
     assert!(
-        Command::new("git")
+        Command::new("nice")
+            .args(["-n", "19", "git"])
             .args(["add", "-N", "--"])
             .arg(&name)
             .current_dir(src.path())
@@ -396,7 +413,8 @@ fn intent_paths_keep_non_utf8_bytes_and_line_breaks() {
     let out = apply(dst.path(), &carry);
     assert!(out.ok, "{}", out.stderr);
     let entries = |dir: &Path| {
-        let out = Command::new("git")
+        let out = Command::new("nice")
+            .args(["-n", "19", "git"])
             .args(["ls-files", "--stage", "-z"])
             .current_dir(dir)
             .output()
@@ -468,6 +486,47 @@ fn recover_owned_fixture(dir: &Path, out: &RemoteOut) {
             .unwrap()
             .success()
     );
+}
+
+#[test]
+fn recovery_archive_keeps_files_and_directory_headers_without_recursing() {
+    use std::collections::BTreeSet;
+    let src = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    repo(src.path());
+    sh(
+        src.path(),
+        "mkdir -p directory/deep && printf original > directory/deep/file && nice -n 19 git add directory && nice -n 19 git commit -qm directory",
+    );
+    sh(
+        src.path(),
+        "printf carried > kept.txt && printf carried > directory/deep/file && nice -n 19 git add kept.txt directory/deep/file",
+    );
+    let carry = snapshot(&here, src.path(), true).unwrap();
+    sh(dst.path(), &format!("nice -n 19 git clone -q --branch lane/t {} .", src.path().display()));
+    std::fs::write(dst.path().join("directory/target-only"), b"untouched").unwrap();
+    let write = "if ! git -c core.fsmonitor=false -c core.symlinks=true -C \"$top\" apply --binary --whitespace=nowarn \"$s/patch\"; then";
+    let failing = APPLY_SCRIPT
+        .replace(write, &format!("retain_recovery\n{write}"))
+        .replace("if ! mv -- \"$real.lock\" \"$real\"; then", "if ! false; then");
+    assert_ne!(failing, APPLY_SCRIPT);
+    let out = here(&failing, &apply_input(&dst.path().to_string_lossy(), &carry).unwrap()).unwrap();
+    assert!(!out.ok, "{}", out.stderr);
+    let archive = recovery_archive(&out);
+    let mut tar = tar::Archive::new(std::fs::File::open(&archive).unwrap());
+    let names: BTreeSet<_> =
+        tar.entries().unwrap().map(|entry| entry.unwrap().path().unwrap().into_owned()).collect();
+    for expected in ["kept.txt", "directory/deep/file", "directory", "directory/deep"] {
+        assert!(names.contains(Path::new(expected)), "missing {expected}: {names:?}");
+    }
+    assert!(
+        !names.contains(Path::new("directory/target-only")),
+        "backup must not recurse into unrelated target files"
+    );
+    assert_eq!(std::fs::read(dst.path().join("kept.txt")).unwrap(), b"one\n");
+    assert_eq!(std::fs::read(dst.path().join("directory/deep/file")).unwrap(), b"original");
+    assert_eq!(std::fs::read(dst.path().join("directory/target-only")).unwrap(), b"untouched");
+    std::fs::remove_dir_all(archive.parent().unwrap()).unwrap();
 }
 
 #[test]
@@ -1285,4 +1344,94 @@ fn an_edit_of_the_same_size_in_the_second_the_file_was_indexed_is_carried() {
     let carry = snapshot(&here, src.path(), true).unwrap();
     assert_eq!(carry.files, 1, "the edit is carried");
     assert!(String::from_utf8_lossy(&carry.patch).contains("+two"));
+}
+
+#[test]
+fn registered_untracked_data_uses_only_its_own_transfer() {
+    let src = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    repo(src.path());
+    sh(
+        src.path(),
+        "mkdir -p data/nested data-other target && printf 'large' >data/nested/file && printf 'carry' >data-other/file && printf 'ignored' >target/cache && printf 'edit' >>kept.txt",
+    );
+    let roots = vec!["data".to_owned(), "target".to_owned()];
+    let pruned = |script: &str, input: &[u8]| {
+        let out = here(script, input)?;
+        if script == LIST_EXCLUDING_SCRIPT && out.ok {
+            let names = decode(out.stdout.lines().nth(1).unwrap()).unwrap();
+            assert!(!names.split(|b| *b == 0).any(|name| in_data_root(name, b"data")));
+        }
+        Ok(out)
+    };
+    let carry = snapshot_excluding(&pruned, src.path(), true, &roots).unwrap();
+    assert_eq!(carry.files, 2, "tracked edit and similarly named untracked sibling");
+    assert!(carry.left_out.is_empty());
+    sh(dst.path(), &format!("git clone -q --branch lane/t {} .", src.path().display()));
+    let out = apply(dst.path(), &carry);
+    assert!(out.ok, "{}", out.stderr);
+    assert!(!dst.path().join("data").exists());
+    assert!(!dst.path().join("target").exists());
+    assert_eq!(std::fs::read(dst.path().join("data-other/file")).unwrap(), b"carry");
+    assert!(src.path().join("data/nested/file").exists());
+}
+
+#[test]
+fn registered_roots_refuse_all_tracked_ownership_states_before_patch_read() {
+    for state in ["unchanged", "staged-add", "staged-delete", "unstaged-edit", "intent"] {
+        let src = tempfile::tempdir().unwrap();
+        repo(src.path());
+        sh(src.path(), "mkdir data && printf 'original' >data/file");
+        match state {
+            "staged-add" => {
+                sh(src.path(), "git add data/file");
+            }
+            "intent" => {
+                sh(src.path(), "git add -N data/file");
+            }
+            _ => {
+                sh(src.path(), "git add data/file && git commit -qm data");
+                match state {
+                    "staged-delete" => {
+                        sh(src.path(), "git rm -q data/file");
+                    }
+                    "unstaged-edit" => {
+                        sh(src.path(), "printf 'changed' >data/file");
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let index = std::fs::read(src.path().join(".git/index")).unwrap();
+        let no_patch = |script: &str, input: &[u8]| {
+            assert_ne!(script, PATCH_SCRIPT, "ownership must reject before content reads");
+            here(script, input)
+        };
+        let error = snapshot_excluding(&no_patch, src.path(), true, &["data".into()])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("tracked or staged"), "{state}: {error}");
+        assert_eq!(std::fs::read(src.path().join(".git/index")).unwrap(), index, "{state}");
+    }
+}
+
+#[test]
+fn registered_data_path_matching_is_literal_and_component_bounded() {
+    assert!(in_data_root(b"data/child", b"data"));
+    assert!(in_data_root(b"data", b"data"));
+    assert!(!in_data_root(b"data-other/child", b"data"));
+    assert!(in_data_root(b"data/non-utf8-\xff", b"data"));
+    let src = tempfile::tempdir().unwrap();
+    repo(src.path());
+    sh(
+        src.path(),
+        "mkdir -p ':(glob)**' 'with space [*]' && printf 'data' >':(glob)**/file' && printf 'data' >'with space [*]/file' && ln -s /does-not-exist ':(glob)**/symlink'",
+    );
+    let carry =
+        snapshot_excluding(&here, src.path(), true, &[":(glob)**".into(), "with space [*]".into()])
+            .unwrap();
+    assert_eq!(carry.files, 0, "pathspec-like root must not select all tracked files");
+    for invalid in ["", "/data", "../data", "data/../other", "data/", "data//other"] {
+        assert!(snapshot_excluding(&here, src.path(), true, &[invalid.into()]).is_err());
+    }
 }

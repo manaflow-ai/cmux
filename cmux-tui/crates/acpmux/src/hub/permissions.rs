@@ -192,6 +192,22 @@ impl Hub {
             self.respond_answer(&session, &child, id, result, again).await;
             return;
         }
+        // ACP form elicitation (Antigravity's ask_question, MCP forms): asked
+        // through the same permission path (`hub/elicitation.rs`).
+        if m == super::elicitation::METHOD {
+            let result = self
+                .handle_elicitation_create(
+                    &session,
+                    params.unwrap_or(Value::Null),
+                    epoch,
+                    turn_id,
+                    Some(&id),
+                    host_incarnation.as_deref(),
+                )
+                .await;
+            self.respond_answer(&session, &child, id, result, again).await;
+            return;
+        }
         // acpmux's Claude Code backend asks whether its PreToolUse gate lets a tool call run
         // (`policy_gate.rs`).
         if m == crate::claude_stdio::TOOL_GATE {
@@ -221,6 +237,35 @@ impl Hub {
                 )
                 .await;
             self.respond_answer(&session, &child, id, Ok(result), again).await;
+            return;
+        }
+        // The Cloud v2 bridge asks which connections this Mac has and for one's credential, to
+        // send it with a Cloud start as the Mac app does for the first Cloud
+        // (`agent_credentials.rs`; cloud-ts/apps/cmux-bridge/src/model-login.ts). Only the bridge
+        // that ships beside this binary, on its own pipe, is answered: every other harness, and
+        // the socket short of the person's proof (`server/connections.rs` `reads_token`), is not.
+        if m == method::MUX_CONNECTIONS || m == method::MUX_CONNECTIONS_CREDENTIAL {
+            let harness = session.read_meta(|meta| meta.harness.clone());
+            let bundled = harness == crate::config::CLOUD_V2_PROFILE
+                && self
+                    .config
+                    .read()
+                    .await
+                    .harnesses
+                    .get(&harness)
+                    .is_some_and(|profile| crate::config::bundled_cloud_v2(&profile.argv));
+            let result = if bundled {
+                crate::server::connections::handle(
+                    &self,
+                    crate::server::Origin::Local,
+                    &m,
+                    &params.unwrap_or(Value::Null),
+                )
+                .await
+            } else {
+                Err(RpcError::method_not_found(&m))
+            };
+            let _ = child.respond(id, result).await;
             return;
         }
         // ACP file-system methods: the harness delegates reads and writes to
@@ -265,7 +310,7 @@ impl Hub {
         self.journal_notices(session)?;
         // The remote floor: never through a symlink, the question names the
         // resolved path, and only that file is written (`write_approved`).
-        let web_turn = Self::web_turn(session);
+        let web_turn = self.held_web_turn(session);
         if web_turn {
             path = super::remote_floor::write_target(&path)
                 .map_err(|e| RpcError::new(-32000, format!("write refused: {e}")))?;
@@ -346,7 +391,7 @@ impl Hub {
         }
         // The remote floor: a Web turn judges, asks about and reads the
         // resolved file; outside its folder it asks first.
-        let target = if Self::web_turn(session) {
+        let target = if self.held_web_turn(session) {
             let t = super::remote_floor::read_target(&path, &session.read_meta(|m| m.cwd.clone()));
             if let Some(t) = &t {
                 path.clone_from(&t.real);
@@ -591,7 +636,7 @@ impl Hub {
                 .is_some();
             let answered = shell_reads || super::approval_review::policy_answers(policy, kind);
             if super::approval_review::eligible(policy, rule_decided, answered, needs_person)
-                && !Self::web_turn(session)
+                && !self.held_web_turn(session)
             {
                 Some(super::approval_review::review(&request, &meta.cwd).await)
             } else {
@@ -618,8 +663,10 @@ impl Hub {
             }
             // The remote floor (`remote_floor.rs`): a Web turn whose mode left
             // the asking table is cancelled, and nothing in it approves itself.
-            let web_turn = Self::web_turn(session);
-            if web_turn && let Some(reason) = self.remote_floor_breach(session) {
+            let web_turn = self.held_web_turn(session);
+            if Self::web_turn(session)
+                && let Some(reason) = self.remote_floor_breach(session)
+            {
                 self.append(session,"mux","permission_auto",json!({"permissionId":uuid::Uuid::now_v7().to_string(),"request":request,"cancelled":true,"reason":reason}));
                 drop(state);
                 drop(cfg);
@@ -700,7 +747,7 @@ impl Hub {
             let chat_option = if state.chat_allowed
                 && !denied
                 && rule != Some(super::rules::RuleDecision::Ask)
-                && session.turn().is_some_and(|t| t.control != Control::Web)
+                && self.turn_as_local(session)
                 && super::permission_groups::eligible(&request)
             {
                 super::permission_groups::option(&request, "allow_once")
@@ -960,10 +1007,11 @@ impl Hub {
         answerer: super::person::Answerer<'_>,
         control: Control,
     ) -> Result<(), RpcError> {
-        // The Web's asking rule, checked here at the answer, where its option
-        // and proof are known (`Hub::web_answer_check`); the prompt's own
-        // checks below run again under its lock.
-        if control == Control::Web {
+        // The Web's asking rule, checked here at the answer, where its option and proof are known
+        // (`Hub::web_answer_check`); the prompt's own checks below run again under its lock. The
+        // owner's phone with Full access answers as the Mac app does (T45, `owner_phone_as_app`).
+        let web = self.held_to_web(control, answerer.device);
+        if web {
             let (narrows, proved) = {
                 let state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
                 state.pending.get(permission_id).map_or((false, false), |p| {
@@ -1024,16 +1072,13 @@ impl Hub {
                 }
                 let kind = offered[0]["kind"].as_str();
                 // A Web answer allows once or denies once: never a lasting grant.
-                if control == Control::Web && !matches!(kind, Some("allow_once" | "reject_once")) {
+                if web && !matches!(kind, Some("allow_once" | "reject_once")) {
                     return Err(super::web_control::lasting_grant_refused(kind.unwrap_or("?")));
                 }
                 let is_reject = matches!(kind, Some("reject_once" | "reject_always"));
                 // A remote browser cannot trust a folder on this machine
                 // (`acp.trust.set` is refused for it too, `remote_guard.rs`).
-                if control == Control::Web
-                    && !is_reject
-                    && super::questions::trust_cwd(&p.request).is_some()
-                {
+                if web && !is_reject && super::questions::person_card(&p.request) {
                     return Err(RpcError::invalid_params(
                         "trust.web_cannot_answer: trust the folder in the app or the CLI",
                     )
@@ -1083,7 +1128,7 @@ impl Hub {
                     && answered_by.is_some()
                     && answers.is_some()
                     && p.ancestor_may_answer
-                    && super::questions::trust_cwd(&p.request).is_none()
+                    && !super::questions::person_card(&p.request)
                     && option_id.as_deref().is_some_and(|o| {
                         option_kind(p.request["options"].as_array().map_or(&[], Vec::as_slice), o)
                             == Some("allow_once")
@@ -1223,8 +1268,7 @@ impl Hub {
     ) {
         let key = super::permission_groups::AgentRequestKey::new(host_incarnation, agent_request);
         let mut state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
-        state.active_requests.remove(&key);
-        state.cancelled_requests.remove(&key);
+        state.finish_request(key);
     }
 
     /// Withdraw the pending prompt raised by one agent request. Cancellation
@@ -1248,9 +1292,7 @@ impl Hub {
                 })
                 .map(|(id, _)| id.clone());
             let Some(id) = id else {
-                if state.active_requests.contains(&key) {
-                    state.cancelled_requests.insert(key);
-                }
+                state.withdraw_unasked(key);
                 return;
             };
             state.settled.remember(&id, None, &json!({"outcome": "cancelled"}));
@@ -1488,146 +1530,7 @@ fn remember_stderr(tail: &mut std::collections::VecDeque<String>, clean: &str) {
 }
 
 #[cfg(all(test, acpmux_tests_hub))]
-mod stderr_tests {
-    /// Each raw line through one session's stream into its tail, as `Inbound::Stderr` does.
-    fn feed(lines: &[String]) -> Vec<String> {
-        let mut stream = crate::hub::session::SessionStderr::default();
-        let mut tail = std::collections::VecDeque::new();
-        for line in lines {
-            super::remember_stderr(
-                &mut tail,
-                &stream.clean_line((1, crate::agent::StderrPipe::Stderr), line),
-            );
-        }
-        tail.into_iter().collect()
-    }
-
-    #[test]
-    fn a_long_payload_neither_grows_the_tail_nor_hides_later_lines() {
-        let mut lines = vec!["\x1bPstart".to_owned()];
-        lines.extend(std::iter::repeat_n("A".repeat(4096), 1000));
-        lines.push(format!("{}\x1b\\", "B".repeat(5000)));
-        lines.push("error: request timed out".to_owned());
-        assert_eq!(feed(&lines), vec!["error: request timed out"]);
-    }
-
-    #[test]
-    fn a_long_line_keeps_the_control_it_ends_in() {
-        // The opener sits past where the tail cuts a line: the lines after it are still payload.
-        let lines = [
-            format!("{} \x1b]8;;https://x", "w".repeat(4100)),
-            "leaked payload".to_owned(),
-            "end\x07error: request timed out".to_owned(),
-        ];
-        let tail = feed(&lines);
-        assert!(tail.iter().all(|line| !line.contains("leaked")), "{tail:?}");
-        assert_eq!(tail.last().map(String::as_str), Some("error: request timed out"));
-        // A DCS closed and an OSC opened late in a long line: a BEL on the next line ends the OSC.
-        let lines = [
-            format!("\x1bP{}\x1b\\\x1b]title", "d".repeat(5000)),
-            "\x07error: request timed out".to_owned(),
-        ];
-        assert_eq!(feed(&lines), vec!["error: request timed out"]);
-    }
-
-    #[test]
-    fn a_turn_boundary_keeps_the_open_control() {
-        // The tail is cleared at each turn; the stream is not, so a payload that runs into the
-        // next turn stays hidden.
-        let mut stream = crate::hub::session::SessionStderr::default();
-        let mut tail = std::collections::VecDeque::new();
-        super::remember_stderr(
-            &mut tail,
-            &stream.clean_line((1, crate::agent::StderrPipe::Stderr), "\x1bPsecret"),
-        );
-        tail.clear();
-        super::remember_stderr(
-            &mut tail,
-            &stream.clean_line((1, crate::agent::StderrPipe::Stderr), "leaked payload"),
-        );
-        super::remember_stderr(
-            &mut tail,
-            &stream.clean_line(
-                (1, crate::agent::StderrPipe::Stderr),
-                "\x1b\\error: request timed out",
-            ),
-        );
-        assert_eq!(tail.into_iter().collect::<Vec<_>>(), vec!["error: request timed out"]);
-    }
-
-    #[test]
-    fn an_old_agents_late_line_keeps_its_open_control_however_many_agents_followed() {
-        let mut stream = crate::hub::session::SessionStderr::default();
-        let mut tail = std::collections::VecDeque::new();
-        super::remember_stderr(
-            &mut tail,
-            &stream.clean_line((1, crate::agent::StderrPipe::Stderr), "\x1bPsecret"),
-        );
-        for generation in 2..10 {
-            super::remember_stderr(
-                &mut tail,
-                &stream.clean_line((generation, crate::agent::StderrPipe::Stderr), "ok"),
-            );
-        }
-        super::remember_stderr(
-            &mut tail,
-            &stream.clean_line((1, crate::agent::StderrPipe::Stderr), "late payload"),
-        );
-        assert!(tail.iter().all(|line| !line.contains("payload")), "{tail:?}");
-        // Its open control lasts until its own terminator, even after it exited.
-        assert_eq!(stream.clean_line((1, crate::agent::StderrPipe::Stderr), "\x1b\\done"), "done");
-    }
-
-    #[test]
-    fn many_agents_left_inside_a_control_never_free_an_older_ones_state() {
-        let mut stream = crate::hub::session::SessionStderr::default();
-        let err = |generation| (generation, crate::agent::StderrPipe::Stderr);
-        for generation in 1..200 {
-            assert_eq!(stream.clean_line(err(generation), "\x1bPsecret"), "");
-        }
-        assert_eq!(stream.clean_line(err(1), "late payload"), "");
-        assert_eq!(stream.clean_line(err(1), "\x1b\\shown"), "shown");
-    }
-
-    #[test]
-    fn an_agents_stdout_notes_are_their_own_stream() {
-        let mut stream = crate::hub::session::SessionStderr::default();
-        let out = (1, crate::agent::StderrPipe::Stdout);
-        let err = (1, crate::agent::StderrPipe::Stderr);
-        assert_eq!(stream.clean_line(out, "[non-json stdout] \x1bPsecret"), "[non-json stdout]");
-        assert_eq!(stream.clean_line(err, "error: on stderr"), "error: on stderr");
-        assert_eq!(stream.clean_line(out, "[non-json stdout] more payload"), "");
-        assert_eq!(stream.clean_line(out, "[non-json stdout] \x1b\\shown"), "shown");
-    }
-
-    #[test]
-    fn a_new_agent_starts_a_new_stream() {
-        // The old agent left a control open; the agent that replaced it starts clean, and a late
-        // line of the old one stays in the old one's stream.
-        let mut stream = crate::hub::session::SessionStderr::default();
-        let mut tail = std::collections::VecDeque::new();
-        super::remember_stderr(
-            &mut tail,
-            &stream.clean_line((1, crate::agent::StderrPipe::Stderr), "\x1bPsecret"),
-        );
-        super::remember_stderr(
-            &mut tail,
-            &stream.clean_line((2, crate::agent::StderrPipe::Stderr), "error: request timed out"),
-        );
-        super::remember_stderr(
-            &mut tail,
-            &stream.clean_line((1, crate::agent::StderrPipe::Stderr), "late payload"),
-        );
-        assert_eq!(tail.into_iter().collect::<Vec<_>>(), vec!["error: request timed out"]);
-    }
-
-    #[test]
-    fn stderr_resets_do_not_evict_the_explanation() {
-        let mut lines = vec!["\x1b[31mERROR failed to refresh models\x1b[0m".to_owned()];
-        lines.extend(std::iter::repeat_n("\x1b[0m".to_owned(), 8));
-        assert_eq!(feed(&lines), vec!["failed to refresh models"]);
-    }
-}
+mod stderr_tests;
 
 /// The fixed base a remote-origin harness starts from
 /// (`agent::host_environment`: HOME, SHELL, locale, ...).

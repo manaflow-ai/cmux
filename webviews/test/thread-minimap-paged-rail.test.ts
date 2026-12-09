@@ -222,6 +222,10 @@ await requireBrowserLane("thread-minimap-paged-rail.test.ts", async () => {
         const lit = litTicks.map((tick) => Number(tick.dataset.tick));
         return {
           top: node ? node.getBoundingClientRect().top - view.top : undefined,
+          // Whether a px of the prompt's own box is in the view: only then its tick is lit.
+          inView: node
+            ? node.getBoundingClientRect().bottom > view.top && node.getBoundingClientRect().top < view.bottom
+            : false,
           lit,
           label: litTicks[0]?.getAttribute("aria-label"),
           atEnd: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2,
@@ -331,15 +335,21 @@ await requireBrowserLane("thread-minimap-paged-rail.test.ts", async () => {
           report.clickFar = { ...clickFar, farPrompt };
           results.clickFar = holds(clickFar, farPrompt);
 
-          // 4. The last tick brings the reader back to the end of the chat, its prompt lit. The last
-          // prompt sits at the chat's end, so the view stops at the bottom, not on the landing line.
+          // 4. The last tick brings the reader back to the end of the chat. The last prompt sits at the
+          // chat's end, so the view stops at the bottom, not on the landing line; its tick is lit while
+          // the prompt is in the view, and not once a long reply has pushed it above. A reply that
+          // streams grows by the clock: once it is long enough under the prompt, the prompt lands on
+          // the landing line as any other does, and the view is not at the bottom.
           const lastIndex = (await tickCount(page)) - 1;
           const lastPrompt = await namedBy(page, scenario, lastIndex);
           await click(page, lastIndex);
           await settle(page, 1_000);
           const last = await where(page, scenario, lastPrompt);
           report.last = { ...last, lastPrompt };
-          results.last = last.atEnd && lastPrompt !== undefined && last.lit.includes(lastPrompt);
+          results.last =
+            (last.atEnd || (scenario.stream === true && landed(last))) &&
+            lastPrompt !== undefined &&
+            last.lit.includes(lastPrompt) === last.inView;
 
           // 5. A drag down from far up, across held rows after the history read in.
           const downFrom = scenario.mine ? 10 : 80;

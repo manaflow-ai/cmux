@@ -34,6 +34,26 @@ public final class TerminalBenchProbe: @unchecked Sendable {
 
     public init() {}
 
+    /// The one screen this probe measures, once named (``measure(only:)``); weak, and still the only one
+    /// after it goes (`isBound`).
+    private weak var onlyScreen: AnyObject?
+    private var isBound = false
+
+    /// Counts the bytes and frames of `screen` alone. Another screen alive in the same process (a test
+    /// suite's beside the probe's own, all in one test process) then adds nothing to its counts. A probe
+    /// that names none (the benches, which show one screen) counts every screen's.
+    public func measure(only screen: AnyObject) {
+        lock.withLock {
+            onlyScreen = screen
+            isBound = true
+        }
+    }
+
+    /// Whether `screen`'s bytes and frames count (``measure(only:)``).
+    public func counts(_ screen: AnyObject) -> Bool {
+        lock.withLock { !isBound || onlyScreen === screen }
+    }
+
     /// The screen's rows as text (trailing blanks trimmed, scrollback first), read from the
     /// terminal on demand. The terminal screen sets it at its first presented frame while the
     /// probe is active; the agent CLI hybrid bench compares it with the Mac's screen.

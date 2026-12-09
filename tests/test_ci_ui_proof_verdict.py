@@ -22,6 +22,13 @@ import urllib.parse
 import zlib
 from pathlib import Path
 from unittest import mock
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -248,7 +255,7 @@ class RecordTest(unittest.TestCase):
             (out / "after" / "light.png").write_bytes(png(2, 2))
             rec = u.build_record(out, repo="o/r", pr=7, head=HEAD, suite="mac-flows")
             self.assertEqual(rec["runs"][0]["result"], "pass")
-            self.assertNotIn("note", rec["runs"][0])
+            self.assertTrue(rec["runs"][0]["note"].startswith("unverified"))  # no text.json: not read, not failed
 
 
     def test_a_look_that_built_the_swift_app_records_mac_flows_the_app_gate_reads(self) -> None:
@@ -257,6 +264,79 @@ class RecordTest(unittest.TestCase):
         self.assertIn(u.suite_of(plan), u.suites_for("app"))
         self.assertEqual(u.suite_of({"layers": ["web", "rust"], "build": {"Swift": ["x.swift"]}}), "gui-flows")
         self.assertEqual(u.suite_of({"layers": ["web"]}), "web-flows")
+
+
+class LoadFailureTest(unittest.TestCase):
+    """A look whose after shot is the app's error screen is a fail that says why (cmux#72893: a Vite overlay,
+    `Failed to resolve import`, was recorded as `pass, 2 changed`)."""
+    OVERLAY = ["[plugin:vite:import-analysis] Failed to resolve import "
+               '"../../../../web/services/upstreamError" from "src/agent-session/acpmux/failureCopy.ts"',
+               "Click outside, press Esc key, or fix the code to dismiss."]
+
+    def look(self, out: Path, texts) -> None:
+        for sub in ("before", "after"):
+            (out / sub).mkdir()
+            for mode in ("light", "dark"):
+                (out / sub / f"{mode}.png").write_bytes(png(8, 8, lambda x, y: (255, 0, 0) if sub == "after" else (9, 9, 9)))
+        (out / "receipt.json").write_text(json.dumps({"plan": {"layers": ["web"]}, "errors": [], "phases": {"total": 5}}))
+        if texts is not None:
+            (out / "text.json").write_text(json.dumps(texts))
+
+    def test_an_overlay_read_off_the_after_shot_fails_the_record_and_names_it(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            self.look(out, {"after/light.png": {"text": self.OVERLAY, "privacy": []},
+                            "after/dark.png": {"text": self.OVERLAY, "privacy": []}})
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD)
+            self.assertEqual((rec["verdict"], rec["runs"][0]["result"]), ("fail", "fail"))
+            self.assertIn("after/light.png shows a load failure (vite import error)", rec["runs"][0]["note"])
+            self.assertIn("Failed to resolve import", rec["runs"][0]["note"])
+            self.assertEqual(proof_record.problems(rec), [])
+            text = u.summary(rec)
+            self.assertRegex(text.splitlines()[0], r"fail: after/(light|dark)\.png shows a load failure")
+            self.assertNotIn("changed", text.splitlines()[0])
+            self.assertNotIn("diffed against NIGHTLY", text)
+
+    def test_a_step_shot_dom_text_and_console_are_read_too(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            self.look(out, {"after/light.png": {"text": ["Home"], "privacy": []},
+                            "after/dark.png": {"text": ["Home"], "privacy": []}})
+            (out / "steps").mkdir()
+            (out / "steps" / "settings.png").write_bytes(png(8, 8))
+            (out / "steps" / "settings.dom.json").write_text(json.dumps({"text": "x\nFailed to fetch dynamically imported module"}))
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD)
+            self.assertEqual(rec["verdict"], "fail")
+            self.assertIn("steps/settings.png shows a load failure (module load failure)", rec["runs"][0]["note"])
+            (out / "steps" / "settings.dom.json").unlink()
+            (out / "steps" / "settings.png").unlink()
+            (out / "page").mkdir()
+            (out / "page" / "console.jsonl").write_text(json.dumps({"args": ["Failed to resolve import ./x"]}) + "\n")
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD)
+            self.assertEqual(rec["verdict"], "fail")
+            self.assertIn("the page console logged a load failure", rec["runs"][0]["note"])
+
+    def test_clean_text_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            self.look(out, {"after/light.png": {"text": ["Settings", "Error reporting", "Something went wrong is fine"],
+                                                "privacy": []},
+                            "after/dark.png": {"text": ["Settings"], "privacy": []}})
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD)
+            self.assertEqual(rec["verdict"], "pass")
+            self.assertNotIn("note", rec["runs"][0])
+            self.assertTrue(u.summary(rec).splitlines()[0].endswith(": pass"))
+
+    def test_an_unread_shot_is_unverified_not_a_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            self.look(out, None)
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD)
+            self.assertEqual(rec["verdict"], "pass")
+            self.assertIn("unverified", rec["runs"][0]["note"])
+            self.assertIn("unverified", u.summary(rec))
+            (out / "text.json").write_text(json.dumps({"after/light.png": {"text": None, "why": "no reader"}}))
+            self.assertEqual(u.build_record(out, repo="o/r", pr=7, head=HEAD)["verdict"], "pass")
 
 
 class SwiftDrawsTest(unittest.TestCase):
@@ -551,16 +631,18 @@ class ReadFailureTest(unittest.TestCase):
                         "Authorization": "Bearer secret"}, io.BytesIO(b"secret response body"))
                     stdout, stderr = io.StringIO(), io.StringIO()
                     with mock.patch.dict(os.environ, {"REPO": "manaflow-ai/cmux", "PR": "7", "SHA": HEAD,
-                                                      "GH_TOKEN": "secret"}), \
+                                                      "GH_TOKEN": "secret", "GATE_READ_BUDGET_S": "0"}), \
                             mock.patch.object(module, target, side_effect=error), \
                             contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-                        # proof_record's gate exits UNREAD so its job fails red (#62363); ui_proof_verdict's exits 0 (status posts).
+                        # An unread proof is unknown (scripts/ci/gate_read.py): pending, never a pass, never a red.
+                        # proof_record's gate exits UNREAD (its caller posts the pending); ui_proof_verdict's 0.
                         want = proof_record.UNREAD if module is proof_record else 0
                         self.assertEqual(module.main(argv), want)
-                    self.assertTrue(stdout.getvalue().startswith("error\t"))
+                    self.assertTrue(stdout.getvalue().startswith("pending\tunknown: "))
                     self.assertIn(f"HTTPError {code}", stdout.getvalue())
-                    self.assertIn("see job log", stdout.getvalue())
-                    details = json.loads(stderr.getvalue())
+                    self.assertIn("re-run this job", stdout.getvalue())
+                    self.assertIn("::warning title=", stderr.getvalue())
+                    details = json.loads(stderr.getvalue().splitlines()[0])
                     self.assertEqual(details["status"], code)
                     self.assertEqual(details["endpoint"], "/repos/manaflow-ai/cmux/issues/7/comments")
                     self.assertEqual(details["request_id"], "ABCD:1234")
@@ -636,6 +718,9 @@ class LookFailedTest(unittest.TestCase):
         self.assertIn("cmux-ci hot-verify 61289 --look --record", desc)
         self.assertLessEqual(len(desc), 140)
         self.assertIn("one more look is queued", u.look_failed(self.CANCELLED, 1, again=True)[1])
+        # one more look queued: no verdict yet, so pending, never failure; no look coming: failure
+        self.assertEqual("pending", u.look_failed(self.CANCELLED, 1, again=True)[0])
+        self.assertEqual("failure", u.look_failed(self.CANCELLED, 1)[0])
         self.assertLessEqual(len(u.look_failed("x " * 200, 1)[1]), 140)
         self.assertIn("no reason given", u.look_failed("", 1)[1])
 

@@ -63,10 +63,13 @@ import Testing
 
         var moves: Bool { !animations.isEmpty }
 
-        /// The layer's frame when each of its animations is at `part` of its way (0: the start, 1: the end).
+        /// The layer's frame when each of its animations is at `part` of its way (0: the start, 1: the end). It goes
+        /// from the raw origin and size: a layer that its move starts with a size below zero (a split's new pane's clip)
+        /// has a `start` whose `width` and `minX` CGRect standardizes, so they would make it start with room.
         func rect(at part: CGFloat) -> CGRect {
-            CGRect(x: start.minX + (end.minX - start.minX) * part, y: start.minY + (end.minY - start.minY) * part,
-                   width: start.width + (end.width - start.width) * part, height: start.height + (end.height - start.height) * part)
+            CGRect(x: start.origin.x + (end.origin.x - start.origin.x) * part, y: start.origin.y + (end.origin.y - start.origin.y) * part,
+                   width: start.size.width + (end.size.width - start.size.width) * part,
+                   height: start.size.height + (end.size.height - start.size.height) * part)
         }
     }
 

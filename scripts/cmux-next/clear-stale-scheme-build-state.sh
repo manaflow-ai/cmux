@@ -51,6 +51,19 @@ elif [[ "$derived_data" == "$own_checkout"/.build/ios-sim-dd/?* && "$derived_dat
   # cmux-next-ios-sim.sh keeps its DerivedData folders (dd, dd-ui, ...) in .build/ios-sim-dd between
   # steps: one of those folders, of this checkout, for its stale-module retry.
   :
+elif [[ "$(basename -- "$own_checkout")" == test-src && "$derived_data" == "${own_checkout%/*}"/test-dd/?* \
+        && "$derived_data" != "${own_checkout%/*}"/test-dd/*/* ]]; then
+  # An ios-live slot (scripts/ios-live/host.sh _test-run) checks its test tree out in SLOT/test-src and
+  # keeps the step's DerivedData folders in SLOT/test-dd (CMUX_DERIVED_DATA_SLOT): one of those folders,
+  # of this checkout's own slot. Refused, every stale module failed the slot's run at its retry
+  # (cmux11s-mac-mini slot 1, 2026-12-04: "refusing unexpected DerivedData path", exit 65).
+  :
+elif [[ "$(basename -- "$own_checkout")" == src && "$derived_data" == "${own_checkout%/*}"/mac-dd ]]; then
+  # An ios-live pair (scripts/ios-live/host.sh pair-up) checks its tree out in PAIR/src and builds its tagged
+  # Mac app in PAIR/mac-dd: that one folder, of this checkout's own pair, for the retry after a stale module.
+  # Refused, a stale GhosttyNextKit PCM failed the pair's Mac build twice (cmux10s-mac-mini pair 1, 2026-12-05:
+  # "ghostty.h has been modified since the module file ... was built", "the Mac app did not build twice").
+  :
 else
   case "$derived_data" in
     /tmp/?*|/private/tmp/?*|*/Library/Caches/cmux-next-ci/?*) ;;

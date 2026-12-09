@@ -54,8 +54,19 @@ extension CEFTab {
     /// granting one activates the page window, which takes the keys from
     /// the omnibar of a new tab (that omnibar stays focused until the
     /// user clicks the page) or from wherever the user is typing.
+    ///
+    /// In tree, a shown page that already has cmux's keyboard (its window's first responder is in its container) is
+    /// allowed: no window is activated, and Chromium's focus moves the keyboard only inside the page. cmux's grant runs
+    /// before a new page's first navigation, when the page has no `RenderWidgetHostViewCocoa`, and leaves the keyboard on
+    /// its `WebContentsViewCocoa`; CEF's ask after that navigation (source navigation) focuses the view it made. Refused,
+    /// the page never had Chromium's focus and keys typed with no click reached nothing (other-Mac run osr-func-17:
+    /// 0 keydowns, document.hasFocus() false; NIGHTLY's child-window mode, osr-func-18, keeps the focus).
     func chromiumRequestsFocus(_ source: CEFFocusSource) -> Bool {
         if isGrantingFocus { return true }
+        if presentation == .inTree, isShown, host.hostView.inTree.hasTheKeyboard {
+            host.lifecycleTrace.record(id, "focus-allowed source=\(source.name): the page has the keyboard")
+            return true
+        }
         host.lifecycleTrace.record(id, "focus-refused source=\(source.name)")
         return false
     }
@@ -111,6 +122,31 @@ extension CEFTab {
         }
         isGrantingFocus = true
         defer { isGrantingFocus = false }
+        // In-tree pages: the cmux window stays key; the page view becomes its first responder inside cmux's grant,
+        // which the window's gate lets through (InTreePageFocus). No page window is made key.
+        if presentation == .inTree {
+            let inTree = host.hostView.inTree
+            guard inTree.isInTree else {
+                host.lifecycleTrace.record(id, "grant kept: not in tree yet")
+                pendingFocus = true
+                return
+            }
+            // Chromium's ask after the page's first navigation moved the keyboard to its view already.
+            if inTree.viewHasTheKeyboard(browser) {
+                traceGrant("skipped: has the keys")
+                return host.lifecycleTrace.record(id, "grant skipped: the page's view has the keyboard")
+            }
+            // The fork never makes the page's headless window key (fork API 39, cef#48 one window): SetFocus makes the
+            // page view the first responder of this window, which keeps the keys. A grant that leaves the keyboard on no
+            // view of this page keeps the ask: the page had no view yet, or Chromium had not placed an already-loaded
+            // tab's view in the container yet (e.g. during swap cover after Cmd+W, #73175). Retried immediately on
+            // `pageShown`, container uncover, subview attach (`CEFInTreeHosting`), and first load (`documentArrived`).
+            if !inTree.grantFocus(browser: browser, { runtime.shim?.setFocus(browser, 1) }) {
+                host.lifecycleTrace.record(id, "grant kept: the page's view does not have the keyboard yet")
+                pendingFocus = true
+            }
+            return
+        }
         runtime.shim?.setFocus(browser, 1)
         defer { keyedPageWindow = pageWindow.flatMap { keyWindows.keyWindow() === $0 ? $0 : nil } }
         // From the cmux window, or from another page window of it: Cmd-N typed in a page left that page's window key, and
@@ -205,8 +241,9 @@ extension CEFRuntime {
     func windowBecameKey(_ window: NSWindow) {
         grantAsks(waitingFor: window)
         guard let parent = window.parent, WindowOverlayHost.isPageWindow(window) else { return }
-        grantAsks(waitingFor: parent)
-        grantAsks(waitingForAPageWindowOf: parent)
+        if !window.canBecomeMain, !parent.isMainWindow, parent.canBecomeMain,
+           NSClassFromString("CefNSWindow").map({ window.isKind(of: $0) }) == true { parent.makeMain() }
+        grantAsks(waitingFor: parent); grantAsks(waitingForAPageWindowOf: parent)
     }
 
     /// Grants, after this pass's frame commit, the asks that wait for `window`. Each is told once, then forgotten: a

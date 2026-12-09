@@ -1,4 +1,6 @@
 import AppKit
+import CmuxNextDesign
+import QuartzCore
 
 /// One internal drag reorder in the workspace list (`SidebarListView.Drag`):
 /// the lifted rows, the card, and the slot or row the drop would take.
@@ -16,6 +18,12 @@ final class SidebarListDrag {
     var grabOffsetX: CGFloat = 0
     let gapHeight: CGFloat
     let lift: DragLiftView
+    /// A lifted group's rows on the card (`SidebarLiftBlockView`): each gets its view when it can first be seen.
+    var liftBlock: SidebarLiftBlockView?
+    /// When the drag lifted (`CACurrentMediaTime`).
+    let liftedAt = CACurrentMediaTime()
+    /// How long after the lift a cut card may still show rows past its cut (the cut runs on the move spring).
+    static let liftSettles: CFTimeInterval = 1
     /// A workspace card's head row height (`head`, its first lifted row):
     /// the card may carry more rows below it, but drops resolve against the
     /// head alone, as for a one-row card, so its centre can still reach a
@@ -55,11 +63,11 @@ final class SidebarListDrag {
     /// The last pointer y in the list and the drag's vertical direction.
     var lastY: CGFloat = 0, movingUp = false
     /// The sidebar document's drag (sidebar-v2 S5): the moved items, the
-    /// acceptance table from the drag's one `drag_begin`, the geometry built
-    /// once over the list without the dragged rows, and the move a drop makes.
+    /// acceptance table from the drag's one `drag_begin`, the geometry over
+    /// the list without the dragged rows, and the move a drop makes.
     var docItems: [String]?
     var docAcceptance: [String: SidebarDocAcceptance] = [:]
-    var docGeometry: (SidebarDragGeometry, [String: SidebarRow])?
+    var docGeometry: SidebarDocDragGeometry?
     /// A lone chat's row: the machines its Move to… reaches (`SidebarModel.chatMoveTargets`), read once at the
     /// drag's begin, and the slot on one of them the pointer is over, which the document refuses (another machine)
     /// and the drop sends as a `.reorder` the chat move takes.
@@ -109,6 +117,11 @@ final class SidebarListDrag {
     var landingThen: (@MainActor () -> Void)?
     /// Where the landing card was when its flight began (or a retarget's began), so its whole path counts as under it.
     var flightStart: NSRect?
+    /// A Pin or Unpin flight (`SidebarListView+PinFlight`): the workspace it carries, whether it goes into Pinned, and
+    /// the card's pictures.
+    var pinFlight: SidebarPinFlight?
+    /// The trackpad tick each time the drop's slot moves (`SidebarDragSlot`, fed by every drag look).
+    var haptics = DragReorderHaptics<SidebarDragSlot>(pattern: SidebarDragSlot.pattern)
     init(payload: DragPayload, grabbedKey: SidebarRowKey, hiddenKeys: Set<SidebarRowKey>, grabOffsetY: CGFloat, gapHeight: CGFloat, lift: DragLiftView, head: CGFloat? = nil,
          target: DropTarget?) {
         self.payload = payload

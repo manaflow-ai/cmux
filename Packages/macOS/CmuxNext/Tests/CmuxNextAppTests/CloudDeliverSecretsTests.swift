@@ -7,13 +7,14 @@ import CmuxNextRemote
 import Foundation
 import Testing
 
-/// `cmux cloud deliver-secrets --target machine:<id> [--repo OWNER/NAME]` (CloudHandlers+Machine,
+/// `cmux cloud deliver-secrets --target machine:<id> [--repo OWNER/NAME]` (CloudHandlers+OwnMachineSecrets,
 /// CloudMachineSecrets): a CLI verb on a machine that answers with its result, and the daemon's
 /// `wait-for` the delivery waits on, which carries a pattern, never a value.
 @MainActor @Suite(.serialized)
 struct CloudDeliverSecretsTests {
     @Test func theActionIsACLIVerbOnAMachineThatAnswersWithItsResult() throws {
-        let descriptor = try #require(ActionRegistry(catalog: CloudCLITargetTests.fixture().services.registry.descriptors)
+        let services = MachineIconTests.services()
+        let descriptor = try #require(ActionRegistry(catalog: services.registry.descriptors)
             .descriptor(for: "cloudDeliverSecrets"))
         #expect(descriptor.cliName == "cloud deliver-secrets")
         #expect(descriptor.targets == [.machine])
@@ -21,12 +22,14 @@ struct CloudDeliverSecretsTests {
         #expect(descriptor.arguments.map(\.name) == ["repo", "names"], "the person names the scope and the names; nothing takes a value")
     }
 
-    @Test func aRepoFlagWithNoValueOrNotOwnerSlashNameIsRefusedNeverTakenForGlobal() {
-        let f = CloudCLITargetTests.fixture()
-        let target = ActionTargetRef(kind: .machine, id: f.session.machineID)
+    @Test func aRepoFlagWithNoValueOrNotOwnerSlashNameIsRefusedNeverTakenForGlobal() throws {
+        let services = MachineIconTests.services()
+        let ssh = try TabMachineColorTests.sshMachine(services.machines)
+        let target = ActionTargetRef(kind: .machine, id: ssh.machineID)
         for (value, shown) in [(ActionValue.bool(true), "--repo"), (.string("acme"), "acme"), (.string(""), "")] {
+            // The bound action reads the scope before it looks at the machine (CloudHandlers+OwnMachineSecrets).
             #expect(throws: ActionFailure(message: CloudStrings.secretRepoInvalid(shown))) {
-                try CloudHandlers.deliverSecrets(ActionInvocation(target: target, arguments: ["repo": value], origin: .cli), f.context)
+                try KeychainSecrets().repo(ActionInvocation(target: target, arguments: ["repo": value], origin: .cli))
             }
         }
     }
@@ -41,32 +44,24 @@ struct CloudDeliverSecretsTests {
         }
     }
 
-    @Test func aCloudMachineTakesItsDeclaredNamesNeverNames() {
-        let f = CloudCLITargetTests.fixture()
-        let target = ActionTargetRef(kind: .machine, id: f.session.machineID)
-        #expect(throws: ActionFailure(message: CloudStrings.secretNamesOnCloudMachine)) {
-            try CloudHandlers.deliverSecrets(ActionInvocation(target: target, arguments: ["names": .string("API_KEY")], origin: .cli), f.context)
-        }
-    }
-
     /// An SSH machine has no machine config: the person names the set, and its file then holds exactly that.
     @Test func anSSHMachineNeedsTheNamesFromThePerson() throws {
-        let f = CloudCLITargetTests.fixture()
-        let ssh = try TabMachineColorTests.sshMachine(f.services.machines)
-        #expect(CloudHandlers.sshMachine("lab", f.context) === ssh, "its sidebar name")
-        #expect(CloudHandlers.sshMachine(ssh.host.destination.sshArgument, f.context) === ssh, "its destination")
-        #expect(!CloudHandlers.isCloudMachine(ssh.machineID, f.context) && CloudHandlers.isCloudMachine(f.session.machineID, f.context))
+        let services = MachineIconTests.services()
+        let context = AppActionContext(services: services)
+        let ssh = try TabMachineColorTests.sshMachine(services.machines)
+        #expect(CloudHandlers.sshMachine("lab", context) === ssh, "its sidebar name")
+        #expect(CloudHandlers.sshMachine(ssh.host.destination.sshArgument, context) === ssh, "its destination")
         #expect(throws: ActionFailure(message: CloudStrings.secretNamesRequired)) {
-            try CloudHandlers.deliverSecrets(ActionInvocation(target: ActionTargetRef(kind: .machine, id: "lab"), origin: .cli), f.context)
+            try CloudHandlers.deliverSecretsToOwnMachine("lab", names: nil, repo: nil, context)
         }
     }
 
     /// The verb is there for an own machine with no Cloud workspace open: a `--target machine:` run
     /// implies the context the catalog requires, and the handler (not the catalog) decides.
     @Test func anOwnMachineTargetIsAvailableWithoutACloudWorkspace() throws {
-        let f = CloudCLITargetTests.fixture()
-        _ = try TabMachineColorTests.sshMachine(f.services.machines)
-        let registry = ActionRegistry(catalog: f.services.registry.descriptors)
+        let services = MachineIconTests.services()
+        _ = try TabMachineColorTests.sshMachine(services.machines)
+        let registry = ActionRegistry(catalog: services.registry.descriptors)
         #expect(!registry.context.contains(.cloudWorkspace))
         let run = ActionInvocation(target: ActionTargetRef(kind: .machine, id: "lab"), origin: .cli)
         #expect(registry.isAvailable("cloudDeliverSecrets", for: run))

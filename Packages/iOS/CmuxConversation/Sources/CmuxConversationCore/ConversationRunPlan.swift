@@ -11,6 +11,9 @@ public struct ConversationRunPlan: Sendable, Equatable {
         case notDelivered
         /// "Delivered Quietly": the recipient's Focus silenced notifications.
         case deliveredQuietly
+        /// Not out yet: waiting for the link to come back (``ConversationDelivery/waiting(_:)``),
+        /// with what the row says ("Waiting for Studio…").
+        case waiting(String)
     }
 
     public struct Entry: Sendable, Equatable {
@@ -160,6 +163,9 @@ public struct ConversationRunPlan: Sendable, Equatable {
             let status: Status
             if message.delivery?.isFailed == true {
                 status = .notDelivered
+            } else if message.seq == nil, case let .waiting(text)? = message.delivery {
+                // Only this device's own sends wait (a store still offline may know no sender yet).
+                status = .waiting(text)
             } else if message.senderID == meID, index == lastAckedOutgoing {
                 switch message.delivery {
                 case .delivered: status = message.deliveredQuietly ? .deliveredQuietly : .delivered

@@ -84,10 +84,19 @@ pub(super) fn admit(
 
 /// The origin and proof a paired machine's connection is served with:
 /// `client` as a peer daemon, `read-only` as Web with the read-only gate,
-/// `phone` as Web with its own id (what its Full-access setting reads).
-pub(super) fn origin_of(device: &DeviceAuth) -> (Origin, ConnAuth) {
+/// `phone` as the Mac app's own pane (`LocalApp`) with its own id while its Full-access setting is
+/// on (a phone's default): a paired phone is the person's own device, approved on the Mac at
+/// pairing, and gets what the app gets there, no Web folder roots or asking modes. With the
+/// setting off (the person's switch on the Mac, kept by T45) it is served as the Web under its own
+/// id, held to the Web's rules. A change of the setting ends the connection
+/// (`Pairing::ended`), and the phone connects again.
+pub(super) fn origin_of(
+    pairing: &crate::pairing::Pairing,
+    device: &DeviceAuth,
+) -> (Origin, ConnAuth) {
     match device.role {
         Role::ReadOnly => (Origin::Web, ConnAuth::ReadOnlyDevice),
+        Role::Phone if pairing.full_access(&device.id) => (Origin::LocalApp, ConnAuth::Device),
         Role::Phone => (Origin::Web, ConnAuth::Device),
         _ => (Origin::Peer, ConnAuth::Device),
     }
@@ -102,7 +111,19 @@ pub async fn serve_connection_device(
     out: tokio::sync::mpsc::Sender<String>,
     device: crate::pairing::DeviceAuth,
 ) {
-    let (origin, auth) = origin_of(&device);
+    let served = origin_of(&hub.pairing, &device);
+    serve_device_as(hub, inbound, out, device.id, served).await
+}
+
+/// [`serve_connection_device`] with the origin and proof its caller read once
+/// (`origin_of`), for the close watcher it set up on the same reading.
+pub(super) async fn serve_device_as(
+    hub: Arc<Hub>,
+    inbound: tokio::sync::mpsc::Receiver<String>,
+    out: tokio::sync::mpsc::Sender<String>,
+    device: String,
+    (origin, auth): (Origin, ConnAuth),
+) {
     super::serve_connection_from(
         hub,
         inbound,
@@ -112,7 +133,7 @@ pub async fn serve_connection_device(
         None,
         super::Transport::Messages,
         crate::sender_harness::SocketPeer::Unknown,
-        Some(device.id),
+        Some(device),
         None,
         None,
         None,
@@ -122,9 +143,16 @@ pub async fn serve_connection_device(
     .await
 }
 
-/// The read-only gate, before any dispatcher: a refusal, or the params the
-/// request runs with.
-pub(super) fn gate(conn: &Conn, m: &str, params: Value) -> Result<Value, RpcError> {
+/// The paired-device gate, before any dispatcher: a refusal, or the params the
+/// request runs with. A phone served as the app's pane (`origin_of`) that was removed, or whose
+/// Full access the person turned off, since it connected runs nothing more: removing a phone ends
+/// its access at once (T45), and the listener closes its connection as it closes any paired
+/// machine's (`server/mod.rs`, `Pairing::ended`), so it connects again served as the Web. A
+/// read-only machine reads, nothing else.
+pub(super) fn gate(hub: &Hub, conn: &Conn, m: &str, params: Value) -> Result<Value, RpcError> {
+    if let Some(refusal) = device_refusal(hub, conn) {
+        return Err(refusal);
+    }
     if conn.auth != ConnAuth::ReadOnlyDevice {
         return Ok(params);
     }
@@ -136,6 +164,48 @@ pub(super) fn gate(conn: &Conn, m: &str, params: Value) -> Result<Value, RpcErro
         .with_data(json!({"reason": "read_only"})));
     }
     Ok(crate::pairing::read_only_scrub(m, params))
+}
+
+/// Why a paired phone's connection runs nothing more, its requests (`gate`) and its
+/// notifications (`requests.rs` `handle_notification`) alike, or None:
+///
+/// - a phone credential the Mac app replaced with a newer one (`Pairing::issue_phone`): it is
+///   closing, though what the phone sent under it before reads as its record now
+///   (`Pairing::current_phone`);
+/// - a phone served as the app's pane whose own credential (`Pairing::phone_credential`, never a
+///   replaced one) was removed, or whose Full access went off: it was served by the setting it
+///   had, and connects again served as the one it has.
+pub(super) fn device_refusal(hub: &Hub, conn: &Conn) -> Option<RpcError> {
+    if conn.auth != ConnAuth::Device {
+        return None;
+    }
+    let phone = conn.device.as_deref().unwrap_or_default();
+    if hub.pairing.replaced_phone(phone) {
+        return Some(
+            RpcError::new(
+                -32003,
+                "this phone's credential on this Mac was replaced by a newer one: connect again",
+            )
+            .with_data(json!({"reason": "device.revoked"})),
+        );
+    }
+    if conn.origin != Origin::LocalApp {
+        return None;
+    }
+    match hub.pairing.phone_credential(phone) {
+        None => Some(
+            RpcError::new(-32003, "this phone was removed from this Mac: pair it again")
+                .with_data(json!({"reason": "device.revoked"})),
+        ),
+        Some(false) => Some(
+            RpcError::new(
+                -32003,
+                "Full access for this phone was turned off on the Mac: connect again",
+            )
+            .with_data(json!({"reason": "device.full_access_changed"})),
+        ),
+        Some(true) => None,
+    }
 }
 
 /// How long a redeeming connection may take to send its one request.
@@ -255,6 +325,7 @@ pub(super) async fn dispatch(
             | method::MUX_MACHINE_ENROLL
             | method::MUX_MACHINE_LEAVE_IF_AUTO
             | method::MUX_MACHINE_SIGNED_IN
+            | method::MUX_MACHINE_JOIN_APPLY
     ) {
         return None;
     }
@@ -293,6 +364,7 @@ pub(super) async fn dispatch(
             super::machine_enroll::leave_if_auto(hub, conn, params).await
         }
         method::MUX_MACHINE_SIGNED_IN => super::sign_in_follow::signed_in(hub, conn, params).await,
+        method::MUX_MACHINE_JOIN_APPLY => super::machine_enroll::join_apply(hub, conn).await,
         _ => issue(hub, conn, params).await,
     })
 }
