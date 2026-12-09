@@ -1,7 +1,7 @@
 {
   "version": 1,
   "build": "100",
-  "notes": "/tmp/tmpm167tk6x/notes.json",
+  "notes": "/var/folders/r8/tlfb3v8d3x75c03rxjd9hk9c0000gn/T/tmpr_g1mylf/notes.json",
   "repo": "manaflow-ai/cmux",
   "reel": "reel.mp4",
   "dryRun": false,
@@ -11,7 +11,7 @@
       "pr": 11,
       "title": "Tabs keep their order",
       "author": "Ada",
-      "clip": "/tmp/tmpm167tk6x/a.mp4",
+      "clip": "/var/folders/r8/tlfb3v8d3x75c03rxjd9hk9c0000gn/T/tmpr_g1mylf/a.mp4",
       "source": "given"
     }
   ]
