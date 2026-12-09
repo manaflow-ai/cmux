@@ -4,9 +4,10 @@ name: Post-quantum crypto watch
 # past its deadline fails this job, and so does a post-quantum library pin (aws-lc-rs, rustls, swift-crypto)
 # that has been behind a newer release for more than 30 days (scripts/ci/check_pq_libraries.py). Pull requests
 # run only the no-new-classical check (ci-guards.yml), so a date passing never turns an unrelated PR red.
+# GitHub fires a `schedule:` only from the default branch (main), so this copy carries no cron: a cron here never
+# fired (ci-v2 row R13, dead schedule keys). The weekly run is main's copy of this file (its twin, cmux#75205), which
+# checks out feat-cmux-next below; here it runs by hand (`gh workflow run pq-crypto-watch.yml`).
 on:
-  schedule:
-    - cron: "23 15 * * 1"
   workflow_dispatch:
 
 permissions: {}

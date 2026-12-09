@@ -224,6 +224,10 @@ SIGNED_OUT = re.compile(r"authentication_error|not signed in|refused the agent's
 
 # The harness id the claude rows start on (--claude-profile); empty: claude itself.
 CLAUDE_PROFILE = ""
+# --claude-stub: Cloud machine -> "port N" once its Claude Code answers from the model stub (or why it does not); None: off.
+CLAUDE_STUB: dict[str, str] | None = None
+CODEX_STUB: dict[str, str] = {}  # --codex-stub: the same per machine for the codex rows
+MACHINE_ARG = ""  # --machine: where a move lands when its dry run names no machine
 
 
 class Scenario:
@@ -258,7 +262,46 @@ class Scenario:
         return self.step("start here", bool(self.session) and code == 0, ms,
                          **({} if code == 0 else {"why": why(ans, text)}))
 
+    def stub_claude_on_cloud(self) -> None:
+        """--claude-stub: before a claude chat moves to Cloud, the model stub and /home/cmux/.claude/settings.json on
+        the machine it lands on (codex-stub-home.py claude-remote). Without them the moved Claude has no sign-in of its
+        own there, so acpmux sends it to the team model plane (claude_cloud_auth::team_or_own) and the move's set-model
+        403'd (run 48225688660: "could not set model stub-sonnet: API error: 403 verify this Mac ...").
+        --codex-stub: the same for a codex chat (codex-stub-home.py remote: the stub, its config.toml and a made-up
+        auth.json in /home/cmux/.codex). Cloud v2 picks the machine, so the made-machine setup never ran and every
+        codex move to cloud was refused "Codex is not set up for Cloud: no team model route reaches this machine
+        (team-unreachable) and Codex is not signed in on it" (run 48241857259, 10 of 10 laps)."""
+        if self.harness == "claude" and CLAUDE_STUB is not None:
+            stubs, which = CLAUDE_STUB, "claude-remote"
+        elif self.harness == "codex" and CODEX_STUBBED:
+            stubs, which = CODEX_STUB, "remote"
+        else:
+            return
+        what = f"{self.harness} stub on"
+        code, ans, _ = self.cli(["--json", "move", self.session, "--to", "cloud", "--dry-run"], 60, "dry-run-cloud")
+        named = [m["machine_id"] for m in (ans.get("moves") or [] if code == 0 else [])
+                 if isinstance(m, dict) and isinstance(m.get("machine_id"), str) and m["machine_id"]]
+        machine = named[0] if named else MACHINE_ARG
+        if not machine:
+            self.row.setdefault("notes", []).append(f"{what} cloud: the move's dry run names no machine and no --machine was given")
+            return
+        if machine in stubs:  # once per machine, done or refused
+            return
+        t0 = time.monotonic()
+        stubs[machine] = codex_stub_remote(self.cli, machine, which)
+        ok = stubs[machine].startswith("port ")
+        if ok:
+            self.step(f"{what} {machine}", ok, round((time.monotonic() - t0) * 1000))
+        else:
+            # Cloud v2 has no `vm exec` for this CLI (run 48239098361: "cloudListMachines unavailable"), and a move
+            # names its machine only when it lands. A note, not a failed row: the move itself needs no model call
+            # (the profile's models are aliases, cloud-move-matrix.sh) and the laps run no turn in Cloud.
+            self.row.setdefault("notes", []).append(f"{what} {machine}: {stubs[machine]}")
+            print(f"CMM {self.harness}/{self.name} note: {what} {machine}: {stubs[machine]}", flush=True)
+
     def move(self, to: str, *flags: str, expect_ok: bool = True, label: str = "") -> dict:
+        if to != "here":
+            self.stub_claude_on_cloud()
         t0 = time.monotonic()
         # Cloud v2 has no machine argument: `--to cloud` and `--to here` run the bridge's move, which times each stage.
         code, ans, text = self.cli(["--json", "move", self.session, "--to", "here" if to == "here" else "cloud", "--timings", *flags],
@@ -741,8 +784,11 @@ def main() -> int:
         if args.codex_stub and "codex" in args.harness.split(","):
             CODEX_STUBBED = True
         receipt["stub"] = {"codex": bool(args.codex_stub), "claude": bool(args.claude_stub)}
-        global CLAUDE_PROFILE
+        global CLAUDE_PROFILE, CLAUDE_STUB, MACHINE_ARG
         CLAUDE_PROFILE = args.claude_profile
+        MACHINE_ARG = args.machine
+        if args.claude_stub and "claude" in args.harness.split(","):
+            CLAUDE_STUB = {}
         signed_out: dict[str, str] = {}  # harness -> why its later rows are not started
         for down in args.harness_down:  # the rig's preflight (cloud-move-matrix.sh): the agent answered no prompt
             h, _, why = down.partition("=")
