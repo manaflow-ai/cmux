@@ -96,13 +96,44 @@ compile_app_ffi_zip() {
 # No published release: pin this checkout to the FFI it just built, under the canonical GitHub pin URL, with
 # SwiftPM's cache holding that zip so resolve does not download a release that does not exist yet.
 pin_built_from_source() {
-  local build_out zip_path checksum url
+  local build_out zip_path checksum url store_dir store_zip store_sum built_zip built_sum tmp_store
   build_out="$(mktemp)"
-  echo "app FFI tip pin: no release of cmux-app-ffi-${last:0:12} was published within ${wait_s} s; building CCmuxAppFFI from this checkout" >&2
-  if [[ -n "${CMUX_NIGHTLY_APP_FFI_BUILD:-}" ]]; then
-    bash "$CMUX_NIGHTLY_APP_FFI_BUILD" >"$build_out"
+  # The built zip is a function of the FFI inputs ($last is the newest commit that changed them) and the slice
+  # list, so it is filed under that key and every later run on this host reads it back instead of compiling:
+  # a golden compile of a commit that did not touch the FFI spent 9 min in cargo (run 48223549545) for a zip
+  # this host had built before. CMUX_APP_FFI_STORE names the store (default: the shared toolchain volume when
+  # writable, else the user cache).
+  store_dir="${CMUX_APP_FFI_STORE:-}"
+  if [[ -z "$store_dir" ]]; then
+    if [[ -d /Users/Shared/cmux && -w /Users/Shared/cmux ]]; then store_dir=/Users/Shared/cmux/app-ffi-store
+    else store_dir="$HOME/Library/Caches/cmux-app-ffi-store"; fi
+  fi
+  store_dir="$store_dir/$last-${CMUX_NIGHTLY_APP_FFI_ARCHS:-arm64}"
+  store_zip="$store_dir/$asset"
+  store_sum="$store_dir/checksum"
+  if [[ -z "${CMUX_NIGHTLY_APP_FFI_BUILD:-}" && -f "$store_zip" && -f "$store_sum" \
+    && "$(tr -d '[:space:]' <"$store_sum")" == "$(shasum -a 256 "$store_zip" | awk '{print $1}')" ]]; then
+    echo "app FFI tip pin: no release of cmux-app-ffi-${last:0:12} yet; reusing this host's keyed build $store_dir" >&2
+    printf 'zip %s\nchecksum %s\n' "$store_zip" "$(tr -d '[:space:]' <"$store_sum")" >"$build_out"
   else
-    compile_app_ffi_zip >"$build_out"
+    echo "app FFI tip pin: no release of cmux-app-ffi-${last:0:12} was published within ${wait_s} s; building CCmuxAppFFI from this checkout" >&2
+    if [[ -n "${CMUX_NIGHTLY_APP_FFI_BUILD:-}" ]]; then
+      bash "$CMUX_NIGHTLY_APP_FFI_BUILD" >"$build_out"
+    else
+      compile_app_ffi_zip >"$build_out"
+      # File the build under its key (atomic: a concurrent run sees the whole entry or none).
+      built_zip="$(awk '$1 == "zip" { print $2 }' "$build_out")"
+      built_sum="$(awk '$1 == "checksum" { print $2 }' "$build_out")"
+      if [[ -f "$built_zip" && "$built_sum" =~ ^[0-9a-f]{64}$ ]] && mkdir -p "$(dirname "$store_dir")" 2>/dev/null; then
+        tmp_store="$(mktemp -d "$(dirname "$store_dir")/.new.XXXXXX" 2>/dev/null)" || tmp_store=""
+        if [[ -n "$tmp_store" ]] && cp "$built_zip" "$tmp_store/$asset" && printf '%s\n' "$built_sum" >"$tmp_store/checksum" \
+          && chmod -R a+rX "$tmp_store" && { rm -rf "$store_dir"; mv "$tmp_store" "$store_dir"; }; then
+          echo "app FFI tip pin: filed the build under $store_dir" >&2
+        else
+          [[ -z "$tmp_store" ]] || rm -rf "$tmp_store"
+        fi
+      fi
+    fi
   fi
   zip_path="$(awk '$1 == "zip" { print $2 }' "$build_out")"
   checksum="$(awk '$1 == "checksum" { print $2 }' "$build_out")"
