@@ -116,6 +116,17 @@ impl Surface {
             .last_output()
     }
 
+    /// When the terminal last printed anything, else when this daemon began to read it (its
+    /// spawn or its adoption from the holder): what an idle shell's quiet time counts from.
+    pub(crate) fn terminal_quiet_since(&self) -> Option<u64> {
+        self.as_pty()?
+            .terminal_metadata
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .activity
+            .quiet_since()
+    }
+
     /// The terminal's OSC 7501 program status records as the public value
     /// (`extra.program_status`); `running` false hides the records that end
     /// with the process. `None` when nothing is shown.

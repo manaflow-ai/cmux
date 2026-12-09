@@ -84,7 +84,7 @@ pub(crate) fn unparked_reasons(
             "no_tab"
         } else if let Some(refusal) = park_refusal(&candidate.facts, ParkRules::PRESSURE) {
             refusal.as_str()
-        } else if let Some(since) = candidate.facts.prompt_since_ms {
+        } else if let Some(since) = prompt_since(candidate) {
             // As `pick_reclaim` measures it: since the prompt or the last output, the later.
             let quiet = now_ms.saturating_sub(since.max(candidate.last_output_ms.unwrap_or(0)));
             if quiet < floor_ms { "idle_too_short" } else { "parkable" }
@@ -114,13 +114,24 @@ pub(crate) struct ReclaimCandidate {
     pub(crate) attach_epoch: u64,
     /// When it last printed anything (Unix ms); `None`: never.
     pub(crate) last_output_ms: Option<u64>,
+    /// When it last printed anything, else when this daemon began to read it (its spawn or its
+    /// adoption from the holder): a shell adopted at its prompt may print nothing after that.
+    pub(crate) quiet_since_ms: Option<u64>,
+    /// Whether its launch argv is an interactive shell; `None`: it keeps no argv (adopted from
+    /// the holder), so [`read_children`] asks its relaunch record, only when that matters.
+    pub(crate) argv_interactive: Option<bool>,
     /// What the park rules judge; `children` stays unknown until [`read_children`].
     pub(crate) facts: ParkFacts,
 }
 
 /// Reads the shell's child processes of each candidate a client does not watch and nothing
-/// keeps (the others are refused before their children matter).
-pub(crate) fn read_children(candidates: &mut [ReclaimCandidate]) {
+/// keeps (the others are refused before their children matter). `relaunch_shell(host)`: whether
+/// the relaunch record of a terminal with no argv names an interactive shell; asked only for a
+/// shell with no prompt mark and no children.
+pub(crate) fn read_children(
+    candidates: &mut [ReclaimCandidate],
+    relaunch_shell: &dyn Fn(&str) -> bool,
+) {
     for candidate in candidates.iter_mut() {
         if candidate.facts.attached
             || candidate.facts.kept
@@ -130,7 +141,39 @@ pub(crate) fn read_children(candidates: &mut [ReclaimCandidate]) {
             continue;
         }
         candidate.facts.children = candidate.pid.and_then(crate::platform::shell_has_children);
+        // A shell with no prompt mark (adopted from the holder after a restart or an update)
+        // sits at its prompt when it holds the terminal's foreground itself
+        // (`park_eligibility::at_prompt_without_marks`). One process-table read, only for those.
+        if candidate.facts.prompt_since_ms.is_none() && candidate.facts.children == Some(false) {
+            candidate.facts.interactive_shell =
+                candidate.argv_interactive.unwrap_or_else(|| relaunch_shell(&candidate.host));
+        }
+        if candidate.facts.prompt_since_ms.is_none()
+            && candidate.facts.interactive_shell
+            && candidate.facts.children == Some(false)
+        {
+            candidate.facts.holds_foreground = candidate.pid.map(|pid| {
+                // The foreground's leader must still be a shell: after `exec vim` (or `exec ssh`)
+                // the program has the shell's pid and holds the foreground with no children.
+                crate::platform::shell_holds_foreground(pid)
+                    && crate::platform::foreground_leader(pid)
+                        .and_then(crate::platform::process_executable)
+                        .is_some_and(|program| park_eligibility::is_shell_program(&program))
+            });
+        }
     }
+}
+
+/// When a candidate's shell came to the prompt it sits at, as the reclaim orders and times it:
+/// the prompt it reported, else, for a shell at its prompt by its processes
+/// ([`park_eligibility::at_prompt_without_marks`]), its last output (the prompt it drew), else
+/// when this daemon began to read it: a shell adopted at its prompt may print nothing after.
+pub(crate) fn prompt_since(candidate: &ReclaimCandidate) -> Option<u64> {
+    candidate.facts.prompt_since_ms.or_else(|| {
+        park_eligibility::at_prompt_without_marks(&candidate.facts)
+            .then_some(candidate.quiet_since_ms)
+            .flatten()
+    })
 }
 
 /// The tab surfaces to park so `want` PTYs come free: oldest prompt first,
@@ -151,7 +194,7 @@ pub(crate) fn pick_reclaim(
         .filter(|c| park_refusal(&c.facts, ParkRules::PRESSURE).is_none())
         .filter(|c| !c.surfaces.is_empty())
         .filter_map(|c| {
-            let since = c.facts.prompt_since_ms?;
+            let since = prompt_since(c)?;
             let quiet = c.last_output_ms.map_or(u64::MAX, idle_for).min(idle_for(since));
             // Past the long floor first; at the limit, past the short one after them.
             (quiet >= floor_ms).then_some((quiet < long_ms, since, c))
@@ -385,7 +428,7 @@ impl Mux {
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
         let mut candidates = self.reclaim_candidates(None);
-        read_children(&mut candidates);
+        self.read_children(&mut candidates);
         let at_limit = forced || max.saturating_sub(used) < PTY_FLOOR;
         let surfaces = pick_reclaim(&candidates, now_ms, want, at_limit);
         if surfaces.is_empty() {
@@ -469,7 +512,7 @@ impl Mux {
     ) -> anyhow::Result<(Vec<SurfaceId>, Vec<(SurfaceId, ParkRefusal)>)> {
         let wanted: HashSet<SurfaceId> = surfaces.iter().copied().collect();
         let mut candidates = self.reclaim_candidates(Some(&wanted));
-        read_children(&mut candidates);
+        self.read_children(&mut candidates);
         let (parkable, refused) = split_parkable(&candidates, surfaces, rules);
         if parkable.is_empty() {
             return Ok((Vec::new(), refused));
@@ -553,6 +596,12 @@ impl Mux {
                     pid,
                     attach_epoch,
                     last_output_ms: runtime.terminal_last_output(),
+                    quiet_since_ms: runtime.terminal_quiet_since(),
+                    argv_interactive: runtime.spawn_argv().filter(|argv| !argv.is_empty()).map(
+                        |argv| {
+                            crate::workspace_registry::relaunch_store::is_interactive_shell(&argv)
+                        },
+                    ),
                     facts: ParkFacts {
                         attached,
                         kept: kept.contains(&host),
@@ -566,12 +615,33 @@ impl Mux {
                             || runtime.terminal_last_input().is_some()
                             || runtime.terminal_last_command().is_some(),
                         shell,
+                        // Set by `read_children`, where it matters.
+                        interactive_shell: false,
+                        holds_foreground: None,
                         resumable_agent: resumable.contains(&id),
                     },
                     surfaces,
                 }
             })
             .collect()
+    }
+}
+
+impl Mux {
+    /// [`read_children`], asking a terminal with no launch argv (adopted from the holder after a
+    /// restart: the adoption passes the session's options) whether it runs an interactive shell
+    /// by its relaunch record, which the launch wrote.
+    pub(crate) fn read_children(&self, candidates: &mut [ReclaimCandidate]) {
+        use crate::workspace_registry::relaunch_store::RelaunchKind;
+        read_children(candidates, &|host| {
+            matches!(
+                self.workspace_registry
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .terminal_relaunch_record(host),
+                Ok(Some(record)) if record.kind == RelaunchKind::Shell
+            )
+        });
     }
 }
 

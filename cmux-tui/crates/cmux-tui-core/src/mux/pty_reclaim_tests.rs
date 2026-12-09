@@ -13,6 +13,8 @@ fn idle(surface: u64, since_ms: u64) -> ReclaimCandidate {
         pid: None,
         attach_epoch: 0,
         last_output_ms: Some(since_ms),
+        quiet_since_ms: Some(since_ms),
+        argv_interactive: None,
         facts: ParkFacts {
             saved_state_ready: true,
             prompt_since_ms: Some(since_ms),
@@ -223,4 +225,85 @@ fn the_early_warning_comes_once_per_low_spell_before_any_pty_is_refused() {
     assert_eq!(pty_warning(&mut warned, 420, 511), None, "91 free: not refilled yet");
     assert_eq!(pty_warning(&mut warned, 383, 511), None, "128 free: re-armed");
     assert!(pty_warning(&mut warned, 460, 511).is_some(), "the next low spell warns again");
+}
+
+/// A shell with no prompt mark that holds its foreground (adopted after an update restart) is
+/// reclaimed by how long it printed nothing, oldest first, as a marked shell is by its prompt.
+#[test]
+fn an_adopted_shell_with_no_prompt_mark_is_reclaimed_by_its_quiet_time() {
+    let now = 200 * HOUR_MS;
+    let adopted = |surface: u64, quiet_since: u64| {
+        let printed = ReclaimCandidate {
+            last_output_ms: Some(quiet_since),
+            quiet_since_ms: Some(quiet_since),
+            ..idle(surface, 0)
+        };
+        with(printed, |f| {
+            f.prompt_since_ms = None;
+            f.interactive_shell = true;
+            f.holds_foreground = Some(true);
+        })
+    };
+    let marked = idle(1, 10 * HOUR_MS);
+    let old = adopted(2, 5 * HOUR_MS);
+    let recent = adopted(3, now - 60 * 1000);
+    let foreground_job = with(adopted(4, 0), |f| f.holds_foreground = Some(false));
+    let command_shell = with(adopted(5, 0), |f| f.interactive_shell = false);
+    let candidates = [marked, old, recent, foreground_job, command_shell];
+    assert_eq!(
+        pick_reclaim(&candidates, now, 20, false),
+        [sid(2), sid(1)],
+        "the adopted idle shell by its last output, then the marked one; not the one that printed \
+         a minute ago, a foreground job or a command shell"
+    );
+    assert_eq!(
+        prompt_since(&candidates[1]),
+        Some(5 * HOUR_MS),
+        "an adopted idle shell is at its prompt since its last output"
+    );
+    assert_eq!(prompt_since(&candidates[3]), None);
+    assert_eq!(
+        unparked_reasons(&candidates[1..2], now, false),
+        "parkable 1",
+        "the no-park diagnostic reads the adopted shell as the pick does"
+    );
+}
+
+/// RED before the fix (review of #76640): a shell adopted at its prompt that printed nothing since
+/// the adoption has no last output, and the reclaim never picked it (`no_prompt`), though that is
+/// the incident: 401 idle zsh a new daemon adopted after an update. Its quiet time counts from
+/// when this daemon began to read it.
+#[test]
+fn an_adopted_shell_that_printed_nothing_since_is_reclaimed_from_its_adoption() {
+    let now = 200 * HOUR_MS;
+    let adopted_at = |surface: u64, at: u64| {
+        with(
+            ReclaimCandidate { last_output_ms: None, quiet_since_ms: Some(at), ..idle(surface, 0) },
+            |f| {
+                f.prompt_since_ms = None;
+                f.interactive_shell = true;
+                f.holds_foreground = Some(true);
+            },
+        )
+    };
+    let early = adopted_at(1, 2 * HOUR_MS);
+    let just_now = adopted_at(2, now - 10 * 1000);
+    let unknown = ReclaimCandidate { quiet_since_ms: None, ..adopted_at(3, 0) };
+    let candidates = [early, just_now, unknown];
+    assert_eq!(prompt_since(&candidates[0]), Some(2 * HOUR_MS));
+    assert_eq!(
+        pick_reclaim(&candidates, now, 20, false),
+        [sid(1)],
+        "the shell quiet since its adoption two hours ago; not one adopted seconds ago"
+    );
+    assert_eq!(
+        pick_reclaim(&candidates, now, 20, true),
+        [sid(1)],
+        "at the limit too, the short floor still holds for one adopted seconds ago"
+    );
+    assert_eq!(
+        unparked_reasons(&candidates, now, false),
+        "idle_too_short 1, no_prompt 1, parkable 1",
+        "a shell with no known quiet time stays"
+    );
 }

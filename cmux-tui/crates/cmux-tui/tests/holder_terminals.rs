@@ -1485,6 +1485,8 @@ mod exited_ptys;
 mod holder_late_start;
 #[path = "holder_terminals/no_free_pty.rs"]
 mod no_free_pty;
+#[path = "holder_terminals/idle_shell_park.rs"]
+mod idle_shell_park;
 #[path = "holder_terminals/quick_terminal.rs"]
 mod quick_terminal;
 #[path = "holder_terminals/reboot_scrollback.rs"]
