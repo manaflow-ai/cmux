@@ -6156,7 +6156,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   };
   const soloUnder = runsUnderTabRow(soloTab, underHeader);
   const shellCardHeight = useShellCardHeaderHeight();
-  const shellCardUnder = runsUnderTabRow(!inTabRow && !quick && shellCardHeight > 0, underHeader);
+  // The in-card header (Shell / Connected Tab Sheet) only while the page draws its own tools: with the native row's
+  // tools every window style takes Flat's path, the chat below the strip and no header band in the card (Leo
+  // 2026-12-09: "make sure the window style shell logic is unified too").
+  const shellCardUnder = runsUnderTabRow(
+    !inTabRow && !quick && shellCardHeight > 0 && tabRow.nativeRowTools !== true,
+    underHeader,
+  );
   // Ctrl-B backgrounds a Claude Code chat's running command or subagent; the command's row says so
   // (conversation/runInBackground.ts).
   const canBackground = backgroundsWork(snapshot.summary);

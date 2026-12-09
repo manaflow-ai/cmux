@@ -72,7 +72,9 @@ struct AgentPaneNativeToolsHostTests {
         #expect(view.model.tabRowTools == [tool], "a disabled capability must ignore page publications")
     }
 
-    @Test func shellAndConnectedTabSheetKeepWebButtons() async throws {
+    /// Leo 2026-12-09: "for that window style, let's also move the buttons to the top right, just like the flat style.
+    /// cuz then the buttons in swift in top right will be good." Every window style takes Flat's native row.
+    @Test func everyWindowStyleTakesTheNativeButtons() async throws {
         let restore = enableTools()
         defer { restore() }
         let previousStyle = DesignSettings.shared.chromeStyle
@@ -82,15 +84,13 @@ struct AgentPaneNativeToolsHostTests {
                                               pageHost: true, chromium: nil))
         defer { view.close() }
 
-        for style: ChromeStyle in [.shell, .connectedTabSheet] {
+        for style: ChromeStyle in [.shell, .connectedTabSheet, .flat] {
             DesignSettings.shared.chromeStyle = style
-            #expect(!view.model.tabRow.nativeToolsEnabled, "\(style) must keep React header buttons")
+            #expect(view.model.tabRow.nativeToolsEnabled, "\(style) draws the chat's tools as the pane's native buttons")
             AgentPaneTabRow.offer(points: 36, trailingInset: 40, to: view)
-            #expect(view.model.tabRow.event.value["nativeRowTools"]?.boolValue == false)
+            #expect(view.model.tabRow.event.value["nativeRowTools"]?.boolValue == true)
             #expect(view.model.tabRow.event.value["height"]?.doubleValue == 0)
         }
-        DesignSettings.shared.chromeStyle = .flat
-        #expect(view.model.tabRow.nativeToolsEnabled)
     }
 
 }
