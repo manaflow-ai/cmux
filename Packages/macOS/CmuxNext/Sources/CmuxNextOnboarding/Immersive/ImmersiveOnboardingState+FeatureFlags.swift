@@ -37,7 +37,6 @@ public extension ImmersiveStage {
         case .importData: "import_data"
         case .personalize: "personalize"
         case .pricingWall: "pricing_wall"
-        case .cloud: "cloud"
         case .welcomeCard: "welcome_card"
         }
     }
@@ -175,7 +174,7 @@ public extension ImmersiveOnboardingState {
             openBilling(plan)
         }
         onSignInToCmux = { [weak self] in
-            self?.onTrackAnalyticsEvent?("onboarding_cta_clicked", OnboardingAnalytics.ctaProps(stage: self?.stage ?? .cloud, action: "cmux_sign_in"))
+            self?.onTrackAnalyticsEvent?("onboarding_cta_clicked", OnboardingAnalytics.ctaProps(stage: self?.stage ?? .agents, action: "cmux_sign_in"))
             // task-owner: one onboarding sign-in; HostBrowserSignInFlow deduplicates active attempts and reshow on re-click
             Task { await signIn(); self?.isSignedInToCmux = isSignedIn(); refresh() }
         }
