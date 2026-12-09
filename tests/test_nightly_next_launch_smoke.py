@@ -199,7 +199,7 @@ class VerdictTests(unittest.TestCase):
 
             def said(*extra: str) -> str:
                 return subprocess.run([sys.executable, smoke.__file__, *extra], capture_output=True, text=True,
-                                      check=True).stdout.strip()
+                                      check=True, stdin=subprocess.DEVNULL).stdout.strip()
 
             self.assertEqual(said("verdict", "--dir", tmp), smoke.CANNOT_RUN)
             self.assertEqual(said("attempt", "--dir", tmp, "--number", "2"), smoke.CANNOT_RUN)
