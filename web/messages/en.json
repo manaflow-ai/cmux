@@ -5292,8 +5292,8 @@
     "download": "Download NEXT NIGHTLY for Mac",
     "warning": "NEXT NIGHTLY builds may contain bugs or incomplete features. If something breaks, report it on <githubLink>GitHub</githubLink> or in <discordLink>#nightly-bugs on Discord</discordLink>, and switch back to the stable release.",
     "landing": {
-      "tagline": "Your terminals, your browser and your agents. One app.",
-      "subtitle": "Ghostty terminals, a Chromium browser with your Chrome extensions, and agent chats, laid out with vertical tabs, horizontal tabs, panes and screens.",
+      "tagline": "The workspace for coding with agents.",
+      "subtitle": "Ghostty terminals, a Chromium browser, and the agents you already use, side by side.",
       "proof": "Open source · Rust + Swift · No Electron",
       "requirements": "Apple silicon · macOS 14 or later · Runs alongside cmux",
       "heroAlt": "cmux NEXT: Ghostty terminal columns in a strip that scrolls sideways, with colored workspace groups in the sidebar",

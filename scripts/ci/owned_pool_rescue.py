@@ -698,6 +698,9 @@ UNRESCUED_WORKFLOW_PATHS = {
         "feat-cmux-next only; a push-time cache seed for the iOS link FFI whose Mac fallback job takes the side "
         "lane (vars.CI_SIDE_LANE_LABELS) and nothing waits on; every restoring job still builds on a miss, and the "
         "next FFI input change seeds again",
+    ".github/workflows/cmux-next-live-code-seed.yml":
+        "feat-cmux-next only; the live-code cache seed uses the same owned route on every attempt, and a cold "
+        "live-code build proceeds on a cache miss; a later push or a manual dispatch can seed again",
     ".github/workflows/seed-derived-data.yml":
         "a cache seed on the trusted pool that nothing waits on; the next main push seeds again from the newest "
         "earlier seed",
