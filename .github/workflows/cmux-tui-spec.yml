@@ -1475,7 +1475,7 @@ jobs:
     # unit and was killed the same way. It holds no secret (its R2 reads are the public URL), so it asks the size word of
     # its measured class (.github/job-size-classes.json: l, 14.8 GiB peak): the owned runners give an l job 8 cores and
     # 32 GiB as its ceiling and admit it by its measured memory profile, and overflow picks the smallest shape holding l.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-l"]') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-l"]') }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
