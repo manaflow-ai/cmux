@@ -2021,6 +2021,49 @@ class GoldenCopyTest(unittest.TestCase):
             hv.tree_web_key(tree)
             self.assertEqual(runs(), 4, "an untracked file keys the tree again")
 
+    def test_a_clean_published_commit_reads_its_key_from_head_pointer(self):
+        """team-dev-build-swap 2026-12-07: web-bundle-key.py --source took 6-11 s for a landed commit against a 5 s
+        budget. A clean checkout of a commit CI published reads head/<sha>.json in one fetch and hashes nothing; an
+        edited tree, or a pointer naming another commit, is hashed as before."""
+        tree = self.root / "pointed"
+        (tree / "scripts/cmux-next").mkdir(parents=True)
+        counter = self.root / "pointed-runs"
+        (tree / "scripts/cmux-next/web-bundle-key.py").write_text(
+            f"with open({str(counter)!r}, 'a') as f: f.write('x')\nprint('{'e' * 64}')\n")
+        (tree / "webviews").mkdir()
+        (tree / "webviews/page.ts").write_text("one\n")
+        git_fixture_env.init_repo(tree)
+        subprocess.run(["git", "-C", str(tree), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"],
+                       check=True)
+        head = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        runs = lambda: len(counter.read_text()) if counter.exists() else 0
+        asked = []
+
+        def published(url, timeout=60):
+            asked.append((url, timeout))
+            if url.endswith(f"/head/{head}.json"):
+                return {"schema": 1, "head": pointed_head, "key": "f" * 64}
+            return {"published": True}
+        pointed_head = head
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(self.root / "cache")}), \
+                unittest.mock.patch.object(hv, "fetch_json", side_effect=published):
+            self.assertEqual(hv.tree_web_key(tree), "f" * 64)
+            self.assertEqual(runs(), 0, "a published head was hashed")
+            self.assertEqual(asked, [(f"{hv.WEB_BASE}/head/{head}.json", hv.HEAD_KEY_SECONDS)])
+            pointed_head = "0" * 40
+            self.assertEqual(hv.tree_web_key(tree), "e" * 64)
+            self.assertEqual(runs(), 1, "a pointer naming another commit was trusted")
+            pointed_head = head
+            (tree / "webviews/page.ts").write_text("two\n")
+            asked.clear()
+            self.assertEqual(hv.tree_web_key(tree), "e" * 64)
+            self.assertFalse([u for u, _ in asked if "/head/" in u], "an edited tree asked for its head's key")
+            with unittest.mock.patch.dict(os.environ, {"CMUX_WEB_BUN_VERSION": "9.9.9"}):
+                (tree / "webviews/page.ts").write_text("one\n")
+                self.assertIsNone(hv.head_web_key(tree))
+
     def test_a_look_of_a_checkout_keeps_its_dev_server_first(self):
         tree = self.root / "tree"
         (tree / "webviews").mkdir(parents=True)
@@ -2928,6 +2971,31 @@ class FinishLogsErrors(unittest.TestCase):
                 code = hv.finish(Path(tmp), receipt, phases, 0.0, hv.EXIT_FAILED)
         self.assertEqual(code, hv.EXIT_FAILED)
         self.assertIn("hot-verify: look error: LookError: side-instance.sh launch said no pid: boom", err.getvalue())
+
+
+class HotApplyWhyTest(unittest.TestCase):
+    """A failed hot-apply.py says why in its receipt (stdout's last line); stderr has only its timings."""
+
+    TIMINGS = "hot-apply: apply 39.8 s: fetch 32.2, plan 3.6, handoff 2.5, verify 0.6, rollback 0.1\n"
+
+    def done(self, stdout: str, stderr: str = TIMINGS) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess(["hot-apply.py"], 1, stdout, stderr)
+
+    def test_the_receipts_error_wins_over_the_timings(self):
+        receipt = {"action": "apply", "error": "the daemon did not answer after the swap", "rolled_back": True,
+                   "rollback": {"rust": {"ok": True}}}
+        said = hv.hot_apply_why(self.done("plan line\n" + json.dumps(receipt) + "\n"))
+        self.assertEqual(said, "the daemon did not answer after the swap")
+        self.assertNotIn("hot-apply: apply", said)
+
+    def test_a_part_the_rollback_left_is_named(self):
+        receipt = {"error": "boom", "rollback": {"rust": {"ok": False}, "web": {"ok": True}}}
+        self.assertEqual(hv.hot_apply_why(self.done(json.dumps(receipt))), "boom (rollback left rust not put back)")
+
+    def test_no_receipt_falls_back_to_the_output(self):
+        self.assertIn("fatal: bad object", hv.hot_apply_why(self.done("", "fatal: bad object deadbeef\n")))
+        self.assertEqual(hv.hot_apply_why(self.done("", "")), "exited 1 and printed nothing")
+
 
 if __name__ == "__main__":
     unittest.main()
