@@ -303,11 +303,11 @@ checks = ["cd webviews && bun test test/sidebar-chats-row-renders.test.tsx"]
 
 [[area]]
 name = "New Tab (web)"
-paths = ["webviews/src/agent-session/acpmux/NewTabPage.tsx", "webviews/src/agent-session/acpmux/newTabModel.ts", "webviews/src/agent-session/acpmux/newtab", "webviews/src/agent-session/acpmux/projectRepos.ts", "webviews/src/agent-session/acpmux/ProjectChooser.tsx", "webviews/src/agent-session/acpmux/lastPick.ts", "webviews/bench/project-picker-open.bench.ts"]
+paths = ["webviews/src/agent-session/acpmux/App.tsx", "webviews/src/agent-session/acpmux/NewTabPage.tsx", "webviews/src/agent-session/acpmux/newTabModel.ts", "webviews/src/agent-session/acpmux/newtab", "webviews/src/agent-session/acpmux/projectRepos.ts", "webviews/src/agent-session/acpmux/ProjectChooser.tsx", "webviews/src/agent-session/acpmux/lastPick.ts", "webviews/bench/project-picker-open.bench.ts", "webviews/bench/new-tab-project-order.bench.ts"]
 situations = ["visible-ui"]
-benches = ["webviews/bench/project-picker-open.bench.ts", "webviews/bench/new-tab-scale.bench.tsx", "webviews/bench/new-tab-omnibar-keystroke.bench.ts"]
+benches = ["webviews/bench/project-picker-open.bench.ts", "webviews/bench/new-tab-scale.bench.tsx", "webviews/bench/new-tab-omnibar-keystroke.bench.ts", "webviews/bench/new-tab-project-order.bench.ts"]
 tests = ["bash scripts/ci/run-webviews-tests.sh test/new-tab- acpmux/newtab/ projectRepos.test lastPick.chip.test"]
-run = ["cd webviews && bun bench/project-picker-open.bench.ts 3 1000,10000"]
+run = ["cd webviews && bun bench/project-picker-open.bench.ts 3 1000,10000", "cd webviews && bun bench/new-tab-project-order.bench.ts 1000,10000 50"]
 
 [[area]]
 name = "Session list readers"
