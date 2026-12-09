@@ -16,7 +16,10 @@ import tarfile
 import tempfile
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "cmux-next"))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts", "ci"))
+sys.path.insert(0, os.path.join(ROOT, "scripts", "cmux-next"))
+import gh_expressions  # noqa: E402
 import tab_switch_gate as gate  # noqa: E402
 
 
@@ -378,7 +381,7 @@ def verdict_script():
         if line.strip() and not line.startswith(" " * 10):
             break
         body.append(line[10:])
-    return re.sub(r"\$\{\{[^}]*\}\}", "1", "\n".join(body)) + "\n"
+    return gh_expressions.EXPRESSION.sub("1", "\n".join(body)) + "\n"
 
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
