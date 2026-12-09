@@ -2940,7 +2940,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const keep = turnEndKeep.current!;
     const kept = keep.keptFor(shownSessionId, rowsWorking, recapped, transcriptOnScreen.current?.());
     return shapeThoughts(
-      withTurnEndKept(withoutTurnEndHidden(recapped, keep.hidden, keep.cut), kept),
+      withTurnEndKept(withoutTurnEndHidden(recapped, keep.hidden, keep.cut, keep.late), kept),
       rowsWorking,
       chatThoughts,
     );
