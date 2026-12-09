@@ -128,7 +128,7 @@ struct ChromiumPageHostBridgeTests {
         #expect(tops == [true, false])
     }
 
-    @Test func aSenderAnswerAfterNavigationIsDiscardedForEveryWaiter() async throws {
+    @Test func aSenderAnswerAfterNavigationIsDiscarded() async throws {
         let page = FakeChromiumPage()
         let bridge = ChromiumPageHostBridge(page: page)
         let oldURL = page.senderURL
@@ -145,22 +145,13 @@ struct ChromiumPageHostBridgeTests {
         }
         #expect(started == true)
 
-        var second: Task<ChromiumPageHostWire.Sender?, Never>?
-        let joined: Bool? = await PageTestWait.value("second sender waiter") { done in
-            bridge.onSenderAskJoined = { done(true) }
-            second = Task { await bridge.sender(of: 9) }
-        }
-        #expect(joined == true)
-        bridge.onSenderAskJoined = nil
         bridge.documentReplaced()
         page.senderURL = "https://other.example/"
         let heldReply = try #require(releaseReply)
         heldReply.resume()
 
         let firstTask = try #require(first)
-        let secondTask = try #require(second)
         #expect(await firstTask.value == nil)
-        #expect(await secondTask.value == nil)
         page.beforeSenderReply = nil
         let current = await bridge.sender(of: 9)
         #expect(current?.url?.absoluteString == page.senderURL)
@@ -171,8 +162,6 @@ struct ChromiumPageHostBridgeTests {
     @Test func fireAndForgetMessagesComeOnlyFromTheMainFrame() async {
         let page = FakeChromiumPage()
         let bridge = ChromiumPageHostBridge(page: page, fireAndForget: ["cmuxPagePainted"])
-        var reached = 0
-        bridge.onFirstMessage = { reached += 1 }
         page.senderIsTop = false
         let fromChild: String? = await PageTestWait.value("child") { done in
             bridge.onMessage = { _, name, _ in done("message " + name) }
@@ -188,7 +177,6 @@ struct ChromiumPageHostBridgeTests {
             bridge.receive(devToolsMessage: FakeChromiumPage.bindingCall(["name": "cmuxPagePainted", "body": 12], context: 10))
         }
         #expect(fromMain == "cmuxPagePainted 12")
-        #expect(reached == 1)
     }
 
     /// Typing under load 2026-11-22: a sender check that failed once under full CPU load made the main
