@@ -4209,5 +4209,21 @@ class BaseLinuxShards(unittest.TestCase):
         self.assertIn("name: base-green-${{ matrix.key }}", wf)
         self.assertIn('"base-$TIP_KEY-tip" "base-$TABLE_JOB-tip"', wf)
 
+    def test_base_linux_runs_and_records_only_the_coalesced_window(self) -> None:
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text())
+        coalesce = wf["jobs"]["coalesce"]
+        self.assertEqual(coalesce["uses"], "./.github/workflows/base-coalesce.yml")
+        self.assertEqual(coalesce["with"]["key"], "cmux-next-base-linux")
+        self.assertEqual(coalesce["with"]["hold_minutes"], 30)
+        self.assertIn("CMUX_NEXT_BASE_LINUX_COALESCE", coalesce["with"]["no_coalesce"])
+
+        linux = wf["jobs"]["linux"]
+        self.assertEqual(linux["needs"], "coalesce")
+        self.assertIn("needs.coalesce.outputs.run != 'false'", linux["if"])
+
+        record = wf["jobs"]["record"]
+        self.assertEqual(record["needs"], ["coalesce", "linux"])
+        self.assertIn("needs.coalesce.outputs.run != 'false'", record["if"])
+
 if __name__ == "__main__":
     unittest.main()
