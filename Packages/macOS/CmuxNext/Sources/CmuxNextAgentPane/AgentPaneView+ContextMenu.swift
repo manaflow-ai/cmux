@@ -131,6 +131,7 @@ extension AgentPaneView {
         let dropped: @MainActor ([URL]) -> Void = { [weak self] urls in
             guard let self else { return }
             model.hostTouch.mark("drop") // a posted drop too: the page has the files
+            takeKeysForDrop() // the chat's pane and window take the keys; the page puts them in its message box
             // Record every native drop before checking gesture credit. Finder invokes
             // `performDragOperation` without posting a person input event, but the page still
             // needs these paths to link a recording in place instead of uploading its bytes.

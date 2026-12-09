@@ -26,6 +26,8 @@ export type HarnessChoice = {
     release?: string;
     /** The Cloud plan's included model: its note, and its row leads (cloudV2Inference.ts). */
     included?: string;
+    /** That note in full, its tooltip. */
+    includedTitle?: string;
   }[];
   unavailable?: string;
   acpmuxHarness?: string;
@@ -40,6 +42,8 @@ export type HarnessChoice = {
   folder?: ModelPickerProps["catalog"][number]["folder"];
   /** The brand the row's mark draws (a folder profile's icon or family, else its id). */
   mark?: string;
+  /** What its models run on when that is no login of the harness's ("Included with your plan"). */
+  accountName?: string;
   /** The curated models listed first (topModels/); the rest fold under More models. */
   top?: readonly string[];
 };
@@ -111,6 +115,7 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
         ...(entry.notInstalled ? { notInstalled: true } : {}),
         ...(entry.top ? { top: entry.top } : {}),
         ...(entry.mark ? { mark: entry.mark } : {}),
+        ...(entry.accountName ? { accountName: entry.accountName } : {}),
       };
       result.push(next);
       byName.set(key, { choice: next, sources });

@@ -23,8 +23,8 @@ do
     [ "$archs" = "$NIGHTLY_VARIANT" ]
   fi
 done
-# The cmux-next nightly carries the OptChat Chief with the app's slices.
-if [[ "$CHANNEL_RELEASE_TAG" == "nightly-next" ]]; then
+# The cmux-next nightly and RC carry the OptChat Chief with the app's slices.
+if [[ "$CHANNEL_RELEASE_TAG" == "nightly-next" || "$CHANNEL_RELEASE_TAG" == "rc" ]]; then
   for helper in optchat-chief cmux-mobile-host; do
     binary="$APP/Contents/Resources/bin/$helper"
     # The iPhone host is a stale part, not a hold (app-bundle-chief-and-mobile-host.sh noted it), unless

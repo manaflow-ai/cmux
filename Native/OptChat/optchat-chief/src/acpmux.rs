@@ -1307,6 +1307,10 @@ pub fn events(client: &RpcClient, session: &str, after: u64) -> Result<Vec<Acpmu
     }
 }
 
+/// acpmux's `_meta.acpmux` key that admits a create past this host's cap while it is saturated
+/// (acpmux hub/admission.rs `FORCE_FIELD`, `holds_saturated`; `acpmux new --force-admit`).
+pub const FORCE_ADMIT: &str = "forceAdmit";
+
 /// codex-acp's config option for the fast (priority) service tier.
 pub const FAST_MODE_OPTION: &str = "fast-mode";
 
@@ -1340,6 +1344,10 @@ pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
     }
     if waits_on_harness(spec) {
         meta["waitStart"] = json!(true);
+        // A Chief turn is the person's own reply, so a saturated host's hold must not refuse it: from 2026-12-08
+        // 22:30 PT to 12-09 07:40 PT every Chief turn failed "new session refused: ... past its cap of 16, and is
+        // saturated" (38 in a row). Subagents and peers stay subject to the hold.
+        meta[FORCE_ADMIT] = json!(true);
     }
     if is_compactor(spec) {
         meta["throwaway"] = json!(true);
@@ -1538,6 +1546,29 @@ impl Acpmux {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+    /// Whether this port's default turn preset (`self.preset`) can be applied
+    /// to a session on `harness` when the caller passed `preset: None`.
+    ///
+    /// A Claude turn preset carries Claude-only args and a system prompt that
+    /// acpmux refuses on every non-Claude harness, and a Codex turn preset
+    /// carries `CODEX_HOME`/`CODEX_PATH`. Never fall back across families.
+    fn default_preset_for(&self, harness: &str, ready: &HashSet<String>) -> Option<&str> {
+        let preset = self.preset.as_ref()?;
+        if !ready.contains(&preset.name) {
+            return None;
+        }
+        preset_matches_harness(preset, harness).then_some(preset.name.as_str())
+    }
+}
+
+fn preset_matches_harness(preset: &Preset, harness: &str) -> bool {
+    if preset.harness == harness {
+        return true;
+    }
+    let is_claude = |h: &str| h == "claude" || h.starts_with("claude-");
+    let is_codex = |h: &str| h == "codex" || h.starts_with("codex-");
+    (is_claude(&preset.harness) && is_claude(harness))
+        || (is_codex(&preset.harness) && is_codex(harness))
 }
 
 impl AgentPort for Acpmux {
@@ -1565,11 +1596,7 @@ impl AgentPort for Acpmux {
             }
             // A peer session: this daemon's presets do not exist there.
             None if spec.peer.is_some() => None,
-            None => self
-                .preset
-                .as_ref()
-                .filter(|p| ready.contains(&p.name))
-                .map(|p| p.name.as_str()),
+            None => self.default_preset_for(&spec.harness, &ready),
         };
         new_session_watching(&*self.client()?, spec, preset, keep_waiting)
     }
@@ -1881,11 +1908,7 @@ impl AgentPort for Acpmux {
         let preset = match preset {
             Some(name) if ready.contains(name) => Some(name.to_owned()),
             Some(_) => return Ok(()),
-            None => self
-                .preset
-                .as_ref()
-                .filter(|p| ready.contains(&p.name))
-                .map(|p| p.name.clone()),
+            None => self.default_preset_for(harness, &ready).map(str::to_owned),
         };
         let mut params = json!({"harness": harness, "cwd": cwd});
         if let Some(preset) = preset {
@@ -2135,6 +2158,49 @@ mod wait_start_tests {
                 meta["tags"][super::PRIORITY_TAG],
                 super::INTERACTIVE,
                 "{what}: {meta}"
+            );
+        }
+    }
+
+    /// A Chief's own session (its turn, its compactor) is the person's chat and is never held by
+    /// acpmux's saturated over-cap hold (hub/admission.rs `holds_saturated`): it asks with
+    /// `forceAdmit`. From 2026-12-08 ~22:30 PT to 12-09 07:40 PT every Chief turn
+    /// failed "session/new: new session refused: ... past its cap of 16, and is saturated". Its subagents, a Cloud peer's sessions and any other create stay
+    /// under the hold.
+    #[test]
+    fn a_chiefs_own_session_is_admitted_past_a_saturated_cap_and_no_other_is() {
+        let role = |role: &str| SessionSpec {
+            tags: chief_tags("home", role),
+            ..SessionSpec::default()
+        };
+        for (what, spec) in [
+            ("turn", role("turn")),
+            ("compactor", role(super::COMPACTOR_ROLE)),
+        ] {
+            assert_eq!(
+                session_meta(&spec, None)[super::FORCE_ADMIT],
+                true,
+                "{what}"
+            );
+        }
+        let subagent = SessionSpec {
+            name: "optchat-sub-home-a1".into(),
+            ..SessionSpec::default()
+        };
+        let on_peer = SessionSpec {
+            peer: Some("cloud1".into()),
+            ..role("turn")
+        };
+        for (what, spec, preset) in [
+            ("subagent", subagent, Some("optchat-sub-home")),
+            ("peer", on_peer, None),
+            ("plain", SessionSpec::default(), None),
+        ] {
+            assert!(
+                session_meta(&spec, preset)
+                    .get(super::FORCE_ADMIT)
+                    .is_none(),
+                "{what}"
             );
         }
     }

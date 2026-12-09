@@ -42,6 +42,8 @@ mod hub_read;
 mod link;
 #[cfg(unix)]
 pub(crate) mod linux;
+#[cfg(target_os = "macos")]
+mod readiness;
 #[cfg(unix)]
 mod records;
 #[cfg(unix)]
@@ -368,6 +370,8 @@ pub(crate) fn start(scope: &cmux_scope::Scope) {
 #[cfg(unix)]
 fn serve(scope: &cmux_scope::Scope, home: PathBuf, hub: cmux_hub_host::hub::Hub) {
     let shared = state::Shared::install(home.clone(), hub);
+    #[cfg(target_os = "macos")]
+    scope.spawn_until_cancelled("share-host-readiness", readiness::refresh(shared.clone()));
     scope.spawn_until_cancelled(
         "share-host-device-channel",
         channel::serve(shared.clone(), dir(&home).join(SOCKET)),

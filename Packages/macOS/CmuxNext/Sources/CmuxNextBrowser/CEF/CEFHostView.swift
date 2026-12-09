@@ -535,7 +535,7 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
         guard let tab, window != nil else { return }
         refreshSyncedDrag()
         tab.pageThemeDidChange()
-        tab.contentDidAppear(in: self)
+        if tab.host.visibleTab !== tab || tab.host.hostView.superview !== self { tab.contentDidAppear(in: self) }
         resumePageHold()
     }
 

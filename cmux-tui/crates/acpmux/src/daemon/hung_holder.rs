@@ -38,6 +38,7 @@ use serde_json::{Value, json};
 /// ([`BEAT_EVERY`]) fired, so the runtime polls it, and it accepted or did not fail. A busy daemon
 /// still beats (handling runs on other tasks); at load 60 a runnable tokio worker waits tens to
 /// hundreds of milliseconds for a core, not seconds, so 15 s with no beat and no answer is a hang.
+/// Past one runnable thread per core it stretches with the load ([`Bounds::for_load`]).
 // timeout: hazard is a holder whose accept loop stopped; fallback is the SIGTERM-then-SIGKILL replace.
 pub(crate) const SERVING_STALL: Duration = Duration::from_secs(15);
 
@@ -106,8 +107,26 @@ impl Bounds {
     pub(crate) const DEFAULT: Bounds =
         Bounds { serving: SERVING_STALL, starting: STARTING_STALL, probe: PROBE_BOUND };
 
-    /// [`Bounds::DEFAULT`]; debug builds read `ACPMUX_TEST_STALL_MS` (both stall bounds, the probe a
-    /// quarter of it) so a test sees a replace within seconds.
+    /// The bounds on a host whose 1-minute load is `load` over `cores` cores: [`Bounds::DEFAULT`]
+    /// stretched by [`load_stretch`]. A starved daemon is not a hung one: a 15-core Mac, 2026-12-02
+    /// to 12-06, at load 110-330 on 15 cores, logged 62 runtime stalls of its own (p50 18 s,
+    /// max 45 s, 44 of them at or over the 15 s serving bound), each a window in which any CLI's
+    /// connect judged it hung and replaced it; each replace re-adopts every agent host and
+    /// replays the journal, more load on the host that starved it. The probe keeps its bound:
+    /// it bounds one dial, not the judgment.
+    pub(crate) fn for_load(load: Option<f64>, cores: usize) -> Bounds {
+        let stretch = load_stretch(load, cores);
+        let Bounds { serving, starting, probe } = Bounds::DEFAULT;
+        Bounds {
+            serving: serving.mul_f64(stretch),
+            starting: starting.mul_f64(stretch).min(MAX_STARTING_STALL),
+            probe,
+        }
+    }
+
+    /// The bounds for this host now ([`Bounds::for_load`] at its load); debug builds read
+    /// `ACPMUX_TEST_STALL_MS` (both stall bounds, the probe a quarter of it) so a test sees a
+    /// replace within seconds.
     pub(crate) fn current() -> Bounds {
         #[cfg(debug_assertions)]
         if let Some(ms) =
@@ -120,8 +139,56 @@ impl Bounds {
                 probe: (stall / 4).max(Duration::from_millis(50)),
             };
         }
-        Bounds::DEFAULT
+        Bounds::for_load(host_load(), host_cores())
     }
+}
+
+/// How far a stall bound stretches on a loaded host: the runnable threads per core (1-minute load
+/// over cores), from 1 (at or under one per core, or an unreadable load) up to [`MAX_STRETCH`].
+pub(crate) fn load_stretch(load: Option<f64>, cores: usize) -> f64 {
+    let Some(load) = load.filter(|l| l.is_finite()) else { return 1.0 };
+    (load / cores.max(1) as f64).clamp(1.0, MAX_STRETCH)
+}
+
+/// The most a stall bound stretches: 15 s serving becomes 2 min, still well under the 29-minute
+/// silent holder this module exists for.
+pub(crate) const MAX_STRETCH: f64 = 8.0;
+
+/// The longest the starting bound stretches to: a start silent for 8 min is replaced at any load.
+// timeout: hazard is a start hung between its bind and its accept loop on a loaded host; fallback is the replace.
+pub(crate) const MAX_STARTING_STALL: Duration = Duration::from_secs(8 * 60);
+
+/// [`load_stretch`] on this host now: one `getloadavg`, no process spawned.
+pub(crate) fn current_stretch() -> f64 {
+    load_stretch(host_load(), host_cores())
+}
+
+/// `base` stretched by [`load_stretch`] at `load` over `cores`: a bound on work a loaded host only
+/// slows (a `ps`, a config read), never one that ends a hung holder.
+#[cfg(test)]
+pub(crate) fn stretched(base: Duration, load: Option<f64>, cores: usize) -> Duration {
+    base.mul_f64(load_stretch(load, cores))
+}
+
+/// This host's 1-minute load average (`getloadavg`, one sysctl), or None when unreadable.
+fn host_load() -> Option<f64> {
+    #[cfg(unix)]
+    {
+        let mut load = [0f64; 1];
+        // SAFETY: `load` holds the one sample asked for.
+        (unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1).then_some(load[0])
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+/// This host's cores, read once.
+fn host_cores() -> usize {
+    static CORES: OnceLock<usize> = OnceLock::new();
+    *CORES
+        .get_or_init(|| std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get))
 }
 
 /// Where the holder is, as its beat says.

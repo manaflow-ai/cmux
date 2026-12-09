@@ -115,6 +115,28 @@ const curated: ModelPickerProps = {
     })),
 };
 
+/// Claude Code (acpmux's own backend: Ultracode on a model that runs Extra High) beside a router that
+/// serves the same models and lists no levels: what a typed level or mode ranks.
+const levelModeCatalog: ModelPickerProps["catalog"] = [
+  {
+    id: "claude",
+    name: "Claude Code",
+    kind: "claude-stdio",
+    models: [
+      { id: "claude-opus-5-5", name: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"], fast: true },
+      { id: "claude-sonnet-5-5", name: "Sonnet 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+    ],
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    models: [
+      { id: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5" },
+      { id: "anthropic/claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+    ],
+  },
+];
+
 /// Provider-family recommendation states: synthetic harness reports make each family and its
 /// newest release visible, including a newly shipped Codex family and older releases in More.
 const familyRecommendationCatalog: ModelPickerProps["catalog"] = [
@@ -980,6 +1002,14 @@ export default componentEntry<GalleryProps>({
       note: "Search version A, typed: the full picker's matching, an effort word included; Enter lands the first row with it.",
       props: searchLook(quick, "always"),
       play: typeSearch("opus high"),
+    },
+    // A level and a mode typed with the model (user report 2026-12-06: "'neon xhigh' and 'opus ultracode' fail
+    // to match the proper ones"): Claude Code's Opus 5.5 leads with Ultracode lit, ahead of a router's Opus
+    // that lists no levels.
+    "quick-search-level-mode": {
+      note: "A typed level or mode: the harness whose catalog lists it leads, and Enter lands it (opus ultracode).",
+      props: { ...searchLook(quick, "always"), catalog: levelModeCatalog },
+      play: typeSearch("opus ultracode"),
     },
     "quick-search-field-opencode": {
       note: "Search version A on Lawrence's OpenCode chat (no rail, the list menu): typing narrows its long provider list.",

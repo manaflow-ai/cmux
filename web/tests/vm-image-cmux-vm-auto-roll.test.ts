@@ -677,7 +677,7 @@ describe("auto-roll workflows", () => {
     for (const job of ["platform-readiness", "plan", "promote", "report"]) {
       const runsOn = roll.jobs[job]!["runs-on"]!;
       expect(runsOn).not.toContain("vars.LINUX_RUNNER");
-      expect(runsOn).toBe("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-deploy-jit-x64' }}");
+      expect(runsOn).toBe("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}");
       // report holds a contents: write token, so it runs only on a one-job VM, never a pool whose member is a
       // persistent owned label (linux_8): #51925, tests/test_ci_ephemeral_pool_readers.py.
       expect(runsOn).not.toContain("RUNNER_POOLS");
@@ -1329,13 +1329,16 @@ describe("auto-roll bake secrets", () => {
   const NAMES = ["FREESTYLE_API_KEY", "CMUX_UITEST_STACK_EMAIL", "CMUX_UITEST_STACK_PASSWORD"];
   // The private R2 copy of a kept image (#53777): optional, and the roll uploads its own copy, so it passes none.
   const R2 = ["CF_R2_ACCESS_KEY_ID", "CF_R2_SECRET_ACCESS_KEY", "CF_R2_ACCOUNT_ID"];
+  // The bake's relock-pr job opens the one lock pull request with the autofix App (#77654): the roll passes its
+  // id and key, a direct dispatch has none.
+  const APP = ["CMUX_PR_AUTOFIX_APP_ID", "CMUX_PR_AUTOFIX_APP_KEY"];
 
-  test("the bake declares the three secrets and the R2 ones, all optional, and the roll passes exactly the three", () => {
+  test("the bake declares the three secrets, the R2 ones and the App's, all optional, and the roll passes the three and the App's", () => {
     const call = load("cloud-vm-image-bake.yml").on.workflow_call;
-    expect(Object.keys(call.secrets).sort()).toEqual([...NAMES, ...R2].sort());
-    for (const name of [...NAMES, ...R2]) expect(call.secrets[name]).toEqual({ required: false });
+    expect(Object.keys(call.secrets).sort()).toEqual([...NAMES, ...R2, ...APP].sort());
+    for (const name of [...NAMES, ...R2, ...APP]) expect(call.secrets[name]).toEqual({ required: false });
     const bake = load("cloud-vm-image-roll.yml").jobs["bake"]!;
-    expect(bake.secrets).toEqual(Object.fromEntries(NAMES.map((n) => [n, `\${{ secrets.${n} }}`])));
+    expect(bake.secrets).toEqual(Object.fromEntries([...NAMES, ...APP].map((n) => [n, `\${{ secrets.${n} }}`])));
   });
 
   test("prod-copy still refuses when called: workflow_call has no dev_snapshot, and the input check rejects an empty one", async () => {

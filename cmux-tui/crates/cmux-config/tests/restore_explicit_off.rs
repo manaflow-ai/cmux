@@ -209,6 +209,19 @@ fn a_new_install_keeps_the_t45_defaults() {
 }
 
 #[test]
+fn no_settings_folder_is_created_for_it() {
+    // Before the first save the settings folder itself may be missing (~/.config/cmux on a new install); the
+    // config lock file would create it.
+    let dirs = Dirs::new("no-folder");
+    dirs.earlier_owner(T45_AT_MS - 24 * HOUR_MS);
+    let config = dirs.0.join("config").join("cmux").join("cmux-next.json");
+    let reader = Box::new(FixedManagedReader(ManagedPreferences::default()));
+    ConfigStore::open(config, None, Some(dirs.state()), reader);
+    assert!(!dirs.0.join("config").exists(), "the restore created the settings folder");
+    assert!(dirs.ledger().has(ID));
+}
+
+#[test]
 fn no_settings_file_is_created_for_it() {
     let dirs = Dirs::new("no-file");
     dirs.earlier_owner(T45_AT_MS - 24 * HOUR_MS);

@@ -656,6 +656,9 @@ async fn daemon(
         .await?;
     }
     let policy = daemon_line_policy(machine, &peer.device_id, config.agent_tab_host.clone());
+    // The workspace list's channel reads large lines (a page of rows, a whole tree) as compressed
+    // envelopes when the phone asks (`link_deflate.rs`): the bytes that cost a slow link time.
+    let deflate = crate::link_deflate::asked(args);
     splice(
         &path,
         session,
@@ -664,6 +667,7 @@ async fn daemon(
         sender,
         receiver,
         peer.session_exposure.clone(),
+        deflate,
     )
     .await
 }
@@ -692,7 +696,7 @@ async fn chief(
         None => ChiefPolicy::new(),
     };
     let policy = if machine { policy.for_machine() } else { policy };
-    splice(&path, "chief", LinePolicy::Chief(policy), None, sender, receiver, None).await
+    splice(&path, "chief", LinePolicy::Chief(policy), None, sender, receiver, None, false).await
 }
 
 /// Bound an unanswered ordered command; its splice closes on expiry. Terminal
@@ -777,6 +781,7 @@ async fn splice(
     sender: &ChannelSender,
     mut receiver: ChannelReceiver,
     exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+    deflate: bool,
 ) -> Result<(), Refusal> {
     // The daemon lane: a new terminal opens in its pane's folder (with_pane_folder).
     let terminal_folders =
@@ -956,8 +961,13 @@ async fn splice(
                 }
                 None => return,
             };
+            // Only the new bytes are scanned: the bytes held from earlier chunks have no
+            // newline, so a long line in many chunks costs one pass, not one per chunk.
+            let mut from = pending.len();
             pending.extend_from_slice(&bytes);
-            while let Some(newline) = pending.iter().position(|&b| b == b'\n') {
+            while let Some(at) = pending[from..].iter().position(|&b| b == b'\n') {
+                let newline = from + at;
+                from = 0;
                 let mut line: Vec<u8> = pending.drain(..=newline).collect();
                 line.pop();
                 if line.last() == Some(&b'\r') {
@@ -1066,7 +1076,7 @@ async fn splice(
             line = lines_rx.recv() => match line {
                 Some(line) => {
                     let Some(line) = exposed_daemon_line(line, exposure.as_ref()) else { continue };
-                    if sender.send(Bytes::from(line)).await.is_err() {
+                    if sender.send(daemon_frame(deflate, line).await).await.is_err() {
                         // The phone is gone (its close frame, a removed phone). Its
                         // close reaches the phone-to-daemon task, which releases its
                         // sizes: let that finish (bounded) instead of aborting it,
@@ -1095,7 +1105,7 @@ async fn splice(
                 // already answered, briefly, then end.
                 while let Ok(Some(line)) = tokio::time::timeout(std::time::Duration::from_millis(200), lines_rx.recv()).await {
                     if let Some(line) = exposed_daemon_line(line, exposure.as_ref()) {
-                        let _ = sender.send(Bytes::from(line)).await;
+                        let _ = sender.send(daemon_frame(deflate, line).await).await;
                     }
                 }
                 break;
@@ -1103,7 +1113,7 @@ async fn splice(
             _ = &mut from_daemon => {
                 while let Ok(line) = lines_rx.try_recv() {
                     if let Some(line) = exposed_daemon_line(line, exposure.as_ref()) {
-                        let _ = sender.send(Bytes::from(line)).await;
+                        let _ = sender.send(daemon_frame(deflate, line).await).await;
                     }
                 }
                 break;
@@ -1135,6 +1145,24 @@ fn daemon_exposure_refusal(
     .into_bytes();
     answer.push(b'\n');
     Some(answer)
+}
+
+/// A daemon line as the link frame: a compressed envelope for a phone that asked (`deflate`) when
+/// the line is long enough to gain (`link_deflate::frame`), else the line as it is. The envelope
+/// carries the line's text without its newline: the phone reads where it ends from its header.
+async fn daemon_frame(deflate: bool, line: Vec<u8>) -> Bytes {
+    if !deflate || line.len() < crate::link_deflate::MIN_BYTES {
+        return Bytes::from(line);
+    }
+    let text_end = if line.last() == Some(&b'\n') { line.len() - 1 } else { line.len() };
+    match std::str::from_utf8(&line[..text_end]) {
+        Ok(text) => {
+            let framed = crate::link_deflate::frame(true, text).await;
+            // Not smaller: the line goes as text, with its newline.
+            if framed.first() == Some(&crate::link_deflate::MARKER) { framed } else { Bytes::from(line) }
+        }
+        Err(_) => Bytes::from(line),
+    }
 }
 
 fn exposed_daemon_line(
@@ -2697,5 +2725,53 @@ mod session_exposure_queue_tests {
             serde_json::from_slice(&exposed_daemon_line(reply, Some(&rx)).unwrap()).unwrap();
         assert_eq!(filtered.pointer("/data/tabs").unwrap().as_array().unwrap().len(), 1);
         assert_eq!(filtered["data"]["tabs"][0]["id"], "terminal");
+    }
+
+    /// A page of workspace rows, the size and shape `list-workspaces` sends (repeated keys, paths).
+    fn page_line(rows: usize) -> Vec<u8> {
+        let rows: Vec<Value> = (0..rows)
+            .map(|i| {
+                serde_json::json!({"id": i, "key": format!("ws-{i}"), "name": format!("Agent step {i} on a long task"),
+                    "screens": [{"id": i * 10, "active": true, "panes": [{"id": i * 100, "tabs": [
+                        {"surface": i * 1000, "kind": "pty", "cwd": "/Users/me/work/project", "git_branch": "main",
+                         "title": "zsh", "terminal_id": format!("term-{i}")}]}]}]})
+            })
+            .collect();
+        let mut line =
+            serde_json::json!({"id": "m7", "ok": true, "data": {"workspaces": rows, "next": 64}}).to_string();
+        line.push('\n');
+        line.into_bytes()
+    }
+
+    #[tokio::test]
+    async fn a_large_daemon_line_goes_as_an_envelope_of_its_text_without_the_newline() {
+        use flate2::read::DeflateDecoder;
+        use std::io::Read as _;
+        let line = page_line(200);
+        assert!(line.len() >= crate::link_deflate::MIN_BYTES);
+        let framed = daemon_frame(true, line.clone()).await;
+        assert_eq!(framed[0], crate::link_deflate::MARKER);
+        let text_len = u32::from_be_bytes(framed[1..5].try_into().unwrap()) as usize;
+        assert_eq!(text_len, line.len() - 1, "the newline is not in the envelope");
+        let mut back = Vec::new();
+        DeflateDecoder::new(&framed[9..]).read_to_end(&mut back).unwrap();
+        assert_eq!(back, line[..line.len() - 1]);
+        assert!(
+            framed.len() * 4 < line.len(),
+            "a page of rows deflates well: {} of {}",
+            framed.len(),
+            line.len()
+        );
+    }
+
+    #[tokio::test]
+    async fn small_lines_lines_of_a_phone_that_did_not_ask_and_non_text_lines_stay_as_they_are() {
+        let small = b"{\"id\":\"m1\",\"ok\":true}\n".to_vec();
+        assert_eq!(&daemon_frame(true, small.clone()).await[..], &small[..]);
+        let large = page_line(200);
+        assert_eq!(&daemon_frame(false, large.clone()).await[..], &large[..]);
+        let mut binary = vec![0xFF; crate::link_deflate::MIN_BYTES + 10];
+        binary.push(b'\n');
+        assert_eq!(&daemon_frame(true, binary.clone()).await[..], &binary[..]);
     }
 }

@@ -9,6 +9,7 @@ import { jwkThumbprint } from "../src/domains/user.ts"
 const jwkThumb = async (k: { kty: string; crv: string; x: string; y: string }) => jwkThumbprint(k)
 import type { Env } from "../src/env.ts"
 import { fireAlarm } from "./setup/alarm.ts"
+import { handsAllowed } from "../src/hand-api.ts"
 
 /**
  * Chief hands at the Worker boundary (hand-routes.ts, HandDO, chief-brain/brain-hands.ts). The test
@@ -377,4 +378,19 @@ describe("Chief hands", { timeout: 60_000 }, () => {
     expect(frames.map((f) => [f.install, f.by, f.replaced])).toEqual([[install, "first", false], [install, "current_key", true], [install, "current_key", true], [install, "current_key", true]])
   })
 
+})
+
+describe("hands for our own accounts (HANDS_ALLOWED_TEAMS)", () => {
+  it("refuses every account when unset or empty", () => {
+    expect(handsAllowed({}, "user_a", "team_a")).toBe(false)
+    expect(handsAllowed({ HANDS_ALLOWED_TEAMS: " , " }, "user_a")).toBe(false)
+  })
+  it("allows a listed user or team, and everyone with *", () => {
+    const env = { HANDS_ALLOWED_TEAMS: "team_ours, user_bot" }
+    expect(handsAllowed(env, "user_bot")).toBe(true)
+    expect(handsAllowed(env, "user_x", "team_ours")).toBe(true)
+    expect(handsAllowed(env, "user_x", "team_other")).toBe(false)
+    expect(handsAllowed(env, "user_x", undefined)).toBe(false)
+    expect(handsAllowed({ HANDS_ALLOWED_TEAMS: "*" }, "user_x")).toBe(true)
+  })
 })

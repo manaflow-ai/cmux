@@ -53,6 +53,6 @@ Does not block (say it in one line, then merge):
 
 ## 4. After the merge
 
-- Report the merge commit as a link (`[abc1234](https://github.com/OWNER/REPO/commit/SHA)`).
+- Report the merge commit as a link named for the work (`[the merge](https://github.com/OWNER/REPO/commit/SHA)`).
 - Delete your branch and remove your worktree.
 - Your merge broke the base branch: revert it or fix it forward yourself, the same day.

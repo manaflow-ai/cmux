@@ -14,17 +14,21 @@ public struct HomeComposer {
     var perform: @MainActor (HomeOp) async throws -> HomeOpResult
     /// Text for an error that is no owner refusal (the app's refusal wording).
     var describe: @MainActor (any Error) -> String
+    var peopleMessagingEnabled: @MainActor () -> Bool
 
     public init(perform: @escaping @MainActor (HomeOp) async throws -> HomeOpResult,
-                describe: @escaping @MainActor (any Error) -> String) {
+                describe: @escaping @MainActor (any Error) -> String,
+                peopleMessagingEnabled: @escaping @MainActor () -> Bool = { true }) {
         self.perform = perform
         self.describe = describe
+        self.peopleMessagingEnabled = peopleMessagingEnabled
     }
 
     /// Starts a DM or group with `recipients`. `firstMessage` rides with an
     /// address-only start (`conversation.create` by contact carries it); for
     /// people the caller sends it into the opened conversation.
     public func start(_ recipients: [HomeRecipient], title: String, firstMessage: [MessagePart] = []) async -> HomeComposeOutcome {
+        guard peopleMessagingEnabled() else { return .refused(HomeMessagingPolicy.peopleMessagingDisabledMessage) }
         var people: [HomeContact] = []
         var addresses: [ContactAddress] = []
         for recipient in recipients {
@@ -58,6 +62,7 @@ public struct HomeComposer {
     /// Invite to cmux-next: a DM invite to the address (the owner sends the
     /// email; on staging only to its allow list).
     public func invite(_ address: ContactAddress) async -> HomeComposeOutcome {
+        guard peopleMessagingEnabled() else { return .refused(HomeMessagingPolicy.peopleMessagingDisabledMessage) }
         guard address.isEmail else { return .invalidAddress(address.description) }
         do {
             let result = try await perform(.invite(contact: address))

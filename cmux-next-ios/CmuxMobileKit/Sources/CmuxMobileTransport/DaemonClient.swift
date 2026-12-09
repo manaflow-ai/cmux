@@ -1,3 +1,4 @@
+import CmuxSurfaceLatency
 import Foundation
 #if canImport(Glibc)
 import Glibc
@@ -11,6 +12,9 @@ public actor DaemonClient {
     public static let reattachCloseCode = "reattach"
 
     private let channel: any LinkChannel
+    /// Why the Mac closed this client's channel, once it did (``LinkChannel/closedBy``): the Mac's host refusing
+    /// the channel after it opened (`unpaired`, `unavailable`) says so here.
+    public nonisolated var closedBy: LinkError? { channel.closedBy }
     private var nextID = 1
     private var pending: [String: CheckedContinuation<ReceivedLine, any Error>] = [:]
     /// Ids of a batch sent but not yet awaited, and replies that came first.
@@ -25,9 +29,22 @@ public actor DaemonClient {
     private var searched = 0
     /// Bytes searched for a newline since the channel opened (the read loop's tests).
     private(set) var newlineSearchBytes = 0
-    /// When the channel last delivered bytes: progress for ``requestReceiving`` (a large reply
-    /// arrives as many chunks before its line ends).
+    /// When a reply last made progress (``replyBytes`` grew): the stall timer of ``requestReceiving``
+    /// (a large reply arrives as many chunks before its line ends). Events do not move it.
     private var lastReceivedAt: ContinuousClock.Instant?
+    /// Bytes of replies to this client's requests the channel delivered since it opened: a reply's
+    /// line once it ends, and before that the growing line a reply is still sending (its first bytes
+    /// name a request this client waits for, or it is already longer than any event,
+    /// ``eventSizeBound``). Events are not counted: a busy Mac sends tree deltas (a spinner's title)
+    /// several times a second while a stuck `list-workspaces` reply never comes, and counting them
+    /// kept that list waiting for its whole setup bound, about 31 min (review of cmux#76945). A
+    /// caller watches this across many requests (a paged list of 88 pages).
+    public private(set) var replyBytes: UInt64 = 0
+    /// Bytes of the unterminated line at `buffer`'s start already counted in ``replyBytes``.
+    private var partialCounted = 0
+    /// An unterminated line longer than this is a reply on its way: tree deltas and the other
+    /// events on a list's channel are a few KiB.
+    public static let eventSizeBound = 64 * 1024
     private var readTask: Task<Void, Never>?
     /// Unsolicited daemon events (terminal output, tree notifications, etc.).
     /// Terminal clients pass a finite capacity so a slow renderer applies link
@@ -36,6 +53,11 @@ public actor DaemonClient {
     /// reader behind event bytes would deadlock that request.
     public nonisolated let events: DaemonEventStream
     private let eventBuffer: BoundedDaemonEventBuffer
+    /// Requests waiting for a reply, timed for the `rpc` latency surface (OBSERVABILITY.md). Every
+    /// request is registered at the one place it starts (`expected.insert`) and ended where its
+    /// reply, failure or deadline lands (`route`, `fail`), so no call site is instrumented.
+    private var rpcLedger = RPCLedger<String>()
+    private let latency: SurfaceLatencyReporter
 
     /// The `LinkError` code of a request whose deadline passed.
     public static let replyTimeout = "reply_timeout"
@@ -53,8 +75,17 @@ public actor DaemonClient {
     private var sequence: UInt64 = 0
     public var receivedPosition: UInt64 { sequence }
 
-    public init(channel: any LinkChannel, orderedEvents: Bool = false, eventCapacity: Int = Int.max) {
+    /// Whether `channel` was opened with `DeflatedMessage.channelArgs`. Only then is a line that starts
+    /// with 0x00 a compressed envelope; every other channel (terminal attach, input, host size, ...)
+    /// routes it as a text line, as before compression existed: a terminal stream can carry a
+    /// non-JSON line that starts with a NUL byte, and reading it as an envelope would end the channel.
+    private let compressed: Bool
+
+    public init(channel: any LinkChannel, orderedEvents: Bool = false, eventCapacity: Int = Int.max,
+                compressed: Bool = false, latency: SurfaceLatencyReporter = .shared) {
         self.channel = channel
+        self.compressed = compressed
+        self.latency = latency
         let eventBuffer = BoundedDaemonEventBuffer(capacity: eventCapacity, initiallyClosed: orderedEvents)
         self.eventBuffer = eventBuffer
         self.events = DaemonEventStream(buffer: eventBuffer)
@@ -95,8 +126,10 @@ public actor DaemonClient {
         start()
         let id = nextRequestID()
         let line = try line(id: id, cmd: cmd, params: params)
-        return try await perform(id: id, line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock)
+        return try await perform(id: id, op: Self.op(cmd), line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock)
     }
+
+    private static func op(_ method: String) -> String? { RPCCatalog.op(channel: .daemon, method: method) }
 
     /// `requestOrdered` for a reply that may be large (a whole workspace tree, the personal
     /// order): its deadline counts from the last bytes the channel received, not from the
@@ -113,6 +146,7 @@ public actor DaemonClient {
         try Task.checkCancellation()
         if let ended { throw ended }
         expected.insert(id)
+        rpcLedger.begin(id, op: Self.op(cmd), reporter: latency)
         let armedAt = ContinuousClock.now
         deadlines[id] = Task { await self.expireWithoutReceiving(id, armedAt: armedAt, stall: stall, ceiling: ceiling) }
         let write = Task { await self.send(line, ids: [id]) }
@@ -135,12 +169,13 @@ public actor DaemonClient {
     }
 
     /// Closes the channel (the Mac drops its daemon connection) and fails
-    /// every request still waiting.
-    /// Closes the channel. `code` tells the Mac why: `eof` (the default) is a
+    /// every request still waiting. `code` tells the Mac why: `eof` (the default) is a
     /// leave, and the Mac gives back the terminal sizes this channel claimed;
     /// ``reattachCloseCode`` is a channel given up to attach again at once, and
     /// the Mac keeps its hold on the grid for the next attach.
     public func close(code: String = "eof", reason: String = "") async {
+        // Closed here: requests still waiting are abandoned, not failures of the link.
+        rpcLedger = RPCLedger()
         readTask?.cancel()
         await channel.close(code: code, reason: reason)
         await finish(LinkError(code: "closed", message: "daemon channel closed"))
@@ -165,13 +200,14 @@ public actor DaemonClient {
         if let idempotencyKey { object["idempotency_key"] = idempotencyKey }
         var line = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
         line.append(0x0A)
-        return try await perform(id: id, line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock).data
+        return try await perform(id: id, op: Self.op(operation), line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock).data
     }
 
-    private func perform(id: String, line: Data, deadline: Duration, clock: any Clock<Duration>) async throws -> ReceivedLine {
+    private func perform(id: String, op: String?, line: Data, deadline: Duration, clock: any Clock<Duration>) async throws -> ReceivedLine {
         try Task.checkCancellation()
         if let ended { throw ended }
         expected.insert(id)
+        rpcLedger.begin(id, op: op, reporter: latency)
         arm(id: id, deadline: deadline, clock: clock)
         let write = Task { await self.send(line, ids: [id]) }
         defer { write.cancel() }
@@ -201,6 +237,7 @@ public actor DaemonClient {
                                 deadline: Duration = DaemonClient.defaultDeadline) async -> [Result<ReceivedLine, any Error>] {
         start()
         var ids: [String] = []
+        var ops: [String?] = []
         var bytes = Data()
         for item in batch {
             let id = nextRequestID()
@@ -208,10 +245,12 @@ public actor DaemonClient {
                 return batch.map { _ in .failure(error) }
             }
             ids.append(id)
+            ops.append(Self.op(item.cmd))
         }
         guard !Task.isCancelled else { return ids.map { _ in .failure(CancellationError()) } }
         if let ended { return ids.map { _ in .failure(ended) } }
         expected.formUnion(ids)
+        for (id, op) in zip(ids, ops) { rpcLedger.begin(id, op: op, reporter: latency) }
         for id in ids { arm(id: id, deadline: deadline) }
         let write = Task { await self.send(bytes, ids: ids) }
         defer { write.cancel() }
@@ -238,6 +277,7 @@ public actor DaemonClient {
         try Task.checkCancellation()
         if let ended { throw ended }
         expected.insert(id)
+        rpcLedger.begin(id, op: Self.op(cmd), reporter: latency)
         arm(id: id, deadline: deadline)
         do {
             let channel = self.channel
@@ -307,12 +347,18 @@ public actor DaemonClient {
     }
 
     private func discard(_ id: String) {
+        rpcLedger.drop(id)
         deadlines.removeValue(forKey: id)?.cancel()
         expected.remove(id)
         early[id] = nil
     }
 
     private func fail(id: String, error: any Error) {
+        if let outcome = LatencyOutcome.of(error) {
+            rpcLedger.end(id, outcome: outcome, reporter: latency)
+        } else {
+            rpcLedger.drop(id)
+        }
         deadlines.removeValue(forKey: id)?.cancel()
         if let waiter = pending.removeValue(forKey: id) {
             waiter.resume(throwing: error)
@@ -331,27 +377,116 @@ public actor DaemonClient {
                     TerminalLatencyTrace.hit(.rx, bytes: chunk.count)
                 }
                 #endif
-                if !chunk.isEmpty { lastReceivedAt = .now }
                 buffer.append(chunk)
-                // Only the new bytes are searched, and the lines that ended go in one removal. A
-                // replay line of several MB (a `resized` replay holds the whole history) came in
-                // 16 KiB chunks, each searched from the line's start: about 1 s for a 4 MB line and
-                // 15 s for 16 MB on an M5 Max (terminal-speed micro-benchmark, 2026-12-04).
-                var lineStart = 0
-                while let newline = nextNewline(from: max(lineStart, searched)) {
-                    let base = buffer.startIndex
-                    let line = buffer.subdata(in: (base + lineStart)..<(base + newline))
-                    lineStart = newline + 1
-                    searched = lineStart
-                    await route(line)
-                }
-                if lineStart > 0 { buffer.removeSubrange(buffer.startIndex..<(buffer.startIndex + lineStart)) }
-                searched = buffer.count
+                if try await drain() { continue }
+                notePartialReply()
             }
             await finish(LinkError(code: "closed", message: "daemon channel closed"))
         } catch {
             await finish(error)
         }
+    }
+
+    /// Routes every whole line at `buffer`'s start: text lines end at a newline, and a compressed
+    /// line (`DeflatedMessage`, on a channel opened with its args) at the end its header gives; its
+    /// bytes may hold newlines, so no newline is looked for past a line that ends right before one.
+    /// Returns whether `buffer` now starts with an envelope still arriving (its progress is counted).
+    private func drain() async throws -> Bool {
+        while true {
+            #if canImport(Compression)
+            if compressed, try await readEnvelopes() { return true }
+            var envelopeNext = false
+            #endif
+            // Only the new bytes are searched, and the lines that ended go in one removal. A
+            // replay line of several MB (a `resized` replay holds the whole history) came in
+            // 16 KiB chunks, each searched from the line's start: about 1 s for a 4 MB line and
+            // 15 s for 16 MB on an M5 Max (terminal-speed micro-benchmark, 2026-12-04).
+            var lineStart = 0
+            while let newline = nextNewline(from: max(lineStart, searched)) {
+                let base = buffer.startIndex
+                let line = buffer.subdata(in: (base + lineStart)..<(base + newline))
+                let counted = lineStart == 0 ? partialCounted : 0
+                if lineStart == 0 { partialCounted = 0 }
+                lineStart = newline + 1
+                searched = lineStart
+                await route(line, counted: counted)
+                #if canImport(Compression)
+                if compressed, lineStart < buffer.count, buffer[base + lineStart] == DeflatedMessage.marker {
+                    envelopeNext = true
+                    break
+                }
+                #endif
+            }
+            if lineStart > 0 { buffer.removeSubrange(buffer.startIndex..<(buffer.startIndex + lineStart)) }
+            #if canImport(Compression)
+            if envelopeNext {
+                searched = 0
+                continue
+            }
+            #endif
+            searched = buffer.count
+            return false
+        }
+    }
+
+    #if canImport(Compression)
+    /// The longest line text an envelope may say it holds (a whole tree of a large Mac is a few MB).
+    public static let envelopeTextLimit = 64 << 20
+
+    /// Reads the envelopes at `buffer`'s start (a line boundary): each whole one is routed as its
+    /// line; one still arriving counts as reply progress, as a long text line does. Returns whether
+    /// `buffer` starts with an envelope still arriving (the read waits for more bytes), false once
+    /// it starts with text (or is empty). A bad envelope ends the channel: the bytes after it
+    /// cannot be framed.
+    private func readEnvelopes() async throws -> Bool {
+        while buffer.first == DeflatedMessage.marker {
+            switch DeflatedMessage.state(buffer, limit: Self.envelopeTextLimit) {
+            case .waiting:
+                noteEnvelopeProgress()
+                return true
+            case let .whole(text, used):
+                let counted = partialCounted
+                partialCounted = 0
+                envelopeIsReply = nil
+                buffer.removeSubrange(buffer.startIndex..<(buffer.startIndex + used))
+                searched = 0
+                await route(text, counted: counted, wire: used)
+            case .bad:
+                throw LinkError(code: "protocol", message: "a compressed daemon line could not be read")
+            }
+        }
+        return false
+    }
+
+    /// Whether the envelope at `buffer`'s start is a reply to this client: read once from its first
+    /// inflated bytes (or its size: past any event's), then kept until it ends.
+    private var envelopeIsReply: Bool?
+
+    /// The envelope at `buffer`'s start grew: its compressed bytes count as reply progress when it is
+    /// a reply to this client, as the text of a long line does (``notePartialReply``).
+    private func noteEnvelopeProgress() {
+        let count = buffer.count
+        guard count > partialCounted else { return }
+        if envelopeIsReply == nil {
+            if let header = DeflatedMessage(header: buffer), header.textBytes > Self.eventSizeBound {
+                envelopeIsReply = true
+            } else if let head = DeflatedMessage.textPrefix(buffer, count: 48) {
+                envelopeIsReply = Self.replyID(head).map(waitsFor) ?? false
+            }
+        }
+        guard envelopeIsReply == true else { return }
+        noteReplyProgress(count - partialCounted)
+        partialCounted = count
+    }
+    #endif
+
+    /// The id in `head` when it starts `{"id":"ID"`, the daemon's replies' first key.
+    static func replyID(_ head: Data) -> String? {
+        let opener = Data(#"{"id":""#.utf8)
+        guard head.starts(with: opener) else { return nil }
+        let rest = head.dropFirst(opener.count)
+        guard let quote = rest.firstIndex(of: 0x22) else { return nil }
+        return String(data: Data(rest[rest.startIndex..<quote]), encoding: .utf8)
     }
 
     /// The offset (from `buffer`'s start) of its first newline at or after `offset`.
@@ -383,7 +518,35 @@ public actor DaemonClient {
         }
     }
 
-    private func route(_ line: Data) async {
+    /// The unterminated line at `buffer`'s start grew: counted as reply progress when it is a reply
+    /// to this client (its first bytes say so) or past any event's size.
+    private func notePartialReply() {
+        let count = buffer.count
+        guard count > partialCounted else { return }
+        guard count > Self.eventSizeBound || startsReplyWaitedFor() else { return }
+        noteReplyProgress(count - partialCounted)
+        partialCounted = count
+    }
+
+    /// Whether `buffer` starts `{"id":"ID"` for a request this client still waits for (the daemon's
+    /// replies put the id first; a reply that does not is counted once its line ends, or once it is
+    /// past ``eventSizeBound``).
+    private func startsReplyWaitedFor() -> Bool {
+        Self.replyID(buffer.prefix(48)).map(waitsFor) ?? false
+    }
+
+    /// A request this client sent and has no answer to yet.
+    private func waitsFor(_ id: String) -> Bool { expected.contains(id) || pending[id] != nil }
+
+    private func noteReplyProgress(_ bytes: Int) {
+        guard bytes > 0 else { return }
+        replyBytes &+= UInt64(bytes)
+        lastReceivedAt = .now
+    }
+
+    /// `counted`: bytes of this line already counted as reply progress while it arrived. `wire`: the
+    /// bytes it took on the channel when that is not its length and newline (a compressed line).
+    private func route(_ line: Data, counted: Int = 0, wire: Int? = nil) async {
         guard !line.isEmpty else { return }
         sequence += 1
         let received = ReceivedLine(data: line, sequence: sequence)
@@ -393,7 +556,10 @@ public actor DaemonClient {
             await yieldEvent(received)
             return
         }
+        if waitsFor(id) { noteReplyProgress((wire ?? line.count + 1) - counted) }
         deadlines.removeValue(forKey: id)?.cancel()
+        // An error answer is a failed request; its round trip is still the Mac's.
+        rpcLedger.end(id, outcome: object["error"] != nil || (object["ok"] as? Bool) == false ? .fail : .ok, reporter: latency)
         if let continuation = pending.removeValue(forKey: id) {
             continuation.resume(returning: received)
         } else if expected.remove(id) != nil {
@@ -409,6 +575,8 @@ public actor DaemonClient {
     }
 
     private func finish(_ error: any Error) async {
+        // The channel ended under requests still waiting (a link that dropped): each is a failure.
+        rpcLedger.endAll(outcome: LatencyOutcome.of(error) ?? .fail, reporter: latency)
         ended = error
         for (_, continuation) in pending { continuation.resume(throwing: error) }
         pending.removeAll()

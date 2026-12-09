@@ -11,12 +11,9 @@ fn v2_pr04b_mirror_v1_rows_gate() {
         let mut samples = Vec::with_capacity(40);
         for _ in 0..40 {
             let mut client = Client::<Value>::connected_v2();
-            let hello = Frame::json(
-                FrameKind::Hello,
-                &HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-            )
-            .unwrap()
-            .encode();
+            let hello = Frame::json(FrameKind::Hello, &HelloReply::new("d", Limits::default()))
+                .unwrap()
+                .encode();
             client.received(&hello);
             while client.take_send().is_some() {}
             let mut sub = Sub::new("m", "list");

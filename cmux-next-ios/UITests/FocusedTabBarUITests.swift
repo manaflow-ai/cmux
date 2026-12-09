@@ -45,6 +45,8 @@ final class FocusedTabBarUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-tabbar-probe"]
         // The address capsule this test drives (Settings › Horizontal tabs off).
         app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<false/>"]
+        // The Feed tab this test walks (FeedGate: hidden unless a DEV build's features.feed is on).
+        app.launchArguments += ["-devswitch.features.feed", "on"]
         app.launch()
         app.passFirstRunSetup()
         return app
@@ -256,10 +258,11 @@ final class FocusedTabBarUITests: XCTestCase {
     }
 
     /// Pages pushed inside a focused screen keep the bar hidden: the page menu's pages when the
-    /// workspace lists them (Search Agent Chats, Screens, Panes), the agent tab's diff. Then a link
-    /// to Chief while a workspace is up: the Chief tab's root, the main Chief's conversation (bar
-    /// shown), Chief's info pushed on it and back; and Workspaces selected again (its workspace
-    /// with the bar hidden, or its list with it shown).
+    /// workspace lists them (Search Agent Chats; Screens and Panes are in no menu until those
+    /// pages are redesigned), the agent tab's diff. Then a link to Chief while a workspace is up:
+    /// the Chief tab's root, the main Chief's conversation (bar shown), Chief's info pushed on it
+    /// and back; and Workspaces selected again (its workspace with the bar hidden, or its list
+    /// with it shown).
     @MainActor
     func testPagesPushedInsideAFocusedScreen() {
         let app = launch(tab: "workspaces")
@@ -270,7 +273,7 @@ final class FocusedTabBarUITests: XCTestCase {
             row.tap()
             expectFocused(app, "workspace.ws-cmux", "r\(round)-inner-open")
             var opened = 0
-            for title in ["Search Agent Chats", "Screens", "Panes"] {
+            for title in ["Search Agent Chats"] {
                 let menu = app.buttons["Page Menu"].firstMatch
                 guard menu.waitForExistence(timeout: 5), menu.isHittable else { break }
                 menu.tap()
@@ -287,7 +290,7 @@ final class FocusedTabBarUITests: XCTestCase {
                 expectFocused(app, "workspace.ws-cmux", "r\(round)-inner-\(title)-back")
             }
             // The agent tab's change summary pushes the diff inside the workspace (mock data has no
-            // Screens, Panes or agent chats in the page menu): this page must open.
+            // agent chats in the page menu): this page must open.
             let review = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Review'")).firstMatch
             XCTAssertTrue(review.waitForExistence(timeout: 10), "r\(round): no Review in the agent tab")
             if review.exists {

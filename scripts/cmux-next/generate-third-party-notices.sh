@@ -149,6 +149,17 @@ rbh_crate=cmux-tui/crates/cmux-remote-browser-host
 # pushes it), as cmux-tui-src-<pin> does for the cmux-tui pin; the first-party links name the tag.
 rbh_ref="cmux-rbh-src-${rbh_rev:0:11}"
 rbh_src="$CACHE/cmux-rbh-src-$rbh_rev"
+# A kept extract is used only when its files still hash to the trees its commit had (written beside it as
+# $rbh_src.trees when it was extracted) and the crate's tree is the pin's crate_tree; otherwise it is read again.
+if [[ -d "$rbh_src" ]]; then
+  if [[ -s "$rbh_src.trees" ]] && grep -qxF "$rbh_crate $rbh_tree" "$rbh_src.trees" &&
+     [[ "$(rbh_tree_ids "$rbh_src" "${RBH_CACHE_PATHS[@]}" "$rbh_crate")" == "$(cat "$rbh_src.trees")" ]]; then
+    echo "remote browser host source $rbh_rev: kept copy verified against its key"
+  else
+    echo "warn: remote browser host source $rbh_rev: the kept copy does not match its key; reading it again" >&2
+    rm -rf "$rbh_src" "$rbh_src.trees"
+  fi
+fi
 tag_status=0; origin_tag "$ROOT" "$rbh_ref" "$rbh_rev" "$CACHE/origin-tags" || tag_status=$?
 # origin did not answer (2) and this host has never verified the tag (run 47442234064: the runner's proxy to github.com
 # died here). The check is skipped only when the source itself needs no network: it is in this cache or in the
@@ -169,6 +180,7 @@ if [[ ! -d "$rbh_src" ]]; then
   [[ "$(git -C "$rbh_src.git" rev-parse "FETCH_HEAD:$rbh_crate")" == "$rbh_tree" ]] ||
     { echo "error: $rbh_crate at $rbh_rev is not the pin's crate_tree $rbh_tree" >&2; exit 1; }
   rbh_extract "$rbh_src.git" "$rbh_src.partial"
+  rbh_commit_ids "$rbh_src.git" "${RBH_CACHE_PATHS[@]}" "$rbh_crate" >"$rbh_src.trees"
   rm -rf "$rbh_src.git"
   mv "$rbh_src.partial" "$rbh_src"
 fi

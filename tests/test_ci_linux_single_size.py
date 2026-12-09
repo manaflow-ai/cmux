@@ -119,7 +119,6 @@ SINGLE_SIZE: dict[str, int] = {
     "iroh-release-gate.yml": 0,
     "iroh-v2.yml": 0,
     "labels-sync.yml": 0,
-    "merge-group-policy-checks.yml": 0,
     "mux.yml": 0,
     "nightly-next-canary.yml": 0,
     "nightly-next-feed-watch.yml": 0,

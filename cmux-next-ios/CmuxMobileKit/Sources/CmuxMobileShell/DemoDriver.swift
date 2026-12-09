@@ -27,7 +27,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-bench", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames)
+    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-bench", "chief-videos", "chief-videos-tour", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "short-first-page-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -235,6 +235,13 @@ struct DemoDriver {
                 open: { [shell] in shell.tab = .chief },
                 close: { [shell] in shell.tab = .workspaces }
             )
+        case "chief-videos":
+            // Chief with sample videos in the photo library (ChiefVideoUITests): the app asks for
+            // Photos access (the test answers Full or Limited), then saves its samples once.
+            shell.tab = .chief
+            let status = await DemoVideoSeed.seed()
+            mark("video seed \(status.rawValue)")
+        case "chief-videos-tour": await chiefVideosTour()
         case "ws-terminal": await workspaceTerminal()
         case "ws-terminal-idle", "ws-agent-idle", "ws-browser-idle":
             // A tab of a workspace, as the app shows it (TabsKit chrome), and nothing scripted after:
@@ -371,6 +378,8 @@ struct DemoDriver {
             }
             shell.tab = .chief
             shell.chiefPath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+        case "short-first-page-chat":
+            shortFirstPageChat()
         case "slow-history-chat":
             // An existing chat whose Mac answers 4 s late (AgentChatLoadingUITests): the chat
             // shows its loading state, never the new-chat screen, until the history lands.
@@ -1163,6 +1172,36 @@ struct DemoDriver {
         mark("back")
         if !shell.chiefPath.isEmpty { shell.chiefPath.removeLast() }
         await pause(2.5)
+        mark("end")
+    }
+
+    /// Chief videos with no touches and no Photos access (the What's New clip,
+    /// release-notes/next/clips/2026-12-06-iphone-chief-videos.json): a sample video attached as
+    /// Files hands one over, its card prepared, sent, answered by the demo Chief and played.
+    private func chiefVideosTour() async {
+        let hook = ChiefDemoHook.shared
+        shell.tab = .chief
+        let sample = DemoVideoSeed.samples[0]
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(sample.name)
+        try? FileManager.default.removeItem(at: url)
+        do {
+            try await Task.detached(priority: .userInitiated) { try await DemoVideoSeed.write(sample, to: url) }.value
+        } catch {
+            mark("video tour: no sample (\(error))")
+            return
+        }
+        await pause(1.5)
+        mark("video attach \(hook.photoLab("video \(url.path)"))")
+        // Send once the card is ready (Send is held while it prepares).
+        for _ in 0..<40 {
+            await pause(0.5)
+            if hook.photoLab("send") == "ok" { break }
+        }
+        mark("video sent")
+        await pause(5.0)
+        mark("video play \(hook.photoLab("play"))")
+        await pause(4.0)
+        hook.photoLab("close")
         mark("end")
     }
 

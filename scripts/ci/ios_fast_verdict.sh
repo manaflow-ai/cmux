@@ -145,7 +145,7 @@ fi
 phase "FFI ($ffi_how)" $((SECONDS - t))
 
 status=0
-# A hosted Mac has no slot: CMUX_IOS_FAST_DD_ROOT (pr-pipeline.yml, restored from ios-fast-verdict-seed.yml's warm
+# A hosted Mac has no slot: CMUX_IOS_FAST_DD_ROOT (pr-pipeline.yml, restored from ios-link-ffi-cache-seed.yml's seed's warm
 # DerivedData) holds the kit's (kit/) and the app's (app/) DerivedData; unset, both start empty under $tmp.
 dd_root="${CMUX_IOS_FAST_DD_ROOT:-}"
 if [[ -n "${CMUX_DERIVED_DATA_SLOT:-}" ]]; then

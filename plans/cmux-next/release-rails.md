@@ -356,7 +356,7 @@ deploy-staging and on `workflow_dispatch target=promote`:
   green, rolls back: `prod-promote.ts rollback --execute`, only while production still serves
   the promoted commit. The real-model journey then runs as proof and never rolls back.
   After a rollback, `gates` holds the rolled-back commit and anything not newer than it; the next
-  newer staging-proven commit promotes itself after the 6 h spacing. The Chief off switch still
+  newer staging-proven commit promotes itself. The Chief off switch still
   holds every automatic promote until an exact-SHA promote.
 - **Exact-SHA promote** (2026-10-19): `gh workflow run backend.yml --repo manaflow-ai/cmux --ref feat-cmux-next -f target=promote -f candidate=<40-hex sha>`. G1 must then prove that commit itself (its own green staging run, 60 min soak, no red staging deploy in that window); every other gate is unchanged. The hold accepts a one-shot value `released:<40-hex sha>`: it releases only that commit (gates and recheck), so no other push can promote while it is set. Clear it (unset) after the deploy; a hold value only when you mean to hold. The runbook is HQ `skills/infra/cloud-api-promote`.
 - **Staleness**: `prod-promote.ts stale` fails when production has no source tag, lacks a

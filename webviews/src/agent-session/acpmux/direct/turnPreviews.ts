@@ -1,3 +1,4 @@
+import { isPersonSteerEvent } from "./personSteer";
 import { records, sessionUpdate, startsTurn, type EventRecord } from "./records";
 import { textFromContent } from "./toolItems";
 
@@ -21,14 +22,36 @@ export const TURN_PREVIEW_RETRY_CAP_MS = 60_000;
 /// Reads made (`load`s that reached `read`), for the measure harness and tests.
 export const turnPreviewStats = { reads: 0 };
 
+/// Whether `event` opens the next rail prompt (turn opener or person-typed steer), ending the prior preview.
+function stopsReplyPreview(event: EventRecord, withdrawn: ReadonlySet<string>): boolean {
+  if (startsTurn(event)) return true;
+  if (
+    event.dir === "mux" &&
+    event.kind === "user_message" &&
+    event.msg?.steer === true &&
+    typeof event.msg?.promptId === "string" &&
+    withdrawn.has(event.msg.promptId)
+  )
+    return false;
+  return isPersonSteerEvent(event, { raw: true });
+}
+
 /// The start of the reply in PAGE (records after the prompt at PROMPT_SEQ): the first agent message's
-/// chunks, joined up to TURN_PREVIEW_CHARS, stopping at the next turn. "" when the page holds no reply.
+/// chunks, joined up to TURN_PREVIEW_CHARS, stopping at the next turn or non-withdrawn person steer.
+/// "" when the page holds no reply.
 export function replyFromPage(page: readonly EventRecord[], promptSeq: number): string {
+  const withdrawn = new Set<string>();
+  for (const event of page) {
+    if (event.dir === "mux" && event.kind === "steer_withdrawn") {
+      const pid = typeof event.msg?.promptId === "string" ? event.msg.promptId : "";
+      if (pid) withdrawn.add(pid);
+    }
+  }
   let messageId: string | undefined;
   let text = "";
   for (const event of [...page].sort((a, b) => a.seq - b.seq)) {
     if (event.seq <= promptSeq) continue;
-    if (startsTurn(event)) break;
+    if (stopsReplyPreview(event, withdrawn)) break;
     if (event.kind !== "agent_message_chunk") continue;
     const update = sessionUpdate(event);
     if (!update) continue;

@@ -27,6 +27,10 @@ public nonisolated struct AgentPageSourceCounts: Sendable, Equatable {
     public private(set) var coldWhy: [String: Int] = [:]
     /// Refusals by ``AgentPaneSpareRefusalReason/key``.
     public private(set) var refusedWhy: [String: Int] = [:]
+    /// Opens that found no spare parked, by why the pool had none (``AgentPaneSpareGap/empty(pressured:held:webKitReady:)``).
+    public private(set) var emptyWhy: [String: Int] = [:]
+    /// Opens that found no spare ready, by what the oldest parked one still lacked (``AgentPaneSpareReadiness/gap``).
+    public private(set) var unreadyWhy: [String: Int] = [:]
 
     public init() {}
 
@@ -43,6 +47,11 @@ public nonisolated struct AgentPageSourceCounts: Sendable, Equatable {
             cold += 1
             Self.bump(&coldWhy, reason.rawValue)
         }
+    }
+
+    /// Counts why an open found the pool empty (`empty`) or its pages not ready, beside ``record(_:)``'s count of the open.
+    public mutating func note(gap: AgentPaneSpareGap, empty: Bool) {
+        if empty { Self.bump(&emptyWhy, gap.rawValue) } else { Self.bump(&unreadyWhy, gap.rawValue) }
     }
 
     /// Counts `key` in `counts`, under ``otherReason`` once the map has ``maxReasons`` keys and `key` is new.
@@ -69,6 +78,8 @@ public nonisolated struct AgentPageSourceCounts: Sendable, Equatable {
             "cold": .number(Double(cold)),
             "cold_why": map(coldWhy),
             "refused_why": map(refusedWhy),
+            "empty_why": map(emptyWhy),
+            "unready_why": map(unreadyWhy),
         ])
     }
 }
@@ -141,6 +152,10 @@ public final class AgentPageSources {
 
     public func record(_ source: AgentPageSource) {
         counts.record(source)
+    }
+
+    public func note(gap: AgentPaneSpareGap, empty: Bool) {
+        counts.note(gap: gap, empty: empty)
     }
 
     /// `agent.chat.perf page_source`'s `page_source` object; `reset` zeroes the counts after the read.

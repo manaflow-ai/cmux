@@ -160,6 +160,7 @@ impl WgNet {
         let wake = Arc::new(Notify::new());
         let max_datagram = usize::from(config.mtu).saturating_sub(datagram_ops::DATAGRAM_OVERHEAD);
         let ultra = Arc::new(UltraCounters::default());
+        let auto = auto.map(|auto| auto.on_carrier(underlay.reorders()));
         let mut underlay = UltraUnderlay::new(Box::new(underlay), mode, Arc::clone(&ultra));
         underlay.set_max_datagram(max_datagram);
         underlay.set_floor(auto.is_some());
@@ -1011,14 +1012,7 @@ impl Driver {
     /// bytes between sockets and streams, then poll again so anything the
     /// streams produced leaves in the same pass.
     fn service(&mut self) {
-        // Both are taken every pass, so neither carries over.
-        let roamed = self.underlay.take_path_change();
-        if std::mem::take(&mut self.resumed) | roamed {
-            self.stack.path_changed();
-            self.pacer.path_changed();
-        }
-        let path_rtt = self.path_rtt();
-        self.stack.set_path_rtt(path_rtt);
+        self.read_path();
         self.release_held_connects();
         loop {
             let progressed = self.stack.step();
@@ -1107,11 +1101,13 @@ impl Driver {
                         let max = usize::from(self.config.mtu)
                             .saturating_sub(datagram_ops::DATAGRAM_OVERHEAD);
                         self.underlay.set_max_datagram(max);
+                        self.carrier_replaced();
                     }
                     Rebind::Socket(socket) => {
                         let peer = self.underlay.peer_hint();
                         self.underlay.flush();
                         self.underlay.replace(Box::new(SocketPath::new(socket, peer)));
+                        self.carrier_replaced();
                     }
                     Rebind::Keep | Rebind::PeerMoved => {}
                 }
@@ -1207,6 +1203,9 @@ impl Driver {
 
 #[path = "net_timers.rs"]
 mod timer_ops;
+
+#[path = "net_carrier.rs"]
+mod carrier_ops;
 
 #[path = "net_datagrams.rs"]
 mod datagram_ops;

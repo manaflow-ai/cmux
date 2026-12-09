@@ -629,7 +629,7 @@ enum WireDecoding {
             )
         }
         var file: ConversationFileInfo?
-        if kind == .file {
+        if kind == .file || kind == .video {
             let size = (raw["size"] as? NSNumber)?.int64Value ?? 0
             let name = native(raw["name"]) ?? url?.lastPathComponent ?? id
             if let uti = native(raw["uti"]), !uti.isEmpty {
@@ -639,14 +639,20 @@ enum WireDecoding {
             }
         }
         let sized = kind == .image
+        let width = raw["width"] as? Int ?? (sized ? 1024 : 0)
+        let height = raw["height"] as? Int ?? (sized ? 768 : 0)
+        let video = kind == .video
+            ? ConversationVideoInfo(durationMs: (raw["durationMs"] as? NSNumber)?.intValue ?? 0, width: width, height: height)
+            : nil
         return ConversationAttachment(
             id: id,
             kind: kind,
-            width: raw["width"] as? Int ?? (sized ? 1024 : 0),
-            height: raw["height"] as? Int ?? (sized ? 768 : 0),
+            width: width,
+            height: height,
             url: url,
             audio: audio,
-            file: file
+            file: file,
+            video: video
         )
     }
 

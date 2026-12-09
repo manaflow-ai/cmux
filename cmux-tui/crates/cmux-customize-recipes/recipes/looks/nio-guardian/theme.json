@@ -40,5 +40,5 @@
   "appearance.background": "hogai-nio",
   "appearance.backgroundBlur": "glass",
   "appearance.backgroundOpacity": 0.72,
-  "appearance.chromeStyle": "card"
+  "appearance.chromeStyle": "shell"
 }

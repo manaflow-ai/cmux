@@ -9,9 +9,11 @@ import UIKit
 /// enough". Glass inside a scroll edge element container (`UIScrollEdgeElementContainerInteraction`)
 /// takes the edge's own glass style, and on iOS 26 that style turns a field taller than about 70 pt
 /// into a lighter material with a bright rim on every side (ComposerTallRimUITests reads the pixels on
-/// iOS 26.5). The transcript's and New Message's bottom edges follow the composer through a shelf
-/// behind its glass (`BottomEdgeShelf`): one container, shown whenever the composer is, over the plus
-/// and the field at every height, and never holding the composer's glass.
+/// iOS 26.5). On iOS 26 the transcript's and New Message's bottom edges follow the composer through a
+/// shelf behind its glass (`BottomEdgeShelf`): one container, shown whenever the composer is, over the
+/// plus and the field at every height, and never holding the composer's glass. iOS 27 draws that
+/// glass regular in a container too, and there the composer's host is the container, as before the
+/// shelf (`BottomEdgeShelf.isNeeded`).
 @MainActor
 @Suite(.serialized)
 struct ComposerGlassScrollEdgeTests {
@@ -35,9 +37,10 @@ struct ComposerGlassScrollEdgeTests {
         Self.expectShelf(compose.composer, scrollView: compose.suggestionsTable, in: window, layout: compose.view)
     }
 
-    /// One bottom edge container serves `scrollView`: the composer's shelf, which holds none of its
-    /// glass, is shown, holds an element and covers the field. It stays so with voice off (the
-    /// microphone hidden) and no draft (the send button clear), and over a six-line draft.
+    /// One bottom edge container serves `scrollView`. iOS 26: the composer's shelf, which holds none of
+    /// its glass, is shown, holds an element and covers the field. It stays so with voice off (the
+    /// microphone hidden) and no draft (the send button clear), and over a six-line draft. iOS 27: the
+    /// view holding the composer, with no shelf.
     @available(iOS 26.0, *)
     static func expectShelf(_ composer: ConversationComposerView, scrollView: UIScrollView, in window: UIWindow, layout: UIView) {
         composer.micButton.isHidden = true
@@ -50,6 +53,12 @@ struct ComposerGlassScrollEdgeTests {
             composer.layoutIfNeeded()
             let containers = bottomContainers(in: window, serving: scrollView)
             let names = containers.map { NSStringFromClass(type(of: $0)) }
+            if #available(iOS 27.0, *) {
+                #expect(containers.count == 1, "one bottom edge container, the composer's host: \(names)")
+                #expect(containers.first === composer.superview, "\(names)")
+                #expect(composer.edgeShelf == nil)
+                continue
+            }
             #expect(containers.count == 1, "one bottom edge container, the composer's shelf: \(names)")
             guard let shelf = containers.first else { continue }
             #expect(NSStringFromClass(type(of: shelf)).hasSuffix(".BottomEdgeShelf"), "\(names)")
