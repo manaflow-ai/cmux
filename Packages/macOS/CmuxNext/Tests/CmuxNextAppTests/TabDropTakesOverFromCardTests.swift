@@ -256,7 +256,7 @@ import Testing
     }
 
     static func held(over strip: TabDropRollbackTests.Strip, card: (CGRect) -> CGRect) throws -> Held {
-        let payload = TabDragPayload.tab(id: "dragged", sourceStripID: UUID(), width: 120)
+        let payload = TabDragPayload.tab(id: "dragged", sourceStripID: UUID())
         let proposal = try #require(strip.view.dropHitTest(screenPoint: strip.point, payload: payload), "SETUP: the strip takes no drop")
         let slot = try #require(proposal.ghostFrame, "SETUP: the strip's proposal has no slot")
         let rect = card(slot)

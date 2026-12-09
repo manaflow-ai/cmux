@@ -24,9 +24,10 @@ public struct TabGroupDropMath {
     /// Resolves index and group membership for a dragged tab probed at
     /// `draggedMinX`.
     ///
-    /// The probe is the card's leading edge for a reorder within one strip,
-    /// and the pointer for a tab dropped from elsewhere, so that drop lands
-    /// after a tab once the pointer passes its midpoint.
+    /// The probe is the dragged tab's leading edge: the tab's own in a reorder
+    /// within one strip, its card's for a tab dragged from elsewhere
+    /// (`TabStripView.resolvePhantom`). Either way a tab makes room when the
+    /// dragged one is half over it.
     ///
     /// The candidate edge nearest to the probe wins. A position between two
     /// members of a group (or right after its chip) is inside it. A position

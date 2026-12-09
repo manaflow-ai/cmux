@@ -34,7 +34,7 @@ struct TabDragPreviewSlotTests {
         defer { shown.end() }
         let point = shown.window.convertPoint(toScreen: strip.convert(CGPoint(x: strip.bounds.midX, y: strip.bounds.midY), to: nil))
         let width: CGFloat = 180
-        let gap = try #require(strip.dropHitTest(screenPoint: point, payload: .tab(id: "incoming", sourceStripID: UUID(), width: width))?.ghostFrame)
+        let gap = try #require(strip.dropHitTest(screenPoint: point, payload: .tab(id: "incoming", sourceStripID: UUID()))?.ghostFrame)
         try #require(gap.width < width - 1, "SETUP: the bar is not crowded: its gap is \(gap.width) wide, the dragged tab \(width)")
         let laidOut = try #require(strip.result.slot(TabStripView.placeholderID), "the bar shows no gap")
         #expect(abs(laidOut.width - gap.width) <= 0.5, "the bar lays its gap out \(laidOut.width) wide and proposes \(gap.width)")

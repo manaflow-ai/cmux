@@ -7,7 +7,7 @@ extension TabStripView {
     // MARK: - Tabs
 
     /// Where a dragged tab would land if dropped at `screenPoint`, or nil
-    /// when the point is not over this strip. Pure query: opens no gap.
+    /// when the point is not over this strip. Pure query: opens no gap. The tab is taken as held at its middle.
     ///
     /// `index` is a position in `model.orderedTabs` without the tab this strip
     /// handed off (if any), which is the final index for a move command.
@@ -26,9 +26,12 @@ extension TabStripView {
     /// one, and a wide tab's card never hides the narrower tabs it passes. The gap used to keep the dragged tab's own
     /// width: the strip laid its tabs out a second time at the drop, and a card far wider than the tabs under it
     /// covered the one it passed whole.
+    ///
+    /// `grab`: where along the tab the pointer holds it (`TabDragPayload.tab`). The gap opens where the tab so held
+    /// stands (`resolvePhantom`), so a drop lands where the gap shows.
     @discardableResult
-    public func updatePhantom(atScreenPoint screenPoint: CGPoint) -> TabStripDropTarget? {
-        showPhantom(atScreenPoint: screenPoint, groupWidth: nil)
+    public func updatePhantom(atScreenPoint screenPoint: CGPoint, grab: CGFloat = 0.5) -> TabStripDropTarget? {
+        showPhantom(atScreenPoint: screenPoint, groupWidth: nil, grab: grab)
     }
 
     /// Call when the session commits a tab drop on this strip, before or
@@ -96,8 +99,8 @@ extension TabStripView {
 
     // MARK: - Shared
 
-    func showPhantom(atScreenPoint screenPoint: CGPoint, groupWidth: CGFloat?) -> TabStripDropTarget? {
-        guard let target = target(atScreenPoint: screenPoint, verticalSlop: nil, groupWidth: groupWidth) else {
+    func showPhantom(atScreenPoint screenPoint: CGPoint, groupWidth: CGFloat?, grab: CGFloat = 0.5) -> TabStripDropTarget? {
+        guard let target = target(atScreenPoint: screenPoint, verticalSlop: nil, groupWidth: groupWidth, grab: grab) else {
             hidePhantom()
             return nil
         }
@@ -116,7 +119,9 @@ extension TabStripView {
 
     /// Autoscroll moved content under a still pointer: recompute the gap.
     func updatePhantomPosition(at point: CGPoint) {
-        let resolved = resolvePhantom(at: point, groupWidth: groups.phantomWidth)
+        var grab: CGFloat = 0.5
+        if case .tab(_, _, let held)? = groups.dropPayload { grab = held }
+        let resolved = resolvePhantom(at: point, groupWidth: groups.phantomWidth, grab: grab)
         if resolved.index != dropPlaceholderIndex || resolved.groupID != dropPlaceholderGroup {
             dropPlaceholderIndex = resolved.index
             dropPlaceholderGroup = resolved.groupID
@@ -124,14 +129,14 @@ extension TabStripView {
         }
     }
 
-    func target(atScreenPoint screenPoint: CGPoint, verticalSlop: CGFloat?, groupWidth: CGFloat?) -> TabStripDropTarget? {
+    func target(atScreenPoint screenPoint: CGPoint, verticalSlop: CGFloat?, groupWidth: CGFloat?, grab: CGFloat = 0.5) -> TabStripDropTarget? {
         let verticalSlop = verticalSlop ?? Metrics.space4
         guard let window, !isHiddenOrHasHiddenAncestor else { return nil }
         let point = convert(window.convertPoint(fromScreen: screenPoint), from: nil)
         guard point.x >= 0, point.x <= bounds.width, point.y >= -verticalSlop, point.y <= bounds.height + verticalSlop else {
             return nil
         }
-        let resolved = resolvePhantom(at: point, groupWidth: groupWidth)
+        let resolved = resolvePhantom(at: point, groupWidth: groupWidth, grab: grab)
         var items = baseLayoutItems()
         let placeholder = TabLayoutItem(id: Self.placeholderID, groupID: resolved.groupID, fixedWidth: groupWidth)
         items.insertPlaceholder(placeholder, atTabIndex: resolved.index)
@@ -156,22 +161,42 @@ extension TabStripView {
 
     /// Index (in `displayed`) and group for a gap at `point`. Tabs resolve
     /// group membership with hysteresis; groups only land between units.
-    func resolvePhantom(at point: CGPoint, groupWidth: CGFloat?) -> TabGroupDropResolution {
-        let base = TabLayoutEngine.layout(items: baseLayoutItems(), availableWidth: viewportWidth, style: model.style, metrics: metrics)
+    ///
+    /// A tab's gap is where its card stands: the card is as wide as the gap and keeps the pointer at `grab` of its
+    /// width (`TabDragGeometry.inlineRect`), and the gap opens at the slot edge nearest the card's leading edge, on the
+    /// row as it shows with the gap in it. So the card never covers more than half of a tab beside its gap: a tab
+    /// makes room when the card is half over it, as it does for a tab dragged inside its own strip
+    /// (`TabReorderMath.insertionIndex`) and as the common browsers do, and a drop lands where the gap shows.
+    ///
+    /// The gap used to open at the edge nearest the POINTER, on the row without the gap (cx-6ggef, when the card was
+    /// a preview that floated under the pointer). A card that stands in the row, held anywhere along its width, then
+    /// stood beside its own gap: on the tab that had just made room for it, which stayed hidden while the hand rested.
+    func resolvePhantom(at point: CGPoint, groupWidth: CGFloat?, grab: CGFloat = 0.5) -> TabGroupDropResolution {
         let pinnedCount = displayed.count(where: \.isPinned)
-        let entries = base.slots.filter { !$0.isPinned }
-        let start = entries.first?.x ?? (base.contentWidth + (pinnedCount > 0 ? metrics.pinnedGroupGap : 0))
-        let width = groupWidth ?? (base.standardWidth > 0 ? base.standardWidth : metrics.maxTabWidth)
-        let contentX = scrollMapping.contentX(convert(point, to: tabsClip).x, isPinned: false)
-        if groupWidth != nil {
-            let resolved = TabGroupDropMath.resolveGroup(entries: entries, start: start, draggedMinX: contentX - width / 2)
+        let pointerX = convert(point, to: tabsClip).x
+        if let groupWidth {
+            let base = TabLayoutEngine.layout(items: baseLayoutItems(), availableWidth: viewportWidth, style: model.style, metrics: metrics)
+            let entries = base.slots.filter { !$0.isPinned }
+            let start = entries.first?.x ?? (base.contentWidth + (pinnedCount > 0 ? metrics.pinnedGroupGap : 0))
+            let contentX = scrollMapping.contentX(pointerX, isPinned: false)
+            let resolved = TabGroupDropMath.resolveGroup(entries: entries, start: start, draggedMinX: contentX - groupWidth / 2)
             return TabGroupDropResolution(index: pinnedCount + resolved.tabIndex, groupID: nil)
         }
-        // A tab goes to the slot edge nearest the pointer, as its ghost card follows it (cx-6ggef).
+        // The row as it shows with a gap in it: every tab at the width it has then. Where the gap stands changes no
+        // width, so it is laid out at the row's end, and the edges a gap can open at are counted from the widths.
+        var items = baseLayoutItems()
+        items.insertPlaceholder(TabLayoutItem(id: Self.placeholderID, groupID: nil, fixedWidth: nil), atTabIndex: displayed.count)
+        let shown = TabLayoutEngine.layout(items: items, availableWidth: viewportWidth, style: model.style, metrics: metrics)
+        let gap = shown.slot(Self.placeholderID)
+        let entries = shown.slots.filter { !$0.isPinned && $0.id != Self.placeholderID }
+        let width = gap?.width ?? metrics.maxTabWidth
+        // The card's leading edge: the pointer less the grab, kept inside the tabs' area as the card is.
+        let area = tabsClip.bounds
+        let leading = min(max(pointerX - min(max(grab, 0), 1) * width, area.minX), max(area.minX, area.maxX - width))
         let resolved = TabGroupDropMath.resolveTab(
             entries: entries,
-            start: start,
-            draggedMinX: contentX,
+            start: entries.first?.x ?? gap?.x ?? 0,
+            draggedMinX: scrollMapping.contentX(leading, isPinned: false),
             currentGroup: dropPlaceholderGroup,
             hysteresis: width * Self.groupJoinHysteresis
         )

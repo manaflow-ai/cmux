@@ -8,14 +8,20 @@ public nonisolated enum TabDragGeometry {
         CGRect(x: pointer.x - grabOffset.x, y: pointer.y - grabOffset.y, width: tabSize.width, height: tabSize.height)
     }
 
+    /// Where along a tab `tabSize` wide the pointer holds it: `grabOffset.x` as a fraction of its width (its middle
+    /// for a tab with no width). The card over a strip keeps the pointer there (`inlineRect`), and the strip opens its
+    /// gap where the card so held stands (`TabDragPayload.tab`'s `grab`).
+    public static func grabFraction(_ grabOffset: CGPoint, in tabSize: CGSize) -> CGFloat {
+        tabSize.width > 0 ? min(max(grabOffset.x / tabSize.width, 0), 1) : 0.5
+    }
+
     /// The tab image rect over a strip: it takes the slot's size and height
     /// and keeps following the pointer horizontally (the grab point stays at
     /// the same fraction of the tab), clamped to `strip`'s horizontal span
     /// when known. Neighbors slide around the slot underneath.
     public static func inlineRect(pointer: CGPoint, grabOffset: CGPoint, tabSize: CGSize, slot: CGRect,
                                   strip: ClosedRange<CGFloat>? = nil) -> CGRect {
-        let fraction = tabSize.width > 0 ? min(max(grabOffset.x / tabSize.width, 0), 1) : 0.5
-        var x = pointer.x - fraction * slot.width
+        var x = pointer.x - grabFraction(grabOffset, in: tabSize) * slot.width
         if let strip {
             x = min(max(x, strip.lowerBound), max(strip.lowerBound, strip.upperBound - slot.width))
         }
