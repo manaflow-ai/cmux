@@ -95,12 +95,13 @@ def fat_mount_for(target: str) -> dict:
 
 
 class FatWarmWiring(unittest.TestCase):
-    def test_every_shipped_target_mounts_its_own_fat_disk_on_next_pushes(self) -> None:
+    def test_each_shipped_target_has_a_fat_disk_on_the_supported_next_events(self) -> None:
         keys = {}
         for target in SHIPPED:
             mount = fat_mount_for(target)
             cond = str(mount["if"])
-            self.assertIn(NEXT_PUSH, cond, f"{target}: only feat-cmux-next pushes write the disk")
+            event_guard = NEXT_PUSH if target == "aarch64-unknown-linux-musl" else NEXT_TREE
+            self.assertIn(event_guard, cond, f"{target}: only trusted feat-cmux-next events write the disk")
             self.assertIn("startsWith(runner.name, 'blacksmith')", cond)
             self.assertIn("runner.os == 'Linux'", cond)
             self.assertTrue(mount.get("continue-on-error"), f"{target}: a failed mount is a cold build")

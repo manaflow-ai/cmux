@@ -1938,6 +1938,9 @@ jobs:
       package_npm: false
       package_pypi: false
       include_windows: false
+      # COLD_LINUX_X64_REROUTE: try the owned runner and its caches first. On a cold miss, the existing
+      # same-run retry uses CMUX_TUI_FAT_RUNNER. Only opt in when that route can mount the NEXT warm disk.
+      cold_linux_x64_reroute: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && startsWith(vars.CMUX_TUI_FAT_RUNNER, 'blacksmith-') }}
       # Both Linux musl targets, fat (#41963): the shipped bytes, which the Cloud machine channel
       # takes too (MUSL_BUILT_ONCE). scripts/cmux-next/cmux-tui-build-profiles.json shipped (a tree-key input).
       target_set: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.linux_target_set }}
