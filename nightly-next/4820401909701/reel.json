@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "build": "4820401909701",
+  "notes": "notes/4820401909701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 77359,
+      "title": "nightly-next: compile on the nightly pool, sign only on the signer (nightly-next-build)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77764,
+      "title": "ci(cmux-tui): a cold owned aarch64 macOS leg falls back to the warm route (RFD 0021)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77468,
+      "title": "ci: acpmux simulation asks its measured size class, not a one-job label",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77685,
+      "title": "fix(prism): keep nested Artifacts sources visible",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76591,
+      "title": "ci: keep NEXT cache seeds build-only",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76788,
+      "title": "ci(cloud-move-matrix): refuse build_at before leasing, as the controller does",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76889,
+      "title": "ci: fetch the full tree only for changed test files",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77516,
+      "title": "cmux move: --to cloud and --to here run on Cloud v2",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76443,
+      "title": "acpmux: a restart's recovery folds a chat's log with its permissions lock free",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76443/hv-fccb91e60095-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 77737,
+      "title": "base red: record the NSPopUpButton selector probes; the probe heal's check step survives the check's exit",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77715,
+      "title": "release.yml dry run: Apple lipo, and the run's own ref resolves locally",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77690,
+      "title": "backend CI: each push to feat-cmux-next runs in its own group, so a stalled run never holds a later deploy",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77492,
+      "title": "cmux NEXT: Swift UI hot reload on by default in DEV builds",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77754,
+      "title": "rust workspaces base red: window_rules_swift_out test drops a needless serde_json:: qualification",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77748,
+      "title": "test(daemon): wait for the auth rejection reason, not the first log write",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77727,
+      "title": "measure: count the private new function in swift-rebuild-delta's dylib check",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76430,
+      "title": "Test the parked chat row through a Claude steer and dequeue",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77774,
+      "title": "feat(chief): remove chief pet, drop ctrl-opt-cmd-b default, and clean up chief settings",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77665,
+      "title": "ci: retry Xcode service crashes in media reloads",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77166,
+      "title": "fix(github-picker): speed up repo fetch, restore native palette in-tree, and align scope chip",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77741,
+      "title": "pr-media: a cache clone with no HEAD is removed and cloned again",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77489,
+      "title": "cmux ui goto: open any screen by name; looks shoot the change's screen, not Chief's intro",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74183,
+      "title": "ci: fix feat-cmux-next base reds (acpmux test shards, egress_seeded, bash 3.2 skips)",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77652,
+      "title": "ui-preview worker: warm build cap 8 GiB to 4 GiB, so it prunes itself before a host sweep must",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77500,
+      "title": "fix(cmux-next): link previews in chat wear the theme (web hover cards draw the native hover card surface)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77531,
+      "title": "cmux NEXT: split the 8 slowest type-checked expressions (1.1 s → 21 ms worst)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77542,
+      "title": "feat(dev): tagged DEV launches show web UI edits live, no rebuild",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77567,
+      "title": "reload: DEV builds skip unchanged non-Swift steps (Swift edit 90-107 s → 46-52 s)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76450,
+      "title": "Deduplicate terminal client C ABI resource requests",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76450/hv-c9605d7f96eb-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
