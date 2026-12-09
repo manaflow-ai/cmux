@@ -23,8 +23,8 @@ def job_block(name: str) -> str:
 
 class FinishOffSigner(unittest.TestCase):
     def test_nightly_next_route_is_linux_off_the_signer(self) -> None:
-        # #75070 folded NIGHTLY_NEXT_REPUBLISH_ON_SIGNER (set nowhere) out of the expression and #75351 moved
-        # the GCP-jit label to the owned elastic one: the job now always takes the Linux publisher label.
+        # The republish tail remains on the Linux publisher route, independent of the keyed Finish jobs above.
+        # It stays off the signer Macs and keeps the existing publication note linked below.
         runs_on = re.search(r"^    runs-on: (.*)$", job_block("republish-nightly-deltas"), re.M).group(1)
         self.assertIn("'cmux-need-xl'", runs_on)
         self.assertNotIn("glaeda-trusted-next-signing", runs_on)
