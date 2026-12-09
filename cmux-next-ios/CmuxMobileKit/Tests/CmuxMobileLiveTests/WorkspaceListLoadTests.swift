@@ -26,6 +26,11 @@ import Testing
         /// The Mac's groups, as every reply carries them.
         var groups: [[String: Any]] = []
         var requests: [[String: Any]] = []
+        /// Ids asked for by id after this daemon had already sent their row in the same read
+        /// (``startRead()`` begins one); ids it named in `rest` (not sent) are not counted.
+        var askedAgain = 0
+        private var sentThisRead: Set<Int> = []
+        func startRead() { lock.withLock { sentThisRead = []; askedAgain = 0 } }
         /// What the daemon sent: each reply's order, by its seq.
         var ordersSent: [Int: [Int]] = [:]
         /// Every name each id has had, with the seq it took it at.
@@ -93,6 +98,8 @@ import Testing
             ordersSent[seq] = order
             if let ids = since["ids"] as? [Int] {
                 let present = ids.filter { names[$0] != nil }
+                askedAgain += ids.filter(sentThisRead.contains).count
+                sentThisRead.formUnion(present.prefix(perReply))
                 data["rows"] = present.prefix(perReply).map(row)
                 data["rest"] = Array(present.dropFirst(perReply))
                 data["closed"] = ids.filter { names[$0] == nil }
@@ -236,10 +243,11 @@ import Testing
                 daemon.rename(daemon.order[(step * 97) % daemon.order.count], "churn \(step)")
             }
         }
+        daemon.startRead()
         let (list, load) = try await Self.read(daemon)
         daemon.beforeReply = nil
-        let asked = daemon.requests.flatMap { ($0["since"] as? [String: Any])?["ids"] as? [Int] ?? [] }
-        #expect(asked.count == Set(asked).count, "\(asked.count - Set(asked).count) rows asked for again in one read")
+        // A row is asked again only when a reply left it out (`rest`): never once its row came.
+        #expect(daemon.askedAgain == 0, "\(daemon.askedAgain) rows asked for again after they came, in one read")
         #expect(daemon.replies < 90, "\(daemon.replies) replies for 1,500 rows at 25 a reply")
         #expect(load.holdsStale, "rows renamed after they were read are held stale")
         try await Self.expectHeldAsTheMac(list, load, daemon)
@@ -510,12 +518,13 @@ import Testing
         var load = WorkspaceListLoad()
         try load.apply(daemon.answer(Self.body(load.sinceParams)))
         let early = daemon.answer(Self.body(load.rowsParams([5])))
-        daemon.rename(5, "later")
+        // A change after 5's read, which the `since` below names (6), moves the cursor past it.
+        daemon.rename(6, "later")
         try load.apply(daemon.answer(Self.body(load.sinceParams)))
         try load.apply(early, asked: [5])
         #expect(load.heldIDs.contains(5) && load.staleIDs.contains(5), "the early read of 5 is held stale")
-        let (list, _) = try await Self.read(daemon, from: load)
-        #expect(Self.rows(list).first { $0.id == 5 }?.name == "later", "the next read reads 5 again")
+        let (list, _) = try await Self.read(daemon, from: load.resumable)
+        #expect(Self.rows(list).map(\.name) == daemon.current.map(\.name), "the next read reads 5 again")
     }
 
     static func body(_ params: [String: Any]) -> Data {

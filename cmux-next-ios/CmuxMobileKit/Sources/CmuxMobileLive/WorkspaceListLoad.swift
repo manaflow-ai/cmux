@@ -105,7 +105,23 @@ public struct WorkspaceListLoad: @unchecked Sendable {
         var load = self
         load.asked = []
         load.settled = false
+        load.endRead()
         return load
+    }
+
+    /// The read's own marks go with it (what it read, its frozen order): a held load's stale rows are
+    /// the next read's to read.
+    mutating func endRead() {
+        readThisRead = []
+        orderFrozen = false
+    }
+
+    /// Ids of the order still to read this read and not out: rows never held, and stale rows this
+    /// read did not read yet. A `since` that makes it grow brought the read more to chase.
+    var toRead: Int {
+        order.reduce(0) { count, id in
+            count + (((rows[id] == nil || (stale[id] != nil && !readThisRead.contains(id))) && !asked.contains(id)) ? 1 : 0)
+        }
     }
 
     /// Ids one request names: about one reply's worth of rows (64 KiB at the rows' average size so
@@ -293,6 +309,7 @@ public struct WorkspaceListLoad: @unchecked Sendable {
             // Read before the cursor's `since`: a change between its read and the cursor is in no
             // `since` still to come, so the row is read again (replies come in the order the Mac
             // answered them, but a task group may hand them over out of it).
+            if let rest = Self.ints(data["rest"]), let cursor, seq < cursor.seq { readThisRead.subtract(rest) }
             if let cursor, seq < cursor.seq {
                 // Its rows may miss a change the cursor's `since` named before them: each is held
                 // stale at the cursor (drawn, read again by the next read), never asked again in this
@@ -308,6 +325,8 @@ public struct WorkspaceListLoad: @unchecked Sendable {
                 settled = false
                 return .applied
             }
+            // Ids past what the reply carried (`rest`) were not read: asked again in this read.
+            if let rest = Self.ints(data["rest"]) { readThisRead.subtract(rest) }
             let read = data["rows"] as? [Any] ?? []
             noteRows(read.count, bytes: reply.count)
             for case let row as [String: Any] in read { hold(row, at: seq) }
@@ -614,15 +633,18 @@ extension WorkspaceSync {
                     case .tooOld where held: group.cancelAll(); return .needsPages
                     case .tooOld, .applied: break
                     }
-                case .since(let last):
+                case .since:
                     sinceOut = false
                     rowsSinceSince = 0
+                    let before = load.toRead
                     switch try load.apply(reply) {
                     case .whole: group.cancelAll(); return .whole(reply)
                     case .tooOld where held: group.cancelAll(); return .needsPages
                     case .tooOld, .applied: break
                     }
-                    if last, !load.isComplete {
+                    // A `since` that brought more to read (new ids, rows changed past what this read
+                    // took) is a round of chasing the Mac; past the bound the order freezes.
+                    if !load.isComplete, load.toRead > before {
                         rounds += 1
                         if rounds >= syncChaseRounds { load.orderFrozen = true }
                     }
@@ -635,6 +657,7 @@ extension WorkspaceSync {
             }
             group.cancelAll()
             let list = try load.snapshot()
+            load.endRead()
             load.compact()
             return .synced(list, load)
         }

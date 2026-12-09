@@ -242,6 +242,18 @@ impl Load {
         self.order.iter().take_while(|id| self.rows.contains_key(id)).count()
     }
 
+    /// Ids of the order still to read this read and not out (the phone's `toRead`).
+    fn to_read(&self) -> usize {
+        self.order
+            .iter()
+            .filter(|id| {
+                (!self.rows.contains_key(id)
+                    || (self.stale.contains_key(id) && !self.read.contains(id)))
+                    && !self.asked.contains(id)
+            })
+            .count()
+    }
+
     /// Every row of the order held and nothing out or left to read this read (`settled` aside).
     fn whole_held(&self) -> bool {
         self.asked.is_empty()
@@ -354,6 +366,10 @@ impl Load {
             return;
         }
         if asked.is_some() {
+            // Past what the reply carried: not read, asked again (the phone's `rest`).
+            for id in Self::ints(&reply["rest"]) {
+                self.read.remove(&id);
+            }
             for row in reply["rows"].as_array().into_iter().flatten() {
                 self.hold(row, seq);
             }
@@ -501,11 +517,12 @@ fn sync(link: &mut Link, churn: &mut Churn, start: f64, seed: Load) -> (Run, Loa
                 rows_since_since += 1;
                 load.apply(&reply, Some(&ids));
             }
-            Asked::Since(last) => {
+            Asked::Since(_) => {
                 since_out = false;
                 rows_since_since = 0;
+                let before = load.to_read();
                 load.apply(&reply, None);
-                if last && !load.complete() {
+                if !load.complete() && load.to_read() > before {
                     rounds += 1;
                     load.frozen = rounds >= CHASE_ROUNDS;
                 }
