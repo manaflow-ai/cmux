@@ -419,21 +419,17 @@ To investigate one failure: take the reference id, query Axiom `['cmux-prod-otel
 
 ## GitHub operations
 
-Cloud VM migrations and smoke checks are exposed as manual GitHub Actions:
-
-- `Cloud VM DB migration`
-- `Cloud VM smoke`
-
-They use these GitHub Environments:
+Cloud VM migrations run as the `Cloud VM DB migration` GitHub Action. It uses
+these GitHub Environments, each with secret `DATABASE_URL` for the target branch:
 
 - `cloud-vm-staging`
 - `cloud-vm-production`
 
-Each environment needs:
-
-- secret `DATABASE_URL` for the target branch
-- variables `NEXT_PUBLIC_STACK_PROJECT_ID` and `NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY`
-- secret `STACK_SECRET_SERVER_KEY` for smoke workflows
+Smoke checks run from a checkout with `bun run cloud-vm:smoke` (see above). The
+hourly `Cloud VM smoke sweep` Action deletes leftover production smoke users and
+their machines; it uses the `cloud-vm-canary` environment, which holds only the
+Stack keys (`NEXT_PUBLIC_STACK_PROJECT_ID`,
+`NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY` and secret `STACK_SECRET_SERVER_KEY`).
 
 Production migration runs staging migration first on the same commit, then waits on the protected production environment approval.
 

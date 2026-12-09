@@ -73,12 +73,13 @@ makes a rerun of the same hour idempotent. At most 5,000 machines per run.
 
 ## Synthetic traffic
 
-The Cloud VM canary (`.github/workflows/cloud-vm-canary.yml`, every five
-minutes) and the smoke, dogfood, stress and startup-bench scripts in
+The smoke, dogfood, stress and startup-bench scripts in
 `web/scripts/cloud-vm/` create a throwaway account
 `cmux-<prod|staging>-<smoke|stress|bench>+...@manaflow.dev` per run, create a
-machine and destroy it within a minute. In October 2026 that was about 95% of
-`cloud_vm_created` users. Every Cloud VM event, `cloud_vm_ready`,
+machine and destroy it within a minute. The hourly Cloud VM smoke sweep
+(`.github/workflows/cloud-vm-smoke-sweep.yml`) creates and deletes one such
+account per run but no machine. In October 2026, while a five-minute canary
+still ran, these accounts were about 95% of `cloud_vm_created` users. Every Cloud VM event, `cloud_vm_ready`,
 `cloud_vm_usage_hourly`, `cloud_vm_request`, `cloud_vm_provision` and
 `cmux_account_signed_up` of such an account carries `is_synthetic: true`.
 Exclude it with `properties.is_synthetic != true` (the property is absent on
