@@ -8696,7 +8696,7 @@ article.acpmux-row {
    selected words in the bubble (Lawrence, 2026-12-04). Hovered, the row's own controls are on top;
    anywhere it draws nothing, the gap target under it still takes the pointer. */
 article.acpmux-row:hover {
-  z-index: 1;
+  z-index: var(--layer-raised);
 }
 /* A row mounted away from the view (conversation/offscreenRows.ts): the page skips its contents
    until it comes near the viewport, its box as high as the transcript placed it (the row's inline

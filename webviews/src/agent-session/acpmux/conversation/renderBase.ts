@@ -20,7 +20,7 @@ export const RENDER_TOKENS: ReadonlyArray<readonly [name: string, source: string
   ["--cmux-border", "--agent-border", "color-mix(in srgb, CanvasText 12%, transparent)"],
   ["--cmux-accent", "--agent-accent", "LinkText"],
   ["--cmux-primary", null, "color-mix(in srgb, var(--cmux-text) 92%, transparent)"],
-  ["--cmux-primary-text", "--agent-on-accent", "light-dark(#fff, #141413)"],
+  ["--cmux-primary-text", "--agent-on-accent", "Canvas"],
   ["--cmux-control", null, "color-mix(in srgb, var(--cmux-text) 6%, transparent)"],
   ["--cmux-control-hover", null, "color-mix(in srgb, var(--cmux-text) 11%, transparent)"],
   ["--cmux-control-active", null, "color-mix(in srgb, var(--cmux-text) 16%, transparent)"],
