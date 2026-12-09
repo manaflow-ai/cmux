@@ -10,9 +10,10 @@ public import AppKit
 /// it, Ghostty's defaults lose to it (cmux.json > the user's Ghostty config > cmux defaults >
 /// Ghostty defaults, with no forced tier; Lawrence 2026-10-20).
 ///
-/// - Cmd-Shift-] / [ are aliases for Next / Previous Tab in Pane (`nextSurface` /
-///   `prevSurface`, catalog keys Ctrl-Tab / Ctrl-Shift-Tab), as Ghostty's `next_tab` /
-///   `previous_tab` defaults and the shipping cmux.
+/// - Cmd-] / [ are aliases for Next / Previous Tab in Pane (`nextSurface` /
+///   `prevSurface`) on content surfaces outside a browser, while Cmd-Shift-] / [ remain
+///   the all-surface aliases (catalog keys Ctrl-Tab / Ctrl-Shift-Tab). A browser page keeps
+///   Cmd-[ / Cmd-] for its own history.
 /// - Ctrl-Cmd arrows are aliases for the pane-resize actions (Ghostty's
 ///   `resize_split` defaults); their catalog keys are Ctrl-Shift H/J/K/L.
 /// - Ctrl-Cmd H/J/K/L are aliases for pane focus, whose catalog keys are
@@ -35,8 +36,9 @@ public nonisolated struct KeyBindingDefaults {
 
     public static let notTerminal = WhenClause.notEquals(KeyContext.surfaceKind, .string("terminal"))
 
-    /// Cmd-Shift-] / [ step the focused pane's tabs (Lawrence 2026-10-15: switching
-    /// workspaces on them is "extremely bad"); Ctrl-Tab / Ctrl-Shift-Tab are the catalog keys.
+    /// Cmd-] / [ step the focused pane's tabs outside a browser page, and Cmd-Shift-] / [
+    /// step them everywhere (Lawrence 2026-10-15: switching workspaces on them is
+    /// "extremely bad"); Ctrl-Tab / Ctrl-Shift-Tab are the catalog keys.
     public static let tabCycleAliases: [KeyBinding] = RustActionCatalog.shared.bindings["tab_cycle_aliases"] ?? []
 
     /// Workspaces as tabs (the `sidebar.workspacesAsTabs` setting or Debug tunable, off; Leo, relayed

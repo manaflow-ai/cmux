@@ -7,6 +7,8 @@ use crate::model::*;
 
 #[rustfmt::skip]
 pub static TAB_CYCLE_ALIASES: &[Binding] = &[
+    Binding { keys: &[Shortcut { key: "]", modifiers: CMD }], command: "nextSurface", argument: None, arguments: &[], when: Some("focus == content && !browserFocused"), source: "default" },
+    Binding { keys: &[Shortcut { key: "[", modifiers: CMD }], command: "prevSurface", argument: None, arguments: &[], when: Some("focus == content && !browserFocused"), source: "default" },
     Binding { keys: &[Shortcut { key: "]", modifiers: SHIFT | CMD }], command: "nextSurface", argument: None, arguments: &[], when: None, source: "default" },
     Binding { keys: &[Shortcut { key: "[", modifiers: SHIFT | CMD }], command: "prevSurface", argument: None, arguments: &[], when: None, source: "default" },
 ];
