@@ -464,11 +464,6 @@
               "key": "appearance.fontSmoothing",
               "title": "Text smoothing",
               "summary": "Adjust macOS font antialiasing weight across dark and light surfaces."
-            },
-            {
-              "key": "appearance.chromeStyle",
-              "title": "Window style",
-              "summary": "Choose Flat, Shell, or Connected Tab Sheet window chrome."
             }
           ]
         },
@@ -847,6 +842,11 @@
           "id": "panes-splits",
           "title": "Panes and Splits",
           "rows": [
+            {
+              "key": "appearance.chromeStyle",
+              "title": "Window style",
+              "summary": "Choose Flat, Shell, or Connected Tab Sheet window chrome."
+            },
             {
               "key": "layout.newPanePlacement",
               "title": "New panes",

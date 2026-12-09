@@ -621,10 +621,6 @@ export class MockSettingsProvider {
           this.setHost({ ...this.host, context_menus: { ...menus, show_customize_item: params.show === true } });
         return {};
       },
-      "cmux.settings.voice_input.set": (params) => {
-        if (this.host.voice_input) this.setHost({ ...this.host, voice_input: { on: params.on === true } });
-        return {};
-      },
       // Agents > Chiefs (ChiefsCard): the host's page relay to the Chief owner and harness center.
       "cmux.chief.profile.list": () => ({ chiefs: this.chiefs }),
       "cmux.chief.profile.avatar.get": (params) => ({ avatar: this.chiefAvatars.get(params.chief as string) ?? null }),
@@ -2769,8 +2765,6 @@ export class MockSettingsProvider {
       ],
       activity: [{ time: "2026-10-22T07:12:00Z", what: "Added", subject: "mini-7" }],
     },
-    // A DEV build: the home.voiceInput tunable exists, on as Leo set it.
-    voice_input: { on: true },
     context_menus: mockContextMenus(),
     browser_profiles: [
       { id: "p-default", name: "Default", color: null, icon: null, is_default: true, source: null },

@@ -1,5 +1,5 @@
 """debug_link.sh's report: each build's wall seconds and xcodebuild's -showBuildTimingSummary categories, per arm the
-p50 of its edit rounds. usage: report.py ROWS OUT_JSON N"""
+p50 of its edit rounds. usage: report.py ROWS OUT_JSON N | report.py --categories XCODEBUILD_LOG"""
 import datetime
 import json
 import os
@@ -25,6 +25,11 @@ def categories(xlog):
 
 
 def main():
+    if sys.argv[1:2] == ["--categories"]:
+        cats = categories(sys.argv[2])
+        top = sorted(cats.items(), key=lambda kv: -kv[1])[:10]
+        print("debug_link   categories: " + ", ".join("%s %.1f" % kv for kv in top))
+        return 0
     rows_path, out_path, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
     builds = []
     for line in open(rows_path):

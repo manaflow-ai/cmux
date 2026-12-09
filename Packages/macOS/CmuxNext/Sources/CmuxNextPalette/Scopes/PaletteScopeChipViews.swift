@@ -76,7 +76,7 @@ final class PaletteScopeChipView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         label.stringValue = chip.title
-        icon.image = PaletteText.symbol(chip.symbol, size: Metrics.smallIconSize)
+        icon.image = PaletteText.symbol(chip.symbol, size: Metrics.iconSize)
         rule.wantsLayer = true
         rule.isHidden = style != .header || !isTop
         [icon, label, rule].forEach(addSubview)
@@ -93,11 +93,11 @@ final class PaletteScopeChipView: NSView {
 
     nonisolated override var isFlipped: Bool { true }
 
-    /// The icon's square: measured and laid out with the same value.
-    static var iconBox: CGFloat { Metrics.smallIconSize + Metrics.space1 }
+    /// The icon's square: matches row glyphs (`Metrics.iconSize`) so the scope chip icon lines up with the list below.
+    static var iconBox: CGFloat { Metrics.iconSize }
 
     var preferredHeight: CGFloat {
-        style == .token ? PaletteText.height(label) + Metrics.space2 * 2 : max(PaletteText.height(label), Metrics.iconSize)
+        style == .token ? max(PaletteText.height(label) + Metrics.space2, PaletteLayout.rowHeight) : max(PaletteText.height(label), Metrics.iconSize)
     }
 
     var fittingWidth: CGFloat {

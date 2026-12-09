@@ -10,7 +10,7 @@ import Foundation
 /// | TestFlight (cmux INTERNAL) | always |
 /// | App Store, Production | signed in as the cmux team, else `TelemetryPreference.appStoreShares()` |
 ///
-/// The App Store default (off until the privacy-policy decision lands) lives in ``TelemetryPreference``,
+/// The App Store default (on until the person turns Share diagnostics off) lives in ``TelemetryPreference``,
 /// not here.
 public struct TelemetryEnablement: Sendable, Equatable {
     public var config: TelemetryBuildConfig

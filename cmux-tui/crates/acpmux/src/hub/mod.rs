@@ -2570,14 +2570,6 @@ impl Hub {
             away: StdMutex::new(Default::default()),
             queued: AtomicU64::new(0),
             queue: StdMutex::new(Vec::new()),
-            prepared: StdMutex::new(std::collections::VecDeque::new()),
-            prepared_done: StdMutex::new(std::collections::VecDeque::new()),
-            cloud_generation: AtomicU64::new(
-                std::env::var("CMUX_CLOUD_GENERATION")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(0),
-            ),
             team_information: Default::default(),
             queue_moved: Notify::new(),
             moving: StdMutex::new(moving),

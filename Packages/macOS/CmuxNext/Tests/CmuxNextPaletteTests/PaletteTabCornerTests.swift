@@ -34,8 +34,12 @@ struct PaletteTabCornerTests {
         // The same gap on every side of the rows: left and right of a row's fill, above the first and below the last.
         #expect(row.fill.frame.minX == inset && row.bounds.maxX - row.fill.frame.maxX == inset,
                 "\(preset): the row's fill sits \(row.fill.frame.minX) pt in, the list's inset is \(inset) pt")
-        #expect(content.listContentInsets.top == inset && content.listContentInsets.bottom == inset,
+        // The list runs up under the field (it scrolls and blurs there): the first row starts the inset below the field.
+        #expect(content.listUnderField > 0 && content.listContentInsets.top == content.listUnderField + inset && content.listContentInsets.bottom == inset,
                 "\(preset): rows sit \(content.listContentInsets) from the list's edges, \(inset) pt at the sides")
+        // The thumb's track starts with the rows (AppKit insets it by the content inset): no scroller inset adds the field
+        // a second time.
+        #expect(content.listScrollerInsets.top == 0, "\(preset): the scroller is inset \(content.listScrollerInsets.top) pt more than the rows")
 
         let card = PaletteLayout.corner(PaletteLayout.Spec.cornerRadius)
         #expect(content.glass.cornerRadius == card, "\(preset): the card is \(content.glass.cornerRadius) pt, the spec's \(card) pt")
@@ -52,18 +56,18 @@ struct PaletteTabCornerTests {
         design.densityTokens = DensityPreset.cozy.tokens
         guard PaletteLayout.sizeScale == 1, PaletteLayout.typeScale == 1 else { return }
         #expect(PaletteLayout.listWidth == 750)
-        #expect(PaletteLayout.searchHeight == 58)
+        #expect(PaletteLayout.searchHeight == 55)
         #expect(PaletteLayout.bodyHeight == 417)
-        #expect(PaletteLayout.height == 475)
+        #expect(PaletteLayout.height == 472)
         #expect(PaletteLayout.footerHeight == 50)
         #expect(PaletteLayout.rowHeight == 38)
         #expect(PaletteLayout.cornerRadius == 26)
         #expect(PaletteLayout.rowCornerRadius == 10)
         #expect(PaletteLayout.gutter == 16 && PaletteLayout.iconBox == 22 && PaletteLayout.iconGap == 12)
         #expect(PaletteLayout.keycapSize == 20 && PaletteLayout.keycapCornerRadius == 5 && PaletteLayout.keycapGap == 2)
-        #expect(PaletteLayout.footPillHeight == 34 && PaletteLayout.footInset == 8)
+        #expect(PaletteLayout.footPillHeight == 36 && PaletteLayout.footPillPadding == 4 && PaletteLayout.footInset == 8)
         #expect(PaletteLayout.actionsMenuWidth == 350 && PaletteLayout.actionsMenuCornerRadius == 18)
         #expect(PaletteLayout.actionsMenuRowHeight == 36 && PaletteLayout.actionsMenuSearchHeight == 48)
-        #expect(PaletteLayout.fieldFont.pointSize == 20 && PaletteLayout.rowFont.pointSize == 13.5 && PaletteLayout.headerFont.pointSize == 12)
+        #expect(PaletteLayout.fieldFont.pointSize == 18 && PaletteLayout.rowFont.pointSize == 13.5 && PaletteLayout.headerFont.pointSize == 12)
     }
 }

@@ -21,6 +21,10 @@ public nonisolated enum OnboardingHandoffReason: String, Sendable, Equatable, Ca
     case passwordAuthorization
     /// An agent's Sign In: its login in a cmux terminal tab, then the vendor's sign-in page in a browser.
     case agentSignIn
+    /// Sign in to cmux (the Cloud screens): cmux.com's sign-in page in a browser.
+    case cmuxSignIn
+    /// A plan's checkout (Stripe) or the billing page on cmux.com in a browser (the Pricing Wall, Cloud).
+    case checkout
     /// Any other URL opened in another app.
     case externalLink
 

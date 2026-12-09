@@ -142,6 +142,9 @@ public final class AppStore {
     public var macConnection: [String: MacConnection] = [:]
     /// Live mode: Macs still starting cmux while this phone waits for their list (``MacStarting``).
     public internal(set) var macStarting: [String: MacStarting] = [:]
+    /// Live mode: Macs whose host refused this phone's workspace list while the link is up (``MacWorkspacesRefusal``).
+    public internal(set) var macWorkspacesRefusal: [String: MacWorkspacesRefusal] = [:]
+
     /// Live mode: Macs whose workspace list is still being read (a bind, a rebind's try, a paged read
     /// that goes on) and is not whole yet. The list says "Updating…" while one of its Macs is here,
     /// whatever its data phase says: a long read over a slow relay, after a failure or under first

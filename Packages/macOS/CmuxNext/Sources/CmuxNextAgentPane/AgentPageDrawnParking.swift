@@ -222,7 +222,7 @@ extension AgentPaneView: DrawnParkable {
     public func parkedBack() { cameBackDrawn() }
     public func placeAfterDrawnPark() { placeMovedChromiumPage() }
     public func shownAfterDrawnPark() {}
-    public func drawnPicture() async -> NSImage? { await pageImage() }
+    public func drawnPicture() async -> NSImage? { await pageImage(for: .parked) }
     public func standOverDrawnPicture() {
         standOverPicture()
         guard pageDrawsOverCovers, page?.showsChromium == true else { return }
