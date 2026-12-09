@@ -220,12 +220,10 @@ fn enroll_name(build_tag: Option<&str>) -> String {
 pub(super) const LEAVE_FILE: &str = "machine-join.leave.json";
 
 /// The team this machine belongs in, whoever signs the app in: `{"teamId": "team_..."}`, written by
-/// a fleet join (the fleet's team enrollment token, leo-workspace remote-mac-enroll and
-/// fleet-screen-enroll). On 2026-12-09 fleet Macs cmux31, cmux17 and cmux33 were joined by the
-/// app's sign-in into a person's team; the fleet's brokers then had no hub route to them
-/// (`machine.unknown`) and their census went unpublished for 6.5 h. A sign-in in another team
-/// joins nothing here (RFD 0129: a machine's name and route come from its own join, never from
-/// whoever is signed in on it).
+/// a team join (a team enrollment token). A machine the app's sign-in joined into a person's
+/// team instead is unreachable from its team's machines over the hub (`machine.unknown`). A
+/// sign-in in another team joins nothing here: a machine's name and route come from its own
+/// join, never from whoever is signed in on it.
 pub(crate) const TEAM_PIN_FILE: &str = "machine-join.team-pin.json";
 
 /// The team `TEAM_PIN_FILE` pins this machine to, if any. An unreadable pin reads as none.

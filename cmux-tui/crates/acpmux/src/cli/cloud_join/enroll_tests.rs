@@ -232,8 +232,7 @@ fn pin(home: &Path, team: &str) {
 
 #[tokio::test]
 async fn a_machine_pinned_to_its_fleet_team_is_not_joined_by_a_sign_in_in_another_team() {
-    // cmux31, 2026-12-09: a fleet Mac with no join was joined by the app's sign-in in a person's
-    // team, and the fleet's brokers had no hub route to it.
+    // A team machine with no join, signed in by a person in another team: it must not land there.
     let home = tempfile::tempdir().unwrap();
     pin(home.path(), "team_fleet");
     let port = FakeHub { person_team: Some("team_personal".into()), ..FakeHub::at(home.path()) };
