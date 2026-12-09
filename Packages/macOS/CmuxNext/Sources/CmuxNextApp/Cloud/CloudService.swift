@@ -46,6 +46,15 @@ final class CloudService {
     /// Chief hands: levels, presence key and requests waiting for the owner.
     @ObservationIgnored let hands: HandsService
     @ObservationIgnored let machines: MachineRegistry
+    /// The carrier of Cloud Space machines (`credential.carrier_socket`), and those machines (one per owning workspace).
+    @ObservationIgnored let carrierHub: CloudCarrierHub
+    @ObservationIgnored private(set) lazy var spaceMachines = CloudSpaceMachines(host: .init(op: appOps, userOp: { [weak self] op, args, confirm in
+        guard let self else { throw CancellationError() }
+        return try await appServerApprovedCall(op, args: args, confirm: confirm)
+    }, local: machines.local, mainWork: mainWork, watchScope: { [weak self] in
+        self.flatMap { $0.isSignedIn ? (platform: $0.configuration.relayAPIBaseURL().absoluteString, team: $0.carrierTeam) : nil }
+    }), hub: carrierHub)
+    @ObservationIgnored private let mainWork: MainWorkScheduler
     /// Bundled `cmux-tui` binary and daemon state directory.
     @ObservationIgnored let binary: URL?
     @ObservationIgnored let tuiState: URL?
@@ -72,6 +81,7 @@ final class CloudService {
          loginKeychain: LoginKeychain, authCaptureFixture: Bool = false, configuration selectedConfiguration: CloudConfiguration? = nil) {
         self.machines = machines
         self.work = work
+        self.mainWork = mainWork
         configuration = selectedConfiguration ?? .unavailable
         auth = CloudAuth(configuration: configuration, captureFixture: authCaptureFixture,
                          consentSession: SessionConsentClient.consentSession(configuration))
@@ -110,14 +120,16 @@ final class CloudService {
             apiBaseURL: configuration.ownerAPIBaseURL(), accessToken: { [auth] in try await auth.tokens().access },
             identity: installIdentity, presence: HandPresenceKeyStore(directory: paths.root.appendingPathComponent("install", isDirectory: true)),
             cli: .cli(resources: Bundle.main.resourceURL, work: work))
+        let build = LaunchIdentity.current().build, state = DaemonLauncher.appNames(build: build).stateDirectory
+        let hub = CloudCarrierHub(auth: auth, paths: paths, cli: .cli(resources: Bundle.main.resourceURL, work: work), stateDirectory: state) { CloudService.backendTeam(auth) }
+        carrierHub = hub
         let relay = CloudCredentialRelay.live(identity: identity, baseURL: configuration.ownerAPIBaseURL(),
                                               buildSpace: configuration.buildSpace, machineIO: machineIO,
                                               signedIn: { [auth] in await MainActor.run { auth.isSignedIn } },
-                                              allowedOps: { await CloudCredentialRelay.bundledServedOps() })
+                                              allowedOps: { await CloudCredentialRelay.bundledServedOps() },
+                                              carrierSocket: { await hub.socket($0) })
         credentialProvider = CloudCredentialProvider(relay: relay)
-        let build = LaunchIdentity.current().build
-        (binary, tuiState) = (try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment),
-                              DaemonLauncher.appNames(build: build).stateDirectory)
+        (binary, tuiState) = (try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment), state)
     }
 
     static var deviceName: String { MacName().linkDeviceName() }
@@ -127,9 +139,10 @@ final class CloudService {
 
     var isSignedIn: Bool { auth.isSignedIn }
     var account: [String?] { [auth.user?.id, auth.teamID] }
-    var carrierTeam: String? {
-        isSignedIn ? GitHubAppLease.backendTeam(stackProjectID: auth.configuration.stackProjectID, userID: auth.user?.id,
-                                                stackTeamID: auth.teamID, managed: auth.managedTeamID != nil) : nil
+    var carrierTeam: String? { Self.backendTeam(auth) }
+    static func backendTeam(_ auth: CloudAuth) -> String? {
+        auth.isSignedIn ? GitHubAppLease.backendTeam(stackProjectID: auth.configuration.stackProjectID, userID: auth.user?.id,
+                                                     stackTeamID: auth.teamID, managed: auth.managedTeamID != nil) : nil
     }
 
     var unavailableReason: String? {
@@ -154,6 +167,8 @@ final class CloudService {
         guard !configuration.apiBaseURL.isFileURL else { return }
         installIDs.preload(localStore: machines.local.store)
         auth.start()
+        machines.cloudSpace = spaceMachines
+        spaceMachines.start { [machines] in machines.onDaemonRemoved?($0.daemon) }
         startCredentialProvider()
         observers.append(Task { [weak self] in
             guard let self else { return }
@@ -277,6 +292,7 @@ final class CloudService {
         defer { isSigningOut = false }
         for hook in willSignOut { hook() }
         machines.cloudLimits = nil
+        await spaceMachines.accountEnded()
         if let stackUser = auth.user?.id {
             let auth = auth
             await installIdentity.signOut(stackUser: stackUser, session: { try await auth.tokens().access })

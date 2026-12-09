@@ -34,22 +34,50 @@ public struct CloudSpaceComputer: Sendable {
     }
 
     /// Why New Workspace in a Cloud Space is refused now (S26), with the action that fixes it where one exists:
-    /// signed out asks to sign in (the refusal offers Sign In), Cloud off says why. Signed in, this version has no
-    /// way to attach a workspace to a new Cloud machine, so it says that; it never opens the workspace on this Mac.
+    /// signed out asks to sign in (the refusal offers Sign In), Cloud off says why, and a script or agent is refused
+    /// because a new machine spends money (only the person's own New Workspace boots one). Nil: the person's New
+    /// Workspace boots a new machine (``CloudSpaceMachines``). It never opens the workspace on this Mac.
     @MainActor
-    public func newWorkspaceRefusal(signedIn: Bool, unavailableReason: String?) -> String {
+    public func newWorkspaceRefusal(signedIn: Bool, unavailableReason: String?, byPerson: Bool) -> String? {
         if let unavailableReason { return unavailableReason }
         if !signedIn { return CloudStrings.signInFirst }
-        return CloudStrings.spaceMachinesUnavailable
+        return byPerson ? nil : CloudStrings.spaceBootNeedsPerson
     }
 }
 
 extension CloudStrings {
-    /// A Cloud Space's New Workspace, signed in, in a version that cannot attach a workspace to a new machine.
-    public static var spaceMachinesUnavailable: String {
-        String(localized: "cloud.space.machinesUnavailable",
-               defaultValue: "This version of cmux can’t open a workspace on a new Cloud machine yet. Use a Space on This Mac or on a remote host for now.",
+    /// New Workspace in a Cloud Space from a script, the CLI or an agent: a new machine spends money.
+    public static var spaceBootNeedsPerson: String {
+        String(localized: "cloud.space.bootNeedsPerson",
+               defaultValue: "Only you can start a new cmux Cloud machine. Press New Workspace in this Space.",
                table: "Cloud", bundle: .localizedModule)
+    }
+
+    /// The home daemon does not keep which workspace owns a Cloud machine (`personal-workspace-machine-v1`).
+    public static var spaceNeedsDaemonUpdate: String {
+        String(localized: "cloud.space.needsDaemonUpdate",
+               defaultValue: "This Mac’s cmux service is too old to keep a workspace’s Cloud machine. Quit and reopen cmux to update it.",
+               table: "Cloud", bundle: .localizedModule)
+    }
+
+    /// The second line of a new workspace's row while its Cloud machine starts.
+    public static var spaceStarting: String {
+        String(localized: "cloud.space.starting", defaultValue: "Starting…", table: "Cloud", bundle: .localizedModule)
+    }
+
+    /// The question before the owning workspace's delete also deletes its Cloud machine.
+    public static func spaceDeleteTitle(_ workspace: String) -> String {
+        String(format: String(localized: "cloud.space.deleteTitle", defaultValue: "Delete the cmux Cloud machine of “%@”?",
+                              table: "Cloud", bundle: .localizedModule), workspace)
+    }
+
+    public static var spaceDeleteMessage: String {
+        String(localized: "cloud.space.deleteMessage",
+               defaultValue: "The machine and its files are deleted. You can’t undo this.", table: "Cloud", bundle: .localizedModule)
+    }
+
+    public static var spaceDeleteConfirm: String {
+        String(localized: "cloud.space.deleteConfirm", defaultValue: "Delete Machine", table: "Cloud", bundle: .localizedModule)
     }
 }
 

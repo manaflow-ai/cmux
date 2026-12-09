@@ -750,6 +750,36 @@
           "swift_enum": {
             "name": "CloudDefaultMachineSize"
           }
+        },
+        {
+          "key": "cloud.spaceIdlePauseMinutes",
+          "name": "spaceIdlePauseMinutes",
+          "note": "Sent once as each new Cloud Space machine boots (cloud.machine.idle_policy.set idle_seconds = minutes * 60, CloudSpaceMachines.setIdlePause): the machine pauses itself after this many minutes with no attached client and no running agent, by the machine's own activity reports; it applies while the team's idle pause policy is on.",
+          "title": {
+            "key": "settings.cloud.spaceIdlePauseMinutes",
+            "text": "Pause Idle Space Machines After"
+          },
+          "help": {
+            "key": "settings.cloud.spaceIdlePauseMinutes.help",
+            "text": "A Cloud machine that a workspace in a Cloud Space started pauses after this many minutes with no one attached and no agent running. It resumes when you open the workspace."
+          },
+          "kind": "number",
+          "range": {
+            "min": 5,
+            "max": 1440,
+            "step": 1,
+            "unit": "minutes"
+          },
+          "default": 30,
+          "keywords": [
+            "cloud",
+            "space",
+            "idle",
+            "pause",
+            "timeout",
+            "machine",
+            "minutes"
+          ]
         }
       ]
     },
