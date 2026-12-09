@@ -54,6 +54,15 @@ export class Store {
       });
   }
 
+  /** A thread's record and its whole log, for good. */
+  deleteThread(id: string) {
+    this.pendingEvents = this.pendingEvents.filter((p) => p.threadId !== id);
+    this.sql.transaction(() => {
+      this.sql.run("DELETE FROM events WHERE thread_id = ?", id);
+      this.sql.run("DELETE FROM threads WHERE id = ?", id);
+    });
+  }
+
   /** Appends are batched into one transaction per tick: a token stream is many tiny writes. */
   appendEvent(threadId: string, e: StoredEvent) {
     this.pendingEvents.push({ threadId, e });

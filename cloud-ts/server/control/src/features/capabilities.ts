@@ -2,6 +2,7 @@ import { SIZES, type MachineSize, type Principal } from "@cloud-ts/protocol";
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
 import { FOLDER_MAX_BYTES } from "@cloud-ts/protocol/ext/folder";
 import { MOVE_MAX_BYTES } from "@cloud-ts/protocol/ext/move";
+import { INFERENCE_REFUSAL_CODES, type InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
 import { PLAN_REFUSAL_CODES, type PlanResponse } from "@cloud-ts/protocol/ext/plan";
 import type { Feature, FeatureCtx } from "./types.ts";
 
@@ -37,6 +38,15 @@ export function capabilitiesFeature(o: CapabilitiesOpts = {}): Feature {
           } catch {}
           const enforced = !!plan?.enforced;
           const allowed = (s: MachineSize) => !enforced || !!plan?.limits?.sizes.includes(s);
+          // Included models and their data tiers, as the model route says them, where it runs.
+          let inference: InferenceStatus | null = null;
+          const tiers = ctx.control.features.find((f) => f.name === "model-route")?.routes?.(ctx)["GET /v1/model-route/inference"];
+          try {
+            const r = typeof tiers === "function" ? await tiers(req, rc) : null;
+            const said = r?.ok ? ((await r.json()) as InferenceStatus) : null;
+            // A control plane with no included upstream says nothing of it.
+            if (said && !(said.state === "unavailable" && said.reason === "not_configured")) inference = said;
+          } catch {}
           const base: Capabilities = {
             surface: "cloud-ts",
             teamId: rc.principal?.teamId ?? null,
@@ -46,8 +56,10 @@ export function capabilitiesFeature(o: CapabilitiesOpts = {}): Feature {
             largestSize: names.filter(allowed).at(-1) ?? null,
             harnesses: ctx.control.harnesses(undefined, rc.principal),
             caps: { folderBytes: FOLDER_MAX_BYTES, moveBytes: MOVE_MAX_BYTES },
-            features: Object.fromEntries(ctx.control.features.map((f) => [f.name, true])),
-            refusalCodes: [...PLAN_REFUSAL_CODES],
+            // `folderLink`: a folder of the person's computer is linked (read from there, live), not copied, by default.
+            features: { ...Object.fromEntries(ctx.control.features.map((f) => [f.name, true])), folderLink: ctx.control.linksFolders(), netEgress: true },
+            refusalCodes: [...PLAN_REFUSAL_CODES, ...(inference ? INFERENCE_REFUSAL_CODES : [])],
+            ...(inference ? { inference } : {}),
           };
           return Response.json(o.extend ? await o.extend(base, rc.principal, ctx) : base);
         },

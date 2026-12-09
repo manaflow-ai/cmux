@@ -8,7 +8,7 @@ import UIKit
 /// never covered), or, for a terminal never opened on this phone, a skeleton
 /// of terminal lines with the shimmer (SPEC 7.1). Never made-up output, and
 /// never a status pill over the content: the connection's state is one quiet
-/// line by the composer, and only after ``QuietStatusGate/threshold``
+/// line in the page's top toast, and only after ``LinkNoticeGrace/delay``
 /// (``TerminalModel/connectionLine``). It lies under the page's key row and
 /// composer (``TerminalPageCover``), never over them.
 ///

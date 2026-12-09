@@ -43,9 +43,8 @@ A job that holds a Sparkle private key (SPARKLE_KEY) is a signing job too: the k
 serves, so on a shared mini any other job could read it from the environment. It makes no keychain, so only rule 4
 does not apply to it. A signing job whose runs-on has no ephemeral route (owned_only: no blacksmith-* or ubuntu-*
 label and no EPHEMERAL_RUNNER_VARIABLES variable, which nightlies never use) runs on an owned Mac however it reaches
-it, so rules 1 to 4 apply to it even when it reads no owned pick. nightly.yml's generate-nightly-deltas held the
-nightly-next Sparkle key on an owned mini beside other jobs (glaeda's isolated class; run 41180899369 on
-cmux14-glaeda-2, 2026-10-31) with no claim gate.
+it, so rules 1 to 4 apply to it even when it reads no owned pick. The nightly-only delta jobs are explicitly outside
+this exclusive signing class: they use the shared nightly build route and do not hold a whole-Mac claim.
 
 The claim script and the drained-mini pick are tested here too.
 """
@@ -375,6 +374,30 @@ def twin_failures(jobs: dict, name: str, owned_reads: list[str], workflow: str =
     return failures
 
 
+# Shared nightly delta jobs retain their Sparkle signing key so they can publish
+# asynchronously, but deliberately do not take the exclusive signing-Mac claim.
+SHARED_NIGHTLY_SPARKLE_JOBS: dict[tuple[str, str], str] = {
+    ("nightly.yml", "generate-nightly-deltas"):
+        "runs on shared nightly build capacity and intentionally has no whole-Mac claim",
+    ("nightly.yml", "nightly-next-deltas"):
+        "runs on shared nightly build capacity and intentionally has no whole-Mac claim",
+}
+
+
+def shared_nightly_sparkle_failures(job: dict) -> list[str]:
+    """Keep shared Sparkle delta jobs keychain- and claim-free."""
+    failures: list[str] = []
+    steps = [step for step in keychain_guard.inline_step_scripts(job).get("steps") or []
+             if isinstance(step, dict)]
+    if keychain_job(job):
+        failures.append("shared nightly delta job must not create or hold a signing keychain")
+    if any(str(step.get("id", "")) == CLAIM_GATE_ID for step in steps):
+        failures.append("shared nightly delta job must not carry the whole-Mac claim gate")
+    if any(keychain_guard.runs_the_claim_script(step, job) for step in steps):
+        failures.append("shared nightly delta job must not run the whole-Mac claim script")
+    return failures
+
+
 def check(documents: dict[str, dict]) -> tuple[list[str], int]:
     failures: list[str] = []
     owned_jobs = 0
@@ -385,6 +408,12 @@ def check(documents: dict[str, dict]) -> tuple[list[str], int]:
             if not isinstance(job, dict) or not signing_job(job):
                 continue
             label = f"{workflow} {name}"
+            if (workflow, name) in KEY_HANDOFF_JOBS:
+                failures.extend(f"{label}: {why}" for why in key_handoff_failures(document, job))
+                continue
+            if (workflow, name) in SHARED_NIGHTLY_SPARKLE_JOBS:
+                failures.extend(f"{label}: {why}" for why in shared_nightly_sparkle_failures(job))
+                continue
             runs_on = runs_on_text(job)
             if runs_on is None:
                 if workflow_jobs.audited_matrix(workflow, name) is None:
@@ -508,6 +537,41 @@ EXCLUSIVE_EXEMPT: dict[tuple[str, str], str] = {
 # signer's pin, and glaeda admits only signing jobs on a signing mini, so it was refused and no recovered build ever
 # published (ask-2f54cdc7fc, run 43224144950). A secret-free job reads the verify pick, never a signer's pin.
 OWNED_PICK_EXEMPT: dict[tuple[str, str], str] = {}
+# One-shot key handoffs (RFD 0265): a dispatch-only job that copies the NIGHTLY signing keys from environment
+# release-next into the signer's drop on one signing Mac, once, so the NIGHTLY job calls the signer instead of holding
+# them. It holds signing secrets on an owned Mac by design and makes no keychain, so the claim gate, the claim script
+# and SIGNING_JOBS (which count keychain jobs on a mini) do not describe it. key_handoff_failures() holds it instead
+# to the shape that makes it safe: dispatch only, nightly-next only, release-next, one runner label from a variable,
+# no checkout or action (no repo code runs beside the keys), and every secret in the one step that writes them.
+KEY_HANDOFF_JOBS: dict[tuple[str, str], str] = {
+    ("signer-key-handoff.yml", "handoff"):
+        "cmux#74735: copies the NIGHTLY Developer ID identity and the ASC key into the signer drop once; "
+        "delete with its workflow after its run",
+}
+
+
+def key_handoff_failures(document: dict, job: dict) -> list[str]:
+    """Why this job is not the safe one-shot handoff shape KEY_HANDOFF_JOBS admits, or []."""
+    failures = []
+    on = document.get("on", document.get(True))
+    if not (on == "workflow_dispatch" or (isinstance(on, dict) and set(on) == {"workflow_dispatch"})):
+        failures.append("a key handoff runs on workflow_dispatch only")
+    condition = re.sub(r"\s+", " ", str(job.get("if", "")))
+    if "github.ref == 'refs/heads/nightly-next'" not in condition or "&&" not in condition or "||" in condition:
+        failures.append("a key handoff's if: pins github.ref == 'refs/heads/nightly-next' with && and no ||")
+    environment = job.get("environment")
+    if (environment.get("name") if isinstance(environment, dict) else environment) != "release-next":
+        failures.append("a key handoff reads its secrets from environment release-next only")
+    if not re.fullmatch(r"\$\{\{\s*vars\.[A-Z0-9_]+\s*\}\}", str(job.get("runs-on", "")).strip()):
+        failures.append("a key handoff runs on one runner label from one variable")
+    steps = [step for step in job.get("steps") or [] if isinstance(step, dict)]
+    if any("uses" in step for step in steps):
+        failures.append("a key handoff uses no action (no checkout: no repo code runs beside the keys)")
+    if len([step for step in steps if reads_any_secret(step)]) > 1:
+        failures.append("a key handoff names its secrets in one step only")
+    if reads_any_secret(workflow_jobs.effective_env({}, job)) or reads_any_secret(document.get("env") or {}):
+        failures.append("a key handoff names no secret in job- or workflow-level env")
+    return failures
 
 
 def owned_pick_reads(jobs: dict, runs_on: str) -> list[str]:
@@ -581,8 +645,17 @@ def classification_failures(documents: dict[str, dict]) -> tuple[list[str], int,
                                     f"{OWNED_PICKER}'s job, so it may read the owned pick")
             trait = exclusive_trait(jobs, job)
             reads = owned_pick_reads(jobs, runs_on or "")
+            if key in SHARED_NIGHTLY_SPARKLE_JOBS:
+                failures.extend(f"{label}: {why}" for why in shared_nightly_sparkle_failures(job))
+                trait = ""
             exclusive += bool(trait)
             picked += bool(reads)
+            if key in KEY_HANDOFF_JOBS:
+                seen.add(key)
+                if not trait:
+                    failures.append(f"{label}: in KEY_HANDOFF_JOBS but has no exclusive-class trait; drop the entry")
+                failures.extend(f"{label}: {why}" for why in key_handoff_failures(dotted(document), job))
+                continue
             if key in EXCLUSIVE_EXEMPT:
                 seen.add(key)
                 if key in GLAEDA_EXCLUSIVE_JOBS:
@@ -604,7 +677,7 @@ def classification_failures(documents: dict[str, dict]) -> tuple[list[str], int,
                 failures.append(f"{label}: reads {OWNED_PICKER}'s owned pick ({', '.join(reads)}) but is not in "
                                 "signing_runner.SIGNING_JOBS, so MAX_OWNED_SIGNING never counts the mini it holds; "
                                 "add it there or to OWNED_PICK_EXEMPT with a reason")
-    for key in sorted((set(EXCLUSIVE_EXEMPT) | set(OWNED_PICK_EXEMPT)) - seen):
+    for key in sorted((set(EXCLUSIVE_EXEMPT) | set(OWNED_PICK_EXEMPT) | set(KEY_HANDOFF_JOBS)) - seen):
         failures.append(f"{key[0]} {key[1]}: exempt, but no such job")
     return failures, exclusive, picked
 
@@ -1017,6 +1090,10 @@ class SigningOwnedMacTests(unittest.TestCase):
             with self.subTest(job=name):
                 runs_on = runs_on_text(jobs[name])
                 self.assertIsNotNone(runs_on, "runs-on has a matrix value nothing resolves")
+                # republish-nightly-deltas's signer arm sat behind vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER, set nowhere;
+                # #75070 folded it out, so it runs only on the one-job JIT VM and reaches no owned Mac at all.
+                if not owned_route(jobs, jobs[name]):
+                    continue
                 self.assertTrue(runs_on.rstrip(" }").endswith("'glaeda-trusted-next-signing'"),
                                 runs_on)
                 for shared in ("CI_NIGHTLY_NEXT_BUILD_RUNNER", "CI_SIDE_LANE_RUNNER", "CI_NIGHTLY_SIGNING_POOL",
@@ -1298,6 +1375,24 @@ class ClassificationTests(unittest.TestCase):
         # nightly-next-deltas to any glaeda-trusted-next-signing runner (they read no signer pin).
         self.assertGreaterEqual(picked, 2, "no job reads the owned pick: is this the right tree?")
 
+    def test_a_key_handoff_that_leaves_its_safe_shape_is_named(self) -> None:
+        documents = workflows()
+        handoff = documents["signer-key-handoff.yml"]
+        self.assertEqual(key_handoff_failures(handoff, handoff["jobs"]["handoff"]), [])
+        job = dict(handoff["jobs"]["handoff"])
+        cases = {
+            "workflow_dispatch only": ({**handoff, "on": {"push": None}}, job),
+            "pins github.ref": (handoff, {**job, "if": "github.ref == 'refs/heads/nightly-next' || always()"}),
+            "release-next only": (handoff, {**job, "environment": "release"}),
+            "one runner label": (handoff, {**job, "runs-on": "${{ vars.A || 'glaeda-x' }}"}),
+            "uses no action": (handoff, {**job, "steps": [{"uses": "actions/checkout@v6"}, *job["steps"]]}),
+            "in one step only": (handoff, {**job, "steps": [*job["steps"], job["steps"][-1]]}),
+        }
+        for needle, (document, changed) in cases.items():
+            with self.subTest(needle):
+                found = key_handoff_failures(document, changed)
+                self.assertTrue(any(needle in why for why in found), found)
+
     @staticmethod
     def _with(documents: dict, workflow: str, name: str, job: dict) -> dict:
         documents = copy.deepcopy(documents)
@@ -1521,7 +1616,7 @@ class ClaimInvocationTests(unittest.TestCase):
         gate = {"name": CLAIM_GATE_NAME, "id": CLAIM_GATE_ID, "shell": "bash",
                 "run": claim_gate_for("nightly.yml")}
         real = {"run": f"bash {CLAIM}"}
-        label = "nightly.yml generate-nightly-deltas"
+        label = "nightly.yml sign-live-code-variant"
         cases = {
             "without a step whose whole run: is one of": [gate, {"run": f"# bash {CLAIM}"},
                                                           OwnedRouteVariableTests.SPARKLE],
@@ -1639,7 +1734,9 @@ class PresenceConditionTests(unittest.TestCase):
                         self.assertEqual(route, ['glaeda-trusted-next-signing', 'glaeda-nightly-mini'])
                     else:
                         self.assertEqual(route, 'glaeda-trusted-next-signing')
-        self.assertGreaterEqual(seen, 6, "one-mini mode is gone from the signing jobs; re-check this test")
+        # #75070 folded vars.CI_NIGHTLY_MINI (set nowhere) out of every runs-on, so no signing job reads it today
+        # and seen is 0; the loop still holds one that reads it again to the trusted label.
+        self.assertLessEqual(seen, len(GLAEDA_EXCLUSIVE_JOBS))
 
 
 class OwnedRouteVariableTests(unittest.TestCase):
@@ -1662,10 +1759,10 @@ class OwnedRouteVariableTests(unittest.TestCase):
     def test_a_gated_job_still_needs_the_claim_script_before_its_secret(self) -> None:
         gate = self.gate("nightly.yml")
         job = {"runs-on": self.RUNS_ON, "steps": [gate, self.SPARKLE, {"run": f"bash {CLAIM}"}]}
-        found = self.failures("nightly.yml generate-nightly-deltas", job)
+        found = self.failures("nightly.yml sign-live-code-variant", job)
         self.assertTrue(any("names a signing secret before or in the claim step" in why for why in found), found)
         job = {"runs-on": self.RUNS_ON, "steps": [gate, self.SPARKLE]}
-        found = self.failures("nightly.yml generate-nightly-deltas", job)
+        found = self.failures("nightly.yml sign-live-code-variant", job)
         self.assertTrue(any("without a step whose whole run: is one of" in why for why in found), found)
 
     def test_a_secret_step_may_not_survive_a_failed_claim(self) -> None:
@@ -1689,7 +1786,7 @@ class OwnedRouteVariableTests(unittest.TestCase):
                        "steps": [gate, {"run": f"bash {CLAIM}"},
                                  {**self.SPARKLE, "if": condition}]}
                 found: list[str] = []
-                keychain_guard.check_job("nightly.yml generate-nightly-deltas", job, found)
+                keychain_guard.check_job("nightly.yml sign-live-code-variant", job, found)
                 self.assertTrue(any("runs after a failed claim" in why for why in found), found)
 
     def test_a_secret_step_with_an_ordinary_condition_is_fine(self) -> None:
@@ -1700,7 +1797,7 @@ class OwnedRouteVariableTests(unittest.TestCase):
                           "run": claim_gate_for("nightly.yml")},
                          {"run": f"bash {CLAIM}"},
                          {**self.SPARKLE, "if": "steps.decide.outputs.action == 'promote'"}]}
-        self.assertEqual(self.failures("nightly.yml generate-nightly-deltas", job), [])
+        self.assertEqual(self.failures("nightly.yml sign-live-code-variant", job), [])
 
     def test_an_explicit_leading_success_keeps_the_implicit_guard(self) -> None:
         """`success() && x` is what GitHub prefixes on its own, so it is no more than an ordinary `if`."""
@@ -1727,13 +1824,13 @@ class OwnedRouteVariableTests(unittest.TestCase):
     def test_a_gated_job_may_not_hold_the_secret_in_its_job_env(self) -> None:
         job = {"runs-on": self.RUNS_ON, "env": {"KEY": "${{ secrets.NIGHTLY_SPARKLE_KEY }}"},
                "steps": [self.gate("nightly.yml"), {"run": f"bash {CLAIM}"}, {"run": "echo sign"}]}
-        found = self.failures("nightly.yml generate-nightly-deltas", job)
+        found = self.failures("nightly.yml sign-live-code-variant", job)
         self.assertTrue(any("job-level env names a signing secret" in why for why in found), found)
 
     def test_a_gated_job_takes_the_owned_route(self) -> None:
         job = {"runs-on": self.RUNS_ON,
                "steps": [self.gate("nightly.yml"), {"run": f"bash {CLAIM}"}, self.SPARKLE]}
-        self.assertEqual(self.failures("nightly.yml generate-nightly-deltas", job), [])
+        self.assertEqual(self.failures("nightly.yml sign-live-code-variant", job), [])
 
     def test_the_claim_runs_from_the_workspace_root(self) -> None:
         """router-review F1 at 9aacf011fd8: CLAIM_COMMANDS are checkout-relative, so a working directory
@@ -1747,14 +1844,14 @@ class OwnedRouteVariableTests(unittest.TestCase):
                     {"defaults": {"run": {"working-directory": "evil"}},
                      "steps": [self.gate("nightly.yml"), {"run": f"bash {CLAIM}"}, self.SPARKLE]}):
             with self.subTest(job=job):
-                found = self.failures("nightly.yml generate-nightly-deltas", workflow_jobs.copy_job(job, {"runs-on": self.RUNS_ON}))
+                found = self.failures("nightly.yml sign-live-code-variant", workflow_jobs.copy_job(job, {"runs-on": self.RUNS_ON}))
                 self.assertTrue(any("without a step whose whole run: is one of" in why for why in found), found)
 
     def test_a_secret_in_the_claim_steps_own_env_is_before_the_claim(self) -> None:
         """router-review F2 at 9aacf011fd8: a step's env is set before its script runs."""
         claim = {"run": f"bash {CLAIM}", "env": {"KEY": "${{ secrets.NIGHTLY_SPARKLE_KEY }}"}}
         job = {"runs-on": self.RUNS_ON, "steps": [self.gate("nightly.yml"), claim, self.SPARKLE]}
-        found = self.failures("nightly.yml generate-nightly-deltas", job)
+        found = self.failures("nightly.yml sign-live-code-variant", job)
         self.assertTrue(any("before or in the claim step" in why for why in found), found)
 
     def test_an_owned_variable_only_tested_in_a_condition_is_not_the_route(self) -> None:
@@ -1768,7 +1865,7 @@ class OwnedRouteVariableTests(unittest.TestCase):
             with self.subTest(runs_on=runs_on):
                 job = {"runs-on": runs_on,
                        "steps": [self.gate("nightly.yml"), {"run": f"bash {CLAIM}"}, self.SPARKLE]}
-                self.assertEqual(self.failures("nightly.yml generate-nightly-deltas", job), [])
+                self.assertEqual(self.failures("nightly.yml sign-live-code-variant", job), [])
 
 
 class ClaimScriptTests(unittest.TestCase):
@@ -1792,12 +1889,16 @@ class ClaimScriptTests(unittest.TestCase):
             self.assertEqual(ephemeral.returncode, 0, ephemeral.stdout + ephemeral.stderr)
             self.assertIn("is ephemeral", ephemeral.stdout)
             for env in ({"RUNNER_NAME": "cmux12-glaeda-3"}, {"RUNNER_NAME": "cmux12-glaeda"},
-                        {"RUNNER_NAME": "mini", "CMUX_FLEET_DIR": raw},
+                        {"RUNNER_NAME": "mini", "CMUX_FLEET_DIR": raw, "RUNNER_OS": "macOS"},
                         {"RUNNER_NAME": "cmux12-glaeda", "GLAEDA_JOB_CLAIM": "light"}):
                 with self.subTest(env):
                     refused = self.run_claim(tmp, **env)
                     self.assertEqual(refused.returncode, 1, refused.stdout)
                     self.assertIn("did not give the job the whole mini", refused.stdout)
+            # A Linux runner that has the fleet dir (a git mirror) is not an owned Mac.
+            linux = self.run_claim(tmp, RUNNER_NAME="linux-jit-1", CMUX_FLEET_DIR=raw, RUNNER_OS="Linux")
+            self.assertEqual(linux.returncode, 0, linux.stdout + linux.stderr)
+            self.assertIn("is ephemeral", linux.stdout)
             # Any hook version's exclusive claim passes: the hook sha is not checked.
             for sha in (None, "", "x" * 64, "b" * 64):
                 with self.subTest(sha=sha):

@@ -258,7 +258,7 @@ public final class WebPopupHost {
 
 /// The child panel a page's menu shows in past the window's edge (`debug.window_list` kind
 /// `page-popup`).
-public final class WebPopupPanel: ContentChildPanel {
+public final class WebPopupPanel: ContentChildPanel, PointerPassThroughWindow {
     let rows: WebPopupRows
     /// The rows it shows and the height they take (`debug.page_popup`): a frame shorter than
     /// that scrolls.
@@ -266,6 +266,18 @@ public final class WebPopupPanel: ContentChildPanel {
     public var contentHeight: CGFloat { rows.contentHeight }
     /// Fading out after a hide: gone for the page and for `debug.page_popup`.
     public internal(set) var isClosing = false
+    private let shadowBandForwarder = PopupShadowBandForwarder()
+
+    public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
+    public override func sendEvent(_ event: NSEvent) {
+        if shadowBandForwarder.forwardIfInShadowBand(event, from: self) { return }
+        super.sendEvent(event)
+    }
+
+    public func passesPointer(atScreen point: CGPoint) -> Bool {
+        !popupCardFrame.contains(point)
+    }
 
     init(onPick: @escaping (String) -> Void, onHover: @escaping (String) -> Void) {
         rows = WebPopupRows(onPick: onPick, onHover: onHover)

@@ -1,4 +1,5 @@
 #if os(iOS) && DEBUG
+import CmuxMobileDesign
 import SwiftUI
 
 /// DEBUG only (the terminal demo): workspace tabs host terminals through
@@ -26,6 +27,8 @@ public struct TerminalScreen: View {
             .ignoresSafeArea()
             .background(Color.black)
             // Not attached: the controller draws the page's cover under its dock (`TerminalPageCover`).
+            // What the page says (a send that did not go, the connection's line) is a top toast.
+            .overlay(alignment: .top) { ConnectionToast(model.pageNotice) }
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {

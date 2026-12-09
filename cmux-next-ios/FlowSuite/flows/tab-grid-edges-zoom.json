@@ -1,0 +1,20 @@
+{
+  "id": "tab-grid-edges-zoom",
+  "title": "The tab grid's cards scroll under the top and bottom bars and fade into the background there (the system soft edge at the top, a drawn fade at the bottom, no hard cut through a card), the first row rests under the header after a zoom out, the jump to the active card lands it where the first row rests, and a tapped card zooms in as one motion (its frame times are attached)",
+  "source": [
+    "regression:tab-grid-edges-zoom"
+  ],
+  "ui": [
+    "TabGridEdgesUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabOverview.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/GridScroll.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabZoomDriver.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/OverviewLayout.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/ZoomStartHold.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/TabZoom.swift",
+    "cmux-next-ios/UITests/TabGridEdgesUITests.swift"
+  ]
+}

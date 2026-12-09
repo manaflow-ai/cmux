@@ -40,8 +40,12 @@ macos-matrix-nightly job, and the signing job's wait for that job), in one place
       Print `due WHY` or `not-due WHY`: the matrix runs once a day (Leo, 2026-12-04: "we can just put those like
       in daily or so instead of e ery nightly run"), on the first nightly-next publish run of each UTC day. Not
       due when another nightly.yml run since 00:00Z has a JOB that is running or finished with success or
-      failure. vars.MACOS_MATRIX_EVERY_RUN (any value) makes every run due; an unreadable API is due (the check
-      runs, it never holds a publish while vars.MACOS_MATRIX_BLOCKS is unset).
+      failure, or a leg (a job named "JOB leg ...") that did, or any "JOB ..." job (the DMG wait) still running: the
+      legs of the first run hold the day from the moment its DMG wait starts, not only once the aggregate runs (Leo,
+      2026-12-06: "WHY IS EVERYTHING RUNNING EVERY FUCKING BUILD"; the aggregate alone never showed as running
+      while the legs ran, so every run of the day was due). vars.MACOS_MATRIX_EVERY_RUN (any value) makes every run
+      due; an unreadable API is not due unless vars.MACOS_MATRIX_BLOCKS is set (then the check runs, as the publish
+      waits on it).
   macos_matrix_gate.py retry-route --route JSON --legs DIR
       Print the compact JSON list of {i, major, host, slots, leg} to run again on another host: each routed major whose
       primary leg (DIR/**/leg.json) reported noroom or cannot-run, or reported nothing, and has a fallback host.
@@ -79,7 +83,7 @@ CLONE_GB = 8
 # A job not listed yet right after the run queued it is given this long to appear.
 MISSING_GRACE_S = 300
 # `due` reads at most this many of today's nightly.yml runs, newest first.
-DUE_MAX_RUNS = 60
+DUE_MAX_RUNS = 100
 
 
 def matrix_ran(job: Mapping[str, Any] | None) -> bool:
@@ -98,8 +102,12 @@ def due(runs: Iterable[Mapping[str, Any]], jobs_of: Callable[[Any], list], job_n
             break
         if str(run.get("id")) == str(this_run):
             continue
-        if matrix_ran(newest(jobs_of(run.get("id")), job_name)):
-            return False, f"{job_name} already ran today in run {run.get('id')}"
+        for job in jobs_of(run.get("id")):
+            name = str(job.get("name") or "")
+            if (name == job_name or name.startswith(f"{job_name} leg ")) and matrix_ran(job):
+                return False, f"{name} already ran today in run {run.get('id')}"
+            if name.startswith(f"{job_name} ") and job.get("status") == "in_progress":
+                return False, f"{name} is running in run {run.get('id')}"
     return True, f"no {job_name} ran today yet"
 
 
@@ -612,8 +620,11 @@ def main(argv: list[str]) -> int:
             try:
                 is_due, why = due(todays_runs(args.repo, token), latest_jobs(args.repo, token), args.job,
                                   args.run_id)
-            except Exception as err:  # noqa: BLE001 - unknown: the matrix runs (it never holds a publish)
-                is_due, why = True, f"today's runs could not be read ({read_failure(err)[0]}); running it"
+            except Exception as err:  # noqa: BLE001 - unknown: not due, unless the publish waits on the matrix
+                blocks = bool(os.environ.get("MACOS_MATRIX_BLOCKS"))
+                is_due, why = blocks, (f"today's runs could not be read ({read_failure(err)[0]}); "
+                                       + ("running it (vars.MACOS_MATRIX_BLOCKS is set)" if blocks
+                                          else "skipped: an unreadable API never runs the matrix on every build"))
         print(("due " if is_due else "not-due ") + why)
         if args.github_output:
             with args.github_output.open("a", encoding="utf-8") as out:

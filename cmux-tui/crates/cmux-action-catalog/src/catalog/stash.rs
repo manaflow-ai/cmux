@@ -71,7 +71,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "tray.2",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "close", 504).folder("options")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         arguments: &[args::CONFIRM.optional()],
         targets: &["workspace-group"],
         cli_name: "workspace-group stash",

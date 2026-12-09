@@ -95,10 +95,11 @@ extension ProfileBarView {
     }
 
     private func beginDotDrag(_ index: Int, at start: NSPoint) {
+        endStripChange() // the drag's own dot layers take over
         guard let host = layer else { return }
         let rects = slotRects()
         let strip = strip
-        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let scale = window?.backingScaleFactor ?? WindowlessScale.current ?? 2
         let container = CALayer()
         container.frame = bounds
         // The dots stay inside the strip's drawn range: a dot sliding past the "+" or the bar's edges is cut there,
@@ -171,7 +172,7 @@ extension ProfileBarView {
     }
 
     /// `draw` rendered at `scale` into an image `size` big, in flipped coordinates like the bar's.
-    private static func render(_ size: NSSize, scale: CGFloat, _ draw: (NSRect) -> Void) -> CGImage? {
+    static func render(_ size: NSSize, scale: CGFloat, _ draw: (NSRect) -> Void) -> CGImage? {
         let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
         guard width > 0, height > 0,
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,

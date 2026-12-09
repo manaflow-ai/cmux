@@ -16,7 +16,13 @@ import UIKit
     /// A rotation right after a 1 pt programmatic move (one scroll callback): the relayout waits for rest, and the
     /// settle that waits on `hasPendingWork` returns once it has landed, with every row on screen at its layout's
     /// height for the new width.
-    @Test func aRelayoutHeldForRestIsPendingWorkUntilItLands() async throws {
+    ///
+    /// Its last check times the landing on the wall clock (`waited < 2`), so it runs alone (`CMUX_KIT_MEASURED_ALONE=1`,
+    /// scripts/ci/ios_kit_measured_alone.py): in the main pass of a whole kit, beside the other `@MainActor` suites of
+    /// CmuxMobileLiveTests, the rest check's release came 3,193 ms in, and in the eight kits before it, the test passed (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "times the held relayout on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func aRelayoutHeldForRestIsPendingWorkUntilItLands() async throws {
         let n = 1_000
         let items = (0 ..< n).map { FeedListSettle.item($0) }
         let list = FeedListController(context: FeedRowContext(store: FeedStore(items: [])), swipe: FeedSwipeCoordinator(), control: FeedListControl())

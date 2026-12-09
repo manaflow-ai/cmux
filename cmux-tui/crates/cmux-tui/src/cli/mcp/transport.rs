@@ -453,8 +453,10 @@ fn own_app_host() -> Option<std::path::PathBuf> {
     #[cfg(target_os = "macos")]
     {
         let exe = std::env::current_exe().ok();
-        let identity =
-            crate::app_identity::AppIdentity::detect(|key| std::env::var(key).ok(), exe.as_deref())?;
+        let identity = crate::app_identity::AppIdentity::detect(
+            |key| std::env::var(key).ok(),
+            exe.as_deref(),
+        )?;
         let daemon = crate::app_identity::app_daemon_socket(&identity)?;
         Some(cmux_tui_platform::browser_host_socket::for_daemon(&daemon))
     }
@@ -478,7 +480,9 @@ pub(super) fn with_route_hint(mut error: Value, socket: &std::path::Path) -> Val
          cmux tab; report the error instead.",
         socket.display()
     );
-    error["message"] = Value::String(hint);
+    if let Some(fields) = error.as_object_mut() {
+        fields.insert("message".to_owned(), Value::String(hint));
+    }
     error
 }
 

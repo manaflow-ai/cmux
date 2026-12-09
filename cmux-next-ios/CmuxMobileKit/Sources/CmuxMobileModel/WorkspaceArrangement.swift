@@ -689,10 +689,12 @@ extension WorkspaceCreator {
     /// section in the Mac's order). The phone swaps the places at once; the
     /// Mac's answer settles them.
     public func move(_ workspace: Workspace, by offset: Int, among visible: [Workspace]) {
-        guard canArrange(workspace), !workspace.isPinned, let arranger,
+        guard canArrange(workspace), let arranger,
               let position = visible.firstIndex(where: { $0.id == workspace.id }),
               visible.indices.contains(position + offset) else { return }
         let neighbour = visible[position + offset]
+        // A pinned tile goes to the far side of its neighbour in the Mac's Pinned section.
+        if workspace.isPinned { return move(workspace, offset < 0 ? .above : .below, neighbour) }
         let (mine, theirs) = (workspace.sidebarIndex ?? position, neighbour.sidebarIndex ?? position + offset)
         let old = store.updateWorkspace(workspace.id) { $0.sidebarIndex = theirs }
         let oldNeighbour = store.updateWorkspace(neighbour.id) { $0.sidebarIndex = mine }
@@ -712,13 +714,22 @@ extension WorkspaceCreator {
         for workspace in workspaces { close(workspace) }
     }
 
-    /// One Mac's unpinned rows of `workspace`'s container (its group, else the loose rows) in
-    /// the Mac's sidebar order: what Move Workspace to Top / to Bottom moves among. Empty for a
-    /// pinned workspace (the Mac orders its pinned tiles with a layout move a phone may not send).
+    /// One Mac's rows of `workspace`'s container in the Mac's sidebar order: what Move Workspace
+    /// to Top / to Bottom and Above… / Below… move among. A pinned workspace's container is its
+    /// Mac's pinned tiles (T45, Aziz: "Everything should be allowed by default."); an unpinned
+    /// one's is its group, else the loose rows.
     public func container(of workspace: Workspace) -> [Workspace] {
-        guard !workspace.isPinned else { return [] }
+        if workspace.isPinned { return pinnedRows(on: workspace.macID) }
         return containers(on: workspace.macID).first { $0.first?.group?.id == workspace.group?.id }
             .flatMap { $0.contains { $0.id == workspace.id } ? $0 : nil } ?? []
+    }
+
+    /// One Mac's pinned rows this phone may arrange, in the Mac's Pinned order.
+    func pinnedRows(on macID: String) -> [Workspace] {
+        store.workspaces.enumerated()
+            .filter { $0.element.macID == macID && $0.element.isPinned && canArrange($0.element) }
+            .sorted { ($0.element.pinIndex ?? Int.max, $0.offset) < ($1.element.pinIndex ?? Int.max, $1.offset) }
+            .map(\.element)
     }
 
     /// Every container of one Mac's sidebar this phone may arrange (the loose rows, then each
@@ -801,28 +812,35 @@ extension WorkspaceCreator {
         }
     }
 
-    /// Remove All Workspace Colors on one Mac: every workspace there loses its color at once,
-    /// each through the same change as its own Reset Workspace Color. The Mac's group colors
-    /// stay: a phone may set a group only to one of the Mac's nine colors, not to none.
+    /// Remove All Workspace Colors on one Mac, as the Mac's own: every workspace there loses its
+    /// color at once (each through its own Reset Workspace Color) and every group takes no color
+    /// (T45, Aziz: "Everything should be allowed by default.": a phone clears group colors too).
     public func removeAllColors(on macID: String) {
         for workspace in store.workspaces where workspace.macID == macID && workspace.colorHex != nil && canArrange(workspace) {
             setColor(workspace, nil)
         }
+        for group in coloredGroups(on: macID) { clearGroupColor(group, on: macID) }
     }
 
-    /// Whether Remove All Workspace Colors has a workspace to change on `macID`.
+    /// Whether Remove All Workspace Colors has a workspace or group to change on `macID`.
     public func hasColors(on macID: String) -> Bool {
-        store.workspaces.contains { $0.macID == macID && $0.colorHex != nil && canArrange($0) }
+        store.workspaces.contains { $0.macID == macID && $0.colorHex != nil && canArrange($0) } || !coloredGroups(on: macID).isEmpty
     }
 
-    /// Gives `order`'s rows the places of `sorted` (the same rows) and returns their old values.
+    /// Gives `order`'s rows the places of `sorted` (the same rows), their Pinned places for pinned
+    /// rows, and returns their old values.
     private func reorderLocally(_ order: [Workspace], to sorted: [Workspace]) -> [Workspace] {
-        let places = order.enumerated().map { $1.sidebarIndex ?? $0 }
-        return zip(sorted, places).compactMap { workspace, place in store.updateWorkspace(workspace.id) { $0.sidebarIndex = place } }
+        let pinned = order.first?.isPinned == true
+        let places = order.enumerated().map { (pinned ? $1.pinIndex : $1.sidebarIndex) ?? $0 }
+        return zip(sorted, places).compactMap { workspace, place in
+            store.updateWorkspace(workspace.id) { if pinned { $0.pinIndex = place } else { $0.sidebarIndex = place } }
+        }
     }
 
     private func restore(_ old: [Workspace]) {
-        for workspace in old { store.updateWorkspace(workspace.id) { $0.sidebarIndex = workspace.sidebarIndex } }
+        for workspace in old {
+            store.updateWorkspace(workspace.id) { ($0.sidebarIndex, $0.pinIndex) = (workspace.sidebarIndex, workspace.pinIndex) }
+        }
     }
 
     private func arrange(_ workspace: Workspace, old: Workspace?, failure: String, _ work: @escaping @MainActor () async throws -> Void) {

@@ -11,8 +11,8 @@ run-name: ${{ github.event_name == 'push' && 'cmux-next-ios cmux TestFlight buil
 # iPhone YOLO): every ios-internal-nightly.yml run starts this for its own sha and base as its first job
 # (`cmux-testflight`, scripts/ci/ios_internal_builder.py twin: INTERNAL's head rules on this workflow's runs),
 # never for App Review (`submittable`). Both run on the admin-only branch rc/cnx-ios-builder (the `release`
-# environment admits rc/**). Like INTERNAL, job for job: the same archive runner pick and runs-on (its Linux
-# jobs, the pick and the note, take the overflow switch ahead of cmux-linux: INTERNAL's one difference), the archive
+# environment admits rc/**). Like INTERNAL, job for job: the same archive runs-on, which the fleet scheduler
+# places (its Linux job, the note, takes the overflow switch ahead of cmux-linux: INTERNAL's one difference), the archive
 # holds no secret, and the signer (INTERNAL's runs-on) signs with the App Store profiles ("cmux App Store CI",
 # the App Store lane's: asc_ensure_signing.py), validates, uploads, waits for processing, then hands the build
 # to the record's internal TestFlight group (vars.IOS_CMUX_TESTFLIGHT_GROUP, default "cmux-next continuous").
@@ -51,67 +51,17 @@ concurrency:
   group: cmux-mobile-cmux-testflight
   cancel-in-progress: false
 
+# Every job loads the API call log (tests/test_ci_api_call_log_bootstrap.py); the value is ci.yml's.
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
-  # The archive's runner, picked exactly as cmux INTERNAL's (the same job): the dedicated minis
-  # (vars.CI_IOS_INTERNAL_RUNNER; their admission hook admits this workflow's archive too) while one can take it,
-  # else an Xcode 27 fleet Mac, else the signer's Mac (scripts/ci/ios_internal_runner.py).
-  pick-archive-runner:
-    name: Pick the archive runner
-    if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
-    # The one runner that differs from INTERNAL's: the overflow switch (vars.CI_OVERFLOW_LINUX, Blacksmith Linux
-    # while it is on) ahead of cmux-linux. On 2026-12-05 this job sat 45+ minutes queued on cmux-linux (GCP pool at
-    # zero, HQ's fast checks on the owned runners) while the archive waited on it.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 10
-    # The routing App key, as every other runner picker reads it.
-    environment:
-      name: ci-routing-agent
-      deployment: false
-    permissions:
-      contents: read
-    outputs:
-      dedicated: ${{ steps.pick.outputs.dedicated }}
-      attempt: ${{ steps.pick.outputs.attempt }}
-      fallback: ${{ steps.pick.outputs.fallback }}
-    steps:
-      - name: Checkout the picker at the workflow commit
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        continue-on-error: true
-        timeout-minutes: 2
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/ci
-
-      - name: Mint the runner-list token
-        id: route-token
-        if: vars.GLAEDA_ROUTE_APP_ID != '' && vars.CI_IOS_INTERNAL_RUNNER != ''
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-
-      - name: Pick the dedicated mini while it can take the job, else an Xcode 27 fleet Mac
-        id: pick
-        continue-on-error: true
-        timeout-minutes: 8
-        env:
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          ROUTE_TOKEN: ${{ steps.route-token.outputs.token }}
-          DEDICATED_LABEL: ${{ vars.CI_IOS_INTERNAL_RUNNER }}
-          # Where the archive goes when no online runner carries xcode-27.2 (the signer's Mac: its image has Xcode 27).
-          FALLBACK_MAC: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }}
-        run: python3 scripts/ci/ios_internal_runner.py
-
-
   # Marketing version and build number, decided where the App Store Connect key may be (read only: the
   # record's App Store versions and newest builds), before the archive, which holds no secret.
   stamp:
     name: Version and build number (App Store Connect, read only)
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     timeout-minutes: 10
     environment: release
     permissions:
@@ -197,10 +147,10 @@ jobs:
 
   archive:
     name: Archive AppStore configuration (unsigned, no secrets)
-    needs: [pick-archive-runner, stamp]
+    needs: [stamp]
     if: "!cancelled() && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
     # cmux INTERNAL's archive runs-on, verbatim (see that job's notes).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.pick-archive-runner.outputs.attempt == format('{0}', github.run_attempt) && needs.pick-archive-runner.outputs.dedicated != '' && needs.pick-archive-runner.outputs.dedicated || vars.CI_OVERFLOW_MAC || fromJSON(needs.pick-archive-runner.outputs.fallback != '' && needs.pick-archive-runner.outputs.fallback || '["cmux-mac","xcode-27.2"]') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","xcode-27.2"]') }}
     timeout-minutes: 90
     env:
       SHA: ${{ inputs.sha }}
@@ -211,6 +161,7 @@ jobs:
         /.xcode-version
         /scripts/select-ci-xcode.sh
         /scripts/ci/xcode-pins.txt
+        /scripts/ci/fetch-xcodegen.sh
         /scripts/ci/ios_internal_builder.py
         /scripts/ci/fleet-compilation-cache.sh
         /scripts/ci/lib/fleet-cache-fallback.sh
@@ -310,11 +261,19 @@ jobs:
           subprocess.run([sys.argv[1]], env=dict(os.environ, CMUX_CI_XCODE_APP=pick), check=True)
           PY
 
+      # The pinned XcodeGen, never `brew install`: fleet Macs run CI as separate users, and a job's user may not own
+      # /opt/homebrew. scripts/ci/fetch-xcodegen.sh (in ARCHIVE_PATHS) takes the fleet tools copy or this user's cached, sha256-checked
+      # download; tests/test_ci_workflow_fleet_mac_brew.py keeps the pin equal to scripts/ci/cmux-next-ios-sim.sh's.
       - name: Tools (xcodegen, Rust)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XCODEGEN_VERSION: 2.46.0
+          XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
         run: |
           set -euo pipefail
           export PATH="/opt/homebrew/bin:$HOME/.cargo/bin:$PATH"
-          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen="$(bash "$SRC/scripts/ci/fetch-xcodegen.sh" "$XCODEGEN_VERSION" "$XCODEGEN_SHA256" "$RUNNER_TEMP/xcodegen")"
+          dirname "$xcodegen" >> "$GITHUB_PATH"
           if ! command -v rustup >/dev/null; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
           fi
@@ -327,6 +286,12 @@ jobs:
           CMUX_MOBILE_COMPILATION_CACHE: ${{ (vars.IOS_INTERNAL_COMPILATION_CACHE || '1') == '0' && '0' || '1' }}
           MARKETING: ${{ needs.stamp.outputs.marketing }}
           BUILD_NUMBER: ${{ needs.stamp.outputs.build_number }}
+          # Sentry (cmux-next-ios/docs/OBSERVABILITY.md, "Sentry"): the iPhone project's DSN into the build and the
+          # dSYM upload. Unset secrets are empty: the app then builds with Sentry off and no dSYMs are uploaded.
+          CMUX_SENTRY_DSN: ${{ secrets.CMUX_IOS_SENTRY_DSN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.CMUX_IOS_SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.CMUX_IOS_SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.CMUX_IOS_SENTRY_PROJECT }}
         run: |
           set -euo pipefail
           cd "$SRC"
@@ -379,7 +344,7 @@ jobs:
   notes:
     name: What to Test (no secrets)
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
-    # Like pick-archive-runner: the overflow switch ahead of cmux-linux, so the note is not 45 minutes behind the archive.
+    # The overflow switch ahead of cmux-linux, so the note is not 45 minutes behind the archive.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     continue-on-error: true
@@ -436,14 +401,17 @@ jobs:
           path: ${{ runner.temp }}/note-failed.txt
           retention-days: 3  # retention-class: report
 
-  # The signer starts with the run and waits for the archive (as INTERNAL's). Signing happens only here, on
-  # the ephemeral signer with the release environment.
+  # The signer starts once the archive job has handed off (needs: archive), not with the run. Started with the
+  # run, it held a paid Mac idle through the whole archive build: "Wait for the archive" took 528 s and 656 s
+  # (jobs 146323554333, 146342343518, 2026-12-07) against ~35 s of setup and a 0.4-2 min queue it overlapped.
+  # The wait step stays for the What to Test note's grace and returns at once on the archive. Signing still
+  # happens only here, on the ephemeral signer with the release environment; the archive job holds no secret.
   upload:
     name: Sign, validate, upload to cmux, hand to the internal group
-    needs: stamp
-    if: ${{ !cancelled() && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
+    needs: [stamp, archive]
+    if: ${{ !cancelled() && needs.stamp.result == 'success' && needs.archive.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }} # ephemeral signer (Blacksmith is trusted like hosted); the signing key stays off owned machines
-    timeout-minutes: 140  # waits out the archive job (90) before its own work, processing included
+    timeout-minutes: 55  # its own work, processing included; it starts after the archive job
     environment: release
     permissions:
       contents: read
@@ -494,15 +462,36 @@ jobs:
           [ -n "$best" ] || { echo "::error::no released Xcode 27 on this runner"; exit 1; }
           CMUX_CI_DEVELOPER_DIR="$best/Contents/Developer" ./scripts/select-ci-xcode.sh
 
+      # The pinned asc CLI for this runner user, never `brew install`: fleet Macs run CI as separate users, and a
+      # job's user may not own /opt/homebrew. The sha256-checked release binary, cached in the user's own Library.
       - name: Install asc
-        run: brew list asc >/dev/null 2>&1 || brew install asc
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASC_VERSION: 7.16.1
+          ASC_SHA256_ARM64: 2092ec94b3cd36fd9ac08713f8495be6ba8a5654b5308997767bb917d8537574
+          ASC_SHA256_AMD64: 4d8b7a60e028e7dce6b3ac35eecfb6e9650d3f813567613218ef035435853fb6
+        run: |
+          set -euo pipefail
+          arch=arm64; want="$ASC_SHA256_ARM64"
+          [[ "$(uname -m)" == arm64 ]] || { arch=amd64; want="$ASC_SHA256_AMD64"; }
+          dir="$HOME/Library/Caches/cmux-ci/asc/$ASC_VERSION-$arch"; bin="$dir/asc"
+          if [[ ! -x "$bin" || "$(shasum -a 256 "$bin" | awk '{ print $1 }')" != "$want" ]]; then
+            mkdir -p "$dir"; tmp="$(mktemp "$dir/asc.XXXXXX")"
+            curl -fsSL --retry 3 --retry-delay 2 -H "Authorization: Bearer $GH_TOKEN" -o "$tmp" \
+              "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/$ASC_VERSION/asc_${ASC_VERSION}_macOS_$arch"
+            got="$(shasum -a 256 "$tmp" | awk '{ print $1 }')"
+            [[ "$got" == "$want" ]] || { rm -f "$tmp"; echo "::error::asc $ASC_VERSION $arch has sha256 $got, expected $want"; exit 1; }
+            chmod 755 "$tmp"; mv -f "$tmp" "$bin"
+          fi
+          echo "$dir" >> "$GITHUB_PATH"
+          "$bin" --version
 
       - name: Wait for the archive
-        timeout-minutes: 90
+        timeout-minutes: 5  # the archive is already handed off: the note's 90 s grace and the list's lag
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const run = require('child_process').spawnSync('python3', ['-I', 'scripts/ci/ios_internal_wait_handoff.py', '--deadline-minutes', '88'], {stdio: 'inherit'})
+            const run = require('child_process').spawnSync('python3', ['-I', 'scripts/ci/ios_internal_wait_handoff.py', '--deadline-minutes', '4'], {stdio: 'inherit'})
             if (run.status !== 0) core.setFailed(`ios_internal_wait_handoff.py exited ${run.status ?? run.signal}`)
 
       - name: Download the archive

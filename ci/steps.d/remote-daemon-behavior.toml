@@ -1,0 +1,11 @@
+[step.remote-daemon-behavior]
+job = "linux"
+timeout = 300
+title = "cmux-next remote daemon behavior"
+about = "Go tests for cmuxd-remote run with the race detector on pull requests that change the daemon"
+needs = ["go"]
+# Set up Go on the runner and include this step in the affected PR's landing route.
+tier = "push"
+land_gate = true
+inputs = ["daemon/remote/**", "ci/steps.d/remote-daemon-behavior.toml"]
+run = "go -C daemon/remote test -race ./..."

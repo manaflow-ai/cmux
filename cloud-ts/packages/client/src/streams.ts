@@ -54,7 +54,7 @@ export class StreamClient {
   }
 
   private dial() {
-    const u = new URL("/v1/live", this.o.baseUrl.replace(/^http/, "ws"));
+    const u = new URL(`${this.o.baseUrl.replace(/\/+$/, "").replace(/^http/, "ws")}/v1/live`);
     for (const [k, v] of new URLSearchParams(this.o.query ?? "")) u.searchParams.set(k, v);
     if (this.o.token) u.searchParams.set("token", this.o.token);
     if (this.o.team) u.searchParams.set("team", this.o.team);

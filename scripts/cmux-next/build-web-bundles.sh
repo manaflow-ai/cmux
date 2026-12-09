@@ -190,6 +190,14 @@ if [ "$MODE" = from ]; then
   exit 0
 fi
 
+# The common case, a reload with no web change: the stamp still matches, so neither bun install nor
+# gen-strings runs (about 5 s on a warm tree). gen-strings' tables are made from inputs the source key
+# hashes, and installed node_modules means an earlier build here made them.
+if [ -z "$OUT_ROOT" ] && [ -z "$REPORT_DIR" ] && [ "$MODE" = build ] && [ -d "$ROOT/webviews/node_modules" ] && current; then
+  echo "web bundles are current ($(cut -c1-12 "$STAMP"))"
+  exit 0
+fi
+
 need_bun
 cd "$ROOT/webviews"
 # The lockfile may have changed since node_modules was installed (a merge, a
@@ -276,6 +284,13 @@ for entry in $BUILDERS; do
 done
 if [ -n "$failed" ]; then
   echo "error: web bundle builders failed:$failed" >&2
+  exit 1
+fi
+# An --out-root build (the PR-time compile preflight) writes its own inspector page and
+# skipped the in-tree --check above; compare that page with the committed one, so a
+# change to its inputs (sources, styles, webviews/bun.lock's esbuild) cannot merge stale.
+if [ -n "$OUT_ROOT" ] && ! cmp -s "$OUT_ROOT/$INSPECTOR/index.html" "$ROOT/$INSPECTOR/index.html"; then
+  echo "error: generated file is stale; run scripts/cmux-next/build-optchat-inspector-web.sh and commit: $INSPECTOR/index.html" >&2
   exit 1
 fi
 

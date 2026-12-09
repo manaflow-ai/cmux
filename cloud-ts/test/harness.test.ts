@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ChatEvent, StoredEvent } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
@@ -142,6 +142,50 @@ test("a warm session takes the thread's model, effort and mode before its first 
   await until(() => h.ready === 1);
 });
 
+test("a machine's ~/chats holds its one chat's folder: a warm session's own folder goes when the chat names another, and no refill makes one", async () => {
+  // The chat names its folder (a folder of the person's computer brought over, a repository): the warm session's
+  // `chat_...` folder was never a chat's, and the refill after the start makes no folder either.
+  const h = makeHost();
+  const chats = join(h.dir, "chats");
+  const listed = () => readdirSync(chats).sort();
+  h.fill(1);
+  await until(() => h.ready === 1);
+  expect(listed()).toHaveLength(1);
+  expect(listed()[0]).toStartWith("chat_");
+  const own = join(chats, "folders", "s_1", "project");
+  mkdirSync(own, { recursive: true });
+  const s = await open(h, { cwd: own });
+  expect(s.warmHit).toBe(true);
+  expect(s.session.cwd).toBe(own);
+  await until(() => h.ready === 1); // the refill: a process, no folder
+  expect(listed()).toEqual(["folders"]);
+  expect(said(await turn(s, "hello"))).toBe("hello");
+  // A fork of that chat starts in the chat's folder on the warm process: still no second chat folder.
+  const fork = await open(h, { cwd: own });
+  expect(fork.warmHit).toBe(true);
+  expect(said(await turn(fork, "again"))).toBe("again");
+  await until(() => h.ready === 1);
+  expect(listed()).toEqual(["folders"]);
+
+  // A chat that names no folder takes the warm session's folder as its own, and that is the only one.
+  const bare = makeHost();
+  bare.fill(1);
+  await until(() => bare.ready === 1);
+  const warmFolder = readdirSync(join(bare.dir, "chats"));
+  const t = await open(bare);
+  expect(t.warmHit).toBe(true);
+  expect(t.session.cwd).toBe(join(bare.dir, "chats", warmFolder[0]!));
+  await until(() => bare.ready === 1);
+  expect(readdirSync(join(bare.dir, "chats"))).toEqual(warmFolder);
+
+  // Warm sessions replaced before any chat (the machine's identity arrived) leave no folder behind.
+  const early = makeHost();
+  early.fill(1);
+  await until(() => early.ready === 1);
+  early.shutdown();
+  expect(readdirSync(join(early.dir, "chats"))).toEqual([]);
+});
+
 test("a full model id picks the harness's alias for it", async () => {
   const s = await open(makeHost(), { model: "claude-haiku-5-5" });
   expect(said(await turn(s, "!config"))).toStartWith("model=haiku ");
@@ -222,6 +266,49 @@ test("composer modes map to a harness's own ids, and Codex plans through its col
   const oc = toOptions({ configOptions: [{ id: "mode", category: "mode", type: "select", currentValue: "build", options: [{ value: "build", name: "build" }, { value: "plan", name: "plan" }] }] }, HARNESSES.opencode);
   expect(oc.modeAliases).toEqual({ default: "build", plan: "plan" });
   expect(oc.permissionMode).toBe("default");
+});
+
+test("an effort sent with a model that has no effort levels is not applied, and the chat's settings do not fail", async () => {
+  // Claude Code with one of a plan's included models: choosing it takes the effort setting away, and the composer
+  // sends an effort with every start. That ended the chat "could not set effort medium: this harness has no effort
+  // picker".
+  const model = { id: "model", category: "model", type: "select", currentValue: "default", options: [{ value: "default", name: "Default" }, { value: "particle-ai/particle-1", name: "Particle-1" }] };
+  const effort = { id: "effort", category: "thought_level", type: "select", currentValue: "medium", options: [{ value: "low", name: "Low" }, { value: "medium", name: "Medium" }] };
+  const session = () => {
+    const sent: Array<{ configId: string; value: unknown }> = [];
+    const st = { configOptions: [structuredClone(model), structuredClone(effort)] as never[] };
+    const set = {
+      sessionId: "s1",
+      request: async <T,>(_method: string, params: Record<string, unknown>) => {
+        sent.push({ configId: String(params.configId), value: params.value });
+        // The adapter answers the options that remain: no effort for the included model.
+        const chosen = { ...structuredClone(model), currentValue: params.configId === "model" ? params.value : "default" };
+        return { configOptions: params.configId === "model" && params.value !== "default" ? [chosen] : [chosen, structuredClone(effort)] } as T;
+      },
+    };
+    return { st, set, sent };
+  };
+  const a = session();
+  expect(await applyWant(a.set as never, a.st as never, HARNESSES.claude, { model: "particle-ai/particle-1", effort: "medium" })).toEqual([]);
+  expect(a.sent).toEqual([{ configId: "model", value: "particle-ai/particle-1" }]);
+  // A model that keeps its efforts: the effort is set, and one it does not offer is still refused.
+  const b = session();
+  expect(await applyWant(b.set as never, b.st as never, HARNESSES.claude, { model: "default", effort: "low" })).toEqual([]);
+  expect(b.sent.map((x) => x.configId)).toEqual(["model", "effort"]);
+  const c = session();
+  expect(await applyWant(c.set as never, c.st as never, HARNESSES.claude, { model: "default", effort: "max" })).toEqual(["Claude Code: could not set effort max: not one of low, medium"]);
+  // The effort sent after the start, on its own (as the control plane sends it): the same.
+  const e = session();
+  expect(await applyWant(e.set as never, e.st as never, HARNESSES.claude, { model: "particle-ai/particle-1" })).toEqual([]);
+  expect(await applyWant(e.set as never, e.st as never, HARNESSES.claude, { effort: "medium" })).toEqual([]);
+  expect(e.sent).toEqual([{ configId: "model", value: "particle-ai/particle-1" }]);
+  // A harness whose efforts go with the model (a session that never had them, as a resumed one): still no error.
+  const d = { st: { configOptions: [structuredClone(model)] as never[] }, set: a.set };
+  expect(await applyWant(d.set as never, d.st as never, HARNESSES.claude, { effort: "medium" })).toEqual([]);
+  // Any other harness that never had efforts still says so when one is asked for.
+  const plain = { ...HARNESSES.claude, effortsByModel: undefined } as never;
+  const f = { st: { configOptions: [structuredClone(model)] as never[] }, set: a.set };
+  expect(await applyWant(f.set as never, f.st as never, plain, { effort: "medium" })).toEqual(["Claude Code: could not set effort medium: this harness has no effort picker"]);
 });
 
 // ---------- what the composer renders ----------
@@ -532,14 +619,76 @@ test("a start in its own folder reuses the warm process: a new session there, no
   expect(log).toContain("session/close"); // the unused warm session is freed
 });
 
-test("a start with its own env gets its own process, and leaves the warm one in the pool", async () => {
-  const h = makeHost();
+test("a start with its own env runs on the warm process where the adapter takes a session's env; elsewhere it gets its own process", async () => {
+  // Claude's adapter takes it at session/new (`_meta.claudeCode.options.env`): no spawn, no initialize.
+  const h = makeHost("", { FAKE_ACP_INIT_MS: "300" });
   h.fill(1);
   await until(() => h.ready === 1);
-  const s = await open(h, { env: { FAKE_ACP_FLAGS: "steer" } });
-  expect(s.warmHit).toBe(false);
-  expect(h.ready).toBe(1);
+  const t0 = performance.now();
+  const s = await open(h, { env: { ROUTE_TOKEN: "t", ROUTE_URL: "u" } });
+  expect(performance.now() - t0).toBeLessThan(250);
+  expect(s.warmHit).toBe(true);
   expect(said(await turn(s, "hi"))).toBe("hi");
+  const log = readFileSync(join(h.dir, "log"), "utf8").split("\n");
+  expect(log.filter((l) => l.startsWith("session-env ")).map((l) => l.split(" ")[2])).toEqual(["ROUTE_TOKEN,ROUTE_URL"]);
+  expect(log).toContain("session/close"); // the warm session it replaced is freed
+
+  // An adapter with no such field (env is fixed when it is spawned): its own process, the warm one stays.
+  const dir = newDir();
+  const codex = new AcpHost("codex", join(dir, "chats"), { ...process.env, BUN_OPTIONS: "", CLOUD_TS_CODEX_ACP: `bun ${FAKE}`, FAKE_ACP_STATE: join(dir, "state"), FAKE_ACP_LOG: join(dir, "log") });
+  hosts.push(codex);
+  codex.fill(1);
+  await until(() => codex.ready === 1);
+  const own = await open(codex, { env: { FAKE_ACP_FLAGS: "steer" } });
+  expect(own.warmHit).toBe(false);
+  expect(codex.ready).toBe(1);
+  expect(said(await turn(own, "hi"))).toBe("hi");
+  expect(readFileSync(join(dir, "log"), "utf8")).not.toContain("session-env ");
+});
+
+test("a start whose env the machine already runs with takes the warm session as it is: no new session", async () => {
+  // A machine passes its machine env with every start; the agent was launched with that same env.
+  const h = makeHost("", { ROUTE_TOKEN: "t" });
+  h.fill(1);
+  await until(() => h.ready === 1);
+  const s = await open(h, { env: { ROUTE_TOKEN: "t" } });
+  expect(s.warmHit).toBe(true);
+  expect(said(await turn(s, "hi"))).toBe("hi");
+  let log = readFileSync(join(h.dir, "log"), "utf8").split("\n");
+  expect(log.filter((l) => l === "session/new").length).toBe(1); // the warm one only
+  expect(log).not.toContain("session/close");
+  expect(log.some((l) => l.startsWith("session-env "))).toBe(false);
+
+  // Only what differs is the session's own env.
+  await until(() => h.ready === 1);
+  const t = await open(h, { env: { ROUTE_TOKEN: "t", ROUTE_URL: "u" } });
+  expect(said(await turn(t, "hi"))).toBe("hi");
+  log = readFileSync(join(h.dir, "log"), "utf8").split("\n");
+  expect(log.filter((l) => l.startsWith("session-env ")).map((l) => l.split(" ")[2])).toEqual(["ROUTE_URL"]);
+});
+
+test("a start that arrives while the warm instance is still being made waits for it: one adapter, not two", async () => {
+  const h = makeHost("", { FAKE_ACP_INIT_MS: "300" });
+  h.fill(1);
+  expect(h.ready).toBe(0);
+  const s = await open(h, { env: { ROUTE_TOKEN: "t" } });
+  expect(s.warmHit).toBe(true);
+  expect(said(await turn(s, "hi"))).toBe("hi");
+  // The one it waited for; the refill that follows is the second, and there is no third.
+  await until(() => h.ready === 1);
+  const log = readFileSync(join(h.dir, "log"), "utf8").split("\n");
+  expect(log.filter((l) => l === "initialize").length).toBe(2);
+});
+
+test("the refill after a start waits where the machine says so, so it takes nothing from the first prompt", async () => {
+  const h = makeHost("", { CLOUD_TS_WARM_REFILL_MS: "400" });
+  h.fill(1);
+  await until(() => h.ready === 1);
+  await open(h);
+  await new Promise((r) => setTimeout(r, 150));
+  expect(readFileSync(join(h.dir, "log"), "utf8").split("\n").filter((l) => l === "initialize").length).toBe(1);
+  await until(() => h.ready === 1);
+  expect(readFileSync(join(h.dir, "log"), "utf8").split("\n").filter((l) => l === "initialize").length).toBe(2);
 });
 
 // ---------- the log ----------

@@ -28,7 +28,6 @@ export const CATEGORY_CARDS = [
   "backdrops",
   "mobile",
   "devices",
-  "chiefPet",
   "density",
   "textSize",
   "replayIntro",
@@ -36,7 +35,6 @@ export const CATEGORY_CARDS = [
   "channels",
   "appUpdate",
   "webUpdates",
-  "voiceInput",
   "notices",
   "server",
   "cloudCompute",
@@ -168,7 +166,7 @@ export function shownCategories(devBuild: boolean): readonly Category[] {
 }
 
 /** The category a route shows in this build: a DEV-only or hidden one (a deep link, `app settings
- * --section development`, a focused key) opens the default category. */
+ * --section development`, a focused key) opens the default category instead of an empty page. */
 export function shownSection(section: string, devBuild: boolean): string {
   const category = categoryById(section);
   if (HIDDEN_CATEGORIES.has(category.id)) return foldedInto(category.id) ?? defaultCategory;

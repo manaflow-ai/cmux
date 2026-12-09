@@ -64,9 +64,15 @@ import Testing
         return rows
     }
 
-    func settle(_ seconds: Double = 10, _ until: () async -> Bool) async {
-        let end = Date().addingTimeInterval(seconds)
-        while !(await until()), Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
+    /// Waits for `until` while the Mac plays its turns. The bound counts only time the test process
+    /// was awake (``AwakeDeadline``) and only ends a wait that would hang; the checks after it
+    /// decide. It was 10 s of wall clock, which a busy runner spent before the Mac's ask arrived
+    /// (T38: `store.pendingPermission` nil on a loaded fleet Mac).
+    func settle(_ seconds: Double = 60, _ until: () async -> Bool) async {
+        var deadline = AwakeDeadline(.milliseconds(Int(seconds * 1000)))
+        while !(await until()), deadline.hasTimeLeft() {
+            try? await Task.sleep(for: .milliseconds(10)) // test: the poll interval of a watchdog wait, not a timing
+        }
     }
 
     /// A chat waiting on an approval in the list opens on it: two earlier Codex turns, the ask, and
@@ -93,6 +99,7 @@ import Testing
         let store = AgentChatStore(source: hub.source(sessionID: session, summary: summary))
         await settle { store.pendingPermission != nil }
         let ask = try #require(store.pendingPermission)
+        let asking = try #require(store.turns.last).id
         #expect(store.turns.count == 3, "two earlier turns and the asking one")
         #expect(store.turns.dropLast().allSatisfy { $0.status == .completed })
         #expect(store.turns.contains { turn in turn.items.contains { if case .tool = $0 { true } else { false } } })
@@ -102,12 +109,19 @@ import Testing
 
         let firstAllow = ask.request.options.first { $0.isAllow }
         let allow = try #require(firstAllow)
+        let beforeAllow = await reported.count(tab.id)
         store.respond(to: ask.request, option: allow)
-        await settle { store.turns.last?.status != .running && store.turns.last?.status != nil }
-        #expect(store.pendingPermission == nil)
-        #expect(store.turns.last?.status == .completed)
-        await settle { await reported.last(tab.id) == .idle }
-        #expect(await reported.last(tab.id) == .idle)
+        // The allowed turn runs to its end. Read by its id, not as the last turn: the open chat starts
+        // a turn by itself 0.1 to 0.3 s after one ends (the fake's auto turns), and that one may ask
+        // again; a loaded runner read the chat after it had (T38: the next turn's ask, still running).
+        await settle { store.turns.first { $0.id == asking }.map { $0.status != .running } ?? false }
+        #expect(store.turns.first { $0.id == asking }?.status == .completed)
+        #expect(store.pendingPermission?.request.id != ask.request.id, "the answered ask still shows")
+        // The allowed turn's end moves the row to idle. Not "idle is the last report": an opened chat runs
+        // turns by itself 0.1 to 0.3 s later (`opened`'s auto turns), and one that asks parks at waiting, so
+        // a poll that missed the idle window on a busy host never saw it again.
+        await settle { await reported.contains(tab.id, .idle, after: beforeAllow) }
+        #expect(await reported.contains(tab.id, .idle, after: beforeAllow))
         withExtendedLifetime(hub) {}
     }
 
@@ -137,8 +151,10 @@ import Testing
     // MARK: No GUI code knows the stress path
 
     /// The files that may name the stress path: the peer and its recording, the plan and fleet that
-    /// seed the list, its Developer switch and control, and the launch hooks (`ShellView` since the
-    /// split layout, #73971). Nothing that draws a chat, a list row or the Feed is among them.
+    /// seed the list, its Developer switch and control, the Workspaces volatility bench that measures
+    /// the fleet's rows (DEBUG only, #74516), and the launch hooks (`ShellView` since the split layout,
+    /// #73971). The chat scroll bench (DEBUG only, #74802) may name it in its comments, and its launch
+    /// hook only on its one line. Nothing that draws a chat, a list row or the Feed is among them.
     static let stressFiles: [String: [String]] = [
         "CmuxMobileLive/StressCodexMac.swift": [],
         "CmuxMobileLive/StressCodexTurns.swift": [],
@@ -146,7 +162,11 @@ import Testing
         "CmuxMobileModel/StressMockFleet.swift": [],
         "CmuxMobileModel/DevSwitches/DevSwitch+StressMockAgents.swift": [],
         "CmuxMobileSettings/StressMockSection.swift": [],
-        // Hooks: only these lines.
+        "CmuxMobileShell/WorkspacesVolatilityRig.swift": [],
+        // Hooks: only these lines (comment lines are not checked).
+        "CmuxMobileShell/ChatBenchLaunch.swift": ["if StressCodexLink.isReady, let workspace = shell.store.workspaces.first(where: { StressMockPlan.isSeeded($0.id) })"],
+        // Comments only: the chat scroll bench names the stress Mac's stream in its docs, never in code.
+        "CmuxMobileAgentChat/ChatScrollBench.swift": ["(comments only)"],
         "CmuxMobileShell/ShellView.swift": ["StressCodexLink.install()", "StressMockFleet.shared.seedFromEnvironment(into: shell.store)"],
         "CmuxMobileSettings/SettingsScreen.swift": ["StressMockFleet.switchName", "StressMockSection(store: store)"],
     ]
@@ -188,5 +208,9 @@ actor Reported {
     private var seen: [String: [StressCodexMac.Activity]] = [:]
     func add(_ tab: String, _ activity: StressCodexMac.Activity) { seen[tab, default: []].append(activity) }
     func contains(_ tab: String, _ activity: StressCodexMac.Activity) -> Bool { seen[tab]?.contains(activity) == true }
-    func last(_ tab: String) -> StressCodexMac.Activity? { seen[tab]?.last }
+    func count(_ tab: String) -> Int { seen[tab]?.count ?? 0 }
+    /// Whether `activity` was reported for `tab` after its first `index` reports.
+    func contains(_ tab: String, _ activity: StressCodexMac.Activity, after index: Int) -> Bool {
+        (seen[tab] ?? []).dropFirst(index).contains(activity)
+    }
 }

@@ -45,7 +45,14 @@ final class TabZoomDriver {
     /// rect, a newly selected tab's page), which took 25-60 ms in the
     /// simulator. Stepping the curve in it as well left the next frame
     /// 40-60 ms late, a visible stall in the zoom's first frames.
+    ///
+    /// It keeps holding while the frames after it come late (`ZoomStartHold`): a tapped card's
+    /// page builds over more than one frame, and a curve stepped through those frames moved
+    /// at half rate, a step then a still frame, before the zoom ran smoothly (Aziz, 2026-12-05,
+    /// 173 tabs: "a slight hitch in pane grid when zooming in"). Held, the zoom starts a few
+    /// frames later and moves once, at the display's rate.
     @ObservationIgnored private var buildFrame = false
+    @ObservationIgnored private var startHold = ZoomStartHold()
 
     #if DEBUG
     /// Frame times of each tap-started zoom (`CMUX_TABS_FRAME_LOG=1`): one
@@ -63,6 +70,7 @@ final class TabZoomDriver {
         if state.target == 0, targetBefore == 1, state.phase == .animating { onHeadingToPage?() }
         if state.phase == .animating, state.curve != nil, curveBefore == nil, before == .page || before == .overview {
             buildFrame = true
+            startHold = ZoomStartHold()
         }
         if UIAccessibility.isReduceMotionEnabled, state.phase == .animating {
             state.jump(toOverview: state.target == 1)
@@ -115,16 +123,23 @@ final class TabZoomDriver {
         // Step to the time this frame will be shown (targetTimestamp) so the
         // first frame after a tap already moves.
         let now = link.targetTimestamp
-        let dt = lastTimestamp.map { now - $0 } ?? (link.targetTimestamp - link.timestamp)
+        let interval = lastTimestamp.map { now - $0 } ?? (link.targetTimestamp - link.timestamp)
         lastTimestamp = now
         #if DEBUG
         if frameLog.isRunning { frameLog.frame(at: now) }
         #endif
         let wasAnimating = state.phase == .animating
+        var dt = interval
         if buildFrame {
+            let frame = link.targetTimestamp - link.timestamp
+            if wasAnimating, startHold.holds(interval: interval, frame: frame) { return }
             buildFrame = false
-            if wasAnimating { return }
+            // The curve starts from rest here: one frame of it, whatever the hold's last wait.
+            dt = min(dt, frame)
         }
+        #if DEBUG
+        if wasAnimating, frameLog.isRunning { frameLog.moved() }
+        #endif
         let settled = wasAnimating && state.step(dt)
         stepChrome(dt)
         if wasAnimating, settled || state.phase != .animating {

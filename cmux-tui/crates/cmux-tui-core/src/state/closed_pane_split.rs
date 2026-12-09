@@ -41,14 +41,21 @@ pub(super) fn pane_placement(
     let layout: Value = serde_json::from_str(&layout)?;
     let viewport = serde_json::from_str::<Value>(&viewport_raw).ok();
     let row_map = super::closed_pane_chain::load_screen_rows(connection, screen_id)?;
-    let scoped = super::closed_pane_chain::scoped_layout_for_pane(&layout, viewport.as_ref(), &row_map, pane_id);
+    let scoped = super::closed_pane_chain::scoped_layout_for_pane(
+        &layout,
+        viewport.as_ref(),
+        &row_map,
+        pane_id,
+    );
     let placement = match scoped {
-        super::closed_pane_chain::ScopedLayout::Tree(root) => placement_in(root, pane_id).map(|mut p| {
-            if let Some(chain) = super::closed_pane_chain::extract_chain(root, pane_id) {
-                p.set("chain", chain.to_json());
-            }
-            p
-        }),
+        super::closed_pane_chain::ScopedLayout::Tree(root) => {
+            placement_in(root, pane_id).map(|mut p| {
+                if let Some(chain) = super::closed_pane_chain::extract_chain(root, pane_id) {
+                    p.set("chain", chain.to_json());
+                }
+                p
+            })
+        }
         super::closed_pane_chain::ScopedLayout::IsolatedLeaf => {
             let compat = super::closed_pane_chain::compat_split_ids(viewport.as_ref(), &row_map);
             placement_in(&layout, pane_id).map(|mut p| {
@@ -295,8 +302,14 @@ fn tab_split_again(
     };
     let ratio = split["ratio"].as_f64().map(|ratio| (ratio as f32).clamp(0.05, 0.95));
     Some(TabSplit {
-        pane: neighbor, direction, pane_id: None, split_id: None, ratio, around: None,
+        pane: neighbor,
+        direction,
+        pane_id: None,
+        split_id: None,
+        ratio,
+        around: None,
         reopen_chain: reopen_chain.map(Box::new),
+        sizing: None,
     })
 }
 
@@ -312,7 +325,11 @@ impl Mux {
     /// placement needs a move, or the split fails; the caller then creates it
     /// in `neighbor` and moves it as before.
     pub(super) fn reopen_tab_split_again(
-        self: &Arc<Self>, actor: &Actor, neighbor: PaneId, record: &Value, tab: &Value,
+        self: &Arc<Self>,
+        actor: &Actor,
+        neighbor: PaneId,
+        record: &Value,
+        tab: &Value,
         plan: Option<super::closed_pane_chain::ReopenChainPlan>,
     ) -> Option<SurfaceId> {
         let split = tab_split_again(neighbor, &record["split"], plan)?;
@@ -372,7 +389,11 @@ impl Mux {
     /// [`pane_placement`]). Returns the new pane; None when the split
     /// fails, and the tab stays in `neighbor`.
     pub(super) fn split_closed_pane_again(
-        self: &Arc<Self>, actor: &Actor, surface: SurfaceId, neighbor: PaneId, split: &Value,
+        self: &Arc<Self>,
+        actor: &Actor,
+        surface: SurfaceId,
+        neighbor: PaneId,
+        split: &Value,
         plan: Option<super::closed_pane_chain::ReopenChainPlan>,
     ) -> Option<PaneId> {
         let edge = TabDropEdge::parse(split["direction"].as_str()?).ok()?;

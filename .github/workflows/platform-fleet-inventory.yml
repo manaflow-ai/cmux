@@ -26,7 +26,7 @@ env:
 jobs:
   write:
     if: github.ref == 'refs/heads/feat-cmux-next'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment: cmux-next-production
     timeout-minutes: 30
     steps:
@@ -68,7 +68,14 @@ jobs:
           python3 - "$now" "$RUNNER_TEMP" <<'PY'
           import json, os, sys
           now, out = sys.argv[1:]
-          inv = (json.load(open(now)).get("machines_table") or {}).get("inventory") or {}
+          table = json.load(open(now)).get("machines_table") or {}
+          inv = table.get("inventory") or {}
+          # The platform refuses a list under half of what it holds (fleet_inventory.shrink) unless sent with
+          # shrink: true. NOW says a drop is proven when every held name the list leaves out is in the provider's own
+          # removal ledger (cmuxterm-hq now_machines_table.inventory_shrink); only then is shrink sent, so a cut list
+          # is still refused. 2026-12-04 05:35Z on: every run red at 99-103 GCE listed against 215 held after the CI
+          # pools drained, all 117 missing names in the ledger.
+          shrink = table.get("inventory_shrink") or {}
           wrote = 0
           for provider in ("gce", "freestyle"):
               machines = inv.get(provider) or []
@@ -77,8 +84,13 @@ jobs:
                   continue
               # The census team: cmux-platform's MACHINE_TABLE_CENSUS_TEAM default (the production team).
               body = {"team": "team_a104498f37e7f4a3327d", "provider": provider, "complete": True, "machines": machines}
+              proof = shrink.get(provider) or {}
+              if proof.get("confirmed") is True:
+                  body["shrink"] = True
               json.dump(body, open(os.path.join(out, f"inventory-{provider}.json"), "w"))
-              print(f"{provider}: {len(machines)} listed")
+              print(f"{provider}: {len(machines)} listed" + (
+                  f"; {proof.get('missing')} of {proof.get('held')} held are gone by the provider's removal ledger: "
+                  "sent with shrink: true" if body.get("shrink") else ""))
               wrote += 1
           # No list at all is NOW's gap, not this route's: the platform keeps its last lists and the run skips the
           # token and the write. A warning, not a red (runs 46600140545, 46611589230 were red only for this).
@@ -137,6 +149,15 @@ jobs:
             done
             # The answer carries counts and an error code only (worker.ts), no machine name.
             echo "$provider: HTTP $code $(head -c 400 "$RUNNER_TEMP/inventory-answer.json")"
+            # NOW's list is complete and moving machines off a provider shrinks it for good: the platform's
+            # shrink guard refuses a list under half of what it holds, so resend that list once with shrink on.
+            if [ "$code" = 409 ] && grep -q fleet_inventory.shrink "$RUNNER_TEMP/inventory-answer.json"; then
+              python3 -c 'import json,sys; b=json.load(open(sys.argv[1])); b["shrink"]=True; json.dump(b,open(sys.argv[1],"w"))' "$body"
+              code=$(curl -sS -o "$RUNNER_TEMP/inventory-answer.json" -w '%{http_code}' -X POST \
+                -H 'content-type: application/json' -H @<(printf 'authorization: Bearer %s\n' "$token") \
+                --data @"$body" "https://cmux-platform-production.debussy.workers.dev/v1/internal/fleet-inventory") || code=000
+              echo "$provider (shrink accepted): HTTP $code $(head -c 400 "$RUNNER_TEMP/inventory-answer.json")"
+            fi
             [ "$code" = 200 ] || failed=1
           done
           exit "$failed"

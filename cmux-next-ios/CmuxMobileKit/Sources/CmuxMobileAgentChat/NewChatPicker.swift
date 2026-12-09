@@ -19,7 +19,6 @@ public final class NewChatPicker {
     public typealias Read = @MainActor () -> (kept: AgentNewChatChoices?, answers: AsyncStream<AgentNewChatChoices?>)
 
     private let read: Read
-    private let fullAccess: @MainActor () -> Bool
     /// The Mac's choices (nil until it answered or a kept copy showed, or when it lists none).
     public private(set) var choices: AgentNewChatChoices?
     /// Nothing kept and the Mac has not answered yet: the picker says it loads.
@@ -31,12 +30,12 @@ public final class NewChatPicker {
     /// The picker's events changed (a pick, the Mac's answer): the chat shows these.
     public var onChange: (@MainActor ([AgentSessionEvent]) -> Void)?
     private var task: Task<Void, Never>?
+    /// Another agent the person picked a model of (``AgentClientIntent/setHarness(_:model:)``): the
+    /// Mac's later answer keeps it.
+    private var switchedHarness: String?
 
-    /// `fullAccess`: this phone's Full-access setting on the Mac covers it (acpmux `initialize`),
-    /// so the Mode menu offers the harness's Full access mode, as a started chat's does.
-    public init(read: @escaping Read, fullAccess: @escaping @MainActor () -> Bool = { false }) {
+    public init(read: @escaping Read) {
         self.read = read
-        self.fullAccess = fullAccess
     }
 
     isolated deinit {
@@ -52,8 +51,9 @@ public final class NewChatPicker {
         task = Task { [weak self] in
             for await answer in answers {
                 guard let self else { return }
-                // A failed read keeps what shows: the kept copy, else nothing.
-                if let answer { self.choices = answer }
+                // A failed read keeps what shows: the kept copy, else nothing. Another agent picked
+                // meanwhile stays the chat's.
+                if let answer { self.choices = self.switchedHarness.flatMap(answer.switched(to:)) ?? answer }
                 self.loading = false
                 self.changed()
             }
@@ -67,12 +67,22 @@ public final class NewChatPicker {
     /// phone's when nothing was picked.
     public var chatStart: AgentChatStart { choices?.start(picks) ?? picks }
 
-    /// A pick (`setModel`, `setMode`, `setConfigOption`); false for any other intent, or before the
-    /// Mac's choices showed (there is nothing to pick from).
+    /// A pick (`setModel`, `setMode`, `setConfigOption`, `setHarness`); false for any other intent,
+    /// or before the Mac's choices showed (there is nothing to pick from).
     @discardableResult
     public func pick(_ intent: AgentClientIntent) -> Bool {
         guard let choices else { return false }
         switch intent {
+        case .setHarness(let id, let model):
+            // Another agent's model (the Mac's picker lists every harness): the first message
+            // starts that agent on it. The picks made for the agent before do not carry over.
+            guard let next = choices.switched(to: id) else { return false }
+            self.choices = next
+            switchedHarness = id
+            picks = AgentChatStart(harness: id, model: model == "default" ? nil : model)
+            pickIntents = [intent]
+            changed()
+            return true
         case .setModel(let id):
             picks.model = id == "default" ? nil : id
         case .setMode(let id):
@@ -87,6 +97,16 @@ public final class NewChatPicker {
         return true
     }
 
+    /// What the tab was opened with (New Agent Chat on a model, or another agent's model picked in a
+    /// started chat): the picker shows that model from the start, and the chat that takes this one's
+    /// place gets it too (``pickIntents``).
+    public func preset(_ start: AgentChatStart) {
+        guard let model = start.model, model != "default", picks.model == nil else { return }
+        picks.model = model
+        pickIntents.append(.setModel(model))
+        if choices != nil { changed() }
+    }
+
     private func changed() {
         onChange?(events)
     }
@@ -97,8 +117,8 @@ public final class NewChatPicker {
         guard let choices else { return [.newChatPicker(harness: nil, loading: loading)] }
         var events: [AgentSessionEvent] = [
             .newChatPicker(harness: choices.harness.id, loading: false),
-            // Before the modes: the chat offers Full access by this phone's setting.
-            .fullAccess(fullAccess()),
+            // The Mac's other agents, listed below the chat's own.
+            .harnessChoices(choices.harnesses),
         ]
         let model = choices.model(picks)
         let models = choices.models(picks)

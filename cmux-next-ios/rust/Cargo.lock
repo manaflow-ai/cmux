@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-egress"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "bytes",
  "cmux-scope",
@@ -584,6 +584,15 @@ name = "cmux-felt"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "cmux-focus-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -690,6 +699,7 @@ dependencies = [
 name = "cmux-mobile-link-ffi"
 version = "0.1.0"
 dependencies = [
+ "cmux-focus-core",
  "cmux-layout-reducer",
  "cmux-mobile-host",
  "cmux-mobile-link",

@@ -21,7 +21,7 @@
 //! - `appcast.parse`, `appcast.select`, `appcast.is_older`: a Sparkle feed's
 //!   items, which one a Mac is offered and Sparkle's build ordering
 //!   (src/updater/appcast.rs).
-//! - `web_updates.read_pointer`, `web_updates.tree_digest`,
+//! - `web_updates.read_pointer`, `web_updates.open_envelope`, `web_updates.tree_digest`,
 //!   `web_updates.archive_digest`: a web update's pointer, tree and archive
 //!   checks (src/updater/web_updates.rs).
 //! - `channels.tracks`, `channels.feed_only`, `channels.ring_return`,

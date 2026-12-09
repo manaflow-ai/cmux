@@ -44,7 +44,10 @@ pub(super) const SENT_START_SECONDS: u64 = 3;
 /// The history before the send, printed as its section and kept in `$h` for the send's own wait
 /// ([`sent_turn_wait_script`]), which tells the sent turn from it.
 pub(super) fn read_before(session: &str) -> String {
-    format!("h=$(\"$c\" acp history {} --json -n 1 2>&1); printf '%s\\n' \"$h\";", shell_quote(session))
+    format!(
+        "h=$(\"$c\" acp history {} --json -n 1 2>&1); printf '%s\\n' \"$h\";",
+        shell_quote(session)
+    )
 }
 
 /// The send's own wait ([`send_prompt`](super::send_prompt)): [`turn_wait_script`] for a turn not seen yet, ending at the send exec's

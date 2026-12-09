@@ -90,7 +90,10 @@ fn forgetting_a_machine_takes_its_section_and_every_placement_of_it() {
     assert!(doc.item("grp_gone").is_none());
     assert!(doc.item("grp_pinned").is_none());
     // Home's rows stay where they were.
-    assert_eq!(doc.item(&ws(HOME, "h1")).map(|i| i.section.as_str()), Some(&*machine_section_id(HOME)));
+    assert_eq!(
+        doc.item(&ws(HOME, "h1")).map(|i| i.section.as_str()),
+        Some(&*machine_section_id(HOME))
+    );
     assert_eq!(doc.item(&ws(HOME, "h2")).map(|i| i.section.as_str()), Some(PINNED_SECTION_ID));
     assert!(doc.section(PINNED_SECTION_ID).is_some());
     assert_eq!(doc.item_count(), 2);
@@ -125,7 +128,13 @@ fn doc_with_home_group() -> Doc {
     let group = Item::new(
         "grp_home",
         PINNED_SECTION_ID,
-        Body::Group { name: "Home".into(), color: None, icon: None, collapsed: false, profile: None },
+        Body::Group {
+            name: "Home".into(),
+            color: None,
+            icon: None,
+            collapsed: false,
+            profile: None,
+        },
     );
     let mut member = Item::workspace(WorkspaceRef::new(HOME, "h3"), PINNED_SECTION_ID);
     member.parent = Some("grp_home".into());

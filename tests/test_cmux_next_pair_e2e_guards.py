@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Exercise pair-e2e attachment selection without launching the expensive payload leg."""
 
+import builtins
 import importlib.util
+import inspect
+import json
 import subprocess
+import symtable
 import tempfile
 import unittest
 from pathlib import Path
@@ -109,8 +113,9 @@ class OptionsOnce(unittest.TestCase):
             while statement.count("(") > statement.count(")") and j + 1 < len(lines):
                 j += 1
                 statement += lines[j]
-            # Settings > Devices (the pairing legs) and the upload probe need no shell.
-            if '"-cmux-mobile-settings-page"' in statement or "] + args, env=phone_env, check=True" in statement:
+            # The upload probe needs no shell. Settings > Devices (the pairing legs) does: it is in the shell, and
+            # without the argument setup's intro covered it on every held pair's phone (2026-12-05).
+            if "] + args, env=phone_env, check=True" in statement:
                 continue
             if "SETUP_DONE" not in statement:
                 missing.append(f"line {i + 1}: {line.strip()}")
@@ -224,6 +229,178 @@ class TerminalBenchReport(unittest.TestCase):
         self.assertAlmostEqual(report["phases"]["resize"]["replay_parsed_ms"]["p50"], 400.0, places=3)
         self.assertAlmostEqual(report["phases"]["reattach"]["first_present_ms"]["p50"], 70.0, places=3)
         self.assertAlmostEqual(report["phases"]["pager-step"]["first_frame_ms"]["p50"], 20.0, places=3)
+
+
+class PairHoldRepairTests(unittest.TestCase):
+    """cmux13s-mac-mini pair 1, base 43b33970, 2026-12-05: a hold that started again with the phone still
+    running from the hold before saw the phone pair before its own launch, said NOT paired, then died on
+    NameError `url` in the not-paired branch, and launchd started it again, over and over."""
+
+    def test_quiet_phone_terminates_the_phone_app(self):
+        calls = []
+        PAIR.quiet_phone(["xcrun", "simctl", "--set", "/sims"], "UDID-1", "dev.cmux.mobile.livepair-h-1",
+                         run=lambda argv, **kw: calls.append((argv, kw)))
+        self.assertEqual(calls, [(["xcrun", "simctl", "--set", "/sims", "terminate", "UDID-1",
+                                   "dev.cmux.mobile.livepair-h-1"], {"capture_output": True})])
+
+    def test_the_phone_is_quiet_before_the_mac_app_starts(self):
+        lines = inspect.getsource(PAIR.main).splitlines()
+        quiet = [i for i, line in enumerate(lines) if line.strip() == "quiet_phone(simctl, a.udid, a.bundle_id)"]
+        start = [i for i, line in enumerate(lines)
+                 if line.strip() == 'app_out = Stream([exe], os.path.join(a.out, "mac-app.log"), env=env)']
+        token = [i for i, line in enumerate(lines) if "store = mac_token_store(" in line]
+        self.assertEqual(len(quiet), 1, "main() must stop the phone's app once, before the Mac app starts")
+        self.assertEqual(len(start), 1, "the Mac app's launch moved: update this guard")
+        self.assertLess(quiet[0], start[0], "a phone left running reconnects to the new Mac app before the run launches it")
+        self.assertLess(quiet[0], min(token or [start[0]]), "the phone is stopped before the Mac's own CLI runs too")
+        indent = lambda line: len(line) - len(line.lstrip())
+        self.assertEqual(indent(lines[quiet[0]]), indent(lines[start[0]]),
+                         "the phone is stopped on every run, not only inside a branch")
+
+    def test_not_paired_evidence_names_the_focused_mac(self):
+        with tempfile.TemporaryDirectory() as root:
+            log = Path(root, "phone-pairing.log")
+            log.write_text("timing x macs_loaded +12ms (3ms) 0\nteam t1 registered, 0 Macs\n")
+            why = PAIR.phone_dial_evidence(str(log), "c440bbde-1111-2222-3333-444455556666")
+            self.assertIn("macs_loaded counts ['0']", why)
+            self.assertIn("the Mac c440bbde...", why)
+            self.assertIn("the Mac ?...", PAIR.phone_dial_evidence(str(log), None))
+            self.assertEqual(PAIR.phone_dial_evidence(str(Path(root, "none.log")), "c440bbde"), "no phone log")
+
+    def test_no_function_reads_an_undefined_name(self):
+        """Every global name a top-level function (main, hold_pair, the legs) and its inner functions read is
+        defined: the `url` NameError's class. A local unbound on some path is out of its reach."""
+        table = symtable.symtable(PAIR_E2E.read_text(), str(PAIR_E2E), "exec")
+        known = set(vars(PAIR)) | set(dir(builtins))
+        missing = []
+
+        def walk(t, top):
+            missing.extend(f"{top}: {s.get_name()}" for s in t.get_symbols()
+                           if s.is_referenced() and s.is_global() and s.get_name() not in known)
+            for child in t.get_children():
+                walk(child, top)
+
+        functions = [child for child in table.get_children() if child.get_type() == "function"]
+        self.assertIn("main", [f.get_name() for f in functions])
+        for child in functions:
+            walk(child, child.get_name())
+        self.assertEqual(missing, [])
+
+
+class AppDataContainerTests(unittest.TestCase):
+    """The data container right after install: a bounded retry, and a gone simulator said in words."""
+
+    UDID = "3F6F4692-4BAD-455F-AA29-FC8A6C34BCF1"
+    BUNDLE = "dev.cmux.mobile.iospair-test"
+
+    def fake_simctl(self, container_answers, listed=True):
+        calls = {"get": 0, "list": 0}
+        answers = list(container_answers)
+
+        def run(cmd, **_):
+            if "get_app_container" in cmd:
+                calls["get"] += 1
+                code = answers.pop(0) if answers else 149
+                return subprocess.CompletedProcess(cmd, code, "/data/app\n" if code == 0 else "", "" if code == 0 else "No such app")
+            calls["list"] += 1
+            devices = [{"udid": self.UDID}] if listed else [{"udid": "OTHER"}]
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"devices": {"iOS-27-2": devices}}), "")
+        return run, calls
+
+    def test_asks_again_after_a_miss_and_returns_the_container(self):
+        run, calls = self.fake_simctl([149, 149, 0])
+        sleeps = []
+        with patch.object(PAIR.subprocess, "run", side_effect=run):
+            data = PAIR.app_data_container(["xcrun", "simctl"], self.UDID, self.BUNDLE, sleep=sleeps.append)
+        self.assertEqual(data, "/data/app")
+        self.assertEqual(calls["get"], 3)
+        self.assertEqual(sleeps, [1.0, 1.0])
+
+    def test_a_simulator_gone_from_the_set_ends_the_run_saying_so(self):
+        run, calls = self.fake_simctl([149], listed=False)
+        sleeps = []
+        with patch.object(PAIR.subprocess, "run", side_effect=run):
+            with self.assertRaises(SystemExit) as stop:
+                PAIR.app_data_container(["xcrun", "simctl"], self.UDID, self.BUNDLE, sleep=sleeps.append)
+        self.assertIn("gone from the set", str(stop.exception))
+        self.assertEqual((calls["get"], sleeps), (1, []))
+
+    def test_ten_misses_end_the_run_with_the_last_exit(self):
+        run, calls = self.fake_simctl([])
+        sleeps = []
+        with patch.object(PAIR.subprocess, "run", side_effect=run):
+            with self.assertRaises(SystemExit) as stop:
+                PAIR.app_data_container(["xcrun", "simctl"], self.UDID, self.BUNDLE, sleep=sleeps.append)
+        self.assertIn("failed 10 times", str(stop.exception))
+        self.assertIn("last exit 149", str(stop.exception))
+        self.assertEqual((calls["get"], len(sleeps)), (10, 9))
+
+    def test_an_unreadable_device_list_is_not_a_gone_simulator(self):
+        def run(cmd, **_):
+            return subprocess.CompletedProcess(cmd, 1, "", "CoreSimulatorService busy")
+        with patch.object(PAIR.subprocess, "run", side_effect=run):
+            self.assertTrue(PAIR.simulator_listed(["xcrun", "simctl"], self.UDID))
+
+    def test_main_reads_the_container_through_the_retry_after_install(self):
+        source = inspect.getsource(PAIR.main)
+        install = source.index('simctl + ["install", a.udid, a.ios_app]')
+        self.assertIn("app_data_container(simctl, a.udid, a.bundle_id)", source[install:install + 400])
+        self.assertNotIn('"get_app_container", a.udid, a.bundle_id', source)
+
+    def test_the_app_acpmux_root_is_the_run_homes_not_the_accounts(self):
+        # #74771's runs 9 to 16: the app's acpmux under the account's home and the daemon's under the
+        # run's HOME were two daemons, and hostd refused every phone request naming a chat the Mac started.
+        self.assertEqual(PAIR.app_acpmux_root({"HOME": "/runs/7/home"}), "/runs/7/home/.acpmux")
+        account = PAIR.pwd.getpwuid(PAIR.os.getuid()).pw_dir
+        self.assertEqual(PAIR.app_acpmux_root({}), PAIR.os.path.join(account, ".acpmux"))
+
+    def test_the_mac_app_is_launched_with_the_run_homes_acpmux_root(self):
+        source = inspect.getsource(PAIR.main)
+        self.assertIn("CMUX_NEXT_ACPMUX_ROOT=app_acpmux_root()", source)
+        # Set after the inherited environment drops every CMUX variable, so the run's own root wins.
+        self.assertLess(source.index('if not k.startswith("CMUX")'), source.index("CMUX_NEXT_ACPMUX_ROOT="))
+
+
+START_ON_SEND = ROOT / "scripts/ci/cmux_next_pair_start_on_send.py"
+SOS_SPEC = importlib.util.spec_from_file_location("cmux_next_pair_start_on_send", START_ON_SEND)
+SOS = importlib.util.module_from_spec(SOS_SPEC)
+SOS_SPEC.loader.exec_module(SOS)
+
+
+class StartOnSendNewTabTests(unittest.TestCase):
+    """New Agent Chat's tab: the leg waits out the app's stand-in for the daemon's `tab_` id (#74771 run 21)."""
+
+    DAEMON_TAB = "tab_" + "ab" * 16
+    STAND_IN = "pending_tab_0c1d2e3f-4a5b-6c7d-8e9f-a0b1c2d3e4f5"
+
+    @staticmethod
+    def snapshot(*tabs):
+        return {"topology": {"workspaces": [{"screens": [{"panes": [{"id": "pane_1", "tabs": [
+            {"id": tab, "kind": "conversation"} for tab in tabs]}]}]}]}}
+
+    def test_the_stand_in_is_waited_out_for_the_daemons_tab(self):
+        frames = iter([self.snapshot("tab_old"), self.snapshot("tab_old", self.STAND_IN),
+                       self.snapshot("tab_old", self.DAEMON_TAB)])
+        found, seen = SOS._new_agent_tab(lambda: next(frames), {"tab_old"}, seconds=5, every=0)
+        self.assertEqual(found[1]["id"], self.DAEMON_TAB)
+        self.assertEqual(found[0]["id"], "pane_1")
+        self.assertEqual(seen, self.DAEMON_TAB)
+
+    def test_a_tab_that_never_gets_its_id_is_named(self):
+        found, seen = SOS._new_agent_tab(lambda: self.snapshot(self.STAND_IN), set(), seconds=0.05, every=0.01)
+        self.assertIsNone(found)
+        self.assertEqual(seen, self.STAND_IN)
+
+    def test_no_new_tab_names_none(self):
+        found, seen = SOS._new_agent_tab(lambda: self.snapshot("tab_old"), {"tab_old"}, seconds=0.05, every=0.01)
+        self.assertIsNone(found)
+        self.assertIsNone(seen)
+
+    def test_the_leg_takes_its_tab_from_the_wait(self):
+        source = inspect.getsource(SOS.start_on_send_leg)
+        self.assertIn("_new_agent_tab(", source)
+        self.assertNotIn("WITHOUT a link id", source)
+
 
 if __name__ == "__main__":
     unittest.main()

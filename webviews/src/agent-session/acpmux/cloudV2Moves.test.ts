@@ -5,6 +5,7 @@ import {
   CLOUD_V2_OPTION,
   cloudV2GitHubConnect,
   cloudV2Meta,
+  cloudV2MoveGrant,
   cloudV2Offload,
   cloudV2StartOptions,
   splitCloudV2Options,
@@ -247,4 +248,139 @@ test("a v2 chat's footer draws no picker for its place options", () => {
     ({ harness, configOptions: [size, other] }) as Parameters<typeof extraConfigOptions>[0];
   expect(extraConfigOptions(summary("cloud-v2")).map((option) => option.id)).toEqual(["sandbox"]);
   expect(extraConfigOptions(summary("claude")).map((option) => option.id)).toEqual(["cloud_machine_size", "sandbox"]);
+});
+
+test("Move to Cloud asks the host for the local chat's folder before the bridge chat opens there", async () => {
+  // A chat started outside this pane (the CLI's --cwd) runs in a folder the pane may not name: the bridge chat's
+  // session/new there was refused (transport.path_outside_roots) until the person's click granted it.
+  const order: string[] = [];
+  const native = async (method: string, params?: Record<string, unknown>) => {
+    order.push(`${method} ${String(params?.cwd)}`);
+    return { status: "ok", cwd: params?.cwd };
+  };
+  const p = pane(
+    { sessionId: "local-1", harness: "claude", cwd: "/Users/me/elsewhere" },
+    [undefined, { move: { state: "done", to: "cloud" } }],
+    { grant: (folder) => cloudV2MoveGrant(native, folder) },
+  );
+  const open = p.port.open;
+  p.port.open = (folder) => {
+    order.push(`open ${folder}`);
+    return open(folder);
+  };
+  expect(await cloudV2Offload("move", p.port)).toBe(true);
+  expect(order).toEqual(["workspace.useFolder /Users/me/elsewhere", "open /Users/me/elsewhere"]);
+  // A chat already on the bridge, and Bring Back, open nothing and so ask for no folder.
+  order.length = 0;
+  const onBridge = pane(
+    { sessionId: "cloud-1", harness: "cloud-v2", cwd: "/w" },
+    [{ move: { state: "done", to: "cloud" } }],
+    {
+      grant: (folder) => cloudV2MoveGrant(native, folder),
+    },
+  );
+  expect(await cloudV2Offload("move", onBridge.port)).toBe(true);
+  expect(order).toEqual([]);
+});
+
+test("a host that refuses or cannot answer the folder leaves the move to open as before", async () => {
+  await cloudV2MoveGrant(async () => {
+    throw new Error("transport.path_invalid");
+  }, "/gone");
+  const p = pane(
+    { sessionId: "local-1", harness: "claude", cwd: "/w" },
+    [undefined, { move: { state: "done", to: "cloud" } }],
+    {
+      grant: (folder) =>
+        cloudV2MoveGrant(async () => {
+          throw new Error("no such action");
+        }, folder),
+    },
+  );
+  expect(await cloudV2Offload("move", p.port)).toBe(true);
+  expect(p.opened).toEqual(["/w"]);
+});
+
+/// The host's rule as the app applies it: one press of the person's, spent by whatever takes it first (a ticket,
+/// the folder's grant, the bridge chat's start); an option set goes through only on the press or on its ticket.
+function pressed(chat: { sessionId?: string; harness?: string; cwd?: string }, journal: (CloudV2Meta | undefined)[]) {
+  let press = true;
+  const tickets = new Map<string, string>();
+  const order: string[] = [];
+  let read = 0;
+  const port: CloudV2MovePort = {
+    on: () => true,
+    chat: () => chat,
+    ticket: async (configId, value) => {
+      if (!press) return undefined;
+      press = false;
+      tickets.set("t1", `${configId}=${value}`);
+      return "t1";
+    },
+    grant: async () => {
+      order.push("grant");
+      press = false;
+    },
+    open: async () => {
+      order.push("open");
+      press = false;
+      return "cloud-chat";
+    },
+    set: async (configId, value, to) => {
+      const byTicket = to?.ticket !== undefined && tickets.get(to.ticket) === `${configId}=${value}`;
+      if (to?.ticket) tickets.delete(to.ticket);
+      if (!byTicket && !press) throw new Error("transport.gesture_required");
+      press = false;
+      order.push(`set ${configId}=${value} in ${to?.sessionId ?? "shown"}`);
+      return {
+        move: {
+          state: configId === CLOUD_V2_OPTION.move && value !== "cloud" ? "returning" : "moving",
+          to: "cloud",
+          at: 5,
+        },
+      };
+    },
+    status: async () => {
+      const meta = journal[Math.min(read, journal.length - 1)];
+      read += 1;
+      return meta;
+    },
+    show: (sessionId) => void order.push(`show ${sessionId}`),
+    notice: (text) => void order.push(`notice ${text}`),
+    wait: async () => undefined,
+  };
+  return { port, order, reads: () => read };
+}
+
+test("Move to Cloud names the chat to move on a ticket of the press, and follows the move without asking again", async () => {
+  // The app's order (cloud-v2-v15): the grant and the start spent the press, `cloud_move_from` was refused, and the
+  // bridge chat sat there moving nothing. Each `cloud_move status` after it would have been refused too.
+  const p = pressed({ sessionId: "local-1", harness: "claude", cwd: "/Users/me/paint" }, [
+    // An earlier move's end, still the journal's latest word: not this move's.
+    { move: { state: "done", to: "local", at: 1 }, moved: { local: "local-1", place: "local", policy: "here" } },
+    { move: { state: "moving", to: "cloud", at: 5 } },
+    { move: { state: "done", to: "cloud", at: 5 }, moved: { local: "local-1", place: "cloud", policy: "cloud" } },
+  ]);
+  expect(await cloudV2Offload("move", p.port)).toBe(true);
+  expect(p.order).toEqual(["grant", "open", `set ${CLOUD_V2_OPTION.moveFrom}=local-1 in cloud-chat`]);
+  expect(p.reads()).toBe(3);
+});
+
+test("Bring Back asks once on its press and reads its end from the journal, then shows the local chat", async () => {
+  const p = pressed({ sessionId: "cloud-chat", harness: CLOUD_V2_HARNESS, cwd: "/w" }, [
+    { move: { state: "returning", to: "local", at: 5 } },
+    { move: { state: "done", to: "local", at: 5 }, moved: { local: "local-1", place: "local", policy: "here" } },
+  ]);
+  expect(await cloudV2Offload("bringBack", p.port)).toBe(true);
+  expect(p.order).toEqual([`set ${CLOUD_V2_OPTION.move}=here in shown`, "show local-1"]);
+});
+
+test("an ask the bridge answers as already over is the move's end: nothing is read or asked after it", async () => {
+  const p = pressed({ sessionId: "cloud-chat", harness: CLOUD_V2_HARNESS, cwd: "/w" }, []);
+  p.port.set = async () => ({ move: { state: "failed", to: "cloud", at: 9, message: "no local chat to move" } });
+  const notices: string[] = [];
+  p.port.notice = (text) => void notices.push(text);
+  expect(await cloudV2Offload("move", p.port)).toBe(true);
+  expect(p.reads()).toBe(0);
+  expect(notices).toEqual(["no local chat to move"]);
 });

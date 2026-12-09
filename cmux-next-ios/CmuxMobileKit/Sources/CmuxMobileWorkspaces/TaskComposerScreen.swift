@@ -587,7 +587,7 @@ struct TaskComposerScreen: View {
             let catalog = try await creator.agentCatalog(on: mac.id)
             // A Mac switched meanwhile: its own load answers.
             guard !Task.isCancelled else { return }
-            // Picks the Mac no longer offers (or a phone can't start) are dropped.
+            // Picks the Mac no longer offers (or can't run now) are dropped.
             creator.taskDraft.picks = creator.taskDraft.picks.filter { catalog.harness($0.harness)?.canStart == true }
             phase = .loaded(catalog)
         } catch {
@@ -774,7 +774,7 @@ struct TaskComposerBanner: View {
 }
 
 /// One agent's settings for New Task, each its own picker on what the Mac lists for it: Model,
-/// Effort (the model's levels), Mode (the modes a phone may start a chat in) and each of the
+/// Effort (the model's levels), Mode (every mode the agent reports) and each of the
 /// agent's other options (Fast mode, its own settings). A picker starts on the person's last pick
 /// for the agent (`WorkspaceCreator.settled`); one the Mac lists nothing for is left out.
 struct TaskComposerSettingsMenus: View {

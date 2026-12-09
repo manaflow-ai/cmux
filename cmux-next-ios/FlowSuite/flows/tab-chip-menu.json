@@ -8,7 +8,8 @@
     "ChipTabMenuUITests"
   ],
   "paths": [
-    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/ChipMenu.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabDrawer.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/TabDrawerLayout.swift",
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/StripPaging.swift",
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/PagedTabStrip.swift",
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",

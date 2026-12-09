@@ -11,6 +11,36 @@ public final class ListApplyProbe {
     /// Set by the rig; nil (no cost but the check) otherwise.
     public var onApply: (@MainActor (_ list: String) -> Void)?
 
+    /// A list shows other pages (`WorkspacesListPages`): the places of the workspaces it may show
+    /// now, and whether it left some out after them. Set by the performance monitor.
+    public var onPage: (@MainActor (_ list: String, _ places: Range<Int>, _ more: Bool) -> Void)?
+    /// A change of pages moved the rows on screen by `points` (infinite: none of them is still
+    /// listed), with the list's state then.
+    public var onPageShift: (@MainActor (_ list: String, _ points: CGFloat, _ detail: String) -> Void)?
+    /// A list reached the end of the rows it holds while more are left out after them (or the
+    /// start, with rows before them): the scroll stopped at a page that had not come yet.
+    public var onPageWall: (@MainActor (_ list: String, _ detail: String) -> Void)?
+    /// A tap on the status bar brought a list's first page back and the list went to its top:
+    /// scrolling there (`animated`), or at once.
+    public var onTopJump: (@MainActor (_ list: String, _ animated: Bool) -> Void)?
+    /// A list's scroll indicator was dragged to a place outside the pages it held: the rows there
+    /// showed `ms` after the place was asked for.
+    public var onSeek: (@MainActor (_ list: String, _ ms: Double) -> Void)?
+    /// Sends a list to a place of the whole list (0 its top, 1 its end) as a finger dragging
+    /// its scroll indicator does (the stress bench).
+    public var seek: [String: @MainActor (CGFloat) -> Void] = [:]
+    /// A list's scroll indicator as it is drawn now and the list's place among all its rows, as
+    /// one line of `name=value` parts; nil while no indicator shows. The stress bench reads it
+    /// twice a second and hands it on (`onIndicator`).
+    public var indicator: [String: @MainActor () -> String?] = [:]
+    /// Whether a finger holds a scroll indicator that is not the list's own (the list is then moved
+    /// from code, by design: the reader watch measures no layout shift then). The list's own
+    /// indicator the watch tells from the list's gesture.
+    public var indicatorHeld: [String: @MainActor () -> Bool] = [:]
+    public var onIndicator: (@MainActor (_ list: String, _ detail: String) -> Void)?
+    /// The places of the workspaces each list's pages show now (nil: every row it has).
+    public var pageWindow: [String: Range<Int>?] = [:]
+
     /// The rig scrolls the lists from code, which sets no dragging flag: while it runs, a list
     /// that moved in the last few frames counts as scrolling.
     public var codeDrivenScroll = false
@@ -18,17 +48,33 @@ public final class ListApplyProbe {
     public init() {}
 
     public func applied(_ list: String) {
+        orderSerial[list, default: 0] &+= 1
         onApply?(list)
     }
+
+    /// Moves each time a list applies a change or shows another order (`applied`, `orderChanged`):
+    /// what watches a list every frame reads its rows' order again only when this moved.
+    public private(set) var orderSerial: [String: Int] = [:]
+
+    /// The list showed another order outside an apply pass (a held order applied at rest).
+    public func orderChanged(_ list: String) {
+        orderSerial[list, default: 0] &+= 1
+    }
+
+    /// Each list's scroll view while it exists (the performance monitor finds the list by name).
+    public var listView: [String: @MainActor () -> AnyObject?] = [:]
 
     /// Named counts the list rig logs once a second and resets (cells configured, heights
     /// measured, inbox builds and updates, list body passes): what each live tick costs.
     public private(set) var counts: [String: Int] = [:]
     /// Set by the rig: the counts are kept only while it measures.
     public var counting = false
+    /// Set by the performance monitor: the counts are kept, and nothing else changes (`counting`
+    /// also makes an apply lay out inside its own timing).
+    public var tallying = false
 
     public func count(_ name: String, _ by: Int = 1) {
-        guard counting else { return }
+        guard counting || tallying else { return }
         counts[name, default: 0] += by
     }
 

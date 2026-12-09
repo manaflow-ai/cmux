@@ -4,7 +4,7 @@ import CmuxNextDesign
 import Testing
 
 /// A frame read inside a pass (`SidebarListView.withRowGeometry`) is the frame read outside one, for every row kind
-/// (group headers that reach over their rails, members, loose rows), and a width change inside a pass reads the
+/// (group headers, members, loose rows), and a width change inside a pass reads the
 /// geometry again (``SidebarRowGeometryTests``).
 @MainActor @Suite struct SidebarRowGeometryPassTests {
     @Test func aFrameInAPassIsTheFrameOutsideOne() throws {
@@ -16,9 +16,6 @@ import Testing
         let outside = rows.map { list.frame(for: $0) }
         let inside = list.withRowGeometry { rows.map { list.frame(for: $0) } }
         #expect(inside == outside)
-        let reaches = rows.map { list.railReach(for: $0) }
-        #expect(list.withRowGeometry { rows.map { list.railReach(for: $0) } } == reaches)
-        #expect(reaches.contains { $0 > 0 }, "no group header reaches over its rail")
     }
 
     @Test func aWidthChangeInsideAPassReadsTheNewWidth() throws {

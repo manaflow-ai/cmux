@@ -268,8 +268,9 @@ await requireBrowserLane("agent-pane-older-paging-return-keeps-rows.test.ts", as
 
     expect(back, "a scroll event brought the view back to following").toBeDefined();
     expect(back!.loadingOlder, "no older page in flight at the return").toBe(false);
-    // The frame shed: the client let go of its oldest records while the view followed.
-    expect(back!.heldAfter as number, "records held after the frame").toBeLessThan(back!.held as number);
+    // The turn's end shed: the client let go of its oldest records while the view followed. Not in the frame
+    // itself: a turn's end waits for the view to say what it draws over the fold (direct.ts `shedAfterFold`).
+    expect(shed.held, "records held after the turn's end").toBeLessThan(back!.held as number);
     expect(shed.following, "the view follows the latest row again").toBe(true);
     // None of the rows the reader saw at the latest row went with them.
     expect(shed.lost, "rows in view shed before the next render").toEqual([]);

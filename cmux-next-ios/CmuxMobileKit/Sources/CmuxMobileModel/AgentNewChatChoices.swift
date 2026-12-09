@@ -13,14 +13,21 @@ public struct AgentNewChatChoices: Hashable, Sendable {
     /// The harness the tab's chat starts on: the tab's own, else the Mac's default (acpmux
     /// `defaultHarness`, which the daemon's start of a tab that names none runs).
     public var harness: AgentHarnessChoice
+    /// Every agent the Mac lists, in its order (empty when built from one agent): the picker offers
+    /// the others too, each with its own models, as the Mac's composer picker lists every harness
+    /// (`ComposerPickers.tsx`), and a pick of another's model switches the chat's agent
+    /// (``switched(to:)``). One the Mac can't run now shows with the Mac's reason.
+    public var harnesses: [AgentHarnessChoice]
 
-    public init(harness: AgentHarnessChoice) {
+    public init(harness: AgentHarnessChoice, harnesses: [AgentHarnessChoice] = []) {
         self.harness = harness
+        self.harnesses = harnesses
     }
 
     /// The choices for a tab whose record names `harness` (nil or empty: the Mac's default), or nil
     /// when the Mac does not list that harness.
     public init?(catalog: AgentCatalog, harness id: String?) {
+        harnesses = catalog.harnesses
         if let id, !id.isEmpty {
             guard let named = catalog.harness(id) else { return nil }
             self.harness = named
@@ -28,6 +35,23 @@ public struct AgentNewChatChoices: Hashable, Sendable {
         }
         guard let mac = catalog.harnesses.first(where: \.isDefault) ?? catalog.defaultChoice else { return nil }
         self.harness = mac
+    }
+
+    /// The choices with `id` as the chat's agent, over the same list: what the first message starts
+    /// once the person picked another agent's model. nil when the Mac lists no such agent, or a
+    /// phone can't start it (its row shows the Mac's reason and picks nothing).
+    public func switched(to id: String) -> AgentNewChatChoices? {
+        guard let next = harnesses.first(where: { $0.id == id }), next.canStart else { return nil }
+        return AgentNewChatChoices(harness: next, harnesses: harnesses)
+    }
+
+    /// The agents other than the chat's, as the picker lists them below its own.
+    public var otherHarnesses: [AgentHarnessChoice] { harnesses.filter { $0.id != harness.id } }
+
+    /// The models the picker lists under another agent `other`: its current releases, as
+    /// ``models(_:)`` lists the chat's own (what a chat of it would start on).
+    public static func models(of other: AgentHarnessChoice) -> [AgentModelChoice] {
+        AgentNewChatChoices(harness: other).models(AgentChatStart())
     }
 
     /// The models the picker lists: the harness's current releases (acpmux `topModels`) that the

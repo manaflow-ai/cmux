@@ -6,6 +6,7 @@ import CmuxMobileModel
 import CmuxMobileNotifications
 import CmuxMobileScreenSharing
 import CmuxMobileSettings
+import CmuxSurfaceLatency
 import Foundation
 import OSLog
 import Observation
@@ -288,6 +289,11 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
     /// NotificationDelegateThreadTests fails if the handler leaves the main thread.
     public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                                    withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
+        // The `push_open` latency surface (OBSERVABILITY.md): the system stamps `date` when it delivers
+        // a notification, and a tap on the notification itself opens the app.
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            SurfaceLatencyReporter.shared.recordPushOpen(deliveredAt: response.notification.date)
+        }
         // Only Sendable values cross to the main actor.
         let content = response.notification.request.content
         let userInfo = content.userInfo

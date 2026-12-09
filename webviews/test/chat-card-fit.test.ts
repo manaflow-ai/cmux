@@ -41,7 +41,6 @@ await requireBrowserLane("chat-card-fit.test.ts", async () => {
     ["agent-pane.cloud-chat-hint", "line"],
     ["agent-pane.suggested-tasks", "open"],
     ["agent-pane.suggested-tasks", "single"],
-    ["agent-pane.prompt-coach", "card"],
     ["agent-pane.memory-offer", "diff"],
     ["agent-pane.preset-approval", "card"],
     ["agent-pane.queued-agent-messages", "eleven"],

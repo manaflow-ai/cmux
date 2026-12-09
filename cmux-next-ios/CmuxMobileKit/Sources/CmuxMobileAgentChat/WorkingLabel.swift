@@ -9,6 +9,8 @@ public struct WorkingLabel: View {
     var since: Date?
     var font: Font
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// In a frozen picture (`cmuxMobileDrawsStill`): no sweep and no clock, the time as it was drawn.
+    @Environment(\.cmuxMobileDrawsStill) private var still
 
     public init(_ text: String = "Working", since: Date? = nil, font: Font = .body) {
         self.text = text
@@ -18,22 +20,32 @@ public struct WorkingLabel: View {
 
     public var body: some View {
         HStack(spacing: 6) {
-            Shimmer(active: !reduceMotion) {
+            Shimmer(active: !reduceMotion && !still) {
                 Text(text).font(font)
             }
             if let since {
-                TimelineView(Self.elapsedSchedule(since: since)) { context in
-                    let _ = Self.noteRedraw()
-                    if let elapsed = Self.elapsedText(since: since, at: context.date) {
-                        Text(elapsed)
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.tertiary)
+                if still {
+                    // Read once, when the still is drawn: a picture has no clock.
+                    elapsed(since: since, at: Date())
+                } else {
+                    TimelineView(Self.elapsedSchedule(since: since)) { context in
+                        let _ = Self.noteRedraw()
+                        elapsed(since: since, at: context.date)
                             .contentTransition(.numericText())
                     }
                 }
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func elapsed(since: Date, at date: Date) -> some View {
+        if let elapsed = Self.elapsedText(since: since, at: date) {
+            Text(elapsed)
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(.tertiary)
+        }
     }
 
     /// The time after the label at `date`: nothing for the first 5 s, then "· 12s", "· 1m 5s".

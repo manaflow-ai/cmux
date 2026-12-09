@@ -51,13 +51,21 @@ final class TerminalComposerAlwaysUITests: XCTestCase {
                 let field = app.textViews["terminal.composer.field"]
                 field.tap()
                 XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "\(look) \(state): a tap on the field brings the keyboard")
+                // A draft outlives the app (`ComposerDraftStore`), so the other appearance's walk
+                // left "ls -la -h" for this tab and a cold start puts it back: start from an empty
+                // field, the caret at its end.
+                if let kept = field.value as? String, !kept.isEmpty {
+                    field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+                    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: kept.count))
+                }
                 field.typeText("ls -la")
                 XCTAssertEqual(field.value as? String, "ls -la", "\(look) \(state): the composer takes typing before the attach")
                 shoot(app.screenshot(), "\(look)-\(state)-typed")
                 // Sent while no session exists: it waits as keys typed while a terminal attaches
                 // do; no Mac comes in this demo, so past the hold (10 s) it is not sent, the
-                // page says so inline above the field (no banner, card or overlay), and the
+                // page says so in its top toast (never in the dock: Aziz, 2026-12-04), and the
                 // draft comes back to edit.
+                let dockBefore = (field: field.frame, control: app.buttons["terminal.key.control"].frame)
                 app.buttons["terminal.composer.send"].tap()
                 let notSent = app.descendants(matching: .any)["terminal.composer.notSent"]
                 let control = app.buttons["terminal.key.control"]
@@ -67,14 +75,19 @@ final class TerminalComposerAlwaysUITests: XCTestCase {
                     mark.name = "\(look)-\(state)-notsent-frames"
                     mark.lifetime = .keepAlways
                     add(mark)
-                    // Inline in the dock: between the key row and the field, not over the page.
-                    XCTAssertGreaterThanOrEqual(notSent.frame.minY, control.frame.maxY - 0.5,
-                                                "\(look) \(state): the not-sent mark sits below the key row")
-                    XCTAssertLessThanOrEqual(notSent.frame.maxY, field.frame.minY + 0.5,
-                                             "\(look) \(state): the not-sent mark sits above the field")
+                    // The top toast, not the dock: above the key row, in the screen's top third,
+                    // and the key row and the field stay where they were.
+                    let window = app.windows.firstMatch.frame
+                    XCTAssertLessThan(notSent.frame.maxY, control.frame.minY,
+                                      "\(look) \(state): the not-sent note sits above the key row, not in the dock")
+                    XCTAssertLessThan(notSent.frame.minY, window.minY + window.height / 3,
+                                      "\(look) \(state): the not-sent note is the top toast")
+                    XCTAssertEqual(field.frame.minY, dockBefore.field.minY, accuracy: 0.5,
+                                   "\(look) \(state): the field kept its place")
+                    XCTAssertEqual(control.frame.minY, dockBefore.control.minY, accuracy: 0.5,
+                                   "\(look) \(state): the key row kept its place")
                     let marked = app.screenshot()
                     shoot(marked, "\(look)-\(state)-notsent")
-                    let window = app.windows.firstMatch.frame
                     let dock = control.frame.union(field.frame).offsetBy(dx: -window.minX, dy: -window.minY)
                     if let crop = try? Self.crop(marked.image, to: CGRect(x: 0, y: dock.minY - 12, width: window.width, height: dock.height + 24)
                         .intersection(CGRect(origin: .zero, size: window.size))) {

@@ -129,6 +129,14 @@ with a TTL, rotated through an `ext` message), swaps in the platform's credentia
 the call upstream and streams the answer back unchanged. It meters each call (requests, input, output and cached
 tokens, by model and thread), which is what the usage page shows.
 
+A Claude chat with no login of its own runs on the models the person's cmux plan includes (cmux NEXT Plus, Pro and
+Max, on by default): the cmux bridge hands the control plane the signed-in cmux account's short-lived token
+(`model-route` `account.token`, on each mint; memory only, per person), and the route sends the call to the cmux
+platform's model router (`CLOUD_TS_INCLUDED_UPSTREAM`, `<platform>/v1/inference`) as that person, with Claude
+Code's model named the router's way (Opus is Claude Opus, Haiku the fast model, any other the default). The router
+admits the team by its plan, counts the plan's credits and answers 402 once they are used; the route records the
+call `included`. `GET /v1/model-route/included` reads the plan's credits.
+
 ### Edge runtime
 
 `server/control/src/runtime.ts` is the seam between the core and where it runs: timers and `waitUntil`. With

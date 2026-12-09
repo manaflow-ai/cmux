@@ -68,12 +68,15 @@ private func runReconnects(drops target: Int, seed: UInt64) -> ReconnectRun {
     func handle(_ event: LinkMachine.Event) {
         let before = machine.phase
         let generation = machine.generation
+        // An earlier dial racing the current one (``LinkMachine/racing``) is not stale: the
+        // first of the two to land is the link.
+        let racing = machine.racing
         let effects = machine.handle(event)
         run.trace.add(clock.now.tickMilliseconds)
         run.trace.add(phaseCode(machine.phase))
         switch event {
         case .dialSucceeded(let gen, _), .dialFailed(let gen, _), .retryDue(let gen), .linkDropped(let gen, _), .probeFailed(let gen, _):
-            if gen != generation {
+            if gen != generation, gen != racing {
                 run.staleIgnored += 1
                 if machine.phase != before { run.staleChangedPhase += 1 }
             }
@@ -156,8 +159,10 @@ private func runReconnects(drops target: Int, seed: UInt64) -> ReconnectRun {
             // Noise during the outage: the app backgrounds and resumes, presence blips.
             if random.chance(0.2) {
                 let away = random.duration(Duration.zero...outage)
+                let gone = random.duration(Duration.seconds(1)...(.seconds(600)))
                 clock.schedule(.machine(.background), after: away)
-                clock.schedule(.machine(.resume), after: away + random.duration(Duration.seconds(1)...(.seconds(600))))
+                // The coordinator says how long the app was away; a resume without it redials.
+                clock.schedule(.machine(random.chance(0.5) ? .resumed(after: gone) : .resume), after: away + gone)
             }
             if random.chance(0.1) { clock.schedule(.machine(.macSignaled), after: random.duration(Duration.zero...outage)) }
             clock.schedule(.networkUp, after: outage)

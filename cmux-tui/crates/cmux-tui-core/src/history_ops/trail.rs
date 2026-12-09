@@ -315,7 +315,7 @@ fn change<T>(
         ) {
             Ok(_) => {
                 if revision == 0 && adopted > 0 {
-                    log(mux, format!("adopted the app's older history.trail ({adopted} entries)"));
+                    note(mux, format!("adopted the app's older history.trail ({adopted} entries)"));
                 }
                 return Ok(answer);
             }
@@ -407,7 +407,7 @@ pub(super) fn record(
     let (machine, tab) = place(&location);
     let what = format!("window {window} machine {machine} tab {tab} at_ms {at_ms} jump {jump}");
     if flag("incognito")? {
-        log(mux, format!("dropped (incognito, never stored): {what}"));
+        note(mux, format!("dropped (incognito, never stored): {what}"));
         return Ok((json!({"recorded": false}), false));
     }
     let (id, changed, rule) = change(mux, key, actor, |document| {
@@ -417,16 +417,25 @@ pub(super) fn record(
     })
     .map_err(|error| super::store_failed(OPERATION, format!("{error:#}")))?;
     let outcome = if changed { "accepted" } else { "unchanged" };
-    log(mux, format!("{outcome} location:{id} ({rule}): {what}"));
+    note(mux, format!("{outcome} location:{id} ({rule}): {what}"));
     Ok((json!({"id": format!("location:{id}"), "recorded": changed}), changed))
 }
 
 /// One line of the trail's failure log (cx-hnmbt.14) in the daemon log
-/// (the owner's client log): each `history.trail.record` accept, drop or
-/// refusal with the step rule or reason. Places are machine and tab ids,
+/// (the owner's client log) for a `history.trail.record` that was refused,
+/// with the reason; a step that went as it should is a [`note`]. Places are machine and tab ids,
 /// never titles or paths.
 pub(crate) fn log(mux: &Mux, message: impl std::fmt::Display) {
     mux.report_internal_diagnostic(format!("{}: {message}", super::TRAIL_RECORD_OPERATION));
+}
+
+/// One line of the trail's log for a step that went as it should (accepted,
+/// unchanged, replayed, an incognito step left out, the older document
+/// adopted): a routine record, below the warnings in the owner's client log.
+/// One accepted step per settled focus was 93% of that log's lines, all at
+/// WARN, when every line of the trail went through [`log`].
+pub(crate) fn note(mux: &Mux, message: impl std::fmt::Display) {
+    mux.report_internal_note(format!("{}: {message}", super::TRAIL_RECORD_OPERATION));
 }
 
 /// The entry ids of `location:<n>` ids (others are not trail ids).

@@ -291,7 +291,7 @@ CmuxMobileRoot
 Pushed full-screen surfaces (a workspace and its tabs, Agent chat, Terminal, Browser, File preview,
 Diff viewer, a Home conversation) hide the tab bar. Composer screens never show a tab bar under
 the composer (Messages and every AI app agree: a conversation owns the bottom edge). One source of
-truth decides it: `ShellModel.showsTabBar(on:)` (anything pushed on Home, Workspaces or the Feed
+truth decides it: `ShellModel.showsTabBar(on:layout:)` (anything pushed on Home, Workspaces or the Feed
 hides it; Settings pages keep it), applied per tab by `TabBarVisibility`. Pushed screens never set
 it themselves: SwiftUI drops a pushed screen's hide when one update selects a tab and pushes on it
 (a link, a notification tap, the launch restore).
@@ -701,9 +701,16 @@ and code boxes would vanish:
    the email parses).
 2. Step "Code" (push within the sheet, horizontal slide): "Check your email", "Enter the code we
    sent to name@example.com." Six boxes, each 48 x 56, radius 12, `surfaceRaised`, `title2`
-   mono digits, 8 pt gaps, centered; a hidden `TextField` with `.textContentType(.oneTimeCode)`
-   drives them (Mail autofill works). Focused box: 2 pt `label` stroke. Auto-submits on the 6th
-   digit. Invalid: `shake` + `.error` haptic + boxes clear. "Resend code" `TextCTA` disabled with
+   mono digits, 8 pt gaps, centered; an invisible `UITextField` laid over them with
+   `.textContentType(.oneTimeCode)` drives them (Mail autofill works). Focused box: 2 pt `label`
+   stroke. Paste (Aziz 2026-12-05): a hold on the boxes shows the system edit menu with Paste only;
+   under the empty boxes, 16 pt down, the system `PasteButton` (capsule, icon and title; iOS draws
+   them white, so its fill is `neutralAccent` in light and `surfaceRaised` in dark), which fades
+   out once a character is in and keeps its place. A pasted whole code ("Your code is FWT88N") replaces the boxes, and so does the
+   keyboard's autofilled code; Command-V and VoiceOver's Edit rotor paste the same way. The pasteboard is read only on the person's Paste,
+   never on appear, so iOS never asks "Allow Paste". Auto-submits on the 6th character, typed,
+   pasted or autofilled. The step scrolls at large text sizes. Invalid: `shake` + `.error`
+   haptic + boxes clear. "Resend code" `TextCTA` disabled with
    a 30 s countdown ("Resend in 0:24"). "Use a different email" goes back.
    (Same box component as pairing, 5.6, with a 4+4 layout there.)
 
@@ -769,7 +776,8 @@ After the last planned page: Shell, Home tab, with a one-time crossfade (`gentle
    On detection: corners animate to the code bounds (`snappy`), `.success` haptic, then pair.
 3. Manual (sheet `.medium`, `chatgpt-09-codex-pair-manual`): "Pair manually", "Enter the code
    shown on your Mac.", 4 + 4 boxes (42 x 52 each, 6 pt gaps, a `label3` dash between groups),
-   uppercase alphanumerics excluding 0/O/1/I; paste fills all. Primary "Pair" disabled until 8.
+   uppercase alphanumerics excluding 0/O/1/I; paste fills all (the hold's Paste and the Paste
+   button, as in 5.4; "ABCD-EFGH" fills ABCDEFGH). Primary "Pair" disabled until 8.
 4. Pairing in progress: primary shows a spinner; success: sheet dismisses, the new Mac row
    appears in Workspaces with `snappy`, toast "Paired with <Mac name>".
 5. Failure: inline `danger` footnote under the boxes ("That code expired. Get a new one on your
@@ -987,6 +995,9 @@ in the available area (above the composer when one exists): symbol 28 pt `label`
     with Wake-on-LAN" (when supported, future) / "Retry".
   - Recovered: `checkmark` + "Connected" for 1.5 s then hides.
   Enter/exit: move from y - 12 + opacity, `snappy`. Never more than one banner.
+  It takes its room, never covers (T40): a list at its top moves down by the banner's height and
+  back when it goes, so the first header and row stay readable at every type size up to AX5; a
+  list scrolled into its rows does not move.
 - Stale data: lists keep the last snapshot visible with rows at full opacity; a `meta` "Updated
   2m ago" appears in the section header. Composers disable (4.3) with the reason.
 - Terminal: on disconnect the surface dims to 60% under a centered `FailureCard`-style glass
@@ -994,6 +1005,11 @@ in the available area (above the composer when one exists): symbol 28 pt `label`
   (no local replay).
 - Toasts (`CmuxMobileToast`): glass capsule at the top under the toolbar, `footnote` text, optional
   leading symbol, 3 s, swipe up to dismiss; one at a time, newest replaces.
+- Toast symbols (T64): a toast, banner or page notice that says something went wrong or can't be
+  done leads with the outline `exclamationmark.triangle` (`ToastSymbol.warning`, read "Warning" by
+  VoiceOver): a failed send or request, a tab or workspace closed on the Mac, a Mac that can't be
+  reached. A state keeps its own symbol (`wifi.slash`, the Mac's offline reason, `stop.circle` for
+  an ended shell), and so do a success (`checkmark`) and a pointer to a next step (`desktopcomputer`).
 
 ---
 

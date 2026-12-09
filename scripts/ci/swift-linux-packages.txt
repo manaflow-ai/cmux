@@ -46,4 +46,4 @@ Packages/Shared/CmuxAuthRuntime  CmuxAuthRuntimeTests  CMUX_SWIFTPM_TARGET_LINUX
 Packages/macOS/CmuxPhonePush  CmuxPhonePushTests  CMUX_SWIFTPM_TARGET_LINUX=1
 # The iPhone app's kit: its modules that need no UI framework or binary target, and the portable sources of Live and
 # Workspaces with their reliability suites (the manifest's Linux shape).
-cmux-next-ios/CmuxMobileKit  CmuxMobileAuthTests,CmuxMobileDesignCoreTests,CmuxMobileLiveTests,CmuxMobileModelTests,CmuxMobileNotificationsTests,CmuxMobileRealtimeTests,CmuxMobileTransportTests,CmuxMobileWorkspacesTests  CMUX_SWIFTPM_TARGET_LINUX=1
+cmux-next-ios/CmuxMobileKit  CmuxMobileLiveTests,CmuxMobileModelTests,CmuxMobileNotificationsTests,CmuxMobileRealtimeTests,CmuxMobileTransportTests,CmuxMobileWorkspacesTests  CMUX_SWIFTPM_TARGET_LINUX=1

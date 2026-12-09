@@ -73,7 +73,7 @@ public final class CmuxMobileAuthModel {
     public let buildSpace: CMUXBuildSpaceState
     /// Where Create Team goes (``TeamCreationRoute``): the cmux team API for production accounts.
     @ObservationIgnored let teamCreationRoute: TeamCreationRoute
-    /// The cmux web origin account deletion goes to (`AuthConfig.apiBaseURL`):
+    /// The account Worker account deletion goes to (`AuthConfig.accountDeletionBaseURL`):
     /// `DELETE /api/account` and its pre-delete `GET /api/account/deletion-check`.
     @ObservationIgnored let accountAPIBase: URL?
     /// DEBUG `CMUX_MOBILE_BILLING_ORIGIN`: the cmux web origin for App Store plans in a
@@ -224,7 +224,7 @@ public final class CmuxMobileAuthModel {
             mobileServiceBase: apiBase
         )
         let model = CmuxMobileAuthModel(coordinator: coordinator, stack: stack, apiBase: apiBase,
-                                        teamCreationRoute: teamCreationRoute, accountAPIBase: URL(string: config.apiBaseURL),
+                                        teamCreationRoute: teamCreationRoute, accountAPIBase: URL(string: config.accountDeletionBaseURL),
                                         isMock: false, stackProjectID: config.stack.projectId,
                                         billingOriginOverride: isDebug ? environment["CMUX_MOBILE_BILLING_ORIGIN"] : nil,
                                         buildSpace: buildSpace)
@@ -426,6 +426,8 @@ public final class CmuxMobileAuthModel {
         errorMessage = nil
         defer { busyProvider = nil }
         if isMock {
+            // As long as the provider's sheet and the token exchange would take (the row's spinner shows).
+            await mockRecordingPause()
             mockSignedIn = true
             return true
         }
@@ -468,8 +470,8 @@ public final class CmuxMobileAuthModel {
         try await coordinator?.verifyCode(code)
     }
 
-    /// DEBUG mock only, `CMUX_MOBILE_MOCK_AUTH_DELAY=SECONDS`: the email code's send and check take
-    /// that long, so a recording can film their buttons' and fields' spinners. Recording pace, not
+    /// DEBUG mock only, `CMUX_MOBILE_MOCK_AUTH_DELAY=SECONDS`: the email code's send and check, and a
+    /// provider row's sign-in, take that long, so a recording can film their buttons' and fields' spinners. Recording pace, not
     /// synchronization (as `CMUX_MOBILE_MOCK_TEAMS_DELAY`).
     private func mockRecordingPause() async {
         #if DEBUG
@@ -687,7 +689,9 @@ public final class CmuxMobileAuthModel {
     /// `purgeServiceData` first (the mobile service forgets this account's
     /// devices, push tokens and preferences, PROTOCOL.md `DELETE /v1/me`),
     /// then the Stack account through cmux's account deletion, as in the main
-    /// cmux app, then a local sign-out.
+    /// cmux app, then a local sign-out. The account Worker answers once it has
+    /// accepted the deletion (the account is blocked from then on) and deletes
+    /// everything in the seconds after, so the sign-out does not wait for it.
     public func deleteAccount(purgeServiceData: (@MainActor () async throws -> Void)?) async throws {
         if isMock {
             await signOut()
@@ -704,7 +708,12 @@ public final class CmuxMobileAuthModel {
         }
         do {
             let result = try await coordinator.deleteAccount()
-            authModelLog.info("account deleted (\(result == .completed ? "complete" : "cleanup pending", privacy: .public))")
+            let outcome = switch result {
+            case .scheduled: "accepted, deleting"
+            case .completed: "complete"
+            case .completedWithIncompleteServerCleanup: "cleanup pending"
+            }
+            authModelLog.info("account deletion \(outcome, privacy: .public)")
         } catch let error as AccountDeletionRequestError {
             authModelLog.error("account deletion failed: \(String(describing: error), privacy: .public)")
             switch error {

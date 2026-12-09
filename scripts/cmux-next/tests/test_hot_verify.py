@@ -757,11 +757,29 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(fleet({"Rust the app links (FFI): the app's release is not the change's": ["pin.json"]}))
         self.assertTrue(fleet({"Rust the app links (FFI), in the commits the app lacks": ["lib.rs"]}))
         self.assertTrue(fleet({"web ABI": ["the change's web needs ABI 5, the app has 4"]}))
+        # cmux#78616: a bundled helper's source the app builds from Native/ (optchat-chief's inspector page).
+        self.assertTrue(fleet({"Swift, resources or manifests": ["Native/OptChat/optchat-chief/inspector/index.html"]}))
+        self.assertTrue(fleet({"Swift, resources or manifests": ["Native/DiffSidecar/src/lib.rs"]}))
+        self.assertFalse(fleet({"Swift, resources or manifests": ["Native/OptChat/run.sh"]}))
         # What changes what the app is, or has no NIGHTLY before, stays a build.
         self.assertFalse(fleet({"Swift, resources or manifests": ["Resources/Info.plist"]}))
         self.assertFalse(fleet({"Swift, resources or manifests": ["Resources/cmux.entitlements"]}))
         self.assertFalse(fleet({"Swift": ["App.swift"], "unrelated history": ["x"]}))
         self.assertFalse(fleet({"Swift": []}))
+
+    def test_a_fleet_app_covers_a_regenerated_web_bundle_output(self):
+        def fleet(build):
+            return hv.can_build_swift_app({"needs_build": True, "build": build})
+
+        # 2026-12-09, cmux#78596's plan: only the regenerated Chief inspector page, which every app build rebuilds
+        # (web-bundle-key.py OUTPUTS); it was refused a look, so cmux/ui-proof stayed pending.
+        page = "Native/OptChat/optchat-chief/inspector/index.html"
+        self.assertIn(page, hv.web_bundle_outputs())
+        self.assertTrue(fleet({"Swift, resources or manifests": [page]}))
+        self.assertTrue(fleet({"Swift, resources or manifests": ["Resources/markdown-viewer/webviews-app/index.html"]}))
+        # A neighbour of an output is not one, and an app-defining file beside the page still needs a build.
+        self.assertFalse(fleet({"Swift, resources or manifests": ["Native/OptChat/optchat-chief/inspector/x.sh"]}))
+        self.assertFalse(fleet({"Swift, resources or manifests": [page, "Resources/Info.plist"]}))
 
     def test_fleet_zip_fallback_preserves_app_archive_with_ditto(self):
         for code in (3, 1):
@@ -1005,11 +1023,108 @@ class PlanTest(unittest.TestCase):
         stops = self.assert_run_app_case(swift=False, kept=True, running=True)
         self.assertEqual(stops, [])
 
+    def test_a_second_run_into_a_running_copy_with_nothing_to_put_in_keeps_it_running(self):
+        stops = self.assert_run_app_case(swift=False, kept=True, running=True, nothing=True)
+        self.assertEqual(stops, [])
+
     def test_a_second_run_into_a_stopped_copy_stops_and_launches_as_before(self):
         stops = self.assert_run_app_case(swift=False, kept=True, running=False)
         self.assertEqual(len(stops), 1)
 
-    def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False):
+    def test_a_second_run_into_a_stopped_copy_with_nothing_to_put_in_launches_it(self):
+        stops = self.assert_run_app_case(swift=False, kept=True, running=False, nothing=True)
+        self.assertEqual(len(stops), 1)
+
+    def test_run_applies_rust_into_stopped_copy_before_launch(self):
+        app = self.fake_app(self.fx.base)
+        head = self.fx.change({"cmux-tui/crates/cmux-tui/src/lib.rs": "pub fn changed() {}\n"})
+        order = []
+        tmp = self.tmp.name
+
+        class FakeSide:
+            def __init__(self, name):
+                self.name = name
+
+            def exists(self):
+                return False
+
+            def run(self, *args, **kwargs):
+                order.append(("side", args[0]))
+                return "try-test: pid 123" if args[0] == "launch" else ""
+
+            def remember(self, **fields):
+                order.append(("remember", fields["try_layers"]))
+
+            def socket(self):
+                return "/tmp/try-test.sock"
+
+            def app(self):
+                return Path(tmp) / "try-test.app"
+
+            def stop(self, keep_dev_server_of=None):
+                order.append(("stop",))
+                return []
+
+        def fake_apply_rust(rules, planned, src_tree, side, scratch, given=None, head_binary=None,
+                            restart_acpmux=True):
+            order.append(("apply_rust", restart_acpmux))
+            return {"how": "published tree build", "acpmux_left_on_old_build": []}
+
+        with unittest.mock.patch.object(hv, "Side", FakeSide), \
+                unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo), \
+                unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
+                unittest.mock.patch.object(hv, "apply_rust", side_effect=fake_apply_rust), \
+                unittest.mock.patch.object(hv, "control_socket", return_value="/tmp/try-test.sock"), \
+                unittest.mock.patch.object(hv.sys, "platform", "darwin"):
+            code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app),
+                                  "--repo", str(self.fx.repo), "--side", "try-test")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(order, [
+            ("side", "make"),
+            ("remember", ["rust"]),
+            ("apply_rust", False),
+            ("side", "launch"),
+        ])
+
+    def test_run_does_not_launch_when_pre_launch_rust_apply_fails(self):
+        app = self.fake_app(self.fx.base)
+        head = self.fx.change({"cmux-tui/crates/cmux-tui/src/lib.rs": "pub fn broken() {}\n"})
+        launched = []
+        tmp = self.tmp.name
+
+        class FakeSide:
+            def __init__(self, name):
+                self.name = name
+
+            def exists(self):
+                return False
+
+            def run(self, *args, **kwargs):
+                if args[0] == "launch":
+                    launched.append(args)
+                return ""
+
+            def remember(self, **fields):
+                pass
+
+            def app(self):
+                return Path(tmp) / "try-test.app"
+
+            def stop(self, keep_dev_server_of=None):
+                return []
+
+        with unittest.mock.patch.object(hv, "Side", FakeSide), \
+                unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo), \
+                unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
+                unittest.mock.patch.object(hv, "apply_rust", side_effect=hv.LookError("no published daemon")), \
+                unittest.mock.patch.object(hv.sys, "platform", "darwin"):
+            code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app),
+                                  "--repo", str(self.fx.repo), "--side", "try-test")
+        self.assertEqual(code, hv.EXIT_FAILED)
+        self.assertEqual(launched, [])
+        self.assertIn("no published daemon", text)
+
+    def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False, nothing=False):
         app = self.fake_app(self.fx.base)
         abi = app / hv.hot().APP_ABI
         abi.parent.mkdir(parents=True, exist_ok=True)
@@ -1017,7 +1132,8 @@ class PlanTest(unittest.TestCase):
         files = {"webviews/src/app.tsx": "export const title = 'new'\n"}
         if swift:
             files["Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift"] = "struct App { let x = 4 }\n"
-        head = self.fx.change(files)
+        head = self.fx.base if nothing else self.fx.change(files)
+        layers = [] if nothing else ["web"]
         built = Path(self.tmp.name) / "cmux DEV.app"
         (built / "Contents").mkdir(parents=True)
         calls = []
@@ -1033,7 +1149,7 @@ class PlanTest(unittest.TestCase):
 
             def state(self):
                 return {"try_from": kept_from or str(app), "try_app": hv.app_info(app), "try_label": "cmux try-test",
-                        "try_layers": ["web"]}
+                        "try_layers": layers}
 
             def run(self, *args, **kwargs):
                 calls.append(args)
@@ -1087,8 +1203,8 @@ class PlanTest(unittest.TestCase):
             self.assertNotIn("make", [c[0] for c in calls])
             self.assertNotIn("remove", [c[0] for c in calls])
             self.assertEqual(calls[0][0], "remember")
-            self.assertEqual(calls[0][1]["try_layers"], ["web"])
-            apply_web.assert_called_once()
+            self.assertEqual(calls[0][1]["try_layers"], layers)
+            self.assertEqual(apply_web.call_count, 0 if nothing else 1)
         elif kept:
             self.assertFalse(result["copy_reused"])
             self.assertEqual(result["remade_because"], "another golden app")
@@ -1100,6 +1216,11 @@ class PlanTest(unittest.TestCase):
             apply_web.assert_called_once()
             self.assertFalse(scratch_paths[0].exists())
         return stops
+
+    def test_look_takes_a_prebuilt_fleet_app(self):
+        src = Path(hv.__file__).read_text()
+        self.assertIn('"--prebuilt-fleet-app"', src)
+        self.assertIn('args.prebuilt_fleet_app', src)
 
     def test_run_needs_an_app(self):
         code, _ = self.cli("run", "--source", f"dir:{self.fx.repo}", "--app", hv.NO_APP, "--repo", str(self.fx.repo),
@@ -1306,6 +1427,8 @@ class PublishedPullRequestWebTest(unittest.TestCase):
         planned = {"head": self.HEAD, "pr": 62289}
 
         def run(argv, **_kw):
+            if "ls-remote" in argv:
+                return subprocess.CompletedProcess(argv, origin_exit, "", "")
             if "merge-base" in argv:
                 return subprocess.CompletedProcess(argv, 1, "", "")
             if "log" in argv:
@@ -1316,28 +1439,38 @@ class PublishedPullRequestWebTest(unittest.TestCase):
         side.name = "side"  # the pooled web tree's folder (web_checkout's pool)
         with unittest.mock.patch.object(hv, "published_web_key", return_value=None), \
                 unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
-                unittest.mock.patch.object(hv, "git", return_value=""), \
                 unittest.mock.patch.object(hv, "base_tip", return_value="origin/feat-cmux-next"), \
                 unittest.mock.patch.object(hv, "web_checkout", return_value=Path("/tree")), \
                 unittest.mock.patch.object(hv, "free_port", return_value=1), \
                 unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
-            done = hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/nonexistent"))
-        self.assertEqual(done["how"], "dev server")
+            for origin_exit in (0, 128):
+                with self.subTest(origin_exit=origin_exit):
+                    done = hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/nonexistent"))
+                    self.assertEqual(done["how"], "dev server")
 
-    def test_a_head_of_a_pr_not_on_the_base_still_stops(self):
+    def test_untrusted_head_distinguishes_failed_origin_query_from_no_branches(self):
         planned = {"head": self.HEAD, "pr": 62289}
 
         def run(argv, **_kw):
+            if "ls-remote" in argv:
+                return subprocess.CompletedProcess(argv, origin_exit, "", origin_stderr)
             return subprocess.CompletedProcess(argv, 1 if "merge-base" in argv else 0, "", "")
 
         side = unittest.mock.Mock(env=lambda: {})
         with unittest.mock.patch.object(hv, "published_web_key", return_value=None), \
                 unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
-                unittest.mock.patch.object(hv, "git", return_value=""), \
                 unittest.mock.patch.object(hv, "base_tip", return_value="origin/feat-cmux-next"), \
+                unittest.mock.patch.object(hv, "web_checkout") as web_checkout, \
                 unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
-            with self.assertRaises(hv.LookError):
-                hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/nonexistent"))
+            for origin_exit, origin_stderr, reason in (
+                (0, "", "is on no branch of origin"),
+                (128, "fatal: could not read from private origin", "could not list origin branches"),
+            ):
+                with self.subTest(origin_exit=origin_exit):
+                    with self.assertRaisesRegex(hv.LookError, reason) as error:
+                        hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/nonexistent"))
+                    self.assertNotIn("private origin", str(error.exception))
+            web_checkout.assert_not_called()
 
     def test_stop_ends_a_dev_server_still_starting_before_server_off(self):
         side = hv.Side("t")

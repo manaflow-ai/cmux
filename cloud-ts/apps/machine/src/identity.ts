@@ -18,3 +18,13 @@ export function controlIdentity(env: Record<string, string | undefined> = proces
   if (controlUrl && machineId && token) return { controlUrl, machineId, token };
   throw new Error("this machine does not know its control plane yet (no boot file)");
 }
+
+/**
+ * The control plane's HTTP base this machine's socket address names: `wss://host/<mount>/v1/machine/<team>` gives
+ * `https://host/<mount>`. A hosted control plane is mounted under a path of its host, so the host alone is not it.
+ */
+export function controlHttpBase(controlUrl: string): string {
+  const u = new URL(controlUrl);
+  const at = u.pathname.indexOf("/v1/machine");
+  return `${u.protocol === "wss:" ? "https:" : "http:"}//${u.host}${at > 0 ? u.pathname.slice(0, at) : ""}`;
+}

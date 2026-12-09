@@ -4,6 +4,7 @@ import {
   cloudV2MoveOf,
   cloudV2MoveReason,
   cloudV2Mover,
+  cloudV2PlaceOf,
   cloudV2PlaceState,
   cloudV2Retry,
   cloudV2SetMode,
@@ -185,4 +186,19 @@ test("the machine row's move asks the bridge first, and the app only for a move 
   await Promise.resolve();
   await Promise.resolve();
   expect(app).toEqual([["action.run", "cloudBringBack"]]);
+});
+
+test("a chat its caller knows is the bridge's never reads the app's place", () => {
+  resetCloudV2Place();
+  const appPlace = { mode: "local", at: "local", modes: ["local", "auto", "cloud"] } as unknown as Parameters<
+    typeof cloudV2PlaceOf
+  >[0];
+  // Nothing told to this module (no mover, no chat): the app's place for a chat of this computer...
+  expect(cloudV2PlaceOf(appPlace, "b1", false)).toBe(appPlace);
+  // ...and Cloud, with nothing to pick, for one the caller says is the bridge's.
+  expect(cloudV2PlaceOf(appPlace, "b1", false, { onBridge: true })).toEqual({ mode: "cloud", at: "cloud", modes: [] });
+  // The bridge's word of a moved chat rides along.
+  expect(
+    cloudV2PlaceOf(appPlace, "b1", false, { onBridge: true, moved: { place: "local", policy: "here" } }),
+  ).toMatchObject({ mode: "local", at: "local", modes: ["local", "cloud"] });
 });

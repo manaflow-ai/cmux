@@ -15,9 +15,7 @@ async function render(client = new MockChiefContact()) {
   const element = document.createElement("div");
   document.body.append(element);
   const root = createRoot(element);
-  await act(async () =>
-    root.render(<ChiefContactSheet service={client} mascot="data:image/png;base64," onClose={() => {}} />),
-  );
+  await act(async () => root.render(<ChiefContactSheet service={client} onClose={() => {}} />));
   await settle();
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
   return {

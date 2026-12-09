@@ -1,6 +1,6 @@
 import { useParams, useRouterState, useSearch } from "@tanstack/react-router";
 import { foldedInto, shownSection } from "../categories";
-import { useSettingsRouter, useSettingsState } from "../context";
+import { useDevBuild, useSettingsRouter } from "../context";
 import type { SettingsSearch } from "../router";
 import { resolveSettingsLink } from "../settingsLinks";
 import { SectionView } from "./SectionView";
@@ -24,9 +24,9 @@ export function SectionRoute() {
       return state?.__TSR_key ?? routerState.location.href;
     },
   });
-  const state = useSettingsState();
+  const devBuild = useDevBuild();
   const link = resolveSettingsLink(section, search.focus);
-  const shown = shownSection(link.section, state.host?.dev_build === true);
+  const shown = shownSection(link.section, devBuild);
   // A folded category (MCP Servers on Agents) keeps its focus, card and target: its page draws them.
   const same = shown === link.section || foldedInto(link.section) === shown;
   return (

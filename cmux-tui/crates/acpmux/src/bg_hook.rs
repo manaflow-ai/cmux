@@ -727,6 +727,9 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
     if input.get("tool_name").and_then(Value::as_str) != Some("Bash") {
         return None;
     }
+    if auto_mode::on(&input) {
+        return auto_mode::answer(home, session, &input);
+    }
     let self_words = || {
         let this = crate::self_command::SelfCommand::current()
             .unwrap_or_else(|_| crate::self_command::SelfCommand::new("acpmux".into(), Vec::new()));
@@ -974,6 +977,9 @@ fn edit_keys<R>(
 ) -> std::io::Result<R> {
     Err(std::io::Error::other("no denied-calls file off unix"))
 }
+
+#[path = "bg_hook_auto_mode.rs"]
+mod auto_mode;
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "bg_hook_tests.rs"]

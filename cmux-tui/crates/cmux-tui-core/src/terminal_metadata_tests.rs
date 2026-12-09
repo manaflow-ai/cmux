@@ -623,3 +623,65 @@ fn cmux_next_terminal_notification_osc9_progress_text_is_still_retained() {
     assert_eq!(metadata.osc_progress(), "4;1;50");
     assert!(notes(&mut metadata).is_empty());
 }
+
+/// A holder prologue hands the adopting daemon the shell's state, which the screen replay cannot
+/// carry (2026-12-06: no adopted shell was at a prompt, so none could be parked). Only the
+/// prologue's start is read for it; the shell's own output never sets it.
+#[test]
+fn a_prologue_hands_on_the_prompt_and_the_shells_own_output_cannot() {
+    use crate::terminal_activity::ShellActivitySnapshot as State;
+    let state = State { prompt_since_ms: Some(1_000), ..Default::default() };
+    let osc = state.osc().expect("a prompt is state to hand on");
+    assert_eq!(osc, b"\x1b]7578;p=1000\x1b\\");
+    let prologue = [osc.as_slice(), b"$ screen replay\r\n"].concat();
+    let (handed, rest) = State::take_from_prologue(&prologue, Some(5_000));
+    assert_eq!(handed, Some(state));
+    assert_eq!(rest, b"$ screen replay\r\n", "the replay goes on without it");
+
+    let mut adopted = TerminalMetadata::default();
+    adopted.observe_output(rest);
+    assert!(adopted.restore_handed_shell_state(state));
+    assert_eq!(adopted.activity.prompt_since(), Some(1_000));
+
+    // A command that runs hands on its start; it wins over a prompt, as `at_prompt` says.
+    let busy = State {
+        busy_since_ms: Some(2_000),
+        interactive: true,
+        prompt_since_ms: Some(1),
+        ..Default::default()
+    };
+    let (handed, _) = State::take_from_prologue(&busy.osc().unwrap(), Some(5_000));
+    assert_eq!(handed, Some(State { prompt_since_ms: None, ..busy }));
+
+    // The shell's own output: no OSC 7578 there sets anything.
+    let mut live = TerminalMetadata::default();
+    live.observe_output(&osc);
+    assert_eq!(live.activity.prompt_since(), None, "a program cannot fake a prompt");
+    // And once the shell's own marks are in the stream, a handed state is older.
+    live.observe_output(b"\x1b]133;C\x07");
+    let running = live.activity.snapshot();
+    assert!(!live.restore_handed_shell_state(state));
+    assert_eq!(live.activity.snapshot(), running);
+}
+
+#[test]
+fn a_shell_state_osc_takes_only_what_osc_writes() {
+    use crate::terminal_activity::ShellActivitySnapshot as State;
+    assert_eq!(State::parse_osc(b"p=20000", Some(10_000)).unwrap().prompt_since_ms, Some(10_000));
+    assert_eq!(
+        State::parse_osc(b"p=20000", None).unwrap().prompt_since_ms,
+        Some(20_000),
+        "no clock: kept as handed, never 0"
+    );
+    assert_eq!(State::parse_osc(b"b=5;i;l", Some(10_000)).unwrap().busy_since_ms, Some(5));
+    for bad in [&b""[..], b"p=1;b=2", b"p=1;i", b"x=1", b"p=", b"p=-1", b"p=1;b"] {
+        assert_eq!(State::parse_osc(bad, Some(10)), None, "{}", String::from_utf8_lossy(bad));
+    }
+    assert_eq!(State::default().osc(), None);
+    let replay = b"\x1b[H screen \x1b]7578;p=1\x1b\\";
+    assert_eq!(
+        State::take_from_prologue(replay, Some(10)),
+        (None, &replay[..]),
+        "only at the start"
+    );
+}

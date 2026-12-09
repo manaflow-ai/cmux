@@ -41,7 +41,7 @@ pub(super) mod agent_session_start;
 #[cfg(all(test, unix))]
 pub(crate) use agent_session_start::ENDPOINT_HARNESS_CAPABILITIES;
 #[path = "agent_session_trust.rs"]
-mod agent_session_trust;
+pub(super) mod agent_session_trust;
 #[path = "agent_session_bad_field.rs"]
 mod bad_field;
 #[path = "agent_session_context.rs"]

@@ -32,7 +32,7 @@ public struct CodeCard: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            ScrollView(.horizontal) {
+            HorizontalScroll(fillsWidth: wrapCode) {
                 Text(CodeHighlightCache.shared.highlighted(code, language: language))
                     .font(.system(size: codeSize, design: .monospaced))
                     .lineSpacing(codeSize * 0.46)
@@ -43,7 +43,7 @@ public struct CodeCard: View {
                     .padding(.top, 4)
                     .padding(.bottom, 16)
                     // Wrapping: as wide as the card, so lines break instead of scrolling.
-                    .containerRelativeFrame(wrapCode ? .horizontal : [], alignment: .leading)
+                    .scrollContentFrame(fills: wrapCode, alignment: .leading)
             }
             .scrollIndicators(.hidden)
             .trailingOverflowFade()

@@ -1,17 +1,21 @@
+import { timing } from "./timing.ts";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CloudClient, CloudError } from "@cloud-ts/client";
-import { type AgentKind, newId } from "@cloud-ts/protocol";
+import { type AgentKind, newId, type MachineSize } from "@cloud-ts/protocol";
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
+import { MODEL_LOGIN_EVENT, MODEL_ROUTE_ACCOUNT_HEADER } from "@cloud-ts/protocol/ext/model-route";
+import type { InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
 import { FolderError } from "../../../packages/client/src/folder.ts";
 import { MCP_PROTOCOL_VERSIONS, handleMcp } from "../../../packages/client/src/mcp.ts";
 import { MoveError } from "../../../packages/client/src/move-git.ts";
 import { EXIT, OpError, Ops, toOpError } from "../../../packages/client/src/ops.ts";
 import { type AccountAuth, accountAuth } from "./auth.ts";
 import type { BridgeOptions } from "./bridge.ts";
-import { backendMissing, optionsFromEnv } from "./config.ts";
+import { optionsFromEnv } from "./config.ts";
 import { folderStart, resumeProjections } from "./folders.ts";
-import { GithubLogin, defaultMachineSize } from "./github.ts";
+import { GithubLogin, defaultMachineSize, gitIdentity } from "./github.ts";
+import { Prewarmer } from "./prewarm.ts";
 import { type ModelLoginSource, commandLogin, envLogin, firstLogin, loginMayGoTo } from "./model-login.ts";
 
 // Cloud v2 without the app's window: the commands an agent or a Chief runs to start a chat on a
@@ -34,6 +38,10 @@ export type CloudContext = {
   opts: BridgeOptions;
   env: Env;
   auth: AccountAuth;
+  /** `--no-model-login` on this command: no login is sent, at the start or when the backend asks again. */
+  noModelLogin?: boolean;
+  /** Set once this command handed the account's token to the model route: each fresh token follows (handAccount). */
+  handsAccount?: boolean;
   /** Lines the work says on the way (a folder's packing, a projection): stderr for the CLI, nothing for MCP. */
   log: (line: string) => void;
 };
@@ -65,6 +73,12 @@ const timeout = n("With wait: the longest to wait, in seconds (default 900). A w
 
 const str = (a: Json, k: string) => (typeof a[k] === "string" && a[k] ? (a[k] as string) : undefined);
 
+/** Doctor's lines for the plan's machine cap: how many are held, the cap, and whether a start is at it. Empty: no cap known. */
+export function machineRoom(plan: Capabilities["plan"]): { machines?: { held: number; max: number }; at_machine_limit?: boolean } {
+  const m = plan.machines;
+  return m ? { machines: { held: m.held, max: m.max }, at_machine_limit: m.held >= m.max } : {};
+}
+
 /** Whether a start of `size` would be let in now; a backend with no plans lets everything in. */
 async function admit(c: CloudContext, body: Json) {
   try {
@@ -85,17 +99,39 @@ function modelLogin(c: CloudContext): ModelLoginSource {
   return firstLogin([...(c.opts.credentialsCommand ? [commandLogin(c.opts.credentialsCommand)] : []), envLogin(c.env)], c.log);
 }
 
+/** Sends a chat its model login (again): a backend that restarted holds none for it. Never throws. */
+async function putLogin(c: CloudContext, chat: string): Promise<void> {
+  if (c.noModelLogin) return;
+  try {
+    const t = await c.ops.thread(chat);
+    const login = await modelLogin(c)(t.agent, t.model ?? undefined);
+    if (login) await c.client.call("PUT", `/v1/model-route/threads/${t.id}/credentials`, { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) });
+  } catch {
+    // No such chat, or a backend without the model route: the command itself says what is wrong.
+  }
+}
+
+/** Hands one account token to the model route. Never throws: a backend without included models has no such route. */
+async function putAccount(c: CloudContext, token: string): Promise<void> {
+  await c.client.call("PUT", "/v1/model-route/account", undefined, { [MODEL_ROUTE_ACCOUNT_HEADER]: token }).catch(() => undefined);
+}
+
+/**
+ * The cmux account's token goes to the model route before a chat's start or prompt, as it does from the app's bridge
+ * (`account.token`): a chat with no model login of its own runs on the models the person's plan includes, and the
+ * router takes those calls only as the person. Only a token minted as the account, never a fixed one.
+ */
+async function handAccount(c: CloudContext): Promise<void> {
+  if (!c.auth.byCommand) return;
+  await c.auth.ready(5_000);
+  c.handsAccount = true;
+  if (c.opts.token) await putAccount(c, c.opts.token);
+}
+
 /** A follow-up prompt: the chat's model login goes first, since a backend that restarted holds none for it. */
 async function send(c: CloudContext, a: Json): Promise<Json> {
-  if (a.model_login !== false) {
-    try {
-      const t = await c.ops.thread(a.chat as string);
-      const login = await modelLogin(c)(t.agent, t.model ?? undefined);
-      if (login) await c.client.call("PUT", `/v1/model-route/threads/${t.id}/credentials`, { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) });
-    } catch {
-      // No such chat, or a backend without the model route: the send below says what is wrong.
-    }
-  }
+  if (a.model_login === false) c.noModelLogin = true;
+  await Promise.all([putLogin(c, a.chat as string), handAccount(c)]);
   return c.ops.chatSend({ thread: a.chat as string, text: a.prompt as string, steer: a.steer === true, wait: a.wait === true, timeout_s: a.timeout as number | undefined });
 }
 
@@ -111,14 +147,28 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     folderPath = realpathSync(p);
   }
   const machineSel = str(a, "machine");
+  // With CMUX_CLOUD_V2_TIMING=1: where this command's own seconds go, one line per step on stderr (timing.ts).
+  const t = timing(c.env);
+  t.mark("cli.start");
   const size = str(a, "size") ?? defaultMachineSize(c.env) ?? c.opts.size;
   // Asked before anything is read or sent: a start the plan refuses brings no folder and makes no thread.
-  if (machineSel) await admit(c, { machineId: (await c.ops.machine(machineSel)).id });
-  else await admit(c, { size });
+  // What this computer reads for the start (its `gh` login, its git name: a second or two of `gh` and `git`) is read
+  // while the plan is asked, not after it: nothing of it is sent before the plan says yes.
+  const github = a.github_login !== false ? t.span("cli.github_login", () => new GithubLogin(c.client, c.env, c.log).startFieldsSoon()) : undefined;
+  github?.catch(() => {});
+  await t.span("cli.admit", async () => {
+    if (machineSel) await admit(c, { machineId: (await c.ops.machine(machineSel)).id });
+    else await admit(c, { size });
+  });
 
   const extra: Json = { clientRef: newId("cli") };
   // This computer's GitHub login rides to the machine as it does from the composer (`gh auth status` works there).
-  if (a.github_login !== false) Object.assign(extra, new GithubLogin(c.client, c.env, c.log).startFields());
+  if (github) Object.assign(extra, await github);
+  else {
+    // The login stays here; who the commits are by still goes (it is no secret).
+    const identity = gitIdentity(c.env);
+    Object.assign(extra, { github: { login: "not_carried", ...(identity ? { identity } : {}) } });
+  }
   // An environment by id or name where this backend lists them; a backend that does not takes the id as given.
   let envSel = environment;
   if (environment) {
@@ -133,20 +183,26 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   }
   // The model login rides with the start as it does from the composer: the chat answers where no team route does.
   const agent = (str(a, "agent") ?? c.opts.agent) as AgentKind;
-  const login = a.model_login !== false ? await modelLogin(c)(agent, str(a, "model")) : undefined;
+  if (a.model_login === false) c.noModelLogin = true;
+  const login = a.model_login !== false ? await t.span("cli.model_login", () => modelLogin(c)(agent, str(a, "model"))) : undefined;
   if (login) extra.credentials = { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) };
+  // With no login of its own the chat runs on the plan's included models, which are called as the person.
+  await handAccount(c);
   let folder: Awaited<ReturnType<typeof folderStart>> | undefined;
   const said: string[] = [];
   if (folderPath) {
     try {
-      folder = await folderStart(
-        c.client,
-        folderPath,
-        (l) => {
-          said.push(l);
-          c.log(l);
-        },
-        { statePath: c.opts.statePath, env: c.env },
+      const path = folderPath;
+      folder = await t.span("cli.folder_prepare", () =>
+        folderStart(
+          c.client,
+          path,
+          (l) => {
+            said.push(l);
+            c.log(l);
+          },
+          { statePath: c.opts.statePath, env: c.env },
+        ),
       );
     } catch (e) {
       if (e instanceof FolderError || e instanceof MoveError) throw new OpError(`folder.${e.code}`, e.message, EXIT.failed);
@@ -155,6 +211,7 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     extra.folder = folder.field;
   }
   let sent: Promise<void> | undefined;
+  const tStart = performance.now();
   const out = await c.ops.chatStart({
     prompt: str(a, "prompt"),
     agent: str(a, "agent") ?? c.opts.agent,
@@ -172,10 +229,22 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     timeout_s: typeof a.timeout === "number" ? a.timeout : undefined,
     extra,
     onCreated: () => {
-      sent = folder?.send();
+      t.mark(`cli.thread_made.${Math.round(performance.now() - tStart)}ms`);
+      const made = folder?.send();
+      sent = made && t.span("cli.folder_sent", () => made);
     },
   });
+  t.mark(`cli.${a.wait === true ? "reply" : "started"}.${Math.round(performance.now() - tStart)}ms`);
   await sent;
+  // What the start could not do and went on without (an environment's secrets the vault would not grant, say): the
+  // chat's own start steps say it, and a caller that reads only this answer is told too.
+  if (a.wait === true && typeof out.thread_id === "string") {
+    const notes = startNotes(out.thread_id, await c.client.events(out.thread_id).catch(() => []));
+    if (notes.length) {
+      out.notes = notes;
+      for (const n of notes) c.log(`note: ${n.title}: ${n.detail}`);
+    }
+  }
   // Which names went with the start, never a value.
   if (login) out.model_login = Object.keys(login.env);
   if (folder && folderPath) {
@@ -195,6 +264,19 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   return out;
 }
 
+/**
+ * The start's own steps that failed while the chat went on, in their words: the control plane writes them as tool
+ * rows named after the thread (`env-<thread>`, `repo-<thread>`), which no agent's tool call is.
+ */
+export function startNotes(threadId: string, events: readonly { ev: { t: string; id?: string; title?: string; status?: string; detail?: string } }[]): { title: string; detail: string }[] {
+  const last = new Map<string, { title: string; detail: string } | null>();
+  for (const { ev } of events) {
+    if (ev.t !== "tool" || typeof ev.id !== "string" || !ev.id.endsWith(threadId)) continue;
+    last.set(ev.id, ev.status === "failed" && ev.detail ? { title: ev.title ?? "", detail: ev.detail } : null);
+  }
+  return [...last.values()].filter((n) => n !== null);
+}
+
 async function doctor(c: CloudContext, a: Json): Promise<Json> {
   const url = c.opts.baseUrl;
   const out: Json = {
@@ -211,7 +293,6 @@ async function doctor(c: CloudContext, a: Json): Promise<Json> {
     admitted: null,
   };
   const fail = (code: string, error: string, exit: number) => ({ ...out, code, error, exit });
-  if (backendMissing(url)) return fail("backend.missing", "no Cloud v2 backend is named: set CMUX_CLOUD_V2_URL (or run from a dev build, which names its own)", EXIT.unavailable);
   try {
     const r = await fetch(`${url}/v1/health`, { signal: AbortSignal.timeout(10_000) });
     out.reachable = r.ok;
@@ -249,8 +330,20 @@ async function doctor(c: CloudContext, a: Json): Promise<Json> {
       features: caps.features,
     };
     if (caps.plan.enforced) out.plan = caps.plan.planId ?? (caps.plan.cloud ? "cloud" : "no cloud machines");
+    // The plan's machine cap, where the backend says it: a start at the cap is refused (`cloud_machine_limit`).
+    Object.assign(out, machineRoom(caps.plan));
   } catch {
     // A backend without the route: the plan and admission lines below say what is known.
+  }
+  // Included models: the data tier in use and the providers of the other one (`cloud inference status` has the quotas).
+  try {
+    const st = await inferenceStatus(c);
+    const kept = st.retained as { providers?: string[]; active?: boolean; agreed?: boolean } | null | undefined;
+    out.inference = st.ok
+      ? { state: st.state, tier: st.tier, retained: kept ? { providers: kept.providers ?? [], agreed: !!kept.agreed, active: !!kept.active } : null }
+      : { state: "unavailable", reason: st.code };
+  } catch {
+    // A backend without included models says nothing of them.
   }
   try {
     await admit(c, { size });
@@ -263,6 +356,77 @@ async function doctor(c: CloudContext, a: Json): Promise<Json> {
     return fail(r.code, r.error, r.exit);
   }
   return { ...out, ok: true, exit: EXIT.ok };
+}
+
+/**
+ * One model-route call as the person. A command that signs in as the cmux account hands that same token on (the
+ * model router takes only an account token, never a fixed API one); with a fixed token the control plane uses the
+ * one the person's cmux app handed it, if any.
+ */
+async function asAccount<T>(c: CloudContext, method: string, path: string, body?: unknown): Promise<T> {
+  if (c.auth.byCommand) await c.auth.ready(5_000);
+  const token = c.auth.byCommand ? c.opts.token : undefined;
+  try {
+    return await c.client.call<T>(method, path, body, token ? { [MODEL_ROUTE_ACCOUNT_HEADER]: token } : undefined);
+  } catch (e) {
+    if (e instanceof CloudError && e.noRoute) throw new OpError("inference.unavailable", "this Cloud backend has no included models", EXIT.unavailable);
+    throw toOpError(e, "account");
+  }
+}
+
+/** `cloud inference status`: what is included, the data tier a call would use now, and how much of each quota is used. */
+async function inferenceStatus(c: CloudContext): Promise<Json> {
+  const st = await asAccount<InferenceStatus>(c, "GET", "/v1/model-route/inference");
+  if (st.state === "unavailable") {
+    const why = { not_configured: "this Cloud backend has no included models", signed_out: "sign in to cmux: included models are read as your cmux account", upstream: "the cmux model router did not answer" }[st.reason];
+    return { ok: false, state: st.state, code: `inference.${st.reason}`, error: why, exit: st.reason === "signed_out" ? EXIT.auth : EXIT.unavailable };
+  }
+  const r = st.retention;
+  const inc = st.included;
+  return {
+    ok: true,
+    state: st.state,
+    // The tier a call for a model only the retained provider serves would use now. Every other model: zero data retention.
+    tier: st.tier,
+    plan: "plan" in inc ? inc.plan : null,
+    // Said only where the deployment's zero data retention route runs on another kind of key for now.
+    ..."zdr_key" in inc && inc.zdr_key ? { zdr_key: inc.zdr_key } : {},
+    zdr: "monthly_usd" in inc ? { used_usd: inc.used_usd, monthly_usd: inc.monthly_usd, used_today_usd: inc.used_today_usd, daily_usd: inc.daily_usd, resets_at: inc.resets_at } : null,
+    retained: r
+      ? { available: r.available, providers: r.providers, models: r.models.map((m) => m.id), agreed: r.consented_at !== null, agreed_at: r.consented_at, team_required: r.team_required, team_enabled: r.team_enabled, active: r.active, quota: r.quota }
+      : null,
+    overage: r?.overage ?? null,
+    exit: EXIT.ok,
+  };
+}
+
+/**
+ * `cloud inference consent`: the person's own agreement to the retained tier, or its revocation. Agreeing takes
+ * `--yes`: without it the command says what is agreed to and changes nothing.
+ */
+async function inferenceConsent(c: CloudContext, a: Json): Promise<Json> {
+  const revoke = a.revoke === true;
+  if (revoke && a.yes === true) throw new OpError("usage", "--yes and --revoke do not go together", EXIT.usage);
+  const st = await asAccount<InferenceStatus>(c, "GET", "/v1/model-route/inference");
+  const r = st.state === "unavailable" ? null : st.retention;
+  if (!r?.available && !revoke) throw new OpError("inference.retention.unavailable", "no provider that retains data is offered to this account: every included model call is zero data retention", EXIT.unavailable);
+  const providers = r?.providers.join(", ") || "the provider";
+  if (!revoke && a.yes !== true)
+    return {
+      ok: false,
+      code: "inference.consent.unconfirmed",
+      error: `${providers} may retain and use your prompts and outputs for models only it serves (${r?.models.map((m) => m.name).join(", ")}). Zero data retention stays the default for every other model. Agree with --yes; take it back with --revoke.`,
+      providers: r?.providers ?? [],
+      exit: EXIT.usage,
+    };
+  const after = await asAccount<{ consented_at: number | null; active: boolean; team_required: boolean; team_enabled: boolean }>(c, "PUT", "/v1/model-route/retention", { consent: !revoke } satisfies InferenceRetentionChange);
+  return { ok: true, agreed: after.consented_at !== null, agreed_at: after.consented_at, active: after.active, team_required: after.team_required, team_enabled: after.team_enabled, exit: EXIT.ok };
+}
+
+/** `cloud inference team` and `cloud inference cap`: an admin's switch for a shared team, the person's own spend cap. */
+async function inferenceChange(c: CloudContext, change: InferenceRetentionChange): Promise<Json> {
+  const after = await asAccount<{ team_enabled: boolean; active: boolean; overage: { cap_usd: number; default_cap_usd: number; max_cap_usd: number } }>(c, "PUT", "/v1/model-route/retention", change);
+  return { ok: true, team_enabled: after.team_enabled, active: after.active, overage: after.overage, exit: EXIT.ok };
 }
 
 /** The machine a command names: by `machine`, or the one a `chat` runs on. */
@@ -369,12 +533,37 @@ export const CLOUD_OPS: readonly CloudOp[] = [
     run: (c, a) => c.ops.chatList({ limit: a.limit as number | undefined }),
   },
   {
+    tool: "cloud_chat_delete",
+    cli: [["chats", "delete"], ["delete-chat"]],
+    summary: "Remove a chat and its transcript for good, or with errored every chat that failed. Machines stay; a running chat is stopped first.",
+    props: { chat: { ...chat, description: "The chat to remove: thread_id (th_…) or session_id." }, errored: b("Remove every chat that ended in an error.") },
+    positional: ["chat"],
+    kind: "write",
+    run: (c, a) => c.ops.chatDelete({ thread: a.chat as string | undefined, errored: a.errored === true }),
+  },
+  {
     tool: "cloud_machine_list",
     cli: [["machines", "list"], ["machines"], ["list-machines"]],
     summary: "The caller's machines: id, name, state (running, paused, ...), size.",
     props: {},
     kind: "read",
     run: (c) => c.ops.machineList(),
+  },
+  {
+    tool: "cloud_prewarm",
+    cli: [["prewarm"]],
+    summary:
+      "Make a standby machine now, so the next start-chat of that size takes it and answers in seconds. Safe to repeat (it renews the standby, which the backend deletes after about ten minutes untaken). state: made, starting or ready; off when this backend makes none; refused with the plan's code.",
+    props: {
+      size: s("Machine size (default: the person's default size setting, else sm).", { enum: ["sm", "md", "lg", "xl", "2xl"] }),
+      agent: s("The agent the chat will run: claude, codex, ... (default: claude)."),
+    },
+    kind: "write",
+    run: async (c, a) => {
+      const size = (str(a, "size") ?? defaultMachineSize(c.env) ?? c.opts.size) as MachineSize;
+      const agent = str(a, "agent") ?? c.opts.agent;
+      return { ...(await new Prewarmer(c.client, c.log).warm({ size, agent }, true)), size, agent };
+    },
   },
   {
     tool: "cloud_machine_wake",
@@ -400,7 +589,7 @@ export const CLOUD_OPS: readonly CloudOp[] = [
     tool: "cloud_machine_delete",
     cli: [["machines", "delete"], ["delete-machine"]],
     summary: "Delete a machine and everything on it.",
-    props: { machine },
+    props: { machine, yes: b("Accepted and not needed: the command asks nothing.", { flags: ["y", "force"] }) },
     required: ["machine"],
     positional: ["machine"],
     kind: "destroy",
@@ -436,6 +625,96 @@ export const CLOUD_OPS: readonly CloudOp[] = [
     run: (c, a) => (str(a, "chat") ? c.ops.githubThread({ thread: a.chat as string }) : c.ops.githubStatus()),
   },
   {
+    tool: "cloud_inference_status",
+    cli: [["inference", "status"], ["inference"]],
+    summary: "Included models: the plan's allowance (zero data retention) and what is used, whether the tier whose provider may retain data is on for you, its quotas, and the spend cap. Nothing here is unlimited.",
+    props: {},
+    kind: "read",
+    run: (c) => inferenceStatus(c),
+  },
+  {
+    tool: "cloud_inference_consent",
+    cli: [["inference", "consent"]],
+    summary: "Agree (--yes) that the named provider may retain and use your prompts and outputs for the models only it serves, or take that back (--revoke, from the next model call). Zero data retention stays the default for everything else.",
+    props: { yes: b("Agree. Without it the command says what would be agreed to and changes nothing."), revoke: b("Take the agreement back.") },
+    kind: "write",
+    run: inferenceConsent,
+  },
+  {
+    tool: "cloud_inference_team",
+    cli: [["inference", "team"]],
+    summary: "A team owner or admin turns the retained tier on or off for a shared team (--on, --off). Off until turned on; each person still agrees for themselves.",
+    props: { on: b("Allow it for the team."), off: b("Stop it for the team.") },
+    kind: "write",
+    run: async (c, a) => {
+      if ((a.on === true) === (a.off === true)) throw new OpError("usage", "say --on or --off", EXIT.usage);
+      return inferenceChange(c, { team_enabled: a.on === true });
+    },
+  },
+  {
+    tool: "cloud_inference_cap",
+    cli: [["inference", "cap"]],
+    summary: "Your own cap on billed model usage past the plan's allowance, in USD for a month (--usd N, at most the plan's maximum), or back to the plan's default (--default).",
+    props: { usd: s("The cap in USD."), default: b("Use the plan's default cap.") },
+    kind: "write",
+    run: async (c, a) => {
+      const usd = str(a, "usd") === undefined ? NaN : Number(str(a, "usd"));
+      if (a.default !== true && !(Number.isFinite(usd) && usd > 0)) throw new OpError("usage", "say --usd N (more than 0) or --default", EXIT.usage);
+      return inferenceChange(c, { overage_cap_usd: a.default === true ? null : usd });
+    },
+  },
+  {
+    tool: "cloud_inference_credits",
+    cli: [["inference", "credits"]],
+    summary: "The team's prepaid credits: one balance, spent on model usage past the plan's allowance or on machine time past the plan's. One credit is one US cent paid.",
+    props: {},
+    kind: "read",
+    run: async (c) => ({ ok: true, ...(await asAccount<Json>(c, "GET", "/v1/model-route/credits")), exit: EXIT.ok }),
+  },
+  {
+    tool: "cloud_inference_credits_grant",
+    cli: [["inference", "credits", "grant"]],
+    summary: "Development only: grant your own team credits (--credits N). Refused on every other backend, where credits are bought.",
+    props: { credits: n("How many credits (1 credit = 1 US cent)."), key: s("Makes the grant happen once (default: a new one each run).") },
+    required: ["credits"],
+    kind: "write",
+    run: async (c, a) => ({ ok: true, ...(await asAccount<Json>(c, "POST", "/v1/model-route/credits/grant", { credits: a.credits, key: str(a, "key") ?? `cli:${crypto.randomUUID()}` })), exit: EXIT.ok }),
+  },
+  {
+    tool: "cloud_inference_credits_buy",
+    cli: [["inference", "credits", "buy"]],
+    summary: "The payment page for one pack of credits (--pack pack_10|pack_25|pack_100): answers its URL. Refused where no payment is taken.",
+    props: {
+      pack: s("The pack.", { enum: ["pack_10", "pack_25", "pack_100"] }),
+      "success-url": s("Where the payment page returns once paid (https)."),
+      "cancel-url": s("Where it returns on cancel (https)."),
+    },
+    required: ["pack"],
+    kind: "write",
+    run: async (c, a) => ({
+      ok: true,
+      ...(await asAccount<Json>(c, "POST", "/v1/model-route/credits/checkout", { pack: a.pack, success_url: str(a, "success-url") ?? "https://cmux.com/", cancel_url: str(a, "cancel-url") ?? "https://cmux.com/" })),
+      exit: EXIT.ok,
+    }),
+  },
+  {
+    tool: "cloud_inference_credits_redeem",
+    cli: [["inference", "credits", "redeem"]],
+    summary: "Turn credits into machine time for this month (--credits N; 12 vCPU-minutes a credit): what the balance has, up to N.",
+    props: { credits: n("How many credits to use.") },
+    required: ["credits"],
+    kind: "write",
+    run: async (c, a) => ({ ok: true, ...(await asAccount<Json>(c, "POST", "/v1/model-route/credits/redeem", { credits: a.credits })), exit: EXIT.ok }),
+  },
+  {
+    tool: "cloud_account_usage",
+    cli: [["usage"]],
+    summary: "Everything the plan includes and what is used: model usage of both data tiers, machines, machine time, credits. Every limit is a number.",
+    props: {},
+    kind: "read",
+    run: async (c) => ({ ok: true, ...(await asAccount<Json>(c, "GET", "/v1/account/usage")), exit: EXIT.ok }),
+  },
+  {
     tool: "cloud_github_connect",
     cli: [["github", "connect"]],
     summary: "The page to open in a browser to connect GitHub (the team's GitHub App) to Cloud.",
@@ -465,9 +744,18 @@ export function cloudContext(env: Env = process.env, o: { url?: string; team?: s
   const named: Env = { ...env, ...(o.url ? { CMUX_CLOUD_V2_URL: o.url } : {}), ...(o.team ? { CMUX_CLOUD_V2_TEAM: o.team } : {}) };
   const opts = optionsFromEnv(named);
   if (!opts.token && !opts.tokenCommand) opts.tokenCommand = [cmuxCli(named), "--json", "auth", "token"];
-  const auth = accountAuth(opts, opts.tokenCommand);
+  // A command that started or prompted a chat keeps handing the account's token on while it waits (handAccount).
+  const auth = accountAuth(opts, opts.tokenCommand, { onToken: (token) => void (c?.handsAccount && putAccount(c, token)) });
   const client = new CloudClient(opts);
-  return { ops: new Ops(client), client, opts, env: named, auth, log: o.log ?? (() => {}) };
+  const c: CloudContext = { ops: undefined as unknown as Ops, client, opts, env: named, auth, log: o.log ?? (() => {}) };
+  // A backend that lost a chat's model login (it restarted mid-turn) asks for it on the chat: a command waiting on
+  // that chat sends it again, and the agent's model call goes on.
+  c.ops = new Ops(client, {
+    onEvent: (threadId, e) => {
+      if (e.ev.t === "raw" && e.ev.kind === MODEL_LOGIN_EVENT) void putLogin(c, threadId);
+    },
+  });
+  return c;
 }
 
 // ---------- errors ----------

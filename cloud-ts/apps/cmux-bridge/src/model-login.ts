@@ -102,14 +102,30 @@ export function pickConnection(connections: unknown, family: string): string | u
   return ((usable.find((c) => has(c.default_for, family)) ?? usable[0])?.id as string | undefined) ?? undefined;
 }
 
+/**
+ * Why the daemon's list gave no login for `family`, for the debug log: ids and flags, never a value. A CLI
+ * login (`claude-login`, `codex-login`) is signed in and still does not serve Cloud: the chat then starts
+ * without one and the backend answers with its own setup refusal.
+ */
+export function noCloudConnection(connections: unknown, family: string): string {
+  const rows = (Array.isArray(connections) ? connections : []) as Connection[];
+  const mine = rows.filter((c) => typeof c.id === "string" && Array.isArray(c.families) && c.families.includes(family));
+  const say = mine.map((c) => `${String(c.id).slice(0, 64)}${c.enabled === false ? " off" : c.signed_in === false ? " signed out" : c.serves_cloud === true ? "" : " does not serve Cloud"}`);
+  return `model login: the daemon listed ${rows.length} connection(s), none serves Cloud for ${family}${say.length ? ` (${say.slice(0, 8).join("; ")})` : ""}`;
+}
+
 /** The daemon, asked over the bridge's own pipe: `ask` sends one request and answers its result. */
-export function daemonLogin(ask: (method: string, params: Json) => Promise<unknown>): ModelLoginSource {
+export function daemonLogin(ask: (method: string, params: Json) => Promise<unknown>, log: (line: string) => void = () => {}): ModelLoginSource {
   return async (agent, model, key) => {
     const on = key ? { sessionId: key } : {};
     const family = FAMILY[agent];
     if (!family) return undefined;
-    const id = pickConnection(obj(await ask("_acpmux/connections", { ...on }))?.connections, family);
-    if (!id) return undefined;
+    const connections = obj(await ask("_acpmux/connections", { ...on }))?.connections;
+    const id = pickConnection(connections, family);
+    if (!id) {
+      log(noCloudConnection(connections, family));
+      return undefined;
+    }
     const login = loginOf(agent, await ask("_acpmux/connections/credential", { ...on, id, ...(model ? { model } : {}) }));
     return login ? { ...login, connection: id } : undefined;
   };
@@ -204,6 +220,12 @@ export class ModelLogins {
       now?: () => number;
       /** How long one read may take. */
       waitMs?: number;
+      /**
+       * Whether `model` is one the person's cmux plan includes for `agent`. A chat picked onto one runs on the plan:
+       * the person's own login is not read or sent for it (it stays where it is, untouched), so the control plane
+       * never pins the chat to it.
+       */
+      included?: (agent: AgentKind, model: string) => Promise<boolean>;
     },
   ) {}
 
@@ -213,6 +235,10 @@ export class ModelLogins {
 
   private async read(key: string, agent: AgentKind, model: string | undefined): Promise<ModelLogin | undefined> {
     if (this.closed || !loginMayGoTo(this.d.baseUrl)) return undefined;
+    if (model && this.d.included && (await this.d.included(agent, model).catch(() => false))) {
+      this.d.log?.(`model login: not sent (${model.slice(0, 80)} is a model the plan includes)`);
+      return undefined;
+    }
     try {
       // A source that never answers (a daemon mid-restart) must not hold a start: the chat goes on without.
       let timer: ReturnType<typeof setTimeout> | undefined;

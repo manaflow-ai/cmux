@@ -182,14 +182,29 @@ export function useCloudV2Place(
   place: PlaceState | undefined,
   session: string | undefined,
   lab: boolean,
+  own?: CloudV2Chat,
 ): PlaceState | undefined {
   useSyncExternalStore(
     subscribe,
     () => version,
     () => version,
   );
-  if (!session || !cloudV2Mover()) return place;
-  return cloudV2PlaceState(place, session, chats.get(session), moves.get(session), { lab });
+  return cloudV2PlaceOf(place, session, lab, own);
+}
+
+/// `own`: what the caller itself reads of the chat on screen (its summary's harness and the bridge's `moved`). A
+/// chat the caller knows is the bridge's is drawn as one whatever this module was told: the row once read the
+/// app's place for such a chat (Local checked, "Pauses when this Mac sleeps") while it ran in Cloud.
+export function cloudV2PlaceOf(
+  place: PlaceState | undefined,
+  session: string | undefined,
+  lab: boolean,
+  own?: CloudV2Chat,
+): PlaceState | undefined {
+  if (!session) return place;
+  if (!cloudV2Mover() && !own?.onBridge) return place;
+  const chat = own?.onBridge ? own : (chats.get(session) ?? own);
+  return cloudV2PlaceState(place, session, chat, moves.get(session), { lab });
 }
 
 /// A place pick as the bridge's: Local brings the chat back, Cloud moves it, Auto is the moved chat's AutoCloud.

@@ -164,6 +164,7 @@ import Testing
         func waitHeld(_ count: Int) async {
             while held.count < count { await Task.yield() }
         }
+        func clearGroupColor(_ group: MacWorkspaceGroup, on macID: String) async throws { try record("no color \(group.id)") }
         func deleteGroup(_ group: MacWorkspaceGroup, on macID: String) async throws { try record("delete \(group.id)") }
     }
 
@@ -207,6 +208,19 @@ import Testing
         #expect(ws(store, "a").group?.isCollapsed == false && ws(store, "b").group?.isCollapsed == false)
         // Folds are this phone's own: none of them goes to the Mac.
         #expect(recorder.calls.isEmpty)
+    }
+
+    /// Remove All Workspace Colors clears the groups' colors too, as the Mac's own: a phone may set a
+    /// group to no color (T45).
+    @Test func removeAllColorsClearsTheGroupsToo() async {
+        let (store, creator, recorder, mac) = setup()
+        #expect(creator.hasColors(on: mac))
+        creator.removeAllColors(on: mac)
+        #expect(ws(store, "b").group?.color == MacWorkspaceGroup.noColor && ws(store, "c").group?.color == MacWorkspaceGroup.noColor)
+        #expect(ws(store, "b").group?.hasColor == false)
+        #expect(!creator.hasColors(on: mac))
+        await creator.settle()
+        #expect(recorder.calls == ["no color grp_r"])
     }
 
     /// Close All in Group / Close Other Groups: a pinned group stays, folded; another goes; then

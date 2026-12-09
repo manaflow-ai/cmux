@@ -100,6 +100,18 @@ struct StripPaging: Equatable {
         return CGFloat(low - 1) + (x - previous) / max(1, next - previous)
     }
 
+    /// The scroll offset that shows the fractional page `position`, between the offsets of the two
+    /// pages around it (the inverse of `position(offset:)` between the first and the last page).
+    /// The row stops at its ends: a page swipe that rubber-bands past the first or the last tab
+    /// leaves the strip there (`ContentPaging`).
+    func offset(atPosition position: CGFloat) -> CGFloat {
+        guard count > 0, position.isFinite else { return 0 }
+        let p = min(max(position, 0), CGFloat(count - 1))
+        let low = Int(p.rounded(.down)), high = min(count - 1, low + 1)
+        let t = p - CGFloat(low)
+        return offset(low) + (offset(high) - offset(low)) * t
+    }
+
     /// The chips any part of which lies between `from` and `to` (row coordinates): the ones the
     /// strip draws. Empty when none does.
     func chips(from: CGFloat, to: CGFloat) -> Range<Int> {
@@ -170,6 +182,20 @@ struct StripPaging: Equatable {
         guard let start = starts.last else { return nil }
         let middleEnd = anchor + highlightWidth(position: position(offset: x)) / 2
         return min(start - x, max(viewport - peek, middleEnd + 2))
+    }
+
+    /// How much of the last chip's (New Tab's) title shows while the row sits at offset `x`, 0 to 1:
+    /// none while any of the title would reach the strip's soft trailing edge (`edge` points wide),
+    /// all of it once its end is `ramp` points clear of that edge, fading in between. Held at the
+    /// trailing edge or beside the current tab, the chip is its "+" alone, never a title cut under
+    /// Tabs (App Store frames, 2026-12-05: "+ Ne" beside "bakery-site", "+ N" beside "Claude Code");
+    /// the title fades in as the row brings the chip in. `inset`: the chip's room after its title
+    /// (its padding).
+    func lastTitleOpacity(offset x: CGFloat, peek: CGFloat, inset: CGFloat, edge: CGFloat, ramp: CGFloat) -> CGFloat {
+        guard let start = heldLastStart(offset: x, peek: peek), let width = widths.last else { return 1 }
+        let clearance = (viewport - edge) - (start + width - inset)
+        guard ramp > 0 else { return clearance >= 0 ? 1 : 0 }
+        return min(1, max(0, clearance / ramp))
     }
 
     /// The row's full width.

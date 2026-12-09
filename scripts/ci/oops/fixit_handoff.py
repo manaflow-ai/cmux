@@ -77,6 +77,14 @@ CHECKS = {
               "cargo fetch --locked >/dev/null 2>&1",
               "cargo check --locked -p cmux-tui-lib --lib --tests"),
 }
+# The checks whose red stops a build. cargo is the Rust compile the base build jobs run; webviews and web are
+# source type checks only: the app build runs `vp build` with --skip-checks (scripts/build-webviews-app.sh), so a
+# type error there never stops a build or the NIGHTLY. Leo, 2026-12-04, on a revert of #68753 for exactly such a
+# red: "do we really need to reert 68753? if it's red but nonblocknig why not just... imrpove ti?". A red outside
+# this set gets a fix-forward issue for the culprit's author, not a revert. FIXIT_REVERT_NONBLOCKING=1 restores
+# the revert for every check.
+BUILD_BLOCKING = {"cargo"}
+FIX_FORWARD_LABEL = "fixit-fix-forward"
 # A red the check must show to count as red: a cargo check killed for memory, or a toolchain download that failed
 # inside it, prints no compiler error and is no verdict on the commit (ProbeError), not a culprit.
 # rustc's rendered error always has its `--> file:line:col` line under it; cargo's own `error: failed to run custom
@@ -475,8 +483,50 @@ def land_patch(args: argparse.Namespace, cwd: Path, out: dict, api=pmb.gh_api, p
     body.append("Opened by .github/workflows/fixit-handoff.yml (scripts/ci/oops/fixit_handoff.py land --patch).")
     created = api(f"repos/{args.repo}/pulls", method="POST",
                   fields={"head": branch_name, "base": args.branch, "title": title, "body": "\n\n".join(body)}) or {}
+    label_nightly(args.repo, created, api=api)
     out.update(action="pr", url=created.get("html_url", ""), kind="patch")
     return out
+
+
+def fix_forward(args: argparse.Namespace, out: dict, pr: str, who: str, subject: str, api=pmb.gh_api) -> dict:
+    """A red that stops no build: no revert. One open issue (never a second for the same change) tells the culprit's
+    author to fix it forward, and is assigned to them when their login is readable."""
+    title = f"fixit-handoff: fix forward the {args.check} type check on {args.branch} ({who})"
+    open_issues = api(f"repos/{args.repo}/issues?state=open&labels={FIX_FORWARD_LABEL}&per_page=100") or []
+    for issue in open_issues:
+        if issue.get("title") == title and "pull_request" not in issue:
+            out.update(action="exists", url=issue.get("html_url", ""))
+            return out
+    author = ""
+    if pr:
+        try:
+            author = ((api(f"repos/{args.repo}/pulls/{pr}") or {}).get("user") or {}).get("login") or ""
+        except RuntimeError:
+            author = ""
+    body = (f"The {args.check} type check went red on {args.branch} at {who} (`{args.culprit}`, \"{subject}\"). It "
+            f"stops no build and no NIGHTLY (the app build runs `vp build` only), so it is not reverted: fix it forward "
+            f"in a pull request, keeping the change's behaviour, with no `any` and no check disabled.\n\n"
+            f"Leo, 2026-12-04: \"if it's red but nonblocknig why not just... imrpove ti?\"\n\n"
+            f"{args.reason}. {args.origin}".rstrip())
+    fields = {"title": title, "body": body, "labels": [FIX_FORWARD_LABEL]}
+    if author:
+        fields["assignees"] = [author]
+    created = api(f"repos/{args.repo}/issues", method="POST", fields=fields) or {}
+    out.update(action="fix-forward", url=created.get("html_url", ""), author=author)
+    return out
+
+
+def label_nightly(repo: str, created: dict, api=pmb.gh_api) -> None:
+    """The opened fix or revert unblocks the NIGHTLY (a red feat-cmux-next holds it): label it pmb.NIGHTLY_LABEL, so an
+    App approves its head at compile-green (leo-workspace tools/review_approve.py). Leo, 2026-12-04: "we cant have
+    approval holds for these. we need to remove these in thsi case". A refused label is one stderr line."""
+    number = str(created.get("number") or str(created.get("html_url") or "").rstrip("/").rsplit("/", 1)[-1])
+    if not number.isdigit():
+        return
+    try:
+        api(f"repos/{repo}/issues/{number}/labels", method="POST", fields={"labels": [pmb.NIGHTLY_LABEL]})
+    except RuntimeError as err:
+        print(f"label {pmb.NIGHTLY_LABEL} on #{number}: {err}", file=sys.stderr)
 
 
 def land(args: argparse.Namespace, api=pmb.gh_api, push=direct_push, start=pmb.start_branch,
@@ -498,6 +548,8 @@ def land(args: argparse.Namespace, api=pmb.gh_api, push=direct_push, start=pmb.s
     if existing:
         out.update(action="exists", url=existing[0].get("html_url", ""))
         return out
+    if args.check not in BUILD_BLOCKING and os.environ.get("FIXIT_REVERT_NONBLOCKING") != "1":
+        return fix_forward(args, out, pr, who, subject, api=api)
     git("checkout", "--quiet", "--force", "--detach", args.tip, cwd=cwd)
     parents = git("rev-list", "--parents", "-n1", args.culprit, cwd=cwd).split()[1:]
     mainline = ["-m", "1"] if len(parents) > 1 else []
@@ -531,6 +583,8 @@ def land(args: argparse.Namespace, api=pmb.gh_api, push=direct_push, start=pmb.s
     created = api(f"repos/{args.repo}/pulls", method="POST",
                   fields={"head": branch_name, "base": args.branch, "title": title,
                           "body": revert_body(args, author, who, refusal)}) or {}
+    if not author:  # a teammate's held revert is theirs: no agent labels it (post_merge_batch TEAMMATE_HOLD)
+        label_nightly(args.repo, created, api=api)
     out.update(action="held" if author else "pr", url=created.get("html_url", ""), author=author)
     return out
 
@@ -558,8 +612,10 @@ def cmd_land(args: argparse.Namespace) -> int:
             say(f"the direct push to {args.branch} was refused:\n\n```\n{out['refusal']}\n```", args.summary)
         say(f"revert pull request{' (held: ' + out.get('author', '') + ')' if action == 'held' else ''}: {out['url']}",
             args.summary)
+    elif action == "fix-forward":
+        say(f"the {args.check} red stops no build, so no revert: fix-forward issue {out['url']}", args.summary)
     elif action == "exists":
-        say(f"a revert pull request is already open: {out['url']}", args.summary)
+        say(f"a revert pull request or fix-forward issue is already open: {out['url']}", args.summary)
     else:
         say(f"nothing pushed or opened: {out.get('note', action)}", args.summary)
     pmb.write_outputs(args.github_output, {k: str(v) for k, v in out.items() if k != "refusal"})

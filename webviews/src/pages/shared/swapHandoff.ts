@@ -121,6 +121,14 @@ export function swapRestored(): Promise<SwapProbe | null> {
   return restored;
 }
 
+/** Runs `report` once a swapped-in document shows again, at once when none is restoring. A host that drops
+ * its picture of the page on a paint report (the agent chat's reload cover) must not hear of a frame drawn
+ * while the document is still invisible (`html[data-cmux-swap-restoring]`, opacity 0): it would show a blank page. */
+export function afterSwapRestored(report: () => void, doc: Document = document): void {
+  if (!doc.documentElement.hasAttribute(SWAP_RESTORING_ATTRIBUTE)) return report();
+  void restored.then(report, report);
+}
+
 const isTextField = (element: Element | null): element is HTMLInputElement | HTMLTextAreaElement =>
   !!element &&
   (element.localName === "textarea" ||

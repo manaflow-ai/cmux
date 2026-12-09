@@ -72,7 +72,7 @@ export function allConnectionRows(
       id: "cmux",
       kind: "account",
       title: accounts.cmux.title,
-      detail: accounts.cmux.detail,
+      detail: [accounts.cmux.name?.trim(), accounts.cmux.detail].filter(Boolean).join(" · ") || null,
       status: ACCOUNT_STATUS[accounts.cmux.statusKind],
       label: accounts.cmux.status || null,
       action: manage("accounts"),

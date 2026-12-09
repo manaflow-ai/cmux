@@ -12,7 +12,6 @@ import { CloudTriToggle } from "./CloudTriToggle";
 import { placementLine } from "./placementLine";
 import { blockedAction, nextPriority } from "./blockedAction";
 import { CLOUD_TOGGLE_SWITCH } from "./hybridModel";
-import { newTabPin, pickNewTabPin, type NewTabWhere, type NewTabWhereWrites } from "./newTabHybrid";
 
 /// The three-state control in the composer's strip; nothing while the app reports no place.
 export function HybridChip({
@@ -50,21 +49,6 @@ export function HybridChip({
             onLitChange: () => actions.setPriority(nextPriority(keep, place.blocked?.why)),
           }
         : {})}
-    />
-  );
-}
-
-/// The New Tab page's control, before a chat exists (newTabHybrid.ts): the page's Where pick, drawn
-/// and written through its own rows. Mounted only where AutoCloud is on (the plan and the
-/// `cloud.autoCloud` key, default off).
-export function NewTabHybridChip({ where, writes }: { where: NewTabWhere; writes: NewTabWhereWrites }) {
-  return (
-    <CloudTriToggle
-      pin={newTabPin(where)}
-      look="rainbow"
-      form="segments"
-      named
-      onChange={(pin) => pickNewTabPin(pin, writes)}
     />
   );
 }

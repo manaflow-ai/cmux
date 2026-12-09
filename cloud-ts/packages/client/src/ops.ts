@@ -82,6 +82,8 @@ export type OpsOpts = {
   sendLive?: (m: ToControl) => Promise<void>;
   /** Aborted when the caller went away: a waiting op answers the state so far. */
   signal?: AbortSignal;
+  /** Every event a waiting op reads of the chat it waits on, as it arrives (a caller that answers one, e.g. a login asked for). */
+  onEvent?: (threadId: string, e: StoredEvent) => void;
 };
 
 export type MachineView = ReturnType<typeof machineView>;
@@ -386,13 +388,20 @@ export class Ops {
     };
     const poll = async () => {
       let wait = 15;
+      let failingSince = 0;
       while (!stopped) {
         try {
           const [events, thread] = await Promise.all([this.client.events(threadId, cursor), this.client.thread(threadId)]);
+          failingSince = 0;
           deliver(events, thread);
         } catch (e) {
-          if (!stopped) on({ error: (e as Error).message });
-          return;
+          // A backend that is restarting (a deploy) answers nothing for a few seconds: the chat is still there.
+          const status = (e as { status?: number }).status;
+          const passing = status === undefined || status >= 500 || status === 429;
+          failingSince ||= Date.now();
+          if (stopped) return;
+          if (!passing || Date.now() - failingSince > 30_000) return on({ error: (e as Error).message });
+          wait = 500;
         }
         await sleep(wait);
         wait = Math.min(wait * 1.5, 250);
@@ -441,6 +450,12 @@ export class Ops {
       turn = new Turn(0);
       for (const e of events) turn.feed(e);
       if (turn.reply) a.onText?.(turn.reply);
+      // What the chat said just before this caller began to watch may still wait on an answer (a login asked for
+      // while the agent's model call is held): the caller hears the last half minute of a turn that is not over.
+      if (a.waitMs > 0 && this.o.onEvent && !settled(turn.state(thread))) {
+        const from = Date.now() - 30_000;
+        for (const e of events) if (e.ts >= from) this.o.onEvent(threadId, e);
+      }
     } else turn = new Turn(a.since);
     let timedOut = false;
     if (a.waitMs > 0 && !(a.since === undefined && settled(turn.state(thread)))) {
@@ -460,7 +475,10 @@ export class Ops {
         const stop = this.watch(threadId, turn.lastSeq, (m) => {
           if (m.error) return done(new OpError("chat.watch_failed", m.error));
           if (m.thread) thread = m.thread;
-          for (const e of m.events ?? []) turn.feed(e, a.onText);
+          for (const e of m.events ?? []) {
+            if (e.seq > turn.lastSeq) this.o.onEvent?.(threadId, e);
+            turn.feed(e, a.onText);
+          }
           if (settled(turn.state(thread))) done();
         });
         if (this.o.signal?.aborted) giveUp();
@@ -1176,12 +1194,6 @@ export class Ops {
     return this.githubThreadView(t.id, await this.area<GithubThreadStatus>(`GET /v1/github/threads/${t.id}`));
   }
 
-  /** Carries the caller's own GitHub token for one chat (kept in the control plane's memory only). */
-  async githubThreadLogin(a: { thread: string; token: string }) {
-    const t = await this.thread(a.thread);
-    return this.githubThreadView(t.id, await this.area<GithubThreadStatus>(`PUT /v1/github/threads/${t.id}/login`, { token: a.token }));
-  }
-
   async githubThreadLogout(a: { thread: string }) {
     const t = await this.thread(a.thread);
     return this.githubThreadView(t.id, await this.area<GithubThreadStatus>(`DELETE /v1/github/threads/${t.id}/login`));
@@ -1225,7 +1237,6 @@ export class Ops {
     ref?: string;
     environment?: string;
     git_token?: string;
-    github_token?: string;
     size?: string;
     machine?: string;
     machine_name?: string;
@@ -1243,7 +1254,7 @@ export class Ops {
     let agent = a.agent;
     let model = a.model;
     if (agent?.includes("/")) [agent, model] = [agent.split("/")[0], model ?? agent.split("/").slice(1).join("/")];
-    const req: Omit<CreateThreadRequest, "repo"> & { repo?: RepoSpec; gitToken?: string; github?: { token: string } } = {
+    const req: Omit<CreateThreadRequest, "repo"> & { repo?: RepoSpec; gitToken?: string } = {
       prompt: a.prompt || undefined,
       agent: oneOf("agent", agent, AGENTS) as AgentKind | undefined,
       model,
@@ -1264,7 +1275,6 @@ export class Ops {
       req.repo = { ref: a.ref }; // another branch of the environment's repo
     }
     if (a.git_token) req.gitToken = a.git_token;
-    if (a.github_token) req.github = { token: a.github_token };
     let newMachine = false;
     let machineName: string | undefined;
     if (a.machine) {
@@ -1332,7 +1342,8 @@ export class Ops {
       await sleep(20);
       t = await this.core(`chat ${t.id}`, this.client.thread(t.id));
     }
-    if (t.status === "error") throw new OpError("chat.failed", "the chat failed to start; `chat read` shows why");
+    // A chat that never started says so here; one that ended later (its machine was deleted) is refused by Cloud, in Cloud's words.
+    if (t.status === "error" && t.marks.session_ready === undefined) throw new OpError("chat.failed", "the chat failed to start; `chat read` shows why");
     if (t.marks.session_ready === undefined) throw new OpError("chat.not_ready", "the chat's agent is not ready yet; try again", EXIT.timeout);
     const after = t.lastSeq;
     const sent = await this.core(`chat ${t.id}`, this.client.prompt(t.id, a.text, a.steer ? { steer: true } : undefined));
@@ -1383,6 +1394,32 @@ export class Ops {
       truncated: events.length < total,
       events: events.map((e) => ({ seq: e.seq, ts: e.ts, ...e.ev })),
     };
+  }
+
+  /** Removes one chat, or every chat that ended in an error (`errored`): the record and its log; machines stay. */
+  async chatDelete(a: { thread?: string; errored?: boolean }) {
+    if (a.thread) {
+      const t = await this.thread(a.thread);
+      try {
+        await this.client.deleteThread(t.id);
+      } catch (e) {
+        // The chat was just read, so a "no such route" here is the backend's: one older than this command, not a chat that is gone.
+        if (e instanceof CloudError && e.noRoute) throw new OpError("server.unavailable", "this backend cannot remove chats yet (it is older than this command); the chat is still there", EXIT.unavailable, { route: "DELETE /v1/threads/:id" });
+        throw toOpError(e, `chat ${t.id}`, false);
+      }
+      return { deleted: [t.id], failed: [] as string[] };
+    }
+    if (!a.errored) throw new OpError("usage", "name a chat, or pass errored to remove every chat that failed", EXIT.usage);
+    const all = await this.core("chats", this.client.threads());
+    const deleted: string[] = [];
+    const failed: string[] = [];
+    for (const t of all.filter((x) => x.status === "error")) {
+      await this.client.deleteThread(t.id).then(
+        () => deleted.push(t.id),
+        () => failed.push(t.id),
+      );
+    }
+    return { deleted, failed };
   }
 
   async chatInterrupt(a: { thread: string }) {

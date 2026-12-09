@@ -1,0 +1,51 @@
+{
+  "about": [
+    "The age rating answers App Store Connect holds for the iPhone app (Guideline 2.3.6: answer the",
+    "questionnaire honestly). Read on 2026-12-05 with `asc age-rating view --app <id>` from both records,",
+    "cmux (com.cmux.app, 6783338052) and cmux INTERNAL (dev.cmux.app.internal, 6791408425), which gave the",
+    "same answers. The answers are changed in App Store Connect by a person, then here in the same change.",
+    "app_review_gate.py lint (metadata.age-rating) requires every answer and blocks a false",
+    "unrestrictedWebAccess while the app has a web browser. Before a submission, asc_review_package.py",
+    "preflight compares App Store Connect's answers with these and blocks on any difference."
+  ],
+  "answers": {
+    "advertising": false,
+    "ageAssurance": false,
+    "gambling": false,
+    "healthOrWellnessTopics": false,
+    "lootBox": false,
+    "messagingAndChat": true,
+    "parentalControls": false,
+    "socialMedia": false,
+    "socialMediaAgeRestricted": false,
+    "unrestrictedWebAccess": true,
+    "userGeneratedContent": false,
+    "alcoholTobaccoOrDrugUseOrReferences": "NONE",
+    "contests": "NONE",
+    "gamblingSimulated": "NONE",
+    "gunsOrOtherWeapons": "NONE",
+    "horrorOrFearThemes": "NONE",
+    "matureOrSuggestiveThemes": "NONE",
+    "medicalOrTreatmentInformation": "NONE",
+    "profanityOrCrudeHumor": "NONE",
+    "sexualContentGraphicAndNudity": "NONE",
+    "sexualContentOrNudity": "NONE",
+    "violenceCartoonOrFantasy": "NONE",
+    "violenceRealistic": "NONE",
+    "violenceRealisticProlongedGraphicOrSadistic": "NONE",
+    "ageRatingOverride": "NONE",
+    "ageRatingOverrideV2": "NONE",
+    "koreaAgeRatingOverride": "NONE"
+  },
+  "why": {
+    "unrestrictedWebAccess": "A workspace's browser tab is a web browser: its address bar opens any website (review notes, step 3).",
+    "messagingAndChat": "Answered yes: the app's chats with Chief and the coding agents are conversations, though with AI, not with other people.",
+    "userGeneratedContent": "No content one person posts for others to see; Chief's replies have \"Report a Response…\" (1.2)."
+  },
+  "rating": {
+    "read": "2026-12-05, appInfos (both records)",
+    "appStoreAgeRating": "SEVENTEEN_PLUS",
+    "brazilAgeRatingV2": "SELF_RATED_SIXTEEN",
+    "franceAgeRating": "EIGHTEEN"
+  }
+}
