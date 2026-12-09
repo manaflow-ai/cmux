@@ -643,7 +643,7 @@ class BuildPhaseCallerPathTests(unittest.TestCase):
             env["CMUX_CALLER_PATH"] = caller
         return subprocess.run(
             ["/bin/bash", "-c", f'. "{self.HELPER}"; printf %s "$PATH"'],
-            env=env, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL
+            env=env, capture_output=True, text=True, check=True,
         ).stdout
 
     def test_the_callers_path_follows_xcodes_tool_directories(self):

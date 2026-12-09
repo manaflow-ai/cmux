@@ -175,8 +175,7 @@ DYNAMIC_INDEX = re.compile(r"\b(?:secrets|needs|outputs)\s*\[")
 REF_CONDITION = re.compile(r"\bgithub\.ref(?:_name)?\b")
 AFTER_STEP = re.compile(r"^\s*steps\.([\w-]+)\.outcome\s*==\s*'failure'\s*$")
 RUNS_AFTER_FAILURE = keychain_guard.runs_after_failure
-# `== 'success'` too: a step that succeeded ran (nightly-next-one's adopt-source gate).
-AFTER_STEP_RAN = re.compile(r"always\(\)\s*&&\s*steps\.([\w-]+)\.outcome\s*(?:!=\s*'skipped'|==\s*'success')")
+AFTER_STEP_RAN = re.compile(r"always\(\)\s*&&\s*steps\.([\w-]+)\.outcome\s*!=\s*'skipped'")
 # A Sparkle EdDSA private key (SPARKLE_PRIVATE_KEY, NIGHTLY_SPARKLE_PRIVATE_KEY, SPARKLE_NEXT_PRIVATE_KEY, ...),
 # as a secret name tests/workflow_jobs.py reads in any form.
 SPARKLE_KEY = re.compile(r"\w*SPARKLE\w*PRIVATE_KEY")
@@ -451,12 +450,8 @@ def check(documents: dict[str, dict]) -> tuple[list[str], int]:
                                              re.escape(read), runs_on) for clause in clauses)
                     route_shape = f"{' or '.join(clauses)} && {read}"
                 else:
-                    # The pick is read present (`&& <read> &&`) or, narrower, held to the signer's own pin
-                    # (`&& startsWith(<read>, '["glaeda-trusted-next-signing",') &&`, nightly-next-one since #76932).
-                    present = (re.escape(read) + "|" + r"startsWith\(\s*" + re.escape(read) + r"\s*,\s*'\[\""
-                               + re.escape(signing_runner.SIGNER_LABEL) + r"\",'\s*\)")
-                    route_ok = any(re.search(re.escape(clause).replace(r"\ ", r"\s*") + r"\s*&&\s*(?:" + present
-                                             + r")\s*&&\s*fromJSON\(\s*" + re.escape(read) + r"\s*\)", runs_on)
+                    route_ok = any(re.search(re.escape(clause).replace(r"\ ", r"\s*") + r"\s*&&\s*" + re.escape(read)
+                                             + r"\s*&&\s*fromJSON\(\s*" + re.escape(read) + r"\s*\)", runs_on)
                                    for clause in clauses)
                     route_shape = f"{' or '.join(clauses)} && {read} && fromJSON({read})"
                 if not route_ok:
@@ -553,26 +548,15 @@ KEY_HANDOFF_JOBS: dict[tuple[str, str], str] = {
         "cmux#74735: copies the NIGHTLY Developer ID identity and the ASC key into the signer drop once; "
         "delete with its workflow after its run",
 }
-# A one-shot handoff whose workflow file is gone needs no entry edit here (a deleted workflow never runs, so it holds no
-# keys): the cmux PR that deletes it would otherwise need this copy edited and synced first, and that edit fails cmux's
-# base until the PR merges (the same order test_ci_workflows_registered.py names for cmux#76002). Drop the entry at
-# the next edit.
 
 
 def key_handoff_failures(document: dict, job: dict) -> list[str]:
     """Why this job is not the safe one-shot handoff shape KEY_HANDOFF_JOBS admits, or []."""
     failures = []
     on = document.get("on", document.get(True))
-    # workflow_dispatch, and since #75381 a push of nightly-next only (a promotion carrying .github/signer-handoff/go)
-    push = on.get("push") if isinstance(on, dict) else None
-    nightly_next_push = isinstance(push, dict) and push.get("branches") == ["nightly-next"] and set(push) <= {
-        "branches", "paths"}
-    if not (on == "workflow_dispatch" or (isinstance(on, dict) and (set(on) == {"workflow_dispatch"} or (
-            set(on) == {"workflow_dispatch", "push"} and nightly_next_push)))):
-        failures.append("a key handoff runs on workflow_dispatch only (or a push of nightly-next)")
+    if not (on == "workflow_dispatch" or (isinstance(on, dict) and set(on) == {"workflow_dispatch"})):
+        failures.append("a key handoff runs on workflow_dispatch only")
     condition = re.sub(r"\s+", " ", str(job.get("if", "")))
-    # the one `||` allowed: the event clause naming exactly those two events
-    condition = condition.replace("(github.event_name == 'workflow_dispatch' || github.event_name == 'push')", "EVENT")
     if "github.ref == 'refs/heads/nightly-next'" not in condition or "&&" not in condition or "||" in condition:
         failures.append("a key handoff's if: pins github.ref == 'refs/heads/nightly-next' with && and no ||")
     environment = job.get("environment")
@@ -693,8 +677,7 @@ def classification_failures(documents: dict[str, dict]) -> tuple[list[str], int,
                 failures.append(f"{label}: reads {OWNED_PICKER}'s owned pick ({', '.join(reads)}) but is not in "
                                 "signing_runner.SIGNING_JOBS, so MAX_OWNED_SIGNING never counts the mini it holds; "
                                 "add it there or to OWNED_PICK_EXEMPT with a reason")
-    handoffs = {key for key in KEY_HANDOFF_JOBS if key[0] in documents}
-    for key in sorted((set(EXCLUSIVE_EXEMPT) | set(OWNED_PICK_EXEMPT) | handoffs) - seen):
+    for key in sorted((set(EXCLUSIVE_EXEMPT) | set(OWNED_PICK_EXEMPT) | set(KEY_HANDOFF_JOBS)) - seen):
         failures.append(f"{key[0]} {key[1]}: exempt, but no such job")
     return failures, exclusive, picked
 
@@ -744,8 +727,11 @@ class SigningOwnedMacTests(unittest.TestCase):
     def test_the_signer_pick_never_widens(self) -> None:
         """nightly-next-one reads SIGNER_PICKER's pin like an owned pick: whatever the census and holders say, the pin
         starts with the signer label and adds at most one runner label of a runner carrying it."""
+        import importlib.util
         import random
-        import nightly_next_signer_pick as picker  # scripts/ci, on sys.path above
+        spec = importlib.util.spec_from_file_location("nightly_next_signer_pick", ROOT / SIGNER_PICKER)
+        picker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(picker)
         rng = random.Random(17011)
         names = ["cmux15-glaeda", "cmux15-glaeda-1", "ultra1-glaeda", "ultra1-glaeda-1", "ultra2-glaeda",
                  "cmux7s-mac-mini-glaeda", "cmux15-glaeda-nightly-only-4"]
@@ -1391,14 +1377,11 @@ class ClassificationTests(unittest.TestCase):
 
     def test_a_key_handoff_that_leaves_its_safe_shape_is_named(self) -> None:
         documents = workflows()
-        if "signer-key-handoff.yml" not in documents:
-            self.skipTest("signer-key-handoff.yml is deleted (its one run is done); drop KEY_HANDOFF_JOBS at the next edit")
         handoff = documents["signer-key-handoff.yml"]
         self.assertEqual(key_handoff_failures(handoff, handoff["jobs"]["handoff"]), [])
         job = dict(handoff["jobs"]["handoff"])
         cases = {
             "workflow_dispatch only": ({**handoff, "on": {"push": None}}, job),
-            "workflow_dispatch only (": ({**handoff, "on": {"workflow_dispatch": None, "push": {"branches": ["main"]}}}, job),
             "pins github.ref": (handoff, {**job, "if": "github.ref == 'refs/heads/nightly-next' || always()"}),
             "release-next only": (handoff, {**job, "environment": "release"}),
             "one runner label": (handoff, {**job, "runs-on": "${{ vars.A || 'glaeda-x' }}"}),
@@ -1925,20 +1908,12 @@ class ClaimScriptTests(unittest.TestCase):
             # nightly-next-one's reserved class (glaeda#3258) holds its own units and passes too.
             reserved = self.run_claim(tmp, RUNNER_NAME="cmux12-glaeda-3", GLAEDA_JOB_CLAIM="reserved")
             self.assertEqual(reserved.returncode, 0, reserved.stdout + reserved.stderr)
-            legacy = tmp / "keychains" / "build.keychain-db"
-            legacy.write_text("another job may still use this keychain")
+            (tmp / "keychains" / "build.keychain-db").write_text("left by a killed job")
             claimed = self.run_claim(tmp, RUNNER_NAME="cmux12-glaeda-3", GLAEDA_JOB_CLAIM="exclusive")
             self.assertEqual(claimed.returncode, 0, claimed.stdout + claimed.stderr)
             self.assertIn("holds the whole mini", claimed.stdout)
-            self.assertIn("kept build.keychain: it is recent", claimed.stdout)
-            self.assertTrue(legacy.exists())
-            # The shared legacy name is safe to clean only after every signing job using it has ended.
-            os.utime(legacy, (1, 1))
-            # A runner name that is no fleet host: public cmux refuses an added line naming one (private-names).
-            stale = self.run_claim(tmp, RUNNER_NAME="mini-glaeda-3", GLAEDA_JOB_CLAIM="exclusive")
-            self.assertEqual(stale.returncode, 0, stale.stdout + stale.stderr)
-            self.assertIn("removed the signing keychain build.keychain", stale.stdout)
-            self.assertFalse(legacy.exists())
+            self.assertIn("removed the signing keychain build.keychain", claimed.stdout)
+            self.assertFalse((tmp / "keychains" / "build.keychain-db").exists())
 
 
 class SearchListTests(unittest.TestCase):

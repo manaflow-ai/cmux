@@ -67,9 +67,6 @@ PATH_OWNERS = {
     # test_runner_routing_table.py imports the routing check and reads every
     # workflow's runs-on against .github/runners.json.
     "scripts/ci/runner_routing_table.py": frozenset(("ci",)),
-    # hosted_light_policy.py (the light-job credential guard, out of the routing table for RFD 0106 R3)
-    # reads every workflow against .github/runners.json too.
-    "scripts/ci/hosted_light_policy.py": frozenset(("ci",)),
 
     # test_ci_upload_artifact_retention.py reads its allowlist.
     "tests/upload_artifact_retention_allowlist.json": frozenset(("ci",)),
@@ -223,7 +220,7 @@ ROUTING_POLICY_PATHS = frozenset({
     "scripts/ci/workload_entrypoints.py",
     "scripts/ci/cmux-workload-profiles.json",
     "tests/test_ci_change_areas.py",
-    "tests/fork_runner_routing.py",
+    "tests/test_ci_fork_runner_routing.py",
     "tests/test_ci_linux_guard_routing.py",
     "tests/test_ci_guard_workflow_structure.py",
 })

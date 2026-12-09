@@ -191,7 +191,7 @@ class PickerTests(unittest.TestCase):
         def gap(*args):
             return subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/dev_landing_place.py"), "gap", *args],
                                   capture_output=True, text=True, check=True,
-                                  env=git_fixture_env.fixture_env({"GAP_REMOTE": self.history.path, "PATH": "/usr/bin:/bin"}), stdin=subprocess.DEVNULL).stdout.strip()
+                                  env=git_fixture_env.fixture_env({"GAP_REMOTE": self.history.path, "PATH": "/usr/bin:/bin"})).stdout.strip()
         commits = self.history.commits
         self.assertEqual(gap(commits[6], commits[9]), "3")
         self.assertEqual(gap(commits[9], commits[9]), "0")

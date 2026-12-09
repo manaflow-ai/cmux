@@ -125,10 +125,10 @@ NOTICES_CACHE_MAX_BYTES = 8 << 30
 
 def owned(runner: str) -> bool:
     # A Glaeda mini runner (<member>-glaeda[-K]) or the dedicated nightly-next
-    # builder (the nightly-next builder mini, plans/cmux-next/nightly-builder-DESIGN.md),
+    # builder (cmux22-nightly-next, plans/cmux-next/nightly-builder-DESIGN.md),
     # whose admission hook runs only this build. Without it the dedicated
     # builder compiled every head cold (425 cache misses, xcodebuild 505 s
-    # against 254 s on the signer Mac, run 39396919366).
+    # against 254 s on cmux15, run 39396919366).
     return re.fullmatch(r'[a-zA-Z0-9._-]+-(?:glaeda(?:-[0-9]+)?|nightly-next)', runner) is not None
 
 
@@ -216,22 +216,10 @@ def take_lease(state: Path) -> None:
     import fcntl
     me = {'tracking': os.environ.get('RUNNER_TRACKING_ID', ''), 'run': os.environ.get('GITHUB_RUN_ID', ''),
           'worker': worker_pid()}
-    # LEASE_WAIT: a newer run's job waits (bounded) for an older run's job on the same Mac to end instead of failing
-    # at once. Runs 48225700812 and 48227407695 (2026-12-09) failed their nightly-next-prebuild in 0 s because the
-    # superseded run's prebuild still held the tree for a few more minutes. CMUX_ONE_JOB_LEASE_WAIT_S (default 900).
-    import time
-    wait_s = float(os.environ.get('CMUX_ONE_JOB_LEASE_WAIT_S', '900') or 0)
-    deadline = time.monotonic() + max(wait_s, 0.0)
-    waited_note = False
-    while True:
-        lease = open(state / ONE_JOB_LEASE, 'a+', encoding='utf-8')
+    with open(state / ONE_JOB_LEASE, 'a+', encoding='utf-8') as lease:
         try:
             fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            lease.close()
-            if time.monotonic() < deadline:
-                time.sleep(5)
-                continue
             raise SystemExit(f'::error title=nightly build state::{state} is being taken by another job right now; '
                              'nightly-next-one never shares its kept tree')
         lease.seek(0)
@@ -240,19 +228,8 @@ def take_lease(state: Path) -> None:
         except ValueError:
             holder = {}
         if holder and holder.get('tracking') != me['tracking'] and live_worker(int(holder.get('worker') or 0)):
-            lease.close()
-            if time.monotonic() < deadline:
-                if not waited_note:
-                    print(f'{state} is held by run {holder.get("run")} (Runner.Worker {holder.get("worker")}); '
-                          f'waiting up to {int(wait_s)} s for that job to end', flush=True)
-                    waited_note = True
-                time.sleep(10)
-                continue
             raise SystemExit(f'::error title=nightly build state::{state} is held by run {holder.get("run")} '
-                             f'(Runner.Worker {holder.get("worker")}) after a {int(wait_s)} s wait; '
-                             'nightly-next-one never shares its kept tree')
-        break
-    with lease:
+                             f'(Runner.Worker {holder.get("worker")}); nightly-next-one never shares its kept tree')
         if holder and holder.get('tracking') != me['tracking']:
             print(f'Taking {state} from run {holder.get("run")}, whose job has ended')
         lease.seek(0)
@@ -566,7 +543,7 @@ def seed_packages(packages: Path, workspace: Path) -> None:
 
 # Written by run-xcodebuild-with-diagnostics.sh when the Xcode build service crashed in a build on ROOT.
 HOST_CRASH_MARK = 'xcode-service-crashed'
-# Above this share of the data volume used, a host build drops its CAS and DerivedData first. One signer Mac ran at
+# Above this share of the data volume used, a host build drops its CAS and DerivedData first. ultra1 ran at
 # 95-97% (30 GiB free, 10 GiB eaten per run) while every build crashed, 2026-11-27.
 HOST_DISK_FULL_PERCENT = 90
 

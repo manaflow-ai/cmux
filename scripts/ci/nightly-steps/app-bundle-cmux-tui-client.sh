@@ -194,9 +194,7 @@ prefetched_fallback_out() {
 }
 search_fallback_now() {
   local out="" commit key source
-  # A tree miss (the wait ended without the tree) falls back even with CMUX_TUI_TREE_CLIENT_FALLBACK=off
-  # (tree match on): RFD 0021 option 4. The flag only decides whether to skip waiting for an exact tree.
-  [[ "${CMUX_TUI_TREE_CLIENT_FALLBACK:-on}" != off || "${tree_miss:-}" == 1 ]] && (( fallback_search_seconds > 0 )) || return 1
+  [[ "${CMUX_TUI_TREE_CLIENT_FALLBACK:-on}" != off ]] && (( fallback_search_seconds > 0 )) || return 1
   if [[ -z "${prefetched_fallback_read:-}" ]]; then
     prefetched_fallback_read=1
     out="$(prefetched_fallback_out)" || out=""
@@ -281,10 +279,7 @@ elif [[ "$TREE_PENDING" == true ]]; then
     # the two-unreadable bound above is for a wait that has a fallback tree to bundle. NIGHTLY 46565402781
     # (2026-12-01, the first build with #70609 and #70744) failed here after two 403 reads while the artifacts run
     # of its own commit was building the tree.
-    # A publisher that failed or is rebuilding a failed macOS leg ends this wait at its first check: the tree
-    # lands too late for this Mac, and waiting out the budget on it cost NIGHTLY 48196219702 1799 s.
-    if ! cmux_tui_commit="$(CMUX_TUI_TREE_CLIENT_REBUILD_ENDS="$rebuild_ends" CMUX_TUI_TREE_CLIENT_FAILED_ENDS="$failed_ends" unreadable_checks=0 await_tree)"; then
-      tree_miss=1
+    if ! cmux_tui_commit="$(unreadable_checks=0 await_tree)"; then
       if search_fallback_now "the wait for tree $CMUX_TUI_CLIENT_KEY failed"; then
         cmux_tui_commit="$fallback_commit" client_key="$fallback_key" tree_used=fallback
         echo "::warning title=cmux-tui client::the build commit's tree $CMUX_TUI_CLIENT_KEY will not be published; bundling the newest published tree $fallback_key (published by $fallback_commit) instead"

@@ -203,7 +203,7 @@ def script_self_test() -> list[str]:
             env = dict(os.environ, HOME=str(t / "home"), RUNNER_TEMP=str(t / "r1/_work/_temp"),
                        RUNNER_OS="Linux", GITHUB_ENV=str(env_file), GITHUB_PATH=str(t / "path"))
             env.pop("CARGO_HOME", None)
-            done = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            done = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
             got = env_file.read_text()
             want = "" if writable else f"CARGO_HOME={t / 'r1/_work/.cargo-home'}\n"
             if done.returncode != 0 or got != want:

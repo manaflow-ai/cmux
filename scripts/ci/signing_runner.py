@@ -143,14 +143,9 @@ DRAIN_SNAPSHOT_MAX_MINUTES = 15.0
 ACTIVE_RUN_STATUSES = ("in_progress", "waiting", "pending", "requested")
 # A GitHub 5xx is retried this many times before the count gives up (run 40899583793's pick gave up on one 502).
 READ_RETRIES = 2
-# The mark a pool runner's name carries after its Mac: "-" and the pool name that opens the runner label
-# prefix (pr_runner_pool.RUNNER_LABEL_PREFIX is "<pool>-runner-"), read from that config, not spelled again.
-RUNNER_NAME_MARK = "-" + pool.RUNNER_LABEL_PREFIX.split("-runner-", 1)[0]
-
-
 def member(name: str) -> str:
     """The mini a glaeda runner runs on: its name before `-glaeda` (pool, gui, fast and dedicated runners alike)."""
-    head, found, _ = (name or "").partition(RUNNER_NAME_MARK)
+    head, found, _ = (name or "").partition("-glaeda")
     return head if found and head else ""
 
 

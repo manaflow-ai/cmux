@@ -24,8 +24,9 @@ import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import stable_next_ui_journey as ui  # noqa: E402
+spec = importlib.util.spec_from_file_location("stable_next_ui_journey", ROOT / "scripts" / "ci" / "stable_next_ui_journey.py")
+ui = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ui)
 
 
 class FakeJourney(ui.Journey):
