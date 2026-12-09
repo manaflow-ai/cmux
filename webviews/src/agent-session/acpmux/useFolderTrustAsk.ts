@@ -764,6 +764,10 @@ export function useFolderTrustAsk(
 
   return {
     ask: shownAsk,
+    /// What `ask` is for, as one key: the chat, its folder and agent, and the client's visit
+    /// (`chatKeyOf`). It changes in the render the ask does when any of them changes, so a question
+    /// folds out only where it stood open (trustFold.ts), never over the next chat.
+    chat: shownChat.chat,
     /// The next launch's first frame draws this ask too (``askDrawnAtLaunch``).
     drawnAtLaunch,
     revision,

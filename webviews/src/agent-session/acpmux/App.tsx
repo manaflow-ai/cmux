@@ -1,7 +1,6 @@
 import { afterNextPaint } from "./afterNextPaint";
 import { composerHealthHarness } from "./composerPickerEntries";
 import { cloudStartGoes } from "./cloudStartJustGo.experiment";
-import { useFold } from "./conversation/fold";
 import { setSessionRefResolver } from "./conversation/sessionRefs";
 import { readUnread, subscribeUnread } from "./conversation/unreadState";
 import { useHeightsSettledFor } from "./conversation/unsettledHeights";
@@ -268,6 +267,7 @@ import { lastChange, turnFiles, turnPathsOnly, turnRows, type PathRef, type Turn
 import { opensTurn } from "./turnStart";
 import { TrustAsk } from "./TrustAsk";
 import { trustedLabel } from "./trustAskModel";
+import { useTrustFold } from "./trustFold";
 import { ElevationCard } from "./ElevationCard";
 import { SecretCard } from "./SecretCard";
 import { ToolCards } from "./toolCards/ToolCards";
@@ -11726,16 +11726,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   };
   const permissionStill = usePermissionUpkeep(snapshot.permissionGroups, permissionActions);
   const hasPermissionGroups = groupsHoldStack(snapshot.permissionGroups, permissionStill);
-  const trustOpen = Boolean(trustAsk.ask && (trustAsk.ask.state !== "decided" || trustAsk.ask.level === "untrusted"));
   // An answered trust question folds out on the fold's clock (conversation/fold.ts), so the stack's
   // top and the rows over it move together instead of dropping in one frame (gallery
   // `agent-pane.bottom-stack` trust-fold-*). While folding it draws the last question, inert, no keys.
-  const trustLast = useRef(trustAsk.ask);
-  useLayoutEffect(() => {
-    if (trustOpen) trustLast.current = trustAsk.ask;
-  });
-  const trustShown = trustOpen ? trustAsk.ask : trustLast.current;
-  const trustFold = useFold(trustOpen, () => !trustOpen, false);
+  // Only on the chat it stood open on (trustFold.ts): another chat's question goes in the same render.
+  const { open: trustOpen, shown: trustShown, fold: trustFold } = useTrustFold(trustAsk.ask, trustAsk.chat);
   const liveBottomAsk = Boolean(
     trustOpen || hasPermissionGroups || individualPermission || childAsk || secret || toolCards.length > 0,
   );
