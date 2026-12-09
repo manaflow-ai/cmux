@@ -41,7 +41,8 @@
     system-ui, sans-serif;
   --mono: "Term Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --cm-bg: #0c0c0e;
-  --cm-pane: #0e0e10;
+  /* cmux NEXT pane and Ghostty background (hero-dark.png: 13,17,22). */
+  --cm-pane: #0d1116;
   --cm-fg: #e8eaef;
   --cm-muted: #8b8e96;
   --cm-dim: #666972;
@@ -534,46 +535,75 @@
 }
 
 .cmux-demo .cm-tabbar {
+  /* cmux NEXT pane tab strip (hero-dark.png): 30 pt pills 6 pt under the pane top, 4 pt end gap,
+     3 pt between pills (tabGap), no line under the strip. */
   position: relative;
-  height: 36px;
+  height: 42px;
   flex: none;
-  padding: 4px 6px;
+  padding: 0 4px;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 0;
   overflow: hidden;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
-}
-
-.cmux-demo .cm-chat-pane .cm-tabbar {
-  border-bottom-color: transparent;
 }
 
 .cmux-demo .cm-tab-spark {
   color: #a0a4ac;
 }
 
-.cmux-demo .cm-window.is-monet .cm-tabbar {
-  border-bottom-color: rgba(255, 255, 255, 0.08);
-}
-
 .cmux-demo .cm-tab {
-  height: 27px;
-  max-width: 214px;
+  /* TabStripMetrics at Default: 201 pt slot (198 pt pill + 1.5 pt each side), 9 pt corners,
+     16.5 pt icon box ~7.75 pt in, 7 pt icon-title gap, 14 pt title. Crowded tabs shrink evenly. */
+  position: relative;
+  box-sizing: border-box;
+  height: 30px;
+  flex: 0 1 198px;
+  width: 198px;
+  min-width: 64px;
+  margin-right: 3px;
   border: 0;
-  border-radius: 7.5px;
-  padding: 0 10px;
+  border-radius: 9px;
+  padding: 0 5px 0 7.75px;
   background: transparent;
-  color: #93969e;
+  color: #a1a4aa;
   display: inline-flex;
   align-items: center;
   gap: 7px;
   font: inherit;
-  font-size: 12.5px;
-  font-weight: 480;
+  font-size: 14px;
+  font-weight: 400;
   cursor: pointer;
-  min-width: 0;
   transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+/* tabs.separators: a 15 pt line centered in the gap between pills and before +, hidden beside the
+   selected or hovered tab (groups-dark.png x 604). */
+.cmux-demo .cm-tab::after {
+  content: "";
+  position: absolute;
+  top: 7.5px;
+  right: -2px;
+  width: 1px;
+  height: 15px;
+  background: rgba(255, 255, 255, 0.175);
+  pointer-events: none;
+}
+
+.cmux-demo .cm-tab.on::after,
+.cmux-demo .cm-tab:hover::after,
+.cmux-demo .cm-tab.is-rail-dragging::after,
+.cmux-demo .cm-tab:has(+ .cm-tab.on)::after,
+.cmux-demo .cm-tab:has(+ .cm-tab:hover)::after,
+.cmux-demo .cm-tab:has(+ .cm-tab.is-rail-dragging)::after {
+  opacity: 0;
+}
+
+.cmux-demo .cm-tab-icbox {
+  width: 16.5px;
+  height: 16.5px;
+  flex: none;
+  display: grid;
+  place-items: center;
 }
 
 .cmux-demo .cm-tab-compact {
@@ -581,14 +611,13 @@
 }
 
 .cmux-demo .cm-tab:hover:not(.on) {
-  background: rgba(255, 255, 255, 0.045);
+  background: rgba(255, 255, 255, 0.025);
   color: #d6d9e0;
 }
 
 .cmux-demo .cm-tab.on {
-  background: rgba(255, 255, 255, 0.075);
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.06);
-  color: #f0f2f6;
+  background: rgba(255, 255, 255, 0.038);
+  color: #f1f4fa;
 }
 
 .cmux-demo .cm-window.is-monet .cm-tab.on {
@@ -600,18 +629,34 @@
 }
 
 .cmux-demo .cm-tab-title {
+  flex: 1 1 auto;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
+  /* A clipped title fades out (titleFadeWidth) instead of an ellipsis. */
+  mask-image: linear-gradient(to left, transparent 0, #000 16px);
+  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 16px);
+}
+
+.cmux-demo .cm-tab .cm-tab-ic {
+  color: #74787e;
+}
+
+.cmux-demo .cm-tab.on .cm-tab-ic {
+  color: #b4b7bf;
 }
 
 .cmux-demo .cm-tab-plus {
-  width: 24px;
-  height: 24px;
+  /* The strip's + is a tab-tall square (tabBarControlSide), 6 pt after the last pill. */
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  margin-left: 3px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 9px;
   background: transparent;
-  color: #82868e;
+  color: #999ca2;
   display: grid;
   place-items: center;
   flex: none;
@@ -1618,25 +1663,38 @@
 }
 
 .cmux-demo .cm-term-body {
+  /* Ghostty in cmux NEXT (hero-dark.png): JetBrains Mono on an 8 x 17 pt cell grid (Term Mono
+     bakes the 17 pt row and a whole-pixel baseline in at 13.33 px), 3 pt padding. */
+  --term-fg: #e8ecf1;
+  --term-cursor: #5e7eaa;
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  padding: 7px 10px;
+  padding: 3px;
+  display: flex;
+  flex-direction: column;
   font-family: var(--mono);
-  font-size: 9.8px;
-  line-height: 11.7px;
-  color: #d8dce4;
+  font-size: 13.33px;
+  line-height: 17px;
+  color: var(--term-fg);
   user-select: text;
 }
 
+.cmux-demo .cm-term-lines {
+  flex: none;
+  overflow: hidden;
+}
+
+/* Long lines wrap at the last column, as `less` does in a terminal. */
 .cmux-demo .cm-term-line {
-  white-space: pre;
+  white-space: pre-wrap;
+  word-break: break-all;
   overflow: hidden;
 }
 
 .cmux-demo .cm-diff-meta {
-  color: #e6e8ec;
-  font-weight: 500;
+  color: var(--term-fg);
+  font-weight: 700;
 }
 
 .cmux-demo .cm-diff-hunk {
@@ -1652,26 +1710,26 @@
 }
 
 .cmux-demo .cm-diff-ctx {
-  color: #c8ccd4;
+  color: var(--term-fg);
 }
 
 .cmux-demo .cm-term-pager {
-  margin-top: 2px;
+  flex: none;
   display: flex;
   align-items: center;
-  color: #d8dce4;
+  color: var(--term-fg);
 }
 
+/* Ghostty's block cursor fills one cell; an unfocused pane draws it hollow. */
 .cmux-demo .cm-term-cursor {
   display: inline-block;
-  width: 6.5px;
-  height: 12.5px;
-  margin-left: 1px;
-  box-shadow: inset 0 0 0 1px #d9823b;
+  width: 8px;
+  height: 17px;
+  box-shadow: inset 0 0 0 1px var(--term-cursor);
 }
 
 .cmux-demo .cm-term-cursor.is-focused {
-  background: #e6b34c;
+  background: var(--term-cursor);
   box-shadow: none;
   animation: cm-term-blink 1.06s steps(1, end) infinite;
 }
@@ -2730,10 +2788,11 @@
 }
 
 .cmux-demo .cm-divider-handle {
+  /* Split divider (hero-dark.png x 516-517): 2 px of white at 6.2% over the pane. */
   position: relative;
   flex: none;
   z-index: 4;
-  background: var(--cm-hair);
+  background: rgba(255, 255, 255, 0.062);
   transition: background-color 140ms ease-out;
 }
 
@@ -2742,7 +2801,7 @@
 }
 
 .cmux-demo .cm-divider-handle.is-v {
-  width: 1px;
+  width: 2px;
   cursor: col-resize;
 }
 
@@ -2753,7 +2812,7 @@
 }
 
 .cmux-demo .cm-divider-handle.is-h {
-  height: 1px;
+  height: 2px;
   cursor: row-resize;
 }
 
@@ -2790,16 +2849,15 @@
 }
 
 .cmux-demo .cm-tab-close {
-  width: 14px;
-  height: 14px;
-  margin-left: 2px;
-  margin-right: -3px;
+  /* closeButtonSize: 2/3 of the 30 pt tab, 5 pt from the pill's end, 4 pt after the title. */
+  width: 20px;
+  height: 20px;
+  margin-left: -3px;
   border: 0;
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 0;
   background: transparent;
-  color: #8b8f97;
-  font-size: 12px;
+  color: #a1a4aa;
   line-height: 1;
   display: inline-grid;
   place-items: center;
@@ -2885,52 +2943,67 @@
 
 /* ---------- Floating Live Tab Drag Ghost Card (Lucas's 5.15.47 PM screenshot) ---------- */
 .cmux-demo .cm-drag-ghost {
+  /* Card 264 x 204 pt: 6 + 30 (tab) + 6 + 156 (252 x 0.62 thumbnail) + 6; corner 15 pt, concentric
+     with the 9 pt tab pill 6 pt inside it. Regular glass over the window. */
   position: absolute;
   top: 0;
   left: 0;
   z-index: 40;
-  width: 208px;
-  height: 152px;
-  border-radius: 10px;
+  box-sizing: border-box;
+  width: 264px;
+  height: 204px;
+  padding: 6px;
+  border-radius: 15px;
   overflow: hidden;
-  background: rgba(24, 25, 29, 0.94);
-  backdrop-filter: blur(18px);
+  background: rgba(32, 35, 41, 0.72);
+  backdrop-filter: blur(24px) saturate(1.4);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
-    0 22px 48px rgba(0, 0, 0, 0.68),
-    0 4px 12px rgba(0, 0, 0, 0.45);
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.16),
+    0 12px 32px rgba(0, 0, 0, 0.42),
+    0 2px 8px rgba(0, 0, 0, 0.3);
   pointer-events: none;
   display: flex;
   flex-direction: column;
+  gap: 6px;
   will-change: transform;
 }
 
 .cmux-demo .cm-drag-ghost-head {
-  height: 28px;
+  box-sizing: border-box;
+  width: 198px;
+  height: 30px;
   flex: none;
-  padding: 0 9px;
+  padding: 0 5px 0 7.75px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  background: rgba(255, 255, 255, 0.055);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  color: #f0f2f6;
-  font-size: 11px;
-  font-weight: 500;
+  gap: 7px;
+  color: #f1f4fa;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.cmux-demo .cm-drag-ghost-head .cm-tab-ic {
+  color: #b4b7bf;
 }
 
 .cmux-demo .cm-drag-ghost-title {
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
+  mask-image: linear-gradient(to left, transparent 0, #000 16px);
+  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 16px);
 }
 
 .cmux-demo .cm-drag-ghost-body {
   flex: 1;
+  min-height: 0;
   padding: 9px;
+  border-radius: 9px;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  background: #0e0e11;
+  background: var(--cm-pane);
 }
 
 .cmux-demo .cm-ghost-mini-gh,
@@ -6246,7 +6319,7 @@
   position: absolute;
   left: 0;
   top: 0;
-  height: 36px;
+  height: 42px;
   padding: 0 8px 0 13px;
   display: flex;
   align-items: center;
@@ -6274,16 +6347,7 @@
 
 /* Generic macOS Ghostty zsh Shell Prompt */
 .cmux-demo .cm-term-prompt-view {
-  padding: 9px 11px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-size: 10.6px;
-  line-height: 1.42;
-}
-
-.cmux-demo .cm-term-login {
-  color: #9ba1ad;
+  display: block;
 }
 
 .cmux-demo .cm-term-cmd-row {
@@ -6291,26 +6355,20 @@
   align-items: center;
 }
 
-.cmux-demo .cm-term-prompt-prefix {
-  color: #aeb4c0;
-  white-space: pre;
-}
-
+.cmux-demo .cm-term-prompt-prefix,
 .cmux-demo .cm-term-typed {
-  color: #f0f2f7;
   white-space: pre;
 }
 
 .cmux-demo .cm-term-block-cursor {
   display: inline-block;
-  width: 6.5px;
-  height: 13px;
-  margin-left: 1px;
-  box-shadow: inset 0 0 0 1px #d9823b;
+  width: 8px;
+  height: 17px;
+  box-shadow: inset 0 0 0 1px var(--term-cursor);
 }
 
 .cmux-demo .cm-term-block-cursor.is-focused {
-  background: #e6b34c;
+  background: var(--term-cursor);
   box-shadow: none;
   animation: cm-term-blink 1.06s steps(1, end) infinite;
 }
@@ -7762,7 +7820,7 @@
 .cmux-demo .cm-tab.is-rail-adopted {
   position: absolute;
   left: 0;
-  top: 4px;
+  top: 6px;
   margin: 0;
 }
 
