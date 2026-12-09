@@ -178,11 +178,16 @@ impl Hub {
             // deadline nearer and wake the reaper (`stalled_turn.rs`).
             if !muted && matches!(dir, Direction::In) && from_the_model(msg) {
                 let before = tap_session.heard.fetch_add(1, Ordering::SeqCst);
-                if before == tap_session.prompt_heard.load(Ordering::SeqCst) {
+                let first = before == tap_session.prompt_heard.load(Ordering::SeqCst);
+                if first {
                     tap_hub.model_answered(&tap_session);
                 }
                 tap_hub.heard_now(&tap_session);
                 tap_session.last_model_at.store(crate::store::now_ms(), Ordering::Relaxed);
+                // After `last_model_at`: the row told reads this answer (`capacity_wait.rs`).
+                if first {
+                    tap_hub.capacity_answered(&tap_session);
+                }
                 tap_hub.heard_after_silence(&tap_session);
                 // Not a history replay (`session/load`): the agent works now.
                 if !tap_session.loading.load(Ordering::SeqCst) && shows_work(msg) {
