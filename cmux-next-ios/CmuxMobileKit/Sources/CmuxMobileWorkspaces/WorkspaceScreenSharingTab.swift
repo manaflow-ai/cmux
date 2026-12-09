@@ -71,16 +71,13 @@ extension WorkspaceTabsSource {
         )
     }
 
-    /// The tab's menu: All Workspaces and Close Tab, both buttons of its drawer's bar, as they were.
-    /// The Mac's tab rows (rename, move, groups, copy) don't apply to a tab the Mac doesn't have.
-    var screenSharingPageMenu: [[TabsKitMenuItem]] { screenSharingAllActions }
-
-    /// Every action for the tab, for the command palette: All Workspaces, and Close Tab.
-    var screenSharingAllActions: [[TabsKitMenuItem]] {
+    /// The tab's page menu: Close Tab and All Workspaces. The Mac's tab rows (rename, move,
+    /// groups, copy) don't apply to a tab the Mac doesn't have.
+    var screenSharingPageMenu: [[TabsKitMenuItem]] {
         let close = TabsKitMenuItem(title: "Close Tab", systemImage: "xmark", isDestructive: true) { [weak self] in
             self?.closeScreenSharingTab()
         }
-        let leave = TabsKitMenuItem(title: "All Workspaces", systemImage: "square.stack.3d.up") { [weak self] in self?.exit() }
+        let leave = TabsKitMenuItem(title: "All Workspaces", systemImage: "square.stack.3d.up") { [weak self] in self?.leaveForList(.show) }
         return [[leave], [close]]
     }
 }
@@ -97,10 +94,16 @@ struct ScreenSharingTabPage: View {
                 ScreenSharingPage(service: service)
                     .contentMargins(.top, context.safeAreaInsets.top, for: .scrollContent)
                     .contentMargins(.bottom, context.safeAreaInsets.bottom, for: .scrollContent)
+                    // Between the screen's side insets (iPhone Duo's vertical bar). Padding, not side
+                    // content margins: those would replace the list's own (none on other iPhones).
+                    .padding(.leading, context.safeAreaInsets.leading)
+                    .padding(.trailing, context.safeAreaInsets.trailing)
             } else {
                 Text("Sign in to cmux to share your Mac's screen.")
                     .font(theme.type.rowSubtitle).foregroundStyle(theme.colors.label2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.leading, context.safeAreaInsets.leading)
+                    .padding(.trailing, context.safeAreaInsets.trailing)
             }
         }
         .background(theme.colors.bg.color.ignoresSafeArea())
@@ -125,6 +128,9 @@ struct ScreenSharingTabCard: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.top, insets.top)
+        // Centred between the page's sides (a card on iPhone Duo's inner display shows that band).
+        .padding(.leading, insets.leading)
+        .padding(.trailing, insets.trailing)
         .background(theme.colors.bg.color)
     }
 }

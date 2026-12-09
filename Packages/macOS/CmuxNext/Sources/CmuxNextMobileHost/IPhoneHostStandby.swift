@@ -6,7 +6,7 @@ import CmuxNextWakeups
 import Foundation
 import Observation
 
-/// Starting cmux from a phone (`mobile.startFromPhone`, off by default; cmux-next-ios PROTOCOL.md and SECURITY.md
+/// Starting cmux from a phone (`mobile.startFromPhone`, on by default since T45; cmux-next-ios PROTOCOL.md and SECURITY.md
 /// "Starting cmux from a phone") and the phone-link keep-awake (`phone.keepAwakeWhileConnected`), for
 /// ``IPhoneHostService``: the login item follows the setting while it applies, Settings > Mobile says where it
 /// stands and what sleep means, and a phone's last link counts two more minutes.

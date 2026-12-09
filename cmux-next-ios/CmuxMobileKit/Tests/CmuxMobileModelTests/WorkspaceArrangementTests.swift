@@ -468,13 +468,41 @@ import Testing
         #expect(recorder.calls == ["color a nil", "color c nil"])
     }
 
-    @Test func aPinnedWorkspaceDoesNotMove() async {
+    /// A pinned workspace moves among its Mac's pinned tiles (T45, Aziz: "Everything should be
+    /// allowed by default."): Up / Down, to Top / Bottom and Above… / Below… each go next to a
+    /// tile, shown at once in the Pinned order and put back when the Mac refuses.
+    @Test func aPinnedWorkspaceMovesAmongThePinnedTiles() async {
         let (store, creator, recorder) = setup()
-        store.updateWorkspace("b") { $0.isPinned = true }
-        let order = store.workspaces
-        creator.move(order[1], by: -1, among: order)
+        for (id, pin) in [("a", 0), ("b", 1), ("c", 2)] { store.updateWorkspace(id) { ($0.isPinned, $0.pinIndex) = (true, pin) } }
+        func pins() -> [String] { creator.container(of: store.workspaces[0]).map(\.id) }
+        #expect(pins() == ["a", "b", "c"])
+        creator.move(store.workspaces[1], by: -1, among: creator.container(of: store.workspaces[1]))
+        #expect(pins() == ["b", "a", "c"])
         await creator.settle()
-        #expect(recorder.calls.isEmpty)
+        #expect(recorder.calls == ["place b before a"])
+        creator.move(store.workspaces[1], to: .bottom)
+        #expect(pins() == ["a", "c", "b"])
+        await creator.settle()
+        creator.move(store.workspaces[0], .below, store.workspaces[2])
+        #expect(pins() == ["c", "a", "b"])
+        await creator.settle()
+        #expect(recorder.calls == ["place b before a", "place b after c", "place a after c"])
+        // Pinned tiles never mix with the unpinned rows' places.
+        #expect(store.workspaces.map(\.sidebarIndex) == [0, 1, 2])
+        recorder.fail = "busy"
+        creator.move(store.workspaces[2], to: .bottom)
+        await creator.settle()
+        #expect(pins() == ["c", "a", "b"])
+    }
+
+    /// New Workspace Above / Below a pinned row: offered, and the new workspace is pinned there.
+    @Test func aNewWorkspaceBesideAPinnedRowIsPinnedThere() async {
+        let (store, creator, recorder) = setup()
+        store.updateWorkspace("b") { ($0.isPinned, $0.pinIndex) = (true, 0) }
+        let pinned = store.workspaces[1]
+        #expect(creator.newWorkspacePlacements(beside: pinned) == [.above("b"), .below("b"), .top, .bottom])
+        await creator.place(store.workspaces[2], .below("b"))
+        #expect(recorder.calls == ["pin c true", "place c after b"])
     }
 
     @Test func bulkCloseClosesEach() async {

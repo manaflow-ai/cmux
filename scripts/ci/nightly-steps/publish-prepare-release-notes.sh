@@ -53,15 +53,8 @@ if [ -z "$span_since" ] && [ "$NIGHTLY_TRACK" = nightly-next ] && [ -n "${NIGHTL
 fi
 download="https://github.com/${GITHUB_REPOSITORY}/releases/download/${CHANNEL_RELEASE_TAG}"
 arm64_line="- [Apple silicon: ${CHANNEL_DMG_PREFIX}-arm64.dmg](${download}/${CHANNEL_DMG_PREFIX}-arm64.dmg), feed \`appcast-arm64.xml\`"
-if [ "$NIGHTLY_TRACK" != rc ]; then
-  downloads="**${NOTES_APP_NAME}** ships for Apple silicon only (bundle ID \`${NOTES_BUNDLE_ID}\`):
+downloads="**${NOTES_APP_NAME}** ships for Apple silicon only (bundle ID \`${NOTES_BUNDLE_ID}\`):
 ${arm64_line}"
-else
-  downloads="**${NOTES_APP_NAME}** ships one app per architecture (bundle ID \`${NOTES_BUNDLE_ID}\`):
-${arm64_line}
-- [Intel: ${CHANNEL_DMG_PREFIX}-x86_64.dmg](${download}/${CHANNEL_DMG_PREFIX}-x86_64.dmg), feed \`appcast-x86_64.xml\`
-- [Universal (any Mac): ${CHANNEL_DMG_PREFIX}.dmg](${download}/${CHANNEL_DMG_PREFIX}.dmg), feed \`appcast.xml\`; the app switches to its architecture's feed on the first update check"
-fi
 # The release metadata steps below list the same downloads.
 {
   echo "downloads<<CMUX_DOWNLOADS_EOF"
@@ -107,8 +100,9 @@ if [ "$NIGHTLY_TRACK" = nightly-next ] && [ -n "$span_since" ] && [ "$span_since
   # "Fixes and improvements" entry with a warning (claude-sr2, 2026-10-27: that failure
   # threw away 9 of 79 notarized builds); sign-release-notes builds the same notes later.
   gate_dir="$(mktemp -d)"
+  next_base="$(python3 "$PUBLISH_TOOLING/ci/nightly_version.py" next-base --root .)"
   python3 scripts/cmux-next/release-notes.py build --build "$NIGHTLY_BUILD" \
-    --short "1.0.0-nightly.$NIGHTLY_BUILD" --date "$(date -u +%Y-%m-%d)" \
+    --short "${next_base}-nightly.$NIGHTLY_BUILD" --date "$(date -u +%Y-%m-%d)" \
     --head "$NOTES_HEAD" --since "$span_since" --out "$gate_dir" --pr-descriptions >/dev/null
   python3 scripts/cmux-next/release-notes.py check --notes "$gate_dir/$NIGHTLY_BUILD.json"
   rm -rf "$gate_dir"

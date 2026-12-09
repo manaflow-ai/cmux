@@ -44,7 +44,7 @@ extension DaemonConnection {
         var options = options
         if identity?.supports(DaemonCapability.terminalReap.rawValue) != true { options.keep = nil }
         options.drop(callerTerminal: !supportsPlacementEnv, clientKeys: identity?.supports(DaemonCapability.splitClientKeys.rawValue) != true,
-                     clientSplitID: identity?.supports(DaemonCapability.splitClientSplitID.rawValue) != true)
+                     clientSplitID: identity?.supports(DaemonCapability.splitClientSplitID.rawValue) != true, splitSizingPolicy: identity?.supports(DaemonCapability.splitSizingPolicy.rawValue) != true)
         return options
     }
 

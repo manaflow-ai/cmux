@@ -32,7 +32,7 @@ final class ChatBottomPinUITests: XCTestCase {
         case bottom, mid
     }
 
-    /// The agent chat pushed from Home (`ChatTranscriptController`, owned stack).
+    /// The agent chat pushed over the Chief tab (`ChatTranscriptController`, owned stack).
     @MainActor
     func testAgentChatContentStaysOnComposer() {
         for look in Look.allCases {
@@ -57,24 +57,23 @@ final class ChatBottomPinUITests: XCTestCase {
         }
     }
 
-    /// Home's New Message with a conversation under To: (the embedded `ConversationViewController`).
+    /// The Chief tab's New Message with a conversation under To: (the embedded `ConversationViewController`):
+    /// the Mac's Chief, as the demo's main Chief (Atlas) is the Chief tab's root under the sheet and
+    /// shows no second copy under To:.
     @MainActor
     func testNewMessageConversationContentStaysOnComposer() {
         for look in Look.allCases {
             let app = launch(look: look, demo: "new-message", extra: ["-cmux-mobile-chief-long-history"])
-            let compose = app.buttons["home.compose"]
-            XCTAssertTrue(compose.waitForExistence(timeout: 30), "compose button\n\(app.debugDescription)")
-            _ = app.buttons["home.row.conv-builder"].waitForExistence(timeout: 10)
-            compose.tap()
+            XCTAssertTrue(app.openNewMessageFromChief(), "New Message from the Chief tab's menu\n\(app.debugDescription)")
             let to = app.textFields["conversation.compose.to"]
             XCTAssertTrue(to.waitForExistence(timeout: 10), "New Message's To: field\n\(app.debugDescription)")
             to.tap()
-            let atlas = app.cells["conversation.compose.suggestion.chief:cloud"]
-            if !atlas.waitForExistence(timeout: 5) { to.typeText("Atlas") }
-            XCTAssertTrue(atlas.waitForExistence(timeout: 5), "Atlas row\n\(app.debugDescription)")
-            atlas.tap()
+            let macChief = app.cells["conversation.compose.suggestion.chief:mac"]
+            if !macChief.waitForExistence(timeout: 5) { to.typeText("Chief") }
+            XCTAssertTrue(macChief.waitForExistence(timeout: 5), "the Mac's Chief row\n\(app.debugDescription)")
+            macChief.tap()
             let existing = app.otherElements["conversation.compose.existing"]
-            XCTAssertTrue(existing.waitForExistence(timeout: 10), "Atlas's conversation under To:\n\(app.debugDescription)")
+            XCTAssertTrue(existing.waitForExistence(timeout: 10), "the Mac Chief's conversation under To:\n\(app.debugDescription)")
             pause(1.5)
             let field = existing.textViews["conversation.composer.text"].firstMatch
             exercise(app, surface: "new-message", look: look, field: field, positions: [.bottom, .mid], canHide: false)

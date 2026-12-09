@@ -77,7 +77,7 @@ final class TabDrawerUITests: XCTestCase {
     ]
 
     /// The drawer's rows for each kind on the mock workspace (three panes, one screen, other
-    /// workspaces on the Mac, no tab groups yet), by identifier: the bar's three buttons, then the
+    /// workspaces on the Mac, no tab groups yet, a signed-in shell's Chief), by identifier: the bar's three buttons, then the
     /// rows, a line here for a group of the drawer. The bar is the one the drawer had before the
     /// cut (Aziz, 2026-12-06), and the rows are in the order they had then.
     static let expected: [String: [String]] = [
@@ -86,15 +86,14 @@ final class TabDrawerUITests: XCTestCase {
             "Files and Artifacts",
             "chat.subagents", "Checkpoints", "Continue in…", "fork-conversation", "Archive", "agentChat.toggleNotificationMute",
             "Find in Chat…",
-            "palette.open", "panes",
+            "palette.open", "tab.messageAbout",
             "Rename Tab…", "Pin Tab", "New Tab Group", "Move Tab to Workspace…",
             "Close Tab",
         ],
-        // No Panes row on a terminal (Aziz, 2026-12-06).
         "terminal": [
             "Paste", "Find…", "Clear",
             "Files and Links", "Select Text…",
-            "palette.open",
+            "palette.open", "tab.messageAbout",
             "Rename Tab…", "Pin Tab", "Duplicate Tab", "New Tab Group", "Move Tab to Workspace…",
             "Close Tab",
         ],
@@ -102,7 +101,7 @@ final class TabDrawerUITests: XCTestCase {
             // The mock's page is this iPhone's own web view: Find… and Hard Reload are a mirrored
             // page's rows.
             "Copy Link", "Reload", "Open in Safari",
-            "palette.open", "panes",
+            "palette.open", "tab.messageAbout",
             "Rename Tab…", "Pin Tab", "Duplicate Tab", "New Tab Group", "Move Tab to Workspace…",
             "Close Tab",
         ],
@@ -121,7 +120,7 @@ final class TabDrawerUITests: XCTestCase {
                   "New Tab to the Right", "Duplicate Tab", "Move Tab to New Workspace", "Reopen Saved Tab Group…", "All Workspaces",
                   "Reveal in Workspaces List", "Stop Agent"],
         "terminal": ["Select All", "Send Text…", "Scroll to Top", "Scroll to Bottom", "Copy Directory", "Copy Tab Link",
-                     "New Tab to the Right", "Move Tab to New Workspace", "Delete Saved Tab Group…", "Reveal in Workspaces List", "Panes"],
+                     "New Tab to the Right", "Move Tab to New Workspace", "Delete Saved Tab Group…", "Reveal in Workspaces List"],
         "browser": ["Copy Tab ID", "New Tab at End", "Move Tab to New Workspace", "All Workspaces", "Reveal in Workspaces List"],
     ]
 
@@ -202,8 +201,9 @@ final class TabDrawerUITests: XCTestCase {
                 recover(&app, appearance, id)
             }
 
-            // Each row, the close-like ones last (they take the tab away).
-            let last = ["Archive", "Close Tab"]
+            // Each row, the ones that leave last (Mention in Chief… leaves the workspace; the close-like
+            // ones take the tab away).
+            let last = ["tab.messageAbout", "Archive", "Close Tab"]
             for rowID in ids.filter({ !last.contains($0) }) + ids.filter({ last.contains($0) }) {
                 guard select(app, id), openDrawer(app) else {
                     XCTFail("\(appearance) \(kind) \(rowID): the drawer did not reopen\n\(app.debugDescription)")
@@ -256,7 +256,13 @@ final class TabDrawerUITests: XCTestCase {
                 print("CMUX_TAB_DRAWER \(appearance) \(kind) row \(rowID) [\(title)]: \(describe(app))")
                 // The drawer is gone once a row was picked.
                 XCTAssertFalse(app.buttons["tabs.tabDrawer.close"].exists, "\(appearance) \(kind) \(rowID): the drawer closed")
-                recover(&app, appearance, id)
+                if rowID == "tab.messageAbout" {
+                    // Chief is another tab of the app: back to the workspace with a launch.
+                    app.terminate()
+                    app = launch(appearance)
+                } else {
+                    recover(&app, appearance, id)
+                }
             }
         }
     }
@@ -341,7 +347,11 @@ final class TabDrawerUITests: XCTestCase {
             app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'move-to.ws-'")).firstMatch.waitForExistence(timeout: 3)
                 ? nil : "no chooser listing another workspace"
         },
-        "panes": { app, _ in anyText(app, ["Panes"]) },
+        // Chief opens with a link to the tab in its message box: the workspace's strip is gone.
+        "tab.messageAbout": { app, test in
+            let strip = app.descendants(matching: .any)["tabs.strip"].firstMatch
+            return test.waitFor(5) { !strip.exists } ? nil : "the workspace is still on screen after Mention in Chief…"
+        },
         "palette.open": { app, _ in (app.textFields.firstMatch.waitForExistence(timeout: 3) || app.searchFields.firstMatch.exists) ? nil : "no palette field" },
         "Close Tab": { app, _ in
             // A tab with a running program asks first; a quiet one goes.

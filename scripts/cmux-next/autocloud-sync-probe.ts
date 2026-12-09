@@ -269,7 +269,8 @@ async function main(): Promise<number> {
       const harnesses = path.join(home, ".config", "cmux", "harnesses");
       mkdirSync(harnesses, { recursive: true });
       const settings = path.join(home, ".config", "cmux", "cmux-next.json");
-      writeFileSync(settings, JSON.stringify({ cloud: { autoCloud: true } }, null, 2));
+      // AutoCloud is behind the labs.autoCloud flag (#74266, off by default): this run's daemon opts in.
+      writeFileSync(settings, JSON.stringify({ labs: { autoCloud: true }, cloud: { autoCloud: true } }, null, 2));
       const script = path.join(home, "agent.sh");
       writeFileSync(script, agentScript);
       chmodSync(script, 0o755);

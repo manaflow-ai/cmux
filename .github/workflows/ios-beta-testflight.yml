@@ -77,9 +77,10 @@ env:
 jobs:
   # First, before anything builds or reads a secret: who started the run, and what it builds.
   guard:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: Guard (a maintainer cuts the RC, from feat-cmux-next)
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it off hosted overflow
     timeout-minutes: 40  # the API wait (scripts/ci/ios_beta_testflight.py API_WAIT_S) and the reads
     permissions:
       contents: read
@@ -160,7 +161,7 @@ jobs:
     name: Version and build number (App Store Connect, read only)
     needs: guard
     if: needs.guard.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     timeout-minutes: 40  # the people check may wait out a spent GitHub API limit
     environment: release
     permissions:
@@ -400,10 +401,11 @@ jobs:
 
   # What to Test (no secrets): the person's text, or the changes since the last cmux β build.
   notes:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: What to Test (no secrets)
     needs: [guard, stamp]
     if: "!cancelled() && needs.guard.result == 'success' && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it off hosted overflow
     timeout-minutes: 30
     permissions:
       contents: read
@@ -482,14 +484,18 @@ jobs:
           path: ${{ runner.temp }}/note-failed.txt
           retention-days: 2  # retention-class: rerun
 
-  # The signer starts with the run and waits for the archive (as cmux's builder). Signing happens only here, on
-  # the ephemeral signer with the release environment, with this branch's scripts.
+  # The signer starts once the archive job has handed off (needs: archive), not with the run. Started with the
+  # run, it held a paid Mac idle through the whole archive build: "Wait for the archive" took 528 s and 656 s
+  # (jobs 146323554333, 146342343518, 2026-12-07) against ~35 s of setup and a 0.4-2 min queue it overlapped.
+  # The wait step stays for the What to Test note's grace and returns at once on the archive. Signing still
+  # happens only here, on the ephemeral signer with the release environment; the archive job holds no secret.
+  # This branch's scripts sign.
   upload:
     name: Sign, validate, upload to cmux β
-    needs: [guard, stamp]
-    if: ${{ !cancelled() && needs.guard.result == 'success' && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
+    needs: [guard, stamp, archive]
+    if: ${{ !cancelled() && needs.guard.result == 'success' && needs.stamp.result == 'success' && needs.archive.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }} # ephemeral signer (Blacksmith is trusted like hosted); the signing key stays off owned machines
-    timeout-minutes: 170  # the people check's API wait (30), the archive job (90), then its own work
+    timeout-minutes: 85  # the people check's API wait (30), then its own work; it starts after the archive job
     environment: release
     permissions:
       contents: read
@@ -568,11 +574,11 @@ jobs:
         run: brew list asc >/dev/null 2>&1 || brew install asc
 
       - name: Wait for the archive
-        timeout-minutes: 90
+        timeout-minutes: 5  # the archive is already handed off: the note's 90 s grace and the list's lag
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const run = require('child_process').spawnSync('python3', ['-I', 'scripts/ci/ios_internal_wait_handoff.py', '--deadline-minutes', '88'], {stdio: 'inherit'})
+            const run = require('child_process').spawnSync('python3', ['-I', 'scripts/ci/ios_internal_wait_handoff.py', '--deadline-minutes', '4'], {stdio: 'inherit'})
             if (run.status !== 0) core.setFailed(`ios_internal_wait_handoff.py exited ${run.status ?? run.signal}`)
 
       - name: Download the archive
@@ -715,7 +721,7 @@ jobs:
     name: Hand to the team (cmux team)
     needs: [guard, stamp, upload]
     if: ${{ !cancelled() && needs.guard.result == 'success' && needs.upload.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     timeout-minutes: 60  # the people check's API wait, then processing and the hand-off
     environment: release
     permissions:

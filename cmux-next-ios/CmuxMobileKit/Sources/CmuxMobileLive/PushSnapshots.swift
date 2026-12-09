@@ -45,6 +45,7 @@ public struct PushSnapshots {
         case .image: count == 1 ? String(localized: "Photo") : String(localized: "\(count) Photos")
         case .audio: String(localized: "Audio Message")
         case .file: count == 1 ? String(localized: "Attachment") : String(localized: "\(count) Attachments")
+        case .video: count == 1 ? String(localized: "Video") : String(localized: "\(count) Videos")
         }
     }
 

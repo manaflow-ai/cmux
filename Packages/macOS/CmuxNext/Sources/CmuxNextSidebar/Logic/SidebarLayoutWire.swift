@@ -86,15 +86,20 @@ nonisolated enum SidebarLayoutWire {
 
         func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: Tag.self)
-            switch section.kind {
-            case .pinned: try c.encode("pinned", forKey: "kind")
-            case let .machine(machine): try c.encode(["machine": ["id": machine.id.rawValue, "kind": machine.kind.rawValue]], forKey: "kind")
-            case let .custom(custom): try c.encode(["custom": custom.id], forKey: "kind")
-            }
+            try SidebarLayoutWire.encode(section.kind, to: &c)
             try c.encode(section.isCollapsed, forKey: "isCollapsed")
             try c.encode(section.isHostGroup, forKey: "isHostGroup")
             try c.encode(section.drawsAsGroup, forKey: "drawsAsGroup")
             try c.encode(nodes, forKey: "nodes")
+        }
+    }
+
+    /// A section's kind under `kind`, as Rust's `SectionKind` reads it.
+    static func encode(_ kind: SidebarSection.Kind, to c: inout KeyedEncodingContainer<Tag>) throws {
+        switch kind {
+        case .pinned: try c.encode("pinned", forKey: "kind")
+        case let .machine(machine): try c.encode(["machine": ["id": machine.id.rawValue, "kind": machine.kind.rawValue]], forKey: "kind")
+        case let .custom(custom): try c.encode(["custom": custom.id], forKey: "kind")
         }
     }
 
@@ -124,6 +129,8 @@ nonisolated enum SidebarLayoutWire {
     struct Workspace: Encodable {
         var id, title: String, done, archived, needsYou: Bool, lastActivity: Double?, folder: String?, statusSection, agentState: String
         var height: CGFloat, treeFold: SidebarTreeFold?, machineId: String
+        /// Pinned inside its group (`isPinnedInGroup`): no fold and no "Show N more" hides it.
+        var pinned: Bool
 
         /// `ws` with its row's height under `o` (`m` already resolved for `o`).
         init(_ ws: SidebarWorkspace, machine: String?, metrics m: SidebarLayoutMetrics, options o: SidebarLayoutOptions) {
@@ -133,6 +140,7 @@ nonisolated enum SidebarLayoutWire {
             statusSection = snake(o.grouping.section(ws).rawValue)
             agentState = agentStates[SidebarAgentState.of(ws, lane: o.sessionTree?.states[ws.id])] ?? "idle"
             machineId = ws.machineID.rawValue
+            pinned = ws.isPinnedInGroup
         }
     }
 

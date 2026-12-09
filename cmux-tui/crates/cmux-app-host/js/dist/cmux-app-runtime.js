@@ -1770,22 +1770,27 @@
           const r = await call("integration.request", { provider: "github", method: "GET", path: `/search/issues?q=${encodeURIComponent(query(role, "@me"))}&per_page=${limit}` });
           return r?.items ?? [];
         } catch (e) {
+          if (!NO_GATEWAY.has(codeOf(e)))
+            throw e;
           viaGateway = false;
           gatewayError = e;
         }
       }
-      if (!login) {
-        if (gatewayError instanceof CmuxError && gatewayError.retryable)
-          throw gatewayError;
-        const code = codeOf(gatewayError);
-        throw new CmuxError(code === "scope.missing" ? "scope.missing" : "integration.unavailable", "Connect GitHub, or set a GitHub login for the public search.", { signal: "github.pulls", gateway: code }, code !== "scope.missing");
+      if (!login || isSandboxed(gatewayError))
+        throw refusal("github.pulls", gatewayError);
+      let r;
+      try {
+        r = await call("net.fetch", {
+          url: `https://api.github.com/search/issues?q=${encodeURIComponent(query(role, login))}&per_page=${limit}`,
+          method: "GET",
+          headers: { Accept: "application/vnd.github+json" },
+          body: null
+        });
+      } catch (e) {
+        if (e instanceof CmuxError && e.code === "scope.missing")
+          throw refusal("github.pulls", gatewayError, e);
+        throw e;
       }
-      const r = await call("net.fetch", {
-        url: `https://api.github.com/search/issues?q=${encodeURIComponent(query(role, login))}&per_page=${limit}`,
-        method: "GET",
-        headers: { Accept: "application/vnd.github+json" },
-        body: null
-      });
       if (r.status < 200 || r.status >= 300)
         throw publicFailure(r.status);
       return JSON.parse(r.body || "{}").items ?? [];
@@ -1819,23 +1824,31 @@
   var PUBLIC_DETAIL_AGE_MS = 900000;
   var PUBLIC_ROWS = 5;
   var NO_GATEWAY = new Set(["integration.unavailable", "integration.not_connected", "scope.missing", "operation.unsupported", "op.unknown", "method.not_found"]);
-  var SANDBOXED = "This extension runs sandboxed, with no network. To let it read GitHub, turn off Run sandboxed in the App Store: Installed, Permissions.";
   function isSandboxed(e) {
     return e instanceof CmuxError && e.code === "scope.missing" && /sandboxed/i.test(e.message);
   }
+  function isPreview(e) {
+    return e instanceof CmuxError && e.code === "scope.missing" && /preview/i.test(e.message);
+  }
+  var GITHUB_SANDBOXED = "Runs sandboxed: turn off Run sandboxed in App Store > Installed.";
+  var GITHUB_PREVIEW = "Install this app to read GitHub.";
+  var GITHUB_SIGN_IN = "Sign in to GitHub: run gh auth login.";
+  function refusal(signalName, gatewayError, netError) {
+    if (gatewayError instanceof CmuxError && gatewayError.retryable)
+      return gatewayError;
+    const sandboxed = isSandboxed(gatewayError) || isSandboxed(netError);
+    const code = codeOf(gatewayError);
+    const message = sandboxed ? GITHUB_SANDBOXED : isPreview(gatewayError) ? GITHUB_PREVIEW : GITHUB_SIGN_IN;
+    return new CmuxError(code === "scope.missing" ? "scope.missing" : "integration.unavailable", message, { signal: signalName, gateway: code, sandboxed }, !sandboxed && code !== "scope.missing");
+  }
   function publicFailure(status) {
     const limited = status === 403 || status === 429;
-    return new CmuxError("upstream.failed", limited ? "GitHub's public API limit for this network is used up; it resets within the hour. Sign in to GitHub (gh auth login) to read without it." : `GitHub answered ${status}`, { status, ...limited ? { limit: "public" } : {} }, limited || status >= 500);
+    return new CmuxError("upstream.failed", limited ? "GitHub's public limit is used up: Sign in to GitHub (gh auth login), or wait an hour." : `GitHub answered ${status}.`, { status, ...limited ? { limit: "public" } : {} }, limited || status >= 500);
   }
   function githubGetter(call, signalName) {
     let viaGateway = true;
     let gatewayError = null;
-    const refused = (netError) => {
-      if (gatewayError instanceof CmuxError && gatewayError.retryable)
-        return gatewayError;
-      const code = codeOf(gatewayError);
-      return new CmuxError(code === "scope.missing" ? "scope.missing" : "integration.unavailable", isSandboxed(gatewayError) || isSandboxed(netError) ? SANDBOXED : "Sign in to GitHub (gh auth login), or set a GitHub login for public repositories.", { signal: signalName, gateway: code, sandboxed: isSandboxed(gatewayError) || isSandboxed(netError) }, code !== "scope.missing");
-    };
+    const refused = (netError) => refusal(signalName, gatewayError, netError);
     const get = async (path) => {
       if (viaGateway) {
         try {

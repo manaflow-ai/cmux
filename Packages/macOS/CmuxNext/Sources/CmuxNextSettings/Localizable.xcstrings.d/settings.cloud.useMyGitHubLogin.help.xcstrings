@@ -8,13 +8,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud machines you start use this Mac’s GitHub login (from the GitHub CLI or git) for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine."
+            "value" : "Off by default. Turn this on to carry this Mac’s GitHub CLI (gh) login to your own Cloud machines as a fallback when the cmux GitHub App does not cover a repository. Team policies always win. To remove a shared login, run cmux github login forget on that machine."
           }
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "تستخدم أجهزة Cloud التي تبدأها تسجيل دخول GitHub (من GitHub CLI أو git) من هذا الـ Mac لـ git و gh، لذا يعمل الدفع وفتح طلبات السحب كما يعملان هنا. أوقف هذا الخيار لاستخدام تطبيق cmux GitHub فقط. لإزالة تسجيل دخول تمت مشاركته، شغّل cmux github login forget على ذلك الجهاز."
+            "state" : "translated",
+            "value" : "معطّل افتراضيًا. فعّل هذا الخيار لنقل تسجيل دخول GitHub CLI (gh) من هذا الـ Mac إلى أجهزة Cloud الخاصة بك كخيار احتياطي عندما لا يغطي تطبيق cmux GitHub مستودعًا. تسود سياسات الفريق دائمًا. لإزالة تسجيل دخول تمت مشاركته، شغّل cmux github login forget على ذلك الجهاز."
           }
         },
         "bs" : {
@@ -31,20 +31,20 @@
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud-Maschinen, die du startest, nutzen den GitHub-Login (aus der GitHub CLI oder git) dieses Macs für git und gh, sodass Pushen und Pull Requests wie hier funktionieren. Schalte dies aus, um nur die cmux GitHub App zu verwenden. Um einen geteilten Login zu entfernen, führe cmux github login forget auf dieser Maschine aus."
+            "state" : "translated",
+            "value" : "Standardmäßig deaktiviert. Aktiviere dies, um den GitHub-CLI-(gh)-Login dieses Macs als Fallback auf deine eigenen Cloud-Maschinen zu übertragen, wenn die cmux GitHub-App ein Repository nicht abdeckt. Teamrichtlinien haben immer Vorrang. Um einen geteilten Login zu entfernen, führe cmux github login forget auf dieser Maschine aus."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Las máquinas de Cloud que inicias usan el inicio de sesión de GitHub (de GitHub CLI o git) de este Mac para git y gh, así que hacer push y abrir pull requests funciona como aquí. Desactívalo para usar solo la cmux GitHub App. Para quitar un inicio de sesión compartido, ejecuta cmux github login forget en esa máquina."
+            "state" : "translated",
+            "value" : "Desactivado de forma predeterminada. Activa esto para llevar el inicio de sesión de GitHub CLI (gh) de este Mac a tus propias máquinas de Cloud como respaldo cuando la aplicación GitHub de cmux no cubra un repositorio. Las políticas del equipo siempre prevalecen. Para quitar un inicio de sesión compartido, ejecuta cmux github login forget en esa máquina."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Les machines Cloud que vous lancez utilisent la connexion GitHub (de GitHub CLI ou de git) de ce Mac pour git et gh : pousser et ouvrir des pull requests fonctionne comme ici. Désactivez cette option pour n’utiliser que la cmux GitHub App. Pour retirer une connexion partagée, exécutez cmux github login forget sur cette machine."
+            "state" : "translated",
+            "value" : "Désactivé par défaut. Activez cette option pour transférer la connexion GitHub CLI (gh) de ce Mac vers vos propres machines Cloud en secours lorsque l’application GitHub cmux ne couvre pas un dépôt. Les règles d’équipe prévalent toujours. Pour retirer une connexion partagée, exécutez cmux github login forget sur cette machine."
           }
         },
         "it" : {
@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "起動した Cloud マシンは、この Mac の GitHub ログイン（GitHub CLI または git のもの）を git と gh に使うため、プッシュやプルリクエストの作成がここと同じように動きます。cmux GitHub App だけを使うにはオフにしてください。共有したログインを削除するには、そのマシンで cmux github login forget を実行します。"
+            "state" : "translated",
+            "value" : "デフォルトではオフです。cmux GitHub アプリがリポジトリをカバーしていない場合のフォールバックとして、この Mac の GitHub CLI（gh）ログインを自分の Cloud マシンに引き継ぐにはオンにしてください。チームポリシーが常に優先されます。共有したログインを削除するには、そのマシンで cmux github login forget を実行します。"
           }
         },
         "km" : {
@@ -67,8 +67,8 @@
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "시작한 Cloud 머신은 이 Mac의 GitHub 로그인(GitHub CLI 또는 git)을 git과 gh에 사용하므로 푸시와 풀 리퀘스트 열기가 여기서처럼 동작합니다. cmux GitHub App만 사용하려면 끄세요. 공유된 로그인을 없애려면 해당 머신에서 cmux github login forget을 실행하세요."
+            "state" : "translated",
+            "value" : "기본적으로 꺼져 있습니다. cmux GitHub 앱이 저장소를 지원하지 않을 때 폴백으로 이 Mac의 GitHub CLI(gh) 로그인을 본인 Cloud 머신으로 전달하려면 켜세요. 팀 정책이 항상 우선합니다. 공유된 로그인을 제거하려면 해당 머신에서 cmux github login forget을 실행하세요."
           }
         },
         "nb" : {
@@ -121,14 +121,14 @@
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "你启动的 Cloud 机器会将这台 Mac 的 GitHub 登录（来自 GitHub CLI 或 git）用于 git 和 gh，因此推送和创建拉取请求与在这里一样可用。关闭此项则只使用 cmux GitHub App。要移除共享的登录，请在该机器上运行 cmux github login forget。"
+            "state" : "translated",
+            "value" : "默认关闭。开启后，当 cmux GitHub 应用未覆盖某个仓库时，会将这台 Mac 的 GitHub CLI（gh）登录作为回退传递到你自己的 Cloud 机器。团队策略始终优先。要移除共享的登录，请在该机器上运行 cmux github login forget。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "你啟動的 Cloud 機器會將這台 Mac 的 GitHub 登入（來自 GitHub CLI 或 git）用於 git 和 gh，因此推送和建立拉取要求與在這裡一樣可用。關閉此項則只使用 cmux GitHub App。要移除共享的登入，請在該機器上執行 cmux github login forget。"
+            "state" : "translated",
+            "value" : "預設為關閉。開啟後，當 cmux GitHub 應用程式未涵蓋某個儲存庫時，會將這台 Mac 的 GitHub CLI（gh）登入作為備援傳遞到你自己的 Cloud 機器。團隊原則一律優先。要移除共享的登入，請在該機器上執行 cmux github login forget。"
           }
         }
       }

@@ -14,12 +14,9 @@ fn a_relayed_page_is_sent_once_and_answered_without_a_sub() {
     let mut client = Client::<Value>::connected_v2();
     let page = || Page::new("relay-1", "list", wire::PageSide::After, 0);
     assert!(matches!(client.relay_page(page()), Err(FrameError::Refused(_))));
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     while client.take_send().is_some() {}
     client.relay_page(page()).unwrap();
@@ -78,12 +75,9 @@ fn a_relayed_page_is_sent_once_and_answered_without_a_sub() {
 #[test]
 fn received_stops_at_one_frame_until_change_is_taken() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     assert_eq!(client.received(&hello), hello.len());
     let _ = client.subscribe(Sub::new("s", "list")).unwrap();
     let first = Frame::json(
@@ -149,12 +143,9 @@ tail"#;
 #[test]
 fn unknown_delta_op_advances_cursor_but_keeps_known_ops() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     let _ = client.subscribe(Sub::new("s", "list").from_cursor(0)).unwrap();
     let frame = Frame::json(FrameKind::Delta, &serde_json::json!({
@@ -168,12 +159,9 @@ fn unknown_delta_op_advances_cursor_but_keeps_known_ops() {
 #[test]
 fn received_stops_until_the_previous_frame_changes_are_taken() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     client.subscribe(Sub::new("s", "list")).unwrap();
     let frame = Frame::json(
@@ -191,12 +179,9 @@ fn received_stops_until_the_previous_frame_changes_are_taken() {
 #[test]
 fn reconnect_resends_resume_and_direct_v2_does_not_upgrade() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     client.subscribe(Sub::new("s", "list").from_cursor(7)).unwrap();
     client.disconnected();
@@ -211,12 +196,9 @@ fn reconnect_resends_resume_and_direct_v2_does_not_upgrade() {
 #[test]
 fn reconnect_before_window_keeps_the_initial_anchor_request() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     client.subscribe(Sub::new("s", "list").around(Anchor::End, 10)).unwrap();
     while client.take_send().is_some() {}
@@ -233,12 +215,9 @@ fn folder_subscription_strips_resume_fields_and_uses_head_anchor() {
     let mut client = Client::<Value>::connected_v2();
     let hello_request = Frame::from_encoded(&client.take_send().unwrap()).unwrap();
     assert!(matches!(hello_request.decode_json::<Request>().unwrap(), Request::Hello(_)));
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     let mut sub = Sub::new("folders", "list");
     sub.view = Some(ListView::Folders);
@@ -257,12 +236,9 @@ fn folders_reconnect_and_drop_start_fresh_and_discard_old_pages() {
     let mut client = Client::<Value>::connected_v2();
     let hello_request = Frame::from_encoded(&client.take_send().unwrap()).unwrap();
     assert!(matches!(hello_request.decode_json::<Request>().unwrap(), Request::Hello(_)));
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     let mut sub = Sub::new("folders", "list");
     sub.view = Some(ListView::Folders);
@@ -394,12 +370,9 @@ fn folders_reconnect_and_drop_start_fresh_and_discard_old_pages() {
 #[test]
 fn skip_counters_cover_unknown_kind_op_missing_seq_and_unheld_sid() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     client.subscribe(Sub::new("s", "list")).unwrap();
     while client.take_send().is_some() {}
@@ -426,12 +399,9 @@ fn skip_counters_cover_unknown_kind_op_missing_seq_and_unheld_sid() {
 #[test]
 fn malformed_window_closes_the_connection() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     let malformed = Frame::new(FrameKind::Window, b"{".to_vec()).unwrap().encode();
     client.received(&malformed);
@@ -444,10 +414,7 @@ fn byte_credit_is_queued_when_taken_changes_cross_quarter_window() {
     let mut client = Client::<Value>::connected_v2();
     let hello = Frame::json(
         FrameKind::Hello,
-        &wire::HelloReply {
-            daemon_id: "d".into(),
-            limits: Limits { credit_window: 40, ..Limits::default() },
-        },
+        &wire::HelloReply::new("d", Limits { credit_window: 40, ..Limits::default() }),
     )
     .unwrap()
     .encode();
@@ -469,12 +436,9 @@ fn byte_credit_is_queued_when_taken_changes_cross_quarter_window() {
 #[test]
 fn dropped_replaces_sid_and_old_frames_are_ignored() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     client.subscribe(Sub::new("s1", "list").from_cursor(3)).unwrap();
     while client.take_send().is_some() {}
@@ -502,12 +466,9 @@ fn dropped_replaces_sid_and_old_frames_are_ignored() {
 #[test]
 fn page_error_releases_the_request_slot() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     client.subscribe(Sub::new("s", "list")).unwrap();
     while client.take_send().is_some() {}
@@ -526,12 +487,9 @@ fn page_error_releases_the_request_slot() {
 #[test]
 fn final_replay_frame_marks_its_operations_as_replay() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     client.subscribe(Sub::new("s", "list").from_cursor(0)).unwrap();
     while client.take_send().is_some() {}
@@ -549,12 +507,9 @@ fn final_replay_frame_marks_its_operations_as_replay() {
 #[test]
 fn not_ready_keeps_the_subscription_for_a_later_window() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     client.subscribe(Sub::new("s", "list")).unwrap();
     while client.take_send().is_some() {}
@@ -579,12 +534,9 @@ fn not_ready_keeps_the_subscription_for_a_later_window() {
 #[test]
 fn page_drops_rows_changed_while_request_was_out_and_origin_is_one_change() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     client.subscribe(Sub::new("s", "list")).unwrap();
     while client.take_send().is_some() {}
@@ -619,12 +571,9 @@ fn page_drops_rows_changed_while_request_was_out_and_origin_is_one_change() {
 #[test]
 fn folder_delta_is_applied_without_unknown_op_skip_or_page_stale_row() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     client.subscribe(Sub { view: Some(ListView::Folders), ..Sub::new("s", "list") }).unwrap();
     while client.take_send().is_some() {}
@@ -671,12 +620,9 @@ fn folder_delta_is_applied_without_unknown_op_skip_or_page_stale_row() {
 #[test]
 fn folder_and_summary_sids_advance_from_their_own_ops_not_delta_cursor() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     client.subscribe(Sub::new("summary", "list")).unwrap();
     client.subscribe(Sub { view: Some(ListView::Folders), ..Sub::new("folders", "list") }).unwrap();
@@ -749,12 +695,9 @@ fn mirror_api_refuses_folders_before_registering_a_sid() {
 #[test]
 fn mirror_walk_reconciles_and_emits_whole_after_rows() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     assert_eq!(client.received(&hello), hello.len());
     client.subscribe_mirror(Sub::new("m", "list"), std::iter::empty(), false).unwrap();
     let _ = client.take_send();
@@ -785,12 +728,9 @@ fn mirror_walk_reconciles_and_emits_whole_after_rows() {
 #[test]
 fn live_mirror_emits_left_for_closed_and_summary_rows() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     let mut sub = Sub::new("m", "list");
     sub.view = Some(ListView::Live);
@@ -1049,11 +989,7 @@ fn caller_page_error_releases_deferred_walk_without_resetting_allowance() {
         let changes = receive_changes(
             &mut client,
             FrameKind::Hello,
-            serde_json::to_value(wire::HelloReply {
-                daemon_id: "d".into(),
-                limits: Limits::default(),
-            })
-            .unwrap(),
+            serde_json::to_value(wire::HelloReply::new("d", Limits::default())).unwrap(),
         );
         assert!(changes.is_empty());
         assert!(take_pages(&mut client).is_empty());
@@ -1091,12 +1027,9 @@ fn caller_page_error_releases_deferred_walk_without_resetting_allowance() {
 #[test]
 fn mirror_request_can_select_v1_rows() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     while client.take_send().is_some() {}
     let mut sub = Sub::new("m", "list");
@@ -1109,12 +1042,9 @@ fn mirror_request_can_select_v1_rows() {
 
 fn ready_mirror() -> Client<Value> {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     while client.take_send().is_some() {}
     client.subscribe_mirror(Sub::new("m", "list"), std::iter::empty(), false).unwrap();
@@ -1263,12 +1193,9 @@ fn finish_walk_with_rows(client: &mut Client<Value>, rows: Value) {
 #[test]
 fn mirror_deleted_parent_is_not_requeued_forever() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     while client.take_send().is_some() {}
     let mut sub = Sub::new("m", "list");
@@ -1325,12 +1252,9 @@ fn mirror_deleted_parent_is_not_requeued_forever() {
 #[test]
 fn mirror_missing_parent_answer_stops_repeated_child_reads() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     while client.take_send().is_some() {}
     let mut sub = Sub::new("m", "list");
@@ -1392,12 +1316,9 @@ fn mirror_missing_parent_answer_stops_repeated_child_reads() {
 fn mirror_parent_refresh_batches_only_its_held_children() {
     for total in [20, 500] {
         let mut client = Client::<Value>::connected_v2();
-        let hello = Frame::json(
-            FrameKind::Hello,
-            &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-        )
-        .unwrap()
-        .encode();
+        let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+            .unwrap()
+            .encode();
         client.received(&hello);
         while client.take_send().is_some() {}
         let mut sub = Sub::new("m", "list");
@@ -1476,12 +1397,9 @@ fn caller_wanted_keys_have_priority_over_internal_parents() {
     assert_eq!(mirror.wanted.len(), 4096);
 
     let mut all_caller = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     all_caller.received(&hello);
     while all_caller.take_send().is_some() {}
     all_caller.subscribe_mirror(Sub::new("m", "list"), std::iter::empty(), false).unwrap();
@@ -1508,12 +1426,9 @@ fn caller_wanted_keys_have_priority_over_internal_parents() {
 #[test]
 fn wanted_page_rest_is_requested_until_answered() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     while client.take_send().is_some() {}
     client.subscribe_mirror(Sub::new("m", "list"), std::iter::empty(), true).unwrap();
@@ -1544,12 +1459,9 @@ fn wanted_page_rest_is_requested_until_answered() {
 #[test]
 fn wanted_page_error_requeues_its_keys() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     while client.take_send().is_some() {}
     client.subscribe_mirror(Sub::new("m", "list"), std::iter::empty(), true).unwrap();
@@ -1599,12 +1511,9 @@ fn v1_row_overlays_typed_fields_and_spawned_by() {
 #[test]
 fn mirror_v1_rows_convert_window_and_keep_parent_facts_bounded() {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     client.received(&hello);
     while client.take_send().is_some() {}
 
@@ -1650,12 +1559,9 @@ async fn tokio_driver_preserves_multiple_frames() {
     let (_output_reader, output_writer) = duplex(4096);
     let (out_tx, mut out_rx) = tokio::sync::mpsc::channel(8);
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &wire::HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .unwrap()
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", Limits::default()))
+        .unwrap()
+        .encode();
     let window = Frame::json(
         FrameKind::Window,
         &serde_json::json!({"sid":"s","cursor":1,"rows":[],"hasBefore":false,"hasAfter":false,"edition":1}),

@@ -336,11 +336,13 @@ impl Hub {
             signed_out = true;
         }
         // A Codex with no sign-in and no team plane: say so, typed as a sign-in failure, never
-        // codex's bare missing env var (`codex_cloud_auth::explain_missing_key`). Only a Codex
+        // codex's bare missing env var (`codex_cloud_auth::explain_missing_key`) or the model
+        // route's bare 401 (`explain_unauthorized`). Only a Codex
         // session's text names Codex; another harness's stays as it said it (still typed).
         if let Err(e) = &mut result
             && session.read_meta(|m| m.harness.clone()).to_ascii_lowercase().contains("codex")
             && let Some(text) = crate::codex_cloud_auth::explain_missing_key(&e.message)
+                .or_else(|| crate::codex_cloud_auth::explain_unauthorized(&e.message))
         {
             tracing::warn!(session = %session.id, "Codex agent is not signed in");
             e.message = text;
@@ -475,9 +477,6 @@ impl Hub {
                     if status == "completed" && taught {
                         self.offer_learned(session, learned);
                     }
-                    // A chat that took several corrections, kept now (`prompt_coach.rs`): settled
-                    // by this turn's own prompt only.
-                    self.coach_turn_ended(session, prompt_id, status == "completed");
                     // A goal set with goal_set goes on, or stops at its budget (`goal_tools.rs`).
                     if status == "completed" {
                         self.continue_goal(session, spent);

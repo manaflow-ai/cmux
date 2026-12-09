@@ -58,9 +58,6 @@ SCRIPT_SUFFIXES = {".py", ".sh", ".rb", ".js", ".mjs", ".ts", ".json", ".yml", "
 ONE_JOB_MAC = re.compile(r"\s#\s+ephemeral-required:\s*\S")
 
 EXEMPT: dict[str, str] = {
-    "scripts/ci/resolve_runners.py:" + '            \'Expected an object of capability -> label, e.g. {"macos_26": "macos-15"}.\'': (
-        "an example in the resolver's error message for a malformed fleet override; it selects no runner"
-    ),
 }
 
 

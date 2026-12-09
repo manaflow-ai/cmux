@@ -21,7 +21,7 @@ simulator run of the kit runs it once more after its main run, in a run of its o
       own code when it failed without a result; 124 past --timeout (default 900 s).
 
 The list comes from the sources, not a copy: an @Test or @Suite whose attribute names CMUX_KIT_MEASURED_ALONE, in a
-kit test file that is iOS only (its first line `#if os(iOS)`). A test so gated that also builds for macOS (no such
+kit test file that is iOS only (its first line of code `#if os(iOS)`, past a leading comment). A test so gated that also builds for macOS (no such
 guard) is the macOS serial pass's, not this one's.
 
 Guard: tests/test_ci_ios_kit_measured_alone.py.
@@ -84,10 +84,16 @@ def selector(name: str, text: str) -> str:
     return f"{name}({''.join(labels)})"
 
 
+def ios_only(text: str) -> bool:
+    """Whether the file is iOS only: its first line of code (past blank and `//` comment lines) is `#if os(iOS)`."""
+    first = next((line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("//")), "")
+    return first == "#if os(iOS)"
+
+
 def file_ids(target: str, text: str) -> list[str]:
     """The measured ids in one test file of `target`: none unless the file is iOS only."""
     lines = text.splitlines()
-    if next((line.strip() for line in lines if line.strip()), "") != "#if os(iOS)":
+    if not ios_only(text):
         return []
     ids: list[str] = []
     stack: list[tuple[int, str]] = []  # (indent, name) of the type declarations seen, innermost last

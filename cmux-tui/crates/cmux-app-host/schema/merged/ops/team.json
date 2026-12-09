@@ -50,62 +50,6 @@
       "risk": "read",
       "digest": "4f926d4f8e051e6e"
     },
-    "team.cloud.session.archive": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "mutation",
-      "risk": "mutate-shared",
-      "digest": "ec638adca7d4c2b0"
-    },
-    "team.cloud.session.follow": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "mutation",
-      "risk": "mutate-own",
-      "digest": "c417e904f609f964"
-    },
-    "team.cloud.session.get": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "read",
-      "risk": "read",
-      "digest": "5b8c3bf52f333d65"
-    },
-    "team.cloud.session.list": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "read",
-      "risk": "read",
-      "digest": "bac2e00ce69ac762"
-    },
-    "team.cloud.session.publish": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "mutation",
-      "risk": "mutate-own",
-      "digest": "27b7a201f8386569"
-    },
-    "team.cloud.session.reassign": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "mutation",
-      "risk": "mutate-shared",
-      "digest": "4546b61ff03b1537"
-    },
-    "team.cloud.session.remove": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "mutation",
-      "risk": "mutate-shared",
-      "digest": "7695c84d180b0387"
-    },
-    "team.cloud.session.viewing": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "mutation",
-      "risk": "mutate-own",
-      "digest": "d0f6ac189621d15d"
-    },
     "team.device.compliance": {
       "source": "cloud",
       "owner": "cloud:TeamDO",
@@ -216,28 +160,28 @@
       "owner": "cloud:TeamDO",
       "class": "read",
       "risk": "read",
-      "digest": "e4c76e9eee176516"
+      "digest": "0fa2804e0d5c84e1"
     },
     "team.policy.history": {
       "source": "cloud",
       "owner": "cloud:TeamDO",
       "class": "read",
       "risk": "read",
-      "digest": "a224b6c7efd9c25f"
+      "digest": "aeed5ef46886426b"
     },
     "team.policy.rollback": {
       "source": "cloud",
       "owner": "cloud:TeamDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "7a15ae2fe8d4c3f0"
+      "digest": "26161c0ef6fef6ec"
     },
     "team.policy.update": {
       "source": "cloud",
       "owner": "cloud:TeamDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "9b43dc446aa21fa7"
+      "digest": "9cfa9b897ecfa688"
     },
     "team.provider_key.remove": {
       "source": "cloud",

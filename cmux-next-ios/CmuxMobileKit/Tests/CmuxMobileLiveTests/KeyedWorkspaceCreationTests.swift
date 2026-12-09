@@ -328,17 +328,17 @@ import Testing
         #expect(daemon.sent("create-workspace").last?["mutation_id"] == nil)
     }
 
-    /// On an older Mac (no app tab start), a folder it has no workspace in is refused before
-    /// anything is sent, with no Retry (a newer Mac judges any folder itself: AnyFolderChatCreationTests).
-    @Test func aRefusalEndsTheCreateAtOnceWithoutRetry() async throws {
+    /// On an older Mac (no app tab start), a chat in a folder it has no workspace in goes to the Mac
+    /// like any other: the phone refuses nothing first (T45, Aziz: "Everything should be allowed by
+    /// default."). The Mac judges the folder (AnyFolderChatCreationTests).
+    @Test func anOlderMacGetsAChatInAFolderItHasNoWorkspaceIn() async throws {
         let daemon = FakeDaemon()
         daemon.appTabStart = false
         let (backend, _) = try await connected(daemon)
         let asked = NewWorkspaceRequest(macID: "m", directory: "/Users/me/src/elsewhere", start: .agent(""))
-        let failure = try await creationFailure { try await backend.create(asked, placeholder: placeholder(asked)) }
-        #expect(failure.isForPerson)
-        #expect(!failure.retrySafe)
-        #expect(daemon.sent("create-workspace").isEmpty)
+        _ = try await backend.create(asked, placeholder: placeholder(asked))
+        #expect(daemon.sent("create-workspace").count == 1)
+        #expect(daemon.created.first?.tab == true)
     }
 
     /// The Mac made the workspace but stayed busy on its tab: no empty workspace is left on the

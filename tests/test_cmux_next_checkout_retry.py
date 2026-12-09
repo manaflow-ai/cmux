@@ -13,7 +13,7 @@ path routing and generated files check out blob-filtered on a reused cmux-linux
 workspace too; one promisor blob fetch timed out there after 63 s
 (cmux#55016) and left the PR with no verdict. Every blob-filtered checkout in
 the workflow on a reused workspace retries the same way. A job only on fresh runners (a just-in-time
-`cmux-gcp-*-jit-*` VM, or GitHub-hosted ubuntu-24.04) reuses nothing: compile-status and its handoff
+`cmux-need-*` VM, or GitHub-hosted ubuntu-24.04) reuses nothing: compile-status and its handoff
 sparse-check out scripts/ci there (#69420) with no retry.
 """
 from pathlib import Path
@@ -28,7 +28,7 @@ WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
 REUSED = "Clear stale git locks (self-hosted reused workspace)"
 CHECKOUT = "actions/checkout@"
 FAILED = "steps.checkout.outcome == 'failure'"
-FRESH = re.compile(r"cmux-gcp-[a-z-]+-jit-x64|ubuntu-24\.04")
+FRESH = re.compile(r"cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*|ubuntu-24\.04")
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
 

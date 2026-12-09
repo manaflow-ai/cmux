@@ -28,14 +28,17 @@ public nonisolated struct BrowserDesignModeScript: Sendable {
     /// turns design mode on; it returns the runtime's first snapshot. In Chromium it first gives the
     /// world the WebKit-shaped handler the runtime posts to, backed by the ``chromiumBinding`` binding.
     public func enableScript(chromium: Bool, words: BrowserDesignModeStrings = BrowserDesignModeStrings()) throws -> String {
-        let table = ["placeholder": words.commentPlaceholder, "add": words.commentAdd, "save": words.commentSave,
+        var table: [String: Any] = ["placeholder": words.commentPlaceholder, "add": words.commentAdd, "save": words.commentSave,
                      "send": words.commentSend, "sending": words.threadSending, "sent": words.threadSent,
                      "answered": words.threadAnswered, "failed": words.threadFailed, "resolve": words.threadResolve,
                      "addButton": words.commentAddButton, "delete": words.commentDelete, "cancel": words.commentCancel,
                      "saveButton": words.commentSaveButton, "select": words.modeSelect, "region": words.modeRegion,
                      "draw": words.modeDraw, "erase": words.modeErase, "done": words.dockDone, "comment": words.menuComment,
                      "copy": words.menuCopy, "copyHTML": words.menuCopyHTML, "copySelector": words.menuCopySelector,
-                     "selectParent": words.menuSelectParent, "copied": words.copied]
+                     "selectParent": words.menuSelectParent, "copied": words.copied, "sendButton": words.dockSend,
+                     "sendTo": words.dockSendTo, "move": words.dockMove]
+        table["countForms"] = words.dockCountForms
+        table["countLocale"] = words.dockLocale
         let configure = (try? JSONSerialization.data(withJSONObject: table, options: [.sortedKeys]))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         return (chromium ? Self.chromiumPrelude : "") + "\n" + (try runtime())

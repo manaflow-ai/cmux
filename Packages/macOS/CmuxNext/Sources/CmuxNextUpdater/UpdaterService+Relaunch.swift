@@ -22,6 +22,9 @@ extension UpdaterService {
         log.append("relaunch: running \(running), installed \(installed.build); quitting with Keep Sessions")
         relaunchTimer.schedule(after: Self.relaunchAnswerLead) { @MainActor [weak self] in
             guard let self, let relaunch = self.relaunchInstalledBuild else { return }
+            self.automaticInstallInFlight = false
+            self.installingBuild = installed.build
+            self.onNextQuitRefused? { [weak self] in self?.abandonInstall() }
             self.updaterWillRelaunchApplication()
             relaunch()
         }
@@ -30,5 +33,20 @@ extension UpdaterService {
             "installed_build": .string(installed.build), "newer": .bool(newer),
         ]
         return Task { .answered(fields) }
+    }
+
+    /// DEV and NIGHTLY simulation of an update relaunch (Cmd+Shift+P "Simulate Update and Relaunch"):
+    /// marks the next launch as updated, runs `updaterWillRelaunchApplication()` (recording
+    /// `UpdateRelaunchFront`, capturing geometry, flushing layout cache and launch record, and hiding
+    /// windows through `UpdateWindowHandoff`), then quits and reopens this app bundle.
+    public func simulateUpdateRelaunch() {
+        guard let relaunch = relaunchInstalledBuild else { return }
+        log.append("simulate update relaunch: running \(identity.build); quitting and reopening bundle")
+        automaticInstallInFlight = false
+        installingBuild = identity.build
+        onNextQuitRefused? { [weak self] in self?.abandonInstall() }
+        _ = whatsNew.debugPretendUpdated(from: "0.0.1")
+        updaterWillRelaunchApplication()
+        relaunch()
     }
 }

@@ -25,11 +25,16 @@ final class DisclosureChevronView: NSView {
     /// Whether the chevron points down (the group is open).
     private(set) var isOpen = false
 
-    /// The glyph's turn, in radians, for `open`. Core Animation turns a positive angle counterclockwise in an
-    /// unflipped layer, so a quarter turn clockwise (right to down) is negative there and positive in a flipped one.
+    /// The glyph's turn, in radians, for `open`: a quarter turn clockwise on screen, from right to down. The glyph is
+    /// a sublayer of this view's layer, and AppKit draws a view's sublayers in the view's own coordinates wherever
+    /// the view is shown, so the sign follows this view's ``isFlipped``: y runs up here, where a positive angle turns
+    /// counterclockwise, so down is negative. Never a reading of the layers above the glyph
+    /// (`contentsAreFlipped`): AppKit links a view's layer into its window's tree only when the window next draws,
+    /// so a header configured before that (a group's lifted card) read a tree that was not the one it is drawn in,
+    /// took the other sign and pointed up (user, 2026-12-08: the arrow only ever faces right or down).
     private func angle(open: Bool) -> CGFloat {
         guard open else { return 0 }
-        return glyph.contentsAreFlipped() ? .pi / 2 : -.pi / 2
+        return isFlipped ? .pi / 2 : -.pi / 2
     }
 
     override init(frame: NSRect) {
@@ -52,22 +57,30 @@ final class DisclosureChevronView: NSView {
 
     /// Points the chevron down (`open`) or right. `animated` turns it on the sidebar's motion gate, which sets the
     /// angle at once under Reduce Motion or with animations off; otherwise it takes the angle at once.
+    ///
+    /// The turn reaches the screen with the rest of its main-thread turn (the rows a fold shows), never ahead of it:
+    /// the angle is written with no transaction of its own (the glyph's `actions` keep that write from animating),
+    /// so it joins the turn's transaction, or opens it. Written inside its own `CATransaction` pair, it was sent to
+    /// the render server at once whenever nothing else had written a layer yet in that turn (a fold from the
+    /// keyboard, a script or another window, in a list no taller than its viewport), and the arrow then showed open
+    /// one frame before its rows. The spring's own pair (`MotionGate.set`) nests in the turn's the same way.
     func setOpen(_ open: Bool, animated: Bool) {
         let changed = open != isOpen
         isOpen = open
         let target = angle(open: open)
         guard animated else {
             glyph.removeAnimation(forKey: Self.rotation)
-            Motion.sidebar.transaction(nil) { setTurn(target) }
+            setTurn(target)
             return
         }
         guard changed else {
-            if glyph.animation(forKey: Self.rotation) == nil {
-                Motion.sidebar.transaction(nil) { setTurn(target) }
-            }
+            if glyph.animation(forKey: Self.rotation) == nil { setTurn(target) }
             return
         }
-        Motion.sidebar.set(glyph, Self.rotation, to: target, spring: open ? .appear : .disappear)
+        // Where the arrow shows now, read before the write below moves the model: the spring starts there.
+        let shown = Motion.sidebar.presentationValue(glyph, Self.rotation)
+        setTurn(target)
+        Motion.sidebar.set(glyph, Self.rotation, to: target, spring: open ? .appear : .disappear, from: shown)
     }
 
     static let rotation = "transform.rotation.z"
@@ -83,7 +96,7 @@ final class DisclosureChevronView: NSView {
                 || window?.backingScaleFactor != shownScale else { return }
         self.image = image
         if let image { glyphSide = max(image.size.width, image.size.height) }
-        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let scale = window?.backingScaleFactor ?? WindowlessScale.current ?? 2
         Motion.sidebar.transaction(nil) {
             shownScale = window?.backingScaleFactor
             shape.contents = image?.layerContents(forContentsScale: scale)
@@ -108,8 +121,6 @@ final class DisclosureChevronView: NSView {
             glyph.bounds = CGRect(x: 0, y: 0, width: side, height: side)
             glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
             shape.frame = glyph.bounds
-            // A flip of the layer tree after the last turn (first layout in a window) keeps the glyph's direction.
-            if glyph.animation(forKey: Self.rotation) == nil { setTurn(angle(open: isOpen)) }
         }
     }
 

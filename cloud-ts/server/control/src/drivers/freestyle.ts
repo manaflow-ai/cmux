@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { MachineSize } from "@cloud-ts/protocol";
 import { type ApiOptions, FreestyleApi, ProviderError, type ProviderVm, PUBLIC_EGRESS } from "./freestyle-api.ts";
-import type { MachineBoot, MachineDriver } from "./types.ts";
+import type { MachineBoot, MachineDriver, MachineOwner, ResumeHooks } from "./types.ts";
 
 /** The size ladder the current Cloud offers on this provider (vCPU, memory, disk), sm to 2xl. */
 export const PROVIDER_SIZES: Record<MachineSize, { cpu: number; memoryMiB: number; storageMiB: number }> = {
@@ -201,9 +201,13 @@ export class FreestyleDriver implements MachineDriver {
     this.pausedAt.set(providerId, Date.now());
   }
 
-  async resume(providerId: string, boot: MachineBoot): Promise<void> {
+  async resume(providerId: string, boot: MachineBoot, _owner?: MachineOwner, o?: ResumeHooks): Promise<void> {
     // Starting a running VM is a 200 at the provider, so a repeat is harmless.
+    const asked = performance.now();
     await this.api.startVm(providerId);
+    // The VM runs now: its agent sees the resume by itself and dials, so whoever waits for that link starts waiting
+    // here, while the boot file below is (re)written.
+    o?.started?.(performance.now() - asked);
     // The agent redials by itself the moment it sees the resume, so the boot file is rewritten
     // only when it changed (a new control URL or env) or this process never wrote it, and after
     // a pause too short for the agent to notice (the rewrite then says "dial now").

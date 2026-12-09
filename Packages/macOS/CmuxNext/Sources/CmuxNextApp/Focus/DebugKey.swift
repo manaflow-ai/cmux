@@ -129,8 +129,8 @@ enum DebugKey {
         // The probe's sample opens before every route: `interceptKeyDown` takes a composer's key first (cmux#45273); the app's sendEvent opens its own.
         var probesKey = TypingLatencyProbe.isEnabled
         if probesKey { TypingLatencyProbe.shared.keyDown(eventTimestamp: event.timestamp) }
-        // As in AppKit's dispatch, the menu gate sees this key as the current event.
-        let (handledBy, action) = services.keyRouter.dispatchingSynthetic(event) { () -> (String, JSONValue) in
+        // As in the app's dispatch of a real key: the menu gate sees this key as the current event, and the focus model as the person's.
+        let (handledBy, action) = DebugNativeInput.dispatching(event, services: services) { () -> (String, JSONValue) in
             if services.keyRouter.interceptKeyDown(event, in: window) {
                 return ("app", services.keyRouter.lastInterception.map { verdict($0)["action"] ?? .null } ?? .null)
             } else if isChord, window.performKeyEquivalent(with: event) {

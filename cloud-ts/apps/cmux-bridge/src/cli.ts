@@ -184,7 +184,13 @@ async function term(f: Record<string, string | true>) {
     .catch(() => undefined);
   if (process.env.CMUX_CLOUD_V2_TIMING === "1") process.stderr.write(`term: open sent ${Date.now() - started} ms\n`);
   setInterval(() => ticking.tick(Date.now() - started), 500);
-  process.stdout.on("resize", () => ticking.resize());
+  // A pane on its way into a split changes size several times in a moment: only the size it settles at is sent,
+  // so the shell redraws once.
+  let resized: ReturnType<typeof setTimeout> | undefined;
+  process.stdout.on("resize", () => {
+    clearTimeout(resized);
+    resized = setTimeout(() => ticking.resize(), 80);
+  });
   process.stdin.on("data", (d: Buffer) => ticking.input(d));
   // Piped input ended: the shell may still be printing, so its own exit ends this, within a bound.
   process.stdin.on("end", () => {

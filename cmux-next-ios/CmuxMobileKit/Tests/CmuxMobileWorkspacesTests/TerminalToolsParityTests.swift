@@ -18,9 +18,7 @@ import Testing
         let backend = MockWorkspaceCreationBackend(latency: .zero)
         let (_, source, _) = make(backend)
         let terminal = try #require(source.tabs.first { source.workspaceTab($0.id)?.kind == .terminal })
-        // The palette's rows: the strip's + opens a new tab from the tab's menu's place.
-        let rows = source.allTabActions(for: terminal).flatMap { $0 }.map(\.title)
-        #expect(!source.pageMenu(for: terminal).flatMap { $0 }.contains { $0.title.hasPrefix("New Tab ") && $0.title != "New Tab Group" })
+        let rows = source.pageMenu(for: terminal).flatMap { $0 }.map(\.title)
         for title in ["New Tab to the Right", "New Tab of the Same Kind", "New Tab at Start", "New Tab at End"] {
             #expect(rows.contains(title), "\(title) in \(rows)")
         }
@@ -44,12 +42,12 @@ import Testing
         let backend = MockWorkspaceCreationBackend(latency: .zero)
         let (store, source, _) = make(backend)
         let terminal = try #require(source.tabs.first { source.workspaceTab($0.id)?.kind == .terminal })
-        #expect(!source.allTabActions(for: terminal).flatMap { $0 }.contains { $0.title == "Clear Tab Name" })
+        #expect(!source.pageMenu(for: terminal).flatMap { $0 }.contains { $0.title == "Clear Tab Name" })
         let ws = try #require(store.workspaces.firstIndex { $0.id == "ws-cmux" })
         let index = try #require(store.workspaces[ws].tabs.firstIndex { $0.id == terminal.id })
         store.workspaces[ws].tabs[index].hasCustomName = true
         source.refreshTabs()
-        let clear = try #require(source.allTabActions(for: terminal).flatMap { $0 }.first { $0.title == "Clear Tab Name" })
+        let clear = try #require(source.pageMenu(for: terminal).flatMap { $0 }.first { $0.title == "Clear Tab Name" })
         clear.action()
         for _ in 0..<100 where backend.clearedNames.isEmpty { await Task.yield() }
         #expect(backend.clearedNames == [terminal.id])
@@ -65,13 +63,13 @@ import Testing
         store.workspaces[ws].tabs[index0].linkIDs = nil
         store.workspaces[ws].resourceID = nil
         source.refreshTabs()
-        #expect(!source.allTabActions(for: terminal).flatMap { $0 }.contains { $0.title == "Copy Tab Link" })
+        #expect(!source.pageMenu(for: terminal).flatMap { $0 }.contains { $0.title == "Copy Tab Link" })
         store.workspaces[ws].resourceID = "ws_0123456789abcdef0123456789abcdef"
         let index = try #require(store.workspaces[ws].tabs.firstIndex { $0.id == terminal.id })
         store.workspaces[ws].tabs[index].linkIDs = WorkspaceTab.LinkIDs(tab: "tab_ffeeddccbbaa99887766554433221100",
                                                                         pane: "pane_00112233445566778899aabbccddeeff")
         source.refreshTabs()
-        let rows = source.allTabActions(for: terminal).flatMap { $0 }.map(\.title)
+        let rows = source.pageMenu(for: terminal).flatMap { $0 }.map(\.title)
         for title in ["Copy Tab Link", "Copy Tab ID", "Copy Pane Link", "Copy Pane ID", "Copy IDs"] {
             #expect(rows.contains(title), "\(title) in \(rows)")
         }

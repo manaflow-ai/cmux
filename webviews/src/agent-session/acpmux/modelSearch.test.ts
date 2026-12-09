@@ -1,13 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  effortWords,
-  fitsQuery,
-  matchingModels,
-  narrows,
-  parseQuery,
-  settledWords,
-  type ParsedQuery,
-} from "./modelQuery";
+import { effortWords, fitsQuery, matchingModels, parseQuery, settledWords, type ParsedQuery } from "./modelQuery";
 import { matchStrength, newestFirstBySection } from "./modelRank";
 import { ModelSearchIndex } from "./modelSearch";
 
@@ -54,7 +46,7 @@ const full = (query: string) => {
   ).map(({ model }) => model.id);
 };
 
-test("the index finds what a full pass finds, in the same order, however the query was reached", () => {
+test("the index finds what a fresh index finds however the query was reached, and keeps every match of the full pass in its order", () => {
   const index = new ModelSearchIndex(
     entries,
     (entry) => entry.models,
@@ -107,39 +99,66 @@ test("the index finds what a full pass finds, in the same order, however the que
     "codex min",
     "codex mini",
     "codex mi",
+    // Fuzzy: letters in order from a word's start, and one typo.
+    "snt",
+    "snt 5",
+    "opsu",
+    "haiku 45",
   ];
   for (const query of steps) {
     const found = index.find(parseQuery(query, efforts)).map((row) => row.model.id);
-    expect(found, JSON.stringify(query)).toEqual(full(query));
+    // Narrowing and kept answers never change an answer: a fresh index, asked once, agrees.
+    const fresh = new ModelSearchIndex(
+      entries,
+      (entry) => entry.models,
+      (entry) => entry.name,
+    );
+    expect(found, `${JSON.stringify(query)} against a fresh index`).toEqual(
+      fresh.find(parseQuery(query, efforts)).map((row) => row.model.id),
+    );
+    // What the full substring pass found is still found, in its order, ahead of any match found only
+    // by letters in order or a typo in the same harness.
+    const plain = full(query);
+    const kept = new Set(plain);
+    expect(
+      found.filter((id) => kept.has(id)),
+      `${JSON.stringify(query)} keeps the full pass's matches`,
+    ).toEqual(plain);
   }
+  const ids = (query: string) => index.find(parseQuery(query, efforts)).map((row) => row.model.id);
+  expect(ids("snt")[0]).toBe("claude-sonnet-5");
+  expect(ids("opsu")).toEqual(["claude-opus-5-5"]);
+  // Letters in order stay inside a word or jump to a later word's start: "opu" is Opus, not every
+  // model of a harness whose name has "Op" and a "u" in a later word ("OpenRouter").
+  const router = new ModelSearchIndex(
+    [
+      { name: "OpenRouter", models: [{ id: "google/gemini-pro", name: "Gemini Pro" }] },
+      {
+        name: "Claude",
+        models: [
+          { id: "claude-opus-5-5", name: "Opus 5.5" },
+          { id: "gpt-mini", name: "GPT Mini" },
+        ],
+      },
+    ],
+    (entry) => entry.models,
+    (entry) => entry.name,
+  );
+  const routed = (query: string) => router.find(parseQuery(query, efforts)).map((row) => row.model.id);
+  expect(routed("opu")).toEqual(["claude-opus-5-5"]);
+  expect(routed("gpm")).toEqual(["gpt-mini"]);
 });
 
-test("a query narrows an earlier one only when every match of it is one of the earlier's", () => {
-  const q = (text: string) => parseQuery(text, efforts);
-  expect(narrows(q("op"), q("opu"))).toBe(true);
-  expect(narrows(q("opus"), q("opus 5"))).toBe(true);
-  expect(narrows(q("gpt5"), q("gpt5 high"))).toBe(true);
-  expect(narrows(q("gpt5 high"), q("gpt5 high fast"))).toBe(true);
-  expect(narrows(q("opus 5"), q("opus"))).toBe(false);
-  expect(narrows(q("opu"), q("op"))).toBe(false);
-  // "hi" is an effort, not a word: the word "h" is gone.
-  expect(narrows(q("gpt5 h"), q("gpt5 hi"))).toBe(false);
-  expect(narrows(q("gpt5 high"), q("gpt5"))).toBe(false);
-  // A word with no letters or digits matches as typed only.
-  expect(narrows(q("-"), q("-f"))).toBe(false);
-  // "astra-6.2" also names "gpt-6.2-astra", which "astra-6" before it did not match.
-  expect(narrows(q("astra-6"), q("astra-6.2"))).toBe(false);
-});
-
-test("typing a family-version word on finds the model its reversed id names", () => {
+test("a family-version word finds the model its reversed id names, as it is typed", () => {
   const index = new ModelSearchIndex(
     [{ name: "Codex", models: [{ id: "gpt-6.2-astra", name: "Astra" }] }],
     (entry) => entry.models,
     (entry) => entry.name,
   );
   const ids = (query: string) => index.find(parseQuery(query, efforts)).map((row) => row.model.id);
-  expect(ids("astra-6")).toEqual([]);
+  expect(ids("astra-6")).toEqual(["gpt-6.2-astra"]);
   expect(ids("astra-6.2")).toEqual(["gpt-6.2-astra"]);
+  expect(ids("astra-7")).toEqual([]);
 });
 
 test("an effort word still being typed keeps the models the rest of the query finds", () => {

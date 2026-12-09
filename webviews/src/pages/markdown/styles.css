@@ -43,6 +43,7 @@
   --cmux-md-table-border: 1px solid var(--cmux-md-border-color);
   --cmux-md-table-header-background: var(--cmux-md-code-background);
   --cmux-md-task-checked-color: var(--cmux-diff-accent, var(--cmux-md-text-color));
+  --cmux-md-task-check-color: var(--cmux-on-accent, var(--cmux-surface-solid, Canvas));
   --cmux-md-selection-color: var(--cmux-text-selection, color-mix(in srgb, var(--cmux-md-link-color) 28%, transparent));
   --cmux-md-caret-color: var(--cmux-caret, var(--cmux-md-text-color));
   --cmux-md-footnote-size: 0.9em;
@@ -319,12 +320,15 @@ body {
   overflow: hidden auto;
 }
 
-/* The reading column: `ch` is measured in the body font at its size. */
+/* The reading column: `ch` is measured in the body font at its size. Symmetric 48px horizontal
+   padding (default 32px page padding + 16px) keeps prose clear of the left outline rail in both
+   the standalone Markdown viewer and the Files page's Markdown preview while staying centered. */
 .md-doc {
   box-sizing: content-box;
   max-width: var(--cmux-md-content-width);
   margin: 0 auto;
-  padding: calc(var(--cmux-md-page-padding) * 1.25) var(--cmux-md-page-padding) calc(var(--cmux-md-page-padding) * 3);
+  padding: calc(var(--cmux-md-page-padding) * 1.25) calc(var(--cmux-md-page-padding) + var(--ds-space-4))
+    calc(var(--cmux-md-page-padding) * 3);
   font-family: var(--cmux-md-font-family);
   /* `--cmux-md-zoom`: the viewer's Cmd-= / Cmd-- size over the default (fontZoom.ts). */
   font-size: calc(var(--cmux-md-font-size) * var(--cmux-md-zoom, 1));
@@ -491,13 +495,16 @@ body {
   position: relative;
 }
 
+/* The shared task checkbox (markdown-task-checkbox.css) in the bullet's place, centered on the
+   item's first line at any text size. The check takes the on-accent ink, as in agent replies; a
+   custom `colors.taskChecked` fill takes the page color instead (settings.ts). */
 .md-prose li[data-item-type="task"] .cmux-markdown-checkbox {
   position: absolute;
   left: -1.4em;
-  top: 0.3em;
+  top: var(--cmux-markdown-checkbox-top);
   --cmux-markdown-checkbox-secondary: var(--cmux-md-muted-color);
   --cmux-markdown-checkbox-accent: var(--cmux-md-task-checked-color);
-  --cmux-markdown-checkbox-ink: var(--cmux-surface-solid, Canvas);
+  --cmux-markdown-checkbox-ink: var(--cmux-md-task-check-color);
 }
 
 .md-prose hr {
@@ -574,7 +581,10 @@ body {
    The box's thin sideways scrollbar (scrollers.ts SIDEWAYS_SCROLLER_ATTRIBUTE, set by tables.ts)
    shows that it scrolls, with the overlay scrollbar hidden too, and so does the edge fade below. */
 .md-prose > .tableWrapper {
-  --md-table-breakout: max(0px, (var(--md-pane-width, 100%) - 2 * var(--cmux-md-page-padding) - 100%) / 2);
+  --md-table-breakout: max(
+    0px,
+    (var(--md-pane-width, 100%) - 2 * (var(--cmux-md-page-padding) + var(--ds-space-4)) - 100%) / 2
+  );
   box-sizing: border-box;
   width: calc(100% + 2 * var(--md-table-breakout));
   max-width: none;
@@ -2240,73 +2250,79 @@ body {
   color: var(--cmux-md-text-color);
 }
 
-/* The heading outline (OutlineRail.tsx): a rail of dashes over the pane's left edge, under the
-   toolbar, that takes no room from the document. A dash per heading on a 12px pitch, shorter a
-   level down and kept flush right, the current section's dash brighter and twice as thick.
-   Pointing at the rail opens the contents over it; leaving both closes them.
-   Values measured from the reference recording (2026-12-05, 2x capture, in points): the dashes
-   8/6/4 wide, 1 thick; the card 8px in from the pane edge, rows 24px, 8px card padding, 8px per
-   level; opening waits 40ms, then a spring (scale 0.5 to 1, ~1% overshoot, 270ms) with an 80ms
-   linear fade, while the rail hides at once; closing starts at once, the same spring back to 0.5
-   and the same fade, and the rail comes back as the card is gone. A row's hover is instant. */
+/* The heading outline (OutlineRail.tsx): a rail of dashes overlaid over the pane's left margin,
+   under the toolbar, so the reading column stays centered. A dash per heading on a 14px pitch,
+   flush-left on one spine 14px from the pane edge (12/8/5px wide, 1px thick), dash 1 aligned
+   with the opening H1's optical center, the current section's dash brighter and twice as thick.
+   Pointing at the rail opens the contents over it with Linear's spring (40ms wait, scale 0.5 to 1
+   over 270ms, 80ms linear fade); leaving closes it. A row's hover is instant. */
 .md-outline-host {
   --md-outline-spring: linear(0, 0.056, 0.182, 0.334, 0.484, 0.618, 0.73, 0.819, 0.885, 0.933, 0.966, 0.987, 1, 1.007, 1.01, 1.011, 1.01, 1.009, 1.007, 1.005, 1.004, 1.003, 1.002, 1.001, 1.001, 1);
   --md-outline-spring-duration: 270ms; /* motion-allow: the reference's spring settles in 270ms (k 1369, c 60.7) */
   --md-outline-open-delay: calc(var(--cmux-motion-quick) / 2);
   --md-outline-fade: var(--ds-space-5);
-  flex: 0 0 auto;
+  position: absolute;
+  inset: 0 auto 0 0;
   display: flex;
   align-items: stretch;
+  pointer-events: none;
   z-index: var(--layer-raised);
 }
 
-/* Placement (Linear's heuristic, measured 2026-12-05 in three windows): the rail lives in a box of
-   one fixed height, 46 dashes and its padding, centered in the page; the dashes start at the box's
-   top, so a short outline starts where a long one does, and a long one looks centered. The box
-   never starts above 16px under the toolbar and never runs past the page. OutlineRail.tsx sets
-   `--md-outline-nav-top`, the nav's distance from the page's top. An edge with more headings
-   beyond it fades over 24px. */
+/* Placement: dash 1 aligns with the opening H1's optical center (`.md-doc` top padding plus
+   1.125x the reading font size, less the rail's top padding), capped at 46 dashes or the pane's
+   remaining height. An edge with more headings beyond it fades over 24px. */
 .md-outline {
-  --md-outline-nav-top: 0px;
-  --md-outline-max-height: min(
-    calc(var(--ds-space-3) * 46 + var(--ds-space-2) * 2),
-    calc(100vh - var(--md-outline-nav-top) - var(--ds-space-4) * 2)
-  );
+  --md-outline-pitch: calc(var(--ds-space-3) + var(--grid-half-step));
+  --md-outline-gap: calc(var(--md-outline-pitch) - 1px);
+  --md-outline-slot-height: calc(var(--md-outline-pitch) * 46 + var(--ds-space-2) * 2);
   --md-outline-top: max(
     var(--ds-space-4),
-    calc((100vh - var(--md-outline-max-height)) / 2 - var(--md-outline-nav-top))
+    calc(
+      var(--cmux-md-page-padding) * 1.25 +
+        var(--cmux-md-font-size) * var(--cmux-md-zoom, 1) * 1.125 -
+        var(--ds-space-2)
+    )
   );
   display: flex;
   align-items: flex-start;
+  box-sizing: border-box;
   height: 100%;
   padding: var(--md-outline-top) 0 var(--ds-space-4);
   position: relative;
+  pointer-events: none;
 }
 
 .md-outline[data-open="pinned"] {
   padding: 0;
   border-right: 1px solid color-mix(in srgb, var(--cmux-md-border-color) 65%, transparent);
   background: color-mix(in srgb, var(--page-text) 2%, transparent);
+  pointer-events: auto;
 }
 
 .md-outline[data-open="pinned"] .md-outline-rail {
-  margin: var(--ds-space-3) 0 0;
+  margin: var(--ds-space-3) 0 0 var(--ds-space-2);
+  max-height: min(var(--md-outline-slot-height), calc(100% - var(--ds-space-3) * 2));
 }
 
-/* The rail's box is the pointer's target: 4px around the dashes on each side. */
+/* The rail's box is the pointer's target: 8px margin plus 6px left padding puts the flush-left
+   dash spine 14px from the pane edge. */
 .md-outline-rail {
   position: relative;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: calc(var(--ds-space-3) - 1px);
-  width: var(--ds-space-4);
-  max-height: var(--md-outline-max-height);
-  padding: var(--ds-space-2) var(--ds-space-1);
+  align-items: flex-start;
+  box-sizing: border-box;
+  gap: var(--md-outline-gap);
+  width: calc(var(--ds-space-4) + var(--ds-space-1));
+  max-height: min(var(--md-outline-slot-height), 100%);
+  margin-left: var(--ds-space-2);
+  padding: var(--ds-space-2) var(--grid-half-step) var(--ds-space-2) calc(var(--ds-space-1) + var(--grid-half-step));
   overflow: hidden;
   border: 0;
   background: transparent;
   cursor: default;
+  pointer-events: auto;
   transition: opacity var(--cmux-motion-quick) linear var(--cmux-motion-quick);
 }
 
@@ -2342,32 +2358,32 @@ body {
 
 .md-outline-dash {
   flex: 0 0 auto;
-  width: var(--ds-space-2);
-  height: 1px;
+  width: var(--ds-space-3);
+  height: var(--cmux-hairline-ring);
   background: color-mix(in srgb, var(--cmux-md-text-color) 22%, transparent);
 }
 
 .md-outline-dash[data-depth="1"] {
-  width: calc(var(--ds-space-1) + var(--grid-half-step));
+  width: var(--ds-space-2);
 }
 
 .md-outline-dash[data-depth="2"],
 .md-outline-dash[data-depth="3"] {
-  width: var(--ds-space-1);
+  width: calc(var(--ds-space-1) + 1px);
 }
 
 /* The current section: brighter and twice as thick. The thickness scales, so the rail never moves. */
 .md-outline-dash[data-active] {
   transform: scaleY(2);
-  background: color-mix(in srgb, var(--cmux-md-text-color) 86%, transparent);
+  background: color-mix(in srgb, var(--cmux-md-text-color) 92%, transparent);
 }
 
 /* The card: closed it stays mounted, scaled to half from a point left of its corner, transparent
    and hidden, so a close plays out and a pass of the pointer under 40ms shows nothing. */
 .md-outline-panel {
   position: absolute;
-  /* 17px over the first dash's middle, as in the reference. */
-  top: calc(var(--md-outline-top) - var(--ds-space-2) - 1px);
+  /* Centers the first 24px row (8px panel padding + 12px) directly over the first dash. */
+  top: calc(var(--md-outline-top) - var(--ds-space-3));
   left: var(--ds-space-2);
   display: flex;
   flex-direction: column;
@@ -2375,6 +2391,10 @@ body {
   width: max-content;
   min-width: calc(var(--ds-space-6) * 6);
   max-width: min(243px, calc(100vw - var(--ds-space-4) * 2));
+  max-height: min(
+    calc(var(--md-outline-slot-height) + var(--ds-space-3)),
+    calc(100% - var(--md-outline-top) + var(--ds-space-3) - var(--ds-space-4))
+  );
   padding: var(--ds-space-2) 0;
   overflow: hidden;
   border: 0.5px solid color-mix(in srgb, var(--cmux-md-text-color) 11%, transparent);
@@ -2400,6 +2420,7 @@ body {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+  /* motion-allow: the 40ms is the pointer's wait before the outline opens (--md-outline-open-delay), not a motion */
   transition:
     transform var(--md-outline-spring-duration) var(--md-outline-spring) var(--md-outline-open-delay),
     opacity var(--cmux-motion-quick) linear var(--md-outline-open-delay),
@@ -2413,6 +2434,13 @@ body {
 
 /* Pinned on a wide pane: the contents dock as a sidebar beside the document, and go at once. */
 @media (min-width: 681px) {
+  .md-outline-host[data-open="pinned"] {
+    position: relative;
+    inset: auto;
+    flex: 0 0 auto;
+    pointer-events: auto;
+  }
+
   .md-outline[data-from="pinned"]:not([data-open]) .md-outline-panel {
     transition: none;
   }
@@ -2430,10 +2458,6 @@ body {
     box-shadow: none;
     transition: none;
   }
-
-  .md-outline[data-open="pinned"] .md-outline-list {
-    max-height: none;
-  }
 }
 
 @media (max-width: 680px) {
@@ -2441,10 +2465,12 @@ body {
     border-right: 0;
     background: transparent;
     padding: var(--md-outline-top) 0 var(--ds-space-4);
+    pointer-events: none;
   }
 
   .md-outline[data-open="pinned"] .md-outline-rail {
-    margin: 0;
+    margin: 0 0 0 var(--ds-space-2);
+    max-height: min(var(--md-outline-slot-height), 100%);
     opacity: 0;
     transition: none;
   }
@@ -2481,7 +2507,6 @@ body {
 .md-outline-list {
   flex: 1 1 auto;
   min-height: 0;
-  max-height: calc(var(--md-outline-max-height) - var(--ds-space-2) * 2);
   margin: 0;
   padding: 0;
   overflow: hidden auto;

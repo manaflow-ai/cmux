@@ -122,7 +122,7 @@ pub(super) async fn route(
     sender_token: Option<crate::sender_token::Presented>,
 ) -> Result<Value, RpcError> {
     // A read-only paired machine reads, nothing else (`pairing.rs`), before any dispatcher.
-    let params = super::pairing::gate(conn, m, params)?;
+    let params = super::pairing::gate(hub, conn, m, params)?;
     // So does a teammate through the Cloud carrier, to its verbs (`carrier.rs`).
     let params = super::carrier::gate(hub, conn, m, params)?;
     if m == crate::rpc::method::MUX_SHUTDOWN {
@@ -158,6 +158,9 @@ pub(super) async fn route(
         return reply;
     }
     if let Some(reply) = super::consent_grant::dispatch(hub, conn, m, &params).await {
+        return reply;
+    }
+    if let Some(reply) = super::read_grant::dispatch(conn, m, &params).await {
         return reply;
     }
     // Agent byte channels: listen, unlisten, open (`channels.rs`).
@@ -257,9 +260,6 @@ pub(super) async fn route(
     if let Some(reply) = heap(|| super::memory_inbox::dispatch(hub, conn, m, &params)).await {
         return reply;
     }
-    if let Some(reply) = heap(|| super::prompt_coach::dispatch(hub, conn, m, &params)).await {
-        return reply;
-    }
     if let Some(reply) = heap(|| super::pull_request_actions::dispatch(hub, conn, m, &params)).await
     {
         return reply;
@@ -331,13 +331,8 @@ pub(super) async fn route(
     }
     // Routing, moving and placing a chat belong to the request dispatcher, which checks the
     // caller's origin for each operation before running its handler.
-    let of_a_session = matches!(
-        m,
-        crate::rpc::method::MUX_CHAT_ROUTE_SET
-            | crate::rpc::method::MUX_CHAT_MOVE
-            | "_acpmux/chat_place"
-            | "_acpmux/chat_place_set"
-    );
+    let of_a_session =
+        matches!(m, crate::rpc::method::MUX_CHAT_ROUTE_SET | crate::rpc::method::MUX_CHAT_MOVE);
     if !m.starts_with(PREFIX) || of_a_session {
         return heap(|| super::requests::handle_request(hub, conn, m, params, sender_token)).await;
     }
@@ -779,7 +774,7 @@ pub(super) fn push_activity(hub: &Hub, conn: &Conn, ev: &HubEvent) {
     }
 }
 
-/// `_acpmux/watch_take_over {sessionId, ifLive?, endsTerminal?, endsOwner?, stopsWork?}`: the watched chat
+/// `_acpmux/watch_take_over {sessionId, ifLive?, waitWhileLive?, endsTerminal?, endsOwner?, stopsWork?}`: the watched chat
 /// runs the conversation itself (`hub/watch.rs`). `endsTerminal` is the terminal process that runs
 /// the conversation now, which ends first where only one process may run it
 /// (`hub/terminal_owner.rs`). `endsOwner: true` names that process as acpmux itself recorded it
@@ -805,6 +800,12 @@ pub(super) async fn watch_take_over(
         let owner = ends_owner.then(|| Hub::recorded_owner(&s)).flatten()?;
         Some(crate::adopt::EndsTerminal { stops_work, ..owner })
     });
+    // `waitWhileLive`: a reply's take over waits while another app runs the conversation
+    // (`hub/take_over_wait.rs`), instead of the `adopt.live` choice. Only with `ifLive` refuse.
+    let wait = params.get("waitWhileLive").and_then(Value::as_bool).unwrap_or(false);
+    if wait && if_live == crate::adopt::IfLive::Refuse {
+        return hub.watch_take_over_when_free(&s, ends_terminal).await;
+    }
     hub.watch_take_over(&s, if_live, ends_terminal).await
 }
 

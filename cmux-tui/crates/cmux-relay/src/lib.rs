@@ -24,10 +24,3 @@ pub use admission::AdmissionListener;
 pub use config::{ConfigError, RelayCommand, RelayConfig};
 pub use relay::{HealthSnapshot, Relay};
 pub use ticket::{TicketAuthority, TicketError};
-
-pub fn version_string() -> String {
-    let commit = option_env!("CMUX_TUI_BUILD_COMMIT")
-        .filter(|commit| !commit.is_empty())
-        .unwrap_or("unstamped");
-    format!("{} ({commit})", env!("CARGO_PKG_VERSION"))
-}

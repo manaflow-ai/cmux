@@ -18,13 +18,12 @@ import CmuxTabsKit
         return (store, WorkspaceTabsSource(store: store, workspaceID: "ws-cmux", creator: WorkspaceCreator(store: store, backend: backend)))
     }
 
-    /// Every action for the tab (the tab's menu's rows and the ones it leaves to the palette),
-    /// every row of its card menu and every + option is a palette row, once each; the palette's
-    /// own menu row is not.
+    /// Every row of the tab's page and card menus and every + option is a palette row, once
+    /// each; the palette's own menu row is not.
     @Test func rowsAreTheMenusOwnItems() throws {
         let (_, source) = make()
         let active = try #require(source.tabs.first { $0.id == source.activeTabID })
-        let menu = Set((source.allTabActions(for: active) + source.cardMenu(for: active)).flatMap { $0 }.map(\.title))
+        let menu = Set((source.pageMenu(for: active) + source.cardMenu(for: active)).flatMap { $0 }.map(\.title))
         let titles = source.paletteActions().map(\.title)
         #expect(menu.contains(WorkspaceTabsSource.paletteTitle))
         #expect(!titles.contains(WorkspaceTabsSource.paletteTitle))

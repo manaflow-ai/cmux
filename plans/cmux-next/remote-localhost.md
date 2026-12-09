@@ -49,36 +49,78 @@ by the remote machine. The in-process proxy (section 5) connects direct
 destinations itself and refuses a connection whose peer is a loopback or
 unspecified address.
 
-### 2.1 The Cloud's browser: every destination goes to the machine
+### 2.1 The Cloud's browser and its egress switch
 
-Decided by the person, 2026-12-05: a browser tab opened for a Cloud chat (the
-tab with the cloud mark) is the Cloud's browser. Every request of it, a public
-site as much as localhost, leaves from the chat's machine. Nothing of such a
-tab connects from this Mac, and a tunnel that does not open is an error in the
-tab, never a silent load from this Mac's network. The table above still holds
-for SSH and remote Mac machines.
+A browser tab opened for a Cloud chat (the tab with the cloud mark) is the
+Cloud's browser. The whole tab uses the machine's derived store (section 3) on
+every page, so the person's own profile cookies and sign-ins are not in it, and
+every request of it goes through the app's proxy, which decides where it
+leaves from.
 
-What keeps the rebinding protection of this section:
+Where it leaves from is the egress switch's choice
+(https://github.com/manaflow-ai/cmux/issues/76303, `CloudBrowserEgress`). The
+switch sits in the omnibar right before Annotate Page and shows the cloud while
+the page on screen loads from the machine, the Mac while it loads from this
+Mac. A click sends every site the other way; its menu (right click) offers all
+three choices:
 
-- This Mac resolves nothing for the tab and connects nowhere: the app's proxy
-  hands every target to the Cloud v2 bridge's proxy as the name the page used
-  (`Route.tunnelsEveryHost`, `allowsDirectDestinations: false`).
-- The machine resolves the name itself and connects to the address it checked
-  (cloud-ts `apps/machine/src/ext/net.ts` `tunnelTarget`). A public name that
-  resolves to the machine's loopback is refused; loopback is reached only when
-  the page named it outright (`localhost`, `*.localhost`, `127.x`, `::1`).
-- The machine refuses link-local and metadata addresses (169.254.0.0/16,
-  fe80::/10, fc00::/7), the unspecified address and multicast.
+| Choice | Loopback names | Every other host |
+| --- | --- | --- |
+| Automatic (default) | the Cloud machine | this Mac |
+| Every site from the machine | the Cloud machine | the Cloud machine |
+| Every site from this Mac | this Mac's loopback | this Mac |
+
+The choice is the machine's, not one tab's: every Cloud browser tab of a
+machine shares one store, whose proxy setting names one listener of the app's
+proxy, and the proxy cannot tell the tabs apart. A change replaces the
+listener's route, ends its open connections (a keep-alive or tunnel made on the
+old route carries nothing more) and reloads the machine's tabs.
+
+"Every site from this Mac" uses a second store and listener (profile x machine
+x this Mac): the machine's `localhost:3000` and this Mac's are different sites
+under one origin, so a cookie, cache or service worker one of them left must
+never apply to the other. Switching to or from it closes the old store's
+listener (`RemoteLocalhostProxy.closeListener`) and re-makes the machine's tabs'
+pages in the other store (`TabContentCache.reroute`) instead of reloading them.
+It is kept in UserDefaults (`cmux.next.browser.cloudEgress`) across relaunches;
+`debug.remote-localhost` reports it as `cloud_egress`. A restored Cloud browser
+tab stays blank (`.blank`) until its proxy machine registers again, never
+falling back into the person's main Mac browser profile.
+
+What keeps the rebinding and proxy-bypass protection of this section:
+
+- Every remote/Cloud browser Chromium request context sets
+  `webrtc.ip_handling_policy = "disable_non_proxied_udp"` (`ContextProxyFor`),
+  so WebRTC UDP cannot bypass the proxy or leak this Mac's IP/LAN.
+- Automatic and "this Mac" resolve names up front (`getaddrinfo`) and check
+  every candidate IP before opening a TCP socket (failing closed on unresolved
+  names, with no TCP handshake to refused addresses so there is no port-scan
+  oracle and no pollution of `CmuxEgress.allowNamed`). Automatic refuses this
+  Mac's loopback and private/special networks (RFC 1918, link-local,
+  100.64.0.0/10, 198.18.0.0/15, fc00::/7, fe80::/10, fec0::/10, NAT64
+  `64:ff9b::/96`, 6to4 `2002::/16`, IPv4-mapped/translated forms, multicast):
+  its localhost pages are served by the Cloud machine and must not reach the
+  person's LAN or tailnet through this Mac. "This Mac" is the person's choice
+  to browse as this Mac, so it may. "This Mac" reaches this Mac's loopback only
+  when the page named it outright (`localhost`, `127.x`, `::1`), and never the
+  proxy's own listeners.
+- "Every site from the machine" resolves nothing here: the app's proxy hands
+  every target to the Cloud v2 bridge's proxy as the name the page used. The
+  machine resolves the name itself and checks the raw IPv4/IPv6 bytes before
+  connecting (cloud-ts `apps/machine/src/ext/net.ts` `tunnelTarget` /
+  `egressAllowed`, catching hex IPv4-mapped `::ffff:a9fe:a9fe`, non-compressed
+  `0::1`, NAT64, IPv4-translated and 6to4 forms): a public name that resolves
+  to the machine's loopback is refused, as are link-local and metadata
+  addresses (169.254.0.0/16, fe80::/10, fc00::/7), the unspecified address and
+  multicast. Where the control plane or the machine does not carry public
+  hosts (capability `netEgress`), the bridge's proxy refuses them (`403`,
+  `X-Cmux-Reason: unsupported`) and the tab shows that error, never a silent
+  load from this Mac.
 - The tunnel stays its owner's: the control plane checks the machine is the
   caller's before it passes the request on.
 
-Storage: the whole tab uses the derived store (profile x machine, section 3),
-so the person's own profile cookies and sign-ins are not in it.
-
-Gate: the bridge's route carries `egress: true` only when the control plane
-passes a tunnel's host on (capability `netEgress`) and that machine's program
-takes one (asked once per machine). Without it the tab behaves as the table
-above says, and a public page of it does not wear the cloud mark.
+The table above still holds for SSH and remote Mac machines, which have no
+switch.
 
 ## 3. Storage
 

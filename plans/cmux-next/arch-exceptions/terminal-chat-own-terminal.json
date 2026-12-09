@@ -6,5 +6,6 @@
   "author": "switch-chat-own-terminal lane (claude opus 5.5)",
   "owner": "switch-chat-terminal lane",
   "receipt": "Review (claude subagent a0932594e0a48be60): SHIP at aebe29da5acfd2662f0e309bf5d75d92a83eb4ac",
-  "expiry": "2026-12-19"
+  "expiry": "2026-12-19",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
 }

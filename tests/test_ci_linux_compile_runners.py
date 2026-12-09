@@ -149,6 +149,11 @@ OTHER = {
 # directly; a fork pull request keeps its Blacksmith size.
 CMUX_LINUX = {("cmux-next-fast-gates.yml", "fast-gates", "runs-on")}
 CMUX_LINUX_TAIL = "|| 'cmux-linux' }}"
+CMUX_LINUX_TAILS = (
+    CMUX_LINUX_TAIL,
+    """|| fromJSON('["cmux-linux","cmux-has-netem"]') }}""",
+    """|| fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }}""",
+)
 
 # `vars.LINUX_RUNNER` exactly; `vars.LINUX_RUNNER_DARWIN_CROSS` is its own knob.
 SHARED_VARIABLE = re.compile(r"vars\.LINUX_RUNNER(?!\w)")
@@ -300,7 +305,7 @@ def selector(job: dict, where: str) -> str:
 CMUX_LINUX |= {
     (workflow, job_id, where)
     for workflow, job_id, where, _label in EXPECTED
-    if selector(load(workflow)["jobs"][job_id], where).endswith(CMUX_LINUX_TAIL)
+    if selector(load(workflow)["jobs"][job_id], where).endswith(CMUX_LINUX_TAILS)
 }
 
 # A route frozen to one literal label (cmux#54437) reads no variable; it keeps its fork branch and names its label.
@@ -325,7 +330,7 @@ class LinuxCompileRunners(unittest.TestCase):
                 if (workflow, job_id, where) in FROZEN_LITERAL:
                     continue
                 if (workflow, job_id, where) in CMUX_LINUX:
-                    self.assertTrue(value.endswith(CMUX_LINUX_TAIL), value)
+                    self.assertTrue(value.endswith(CMUX_LINUX_TAILS), value)
                     self.assertEqual(SHARED_VARIABLE.findall(value), [], value)
                     self.assertNotIn("inputs.runner", value)
                     continue
@@ -349,7 +354,7 @@ class LinuxCompileRunners(unittest.TestCase):
                 if (workflow, job_id, where) in FROZEN_LITERAL:
                     continue
                 if (workflow, job_id, where) in CMUX_LINUX:
-                    self.assertTrue(value.endswith(CMUX_LINUX_TAIL), value)
+                    self.assertTrue(value.endswith(CMUX_LINUX_TAILS), value)
                     self.assertNotIn("RUNNER_POOLS", value)
                     continue
                 self.assertEqual(value.count(trusted_fallback(label, OTHER.get((workflow, job_id)), lambda size: route_ref(size, workflow, job_id))), 1, f"{workflow}:{job_id} {where}: {value}")
@@ -367,7 +372,7 @@ class LinuxCompileRunners(unittest.TestCase):
                 if (workflow, job_id, where) in FROZEN_LITERAL:
                     continue
                 if (workflow, job_id, where) in CMUX_LINUX:
-                    self.assertTrue(value.endswith(CMUX_LINUX_TAIL), value)
+                    self.assertTrue(value.endswith(CMUX_LINUX_TAILS), value)
                     prefix = PREFIX.get((workflow, job_id, where), (None, ""))[0]
                     if prefix is not None:
                         self.assertTrue(value.startswith("${{ " + prefix), value)

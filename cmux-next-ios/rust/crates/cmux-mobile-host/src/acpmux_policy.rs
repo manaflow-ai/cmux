@@ -32,16 +32,36 @@ pub(crate) fn global_request(request: &Value) -> bool {
             .any(|key| request.get("params").and_then(|params| params.get(*key)).is_some())
 }
 
-fn request_session(request: &Value) -> Option<String> {
-    let params = request.get("params")?;
+/// The chat a request names, as acpmux reads it (`session_key`: `sessionId`, `session`, `name`).
+enum Named {
+    None,
+    One(String),
+    Conflicting,
+}
+
+fn named_session(request: &Value) -> Named {
+    let Some(params) = request.get("params") else { return Named::None };
     let values = ["sessionId", "session", "name"]
         .iter()
         .filter_map(|key| params.get(*key).and_then(Value::as_str))
         .collect::<Vec<_>>();
     if values.windows(2).any(|pair| pair[0] != pair[1]) {
-        return None;
+        return Named::Conflicting;
     }
-    values.first().map(|value| (*value).to_owned())
+    values.first().map_or(Named::None, |value| Named::One((*value).to_owned()))
+}
+
+fn request_session(request: &Value) -> Option<String> {
+    match named_session(request) {
+        Named::One(session) => Some(session),
+        Named::None | Named::Conflicting => None,
+    }
+}
+
+/// The person hid at least one chat from the phone (Settings on the Mac). Only then does a
+/// request that names no chat need a closer look ([`exposure_refusal_with_replies`]).
+pub fn restricted(state: &SessionExposure) -> bool {
+    state.configured && !state.blocked.is_empty()
 }
 
 /// Every request id and target session in a JSON-RPC message, including batch
@@ -134,14 +154,54 @@ pub fn exposure_refusal_with_replies(
         if global_request(request) {
             continue;
         }
-        let Some(session) = request_session(request) else {
-            return Some(exposure_error(id, "remote_control.session_required"));
+        let session = match named_session(request) {
+            Named::One(session) => session,
+            Named::Conflicting => return Some(exposure_error(id, "remote_control.session_conflict")),
+            // T45 (Aziz, 2026-12-06: "remove every single thing that blocks the phone from doing
+            // something on the mac"): a request that names no chat (a steer by brief, a catalog
+            // or status query) is not refused for that. With every chat exposed (the default) it
+            // passes as it is. When the person hid chats it is held to what it does reach: a chat
+            // named anywhere in its params, and the brief or handoff it acts through, which
+            // `services::canonicalize_requests` resolves from acpmux's own records. Its reply goes
+            // through `filter_response` like every other.
+            Named::None => {
+                if !state.available
+                    || restricted(state)
+                        && request
+                            .get("params")
+                            .is_some_and(|params| contains_blocked_session(params, state, bound))
+                {
+                    return Some(exposure_error(id, "remote_control.session_not_exposed"));
+                }
+                continue;
+            }
         };
         if !allowed(state, &session, bound) {
             return Some(exposure_error(id, "remote_control.session_not_exposed"));
         }
     }
     None
+}
+
+/// A machine peer keeps the rule every link had before T45: a request that acts on a chat names
+/// exactly one (`remote_control.session_required`), so the person's exposure is judged on that
+/// chat. Global requests and replies to the server's own requests pass; so does a line that is
+/// no JSON (refused by [`exposure_refusal_with_replies`]).
+pub fn machine_session_refusal(message: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(message).ok()?;
+    let requests = match &value {
+        Value::Array(items) => items.iter().collect::<Vec<_>>(),
+        other => vec![other],
+    };
+    requests.into_iter().find_map(|request| {
+        let acts = request.get("method").is_some() && !global_request(request);
+        (acts && !matches!(named_session(request), Named::One(_))).then(|| {
+            exposure_error(
+                request.get("id").cloned().unwrap_or(Value::Null),
+                "remote_control.session_required",
+            )
+        })
+    })
 }
 
 /// Record session IDs returned by `session/new` so the live link retains the
@@ -449,6 +509,56 @@ mod tests {
         assert!(exposure_refusal(&alias, &state, &HashSet::new()).is_some());
         let conflicting = json!({"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"00000000-0000-7000-8000-000000000002","name":"00000000-0000-7000-8000-000000000001"}}).to_string();
         assert!(exposure_refusal(&conflicting, &state, &HashSet::new()).is_some());
+    }
+
+    /// T45 (Aziz, 2026-12-06: "remove every single thing that blocks the phone from doing
+    /// something on the mac"): a request naming no chat was refused `session_required`.
+    #[test]
+    fn t45_a_request_naming_no_chat_passes_unless_it_reaches_a_hidden_chat() {
+        let hidden = "00000000-0000-7000-8000-000000000001";
+        let steer =
+            json!({"jsonrpc":"2.0","id":1,"method":"_acpmux/steer","params":{"briefId":"b","text":"go"}})
+                .to_string();
+        for state in [SessionExposure::default(), exposure(&[]), exposure(&[hidden])] {
+            assert_eq!(exposure_refusal(&steer, &state, &HashSet::new()), None);
+        }
+        let nested = json!({"jsonrpc":"2.0","id":2,"method":"_acpmux/send_queue",
+                            "params":{"request":{"sessionId":hidden}}})
+        .to_string();
+        assert_eq!(exposure_refusal(&nested, &SessionExposure::default(), &HashSet::new()), None);
+        let refusal: Value =
+            serde_json::from_str(&exposure_refusal(&nested, &exposure(&[hidden]), &HashSet::new()).unwrap())
+                .unwrap();
+        assert_eq!(refusal["error"]["data"]["reason"], "remote_control.session_not_exposed");
+        let unavailable = SessionExposure { available: false, ..SessionExposure::default() };
+        assert!(exposure_refusal(&steer, &unavailable, &HashSet::new()).is_some());
+    }
+
+    /// T45: a machine peer keeps the old refusal of a request that names no chat;
+    /// a phone's goes on ([`t45_a_request_naming_no_chat_passes_unless_it_reaches_a_hidden_chat`]).
+    #[test]
+    fn a_machine_still_names_the_chat_it_acts_on() {
+        let reason = |line: &str| -> Option<Value> {
+            machine_session_refusal(line).map(|answer| {
+                serde_json::from_str::<Value>(&answer).unwrap()["error"]["data"]["reason"].clone()
+            })
+        };
+        let steer =
+            json!({"jsonrpc":"2.0","id":1,"method":"_acpmux/steer","params":{"briefId":"b","text":"go"}});
+        assert_eq!(reason(&steer.to_string()), Some(json!("remote_control.session_required")));
+        let conflicting = json!({"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"a","session":"b"}});
+        assert_eq!(reason(&conflicting.to_string()), Some(json!("remote_control.session_required")));
+        let named = json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"a"}});
+        assert_eq!(reason(&named.to_string()), None);
+        assert_eq!(
+            reason(&json!([named, steer]).to_string()),
+            Some(json!("remote_control.session_required"))
+        );
+        assert_eq!(reason(r#"{"jsonrpc":"2.0","id":4,"result":{}}"#), None);
+        assert_eq!(reason("not json"), None);
+        for state in [SessionExposure::default(), exposure(&[])] {
+            assert_eq!(exposure_refusal(&steer.to_string(), &state, &HashSet::new()), None);
+        }
     }
 
     #[test]

@@ -15,6 +15,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use cmux_mcp_connect::wire::SseEvent;
 use serde_json::{Value, json};
 
 /// Where notifications and server requests go.
@@ -378,27 +379,19 @@ impl HttpWire {
             }
             return Ok(v);
         }
-        let mut data = String::new();
+        let mut event = SseEvent::default();
         for line in BufReader::new(reader).lines() {
             let line = line.map_err(|e| WireError::Other(format!("the stream broke: {e}")))?;
             if line.is_empty() {
-                if !data.is_empty() {
-                    let event = std::mem::take(&mut data);
-                    if let Ok(v) = serde_json::from_str::<Value>(&event) {
-                        if is_response(&v) && want.is_some_and(|w| id_key(&v) == w) {
-                            return Ok(v);
-                        }
-                        self.dispatch(v);
+                if let Some(value) = std::mem::take(&mut event).take_message() {
+                    if is_response(&value) && want.is_some_and(|w| id_key(&value) == w) {
+                        return Ok(value);
                     }
+                    self.dispatch(value);
                 }
                 continue;
             }
-            if let Some(rest) = line.strip_prefix("data:") {
-                if !data.is_empty() {
-                    data.push('\n');
-                }
-                data.push_str(rest.strip_prefix(' ').unwrap_or(rest));
-            }
+            event.push_line(&line);
             if !self.alive() {
                 break;
             }

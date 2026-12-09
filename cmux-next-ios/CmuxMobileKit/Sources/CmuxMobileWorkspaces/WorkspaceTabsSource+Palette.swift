@@ -48,9 +48,8 @@ public struct PaletteCommand: Identifiable {
 }
 
 /// The command palette (the Mac's Command Palette…, `WindowActionCatalog` and `CmuxNextPalette`):
-/// the rows are every action for the tab on screen (`allTabActions(for:)`: the tab menu's rows
-/// and the ones it leaves to the palette), the card menu's own items, the + menu's new-tab
-/// options and the workspace-wide jumps, so every phone action is searchable and none is
+/// the rows are the page menu's and card menu's own items for the tab on screen, the + menu's
+/// new-tab options and the workspace-wide jumps, so every phone action is searchable and none is
 /// listed twice. Typed text adds New Tab from Text and Open Link after the matching actions; a query also finds tabs in
 /// every workspace (Search Tabs).
 extension WorkspaceTabsSource {
@@ -68,6 +67,10 @@ extension WorkspaceTabsSource {
     /// is gone (`paletteDismissed`).
     public func pick(_ command: PaletteCommand) {
         guard command.isEnabled else { return }
+        #if DEBUG
+        // Only the prototype palette styles (Command Palette Style, DEBUG) read recents.
+        PaletteRecents.note(command.id)
+        #endif
         if command.navigates {
             pendingPaletteRun = nil
             palette = nil
@@ -108,7 +111,7 @@ extension WorkspaceTabsSource {
                                       run: item.action))
         }
         if let active = tabs.first(where: { $0.id == activeTabID }) {
-            for item in allTabActions(for: active).flatMap({ $0 }) { add(item) }
+            for item in pageMenu(for: active).flatMap({ $0 }) { add(item) }
             for item in cardMenu(for: active).flatMap({ $0 }) { add(item) }
         }
         // The + menu's options (New Agent Chat, New Terminal, New Browser Tab, …).
@@ -185,7 +188,7 @@ extension WorkspaceTabsSource {
             return show("That workspace is no longer listed.")
         }
         store.requestOpen(tabID: tabID, in: destination.id)
-        guard let openWorkspace else { return show("Open \(destination.title) from Workspaces.") }
+        guard let openWorkspace else { return show("Open \(destination.title) from Workspaces.", symbol: ToastSymbol.info) }
         openWorkspace(destination)
     }
 
@@ -206,7 +209,7 @@ extension WorkspaceTabsSource {
         let macs = Array(Set(store.activeWorkspaces.map(\.macID))).sorted()
         let place = kind == .unread ? backend.latestUnreadTab(on: macs) : backend.lastPromptedTab(on: macs)
         guard let place, store.workspace(id: place.workspaceID)?.tabStubs.contains(where: { $0.id == place.tabID }) == true else {
-            return show(kind == .unread ? TabAttentionPlace.noUnread : TabAttentionPlace.noPrompt)
+            return show(kind == .unread ? TabAttentionPlace.noUnread : TabAttentionPlace.noPrompt, symbol: ToastSymbol.info)
         }
         go(toTab: place.tabID, in: place.workspaceID)
     }
@@ -262,7 +265,7 @@ extension WorkspaceTabsSource {
     /// screen (`new-browser-tab {url, pane}`), a terminal with the command typed, or a new
     /// agent chat that sends the prompt.
     func submitText(_ meaning: NewTabText) {
-        if let pending = pendingTabTitle { return show("Still opening \(pending). Try again once it's open.") }
+        if let pending = pendingTabTitle { return show(Self.stillOpening(pending)) }
         switch meaning {
         case .none: return
         case .address(let url):
@@ -315,7 +318,7 @@ extension WorkspaceTabsSource {
                                 systemImage: muted ? "bell" : "bell.slash") { [weak self] in
             mutes.setMuted(!muted, mac: workspace.macID, session: session)
             self?.show(muted ? "Notifications from this chat are on again on this iPhone."
-                             : "This chat's notifications arrive quietly on this iPhone.")
+                             : "This chat's notifications arrive quietly on this iPhone.", symbol: ToastSymbol.done)
         }]
     }
 }

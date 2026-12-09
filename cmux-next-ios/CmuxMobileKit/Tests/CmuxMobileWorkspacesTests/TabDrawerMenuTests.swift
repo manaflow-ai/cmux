@@ -6,11 +6,12 @@ import Testing
 #if os(iOS)
 @testable import CmuxTabsKit
 
-/// The tab's menu (the drawer out of its chip, and the page menu) holds about half of the tab's
-/// whole list (Aziz, 2026-12-05: "keep only valuable ones and cut the item count by about half"),
-/// and is that list with rows taken out and nothing else changed (Aziz, 2026-12-07: "i just wanted
-/// you to do trimming, not to change the look of things"). What it leaves out is still a row of
-/// the command palette, which the menu's own Command Palette… row opens.
+/// The tab's drawer (out of its chip; the page menu beside it lists the same rows) holds about
+/// half of the tab's whole list, `pageMenu(for:)` (Aziz, 2026-12-05: "keep only valuable ones and
+/// cut the item count by about half"), and is that list with rows taken out and nothing else
+/// changed (Aziz, 2026-12-07: "i just wanted you to do trimming, not to change the look of
+/// things"). What it leaves out is still a row of the command palette, which the drawer's own
+/// Command Palette… row opens.
 @MainActor @Suite struct TabDrawerMenuTests {
     /// The mock `ws-cmux` (an agent, a terminal, a web page) on a Mac whose tabs this phone edits.
     func make(_ tab: String) throws -> (WorkspaceTabsSource, TabsKitTab) {
@@ -21,11 +22,16 @@ import Testing
         return (source, try #require(source.tabs.first { $0.id == tab }))
     }
 
+    /// The drawer's groups for the tab, as the kit asks for them.
+    func drawer(_ source: WorkspaceTabsSource, _ kit: TabsKitTab) -> [[TabsKitMenuItem]] {
+        source.pageMenu(for: kit, from: .tabDrawer)
+    }
+
     @Test(arguments: ["t-claude", "t-zsh", "t-docs"])
     func theMenuIsAboutHalfOfTheTabsActions(_ tab: String) throws {
         let (source, kit) = try make(tab)
-        let menu = source.pageMenu(for: kit).flatMap { $0 }
-        let all = source.allTabActions(for: kit).flatMap { $0 }
+        let menu = drawer(source, kit).flatMap { $0 }
+        let all = source.pageMenu(for: kit).flatMap { $0 }
         #expect(menu.count <= 20, "a tab's menu is at most twenty rows: \(menu.map(\.title))")
         // About half: six rows in ten at most.
         #expect(menu.count * 10 <= all.count * 6, "\(menu.count) of \(all.count) rows: \(menu.map(\.title))")
@@ -38,8 +44,8 @@ import Testing
     @Test(arguments: ["t-claude", "t-zsh", "t-docs"])
     func theMenuIsTheWholeListWithRowsTakenOut(_ tab: String) throws {
         let (source, kit) = try make(tab)
-        let all = source.allTabActions(for: kit)
-        let menu = source.pageMenu(for: kit)
+        let all = source.pageMenu(for: kit)
+        let menu = drawer(source, kit)
         func look(_ items: [TabsKitMenuItem]) -> [String] { items.map { "\($0.id)|\($0.title)|\($0.systemImage)|\($0.isDestructive)" } }
         var from = 0
         for group in menu {
@@ -63,9 +69,9 @@ import Testing
     /// What left the menu is still found: the palette lists every action of the tab.
     @Test func thePaletteKeepsWhatTheMenuLeftOut() throws {
         let (source, kit) = try make("t-zsh")
-        let menu = Set(source.pageMenu(for: kit).flatMap { $0 }.map(\.title))
+        let menu = Set(drawer(source, kit).flatMap { $0 }.map(\.title))
         let palette = Set(source.paletteActions().map(\.title))
-        for title in ["Copy Directory", "Copy Tab Link", "Copy Tab ID", "New Tab to the Right", "Move Tab to Workspace…",
+        for title in ["Copy Directory", "Copy Tab Link", "Copy Tab ID", "New Tab to the Right",
                       "Move Tab to New Workspace", "Reopen Saved Tab Group…", "Delete Saved Tab Group…", "Reveal in Workspaces List"] {
             #expect(!menu.contains(title), "\(title) left the menu")
             #expect(palette.contains(title), "\(title) is a palette row")
@@ -78,7 +84,7 @@ import Testing
     @Test(arguments: ["t-claude", "t-zsh", "t-docs"])
     func theBarIsAsItWas(_ tab: String) throws {
         let (source, kit) = try make(tab)
-        let all = source.allTabActions(for: kit)
+        let all = source.pageMenu(for: kit)
         let before = TabDrawerLayout.split(all, title: \.title, id: \.id).quick.map(\.id)
         let bar = try #require(source.drawerBar(for: kit)).map(\.id)
         #expect(bar == before)
@@ -94,18 +100,21 @@ import Testing
         #expect(bar.count >= 2)
     }
 
-    /// A terminal's menu has no Panes row, however many panes the workspace has; the palette
-    /// still lists it.
-    @Test func aTerminalHasNoPanesRow() throws {
-        let (source, kit) = try make("t-zsh")
-        #expect(!source.pageMenu(for: kit).flatMap { $0 }.contains { $0.id == "panes" })
+    /// The page menu beside the drawer lists the drawer's rows; with no drawer beside it (horizontal
+    /// tabs off) it lists every row, as it did.
+    @Test(arguments: ["t-claude", "t-zsh", "t-docs"])
+    func thePageMenuBesideTheDrawerIsTheDrawers(_ tab: String) throws {
+        let (source, kit) = try make(tab)
+        let rows = drawer(source, kit).map { $0.map(\.id) }
+        #expect(source.pageMenu(for: kit, from: .pageMenu(besideDrawer: true)).map { $0.map(\.id) } == rows)
+        #expect(source.pageMenu(for: kit, from: .pageMenu(besideDrawer: false)).map { $0.map(\.id) } == source.pageMenu(for: kit).map { $0.map(\.id) })
     }
 
     /// One move stays: Move Tab to Workspace…, as the whole list has it. Move Tab to New Workspace
     /// is a palette row.
     @Test func oneMoveRowStays() throws {
         let (source, kit) = try make("t-zsh")
-        let menu = source.pageMenu(for: kit).flatMap { $0 }
+        let menu = drawer(source, kit).flatMap { $0 }
         #expect(menu.filter { $0.title.hasPrefix("Move Tab") }.map(\.title) == ["Move Tab to Workspace…"])
         try #require(menu.first { $0.title == "Move Tab to Workspace…" }).action()
         #expect(source.movingTab?.id == "t-zsh")
@@ -115,13 +124,13 @@ import Testing
     /// New Tab Group while the workspace has no group to add the tab to.
     @Test func renameAndGroupRows() throws {
         let (source, kit) = try make("t-zsh")
-        #expect(!source.pageMenu(for: kit).flatMap { $0 }.contains { $0.title == "Clear Tab Name" })
+        #expect(!drawer(source, kit).flatMap { $0 }.contains { $0.title == "Clear Tab Name" })
         let store = source.store
         let ws = try #require(store.workspaces.firstIndex { $0.id == "ws-cmux" })
         let index = try #require(store.workspaces[ws].tabs.firstIndex { $0.id == kit.id })
         store.workspaces[ws].tabs[index].hasCustomName = true
         source.refreshTabs()
-        let titles = source.pageMenu(for: kit).flatMap { $0 }.map(\.title)
+        let titles = drawer(source, kit).flatMap { $0 }.map(\.title)
         #expect(titles.contains("Rename Tab…") && titles.contains("Clear Tab Name"))
         #expect(titles.contains("New Tab Group") && !titles.contains("Add Tab to Group…"))
     }
@@ -134,17 +143,10 @@ import Testing
         await source.rename(kit.id, to: "builds")
         #expect(source.workspaceTab(kit.id)?.title == "builds")
         #expect(source.workspaceTab(kit.id)?.hasCustomName == true)
-        #expect(source.pageMenu(for: kit).flatMap { $0 }.contains { $0.title == "Clear Tab Name" })
+        #expect(drawer(source, kit).flatMap { $0 }.contains { $0.title == "Clear Tab Name" })
         await source.clearName(kit.id)
         #expect(source.workspaceTab(kit.id)?.title == "zsh")
         #expect(source.workspaceTab(kit.id)?.hasCustomName == false)
-    }
-
-    /// Panes and Screens are rows only where there are two or more to choose from.
-    @Test func noPanesOrScreensRowForOne() throws {
-        let (source, kit) = try make("t-claude")
-        let ids = source.pageMenu(for: kit).flatMap { $0 }.map(\.id)
-        #expect(!ids.contains("panes") && !ids.contains("screens"))
     }
 }
 #endif

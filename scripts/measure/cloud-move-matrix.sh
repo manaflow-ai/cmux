@@ -17,7 +17,9 @@
 #     [--arg=backend=staging|prod|default] [--arg=build=VERSION | --arg=dmg=URL | --arg=build-at=SHA] \
 #     --artifact .build/cloud-move-matrix/report.tgz --timeout 5400
 #   scenarios=LIST  comma list of scenario names (`cloud-move-matrix.py --list`), light, or all; default light
+#   machine=NAME    an existing Cloud machine of the signed-in account to use (not deleted); default: make one
 #   harness=LIST    the agents to run each scenario on; default claude,codex
+#   large-mib=N     the large scenario's folder size in MiB (1-360, under the 384 MiB carry cap); default 360
 #   build-at=SHA    no NIGHTLY: build the app (its daemon and acpmux too) at commit SHA, e.g. an unmerged PR's head
 #   backend, build, dmg: as cloud-move-latency.sh
 # Prints CMM lines and the matrix table; report.tgz holds matrix.json, matrix.md and every CLI answer per scenario.
@@ -27,7 +29,8 @@ cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/cloud-move-matrix"
 rm -rf "$out" && mkdir -p "$out"
-dmg="" build="" build_at="" backend="" scenarios=light harness=claude,codex
+claude_model=stub
+dmg="" build="" build_at="" backend="" machine="" scenarios=light harness=claude,codex
 for arg in "$@"; do
   case "$arg" in
     dmg=https://*) dmg="${arg#dmg=}" ;;
@@ -36,6 +39,13 @@ for arg in "$@"; do
     scenarios=*) scenarios="${arg#scenarios=}" ;;
     harness=*) harness="${arg#harness=}" ;;
     backend=*) backend="${arg#backend=}" ;;
+    machine=*) machine="${arg#machine=}" ;;
+    laps=*) export CMM_LAPS="${arg#laps=}" ;;
+    claude-model=*) claude_model="${arg#claude-model=}" ;;
+    large-mib=*)
+      large_mib="${arg#large-mib=}"
+      [[ "$large_mib" =~ ^[0-9]{1,3}$ ]] && (( large_mib >= 1 && large_mib <= 360 )) || { echo "large-mib takes 1-360" >&2; exit 2; }
+      export CMM_LARGE_MIB="$large_mib" ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -49,6 +59,9 @@ if [[ -z "$backend" ]]; then
   esac
 fi
 [[ "$scenarios" =~ ^[a-z,-]+$ ]] || { echo "scenarios= takes a comma list of names" >&2; exit 2; }
+[[ "${CMM_LAPS:-5}" =~ ^[0-9]{1,3}$ ]] || { echo "laps= takes a number" >&2; exit 2; }
+[[ "$claude_model" =~ ^(stub|real)$ ]] || { echo "claude-model= takes stub or real" >&2; exit 2; }
+[[ -z "$machine" || "$machine" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "machine= takes a Cloud machine name" >&2; exit 2; }
 [[ "$harness" =~ ^(claude|codex)(,(claude|codex))?$ ]] || { echo "harness= takes claude, codex or both" >&2; exit 2; }
 case "$backend" in staging|prod) export CMUX_NEXT_CLOUD_BACKEND="$backend" ;; default) unset CMUX_NEXT_CLOUD_BACKEND ;;
   *) echo "backend= takes staging, prod or default" >&2; exit 2 ;; esac
@@ -60,12 +73,16 @@ mkdir -p "$work/side" "$work/chat"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)
 side="$root/scripts/cmux-next/side-instance.sh"
 name="movematrix"
 cleanup() {
+  [[ -n "${codex_stub_pid:-}" ]] && kill "$codex_stub_pid" >/dev/null 2>&1
+  [[ -n "${claude_stub_pid:-}" ]] && kill "$claude_stub_pid" >/dev/null 2>&1
   [[ -n "${app:-}" && -n "${config:-}" ]] && python3 scripts/measure/cloud-mvp-nightly-readback.py keychain-end \
     --app "$app" --config "$config" --out "$out" >/dev/null 2>&1
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
   [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
-  if [[ -n "$build_at" ]]; then . scripts/measure/remove-scratch.sh; measure_remove_scratch "$work"; else rm -rf "$work"; fi
+  # Always measure_remove_scratch: with build-at= the folder holds a build (read-only Go cache), and the helper
+  # is a plain rm -rf otherwise (scripts/measure/tests/build-tree-removal.test.py).
+  . "$root/scripts/measure/remove-scratch.sh"; measure_remove_scratch "$work"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -135,7 +152,28 @@ launch_env=()
 if [[ ",$harness," == *",codex,"* && -s "$out/harness-install-codex.log" ]]; then
   codex_bin="$(tail -n 1 "$out/harness-install-codex.log" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path") or "")' 2>/dev/null || true)"
   if [[ -x "$codex_bin" ]]; then
-    if "$cli" acp harness add codex --example codex --command "$codex_bin" --force >"$out/codex-profile.log" 2>&1; then
+    # No real model and no real login in CI (Leo, 11-30): the codex rows answer from the model stub, as in
+    # cloud-journey's --model stub. Here: a stub on this Mac and the profile's CODEX_HOME (below);
+    # cloud-move-matrix.py --codex-stub sets up the same on the machine it makes.
+    # A move reads and restores a Codex transcript under $HOME/.codex/sessions (cloud-ts move-git.ts findTranscript),
+    # not under the profile's CODEX_HOME: run 48225688660 failed every codex move "no codex transcript for session
+    # ... under $HOME" with the stub's Codex in $work/codex-home. A cmux-ci step's HOME is its own folder, so the
+    # stub's Codex goes in $HOME/.codex there; a HOME whose ~/.codex holds a login or config (a person's Mac) keeps
+    # it, and the stub gets the run's own folder (its moves then fail the same way, said in the report).
+    codex_home="$work/codex-home"
+    if [[ ! -e "$HOME/.codex/auth.json" && ! -e "$HOME/.codex/config.toml" ]]; then codex_home="$HOME/.codex"; fi
+    echo "CMM codex home: $codex_home"
+    codex_home_arg=()
+    if stub="$(python3 -I scripts/measure/codex-stub-home.py local "$codex_home" "$out" 2>"$out/codex-stub.err")"; then
+      codex_stub_pid="${stub##* }"
+      codex_home_arg=(--home "$codex_home")
+      echo "CMM codex stub: $stub"
+    else
+      echo "CMM codex stub refused: $(tail -n 1 "$out/codex-stub.err")"
+    fi
+    # The codex example is codex-acp's argv; the installed program is the codex CLI, which acpmux bridges only
+    # as `codex app-server` (bare, it is the TUI: "Error: stdin is not a terminal", run 47638093411).
+    if "$cli" acp harness add codex --example codex --command "$codex_bin" --arg app-server ${codex_home_arg[@]+"${codex_home_arg[@]}"} --force >"$out/codex-profile.log" 2>&1; then
       echo "CMM codex profile: $codex_bin"
     else
       echo "CMM codex profile refused: $(tail -n 1 "$out/codex-profile.log")"
@@ -147,11 +185,35 @@ claude_profile=()
 # platform that issued the copy's token. Any other URL is a plain endpoint with no key (run 47583277018: "no key",
 # then every claude row "Not logged in").
 cmux_models="https://cmux-platform-production.debussy.workers.dev/v1/inference"
-if [[ ",$harness," == *",claude,"* ]]; then
+claude_stub_arg=()
+# Leo, 2026-12-08: "i have told you all to ffucking stub shit forever". The claude rows answer from the same model stub
+# as the codex rows (Anthropic Messages): a profile whose endpoint is the stub on this Mac, and on the machine the
+# Claude Code settings the python rig writes (--claude-stub). claude-model=real keeps the cmux models profile.
+if [[ ",$harness," == *",claude,"* && "$claude_model" == stub ]]; then
+  if cstub="$(python3 -I scripts/measure/codex-stub-home.py local "$work/claude-home" "$out" 2>"$out/claude-stub.err")"; then
+    claude_stub_pid="${cstub##* }"; claude_port="$(printf "%s\n" "$cstub" | sed -n 's/^port \([0-9]*\) .*/\1/p')"
+    if printf 'cmm-stub-key\n' | "$cli" acp harness add cmm-claude --example anthropic-endpoint --base-url "http://127.0.0.1:$claude_port" \
+        --model stub-sonnet,stub-sonnet,stub-sonnet --name "Claude (stub)" --key --force >"$out/claude-stub-profile.log" 2>&1; then
+      claude_profile=(--claude-profile cmm-claude); claude_stub_arg=(--claude-stub)
+      echo "CMM claude runs on the model stub (profile cmm-claude, port $claude_port)"
+    else
+      echo "CMM claude stub profile refused: $(tail -n 1 "$out/claude-stub-profile.log")"
+    fi
+  else
+    echo "CMM claude stub refused: $(tail -n 1 "$out/claude-stub.err")"
+  fi
+fi
+if [[ ",$harness," == *",claude,"* && "$claude_model" == real ]]; then
   # The add needs a model (run 47558204361: "cmux acp: model is required"); the three fill Claude Code's
-  # Opus, Sonnet and Haiku slots, Opus the default.
+  # Opus, Sonnet and Haiku slots, the first the default. They must be ids of the router's catalog
+  # (cmux-platform src/server/inference/Catalog.ts): claude-* ids are 404 model.not_found there, and the
+  # doctor's prompt never ended (run 47638093411, "turn did not end in 90 s").
+  # No --command: an endpoint example takes id, displayName, baseUrl, model and keychainItem only (acpmux
+  # harness_admin.rs add_endpoint), and refused the add with --command (run 47726671988: no profile, so every
+  # claude row ran on plain claude, "Not logged in"). The profile runs the claude family's program, which the
+  # same run's doctor found by PATH discovery (/Users/cmux/.local/bin/claude).
   if "$cli" acp harness add cmm-claude --example anthropic-endpoint --base-url "$cmux_models" \
-      --model claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5 \
+      --model deepseek/deepseek-v4-flash,z-ai/glm-5.3,qwen/qwen3.7-flash \
       --name "Claude (cmux models)" >"$out/claude-cmux-models.log" 2>&1; then
     # A profile without the apiKeyHelper is a plain keyless endpoint: every turn "Not logged in" (run 47583277018).
     prof="$(sed -n 's/^wrote //p' "$out/claude-cmux-models.log" | head -n 1)"
@@ -170,6 +232,33 @@ ready=0; "$side" agents-ready "$name" --timeout 120 2>&1 | tee "$out/agents-read
 # "daemonReloaded":false and every codex row then failed 'unknown harness "codex"'. Once the daemon is up it
 # reads the harness profiles again, so what was installed is offered.
 echo "CMM harness reload: $("$cli" acp harness reload --json 2>&1 | tail -n 1)"
+# One real prompt per agent before any row (`cmux harness doctor`: the handshake and a prompt, each step with its fix,
+# never an env value). Run 47618105643 spent 300 s on every row's first turn (claude: the model API's 403, codex: no
+# answer) and never said why; the doctor's own words name it, and an agent that cannot answer here is reported not
+# started instead of taking the other agent's time.
+harness_down=()
+if [[ -z "$install_fail" && "$ready" != 2 ]]; then
+  for h in ${harness//,/ }; do
+    id="$h"; [[ "$h" == claude && ${#claude_profile[@]} -gt 0 ]] && id=cmm-claude
+    doc_rc=0
+    python3 -I -c 'import subprocess,sys
+try: sys.exit(subprocess.run(sys.argv[2:], timeout=float(sys.argv[1])).returncode)
+except subprocess.TimeoutExpired: print("doctor: no answer in", sys.argv[1], "s"); sys.exit(124)' \
+      240 "$cli" acp harness doctor "$id" --timeout 90 </dev/null >"$out/doctor-$h.log" 2>&1 || doc_rc=$?
+    while IFS= read -r line; do echo "CMM doctor $h: $line"; done < <(grep -v '^[[:space:]]*$' "$out/doctor-$h.log" | tail -n 12)
+    # The codex profile runs `codex app-server`, which the daemon bridges to ACP itself (codex_app_server::is_launch);
+    # the doctor speaks ACP straight to the program and answers `unknown variant session/new`, and its own hint says
+    # so. That is the bridge case, not a down agent: the rows are the real test.
+    if [[ "$doc_rc" != 0 && "$h" == codex ]] && grep -q "not the acpmux bridge" "$out/doctor-$h.log"; then
+      echo "CMM doctor $h: app-server profile, the daemon bridges it; the doctor cannot speak to it, going on"
+      doc_rc=0
+    fi
+    if [[ "$doc_rc" != 0 ]]; then
+      why="$(grep -E '^FAIL|^doctor: no answer' "$out/doctor-$h.log" | head -n 1 | tr -s ' ' | cut -c1-300)"
+      harness_down+=(--harness-down "$h=${why:-doctor exit $doc_rc}")
+    fi
+  done
+fi
 if [[ -n "$install_fail" ]]; then
   echo "CMM FAIL rig: $install_fail" | tee "$out/run.log"
   status=3
@@ -178,7 +267,8 @@ elif [[ "$ready" == 2 ]]; then
   status=3
 else
   python3 scripts/measure/cloud-move-matrix.py --app "$app" --control-socket "$("$side" socket "$name")" \
-    --scenario "$scenarios" --harness "$harness" ${claude_profile[@]+"${claude_profile[@]}"} --work "$work/matrix" --out "$out" 2>&1 | tee "$out/run.log"
+    --scenario "$scenarios" --harness "$harness" ${machine:+--machine "$machine"} ${claude_profile[@]+"${claude_profile[@]}"} \
+    ${harness_down[@]+"${harness_down[@]}"} ${codex_stub_pid:+--codex-stub} ${claude_stub_arg[@]+"${claude_stub_arg[@]}"} --work "$work/matrix" --out "$out" 2>&1 | tee "$out/run.log"
   status=${PIPESTATUS[0]}
 fi
 if [[ "$status" != 0 ]]; then

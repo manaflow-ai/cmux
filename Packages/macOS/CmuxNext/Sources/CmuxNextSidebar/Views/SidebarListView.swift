@@ -52,11 +52,16 @@ final class SidebarListView: NSView {
     /// The rails before the nested-groups prototype (a capture's "before"); off draws the subtree rails.
     var legacyNestedRails = false
     var sections: [SectionID: SidebarSection] = [:]
-    /// The sections the list draws in their own arrangement (tiles, a grid, a line, item rows) on the sidebar document.
-    var blocks: SidebarListBlocks? {
-        // A held drag hit-tests a geometry built at its begin: new blocks rebuild it at the next move.
-        didSet { if blocks != oldValue { drag?.docGeometry = nil } }
+    /// The sections the list draws in their own arrangement (tiles, a grid, a line, item rows) on the sidebar document,
+    /// as the sidebar gave them. The list draws `blocks`: these, or these in lines (`SidebarListView+LineBlocks`).
+    var givenBlocks: SidebarListBlocks? {
+        didSet { if givenBlocks != oldValue { givenBlocksChanged() } }
     }
+    /// `givenBlocks` with each run of item rows cut into lines, from a group's lift until its card has landed
+    /// (`SidebarListView+LineBlocks`); nil at any other time.
+    var lineBlocks: SidebarListBlocks?
+    /// The sections whose runs did not go into lines at the group's lift (their rows did not add up to their block).
+    var lineSkips: Set<String> = []
     /// Each block's height in the shown layout, as the last reload made it (its options' `blockHeights`): an in-place
     /// block patch keeps exactly these (`patchBlocks`). Nil after a reload under a drag, whose layout is the drag's own.
     var drawnBlockHeights: [String: CGFloat]?
@@ -100,14 +105,14 @@ final class SidebarListView: NSView {
     /// The drag gap CALayer, under the rows.
     let decorations = SidebarDecorationView()
     /// Open groups' members' lines, under the rows, moving with them.
-    let groupLineViews = SidebarGroupLineViews()
+    lazy var groupLineViews = SidebarGroupLineViews(ceiling: stuckVeil)
     /// The session tree's chat history (Pinned and Earlier), in the gaps the layout leaves for them.
     let chatHistory = SidebarChatHistoryViews()
     /// Recycled row views by class; only rows near the viewport have views.
     var rowPool = SidebarRowViewPool()
     /// Keeps spare workspace row views (SidebarListView+SpareRow): the sidebar's list does, a space page's does not.
-    var keepsSpareRow = false
-    var spareRowScheduled = false
+    var keepsSpareRow = false, spareRowScheduled = false
+    var framesFollow: @MainActor () -> Bool = { NSApp?.isRunning ?? false } // the app's event loop runs, so frames follow this pass: a held drag leaves row views to them only then (`showLookRows`). Tests inject an answer.
     /// Whether `window` shows its lists now (spares are made only then): on screen and not fully covered. Tests inject an answer.
     var windowShowsRows: @MainActor (NSWindow) -> Bool = { $0.isVisible && $0.occlusionState.contains(.visible) }
     /// Runs work once the current pass committed its frame (`AfterFrameCommit`).
@@ -219,6 +224,7 @@ final class SidebarListView: NSView {
     var reportedGooeyLanded = false
     /// The anchor step moves the offset; rows wait for the new layout.
     var isShiftingViewport = false
+    var scrollTick = SidebarScrollTick() // what one clip move has already done (SidebarListView+ScrollTick.swift)
     /// The clip has had a height (`revealFirstViewport`): the first one goes to the selection before any row is realized.
     var hasViewport = false
     /// The rect a list outside a scroll view shows (a space page, `SidebarSpacePaging`): rows are
@@ -438,16 +444,12 @@ final class SidebarListView: NSView {
     // MARK: - Hover
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(
-            rect: .zero,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self
-        ))
+        keepHoverArea()
     }
-    override func mouseMoved(with event: NSEvent) { updateHover(event.locationInWindow) }
-    override func mouseEntered(with event: NSEvent) { updateHover(event.locationInWindow) }
+    override func mouseMoved(with event: NSEvent) { pointerEvent(event) }
+    override func mouseEntered(with event: NSEvent) { pointerEvent(event) }
     override func mouseExited(with event: NSEvent) {
+        forgetStillPointer()
         setHovered(nil)
         hoverCards.pointerMoved(to: window.map { $0.convertPoint(toScreen: event.locationInWindow) })
         // Onto the row's hover card: rows hold still until the pointer leaves the card too.

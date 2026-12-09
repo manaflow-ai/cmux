@@ -2,7 +2,7 @@
 // Typing in a Cloud v2 draft never made a standby in a real build (2026-12-05): the bridge answers
 // `cloud_prewarm` at once and asks the backend afterwards, and the page ended the ask's hidden session with the
 // answer, which stopped the bridge before it had asked. The prewarm ask keeps its session a while.
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
 
 // No host in a test: the gesture ticket is refused, as for a key with no press left.
@@ -39,8 +39,9 @@ function fakeDaemon() {
       send(raw: string) {
         const message = JSON.parse(raw);
         calls.push(message.method);
+        // Answers in a promise job, which no fake clock holds back.
         if (message.id !== undefined)
-          queueMicrotask(() =>
+          void Promise.resolve().then(() =>
             socket.onmessage?.({
               data: JSON.stringify({ jsonrpc: "2.0", id: message.id, result: answer(message.method) }),
             }),
@@ -48,7 +49,7 @@ function fakeDaemon() {
       },
       close() {},
     };
-    queueMicrotask(() => socket.onopen?.());
+    void Promise.resolve().then(() => socket.onopen?.());
     return socket as WebSocket;
   };
   return { open, calls };
@@ -61,23 +62,30 @@ const connect = (daemon: ReturnType<typeof fakeDaemon>) =>
     undefined,
     daemon.open,
   );
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test("an ask that keeps its session ends it only after the keep", async () => {
   const daemon = fakeDaemon();
   const client = await connect(daemon);
-  await client.cloudV2Ask("cloud-v2", "cloud_prewarm", "md:claude", 60);
-  await wait(10);
-  expect(daemon.calls).toContain("session/set_config_option");
-  expect(daemon.calls).not.toContain("_acpmux/kill");
-  await wait(90);
-  expect(daemon.calls).toContain("_acpmux/kill");
+  // The keep's length is the behavior: the test holds its clock.
+  jest.useFakeTimers();
+  try {
+    await client.cloudV2Ask("cloud-v2", "cloud_prewarm", "md:claude", 60);
+    expect(daemon.calls).toContain("session/set_config_option");
+    expect(daemon.calls).not.toContain("_acpmux/kill");
+    jest.advanceTimersByTime(59);
+    expect(daemon.calls).not.toContain("_acpmux/kill");
+    // The kill is no read, so it goes out in the keep's own timer callback.
+    jest.advanceTimersByTime(1);
+    expect(daemon.calls).toContain("_acpmux/kill");
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test("an ask with no keep ends its session with the answer", async () => {
   const daemon = fakeDaemon();
   const client = await connect(daemon);
   await client.cloudV2Ask("cloud-v2", "cloud_machines", "list");
-  await wait(10);
+  // Sent before the answer reaches the caller: the ask ends its session in its own `finally`.
   expect(daemon.calls).toContain("_acpmux/kill");
 });

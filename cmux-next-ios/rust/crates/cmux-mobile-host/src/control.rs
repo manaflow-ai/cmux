@@ -34,8 +34,8 @@
 //!   look (window style, glass, fonts, chat colors), the whole state each time it changes
 //!   (`appearance.rs`).
 //! - `{"type":"folder_access","enabled":bool}`: Settings > Mobile > Let iPhones Browse Folders,
-//!   sent at start and on every change. Off refuses `folders` and forgets every phone's folder
-//!   grant (`folders.rs`); a phone `drop_phone` names loses its grant too.
+//!   sent at start and on every change. Off refuses `folders` and reads beyond the shared folders,
+//!   and forgets each phone's folder alert record (`folders.rs`; `drop_phone` forgets one).
 //!
 //! - `{"type":"daemon","state":"starting"|"restoring"|"ready","waited_ms":N}`: the app's own
 //!   cmux-tui daemon while the app connects to it (a cold launch starts hostd before the daemon
@@ -417,12 +417,12 @@ pub enum Inbound {
     GoingOffline {
         reason: OfflineReason,
     },
-    /// The person's "hand sign-ins to iPhone" switch (`site_data.rs`); off until this line.
+    /// The person's "hand sign-ins to iPhone" switch (`site_data.rs`); on until this line.
     SiteDataHandoff {
         enabled: bool,
     },
-    /// The person's Let iPhones Browse Folders switch (`folders.rs`); off until this line,
-    /// and off forgets every phone's folder grant.
+    /// The person's Let iPhones Browse Folders switch (`folders.rs`); on until this line,
+    /// and off forgets every phone's record of its folder alert.
     FolderAccess {
         enabled: bool,
     },
