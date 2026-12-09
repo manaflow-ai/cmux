@@ -2,8 +2,8 @@ import AppKit
 
 /// The lifted content of a block drag: a group's header and member rows, each at its offset from the block's top.
 ///
-/// The card is cut to its header and three rows while it is held (`DragLiftView.cap`), and the list's window shows
-/// only part of a tall group at its lift and its landing. A row gets its view when it can first be seen
+/// The card is cut to its header and three rows from the frame it lifts in until it lands (`DragLiftView.cap`), and
+/// the list's window shows only part of a tall group at its landing. A row gets its view when it can first be seen
 /// (`show(first:)`, `show(_:)`), so a lift costs the rows on screen, not the group's members (Aziz 2026-12-07: a
 /// group's drag "took a few seconds after the start of the drag gesture to get moving"). A view made stays.
 ///

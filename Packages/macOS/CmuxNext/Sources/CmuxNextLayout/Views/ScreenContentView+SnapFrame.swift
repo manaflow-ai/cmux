@@ -86,7 +86,7 @@ extension ScreenContentView {
     private func askSurfaces(_ surfaces: [any PaneCommitSurface], of pane: PaneID, change: CGSize) {
         frameInput.commitGeneration &+= 1
         let generation = frameInput.commitGeneration
-        frameInput.commitSurfaces[pane] = (generation, Array(repeating: false, count: surfaces.count))
+        frameInput.commitSurfaces[pane] = (generation, Array(repeating: false, count: surfaces.count), surfaces.map { ScreenFrameInput.Asked(surface: $0) })
         for (index, surface) in surfaces.enumerated() {
             surface.commitWillResize(by: change) { [weak self] in self?.commitSurfaceIsReady(pane, index, of: generation) }
         }
@@ -135,8 +135,30 @@ extension ScreenContentView {
     private func askAwaitedSurfaces(showsNow: Bool) {
         for pane in frameInput.commitAwaited where frameInput.commitSurfaces[pane] != nil {
             guard let host = context.hosts[pane], host.superview === self else { continue }
-            for surface in host.content.paneCommitSurfaces() { surface.commitStillAwaited(showsNow: showsNow) }
+            let surfaces = host.content.paneCommitSurfaces()
+            guard owesReport(pane, named: surfaces) else { continue }
+            for surface in surfaces { surface.commitStillAwaited(showsNow: showsNow) }
         }
+    }
+
+    /// Whether `pane` is still owed a report by a surface its content names now (`named`). A surface the change asked
+    /// that the content no longer names will not draw for this pane, and nothing asks it again: its tab was switched
+    /// away from, closed or moved to another pane, or another view covers it. Its report is void here, and with the
+    /// last report owed the pane's entry goes. A tab dragged out of its pane into a split of that pane does it in one
+    /// turn: the layout asks the leaving tab's terminal, then the pane shows its next tab. The pane then kept its
+    /// ground over every tab shown in it, until a later change resized it. O(the surfaces the pane was asked for).
+    private func owesReport(_ pane: PaneID, named: [any PaneCommitSurface]) -> Bool {
+        guard var entry = frameInput.commitSurfaces[pane] else { return false }
+        for (index, asked) in entry.asked.enumerated() where entry.ready.indices.contains(index) && !entry.ready[index] {
+            let surface = asked.surface
+            if surface == nil || !named.contains(where: { $0 === surface }) { entry.ready[index] = true }
+        }
+        guard entry.ready.contains(false) else {
+            frameInput.commitSurfaces[pane] = nil
+            return false
+        }
+        frameInput.commitSurfaces[pane] = entry
+        return true
     }
 
     /// The frame tick (or a settle: the screen parks, Reduce Motion lands everything) shows the held snap.
@@ -150,8 +172,9 @@ extension ScreenContentView {
             guard let host = context.hosts[pane], host.superview === self else { continue }
             // A surface that did not report by the bound is late: its pane shows its own ground until it does. Each
             // pane this commit places shows its ground only for a report it is still owed: one whose producer went (an
-            // older change left it late, and this one found no surface in it) shows its content again here.
-            let late = frameInput.commitSurfaces[pane] != nil
+            // older change left it late, and this one found no surface in it, or its content names another now) shows
+            // its content again here.
+            let late = frameInput.commitSurfaces[pane] != nil && owesReport(pane, named: host.content.paneCommitSurfaces())
             if late, !host.showsLateGround { lateSurfaceCommits += 1 }
             host.showsLateGround = late
         }
@@ -166,6 +189,12 @@ extension ScreenContentView {
         for pane in resizedPanes {
             guard let host = context.hosts[pane], host.superview === self else { continue }
             host.content.notifyPaneMotionSettled()
+        }
+        // Last, with every pane placed: a surface that presents its own picture does so in this step, so no commit
+        // can show its pane's new frame without it (``PaneCommitSurface/commitDidShow()``).
+        for pane in resizedPanes {
+            guard let host = context.hosts[pane], host.superview === self else { continue }
+            for surface in host.content.paneCommitSurfaces() { surface.commitDidShow() }
         }
     }
 
