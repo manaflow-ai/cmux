@@ -59,10 +59,7 @@ DEFAULT_BRANCH_ONLY = {
 PR_EVENTS = {"pull_request"}
 PR_NO_FILTER = {"pull_request_review", "pull_request_review_comment"}
 ALWAYS_REACHABLE = {"workflow_dispatch", "merge_group"}
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
-
-EXPR = gh_expressions.EXPRESSION
+EXPR = re.compile(r"\$\{\{(.*?)\}\}", re.S)
 QUOTED = re.compile(r"'((?:[^']|'')*)'")
 MIN_LITERAL = 4
 

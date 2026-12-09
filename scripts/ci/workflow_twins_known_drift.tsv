@@ -64,8 +64,10 @@
 .github/workflows/seed-swiftpm-manifests.yml	seed
 .github/workflows/stable-next-rollback.yml	rollback
 .github/workflows/stable-next-update-e2e.yml	update
+.github/workflows/stale-agent-prs.yml	stale-agent-prs
 .github/workflows/test-feed-reply-providers.yml	verify
 .github/workflows/triage-radar.yml	refresh
 .github/workflows/tui-publish-pypi.yml	publish
+.github/workflows/ui-proof-stale-sweep.yml	sweep
 .github/workflows/update-homebrew.yml	update-cask
 .github/workflows/vercel-auth-health.yml	check

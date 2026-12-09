@@ -236,7 +236,7 @@ class RunningWorkflow(unittest.TestCase):
                     (products / "cmux.app").mkdir(parents=True, exist_ok=True)
                     run_env = {**env, "RUNNER_TEMP": tmp, **({"GITHUB_WORKFLOW_SHA": sha} if sha else {})}
                     out = subprocess.run(["bash", str(repo / "scripts/ci/nightly-release-product.sh"), "lookup"],
-                                         capture_output=True, text=True, env=run_env, cwd=repo, stdin=subprocess.DEVNULL)
+                                         capture_output=True, text=True, env=run_env, cwd=repo)
                     self.assertEqual(out.returncode, 0, out.stderr)
                     self.assertIn("key=\n", out.stdout)
                     self.assertIn("hit=false", out.stdout)
@@ -279,7 +279,7 @@ class Recording(unittest.TestCase):
 
     def run_script(self, command: str, **env) -> dict:
         out = subprocess.run(["bash", str(self.repo / "scripts/ci/nightly-release-product.sh"), command],
-                             capture_output=True, text=True, env={**self.env, **env}, cwd=self.repo, stdin=subprocess.DEVNULL)
+                             capture_output=True, text=True, env={**self.env, **env}, cwd=self.repo)
         self.assertEqual(out.returncode, 0, out.stderr)
         return dict(line.split("=", 1) for line in out.stdout.splitlines() if "=" in line)
 

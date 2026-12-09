@@ -120,10 +120,6 @@ def test_nightly_builds_and_signers_never_share_an_evicting_group() -> None:
             assert concurrency.get("cancel-in-progress") is not True, name
         if RUN_SCOPED.fullmatch(group):
             continue
-        # `queue: max` keeps every pending job of the group in order instead of only the newest, so a newer run
-        # waits behind an older one and replaces nothing (admit-nightly-next-source, cmux#76932).
-        if isinstance(concurrency, dict) and concurrency.get("queue") == "max":
-            continue
         if name in PUSH_SLOT_JOBS and group == PUSH_SLOT_JOBS[name]:
             continue
         allowed = SHARED_NIGHTLY_GROUPS.get(name)

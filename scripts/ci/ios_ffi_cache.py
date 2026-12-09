@@ -613,7 +613,7 @@ def fleet_fetch(cache, key):
     return "fleet store%s, %d MiB in %.1f s" % (built, total >> 20, time.monotonic() - started)
 
 
-# The R2 seed tier (2026-11-29). Leo: "can we do faster iphone builds?" A device-app step (the since-removed cnx-ios-try, his phone) missed
+# The R2 seed tier (2026-11-29). Leo: "can we do faster iphone builds?" A try step (cnx-ios-try, his phone) missed
 # both tiers above and built the FFI for 394 s at 1e45d133, though ios-link-ffi-cache-seed.yml had put that exact
 # xcframework in R2 at 00:52:56Z, 17 minutes before the step started: every feat-cmux-next push seeds it there, and the
 # fleet key changes ~88 times a day (the toolchain and the ~53 path packages), so a step on a fresh worker or a new

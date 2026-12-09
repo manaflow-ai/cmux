@@ -11,8 +11,6 @@ connections something broke", Leo).
 from __future__ import annotations
 
 import importlib.util
-import contextlib
-import io
 import json
 import tempfile
 import unittest
@@ -132,19 +130,6 @@ class RunsRequestTest(unittest.TestCase):
         self.assertIsNone(mop.runs_request("manaflow-ai/cmux", "").get_header("Authorization"))
 
 class FetchRunsRetryTest(unittest.TestCase):
-    @staticmethod
-    def call_fetch(*args, **kwargs):
-        # These tests use in-memory openers below. Keep their simulated 403s out of CI's
-        # log so a test run can never be mistaken for a live GitHub REST read.
-        with contextlib.redirect_stderr(io.StringIO()):
-            return mop.fetch_runs(*args, **kwargs)
-
-    @staticmethod
-    def call_resolve(*args, **kwargs):
-        # This test injects fetch below; suppress its simulated rate-limit diagnostics too.
-        with contextlib.redirect_stderr(io.StringIO()):
-            return mop.resolve(*args, **kwargs)
-
     def _err(self, code, reset=None):
         import email.message, io, urllib.error
         h = email.message.Message(); h["x-ratelimit-remaining"] = "0"
@@ -160,14 +145,14 @@ class FetchRunsRetryTest(unittest.TestCase):
             if len(calls) == 1:
                 raise self._err(403)
             return io.BytesIO(b'{"workflow_runs":[{"id":1}]}')
-        self.assertEqual(self.call_fetch("o/r", "t", opener=opener, sleep=lambda s: None), [{"id": 1}])
+        self.assertEqual(mop.fetch_runs("o/r", "t", opener=opener, sleep=lambda s: None), [{"id": 1}])
         self.assertEqual(len(calls), 2)
 
     def test_last_403_names_githubs_reason(self):
         def opener(req, timeout):
             raise self._err(403)
         with self.assertRaises(SystemExit) as cm:
-            self.call_fetch("o/r", "t", opener=opener, sleep=lambda s: None)
+            mop.fetch_runs("o/r", "t", opener=opener, sleep=lambda s: None)
         self.assertIn("403", str(cm.exception))
         self.assertIn("x-ratelimit-remaining=0", str(cm.exception))
         self.assertIn("rate limit", str(cm.exception))
@@ -182,7 +167,7 @@ class FetchRunsRetryTest(unittest.TestCase):
             if len(calls) <= 4:
                 raise self._err(403, reset=1000 + 600)
             return io.BytesIO(b'{"workflow_runs":[{"id":2}]}')
-        got = self.call_fetch("o/r", "t", opener=opener, sleep=slept.append, now=lambda: 1000,
+        got = mop.fetch_runs("o/r", "t", opener=opener, sleep=slept.append, now=lambda: 1000,
                              reset_wait_max=mop.RESET_WAIT_MAX_S)
         self.assertEqual(got, [{"id": 2}])
         self.assertEqual(slept, [5, 20, 60, 605])
@@ -196,7 +181,7 @@ class FetchRunsRetryTest(unittest.TestCase):
             if len(calls) <= 4:
                 raise self._err(403, reset=1000 + 3540)
             return io.BytesIO(b'{"workflow_runs":[{"id":3}]}')
-        got = self.call_fetch("o/r", "t", opener=opener, sleep=slept.append, now=lambda: 1000,
+        got = mop.fetch_runs("o/r", "t", opener=opener, sleep=slept.append, now=lambda: 1000,
                              reset_wait_max=mop.RESET_WAIT_MAX_S)
         self.assertEqual(got, [{"id": 3}])
         self.assertEqual(slept, [5, 20, 60, 3545])
@@ -206,7 +191,7 @@ class FetchRunsRetryTest(unittest.TestCase):
         def opener(req, timeout):
             raise self._err(403, reset=1000 + mop.RESET_WAIT_MAX_S + 1)
         with self.assertRaises(SystemExit):
-            self.call_fetch("o/r", "t", opener=opener, sleep=slept.append, now=lambda: 1000,
+            mop.fetch_runs("o/r", "t", opener=opener, sleep=slept.append, now=lambda: 1000,
                            reset_wait_max=mop.RESET_WAIT_MAX_S)
         self.assertEqual(slept, [5, 20, 60])
 
@@ -215,7 +200,7 @@ class FetchRunsRetryTest(unittest.TestCase):
         def opener(req, timeout):
             raise self._err(403, reset=1060)
         with self.assertRaises(SystemExit):
-            self.call_fetch("o/r", "t", opener=opener, sleep=slept.append, now=lambda: 1000,
+            mop.fetch_runs("o/r", "t", opener=opener, sleep=slept.append, now=lambda: 1000,
                            reset_wait_max=mop.RESET_WAIT_MAX_S)
         self.assertEqual(slept, [5, 20, 60, 65])
 
@@ -228,7 +213,7 @@ class FetchRunsRetryTest(unittest.TestCase):
             if len(sent) == 1:
                 raise self._err(403, reset=1000 + 3000)
             return io.BytesIO(b'{"workflow_runs":[{"id":3}]}')
-        got = self.call_fetch("o/r", "app", opener=opener, sleep=slept.append, now=lambda: 1000,
+        got = mop.fetch_runs("o/r", "app", opener=opener, sleep=slept.append, now=lambda: 1000,
                              reset_wait_max=mop.RESET_WAIT_MAX_S, fallback_token="wf")
         self.assertEqual(got, [{"id": 3}])
         self.assertEqual(sent, ["Bearer app", "Bearer wf"])
@@ -240,7 +225,7 @@ class FetchRunsRetryTest(unittest.TestCase):
             sent.append(req.get_header("Authorization"))
             raise self._err(403, reset=1000 + 3000)
         with self.assertRaises(SystemExit):
-            self.call_fetch("o/r", "app", opener=opener, sleep=slept.append, now=lambda: 1000,
+            mop.fetch_runs("o/r", "app", opener=opener, sleep=slept.append, now=lambda: 1000,
                            reset_wait_max=mop.RESET_WAIT_MAX_S, fallback_token="wf")
         self.assertEqual(sent[:2], ["Bearer app", "Bearer wf"])
         # The reset 3000 s away is inside RESET_WAIT_MAX_S since #65706 (the whole quota window): one wait for
@@ -253,7 +238,7 @@ class FetchRunsRetryTest(unittest.TestCase):
             seen.append((token, fallback_token))
             return ResolveCacheTest.RUNS
         with tempfile.TemporaryDirectory() as d:
-            self.call_resolve("o/r", "app", 3, Path(d) / "p.txt", fetch=fetch, fallback_token="wf")
+            mop.resolve("o/r", "app", 3, Path(d) / "p.txt", fetch=fetch, fallback_token="wf")
         self.assertEqual(seen, [("app", "wf")])
 
 class ResolveCacheTest(unittest.TestCase):
@@ -265,17 +250,10 @@ class ResolveCacheTest(unittest.TestCase):
     def refused(repo, token, **kw):
         raise SystemExit("::error::GitHub answered 403 for the ios-internal-nightly runs (x-ratelimit-remaining=0)")
 
-    @staticmethod
-    def call_resolve(*args, **kwargs):
-        # Resolve tests inject fetch below; do not emit the fake rate-limit diagnostics as if
-        # this unit test had contacted GitHub.
-        with contextlib.redirect_stderr(io.StringIO()):
-            return mop.resolve(*args, **kwargs)
-
     def test_fresh_read_fills_the_cache(self):
         with tempfile.TemporaryDirectory() as d:
             cache = Path(d) / "c" / "phones.txt"
-            lines, fresh = self.call_resolve("o/r", "t", 3, cache, fetch=lambda r, t, **kw: self.RUNS)
+            lines, fresh = mop.resolve("o/r", "t", 3, cache, fetch=lambda r, t, **kw: self.RUNS)
             self.assertTrue(fresh)
             self.assertEqual(lines, ["a" * 40 + " 9 2026-11-28T05:17:48Z"])
             self.assertEqual(cache.read_text(), lines[0] + "\n")
@@ -284,7 +262,7 @@ class ResolveCacheTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             cache = Path(d) / "phones.txt"
             cache.write_text("b" * 40 + " 8 2026-11-28T00:49:41Z\n")
-            lines, fresh = self.call_resolve("o/r", "t", 3, cache, fetch=self.refused)
+            lines, fresh = mop.resolve("o/r", "t", 3, cache, fetch=self.refused)
             self.assertFalse(fresh)
             self.assertEqual(lines, ["b" * 40 + " 8 2026-11-28T00:49:41Z"])
 
@@ -295,14 +273,14 @@ class ResolveCacheTest(unittest.TestCase):
             return self.RUNS
         with tempfile.TemporaryDirectory() as d:
             cache = Path(d) / "phones.txt"
-            self.call_resolve("o/r", "t", 3, cache, fetch=fetch)
-            self.call_resolve("o/r", "t", 3, cache, fetch=fetch)
+            mop.resolve("o/r", "t", 3, cache, fetch=fetch)
+            mop.resolve("o/r", "t", 3, cache, fetch=fetch)
         self.assertEqual(seen, [mop.RESET_WAIT_MAX_S, 0])
 
     def test_rate_limited_read_without_a_cache_still_fails(self):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(SystemExit):
-                self.call_resolve("o/r", "t", 3, Path(d) / "none.txt", fetch=self.refused)
+                mop.resolve("o/r", "t", 3, Path(d) / "none.txt", fetch=self.refused)
 
 
 class CleanupTrapTest(unittest.TestCase):
@@ -314,7 +292,7 @@ class CleanupTrapTest(unittest.TestCase):
         script = (ROOT / "scripts/ci/mobile-old-phones.sh").read_text()
         stop = next(line for line in script.splitlines() if line.startswith("stop_host()"))
         probe = f"set -euo pipefail\n{stop}\nafter() {{ stop_host; echo cleanup-finished; }}\ntrap after EXIT\nexit 0\n"
-        r = subprocess.run(["bash", "-c", probe], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        r = subprocess.run(["bash", "-c", probe], capture_output=True, text=True)
         self.assertEqual(r.stdout.strip(), "cleanup-finished", r.stderr)
         self.assertEqual(r.returncode, 0)
 
@@ -341,7 +319,7 @@ class DialFlagsTest(unittest.TestCase):
             for binary, flag, want in ((new, "--device-file", 0), (new, "--hold-seconds", 0),
                                        (old, "--device-file", 1), (old, "--hold-seconds", 1)):
                 r = subprocess.run(["bash", "-c", f'here={ROOT / "scripts/ci"}\n{self.dial_has()}\ndial_has "$1" "$2"',
-                                    "_", str(binary), flag], stdin=subprocess.DEVNULL)
+                                    "_", str(binary), flag])
                 self.assertEqual(r.returncode, want, (binary.name, flag))
 
     def test_the_script_never_passes_device_file_unchecked(self):

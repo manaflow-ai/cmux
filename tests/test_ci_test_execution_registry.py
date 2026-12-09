@@ -430,7 +430,7 @@ class RegistryBlastRadiusTests(unittest.TestCase):
                     ],
                     cwd=repo,
                     capture_output=True,
-                    text=True, stdin=subprocess.DEVNULL
+                    text=True,
                 )
 
             # The feature branch's own unregistered test warns; it never fails.
@@ -538,7 +538,7 @@ class RegistryBlastRadiusTests(unittest.TestCase):
                     env={**os.environ, "CMUX_TEST_REGISTRY_BASE_REF": base_ref, "GITHUB_EVENT_NAME": event},
                     check=True,
                     text=True,
-                    capture_output=True, stdin=subprocess.DEVNULL
+                    capture_output=True,
                 )
                 self.assertEqual(result.stdout.splitlines(), expected)
 
@@ -698,7 +698,7 @@ class RegistryFindingsJudgedAgainstTheBase(unittest.TestCase):
         env.pop("GITHUB_STEP_SUMMARY", None)
         return subprocess.run([sys.executable, str(VALIDATOR), "--repo-root", str(self.repo),
                                "--base-sha", base, *extra],
-                              cwd=self.repo, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+                              cwd=self.repo, capture_output=True, text=True, env=env)
 
     def direct_push_of_a_dead_registration(self) -> str:
         """test_nightly_one_mini.py's shape: registered linux-guard, no workflow step runs it."""
@@ -1097,7 +1097,7 @@ class LaneRunnerTests(unittest.TestCase):
                 result = subprocess.run(
                     [sys.executable, str(RUNNER), "--lane", "linux-guard",
                      "--list", f"--timeout={timeout}"],
-                    cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL
+                    cwd=ROOT, capture_output=True, text=True,
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("--timeout must be a positive finite number", result.stderr)
