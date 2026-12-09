@@ -166,7 +166,8 @@ fn a_long_commands_increments_stay_in_its_log_up_to_the_budget() {
         .iter()
         .filter(|r| r.msg.pointer("/params/update/_meta/acpmux/droppedOutputDelta").is_some())
         .count();
-    assert!(noted > 2 * 3000, "{noted} updates noted");
+    // The bare ones past a call's budget are heard live, not logged.
+    assert!(noted >= 2 * 512, "{noted} updates noted");
     assert_eq!(transcript(&logged), transcript(&heard));
     // A fork's copy keeps every increment.
     let f = session(&hub, "e");
