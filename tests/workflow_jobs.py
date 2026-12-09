@@ -349,10 +349,16 @@ def reads_secret(value: Any, *names: str) -> bool:
     return ALL_SECRETS in found or bool(found & {name.upper() for name in names})
 
 
+# The live-ref overlay step that follows each cmux checkout in nightly.yml (cmux-infra cmux/live_ref_steps.py, #78289) reads
+# cmux-infra's scripts/ci with this read-only token. It writes nothing and reaches nothing else, so it makes no job a
+# credentialed one: a control that holds only it still routes as a control with no secret.
+READ_ONLY_SECRETS = frozenset({"CI_INFRA_READ_TOKEN"})
+
+
 def holds_secret(job: Mapping[str, Any]) -> bool:
     """A job holds secrets if it reads any secret in any form, passes them all on with
     `secrets: inherit`, or runs under a deployment environment, which carries its own secrets."""
-    return bool(secret_names(job)) or environment_spec(job) is not None
+    return bool(secret_names(job) - READ_ONLY_SECRETS) or environment_spec(job) is not None
 
 
 def runs_on(job: Mapping[str, Any]) -> str:
