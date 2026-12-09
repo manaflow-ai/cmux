@@ -1,9 +1,0 @@
-{
-  "cmuxProfile": 1,
-  "name": "grid",
-  "description": "A Swiss grid in black and yellow.",
-  "settings": {
-    "appearance.themeFile": "grid",
-    "agentPane.display.font.ui": "hanken"
-  }
-}

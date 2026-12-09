@@ -1,8 +1,0 @@
-{
-  "cmuxProfile": 1,
-  "name": "aurora-night",
-  "description": "Aurora wallpaper behind clear polar-night glass.",
-  "settings": {
-    "appearance.themeFile": "aurora-night"
-  }
-}

@@ -1,2 +1,0 @@
-pywinpty==3.1.2 \
-    --hash=sha256:b8c47556fbf19595898dd75f45763072ff1160b080eefabeae8cc43c5acbd720
