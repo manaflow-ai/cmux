@@ -125,7 +125,7 @@ class CanonicalFingerprintTests(unittest.TestCase):
     def test_self_hosted_runners_get_distinct_roots(self):
         roots = []
         with tempfile.TemporaryDirectory() as fleet_dir:
-            for name in ("aws-m4pro-9-glaeda", "aws-m4pro-9-glaeda-1"):
+            for name in ("cloud-mac-9-glaeda", "cloud-mac-9-glaeda-1"):
                 result = subprocess.run(
                     [str(ROOT_SCRIPT), "--print-root"],
                     env=git_fixture_env.fixture_env({"PATH": "/usr/bin:/bin", "RUNNER_ENVIRONMENT": "self-hosted", "RUNNER_NAME": name,
@@ -137,8 +137,8 @@ class CanonicalFingerprintTests(unittest.TestCase):
                 )
                 roots.append(result.stdout.strip())
         self.assertEqual(roots, [
-            "/private/tmp/cmux-ci-aws-m4pro-9-glaeda",
-            "/private/tmp/cmux-ci-aws-m4pro-9-glaeda-1",
+            "/private/tmp/cmux-ci-cloud-mac-9-glaeda",
+            "/private/tmp/cmux-ci-cloud-mac-9-glaeda-1",
         ])
 
     def test_an_ephemeral_self_hosted_runner_keeps_the_shared_default(self):
@@ -168,7 +168,7 @@ class CanonicalFingerprintTests(unittest.TestCase):
             helper.write_text("#!/bin/sh\nexit 0\n")
             helper.chmod(0o755)
             base_env = git_fixture_env.fixture_env({"PATH": "/usr/bin:/bin", "RUNNER_ENVIRONMENT": "self-hosted",
-                        "RUNNER_NAME": "cmux13s-mac-mini-glaeda", "CMUX_CI_CANONICAL_ROOT_HELPER": str(helper)})
+                        "RUNNER_NAME": "cmux73s-glaeda", "CMUX_CI_CANONICAL_ROOT_HELPER": str(helper)})
             for exported, expected in (
                 (None, "/private/tmp/cmux-ci"),
                 ("/private/tmp/cmux-ci", "/private/tmp/cmux-ci"),
@@ -193,7 +193,7 @@ class CanonicalFingerprintTests(unittest.TestCase):
         self.assertEqual(hosted.stdout.strip(), "/private/tmp/cmux-ci")
         override = subprocess.run(
             [str(ROOT_SCRIPT), "--print-root"],
-            env=git_fixture_env.fixture_env({"PATH": "/usr/bin:/bin", "RUNNER_ENVIRONMENT": "self-hosted", "RUNNER_NAME": "aws-m4pro-9-glaeda-1", "CMUX_CI_CANONICAL_ROOT": "/private/tmp/custom"}),
+            env=git_fixture_env.fixture_env({"PATH": "/usr/bin:/bin", "RUNNER_ENVIRONMENT": "self-hosted", "RUNNER_NAME": "cloud-mac-9-glaeda-1", "CMUX_CI_CANONICAL_ROOT": "/private/tmp/custom"}),
             text=True,
             capture_output=True,
             check=True,
@@ -643,7 +643,7 @@ class BuildPhaseCallerPathTests(unittest.TestCase):
             env["CMUX_CALLER_PATH"] = caller
         return subprocess.run(
             ["/bin/bash", "-c", f'. "{self.HELPER}"; printf %s "$PATH"'],
-            env=env, capture_output=True, text=True, check=True,
+            env=env, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL
         ).stdout
 
     def test_the_callers_path_follows_xcodes_tool_directories(self):

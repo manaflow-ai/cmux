@@ -323,7 +323,7 @@ class WorkflowRoutingTests(unittest.TestCase):
             notices = root / "scripts/notices.json"
             notices.write_text("original source notices")
             subprocess.run(["bash", "-c", step["run"]], cwd=root, check=True,
-                           env={**os.environ, "GITHUB_SHA": "control-commit", "GITHUB_STEP_SUMMARY": str(root / "summary")})
+                           env={**os.environ, "GITHUB_SHA": "control-commit", "GITHUB_STEP_SUMMARY": str(root / "summary")}, stdin=subprocess.DEVNULL)
             self.assertTrue(all((root / path).read_text() == "trusted" for path in controls))
             self.assertEqual(notices.read_text(), "original source notices")
 

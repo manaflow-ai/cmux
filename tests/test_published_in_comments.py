@@ -476,7 +476,7 @@ class PublishedInTests(unittest.TestCase):
             run("commit", "-q", "--allow-empty", "-m", "feat: y (#3)")
             result = subprocess.run(
                 [sys.executable, str(SCRIPT), "--repo", "o/r", "--since", since, "--head", "HEAD", "--name", "v1", "--url", "https://x", "--dry-run"],
-                cwd=directory, capture_output=True, text=True,
+                cwd=directory, capture_output=True, text=True, stdin=subprocess.DEVNULL
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([line.split(":")[0] for line in result.stdout.splitlines()[:-1]], ["#3", "#2"])
@@ -496,7 +496,7 @@ class PublishedInTests(unittest.TestCase):
             run("commit", "-q", "--allow-empty", "-m", "fix: x (#101)")
             result = subprocess.run(
                 [sys.executable, str(SCRIPT), "--repo", "o/r", "--since", since, "--head", "HEAD", "--name", "v1", "--url", "https://x", "--dry-run"],
-                cwd=directory, capture_output=True, text=True,
+                cwd=directory, capture_output=True, text=True, stdin=subprocess.DEVNULL
             )
         self.assertEqual([line.split(":")[0] for line in result.stdout.splitlines()[:-1]], ["#101"])
 
@@ -521,7 +521,7 @@ class PublishedInTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(
                 [sys.executable, str(SCRIPT), "--repo", "o/r", "--since", "nope", "--head", "HEAD", "--name", "v1", "--url", "https://x"],
-                cwd=directory, capture_output=True, text=True,
+                cwd=directory, capture_output=True, text=True, stdin=subprocess.DEVNULL
             )
         self.assertEqual(result.returncode, 0)
         self.assertIn("cannot read", result.stderr)

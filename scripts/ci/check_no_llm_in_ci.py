@@ -17,7 +17,7 @@ that reaches a model:
   DeepSeek, Fireworks, Together, Cohere, Perplexity or Bedrock)
 - a model API host or base URL (api.anthropic.com, api.openai.com, Gemini,
   OpenRouter, xAI, GitHub Models, Bedrock runtime, ANTHROPIC_BASE_URL,
-  OPENAI_BASE_URL) or our own model routers (subrouter :31415, the sr2
+  OPENAI_BASE_URL) or our own model routers (the old account gateway :31415, the model pool
   gateway :4016, sr.cmux.com)
 
 A test that needs an agent binary talks to a local fake model server (for
@@ -77,7 +77,7 @@ RULES: list[tuple[str, re.Pattern[str]]] = [
             r"api\.anthropic\.com|api\.openai\.com|generativelanguage\.googleapis\.com|"
             r"openrouter\.ai|api\.x\.ai|models\.github\.ai|models\.inference\.ai\.azure\.com|"
             r"bedrock-runtime|\bANTHROPIC_BASE_URL\b|\bOPENAI_BASE_URL\b|"
-            r":31415\b|:4016\b|\bsr\.cmux\.com\b|\bsubrouter2\b",
+            r":31415\b|:4016\b|\bsr\.cmux\.com\b",
             re.I,
         ),
     ),

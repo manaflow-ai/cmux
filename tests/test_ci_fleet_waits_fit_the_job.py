@@ -99,7 +99,9 @@ class FleetWaitsFitTheJob(unittest.TestCase):
 
     def test_swift_listed_suites_budget_from_the_job_clock(self):
         wf = yaml.safe_load((WORKFLOWS / "swift-linux-packages.yml").read_text())
-        for job, step_id in (("swift-linux-packages", "fleet-suites"), ("mac-fallback", None)):
+        # The Mac fallback is "mac-fallback-fleet" once it runs on the gateway (cmux#78568); "mac-fallback" before.
+        fallback = next(j for j in ("mac-fallback-fleet", "mac-fallback") if j in wf["jobs"])
+        for job, step_id in (("swift-linux-packages", "fleet-suites"), (fallback, None)):
             steps = wf["jobs"][job]["steps"]
             names = [s.get("name") for s in steps]
             clock = names.index("Job clock")
