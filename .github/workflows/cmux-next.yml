@@ -3727,7 +3727,6 @@ jobs:
       - name: Give this job its own acpmux home
         shell: bash
         run: *give-this-job-its-own-acpmux-home-run
-
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
         run: *clear-stale-git-locks
@@ -3755,7 +3754,6 @@ jobs:
         shell: bash
         if: steps.checkout.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"
-
       - name: Retry checkout after transient network failure
         if: steps.checkout.outcome == 'failure'
         timeout-minutes: 8
@@ -4252,7 +4250,6 @@ jobs:
       - name: Give this job its own acpmux home
         shell: bash
         run: *give-this-job-its-own-acpmux-home-run
-
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
         run: *clear-stale-git-locks
@@ -4284,7 +4281,6 @@ jobs:
         shell: bash
         if: steps.checkout.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"
-
       - name: Retry checkout after transient network failure
         if: steps.checkout.outcome == 'failure'
         timeout-minutes: 8
@@ -4936,7 +4932,6 @@ jobs:
       - name: Give this job its own acpmux home
         shell: bash
         run: *give-this-job-its-own-acpmux-home-run
-
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
         run: *clear-stale-git-locks
@@ -4964,7 +4959,6 @@ jobs:
         shell: bash
         if: steps.checkout.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"
-
       - name: Retry checkout after transient network failure
         if: steps.checkout.outcome == 'failure'
         timeout-minutes: 8
