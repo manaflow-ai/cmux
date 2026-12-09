@@ -226,6 +226,9 @@ struct Lanes {
     max_swap_used_fraction: Option<f64>,
     /// Why the host takes no new work: its registry entry's `hold` (`lane_hosts`).
     held: Option<String>,
+    /// Why the host runs no agent session: its registry entry's `agent_sessions` false
+    /// (`lane_hosts`). It still takes builds.
+    agents_off: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -251,6 +254,7 @@ impl Default for Lanes {
             headroom_max_lanes: None,
             max_swap_used_fraction: None,
             held: None,
+            agents_off: None,
         }
     }
 }
@@ -289,6 +293,7 @@ impl Lanes {
                 .filter(|f| f.is_finite() && *f > 0.0)
                 .map(|f| f.min(1.0)),
             held: v.get(HELD).and_then(Value::as_str).map(str::to_owned),
+            agents_off: v.get(AGENTS_OFF).and_then(Value::as_str).map(str::to_owned),
         }
     }
 
@@ -336,6 +341,24 @@ enum CapState {
 
 /// The key `lane_hosts` sets in a held machine's `lanes` value: why it is held.
 const HELD: &str = "_held";
+
+/// The key `lane_hosts` sets in the `lanes` value of a machine whose `agent_sessions` is false:
+/// why no agent session starts there.
+const AGENTS_OFF: &str = "_agents_off";
+
+/// Why no agent session may start on `machine`: its registry `agent_sessions` false (Leo,
+/// 2026-12-04: "we need to stop our agents from running COMPLETELY on the linux servers we
+/// have"; leo-workspace tools/agent_hosts.py reads the same field). `None` otherwise.
+fn agents_off(machine: &Value) -> Option<String> {
+    if machine.get("agent_sessions") != Some(&Value::Bool(false)) {
+        return None;
+    }
+    let why = machine.get("agent_sessions_why").and_then(Value::as_str);
+    Some(match why.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(why) => format!("no agent sessions here: {why}"),
+        None => "no agent sessions here (agent_sessions false)".into(),
+    })
+}
 
 /// Why a machine's registry entry holds it at `now_ms` (Unix ms): its `hold`, as `true`, a
 /// reason, or `{reason|why, owner, until}`. A hold whose `until` passed holds nothing; one whose
@@ -519,6 +542,9 @@ pub(crate) fn lane_hosts_held(
                     .or_else(|| pause.and_then(|p| placement_hold::host_held(p, name, now_ms)));
                 if let (Some(why), Some(l)) = (why, lanes.as_object_mut()) {
                     l.insert(HELD.into(), json!(why));
+                }
+                if let (Some(why), Some(l)) = (agents_off(m), lanes.as_object_mut()) {
+                    l.insert(AGENTS_OFF.into(), json!(why));
                 }
                 (names, lanes)
             })
@@ -997,6 +1023,12 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
     };
     // A held host takes no new work, even when no other host has room.
     if let Some(why) = &lanes.held {
+        w.refused = Some(why.clone());
+        return w;
+    }
+    // A host that runs no agent session takes no agent lane, even when no other host has room;
+    // builds still go there.
+    if let (Work::Agent, Some(why)) = (work, &lanes.agents_off) {
         w.refused = Some(why.clone());
         return w;
     }
