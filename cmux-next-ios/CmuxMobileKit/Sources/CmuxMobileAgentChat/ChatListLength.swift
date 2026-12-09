@@ -18,7 +18,7 @@ enum ChatIndicatorMode: String {
     /// Candidate C, set by `CMUX_MOBILE_CHAT_INDICATOR=seek` (DEBUG and Demo builds).
     case seek
 
-    static let standard: Self = .app
+    static let standard: Self = .pages
 
     /// The indicator is the one cmux draws (`app`, and `seek` which seeks deeper).
     var drawsKnob: Bool { self == .app || self == .seek }
