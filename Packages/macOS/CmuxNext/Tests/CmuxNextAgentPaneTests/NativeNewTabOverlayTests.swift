@@ -18,7 +18,7 @@ struct NativeNewTabOverlayTests {
     }
 
     @Test func bangPrefixStaysOnLeadRowSoHostTypesWithoutAutoExecuting() {
-        let model = NativeNewTabModel(page: Self.samplePage(), actions: NativeNewTabActions())
+        let model = NativeNewTabModel(page: Self.samplePage(), actions: NativeNewTabActions()); model.ranksInRust = true
         #expect(model.kind == .agent)
         model.text = "!cargo test"
         #expect(model.resolvedKind == .agent)
@@ -26,7 +26,7 @@ struct NativeNewTabOverlayTests {
     }
 
     @Test func cycleKindWrapsForwardAndBackward() {
-        let model = NativeNewTabModel(page: Self.samplePage(), actions: NativeNewTabActions())
+        let model = NativeNewTabModel(page: Self.samplePage(), actions: NativeNewTabActions()); model.ranksInRust = true
         #expect(model.kind == .agent)
         model.cycleKind()
         #expect(model.kind == .terminal)
@@ -42,7 +42,7 @@ struct NativeNewTabOverlayTests {
             submit: { text, kind, _, _ in events.append("submit:\(kind.rawValue):\(text)") },
             canSubmit: { text, _, _, _ in !text.contains("forbidden") }
         )
-        let model = NativeNewTabModel(page: Self.samplePage(), actions: actions)
+        let model = NativeNewTabModel(page: Self.samplePage(), actions: actions); model.ranksInRust = true
         model.onDismiss = { events.append("dismiss") }
 
         model.text = "forbidden link"
@@ -63,7 +63,7 @@ struct NativeNewTabOverlayTests {
         controller.prepare()
         #expect(!controller.isVisible)
 
-        let model = NativeNewTabModel(page: Self.samplePage(), actions: NativeNewTabActions())
+        let model = NativeNewTabModel(page: Self.samplePage(), actions: NativeNewTabActions()); model.ranksInRust = true
         var presented = false
         let handled = controller.openOrToggle(
             enabled: true,

@@ -175,11 +175,12 @@ final class NativeNewTabRustEngine {
         omnibar: AgentPaneOmnibar,
         sources: NativeNewTabSources,
         limit: Int? = nil,
-        emptyLimit: Int? = nil
+        emptyLimit: Int? = nil,
+        rust: Bool = true
     ) -> QueryResult {
         let effectiveLimit = limit ?? fallbackRanker.limit
         let effectiveEmptyLimit = emptyLimit ?? fallbackRanker.emptyLimit
-        if rustUnavailable {
+        if rustUnavailable || !rust {
             return fallbackQuery(text: text, kind: kind, omnibar: omnibar, sources: sources,
                                  limit: effectiveLimit, emptyLimit: effectiveEmptyLimit)
         }

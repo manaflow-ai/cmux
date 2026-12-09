@@ -40,6 +40,9 @@ public final class NativeNewTabModel {
     @ObservationIgnored private var cachedQuery: (key: QueryCacheKey, result: NativeNewTabRustEngine.QueryResult)?
     /// Called to close a floating overlay before executing a pick or on Esc.
     @ObservationIgnored public var onDismiss: (@MainActor () -> Void)?
+    /// Ranks with the Rust engine (`cmux-home-rules::newtab`): the floating overlay only. The in-tab page keeps
+    /// ``NativeNewTabRanker`` and the selected kind, so `newTab.overlay` off changes nothing.
+    @ObservationIgnored public var ranksInRust = false
     /// Asks for the palette's actions once, at the first keystroke or ``loadPaletteActions()``; they come later
     /// (the host reads them as budgeted background work, ``AgentPaneNewTabActions``), never in the keystroke's turn.
     /// `(wanted, deliver)`: `wanted` says whether the page still waits (false once it is gone), asked when the read starts.
@@ -117,7 +120,7 @@ public final class NativeNewTabModel {
         let key = QueryCacheKey(text: text, kind: kind, omnibar: page.omnibar, sources: currentSources)
         if let cached = cachedQuery, cached.key == key { return cached.result }
         let result = rustEngine.query(text: text, kind: kind, omnibar: page.omnibar, sources: currentSources,
-                                      limit: ranker.limit, emptyLimit: ranker.emptyLimit)
+                                      limit: ranker.limit, emptyLimit: ranker.emptyLimit, rust: ranksInRust)
         cachedQuery = (key, result)
         return result
     }
