@@ -13,8 +13,8 @@ public enum HomeChiefOnboardingAction: Sendable, Equatable {
     case effort(String)
     /// The person clicked Sign in or Install for an unauthenticated/missing harness (or `cmux` sign-in).
     case signIn(String)
-    /// The person requested a fresh non-interactive health + catalog check.
-    case refreshHealth
+    /// The person clicked "More Settings…" in the floating 3-column model picker to open Settings > Chief.
+    case openMoreSettings
     /// DEV-only: switch simulated onboarding scenario without mutating real Chief settings.
     case simulate(HomeChiefOnboardingEngine.SimulationScenario)
     /// Dismisses a palette-reopened Meet Chief view.

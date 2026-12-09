@@ -156,9 +156,33 @@ import Testing
         #expect(pick4 == nil)
     }
 
+    @Test func antigravityDefaultsToMediumEvenWithoutCatalogDefaultEffort() {
+        // Matches real `agy` catalog output where efforts are ["low", "medium", "high", "xhigh"] and defaultEffort is omitted.
+        let catalog: JSONValue = .object([
+            "harnesses": .array([
+                .object(["harness": .string("antigravity"), "models": .array([
+                    .object(["id": .string("gemini-4-neon"), "name": .string("Gemini 4 Neon"),
+                             "efforts": .array([.string("low"), .string("medium"), .string("high"), .string("xhigh")])]),
+                ])]),
+            ]),
+        ])
+        let health: [JSONValue] = [
+            .object(["id": .string("antigravity"), "path": .string("/usr/local/bin/agy"), "auth": .string("signedIn"),
+                     "authSource": .string("Google account (agy)"), "endpoint": .string("antigravity.google")]),
+        ]
+        let rows = HomeChiefOnboardingChief.buildHarnessRows(health: health, healthLoaded: true, catalog: catalog, snapshot: nil)
+        let agyRow = rows.first { $0.id == "antigravity" }
+        #expect(agyRow?.models.first?.defaultEffort == "medium")
+
+        let pick = HomeChiefOnboardingChief.resolveAutoPick(rows: rows, catalog: catalog, snapshot: nil)
+        #expect(pick == .init(harnessID: "antigravity", modelID: "gemini-4-neon", effort: "medium"))
+    }
+
     @Test func copyHasZeroEmDashesAndTransparentReadyStatement() {
         #expect(!HomeChiefOnboardingStrings.introMessage.contains("—"))
         #expect(!HomeChiefOnboardingStrings.cleanMacStatement.contains("—"))
+        #expect(!HomeChiefOnboardingStrings.cleanMacParticleSubtitle.contains("—"))
+        #expect(!HomeChiefOnboardingStrings.cleanMacParticleSubtitle.localizedCaseInsensitiveContains("hosted by cmux"))
         #expect(!HomeChiefOnboardingStrings.particleOfferBody.contains("—"))
 
         let particle = HomeChiefOnboardingEngine.HarnessRow(

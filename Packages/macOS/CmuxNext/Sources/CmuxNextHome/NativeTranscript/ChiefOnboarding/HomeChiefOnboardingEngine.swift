@@ -51,7 +51,8 @@ public struct HomeChiefOnboardingEngine: Sendable, Equatable {
         case claudeReady
         case antigravityOnly
         case codexOnly
-        case cleanMac
+        case cleanMacNothingInstalled
+        case cleanMacSignedOut
 
         public var id: String { rawValue }
 
@@ -62,7 +63,8 @@ public struct HomeChiefOnboardingEngine: Sendable, Equatable {
             case .claudeReady: "Claude ready"
             case .antigravityOnly: "Antigravity only"
             case .codexOnly: "Codex only"
-            case .cleanMac: "Clean Mac (0 agents)"
+            case .cleanMacNothingInstalled: "Clean Mac (nothing installed)"
+            case .cleanMacSignedOut: "Clean Mac (signed out)"
             }
         }
     }

@@ -18,6 +18,7 @@ extension ChiefOnboarding {
                        accountInfo: @escaping @MainActor () -> (initial: String, label: String) = { ("U", "Local account") },
                        isDevBuild: Bool = false,
                        onSignIn: @escaping @MainActor (String) -> Void = { _ in },
+                       onOpenMoreSettings: @escaping @MainActor () -> Void = {},
                        onSettled: @escaping @MainActor () -> Void = {}) -> Task<Void, Never> {
         var queuedPrompt: String?
         var sessionShown = false
@@ -63,8 +64,8 @@ extension ChiefOnboarding {
                 chief?.pickEffort(value)
             case .signIn(let harnessID):
                 onSignIn(harnessID)
-            case .refreshHealth:
-                chief?.refresh(isManualRefresh: true)
+            case .openMoreSettings:
+                onOpenMoreSettings()
             case .simulate(let scenario):
                 chief?.setSimulation(scenario)
                 if scenario != .checking {
@@ -83,16 +84,18 @@ extension ChiefOnboarding {
         // the Chief auto-pick controller, and the store).
         return Task { [weak self, weak transcript] in
             var shownAt: UInt64?
-            for await seen in ObservationStream({ [weak self] () -> (lastSeq: UInt64, others: Int, state: HomeChiefOnboardingState?, reopened: Bool)? in
+            for await seen in ObservationStream({ [weak self] () -> (lastSeq: UInt64, others: Int, state: HomeChiefOnboardingState?, engine: HomeChiefOnboardingEngine?, simulation: HomeChiefOnboardingEngine.SimulationScenario, reopened: Bool)? in
                 guard let self, let summary = store.rows.first(where: { $0.summary.id == id })?.summary,
                       summary.participants.contains(where: { $0.agentClass == .chief }) else { return nil }
                 let others = HomeArchivedChiefs(archivedChiefs(), me: store.me?.id).otherChiefs(than: id, in: store.rows)
                 let account = accountInfo()
+                let engine = chief?.engine
+                let simulation = chief?.simulation ?? .live
                 var state = shows ? HomeChiefOnboardingState(self, accountInitial: account.initial, accountLabel: account.label, isDevBuild: isDevBuild) : nil
-                state?.engine = chief?.engine
-                state?.simulation = chief?.simulation ?? .live
+                state?.engine = engine
+                state?.simulation = simulation
                 state?.queuedPrompt = queuedPrompt
-                return (summary.lastSeq, others, state, reopened)
+                return (summary.lastSeq, others, state, engine, simulation, reopened)
             }) {
                 guard let self, let transcript else { return }
                 let spot = seen.map { self.place(chatAt: $0.lastSeq, shownAt: shownAt, otherChiefs: $0.others) } ?? .hidden
@@ -114,11 +117,33 @@ extension ChiefOnboarding {
                     } else {
                         finish()
                         transcript.showChiefOnboarding(nil)
+                        if let engine = seen?.engine {
+                            let account = accountInfo()
+                            transcript.updateChiefModelPickerState(HomeChiefOnboardingState(
+                                engine: engine,
+                                simulation: seen?.simulation ?? .live,
+                                accountInitial: account.initial,
+                                accountLabel: account.label,
+                                isDevBuild: isDevBuild
+                            ))
+                        }
                     }
                 case .hidden:
                     sessionShown = false
                     shownAt = nil
                     transcript.showChiefOnboarding(nil)
+                    // Keep the shared `Chief >` floating model picker fed with live engine state forever.
+                    if let engine = seen?.engine {
+                        let account = accountInfo()
+                        let pickerState = HomeChiefOnboardingState(
+                            engine: engine,
+                            simulation: seen?.simulation ?? .live,
+                            accountInitial: account.initial,
+                            accountLabel: account.label,
+                            isDevBuild: isDevBuild
+                        )
+                        transcript.updateChiefModelPickerState(pickerState)
+                    }
                 }
             }
         }

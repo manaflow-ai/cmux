@@ -21,7 +21,47 @@ public enum HomeChiefOnboardingStrings {
     public static let finishingModelCheck = "Finishing model check…"
 
     public static let cleanMacStatement =
-        "Claude, Antigravity, and Codex aren’t set up on this Mac yet. Try Chief right now with Particle-1 (free hosted inference, non-ZDR, shared for training), or connect an agent below."
+        "I didn’t find Claude Code, Antigravity, or Codex signed in on this Mac yet. Start right away with Particle-1 (Free), or connect your own coding agent:"
+
+    public static let cleanMacParticleTitle = "Start free with Particle-1"
+    public static let cleanMacParticleSubtitle = "Free · Ready right away · Non-ZDR, shared for training"
+    public static let cleanMacConnectHeading = "Or connect your own agent"
+
+    public static func cleanMacAgentTitle(_ id: String) -> String {
+        switch id {
+        case ChiefBackend.claude.id: "Claude Code"
+        case HomeChiefOnboardingEngine.antigravity: "Antigravity"
+        case ChiefBackend.codex.id: "Codex"
+        default: harnessTitle(id)
+        }
+    }
+
+    public static func cleanMacAgentModelNote(_ id: String) -> String {
+        switch id {
+        case ChiefBackend.claude.id: "Claude Opus 5.5"
+        case HomeChiefOnboardingEngine.antigravity: "Gemini 4 Neon · Medium"
+        case ChiefBackend.codex.id: "GPT-6.2 Sol · Medium"
+        default: ""
+        }
+    }
+
+    public static func cleanMacAgentSubtitle(_ id: String) -> String {
+        switch id {
+        case ChiefBackend.claude.id: "Uses your Claude subscription or API key"
+        case HomeChiefOnboardingEngine.antigravity: "Uses your Google account"
+        case ChiefBackend.codex.id: "Uses your OpenAI account or API key"
+        default: ""
+        }
+    }
+
+    public static func cleanMacActionTitle(for row: HomeChiefOnboardingEngine.HarnessRow) -> String {
+        if row.availability.needsInstall { return install }
+        switch row.id {
+        case HomeChiefOnboardingEngine.antigravity: return "Sign in with Google"
+        case ChiefBackend.codex.id: return "Sign in with OpenAI"
+        default: return signIn
+        }
+    }
 
     public static let searchPlaceholder = "Type to search models"
     public static let reasoningHeading = "Reasoning"
@@ -39,7 +79,7 @@ public enum HomeChiefOnboardingStrings {
     public static let setUpModel = "Set up model"
     public static let signIn = "Sign in"
     public static let install = "Install"
-    public static let refresh = "Refresh"
+    public static let moreSettings = "More Settings…"
 
     public static let statusReady = "Ready"
     public static let statusChecking = "Checking…"

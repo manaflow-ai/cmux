@@ -1,5 +1,6 @@
 public import CmuxNextHome
 public import CmuxNextDaemon
+import AppKit
 import CmuxNextHomeModel
 import Foundation
 public import Observation
@@ -40,6 +41,7 @@ public final class HomeChiefOnboardingChief {
     @ObservationIgnored private var simulatedPhase: HomeChiefOnboardingEngine.ProbePhase?
     @ObservationIgnored private var newest = 0
     @ObservationIgnored private var probeGeneration = 0
+    @ObservationIgnored private nonisolated(unsafe) var activeObserver: NSObjectProtocol?
 
     struct Picks: Equatable {
         var harness: String?
@@ -64,6 +66,23 @@ public final class HomeChiefOnboardingChief {
         self.healths = health
         self.cmuxSignedIn = cmuxSignedIn
         self.engine = Self.checkingPlaceholder(cmuxSignedIn: cmuxSignedIn())
+        // Auto-detect sign-in/install completion silently when returning to cmux (zero reload button needed).
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.simulation == .live, self.livePhase == .noAgentsConnected else { return }
+                self.refresh(isManualRefresh: false)
+            }
+        }
+    }
+
+    nonisolated deinit {
+        if let observer = activeObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     /// Switches the backing engine source (e.g. when a Chief switches between local and cloud hosts).
@@ -949,6 +968,10 @@ public final class HomeChiefOnboardingChief {
             "id": .string("claude"), "path": .string("/opt/homebrew/bin/claude"), "version": .string("2.1.12"),
             "auth": .string("signedIn"), "authSource": .string("Claude subscription (keychain)"), "endpoint": .string("api.anthropic.com"),
         ])
+        let claudeSignedOut: JSONValue = .object([
+            "id": .string("claude"), "path": .string("/opt/homebrew/bin/claude"), "version": .string("2.1.12"),
+            "auth": .string("signedOut"), "authSource": .string("Not signed in"), "endpoint": .string("api.anthropic.com"),
+        ])
         let claudeMissing: JSONValue = .object([
             "id": .string("claude"), "auth": .string("unknown"), "endpoint": .string("api.anthropic.com"),
         ])
@@ -967,6 +990,10 @@ public final class HomeChiefOnboardingChief {
             "id": .string("codex"), "path": .string("/opt/homebrew/bin/codex"), "version": .string("0.42.0"),
             "auth": .string("signedIn"), "authSource": .string("ChatGPT sign-in (~/.codex/auth.json)"), "endpoint": .string("chatgpt.com"),
         ])
+        let codexSignedOut: JSONValue = .object([
+            "id": .string("codex"), "path": .string("/opt/homebrew/bin/codex"), "version": .string("0.42.0"),
+            "auth": .string("signedOut"), "authSource": .string("Not signed in"), "endpoint": .string("chatgpt.com"),
+        ])
         let codexMissing: JSONValue = .object([
             "id": .string("codex"), "auth": .string("unknown"), "endpoint": .string("chatgpt.com"),
         ])
@@ -982,8 +1009,10 @@ public final class HomeChiefOnboardingChief {
             [claudeMissing, agyReady, codexReady, particleReady]
         case .codexOnly:
             [claudeMissing, agyMissing, codexReady, particleReady]
-        case .cleanMac:
+        case .cleanMacNothingInstalled:
             [claudeMissing, agyMissing, codexMissing, particleReady]
+        case .cleanMacSignedOut:
+            [claudeSignedOut, agySignedOut, codexSignedOut, particleReady]
         }
 
         return SimulationFixture(

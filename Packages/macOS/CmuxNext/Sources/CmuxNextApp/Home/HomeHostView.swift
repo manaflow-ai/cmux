@@ -32,6 +32,9 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     /// The Chief's settings, a popover under the header's name pill, which toggles it (Chief
     /// conversation only), made on its first open (``HomeChiefSettingsCard``), never by a switch.
     private let card = HomeChiefSettingsCard()
+    /// Shared Chief model picker & startup auto-pick controller backing both Meet Chief's inline
+    /// picker and the top `Chief >` floating Liquid Glass model picker.
+    private var chiefModelPicker: HomeChiefOnboardingChief?
     private(set) var isChief = false { didSet { if isChief != oldValue { watchHeaderPanels(); watchNeedsYou(); watchSetupCard() } } }
     /// The header's top-right panel toggles follow their panels (HomeHostView+HeaderPanels.swift).
     var headerPanelsWatch: Task<Void, Never>?
@@ -93,7 +96,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         // The header's name: the Chief's settings over a Chief; a DM's or group's info otherwise.
         transcript.onNamePill = { [weak self, weak services] in
             guard let self else { return }
-            if isChief || card.isShown { toggleChiefSettings(); return }
+            if isChief || transcript.isChiefModelPickerShown || card.isShown { toggleChiefSettings(); return }
             _ = services?.registry.perform("home.conversationInfo",
                                            invocation: ActionInvocation(arguments: ["conversation": .string(conversation)], origin: .user))
         }
@@ -157,7 +160,9 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                 // A named Chief's conversation: its panel, Stop and avatar name it (cx-327wl).
                 if named != control.chief {
                     control.chief = named
-                    card.view?.use(control.engineSource())
+                    let nextSource = control.engineSource()
+                    card.view?.use(nextSource)
+                    chiefModelPicker?.use(nextSource)
                     loadAvatar()
                 }
                 self.isChief = isChief
@@ -171,7 +176,9 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                 if cloud != showsCloud || (cloud && hosted != showsHosted) {
                     showsCloud = cloud
                     showsHosted = hosted
-                    card.view?.use(control.engineSource())
+                    let nextSource = control.engineSource()
+                    card.view?.use(nextSource)
+                    chiefModelPicker?.use(nextSource)
                 }
                 card.setName(title)
                 transcript.headerTitle = isChief ? service.chiefName(of: id) : nil
@@ -267,6 +274,8 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             },
             cmuxSignedIn: { [weak services] in services?.cloud.isSignedIn ?? false }
         )
+        onboardingChief.onEngineChanged = { [weak service] in service?.refreshChiefHarnesses() }
+        self.chiefModelPicker = onboardingChief
         let isDevBuild = services.environment.build.kind == .dev || AppEnvironment.isDebugCompile
         chiefOnboardingWatch = onboarding.follow(
             in: transcript, conversation: id, store: store, archivedChiefs: archived,
@@ -307,6 +316,11 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                         }
                     }
                 }
+            },
+            onOpenMoreSettings: { [weak self, weak services] in
+                self?.transcript.closeChiefModelPicker()
+                self?.card.close()
+                try? services?.settingsWindow.show(section: nil, focus: true, route: "#/settings/chief")
             },
             onSettled: { [weak transcript] in
                 // Suppress legacy "Welcome to cmux! 👋 I'm Chief." replay once Meet Chief handles the first run.
@@ -413,22 +427,36 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         message.place(in: bounds)
     }
 
-    /// The name pill's click (or `home.toggleChiefSettings`): the Chief's settings open under the pill, or
-    /// close again (never with `openOnly`). Only over the Chief. True if shown.
+    /// The name pill's click (or `home.toggleChiefSettings`): opens our unified floating Liquid Glass
+    /// 3-column Chief model picker anchored cleanly beneath the top `Chief >` pill (or closes it).
     @discardableResult func toggleChiefSettings(openOnly: Bool = false) -> Bool {
-        if card.isShown { if !openOnly { card.close() }; return openOnly }
+        if transcript.isChiefModelPickerShown {
+            if !openOnly { transcript.closeChiefModelPicker() }
+            return openOnly
+        }
+        if card.isShown {
+            if !openOnly { card.close() }
+            return openOnly
+        }
         guard isChief, window != nil, !isHiddenOrHasHiddenAncestor else { return false }
-        card.view?.refresh()  // a card made now reads its engine as it is made
-        let popover = chiefSettings()
-        followComputerControl()
-        return popover.show(relativeTo: transcript.namePill, toggles: transcript.namePillToggles)
+        chiefModelPicker?.refresh(isManualRefresh: false)
+        return transcript.toggleChiefModelPicker(openOnly: openOnly)
     }
 
     /// The profile opens at `tab` (the computer popup's click). True if shown.
     @discardableResult
     func openProfile(_ tab: HomeChiefProfileTab) -> Bool {
-        let shown = toggleChiefSettings(openOnly: true)
-        if shown { chiefSettings().profile.select(tab) }
+        transcript.closeChiefModelPicker()
+        if card.isShown {
+            chiefSettings().profile.select(tab)
+            return true
+        }
+        guard isChief, window != nil, !isHiddenOrHasHiddenAncestor else { return false }
+        card.view?.refresh()
+        let popover = chiefSettings()
+        followComputerControl()
+        let shown = popover.show(relativeTo: transcript.namePill, toggles: transcript.namePillToggles)
+        if shown { popover.profile.select(tab) }
         return shown
     }
 
@@ -608,6 +636,7 @@ extension HomeHostView {
     /// Home left its window or hid: the popover closes, so it never stays over the next pane, and the
     /// computer's live view goes (the next turn brings it back).
     private func closeChiefSurfaces() {
+        transcript.closeChiefModelPicker()
         card.close()
         computerPopup?.follow(working: false)
         computerPopup?.removeFromSuperview()

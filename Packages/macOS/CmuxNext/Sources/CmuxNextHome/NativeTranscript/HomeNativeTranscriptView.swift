@@ -32,6 +32,8 @@ public final class HomeNativeTranscriptView: NSView {
     let firstRun = HomeFirstRunView()
     /// Meet Chief on the empty Chief chat (HomeNativeTranscriptView+ChiefOnboarding.swift); hidden while none shows.
     let chiefOnboarding = HomeChiefOnboardingCard()
+    /// Unified floating Liquid Glass 3-column model picker opened from the top `Chief >` header pill.
+    var chiefModelPickerPanel: HomeChiefModelPickerPanel?
     /// Clips Meet Chief under the blurred header while letting clicks outside the card pass straight to the transcript.
     let chiefOnboardingClip = HomeChiefOnboardingClipView()
     /// Whether Meet Chief scrolls upward with the top of the transcript (true on first-run empty chat; false when reopened over history).
@@ -239,7 +241,10 @@ public final class HomeNativeTranscriptView: NSView {
         addSubview(firstRun)
         chiefOnboarding.isHidden = true
         chiefOnboarding.onAction = { [weak self] action in self?.chiefOnboardingClicked(action) }
+        chiefOnboarding.onInlinePickerWillOpen = { [weak self] in self?.chiefModelPickerPanel?.close(returnFocus: false) }
+        chiefOnboarding.onInlineHeightChanged = { [weak self] in self?.layoutChiefOnboardingNow() }
         chiefOnboarding.onReturnFocusToComposer = { [weak self] in self?.transcript.focusPrimaryInputForTyping() }
+        chiefOnboarding.model.onClosePicker = { [weak self] returnFocus in self?.closeChiefModelPicker(returnFocus: returnFocus) }
         chiefOnboardingClip.isHidden = true
         chiefOnboardingClip.attach(card: chiefOnboarding, scrollTarget: transcript)
         // Only hold a typed prompt while the tiny startup model check is still in flight; once resolved,
@@ -318,6 +323,8 @@ public final class HomeNativeTranscriptView: NSView {
         intake?.cancel()
         languageWatch?.cancel()
         closeAgentCard()
+        chiefModelPickerPanel?.closePanelForDeinit()
+        chiefOnboarding.closeInlinePicker(animated: false, returnFocus: false)
         voice.close()
         transcript.stop()
         binding.stop()
@@ -615,7 +622,7 @@ public final class HomeNativeTranscriptView: NSView {
     /// The first-run panel shows only in an empty Chief conversation.
     func updateFirstRun() {
         // Meet Chief takes the empty Chief chat's front page while it shows.
-        firstRun.isHidden = holdsFirstRun || welcomesInChat || chiefOnboarding.state != nil
+        firstRun.isHidden = holdsFirstRun || welcomesInChat || !chiefOnboarding.isHidden
             || !(transcript.isEmpty && transcript.conversationSummary?.kind(me: me) == .chief)
     }
 
