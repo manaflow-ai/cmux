@@ -35,7 +35,7 @@ extension ChiefOnboarding {
             transcript.showChiefOnboardingHeld(held.texts.joined(separator: "\n\n"))
             guard held.texts.count == 1 else { return true }
             // task-owner: the held messages; the check they wait on is bounded (HomeChiefOnboardingChief.checkTimeout)
-            Task { @MainActor [weak transcript] in
+            Task { [weak transcript] in
                 await chief?.untilResolved()
                 guard let transcript else { return }
                 await greet?(transcript.chiefOnboardingLines(chief?.engine))
