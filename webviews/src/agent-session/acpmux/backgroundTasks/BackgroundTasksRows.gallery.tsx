@@ -134,6 +134,14 @@ function RowsPanel({ shape }: Props) {
   );
 }
 
+/// Opens the Running section's command at `index` (the rows sit newest first: 0 is the PR wait, which has printed nothing; 1 the panel tests, which printed).
+const openCommand = async (ctx: PlayContext, index: number) => {
+  const row = `[data-section="running"] .acpmux-bg__command:nth-child(${index + 1}) .acpmux-bg__row-open`;
+  await ctx.waitFor(() => ctx.document.querySelector(row));
+  await ctx.click({ selector: row });
+  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-bg__command[data-open] .acpmux-bg__command-line"));
+};
+
 const openFinished = async (ctx: PlayContext) => {
   await ctx.waitFor(() => ctx.document.querySelector('[data-section="finished"] .acpmux-bg__section-head'));
   await ctx.click({ selector: '[data-section="finished"] .acpmux-bg__section-head' });
@@ -162,6 +170,31 @@ export default componentEntry<Props>({
       play: async (ctx) => {
         await openFinished(ctx);
         await ctx.hover({ selector: '[data-section="finished"] .acpmux-bg__section-head' });
+      },
+    },
+    "command-open": {
+      note: 'A running command opened, the pointer elsewhere: its command and output only; Copy output and Open in terminal stay hidden (Leo, 2026-11-24: "looks bad to be showing all the time").',
+      props: { shape: "list" },
+      play: async (ctx) => {
+        await openCommand(ctx, 1);
+        await ctx.hover({ selector: ".acpmux-bg__section-head" });
+      },
+    },
+    "command-open-focus": {
+      note: "Keyboard: Tab into the open command shows its actions at once, with the focus ring on the one focused.",
+      props: { shape: "list" },
+      play: async (ctx) => {
+        await openCommand(ctx, 1);
+        await ctx.hover({ selector: ".acpmux-bg__section-head" });
+        await ctx.focus({ selector: ".acpmux-bg__command[data-open] .acpmux-bg__command-action" });
+      },
+    },
+    "command-open-no-output": {
+      note: 'A running command that has printed nothing: the command alone, no "No output yet" and no Open in terminal at rest.',
+      props: { shape: "list" },
+      play: async (ctx) => {
+        await openCommand(ctx, 0);
+        await ctx.hover({ selector: ".acpmux-bg__section-head" });
       },
     },
     "drill-in": {

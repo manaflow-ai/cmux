@@ -56,6 +56,12 @@ const READ_METHODS: &[&str] = &[
     method::MUX_HISTORY,
     method::MUX_LAST,
     method::MUX_SESSION_SEARCH,
+    // The Background tasks panel of a chat only the hub reaches: its subagents (`hub/subagent_list.rs`)
+    // and a workflow agent's transcript (`hub/subagent_transcript.rs`), which a direct peer's link
+    // already forwards. Without them its panel said "Nothing runs in the background" while its helpers
+    // ran (Leo, 2026-11-24: "this bugged? or had an ultra slow load").
+    method::MUX_SUBAGENT_LIST,
+    method::MUX_SUBAGENT_TRANSCRIPT,
 ];
 
 /// The other reads of one session a client may ask of `HOST/KEY` (`pairing/read_only.rs`): no
@@ -123,6 +129,8 @@ fn crossing(m: &str) -> &'static [&'static str] {
         method::MUX_SESSION_HOLD => &["held"],
         method::MUX_TAG => &["set", "remove", "ttlSeconds"],
         method::MUX_LAST => &["count"],
+        method::MUX_SUBAGENT_LIST => &["ended"],
+        method::MUX_SUBAGENT_TRANSCRIPT => &["runId", "agentId", "before", "after", "limit"],
         method::MUX_WAIT => hub_wait::CROSSING,
         _ => &[],
     }

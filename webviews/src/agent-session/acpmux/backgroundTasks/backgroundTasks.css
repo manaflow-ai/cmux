@@ -407,20 +407,51 @@
   text-indent: 0;
   color: var(--agent-muted);
 }
+/* Copy output and Open in terminal: two icons over the command line's end (the block's top right), shown
+   while the open command is hovered, holds keyboard focus or has a popup open, never at rest (Leo,
+   2026-11-24: "the open in terminal is odd as a behaviour and looks bad to be showing all the time"), on
+   the tray's fade (subagents.css .acpmux-running-tray__terminal). They take no column: the command runs
+   the block's whole width and its lines wrap clear of the icons by their measured width
+   (`--ui-reveal-controls-w`, ui/revealCover.ts). Before, the two labelled buttons kept about 240 px
+   in the line, so at 360 px the command wrapped every few letters. A pointer that cannot hover sees
+   them always. */
+.acpmux-bg__command-body {
+  position: relative;
+}
+.acpmux-bg__command-line {
+  padding-inline-end: calc(var(--ui-reveal-controls-w, 0px) - var(--ds-space-2));
+}
 .acpmux-bg__command-actions {
-  flex: none;
+  position: absolute;
+  top: calc(var(--ds-space-2) + (var(--cv-line-height-command) - var(--ds-control-compact)) / 2);
+  right: 0;
   display: inline-flex;
   align-items: center;
   gap: var(--grid-half-step);
-  margin: calc((var(--cv-line-height-command) - var(--ds-control-compact)) / 2) calc(-1 * var(--ds-space-2)) 0 0;
+  padding-inline: var(--ds-space-1);
+  opacity: 0;
+  transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease);
+}
+.acpmux-bg__command-body:is(:hover, :has(:focus-visible), :has([data-popup-open])) .acpmux-bg__command-actions {
+  opacity: 1;
+}
+.acpmux-bg__command-body:hover .acpmux-bg__command-actions {
+  transition: opacity var(--cv-actions-in) var(--cv-actions-in-ease);
+}
+@media (hover: none) {
+  .acpmux-bg__command-actions {
+    opacity: 1;
+  }
 }
 .acpmux-bg__command-action.ui-btn {
   appearance: none;
   display: inline-flex;
   align-items: center;
   gap: var(--ds-space-1);
+  justify-content: center;
+  width: var(--ds-control-compact);
   height: var(--ds-control-compact);
-  padding: 0 var(--ds-space-2);
+  padding: 0;
   border: none;
   border-radius: var(--ds-radius-control);
   background: none;
