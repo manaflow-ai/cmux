@@ -226,6 +226,67 @@ class Scratch(unittest.TestCase):
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)  # free again
         holder.stdout.close()
 
+    def test_the_holder_ends_once_the_jobs_runner_worker_is_gone(self):
+        # A runner that dies mid-job never kills its leftovers: the holder watches the job's Runner.Worker and frees
+        # the scratch once it is gone, not at HOLD_SECONDS (now past the longest job).
+        lock = self.scratch / "x.lock"
+        self.scratch.mkdir()
+        worker = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import owned_spm_scratch as s; "
+                "s.WATCH_SECONDS = 0.1; sys.exit(s.main(['x', 'hold', sys.argv[2], sys.argv[3]]))")
+        holder = subprocess.Popen([sys.executable, "-c", code, str(ROOT / "scripts/ci"), str(lock), str(worker.pid)],
+                                  stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), scratch.HELD)
+            with open(lock, "a") as handle:  # held while the worker lives
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            worker.kill()
+            worker.wait(timeout=30)
+            self.assertEqual(holder.wait(timeout=30), 0)
+            with open(lock, "a") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)  # free again
+        finally:
+            for process in (worker, holder):
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=30)
+            holder.stdout.close()
+
+    def test_the_holder_finds_its_jobs_runner_worker_through_ps_padding(self):
+        table = {"40": "   30 /bin/bash\n", "30": "  20 /Users/r/actions-runner/bin/Runner.Worker\n", "20": "    1 launchd\n"}
+
+        def ps(argv, **_):
+            return subprocess.CompletedProcess(argv, 0, stdout=table[argv[-1]], stderr="")
+
+        with unittest.mock.patch.object(scratch.subprocess, "run", side_effect=ps):
+            self.assertEqual(scratch.job_worker_pid(40), 30)
+            del table["30"]
+            table["40"] = " 1 /bin/bash\n"
+            self.assertEqual(scratch.job_worker_pid(40), 0)  # outside a runner: no worker to watch
+
+    def test_every_job_on_an_owned_scratch_ends_before_its_hold_does(self):
+        # Class detector: a job that links or leases an owned scratch must end before HOLD_SECONDS, or a later job's
+        # prune evicts its live .build mid-run (cmux-next swift test, 180 min, against a 65 min hold).
+        steps = ROOT / "scripts/ci/cmux-next-steps"
+        scripts = {p.name for p in steps.glob("*.sh") if "owned_spm_scratch" in p.read_text(encoding="utf-8")}
+        checked = 0
+        for workflow in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            jobs = (yaml.safe_load(workflow.read_text(encoding="utf-8")) or {}).get("jobs") or {}
+            for name, job in jobs.items():
+                if not isinstance(job, dict):
+                    continue
+                text = json.dumps(job.get("steps") or [])
+                if "owned_spm_scratch" not in text and not any(s in text for s in scripts):
+                    continue
+                checked += 1
+                minutes = job.get("timeout-minutes", 360)
+                if not isinstance(minutes, (int, float)):
+                    minutes = 360
+                with self.subTest(workflow=workflow.name, job=name):
+                    self.assertLess(minutes * 60, scratch.HOLD_SECONDS)
+        self.assertGreater(checked, 0)
+
     def built(self, fingerprint: str) -> None:
         products = self.scratch / fingerprint / "Packages__macOS__B/arm64-apple-macosx/debug"
         products.mkdir(parents=True, exist_ok=True)
