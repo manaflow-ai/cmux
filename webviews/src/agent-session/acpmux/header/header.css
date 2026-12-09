@@ -7,7 +7,7 @@
    open (or a button whose menu is open) shows the filled rounded square, as in his reference; the 24px square is the
    hit target. test/chat-header-tab-row-surface.test.ts keeps it so. The "..." menu (src/ui Menu) sits on the menu
    surface. */
-.acpmux-header-tools{flex:none;display:flex;align-items:center;gap:var(--acpmux-header-tool-gap,var(--grid-half-step))}
+.acpmux-header-tools{--ds-radius-control:var(--cmux-toolbar-button-radius,var(--cmux-button-radius,7px));flex:none;display:flex;align-items:center;gap:var(--acpmux-header-tool-gap,var(--grid-half-step))}
 .acpmux-header-tool-group{display:flex;align-items:center;gap:var(--acpmux-header-tool-gap,var(--grid-half-step));min-width:0}
 .acpmux-header-symbol{display:inline-block;flex:none;background:currentColor;pointer-events:none}
 /* HeaderIcon's glyph, SF Symbol mask or pack svg alike: the compact icon box (16px at the default interface size), so
@@ -178,6 +178,12 @@
 .acpmux-status.acpmux-status--inline{position:static;inset:auto;flex:0 1 auto;max-width:160px;height:26px;padding:0 var(--ds-space-fixed-1)}
 .acpmux-header[data-tab-row] .acpmux-handoff-header-tools{pointer-events:auto}
 .acpmux-header[data-tab-row]::after{content:none}
+/* Flat mode with native Swift tab-bar tools (AgentPaneTabRow.nativeToolsEnabled): the webview sits cleanly
+   below the Swift tab strip with no overlap, so the chat header collapses to zero height while keeping its
+   RPC hosts mounted. */
+.acpmux-shell[data-native-header]{--acpmux-header-height:0px}
+.acpmux-header[data-native-header]{flex:0 0 0px;height:0;min-height:0;padding:0;margin:0;border:0;overflow:hidden;pointer-events:none}
+.acpmux-header[data-native-header]::after{content:none}
 /* A pane with one tab (header/tabRow.ts `soloTab`): the row is no band over the chat. The transcript runs up to the
    pane's top under it (VirtualTranscript `topInset` draws the rows the row's height lower, so the first message rests
    where it did), and the tab and the tools float over it. What scrolls up under them fades out across the row and goes
@@ -564,4 +570,54 @@
   padding: calc(var(--ds-space-1) + var(--grid-half-step));
   overflow-wrap: anywhere;
   color: var(--agent-status-failure);
+}
+
+/* In-card floating chat header (Shell and Connected Tab Sheet): nothing on the left (the pane's
+   tab right above already names the chat) and no bar or blur across the middle. At scrollTop 0 the
+   transcript starts below the header via extraTopInset and the top-right tools sit as plain glyphs.
+   Once scrolled, only the compact top-right tool group takes an opaque card-surface pill so bubbles
+   and text in narrow splits pass underneath without colliding or bleeding through. */
+.acpmux-stage[data-shell-card] {
+  --acpmux-header-height: var(--cmux-card-header-height, 34px);
+}
+.acpmux-stage[data-shell-card] > .acpmux-header[data-shell-card] {
+  position: relative;
+  z-index: var(--layer-sticky);
+  padding: 0 var(--cmux-card-header-inset, 10px);
+  background: transparent;
+  pointer-events: none;
+}
+.acpmux-stage[data-shell-card]:not(:has(> [data-enter="top"], > .acpmux-checkpoint-review)) > .acpmux-scroll {
+  margin-top: calc(-1 * var(--acpmux-header-height, 34px));
+}
+.acpmux-stage[data-shell-card] > .acpmux-scroll :is(.acpmux-find, .acpmux-minimap) {
+  top: var(--acpmux-header-height, 34px);
+}
+.acpmux-header[data-shell-card] .acpmux-header-status-content {
+  pointer-events: auto;
+}
+/* Keep identical padding at rest and when scrolled so lifting the floating corner pill shifts no icon. */
+.acpmux-header[data-shell-card] .acpmux-handoff-header-tools {
+  margin-inline-start: auto;
+  margin-inline-end: -3px;
+  padding: 2px 3px;
+  border-radius: calc(var(--cmux-toolbar-button-radius, var(--ds-radius-control)) + 3px);
+  pointer-events: auto;
+  background: transparent;
+  box-shadow: none;
+  transition:
+    background-color var(--acpmux-motion-hover, 120ms) var(--acpmux-motion-ease, ease-out),
+    box-shadow var(--acpmux-motion-hover, 120ms) var(--acpmux-motion-ease, ease-out);
+}
+/* Scrolled: lift only the compact top-right corner cluster onto an opaque card-surface pill. */
+.acpmux-stage[data-shell-card]:has(> .acpmux-scroll[data-fade-top]) > .acpmux-header[data-shell-card] .acpmux-handoff-header-tools {
+  background: var(--agent-page-bg);
+  box-shadow:
+    0 0 0 0.5px var(--agent-border),
+    0 1px 4px color-mix(in srgb, #000 12%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .acpmux-header[data-shell-card] .acpmux-handoff-header-tools {
+    transition: none;
+  }
 }

@@ -26,6 +26,7 @@ extension TabStripView {
             lastPoint: press.start,
             grabY: local.y
         )
+        syncNewTabControlsVisibility()
         groups.press = nil
         groups.chips[group]?.isPressed = false
         setLifted(group, true)
@@ -81,6 +82,7 @@ extension TabStripView {
     func endGroupDrag() {
         guard let drag = groups.drag else { return }
         groups.drag = nil
+        syncNewTabControlsVisibility()
         escapeMonitor.remove()
         setLifted(drag.groupID, false)
         if drag.currentTabIndex != drag.originalTabIndex {
@@ -127,6 +129,7 @@ extension TabStripView {
             snapshotOnGlass: image.onGlass
         )
         groups.drag = nil
+        syncNewTabControlsVisibility()
         escapeMonitor.remove()
         setLifted(drag.groupID, false)
         groups.detachedGroupID = drag.groupID

@@ -42,10 +42,6 @@ pub(crate) mod audit_log;
 mod auto_background;
 // Idle chats leave this machine on their own while it stays over budget (`autoEvacuate`).
 pub(crate) mod auto_evacuate;
-// A holder gives a chat the person moved: its turn stopped as a move by hand stops one.
-mod auto_give;
-// What Auto mode asks of a chat (`auto_session/`): its work, its record, its freeze.
-mod auto_hold;
 pub(crate) mod auto_resume;
 // Chats settle alone: a merged or closed PR, idle days
 pub(crate) mod auto_settle;
@@ -176,6 +172,9 @@ mod history_timing;
 mod host_level;
 #[cfg(test)]
 mod host_notice_tests;
+mod host_view;
+#[cfg(all(test, unix))]
+pub(crate) use host_view::FakeHosts;
 mod hosts;
 pub(crate) mod transcript_offload;
 // Row 3b's first PR: the source, driven by tests. Its second PR (the tee at v1's append and the
@@ -262,7 +261,6 @@ mod models_view;
 mod outside_hooks;
 mod turn_terminal;
 use message_key::message_key;
-pub(crate) mod move_authority;
 mod moved_forward;
 mod moved_prompt_fence;
 pub(crate) mod native_history;
@@ -394,7 +392,6 @@ mod restore_writer;
 pub(crate) mod restricted;
 mod resume;
 mod retention;
-mod review_brief;
 pub(crate) mod review_queue;
 #[cfg(test)]
 mod review_queue_tests;
@@ -445,6 +442,7 @@ mod startup_wait_tests;
 mod steer_end;
 #[cfg(test)]
 mod steer_on_start_tests;
+pub(crate) mod stop_cause;
 pub(crate) mod stop_condition;
 pub(crate) mod stop_if_idle;
 #[cfg(test)]
@@ -466,7 +464,6 @@ mod subsession_send;
 pub mod subsessions;
 mod successors;
 mod surge_triage;
-mod urgent_steer;
 // A task's spend burn-rate warnings during its turn.
 mod spend_burn;
 // Mask old tool output instead of summarizing it.
@@ -483,6 +480,7 @@ mod team_directory;
 pub use team_directory::{TeamView, view_of_book};
 mod best_of_n;
 pub(crate) mod cache_rebuild;
+mod chunk_join;
 mod team_information;
 mod team_sent;
 mod team_settings;
@@ -508,6 +506,7 @@ mod transcript_seq_tests;
 mod transfer;
 mod transfer_agent_files;
 mod transfer_authority;
+mod transfer_cut;
 mod transfer_guard;
 mod transfer_hub_precopy;
 mod transfer_in;
@@ -585,8 +584,7 @@ pub use crate::build_info::{build, install_build, version_line};
 pub(crate) use crate::turn_errors;
 pub use agent_pairs::PairGuard;
 pub use auto_background::AUTO_BACKGROUND_ENV;
-pub(crate) use auto_give::TurnStop;
-pub(crate) use auto_hold::{AUTO_AWAY, AUTO_CLIENT};
+pub(crate) const AUTO_AWAY: &str = "auto-away";
 /// A failed turn's error as auto-resume reads it, for a client that waits on the chat (`cmux cloud
 /// start-chat`): why it is continued by itself (`capacity`, `transport`), and the wait its own
 /// `retry after` names.
@@ -976,10 +974,10 @@ pub struct TurnInfo {
     /// once every check that can refuse it has passed (`run_prompt`). Only from then on does a
     /// second copy of the prompt hear this turn (`turns.rs` `pending_turn`).
     pub accepted: bool,
-    /// The paired device that sent this Web turn, while every Web prompt and steer in it came
-    /// from that one device (`Hub::owner_phone_full_access` reads it again); None for a Local
-    /// turn, one another client touched and one recovered after a restart. Set with the turn
-    /// and narrowed beside `control`, under the turn lock (review of cmux#43251, P1-F1).
+    /// The paired device that sent this Web turn while every Web prompt and steer in it came from
+    /// it (`Hub::owner_phone_full_access` reads it again), or the app-pane phone that started this
+    /// Local turn (`Hub::turn_device`); None for another Local turn, one another client touched and
+    /// one recovered after a restart. Narrowed beside `control`, under the turn lock (P1-F1).
     pub device: Option<String>,
 }
 
@@ -995,8 +993,6 @@ pub struct PromptOptions {
     /// (`prompt_admission.rs`: bounded both ways).
     #[doc(hidden)]
     pub admission: Option<Arc<prompt_admission::Admission>>,
-    /// Native-prepared Cloud turn capability; held in memory until claim/finish only.
-    pub cloud_turn: Option<crate::cloud_rewind::CloudTurnEnvelope>,
     /// Client-chosen id (`_meta.acpmux.promptId`); generated when absent.
     pub prompt_id: Option<String>,
     /// The delivery id for a message sent through `_acpmux/send_queue`; direct prompts use the
@@ -1300,11 +1296,6 @@ pub struct Hub {
     pub(crate) channels: crate::server::channels::Channels,
     /// The cmux sign-in the app lends for App tokens (`github_app_token.rs`).
     pub(crate) github_app: Arc<crate::github_app_token::AppLease>,
-    /// Auto mode's holder loop, once this daemon started one (`auto_session::spawn_holder`):
-    /// what the Auto methods and a prompt to a chat another holder runs reach it through.
-    pub(crate) auto_holder: std::sync::OnceLock<crate::auto_session::HolderHandle>,
-    /// Whose turn it is to run git in an Auto chat's folder (`auto_session/turns.rs`).
-    pub(crate) auto_turns: crate::auto_session::turns::Turns,
     /// Each peer session's events as this daemon saw them, kept on disk
     /// (`peer_snapshot.rs`): a paused or offline peer's chat paints from it.
     pub(super) peer_snapshots: peer_snapshot::PeerSnapshots,
@@ -1484,6 +1475,9 @@ pub struct Hub {
     pub(super) web_modes: StdMutex<web_control::WebModeCache>,
     /// Where the folder-trust gate reads (`server/trust_gate.rs`); None: no gate.
     pub(super) trust_gate: StdMutex<Option<crate::trust::Paths>>,
+    /// The home folder a remote trust answer is judged against, when a test names one
+    /// (`server/remote_guard/home_rule.rs`); None: this user's.
+    pub(crate) trust_home: StdMutex<Option<PathBuf>>,
     /// The `sandbox-exec` remote chains run Claude Code under (`remote_sandbox.rs`).
     pub(super) remote_sandbox_exec: StdMutex<PathBuf>,
     /// Fault injection for integration tests; never replaces the keeper's pinned bwrap.
@@ -1941,8 +1935,6 @@ impl Hub {
             github_owners: Default::default(),
             channels: Default::default(),
             github_app: Default::default(),
-            auto_holder: std::sync::OnceLock::new(),
-            auto_turns: Default::default(),
             peer_snapshots,
             peer_notices,
             peer_wake,
@@ -2024,6 +2016,7 @@ impl Hub {
             pool: Arc::new(pool::PoolState::new()),
             web_modes: StdMutex::new(Default::default()),
             trust_gate: StdMutex::new(None),
+            trust_home: StdMutex::new(None),
             remote_sandbox_exec: StdMutex::new(PathBuf::from(remote_sandbox::SANDBOX_EXEC)),
             #[cfg(target_os = "linux")]
             linux_bwrap_probe: StdMutex::new(None),
@@ -2153,7 +2146,7 @@ impl Hub {
         if let Ok(c) = hub.config.try_read() {
             hub.refresh_web_modes(&c);
         }
-        hub.recover_staged_replacements();
+        hub.recover_transfers_in();
         hub.watch_rehydrates();
         if loading {
             hub.logs_ready.send_replace(false);
@@ -2520,16 +2513,7 @@ impl Hub {
         let backgrounds_work = crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
         // A chat that moved away stays frozen after a restart: prompts, queue, drafts and
         // policy changes refuse as while it moved (`queue::moving_error`).
-        let moving =
-            meta.moved_to.as_ref().map(|_| transfer_out::MOVED_AWAY.to_owned()).or_else(|| {
-                // A saved Auto chat is frozen from the moment it exists: the store, not this copy,
-                // says whether it is this machine's, and the holder loop frees it when it is
-                // (`auto_session/runtime/run.rs` `resume`). Until then nothing runs it.
-                meta.auto_session
-                    .as_ref()
-                    .filter(|record| record.auto)
-                    .map(|_| AUTO_AWAY.to_owned())
-            });
+        let moving = meta.moved_to.as_ref().map(|_| transfer_out::MOVED_AWAY.to_owned());
         // Its creator may have its starts wait on its harness (`SessionMeta::wait_start`).
         let wait_start = meta.wait_start;
         let parent_print = views::parent_print_of(&meta);
@@ -2590,14 +2574,6 @@ impl Hub {
             away: StdMutex::new(Default::default()),
             queued: AtomicU64::new(0),
             queue: StdMutex::new(Vec::new()),
-            prepared: StdMutex::new(std::collections::VecDeque::new()),
-            prepared_done: StdMutex::new(std::collections::VecDeque::new()),
-            cloud_generation: AtomicU64::new(
-                std::env::var("CMUX_CLOUD_GENERATION")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(0),
-            ),
             team_information: Default::default(),
             queue_moved: Notify::new(),
             moving: StdMutex::new(moving),
@@ -2670,6 +2646,7 @@ impl Hub {
             cancel_forced_result_turn: StdMutex::new(None),
             stopping: StdMutex::new(None),
             stop_restart: StdMutex::new(None),
+            stop_cause: StdMutex::new(None),
             stopped_agent: AtomicU64::new(0),
             stop_respawn: AtomicU64::new(0),
             taps: AtomicU64::new(0),
@@ -3268,8 +3245,7 @@ impl Hub {
         notify: bool,
     ) -> (EventRecord, bool) {
         let msg = restore_writer::marked(msg);
-        // A restore owns the chat: the record waits for it to end (`restore_writer.rs`).
-        let (msg, kept) = match self.parked_write(
+        let (msg, kept) = match self.hold_restore_write(
             session,
             dir,
             kind,
@@ -3280,22 +3256,7 @@ impl Hub {
             kept,
             notify,
         ) {
-            Ok(parked) => return parked,
-            Err(back) => back,
-        };
-        // What a restore's end could not store yet goes in first, and this one after it.
-        let (msg, kept) = match self.behind_unparked(
-            session,
-            dir,
-            kind,
-            msg,
-            host_seq,
-            at,
-            stored_only,
-            kept,
-            notify,
-        ) {
-            Ok(behind) => return behind,
+            Ok(held) => return held,
             Err(back) => back,
         };
         self.write_record_locked(session, dir, kind, msg, host_seq, at, kept, notify)
@@ -3727,6 +3688,7 @@ impl Hub {
                 self.subsession_status(&session.id, link, was, status);
             }
             session.mark_waiting(status == SessionStatus::Waiting);
+            self.hosts_follow_status(session, was, status);
             self.append(session, "mux", "status", json!({"status": status.to_string()}));
             self.save_meta(session);
             self.care_status(status);

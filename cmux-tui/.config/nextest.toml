@@ -80,7 +80,7 @@ fork-count-alone = { max-threads = 1 }
 [[profile.default.overrides]]
 filter = '''
 (binary_id(acpmux::startup_load) & test(=a_restart_over_long_chats_loads_within_budget_and_keeps_queues_and_tails))
-| (binary_id(acpmux::claude_auth_env) & test(=a_hung_login_shell_holds_agents_at_most_three_seconds))
+| (binary_id(acpmux::stand_in_tests) & test(=claude_auth_env::a_hung_login_shell_holds_agents_at_most_three_seconds))
 | (binary_id(acpmux::durable_agents) & test(=a_claude_host_with_a_long_backlog_is_adopted_at_once_and_still_moves_its_work))
 | (binary_id(cmux-tui::it) & test(=terminal_host_recovery::close_path::kitty_create::terminals_created_across_kitty_budget_buckets_start_fast_with_kitty_enabled))
 | (binary_id(cmux-tui::it) & test(=terminal_host_recovery::close_path::closing_one_hundred_terminals_updates_the_tree_at_once_and_ends_every_host))
@@ -233,11 +233,11 @@ filter = 'binary_id(acpmux::fuzz_crash_durable)'
 success-output = "final"
 slow-timeout = { period = "60s", terminate-after = 8, grace-period = "5s" }
 
-# The one-helper-per-chat test (acpmux tests/tools_mcp.rs) prints its `tools_mcp measure:` lines
+# The one-helper-per-chat test (acpmux tests/stand_in_tests/tools_mcp.rs) prints its `tools_mcp measure:` lines
 # (RSS and threads of the five per-server processes against the one shared process, Linux) on
 # stderr; a fleet step shows them only when a passing test's output is kept.
 [[profile.ci.overrides]]
-filter = 'binary_id(acpmux::tools_mcp)'
+filter = 'binary_id(acpmux::stand_in_tests) & test(/^tools_mcp::/)'
 success-output = "final"
 
 # The bound test of the journal compaction stages, packs and reads back 1.6

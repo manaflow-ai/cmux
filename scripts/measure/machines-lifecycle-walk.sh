@@ -108,7 +108,7 @@ tree() { local p; for p in \$(pgrep -P "\$1"); do tree "\$p"; echo "\$p"; done; 
 master() { [[ -f "$work/sshd.pid" ]] && cat "$work/sshd.pid"; }
 case "\$1" in
   restore) /usr/sbin/sshd -f "$work/sshd_config" -E "$out/sshd.log" && sleep 0.5 && echo "sshd \$(master)" ;;
-  drop) m=\$(master); [[ -n "\$m" ]] || exit 0; kids=\$(tree "\$m"); kill -KILL \$kids "\$m" 2>/dev/null; rm -f "$work/sshd.pid"; echo "killed \$m \$kids" ;;
+  drop) m=\$(master); [[ -n "\$m" ]] || exit 0; kids=\$(tree "\$m"); kill -KILL \$kids "\$m" 2>/dev/null; rm -f "$work/sshd.pid"; ( trap '' PIPE; echo "killed \$m \$kids" ) || true ;;
   freeze|thaw) m=\$(master); kids=\$(tree "\$m"); sig=STOP; [[ "\$1" == thaw ]] && sig=CONT; [[ -n "\$kids" ]] && kill -\$sig \$kids; echo "\$1 \$kids" ;;
 esac
 CTL

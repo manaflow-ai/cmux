@@ -1,0 +1,131 @@
+{
+  "kind": "connection_window",
+  "version": 1,
+  "description": "Connection ledger for one Mac link over a window (docs/OBSERVABILITY.md, 'Connection ledger'). foreground_ms = up_ms + sum(down_*) + sum(excused_*).",
+  "fields": {
+    "link_id": {
+      "type": "code"
+    },
+    "classifier_version": {
+      "type": "number",
+      "max": 1000
+    },
+    "foreground_ms": {
+      "type": "number",
+      "max": 86400000
+    },
+    "expected_up_ms": {
+      "type": "number",
+      "max": 86400000
+    },
+    "up_ms": {
+      "type": "number",
+      "max": 86400000
+    },
+    "down_service_ms": {
+      "type": "number",
+      "max": 86400000
+    },
+    "down_dial_failed_ms": {
+      "type": "number",
+      "max": 86400000
+    },
+    "down_dropped_ms": {
+      "type": "number",
+      "max": 86400000
+    },
+    "down_unknown_ms": {
+      "type": "number",
+      "max": 86400000
+    },
+    "excused_phone_network_ms": {
+      "type": "number",
+      "max": 86400000
+    },
+    "excused_mac_asleep_ms": {
+      "type": "number",
+      "max": 86400000
+    },
+    "excused_mac_offline_ms": {
+      "type": "number",
+      "max": 86400000
+    },
+    "excused_grace_ms": {
+      "type": "number",
+      "max": 86400000
+    },
+    "reconnects": {
+      "type": "number",
+      "max": 100000
+    },
+    "drops": {
+      "type": "number",
+      "max": 100000
+    },
+    "longest_expected_down_ms": {
+      "type": "number",
+      "max": 86400000
+    },
+    "longest_expected_down_cause": {
+      "type": "code",
+      "values": [
+        "service",
+        "dial_failed",
+        "dropped",
+        "unknown"
+      ]
+    },
+    "dial_error_code": {
+      "type": "code"
+    },
+    "ttu_ms": {
+      "type": "histogram"
+    },
+    "transport": {
+      "type": "code",
+      "values": [
+        "wireguard",
+        "webrtc",
+        "tailscale",
+        "websocket",
+        "unknown"
+      ]
+    },
+    "path": {
+      "type": "code",
+      "values": [
+        "direct",
+        "lan",
+        "tailnet",
+        "turn",
+        "turn_tls",
+        "relay",
+        "unknown"
+      ]
+    },
+    "network": {
+      "type": "code",
+      "values": [
+        "wifi",
+        "cellular",
+        "other",
+        "none"
+      ]
+    },
+    "constrained": {
+      "type": "flag"
+    },
+    "expensive": {
+      "type": "flag"
+    },
+    "vpn": {
+      "type": "flag"
+    },
+    "relay_only": {
+      "type": "flag"
+    },
+    "block_udp": {
+      "type": "flag"
+    }
+  }
+}

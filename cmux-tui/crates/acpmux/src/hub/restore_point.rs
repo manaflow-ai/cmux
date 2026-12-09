@@ -10,7 +10,7 @@
 //! it read to in `restore-point.json`, with the few values that carry across it (the epoch, the
 //! authority, the queue's branch, holds and order, `QueueCarry`). The next load folds only the
 //! records after that seq from those values. Quiet means nothing waited: no queued prompt, no
-//! prompt between the queue and its turn, no open turn, no move, no agent pair, no subagent
+//! prompt between the queue and its turn, no open turn, no move, no agent pair message still held (a point carries those, `QueueCarry`), no subagent
 //! retry, no message copy still to write. Every other part of each fold was empty there, so the
 //! fold of what follows gives what a fold of the whole log gives (`restore_point_tests.rs`
 //! folds both ways).

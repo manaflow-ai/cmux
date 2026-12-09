@@ -84,10 +84,6 @@
       "kind": "publish",
       "why": "publishes the App Store shelf check's Cargo build cache seed from the base"
     },
-    "agent-turn-cloud.yml": {
-      "kind": "publish",
-      "why": "a push of its own file only registers this dispatch-only bench (a probe of a staging Cloud machine); both jobs skip a push"
-    },
     "chief-evals.yml": {
       "kind": "check",
       "why": "Chief evals on the base only: Leo cut its advisory pull request run on 2026-11-24 (#54661, goal ci-runner-min-per-day-50k); a red shows on base"
@@ -95,10 +91,6 @@
     "cloud-devbox-image-rebake.yml": {
       "kind": "publish",
       "why": "rebakes the Cloud devbox image after its inputs land"
-    },
-    "cloud-harness-matrix.yml": {
-      "kind": "publish",
-      "why": "a start matrix on live staging machines, run by its request file, not of the change"
     },
     "cloud-probes.yml": {
       "kind": "publish",
@@ -116,10 +108,6 @@
       "kind": "publish",
       "why": "deletes the production probe account's leftover machines so journey-production has quota room (#70854), not a check of the change"
     },
-    "cloud-journey-teammate.yml": {
-      "kind": "publish",
-      "why": "push-only teammate cloud journey publication/probe; no pull-request verdict"
-    },
     "cmux-machine-channel-cargo-seed.yml": {
       "kind": "publish",
       "why": "publishes a Cargo build cache seed from the base"
@@ -127,6 +115,10 @@
     "cmux-next-hourly-full-tier.yml": {
       "kind": "publish",
       "why": "dispatches full-tier suites on merged commits and reports failures to their owners"
+    },
+    "cmux-next-live-code-seed.yml": {
+      "kind": "publish",
+      "why": "saves the base commit's live code DerivedData seed to the NEXT cache bucket (scripts/live-code/seed.sh); a publish to a live store, no verdict on a change"
     },
     "pinned-files-mirror.yml": {
       "kind": "publish",
@@ -192,6 +184,10 @@
       "kind": "publish",
       "why": "starts the DEV build for a landing"
     },
+    "cmux-next-live-code-seed.yml": {
+      "kind": "publish",
+      "why": "publishes the live code DerivedData seed of the base tip to R2 (next-cache-writer), at most once per 60 min window; a cache seed, not a verdict"
+    },
     "cmux-next-fast-tier-seed.yml": {
       "kind": "publish",
       "why": "seeds the fast tier's cache from the base"
@@ -236,10 +232,6 @@
       "kind": "publish",
       "why": "publishes the cmux-rd GitHub release (tag, archive, checksums, attestation) when the base's cmux-rd-host version changes; a publish, not a verdict on a change"
     },
-    "cmux-rd-windows.yml": {
-      "kind": "check",
-      "why": "cmux-rd Windows build on the base only: Leo cut its advisory pull request run on 2026-11-24 (#54661, goal ci-runner-min-per-day-50k); a red shows on base"
-    },
     "cmux-tui-artifacts.yml": {
       "kind": "publish",
       "why": "publishes the tree and writes its daemon-tests marker that the feat channel requires; the same cmux_next_ daemon tests run on the pull request (ci/steps.toml cmux-next-daemon-tests)"
@@ -274,7 +266,7 @@
     },
     "ios-link-ffi-cache-seed.yml": {
       "kind": "publish",
-      "why": "publishes the base's CmuxMobileLinkFFI.xcframework cache entry and calls ios-fast-verdict-seed.yml to publish hosted verdict DerivedData; the kit's bindings drift check runs on the pull request (cmux-next-ios-kit.yml kit-tests)"
+      "why": "publishes the base's CmuxMobileLinkFFI.xcframework cache entry and runs its seed job to publish hosted verdict DerivedData; the kit's bindings drift check runs on the pull request (cmux-next-ios-kit.yml kit-tests)"
     },
     "ios-internal-nightly-trigger.yml": {
       "kind": "publish",
@@ -308,6 +300,10 @@
       "kind": "publish",
       "why": "a push of its own file only registers this dispatch-only timing of a pull request's app against live staging (#67817); every job skips"
     },
+    "source-cas-cache.yml": {
+      "kind": "publish",
+      "why": "fills the source CAS cache bucket from the base (scripts/ci/source-cas-cache-bucket.py): a publish to a live store, no verdict on a change"
+    },
     "vm-image-rootfs-export.yml": {
       "kind": "publish",
       "why": "a push of its own file only registers this dispatch-only export of a recorded dev VM image (#67575); its job skips"
@@ -319,10 +315,6 @@
     "bench-baselines-nightly.yml": {
       "kind": "publish",
       "why": "records the bench baselines from the base and uploads them to R2; a measurement, not a verdict on a change"
-    },
-    "cloud-mvp-nightly-readback.yml": {
-      "kind": "publish",
-      "why": "a probe of a published NIGHTLY: reads the Auto/Cloud MVP back in the app on the build fleet"
     },
     "acpmux-harness-parity-nightly.yml": {
       "kind": "publish",

@@ -178,7 +178,15 @@ import UIKit
     /// A row whose disclosure changes while a spring runs but that the spring does not lay out
     /// (off screen here) takes its measured height for the new state when the spring ends, not
     /// the height it was held at.
-    @Test func anOffscreenRowChangedDuringASpringTakesItsMeasuredHeight() async throws {
+    ///
+    /// It runs alone (`CMUX_KIT_MEASURED_ALONE=1`, scripts/ci/ios_kit_measured_alone.py): its setup
+    /// scrolls the first group off screen 20 frames after a fold's spring, and in the main pass of a
+    /// whole kit, beside the other `@MainActor` suites, the group was still on screen then, so the
+    /// check never ran (its `#require`, in the kits at cd5435bc and dd35f91a). It passed in the other
+    /// whole kits of T54 and alone (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "scrolls a group off screen after a spring and waits frames: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func anOffscreenRowChangedDuringASpringTakesItsMeasuredHeight() async throws {
         let chat = try await chat()
         defer { chat.window.isHidden = true }
         let layout = chat.list.layout

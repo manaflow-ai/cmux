@@ -15,6 +15,7 @@
 //! (default 3,000) while the coordinator's folder changes every 400 ms, as a busy chat's runners
 //! change it; it counts the directory entries listed per look.
 
+use super::bg_tasks::{BG_KEEP_ENDED, BG_PRUNE_AFTER_MS, BG_PRUNE_SLACK};
 use super::*;
 
 fn cpu_now() -> std::time::Duration {
@@ -168,6 +169,46 @@ fn bg_folder_bench() {
         list() - n
     });
     busy(&hub, &sessions, &dir, env("ACPMUX_BG_BENCH_BUSY_MS", 3_000) as u64, files);
+    // The kept bound (`Hub::bg_prune_ended`): the same list once the folder holds only the
+    // newest `BG_KEEP_ENDED` ended tasks.
+    let removed = hub.bg_prune_ended(&dir, u64::MAX);
+    println!("BG_FOLDER_BENCH pruned removed={removed}");
+    leg("list_after_prune", &list);
+    leg("list_reply_bytes_after_prune", &|| reply(&BgListFilter::default()));
+    drop(held);
+}
+
+/// A folder past the kept bound loses its oldest told, old, ended tasks' files, keeps a
+/// workflow's (`.claim`) and the running ones, and a second pass inside the slack does nothing.
+#[test]
+fn ended_tasks_past_the_bound_are_pruned_oldest_first() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("bg");
+    let ended = BG_KEEP_ENDED + BG_PRUNE_SLACK + 100;
+    let held = fill(&dir, "chat", ended);
+    std::fs::write(dir.join(format!("bg-{:012x}.claim", 0)), b"").unwrap();
+    // A told task that ended a minute ago stays, whatever the count.
+    let fresh = 1;
+    let hub = hub();
+    let now = (ended as u64 + 1) + BG_PRUNE_AFTER_MS;
+    let mut recent = crate::bg_run::read_record(&dir, &format!("bg-{fresh:012x}")).unwrap();
+    recent.ended_at = Some(now - 60_000);
+    crate::bg_run::write_record(&dir, &recent).unwrap();
+    let removed = hub.bg_prune_ended(&dir, now);
+    // `ended - BG_KEEP_ENDED` oldest, less the claimed one; the fresh one sorts newest.
+    assert_eq!(removed, ended - BG_KEEP_ENDED - 1);
+    let has = |n: usize, ext: &str| dir.join(format!("bg-{n:012x}.{ext}")).exists();
+    assert!(has(0, "json") && has(0, "out.0"), "a workflow's task stays");
+    assert!(has(fresh, "json"), "a task that ended within the hour stays");
+    for n in 2..=ended - BG_KEEP_ENDED {
+        for ext in ["json", "out.0", "notified", "lock"] {
+            assert!(!has(n, ext), "bg-{n:012x}.{ext} is pruned");
+        }
+    }
+    for n in ended - BG_KEEP_ENDED + 1..ended + 2 {
+        assert!(has(n, "json"), "bg-{n:012x} is among the newest or running");
+    }
+    assert_eq!(hub.bg_prune_ended(&dir, now), 0, "inside the slack, nothing to do");
     drop(held);
 }
 

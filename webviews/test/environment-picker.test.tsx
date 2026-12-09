@@ -262,6 +262,14 @@ test("a peer's transport reads the same from the relayed reply and the daemon's 
   expect(peerKindsFromStatus(relayedStatus)).toEqual(kinds);
   expect(peerKindsFromStatus(status)).toEqual(kinds);
   expect(peerKindsFromStatus({ peers: [{ name: "bare" }] })).toEqual({ bare: "cloud" });
+  expect(
+    peerKindsFromStatus({
+      peers: [
+        { name: "macbook-pro-189", where: "device", via: "hub", connected: true },
+        { name: "cloud-chats-11", where: "cloud", via: "hub", connected: true },
+      ],
+    }),
+  ).toEqual({ "macbook-pro-189": "ssh", "cloud-chats-11": "cloud" });
 });
 
 test("a peer's connected flag reads the same from the relayed reply and the daemon's own", async () => {
@@ -1531,9 +1539,9 @@ test("three pickers: Other devices counts and opens the person's machines and Cl
   expect(machineButton()).toBeUndefined();
   await openPicker();
   const devices = popoverRows("where").find((row) => row.querySelector('[data-action="otherDevices"]'))!;
-  // gpu-box and the ready Cloud machine can take a chat: the machine list lives in Where (the user,
-  // 2026-11-24: "folder, (local, cloud or autocloud or machine), environment").
-  expect(devices.querySelector(".acpmux-env-count")?.textContent).toBe("2");
+  // gpu-box is the person's one ready device: Cloud machines are counted only when there are none of those
+  // (Austin, 2026-12-07: "these are not my other devices these are all the cloud machines").
+  expect(devices.querySelector(".acpmux-env-count")?.textContent).toBe("1");
   expect(devices.querySelector(".acpmux-env-more-chevron")).not.toBeNull();
   await act(async () => devices.click());
   // Opening picks nothing: the list is the person's own machines, Cloud ones included, ready first,
@@ -1543,9 +1551,19 @@ test("three pickers: Other devices counts and opens the person's machines and Cl
   expect(doc().querySelector(".acpmux-env-popover.acpmux-env-devices .acpmux-env-heading")?.textContent).toBe(
     t("composer.otherDevices"),
   );
-  // Own machines inline; Cloud machines (build-cloud) sit behind the one Agent machines row that opens to the side (#56975).
-  expect(popoverLabels("where")).toEqual(["gpu-box", t("composer.agentMachines"), t("composer.addMachine")]);
-  expect(doc().querySelectorAll(".acpmux-env-popover.acpmux-env-devices [data-section]")).toHaveLength(0);
+  // The person's own machines first, then Cloud machines (build-cloud) under their own heading; the long-down one
+  // under Unavailable (Austin, 2026-12-07: "potentially we want another category for this").
+  expect(popoverLabels("where")).toEqual([
+    "gpu-box",
+    "build-cloud",
+    t("composer.envUnavailableGroup", { n: 1 }),
+    t("composer.addMachine"),
+  ]);
+  expect(
+    [...doc().querySelectorAll(".acpmux-env-popover.acpmux-env-devices [data-section]")].map((row) =>
+      row.getAttribute("data-section"),
+    ),
+  ).toEqual([t("composer.yourDevices"), t("composer.cloudMachines")]);
   await act(async () =>
     popoverRows("where")
       .find((row) => row.textContent?.startsWith("gpu-box"))!
@@ -1618,7 +1636,8 @@ test("Leo's menu: the Where list never searches; Machines… searches only from 
   await press(popover().querySelector("input")!, { key: "Escape" });
   await openMachines();
   expect(popover().classList.contains("acpmux-env-searchless")).toBe(false);
-  expect(popover().querySelector("input")!.getAttribute("placeholder")).toBe(t("composer.environmentSearch"));
+  // Machines, not environments (Austin, 2026-12-07); a list holding saved environments still says environments.
+  expect(popover().querySelector("input")!.getAttribute("placeholder")).toBe(t("composer.machineSearch"));
   await type("box-3");
   expect(labels()).toEqual(["box-3"]);
 });

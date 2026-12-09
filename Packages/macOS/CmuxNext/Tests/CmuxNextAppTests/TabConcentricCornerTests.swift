@@ -176,7 +176,7 @@ import Testing
         for density in [Density.compact, .comfortable] {
             // No `appearance.chromeStyle` (flat, no rounded card: tabs keep the
             // item radius and the hover card takes it), the curved main pane, and Floating Panes.
-            for style in [ChromeStyle?.none, .card, .floating] {
+            for style in [ChromeStyle?.none, .shell, .connectedTabSheet] {
                 load(style, density: density)
                 let scene = Self.scene(tabs: 2, width: 360)
                 defer { scene.window.close() }

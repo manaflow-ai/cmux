@@ -336,11 +336,13 @@ impl Hub {
             signed_out = true;
         }
         // A Codex with no sign-in and no team plane: say so, typed as a sign-in failure, never
-        // codex's bare missing env var (`codex_cloud_auth::explain_missing_key`). Only a Codex
+        // codex's bare missing env var (`codex_cloud_auth::explain_missing_key`) or the model
+        // route's bare 401 (`explain_unauthorized`). Only a Codex
         // session's text names Codex; another harness's stays as it said it (still typed).
         if let Err(e) = &mut result
             && session.read_meta(|m| m.harness.clone()).to_ascii_lowercase().contains("codex")
             && let Some(text) = crate::codex_cloud_auth::explain_missing_key(&e.message)
+                .or_else(|| crate::codex_cloud_auth::explain_unauthorized(&e.message))
         {
             tracing::warn!(session = %session.id, "Codex agent is not signed in");
             e.message = text;
@@ -464,6 +466,11 @@ impl Hub {
                         }
                         if let Some(to) = carried_to() {
                             o.insert("carriedTo".into(), to);
+                        }
+                        // Who or what stopped it (`stop_cause.rs`): "You stopped" is the person's alone.
+                        if stopped {
+                            let cause = self.take_stop_cause(session, turn_id, carries_on);
+                            o.insert("stopCause".into(), Value::from(cause.as_str()));
                         }
                     }
                     self.write_turn_result(session, msg, git);
@@ -739,7 +746,8 @@ impl Hub {
                 "turn_end",
                 json!({"stopReason": stop, "turnId": turn_id, "turnSeq": 0}),
             );
-            let mut msg = json!({"status": "cancelled", "stopReason": stop, "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
+            let cause = self.take_stop_cause(session, turn_id, false);
+            let mut msg = json!({"status": "cancelled", "stopReason": stop, "stopCause": cause.as_str(), "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
             Self::stamp_turn_harness(session, &mut msg);
             self.record_last_turn(session, &msg);
             self.append(session, "mux", "turn_result", msg);

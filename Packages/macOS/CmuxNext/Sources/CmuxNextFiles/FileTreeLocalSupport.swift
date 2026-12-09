@@ -1,9 +1,12 @@
 import CmuxNextCompat
+import Darwin
 public import Foundation
+import os
 
 /// Checked local directory listing, relative path containment, and user-facing error text for the
 /// Files page (`FileTreePageProvider`), kept in the `CmuxNextFiles` domain package.
-public nonisolated enum FileTreeLocalSupport {
+public nonisolated struct FileTreeLocalSupport {
+    public nonisolated init() {}
     /// Inline reads stay below Chromium's 4 MiB page-bridge frame limit; larger files offer Open in Tab.
     public static let maximumInlineBytes = 2 * 1024 * 1024
     private static let maximumInspectedEntries = 4_000
@@ -32,6 +35,19 @@ public nonisolated enum FileTreeLocalSupport {
     public enum PathError: Error, Sendable, Equatable {
         case missing
         case outsideRoot
+    }
+
+    public enum MkdirError: Error, Sendable, Equatable {
+        case alreadyExists
+        case failed
+    }
+
+    private static let maximumGitStatusEntries = 2_000
+    private static let maximumGitOutputBytes = 2 * 1024 * 1024
+
+    private struct ActiveProcess: Sendable {
+        var pid: Int32?
+        var cancelled = false
     }
 
     /// Resolves `path` ('/'-separated, "" for root) inside `folder`, running local symlink checks off main.
@@ -106,7 +122,188 @@ public nonisolated enum FileTreeLocalSupport {
         }
     }
 
+    /// Returns whether `url` exists on disk as a readable directory (and not an app/package bundle).
+    public static func isDirectory(_ url: URL) async -> Bool {
+        let task = Task.detached(priority: .userInitiated) { () -> Bool in
+            if Task.isCancelled { return false }
+            guard let values = try? url.blockingResourceValues(forKeys: [.isDirectoryKey, .isPackageKey]),
+                  values.isDirectory == true, values.isPackage != true else {
+                return false
+            }
+            return FileManager.checked.isReadableFile(atPath: url.path)
+        }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Creates a local directory off the main actor without creating missing intermediates.
+    public static func createDirectory(_ directory: URL) async throws {
+        let task = Task.detached(priority: .userInitiated) {
+            do {
+                try FileManager.checked.createDirectory(at: directory, withIntermediateDirectories: false, attributes: nil)
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError {
+                throw MkdirError.alreadyExists
+            } catch {
+                throw MkdirError.failed
+            }
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Returns an inline `data:` URL for a local image file up to `maxBytes`, or `nil` for non-images or oversized files.
+    public static func imageDataURL(for file: URL, maxBytes: Int = maximumInlineBytes) async -> String? {
+        guard let mime = imageMimeType(for: file.pathExtension) else { return nil }
+        let task = Task.detached(priority: .userInitiated) { () -> String? in
+            if Task.isCancelled { return nil }
+            guard let size = try? file.blockingResourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  size > 0, size <= maxBytes else {
+                return nil
+            }
+            guard let data = try? Data(blockingContentsOf: file), data.count <= maxBytes else { return nil }
+            return "data:\(mime);base64,\(data.base64EncodedString())"
+        }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    private static func imageMimeType(for ext: String) -> String? {
+        switch ext.lowercased() {
+        case "png": "image/png"
+        case "jpg", "jpeg": "image/jpeg"
+        case "gif": "image/gif"
+        case "webp": "image/webp"
+        case "svg": "image/svg+xml"
+        case "ico": "image/x-icon"
+        case "bmp": "image/bmp"
+        case "avif": "image/avif"
+        default: nil
+        }
+    }
+
+    /// Reads local git working-tree status badges relative to `folder` (`M`, `U`, `A`, `D`, `R`), returning `{}` outside a git repo.
+    public static func gitStatus(in folder: URL) async -> [String: String] {
+        let active = OSAllocatedUnfairLock(initialState: ActiveProcess())
+        let task = Task.detached(priority: .utility) { () -> [String: String] in
+            if Task.isCancelled { return [:] }
+            guard let prefixData = runGit(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", folder.path, "rev-parse", "--show-prefix"], active: active) else { return [:] }
+            if Task.isCancelled { return [:] }
+            let rawPrefix = String(decoding: prefixData, as: UTF8.self).trimmingCharacters(in: .newlines)
+            let prefix = rawPrefix.isEmpty ? "" : (rawPrefix.hasSuffix("/") ? rawPrefix : rawPrefix + "/")
+            guard let statusData = runGit(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", folder.path, "status", "--porcelain=v1", "-z", "--untracked-files=normal"], active: active) else { return [:] }
+            return parseGitStatusZ(statusData, strippingPrefix: prefix)
+        }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+            let pid = active.withLock { state -> Int32? in
+                state.cancelled = true
+                let running = state.pid
+                state.pid = nil
+                return running
+            }
+            if let pid, pid > 0 { _ = kill(pid, SIGTERM) }
+        }
+    }
+
+    private static func runGit(_ arguments: [String], active: OSAllocatedUnfairLock<ActiveProcess>) -> Data? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = arguments
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = FileHandle.nullDevice
+        let shouldStart = active.withLock { !$0.cancelled }
+        guard shouldStart else { return nil }
+        do {
+            try process.blockingRun()
+        } catch {
+            return nil
+        }
+        let pid = process.processIdentifier
+        let cancelledDuringLaunch = active.withLock { state -> Bool in
+            if state.cancelled { return true }
+            state.pid = pid
+            return false
+        }
+        if cancelledDuringLaunch {
+            process.terminate()
+            process.blockingWaitUntilExit()
+            return nil
+        }
+        var data = Data()
+        while data.count < maximumGitOutputBytes {
+            guard let chunk = try? out.fileHandleForReading.blockingRead(upToCount: min(65_536, maximumGitOutputBytes - data.count)),
+                  !chunk.isEmpty else { break }
+            data.append(chunk)
+        }
+        let hitCap = data.count >= maximumGitOutputBytes
+        active.withLock { state in
+            if state.pid == pid { state.pid = nil }
+        }
+        if hitCap, process.isRunning {
+            try? out.fileHandleForReading.close()
+            process.terminate()
+        }
+        process.blockingWaitUntilExit()
+        if process.terminationStatus == 0 { return data }
+        if hitCap, let lastNul = data.lastIndex(of: 0) { return data[...lastNul] }
+        return nil
+    }
+
+    private static func parseGitStatusZ(_ data: Data, strippingPrefix prefix: String) -> [String: String] {
+        guard !data.isEmpty else { return [:] }
+        let tokens = data.split(separator: 0, omittingEmptySubsequences: false)
+        var statuses: [String: String] = [:]
+        var index = 0
+        while index < tokens.count && statuses.count < maximumGitStatusEntries {
+            let slice = tokens[index]
+            index += 1
+            guard slice.count >= 4 else { continue }
+            let start = slice.startIndex
+            let x = slice[start]
+            let y = slice[start + 1]
+            let sep = slice[start + 2]
+            guard sep == 0x20 else { continue }
+            let rawPath = String(decoding: slice[(start + 3)...], as: UTF8.self)
+            let isRenameOrCopy = x == 0x52 || x == 0x43 || y == 0x52 || y == 0x43 // 'R' or 'C'
+            if isRenameOrCopy { index += 1 }
+            if x == 0x21 && y == 0x21 { continue } // '!!' ignored
+            let badge: String
+            if x == 0x3F && y == 0x3F { badge = "U" } // '??'
+            else if x == 0x52 || y == 0x52 { badge = "R" } // 'R'
+            else if x == 0x44 || y == 0x44 { badge = "D" } // 'D'
+            else if x == 0x41 || y == 0x41 { badge = "A" } // 'A'
+            else { badge = "M" }
+            var relative = rawPath
+            if !prefix.isEmpty {
+                guard relative.hasPrefix(prefix) else { continue }
+                relative = String(relative.dropFirst(prefix.count))
+            }
+            while relative.hasSuffix("/") { relative.removeLast() }
+            guard !relative.isEmpty else { continue }
+            statuses[relative] = badge
+        }
+        return statuses
+    }
+
     public static func userMessage(for error: any Error, fallback: String) -> String {
+        if let mkdirError = error as? MkdirError {
+            switch mkdirError {
+            case .alreadyExists: return "A folder with that name already exists."
+            case .failed: return fallback
+            }
+        }
         if let openError = error as? FileOpenFailure {
             switch openError {
             case .notFound: return "The file no longer exists."

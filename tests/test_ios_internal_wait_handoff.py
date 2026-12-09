@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""scripts/ci/ios_internal_wait_handoff.py: the INTERNAL signer starts with the run and waits for the
-archive job's hand-off artifact (not the job's end), reading only this run's artifact list, never the
+"""scripts/ci/ios_internal_wait_handoff.py: the signer starts after the archive job and waits for the
+archive job's hand-off artifact and the note's, reading only this run's artifact list, never the
 REST job list (run 46284261962, 2026-11-29: 20 min of HTTP 403 after the hand-off). It fails fast on the
 archive's failure marker and gives the What to Test note a bounded grace (runs 46232340084, 46233472511)."""
 from __future__ import annotations
@@ -129,6 +129,32 @@ class WaitHandoff(unittest.TestCase):
             {"name": "archive", "size": "262144000"}, {"name": "note", "size": {"value": "12"}},
             {"name": "note", "size": "0"}, {"name": "empty"}]}
         self.assertEqual(api.listed(), {"archive": 262144000, "note": 12, "empty": 0})
+
+
+class SignersStartAfterTheArchive(unittest.TestCase):
+    """A signer that started with the run held a paid Mac idle through the archive build (528 s and 656 s,
+    jobs 146323554333, 146342343518): every workflow that runs this wait needs the archive job, and the
+    wait's bound covers the note's grace, not the archive build."""
+
+    def test_every_waiting_signer_needs_the_archive(self):
+        import re
+        flows = [p for p in sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+                 if "scripts/ci/ios_internal_wait_handoff.py', '--deadline-minutes" in p.read_text()]
+        self.assertGreaterEqual(len(flows), 3)
+        for flow in flows:
+            body = flow.read_text().split("\njobs:\n", 1)[1]
+            parts = re.split(r"(?m)^  ([A-Za-z][\w-]*):\n", body)
+            jobs = dict(zip(parts[1::2], parts[2::2]))
+            for name, job in jobs.items():
+                if "scripts/ci/ios_internal_wait_handoff.py', '--deadline-minutes" not in job:
+                    continue
+                head = job.split("\n    steps:\n", 1)[0]
+                needs = re.search(r"(?m)^    needs: (.+)$", head)
+                with self.subTest(flow=flow.name, job=name):
+                    self.assertIsNotNone(needs)
+                    self.assertIn("archive", re.findall(r"[\w-]+", needs.group(1)))
+                    self.assertIn("needs.archive.result == 'success'", head)
+                    self.assertNotIn("'--deadline-minutes', '88'", job)
 
 
 if __name__ == "__main__":

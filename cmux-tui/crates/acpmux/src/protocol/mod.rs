@@ -44,7 +44,7 @@ pub const IR_VERSION: &str = "1";
 /// Additive changes are announced by `features` and `capabilities` instead. A peer that sends no
 /// `abi` is read as 0 ([`peer_abi`]): an older build that degrades, never an error.
 /// `protocol::tests::abi_is_the_compat_files_newest_revision` keeps the two equal.
-pub const ABI: u32 = 4;
+pub const ABI: u32 = 5;
 
 /// The ABI a peer's initialize reply or hello names in `_meta.acpmux.abi`; 0 when it names none
 /// (a build from before the field), so callers degrade instead of failing.
@@ -318,7 +318,6 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_TEAM_AUDIT, Request),
         untyped(method::MUX_WORKSPACE_PURGE, Request),
         untyped(method::MUX_REVIEW_QUEUE, Request),
-        untyped(method::MUX_REVIEW_BRIEF, Request),
         untyped(method::MUX_REVIEW_VERDICT, Request),
         untyped(method::MUX_AUDIT, Request),
         untyped(method::MUX_GITHUB_ACTION, Request),
@@ -453,6 +452,7 @@ pub fn registry() -> Vec<MethodDecl> {
         keyed::<params::WarmParams>(method::MUX_WARM, Request),
         keyed::<params::PrewarmParams>(method::MUX_PREWARM, Request),
         keyed::<params::StartModeParams>(method::MUX_START_MODE, Request),
+        untyped(method::MUX_PICK_NEXT, Request),
         keyed::<params::QueueRemoveParams>(method::MUX_QUEUE_REMOVE, Request),
         keyed::<params::QueueEditParams>(method::MUX_QUEUE_EDIT, Request),
         keyed::<params::QueueApproveParams>(method::MUX_QUEUE_APPROVE, Request),

@@ -189,6 +189,10 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
              {{workspace}}. Several opens with where: right share one column. To make an \
              existing column sticky: column_update {{screen, column, dock: true, edge}} \
              (column: its column_id in screen_layout_export).\n\
+             - render {{html, title?, id?}}: show a self-contained HTML page live as a card above \
+             your answer (inline styles/scripts, --cmux-* theme vars; add action buttons with \
+             <button data-cmux-run='...'> or <button data-cmux-open='...'> — cmux always confirms \
+             natively before running).\n\
              - workspace_status_set {{workspace, key, text}} (a sidebar status pill); \
              workspace_status_clear {{workspace, key}} removes it (an empty text leaves an empty \
              pill); \
@@ -645,6 +649,9 @@ fn exec_mode(
                 let drawn = match &request {
                     Request::Call { name, arguments } if name.as_str() == WRAP_UP => {
                         acpmux::acpmux_mcp::wrap_up_box(&Value::Object(arguments.clone()))
+                    }
+                    Request::Call { name, arguments } if name.as_str() == super::render_tool::NAME => {
+                        super::render_tool::shown(arguments)
                     }
                     _ => None,
                 };

@@ -76,6 +76,7 @@ pub(super) const METHODS: &[&str] = &[
     method::MUX_HARNESS_UPDATE_PREPARE,
     method::MUX_HARNESS_UPDATE,
     method::MUX_SESSIONS_RESTART_HARNESS,
+    method::MUX_PICK_NEXT,
 ];
 
 pub(super) async fn handle(
@@ -84,6 +85,10 @@ pub(super) async fn handle(
     m: &str,
     params: &Value,
 ) -> Result<Value, RpcError> {
+    // Pure, per daemon: the model picker's next pick (`pick_rule.rs`); it runs nothing.
+    if m == method::MUX_PICK_NEXT {
+        return hub.next_pick(params);
+    }
     if matches!(m, method::MUX_HARNESS_UPDATE_PLAN | method::MUX_HARNESS_UPDATE_PREPARE) {
         if origin != Origin::Local {
             return Err(RpcError::invalid_params("harness_update_plan.not_trusted"));
@@ -486,6 +491,19 @@ pub(super) fn watch_note(conn: &super::Conn, note: Value) {
     } else if !conn.origin.web_class() && conn.client_features.hears_any(&[START_MODE]) {
         conn.send(&crate::rpc::Message::notification(method::MUX_START_MODE_CHANGED, json!({})));
     }
+}
+
+/// Whether `a` and `b` are notes of one kind of the harness feed
+/// (`Hub::subscribe_harness_changes`): a model connections note, a start mode change, or
+/// `_acpmux/harnesses_changed`. A later note of a kind carries the whole state, so a page that
+/// was hidden hears only the latest. Peer state notes ride their own feed (`peer_states.rs`).
+pub(super) fn same_note_kind(a: &Value, b: &Value) -> bool {
+    let kind = |note: &Value| {
+        [super::connections::CONNECTIONS_NOTE, crate::hub::start_mode::START_MODE_NOTE]
+            .iter()
+            .position(|key| note.get(*key).is_some())
+    };
+    kind(a) == kind(b)
 }
 
 /// An optional list of ids in `params[key]` (`restart_harness`'s filters): None when absent.

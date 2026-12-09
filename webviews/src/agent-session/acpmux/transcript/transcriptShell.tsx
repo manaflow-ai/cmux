@@ -29,9 +29,10 @@ import {
 } from "./TranscriptShellParts";
 import { type ScrollAnchor } from "./scrollAnchors";
 import { THREAD_TOP } from "./RowFrame";
-import { WaitSpinner } from "../conversation/WaitSpinner";
+import { PaneMark } from "../PaneMark";
 import { PANE_MARK_DELAY_MS } from "../paneLoadingTiming";
-import { OLDER_SPINNER_BOX, OlderLoadingMark, showsOlderLoadingMark } from "./OlderLoadingMark";
+import { OlderLoadingMark } from "./OlderLoadingMark";
+import { OLDER_SPINNER_BOX, showsOlderLoadingMark } from "./olderLoadingMarkModel";
 
 type MinimapProps = React.ComponentProps<typeof ThreadMinimap>;
 
@@ -306,9 +307,7 @@ export function drawTranscriptShell({
                     chat whose rows come in quickly never flashes one (Leo, 2026-12-01: "not flicker the
                     spinner like that. Just show what should be there"). */}
                 {loading && rows.length === 0 && (
-                  <output className="acpmux-transcript-loading" aria-label={t("transcript.loading")}>
-                    <WaitSpinner size={20} loading delayMs={PANE_MARK_DELAY_MS} />
-                  </output>
+                  <PaneMark label={t("transcript.loading")} delayMs={PANE_MARK_DELAY_MS} />
                 )}
                 {/* Older history still to load: a spinner just above the first loaded row, in the room held
                     for that history, shown only when scrolled up so a short/collapsed live tail never floats
@@ -341,11 +340,7 @@ export function drawTranscriptShell({
               </div>
             </TranscriptContext>
           </div>
-          {openHeld && (
-            <output className="acpmux-transcript-loading" aria-label={t("transcript.loading")}>
-              <WaitSpinner size={20} loading delayMs={PANE_MARK_DELAY_MS} />
-            </output>
-          )}
+          {openHeld && <PaneMark label={t("transcript.loading")} delayMs={PANE_MARK_DELAY_MS} />}
           {afterLatest && (
             <div
               className="acpmux-transcript-after-latest"

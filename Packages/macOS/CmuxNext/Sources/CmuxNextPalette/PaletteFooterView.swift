@@ -1,0 +1,291 @@
+import AppKit
+import CmuxNextDesign
+
+/// One scope hint of the empty root's foot: the prefix that enters the scope ("@") and its short title ("Tabs").
+struct PaletteFooterHint: Equatable {
+    let prefix: String
+    let title: String
+}
+
+/// The foot, as Yab's (yab-palette-spec.md 6), Raycast's action bar: the current page on the left; on the right one
+/// pill, 34 pt high and 8 from the card's right and bottom edges, with its buttons touching: the selected row's
+/// primary action and ↩ (strong), the row's close command and ⌘W (when it has one), and "Actions" and ⌘K. The pill
+/// steps aside while the Actions panel is up, which takes its place. Every part is clickable.
+final class PaletteFooterView: NSView {
+    var onPrimary: (() -> Void)?
+    var onActions: (() -> Void)?
+    var onClose: (() -> Void)?
+    /// A click on footer segment `index` (`PalettePageSpec.crumbs`).
+    var onCrumb: ((Int) -> Void)?
+    private var crumbs: [(button: PaletteClickView, label: NSTextField)] = []
+
+    private let pageIcon = NSImageView()
+    private let pageLabel = PaletteText.label(PaletteLayout.rowFont, tone: .secondary)
+    /// The scope hints, one line drawn in two inks (``hintText``), a size under the rows.
+    private let hintsLabel = PaletteText.label(PaletteLayout.headerFont, tone: nil)
+    private var hints: [PaletteFooterHint] = []
+    private let primaryButton = PaletteClickView()
+    private let primaryLabel = PaletteText.label(PaletteLayout.rowFont, tone: nil)
+    private let primaryKeys = PaletteKeycapsView()
+    private let actionsButton = PaletteClickView()
+    private let actionsLabel = PaletteText.label(PaletteLayout.rowFont, tone: nil)
+    private let actionsKeys = PaletteKeycapsView()
+    private let closeButton = PaletteClickView()
+    private let closeLabel = PaletteText.label(PaletteLayout.rowFont, tone: nil)
+    private let closeKeys = PaletteKeycapsView()
+    /// The pill behind the buttons: Yab's Liquid Glass capsule (`FieldGlass(shape: Capsule())`), on the card's own
+    /// glass, with Raycast's lift and rim over it (`fillPill`, Lucas 2026-12-08: "more like liquid glass"; glass on
+    /// glass alone read flat on a dark card). Under Reduce Transparency the theme's hover fill with a hairline rim.
+    private let glassPill = Glass.makePanel(style: .regular, cornerRadius: PaletteLayout.footPillHeight / 2) // radius-allow: Yab's foot capsule
+    private let fillPill = NSView()
+    /// The pill's 1 pt rim and its outer hairline, two layers over the lift so the hairline draws on top: Raycast's
+    /// rim is two-toned, a bright outer pixel over a softer inner one, which reads as Liquid Glass's edge catching
+    /// the light. (A layer's own border would draw over its sublayers and hide the hairline.)
+    private let rim = CALayer()
+    private let outerRim = CALayer()
+    private var pill: NSView { ReduceTransparency.shared.isEnabled ? fillPill : glassPill }
+    private var menuOpen = false
+    /// The glass pill's lift, rim and outer hairline: the ink at these alphas. Raycast's foot on a 2x capture
+    /// (Lucas 2026-12-08: "more like raycast, with the liquid glass"): the pill 14 levels over the card, its rim 30
+    /// and its outer pixel 44; the old 4.5 % and 8 % gave 9 and 18.
+    static let pillLift: CGFloat = 0.07
+    static let pillRim: CGFloat = 0.14
+    static let pillOuterRim: CGFloat = 0.1
+
+    /// How far the pill ends from the foot's right edge: the Actions panel anchors its right edge there.
+    static var pillTrailing: CGFloat { PaletteLayout.footInset }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        closeKeys.keycaps = ["⌘", "W"]
+        closeButton.onClick = { [weak self] in self?.onClose?() }
+        closeButton.addSubview(closeLabel)
+        closeButton.addSubview(closeKeys)
+        closeButton.isHidden = true
+        primaryKeys.keycaps = ["↩"]
+        actionsKeys.keycaps = ["⌘", "K"]
+        actionsLabel.stringValue = PaletteStrings.actions
+        glassPill.translatesAutoresizingMaskIntoConstraints = true
+        fillPill.wantsLayer = true
+        fillPill.layer?.addSublayer(rim)
+        fillPill.layer?.addSublayer(outerRim)
+        addSubview(glassPill)
+        addSubview(fillPill)
+        primaryButton.onClick = { [weak self] in self?.onPrimary?() }
+        actionsButton.onClick = { [weak self] in self?.onActions?() }
+        primaryButton.addSubview(primaryLabel)
+        primaryButton.addSubview(primaryKeys)
+        actionsButton.addSubview(actionsLabel)
+        actionsButton.addSubview(actionsKeys)
+        for button in [primaryButton, closeButton, actionsButton] {
+            button.highlightsOnHover = true
+            button.setAccessibilityElement(true)
+            button.setAccessibilityRole(.button)
+        }
+        [pageIcon, pageLabel, hintsLabel, closeButton, primaryButton, actionsButton].forEach(addSubview)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// `menuOpen`: the Actions panel is up over the pill, so the pill and its buttons step aside.
+    /// `hints`: the empty root's scope hints, drawn in place of `pageTitle`.
+    func update(pageTitle: String, pageSymbol: String, primaryTitle: String?, actionsEnabled: Bool, closeTitle: String? = nil,
+                crumbs titles: [String] = [], hints: [PaletteFooterHint] = [], menuOpen: Bool = false) {
+        if titles != crumbs.map(\.label.stringValue) { setCrumbs(titles) }
+        self.menuOpen = menuOpen
+        self.hints = titles.isEmpty ? hints : []
+        hintsLabel.isHidden = self.hints.isEmpty
+        pageLabel.isHidden = !titles.isEmpty || !self.hints.isEmpty
+        closeLabel.stringValue = closeTitle ?? ""
+        closeButton.isHidden = closeTitle == nil || menuOpen
+        pageIcon.image = pageSymbol.isEmpty ? nil : PaletteText.symbol(pageSymbol, size: Metrics.smallIconSize)
+        pageIcon.isHidden = pageSymbol.isEmpty
+        pageLabel.stringValue = pageTitle
+        primaryLabel.stringValue = primaryTitle ?? ""
+        primaryLabel.lineBreakMode = .byTruncatingMiddle
+        primaryButton.isHidden = primaryTitle == nil || menuOpen
+        actionsButton.isHidden = menuOpen
+        actionsButton.alphaValue = actionsEnabled ? 1 : 0.4
+        primaryButton.setAccessibilityLabel(primaryTitle)
+        closeButton.setAccessibilityLabel(closeTitle)
+        actionsButton.setAccessibilityLabel(PaletteStrings.actions)
+        needsLayout = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let hairline = 1 / max(window?.backingScaleFactor ?? 2, 1)
+        let opaque = ReduceTransparency.shared.isEnabled
+        glassPill.isHidden = menuOpen || opaque
+        fillPill.isHidden = menuOpen
+        for keys in [primaryKeys, closeKeys, actionsKeys] { keys.outlined = !opaque }
+        performWithTheme {
+            pageIcon.contentTintColor = Palette.textSecondary
+            glassPill.tintColor = GlassLevel.chrome.tint(Palette.glassTint)
+            // Set without implicit animations: the rim layers are not a view's own layers, so a change would
+            // fade in over a quarter second each time the palette opens.
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if opaque {
+                fillPill.layer?.backgroundColor = Palette.hoverFill.cgColor
+                rim.borderColor = Palette.separator.cgColor
+                rim.borderWidth = hairline
+                outerRim.borderWidth = 0
+            } else {
+                // Raycast's foot pill on its dark card: a lift over the glass, a 1 pt rim all round, and a brighter
+                // outer hairline on the rim's outside pixel.
+                fillPill.layer?.backgroundColor = Palette.textPrimary.withAlphaComponent(Self.pillLift).cgColor
+                rim.borderColor = Palette.textPrimary.withAlphaComponent(Self.pillRim).cgColor
+                rim.borderWidth = 1
+                outerRim.borderColor = Palette.textPrimary.withAlphaComponent(Self.pillOuterRim).cgColor
+                outerRim.borderWidth = hairline
+            }
+            CATransaction.commit()
+            if !hints.isEmpty {
+                // Set only on a change: a text field's value set on every pass asks for another one.
+                let font = PaletteLayout.headerFont, text = Self.hintText(hints)
+                if hintsLabel.font != font { hintsLabel.font = font }
+                if !hintsLabel.attributedStringValue.isEqual(to: text) { hintsLabel.attributedStringValue = text }
+            }
+            // The primary action is strong (the ink); the others the ink at 0.72, as Yab's foot buttons.
+            primaryLabel.textColor = Palette.textPrimary
+            closeLabel.textColor = Palette.textPrimary.withAlphaComponent(0.72)
+            actionsLabel.textColor = Palette.textPrimary.withAlphaComponent(0.72)
+        }
+        let padding = PaletteLayout.horizontalPadding
+        let midY = bounds.midY
+        let iconBox = Metrics.smallIconSize + Metrics.space1 * 2
+        pageIcon.frame = NSRect(x: padding, y: midY - iconBox / 2, width: iconBox, height: iconBox)
+        let pillHeight = PaletteLayout.footPillHeight
+        let pillPadding = PaletteLayout.footPillPadding
+        let pillRight = bounds.maxX - Self.pillTrailing
+        var right = pillRight - pillPadding
+        let buttonHeight = max(0, pillHeight - pillPadding * 2)
+        if !actionsButton.isHidden {
+            right = layoutButton(actionsButton, label: actionsLabel, keys: actionsKeys, right: right, height: buttonHeight)
+        }
+        if !closeButton.isHidden {
+            right = layoutButton(closeButton, label: closeLabel, keys: closeKeys, right: right, height: buttonHeight)
+        }
+        if !primaryButton.isHidden {
+            right = layoutButton(primaryButton, label: primaryLabel, keys: primaryKeys, right: right, height: buttonHeight)
+        }
+        var leftEnd = bounds.maxX - padding
+        if !pill.isHidden {
+            let pillLeft = right - pillPadding
+            let frame = pixelAligned(NSRect(x: pillLeft, y: midY - pillHeight / 2, width: pillRight - pillLeft, height: pillHeight))
+            glassPill.frame = frame
+            fillPill.frame = frame
+            // A capsule (radius-allow: Yab's foot pill, concentric with its capsule buttons).
+            glassPill.cornerRadius = frame.height / 2
+            fillPill.layer?.cornerRadius = frame.height / 2
+            fillPill.layer?.cornerCurve = .continuous
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for layer in [rim, outerRim] {
+                layer.frame = fillPill.bounds
+                layer.cornerRadius = frame.height / 2
+                layer.cornerCurve = .continuous
+            }
+            CATransaction.commit()
+            leftEnd = pill.frame.minX - Metrics.space4
+        }
+        let labelX = pageIcon.isHidden ? padding - PaletteText.textInset(pageLabel) : pageIcon.frame.maxX + Metrics.space3
+        let height = PaletteText.height(pageLabel)
+        pageLabel.frame = pixelAligned(NSRect(x: labelX, y: PaletteText.capCenteredY(pageLabel, height: height, midY: midY),
+                                              width: max(0, leftEnd - labelX), height: height))
+        if !crumbs.isEmpty { layoutCrumbs(from: labelX, to: leftEnd) }
+        if !hints.isEmpty {
+            let hintsX = padding - PaletteText.textInset(hintsLabel)
+            let hintsHeight = PaletteText.height(hintsLabel)
+            hintsLabel.frame = pixelAligned(NSRect(x: hintsX, y: PaletteText.capCenteredY(hintsLabel, height: hintsHeight, midY: midY),
+                                                   width: max(0, leftEnd - hintsX), height: hintsHeight))
+        }
+    }
+
+    /// "@ Tabs  # Workspaces  …" as the foot draws it (Lucas 2026-12-07: "more concise; colours and font sizes"):
+    /// each prefix in the medium face and the secondary ink, as a key to type, its title in the regular face and the
+    /// tertiary ink, 4 pt apart; 14 pt between hints. Built in `layout` (inside `performWithTheme`), so the inks follow
+    /// the theme. theme-scoped: called inside `performWithTheme`.
+    static func hintText(_ hints: [PaletteFooterHint]) -> NSAttributedString {
+        let titleFont = PaletteLayout.headerFont, prefixFont = PaletteLayout.emphasized(titleFont.pointSize)
+        // Each gap rides on a real space, so the line still reads "@ Tabs # Workspaces" to VoiceOver and a copy.
+        let space = (" " as NSString).size(withAttributes: [.font: titleFont]).width
+        func gap(_ width: CGFloat) -> NSAttributedString {
+            NSAttributedString(string: " ", attributes: [.font: titleFont, .kern: PaletteLayout.length(width) - space])
+        }
+        let text = NSMutableAttributedString()
+        for (index, hint) in hints.enumerated() {
+            if index > 0 { text.append(gap(14)) }
+            text.append(NSAttributedString(string: hint.prefix, attributes: [.font: prefixFont, .foregroundColor: Palette.textSecondary]))
+            text.append(gap(4))
+            text.append(NSAttributedString(string: hint.title, attributes: [.font: titleFont, .foregroundColor: Palette.textTertiary]))
+        }
+        return text
+    }
+
+    private func setCrumbs(_ titles: [String]) {
+        crumbs.forEach { $0.button.removeFromSuperview() }
+        crumbs = titles.enumerated().map { index, title in
+            let button = PaletteClickView()
+            let label = PaletteText.label(PaletteLayout.rowFont, tone: index == titles.count - 1 ? .primary : .secondary)
+            label.stringValue = index == 0 ? title : "\u{203A} " + title
+            button.addSubview(label)
+            button.onClick = { [weak self] in self?.onCrumb?(index) }
+            button.setAccessibilityRole(.button)
+            button.setAccessibilityLabel(title)
+            addSubview(button)
+            return (button, label)
+        }
+    }
+
+    /// The segments left to right from `x`; leading ones hide when the
+    /// path is wider than `right` (the folder shown stays visible).
+    private func layoutCrumbs(from x: CGFloat, to right: CGFloat) {
+        let widths = crumbs.map { PaletteText.fittingWidth($0.label) + Metrics.space2 }
+        var first = 0
+        while first < crumbs.count - 1, widths[first...].reduce(0, +) > right - x { first += 1 }
+        var left = x
+        for (index, crumb) in crumbs.enumerated() {
+            crumb.button.isHidden = index < first
+            guard index >= first else { continue }
+            let height = PaletteText.height(crumb.label)
+            let y = PaletteText.capCenteredY(crumb.label, height: height, midY: bounds.midY)
+            crumb.button.frame = pixelAligned(NSRect(x: left, y: y, width: widths[index], height: height))
+            crumb.label.frame = crumb.button.bounds
+            left += widths[index]
+        }
+    }
+
+    /// One pill button ending at `right`, `height` tall on the foot's middle: 14 before its words, 6 from the words
+    /// to its plates, 5 after them (7 from the pill's round end for the last button). The label's capitals and the
+    /// plates' legends center on the foot's middle, so every button shares one center line at every text size
+    /// (#48512). Returns the button's left edge.
+    private func layoutButton(_ button: NSView, label: NSTextField, keys: PaletteKeycapsView, right: CGFloat, height: CGFloat) -> CGFloat {
+        let midY = bounds.midY
+        let inset = PaletteText.textInset(label)
+        // A Return label naming a long row truncates rather than pushing the page title out.
+        let labelSize = NSSize(width: min(PaletteText.fittingWidth(label), bounds.width * 0.45), height: PaletteText.height(label))
+        let keySize = keys.intrinsicContentSize
+        let leading = PaletteLayout.footButtonLeading
+        let trailing = keySize.width > 0 ? PaletteLayout.footKeysTrailing : PaletteLayout.footButtonTrailing
+        let wordsToKeys = keySize.width > 0 ? PaletteLayout.footWordsToKeys : 0
+        let textWidth = max(0, labelSize.width - inset * 2)
+        let width = leading + textWidth + wordsToKeys + keySize.width + trailing
+        button.frame = pixelAligned(NSRect(x: right - width, y: midY - height / 2, width: width, height: height))
+        let bottom = button.frame.minY
+        let labelY = PaletteText.capCenteredY(label, height: labelSize.height, midY: midY)
+        label.frame = button.pixelAligned(NSRect(x: leading - inset, y: labelY - bottom, width: labelSize.width, height: labelSize.height))
+        keys.frame = button.pixelAligned(NSRect(x: leading + textWidth + wordsToKeys, y: midY - keySize.height / 2 - bottom,
+                                                width: keySize.width, height: keySize.height))
+        // The legends center on the foot's middle, not on the snapped frame's (PaletteKeycapsView.legendMidY).
+        keys.legendMidY = keys.convert(NSPoint(x: 0, y: midY), from: self).y
+        return button.frame.minX
+    }
+}

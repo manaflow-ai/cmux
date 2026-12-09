@@ -87,3 +87,66 @@ test("with no chat starting and no session, the pick is refused", async () => {
     ),
   ).rejects.toThrow("no effort option");
 });
+
+// Lawrence 2026-12-06, on a New Tab: "did you just remove opus ultracode?? we need it". A held
+// Ultracode is no level Claude Code's effort option lists (it is a value that option takes beside its
+// own Ultracode switch), so the start dropped it and the chat ran at the model's start level.
+function opening(options: object[]) {
+  const store = new HarnessSwitch();
+  store.setHandlers({ notice: () => undefined } as never);
+  const written: string[] = [];
+  let open: (id: string) => void = () => undefined;
+  let opened = false;
+  store.connect({
+    turnRunning: () => false,
+    shown: () => (opened ? { sessionId: "s1", model: "claude-opus-5-5", configOptions: options } : undefined),
+    create: () => new Promise<string>((resolve) => (open = resolve)),
+    leave: () => undefined,
+    open: async (sessionId: string) => sessionId,
+    send: async () => undefined,
+    setModel: async () => undefined,
+    setMode: async () => undefined,
+    setConfig: async (configId: string, value: string) => {
+      written.push(`${configId}=${value}`);
+    },
+    discard: () => undefined,
+    prewarm: () => undefined,
+    prewarmSupported: () => false,
+  } as never);
+  const started = store.switchTo("claude", "/Users/dev", { model: "claude-opus-5-5", options: { effort: "ultracode" } });
+  return {
+    written,
+    open: async () => {
+      opened = true;
+      open("s1");
+      return await started;
+    },
+  };
+}
+const LEVELS = ["low", "medium", "high", "xhigh", "max"].map((value) => ({ value }));
+
+test("Ultracode held before Claude Code's session runs on that session", async () => {
+  const chat = opening([
+    { id: "effort", category: "thought_level", currentValue: "medium", options: LEVELS },
+    { id: "ultracode", currentValue: "off", options: [{ value: "off" }, { value: "on" }] },
+  ]);
+  expect(await chat.open()).toBe("s1");
+  expect(chat.written).toEqual(["effort=ultracode"]);
+});
+
+test("Ultracode held for a session with no Ultracode switch is not sent", async () => {
+  const chat = opening([{ id: "effort", category: "thought_level", currentValue: "medium", options: LEVELS }]);
+  expect(await chat.open()).toBe("s1");
+  expect(chat.written).toEqual([]);
+});
+
+// Review of the fix above: Claude Code reports a chat on Ultracode as Extra High with its switch on, never
+// as effort "ultracode", so a start compared against the effort sent Ultracode to a chat already on it.
+test("Ultracode held for a session already on Ultracode is not sent again", async () => {
+  const chat = opening([
+    { id: "effort", category: "thought_level", currentValue: "xhigh", options: LEVELS },
+    { id: "ultracode", currentValue: "on", options: [{ value: "off" }, { value: "on" }] },
+  ]);
+  expect(await chat.open()).toBe("s1");
+  expect(chat.written).toEqual([]);
+});

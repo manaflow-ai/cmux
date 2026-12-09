@@ -60,9 +60,10 @@ SHARED_NIGHTLY_GROUPS = {
 # runs' nightly-next-one stays run-scoped. tests/test_nightly_next_push_slot_at_build.py evaluates it.
 PUSH_SLOT_JOBS = {
     # One slot per signer Mac (docs/ci/nightly-workflow-notes.md#note-33); no picked host takes the run's own
-    # slot, never a shared one (#70704).
+    # slot, never a shared one (#70704). `&& true` is the one-mini switch (vars.CI_NIGHTLY_MINI == ''), which #75070
+    # folded to its value: that variable is set nowhere.
     "nightly-next-one": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "
-                        "inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && vars.CI_NIGHTLY_MINI == '' && format('nightly-next-one-push-{0}', "
+                        "inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && format('nightly-next-one-push-{0}', "
                         "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
                         "needs.pick-nightly-next-signer.outputs.host || github.run_id) || 'nightly-next-one-push') || "
                         "format('nightly-next-one-{0}', github.run_id) }}",
@@ -333,14 +334,16 @@ def test_a_tolerated_need_never_skips_its_dependents() -> None:
     assert not found, ("a timed-out continue-on-error ancestor skips these jobs; give their `if` "
                        f"!cancelled() and the needs' results: {found}")
 
+
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
-    test_delivery_workflows_never_cancel_in_progress_work()
-    test_a_conditional_group_is_not_run_scoped()
-    test_nightly_builds_and_signers_never_share_an_evicting_group()
-    test_a_publish_never_shares_a_group_with_a_non_publish_job()
-    test_next_feed_writers_share_no_group_on_nightly_next()
-    test_next_feed_writers_take_the_r2_lease()
-    test_delivery_coalescers_have_fixed_backstops_and_non_cancelling_groups()
-    test_the_tolerated_ancestor_check_catches_the_2026_11_12_shape()
-    test_a_tolerated_need_never_skips_its_dependents()
-    print("PASS: nightly and DEV delivery never cancel or replace waiting builds")
+    import unittest
+
+    unittest.main()

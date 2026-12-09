@@ -227,7 +227,7 @@ pub const CHIEF_TURN_TOOLS: &str = "agents_snapshot,agents_workspace_create,\
     acpmux_inbox_read,acpmux_inbox_reply,acpmux_watch_add,acpmux_watch_ls,acpmux_watch_rm,\
     cloud_machines,cloud_chat_start,cloud_chat_send,\
     cloud_chat_status,cloud_computer,cloud_computer_control,workspace_list,workspace_rename,workspace_move,\
-    workspace_place,workspace_group_list,workspace_group_create,workspace_group_update";
+    workspace_place,workspace_group_list,workspace_group_create,workspace_group_update,video_info,video_frames";
 /// What every agent chat is told about asking the person, in the cmux MCP
 /// server's `instructions` (`cmux mcp serve`, both modes). Chats start in
 /// Full access (`hub/policy_mode.rs`), and an agent there asked Leo a
@@ -859,8 +859,8 @@ pub fn person_entry_env(
 /// program), its config options, the chat's folder and the Codex child's environment
 /// (`login_env::effective_for`, with the profile env's `${keychain:…}` and `${env:…}` references
 /// resolved, as the launch resolves them). An ACP adapter (not a `codex ... app-server` launch)
-/// loads the person's config through the Codex this machine runs (`managed_codex::codex_binary`),
-/// asked with no options; none is no answer. Codex is asked once per start
+/// loads the person's config through its `CODEX_PATH`, else the Codex this machine runs
+/// (`managed_codex::codex_binary`), asked with no options; none is no answer. Codex is asked once per start
 /// (`CodexLaunch::answer`: one chat start, shared by its tool rows, its pool spec and its
 /// `session/new`; one fork), never across starts, so a config the person changes counts at the
 /// next one; how long Codex took is logged. Run it off the runtime ([`warm_codex_answer`]).
@@ -909,16 +909,19 @@ pub(crate) fn persons_cmux_entry_under(
                 .cloned()
                 .or_else(|| launch.argv.first().cloned())
         } else {
-            // The `codex` on the adapter's PATH, else the one this machine runs.
-            effective
-                .get("PATH")
-                .and_then(|path| {
-                    std::env::split_paths(path)
-                        .map(|dir| dir.join("codex"))
-                        .find(|file| file.is_file())
-                        .map(|file| file.to_string_lossy().into_owned())
-                })
-                .or_else(crate::managed_codex::codex_binary)
+            // The profile's `CODEX_PATH` (a Chief turn's own codex, `config/chief_builtins.rs`),
+            // else the `codex` on the adapter's PATH, else the one this machine runs.
+            effective.get("CODEX_PATH").filter(|p| !p.is_empty()).cloned().or_else(|| {
+                effective
+                    .get("PATH")
+                    .and_then(|path| {
+                        std::env::split_paths(path)
+                            .map(|dir| dir.join("codex"))
+                            .find(|file| file.is_file())
+                            .map(|file| file.to_string_lossy().into_owned())
+                    })
+                    .or_else(crate::managed_codex::codex_binary)
+            })
         };
         let Some(program) = program.filter(|p| !p.is_empty()) else {
             return unsure(CmuxEntry::Unknown);

@@ -14,8 +14,6 @@ import { experimentArm } from "../../../experiments/experiment";
 import type { NextStepAsk } from "../conversation/nextStepAsk";
 import { gridLength } from "../transcriptGrid";
 import {
-  alwaysAllowScope,
-  commandPreview,
   optionButtonLabel,
   permissionAnswers,
   permissionCommand,
@@ -98,11 +96,16 @@ export function permissionCardHeight(permission: AcpmuxPermission | undefined, w
   return height;
 }
 
-// PermissionCard's frame (a Surface role="ask", ui/surface, the --surface-ask-* variables): 16px
-// padding all round, the header row, the body, the command and scope, the edits and the answers as
-// siblings 8px apart; the body's lines 4px apart; the answers rows of 28px buttons, 8px apart.
-const EDGE = 16;
+// PermissionCard's frame (a Surface role="ask", ui/surface, Unified C2's padding in styles.css): 12px
+// over and under, 14px at the sides, the header row, the body, the command's and the edits' wells and the
+// answers as siblings 8px apart; the body's lines 4px apart; the answers rows of 28px buttons, 8px apart.
+const EDGE = 12;
+const SIDE = 14;
 const GAP = 8;
+/// The wells' heights (permissions/AskCard.tsx, styles.css `.acpmux-ask-well-scroll`): a command at most
+/// 136px, its lines 18px in 8px by 10px of padding; a diff at most 204px.
+const CODE_WELL = 136;
+const DIFF_WELL = 204;
 /// The space between a question card's option rows and a next-step card's answers (questionCard.css
 /// .acpmux-question-rows, NextStepCard.css .acpmux-next-step__answers).
 const ROW_GAP = 4;
@@ -114,7 +117,7 @@ function estimatePermission(permission: AcpmuxPermission, width: number, scale: 
   // The prompt bubble's padding in the card's unscaled units: drawn at the density text scale (conversation.css).
   if (permission.question)
     return questionHeight(permission.question, width / scale, chatDensityTextScale() / scale) * scale;
-  const room = Math.max(1, width / scale - 2 * EDGE);
+  const room = Math.max(1, width / scale - 2 * SIDE);
   const external = permission.externalAccess;
   const plan = permission.plan;
   let height = 2 * EDGE + body.lineHeight;
@@ -127,18 +130,14 @@ function estimatePermission(permission: AcpmuxPermission, width: number, scale: 
   if (lines.length) height += GAP + lines.reduce((sum, line) => sum + line, 0) + 4 * (lines.length - 1);
   const { allowOnce, allowAlways, deny, others } = permissionAnswers(permission.options);
   const command = permissionCommand(permission);
-  const scoped = !external && Boolean(permission.scope || (allowAlways && alwaysAllowScope(permission, allowAlways)));
-  if (command || scoped) height += GAP;
   if (command) {
-    const preview = commandPreview(command);
-    const line = detail.size * 1.5;
-    const full = textHeight(preview.line, room - 2 * GAP, detail.size, line, true);
-    height += 2 * GAP + Math.min(2 * line, full);
-    if (preview.more || full > 2 * line) height += 4 + caption.size * 1.3;
+    const full = textHeight(command, room - 20, detail.size, detail.size * 1.5, true);
+    height += GAP + Math.min(CODE_WELL, 16 + full);
   }
-  if (scoped) height += (command ? GAP : 0) + caption.size * 1.3;
+  // A proposed edit's well: most diffs fill it; ResizeObserver reports a short one.
+  if (permission.diffs?.length) height += GAP + DIFF_WELL;
   const labels = [
-    ...(allowOnce ? [translate(plan ? "permission.plan.approve" : "permission.allowOnce")] : []),
+    ...(allowOnce ? [translate(plan ? "permission.plan.approve" : "permission.allow")] : []),
     ...(allowAlways
       ? [
           translate(

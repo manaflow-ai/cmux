@@ -15,7 +15,7 @@
 #                                    slot's host: warm DerivedData, no fleet queue; evidence to ./artifacts/ios-live-test/ID
 #                                    (lease). --runtime 23F77: on iOS 26.5 instead of the newest runtime
 #   ios-live undo [--all]            take back the newest live Swift patch (or all of them) (lease)
-#   ios-live relaunch [ARG...] | tap X Y | type TEXT | tree | log [N]
+#   ios-live relaunch [ARG...] | tap X Y | tap --label TEXT | tap --id ID | type TEXT | tree | log [N]
 #   ios-live window                  open the Simulator app (Xcode 27: Device Hub) on the live device, in the background
 #   ios-live phone build             the slot's base as a live code build for a real iPhone, built on the slot's Mac
 #                                    and pulled here (lease); nothing builds on this Mac
@@ -368,7 +368,7 @@ since() { perl -MTime::HiRes=time -e 'printf "%.2f\n", time - $ARGV[0]' "$1"; }
 
 # floor_said OUT: host.sh's Data floor refusal in OUT ("Data N GiB free, under the M GiB floor; ..."), or its disk cap's
 # ("Data N GiB free, under the M GiB a cold slot needs (...); no new cold slot here"), else nothing.
-floor_said() { grep -m 1 -o 'Data [0-9]* GiB free, under the [0-9]* GiB .*' < <(printf '%s\n' "$1") || true; }
+floor_said() { grep -m 1 -o -E 'Data [0-9]* GiB free, under the [0-9]* GiB .*|signing_only: .*' < <(printf '%s\n' "$1") || true; }
 
 # lease take, slot mode: your own slot first (a renewal), then the first free slot on any host.
 slot_take() {
@@ -531,7 +531,7 @@ pair_main() {
     up)  # up [REF]: your change into both apps (phone and Mac, incremental), then they pair again
       pair_need; local tmp base; tmp="$(mktemp)"; base="$(make_patch "$tmp" "${1:-}")"
       host_sh --patch "$tmp" pair-up "$owner" "$base"; local rc=$?; rm -f "$tmp"; exit "$rc" ;;
-    tap) pair_need; host_sh tap "$owner" "${1:?x}" "${2:?y}" ;;
+    tap) pair_need; [[ $# -gt 0 ]] || die "ios-live pair tap X Y | --label TEXT | --id ID"; host_sh tap "$owner" "$@" ;;
     type) pair_need; host_sh type "$owner" "${1:?text}" ;;
     tree) pair_need; host_sh tree ;;
     video)  # video [SECONDS] [OUT.mp4]: the phone's screen for SECONDS (default 10)
@@ -677,7 +677,7 @@ case "$cmd" in
     echo "ios-live: test $id exit $trc; waited ${wait_s} s for the slot, ran ${run_s} s; end to end $(since "$t0") s; evidence: $dest"
     exit "$trc" ;;
   undo|relaunch) host_sh "$cmd" "$owner" "$@" ;;
-  tap) host_sh tap "$owner" "${1:?x}" "${2:?y}" ;;
+  tap) [[ $# -gt 0 ]] || die "ios-live tap X Y | --label TEXT | --id ID"; host_sh tap "$owner" "$@" ;;
   type) host_sh type "$owner" "${1:?text}" ;;
   phone)  # the phone's own Mac runs this: the slot's Mac builds and compiles, this Mac signs, installs and serves
     phone_out="${IOS_LIVE_PHONE_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/ios-live/phone}"

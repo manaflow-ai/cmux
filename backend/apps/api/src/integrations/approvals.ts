@@ -198,7 +198,6 @@ export const describeRequest = (op: string, p: Record<string, unknown>): { targe
       return { target: text(p.channel, 100), summary: "" }
     // Cloud requests from an install (CloudDO, cx-wb5.65): the machine or snapshot, and the size.
     case "cloud.machine.create":
-    case "cloud.machine.place":
       return { target: text(p.name, 100) || "new machine", summary: text(`${sizeText(p.size)}${p.from_snapshot ? ` from snapshot ${text(p.from_snapshot, 40)}` : ""}`, 200) }
     case "cloud.machine.resize":
       return { target: text(p.machine, 100), summary: sizeText(p.size) }

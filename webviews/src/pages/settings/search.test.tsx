@@ -392,3 +392,19 @@ test("clicking Background in sidebar search scrolls BackgroundShelf into view an
     window.HTMLElement.prototype.scrollIntoView = original;
   }
 });
+
+test("sidebar search indexes Keyboard shortcuts under Keyboard and clicking it lands on the row", async () => {
+  page = await renderPage({ path: "/settings/general" });
+  await changeValue(search(page), "shortcuts");
+  expect(resultKeys(page)[0]).toBe("keyboard.shortcuts");
+  const hit = page.container.querySelector<HTMLButtonElement>(
+    '[data-sidebar-search-results] [data-row-key="keyboard.shortcuts"]',
+  );
+  expect(hit?.textContent).toBe("Keyboard shortcuts");
+  await click(hit!);
+  expect(page.history.location.pathname).toBe("/settings/keyboard");
+  expect(page.history.location.search).toContain("focus=keyboard.shortcuts");
+  const row = page.container.querySelector<HTMLElement>('.content [data-row-key="keyboard.shortcuts"]')!;
+  expect(row).not.toBeNull();
+  expect(row.hasAttribute("data-link-target")).toBe(true);
+});

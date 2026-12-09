@@ -127,6 +127,18 @@ fn parse(args: &[String]) -> Result<Options, String> {
     Ok(options)
 }
 
+static BUILD: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// The commit `version` prints. The binary that runs [`run`] installs it first: the standalone
+/// release from `CMUX_BUILD_SHA`, the cmux build that carries the host as an argv[0] entry from its
+/// own stamp. This library never reads a per-commit value itself, so a new stamp recompiles the
+/// binaries only, not this crate and cmux-tui above it. A second call keeps the first value.
+pub fn install_build(commit: Option<&'static str>) {
+    if let Some(commit) = commit {
+        let _ = BUILD.set(commit);
+    }
+}
+
 pub fn run(args: Vec<String>) -> i32 {
     let Some((command, rest)) = args.split_first() else {
         eprintln!("usage: cmux-browser-host serve|eval|list|close|guide");
@@ -145,11 +157,8 @@ pub fn run(args: Vec<String>) -> i32 {
             println!(
                 "cmux-browser-host {} ({})",
                 env!("CARGO_PKG_VERSION"),
-                // The standalone release sets CMUX_BUILD_SHA; the cmux build that
-                // carries the host as an argv[0] entry sets CMUX_TUI_BUILD_COMMIT.
-                option_env!("CMUX_BUILD_SHA")
-                    .or(option_env!("CMUX_TUI_BUILD_COMMIT"))
-                    .unwrap_or("unknown")
+                // Installed by the binary (install_build).
+                BUILD.get().copied().unwrap_or("unknown")
             );
             0
         }

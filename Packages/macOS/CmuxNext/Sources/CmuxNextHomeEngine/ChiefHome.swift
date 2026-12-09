@@ -83,6 +83,10 @@ public nonisolated struct ChiefHome: Sendable, Equatable {
     /// Written by `cmux chief shutdown` (cmux-tui `cli/chief/shutdown.rs`):
     /// while it is there the app starts no brain on its own, only when asked.
     var shutdownMarker: URL { root.appendingPathComponent("state/shutdown") }
+    /// The host's memory (optchat-chief `paths.rs`): only a host creates it (or a migration copies
+    /// one from an old Chief), so it says a Chief ran here. Not `state/host.lock`: the app creates
+    /// that one itself (ChiefAdoption, ChiefMigration) before any host starts.
+    var hostMemory: URL { root.appendingPathComponent("optchat/memory.sqlite3") }
     /// While a turn waits for the compactor: how far it is (optchat-chief settle_status.rs).
     var settleStatusFile: URL { root.appendingPathComponent("state/settle.json") }
     /// `ACPMUX_HOME` of the Chief's own daemon, where its turn, compactor and subagent sessions
