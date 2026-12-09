@@ -185,13 +185,13 @@ extension HomeChiefSettingsView {
         let titles = Dictionary(shown.harnesses.map { ($0.value, $0.title) }, uniquingKeysWith: { first, _ in first })
         let list: [HomeChiefBackendList.Backend] = if source.isLocal, let listedAnswer {
             HomeChiefBackendList.parse(listedAnswer) { id in
-                HomeChiefBackendList.displayName(id, given: titles[id], fallback: { id.chiefHarnessName })
+                HomeChiefBackendList.displayName(id, given: titles[id], fallback: { _ in id.chiefHarnessName })
             }
         } else {
             shown.harnesses.map { pick in
                 HomeChiefBackendList.Backend(
                     id: pick.value,
-                    name: HomeChiefBackendList.displayName(pick.value, given: pick.title, fallback: { pick.value.chiefHarnessName })
+                    name: HomeChiefBackendList.displayName(pick.value, given: pick.title, fallback: { _ in pick.value.chiefHarnessName })
                 )
             }
         }

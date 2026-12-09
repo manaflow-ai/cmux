@@ -87,7 +87,7 @@ package nonisolated struct HomeChiefBackendList {
         }
         let base = !filtered.isEmpty ? filtered : !available.isEmpty ? available : list
         let rows = !active.isEmpty && !base.contains(where: { $0.id == active })
-            ? base + [Backend(id: active, name: displayName(active, fallback: { active.chiefHarnessName }))]
+            ? base + [Backend(id: active, name: displayName(active, fallback: { _ in active.chiefHarnessName }))]
             : base
         let selected = !active.isEmpty ? active
             : rows.first(where: { $0.id == defaultBackend })?.id ?? rows.first?.id ?? defaultBackend
