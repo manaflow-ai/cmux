@@ -5293,56 +5293,70 @@
     "warning": "NEXT NIGHTLY builds may contain bugs or incomplete features. If something breaks, report it on <githubLink>GitHub</githubLink> or in <discordLink>#nightly-bugs on Discord</discordLink>, and switch back to the stable release.",
     "landing": {
       "tagline": "The open-source multiplexer for agentic work.",
+      "taglineCycle": {
+        "before": "The open-source ",
+        "after": " multiplexer for agentic work.",
+        "words": [
+          "coding",
+          "chat",
+          "Chrome",
+          "Claude",
+          "Codex",
+          "chief-of-staff",
+          "customizable",
+          "creative",
+          "continual",
+          "cloud",
+          "CLI",
+          "computer-use"
+        ]
+      },
       "subtitle": "Ghostty terminals, agent chats, and Chromium browsers in one app with Chief coordinating it all. Vertical tabs, notification rings when agents need attention, split panes, and a CLI for programmability.",
       "requirements": "Apple silicon · macOS 14 or later · Runs alongside cmux",
       "heroAlt": "cmux NEXT: Ghostty terminal columns in a strip that scrolls sideways, with colored workspace groups in the sidebar",
       "docsLink": "Read the docs",
       "oneApp": {
-        "title": "What it multiplexes",
+        "title": "Features",
         "items": {
-          "agents": {
-            "title": "Agent chats with a real GUI",
-            "body": "Claude Code, Codex, OpenCode and Pi run as chat tabs that show their tool calls and diffs. Every other agent runs in a terminal."
-          },
           "chief": {
-            "title": "Chief coordinates it all",
-            "body": "Tell Chief what you want done. It starts agents in their own workspaces, hands big jobs to subagents, watches them and tells you when one needs you."
+            "title": "Chief",
+            "body": ": tell it what you want done; it starts agents and reports back"
           },
-          "ghostty": {
-            "title": "Ghostty terminals",
-            "body": "Every terminal is Ghostty, drawn on the GPU by libghostty. Your Ghostty config, themes, fonts and keybindings carry over."
+          "agents": {
+            "title": "Agent chats",
+            "body": ": Claude Code, Codex, OpenCode and Pi as tabs with tool calls and diffs"
           },
           "chromium": {
             "title": "Chromium browser",
-            "body": "Browser tabs run Chromium, the engine Chrome is built on, with DevTools (⌥⌘I) and profiles. Any tab or site can use WebKit instead."
+            "body": ": real browser tabs with your Chrome extensions"
           },
           "browserUse": {
-            "title": "Agents use the browser",
-            "body": "Agents drive browser tabs: open pages, click, type, read the console and network, and check their own work."
+            "title": "Browser use",
+            "body": ": agents drive browser tabs to check their own work"
           },
           "computerUse": {
             "title": "Computer use",
-            "body": "Agents can see and use the other apps on your Mac in the background, without taking your mouse or keyboard."
+            "body": ": agents use your Mac's other apps in the background"
           },
-          "extensions": {
-            "title": "Chrome extensions",
-            "body": "Install them from the Chrome Web Store: password managers, ad blockers and developer tools work. Import cookies from Chrome so tabs start signed in."
+          "columns": {
+            "title": "Scrolling columns",
+            "body": ": Niri-style columns, screens and Spaces"
           },
           "machines": {
-            "title": "On any machine",
-            "body": "Run workspaces and agents on this Mac, on your own Macs and Linux boxes over SSH or Tailscale, or on cmux Cloud machines that pause when idle. Agents keep running when your laptop sleeps."
+            "title": "Remote and Cloud",
+            "body": ": workspaces on your own machines over SSH, or on cmux Cloud"
           },
-          "layout": {
-            "title": "Layout your way",
-            "body": "Vertical tabs, horizontal tabs in every pane, splits and screens. Columns scroll sideways, like in a tiling window manager."
+          "sessions": {
+            "title": "Always running",
+            "body": ": terminals and agents survive quits, updates and crashes"
           },
           "phone": {
-            "title": "iPhone app (beta)",
-            "body": "Answer an agent's permission prompt from your phone."
+            "title": "iPhone app",
+            "body": ": answer an agent's permission prompt from your phone"
           },
           "open": {
             "title": "Open source",
-            "body": "The source is on GitHub. A native app written in Rust and Swift: no Electron, no Tauri."
+            "body": ": native Rust + Swift, no Electron"
           }
         }
       },

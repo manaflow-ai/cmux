@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { getTranslations } from "next-intl/server";
 import { CMUX_NEXT_DOWNLOAD_PATH } from "@/app/lib/nightly-downloads";
 import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
@@ -12,16 +12,12 @@ import {
 import { Link } from "@/i18n/navigation";
 import { buildAlternates, openGraphDefaults, twitterSummary } from "@/i18n/seo";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
-import { AppleMark } from "@/app/[locale]/components/apple-mark";
+import { DownloadButton } from "@/app/[locale]/components/download-button";
 import { GitHubButton } from "@/app/[locale]/components/github-button";
-import {
-  ctaButtonBase,
-  ctaButtonDefaultSize,
-  ctaButtonStyle,
-} from "@/app/[locale]/components/cta-styles";
 import { NextShot } from "./next-shot";
 import { LiveDemo } from "./live-demo/live-demo";
 import { DemoSlides } from "./demo-slides";
+import { CyclingTagline } from "./cycling-tagline";
 
 export async function generateMetadata({
   params,
@@ -59,21 +55,20 @@ export async function generateMetadata({
 }
 
 // The order follows the pitch, "the open-source multiplexer for agentic
-// work": what cmux brings together (agent chats, Chief coordinating them,
-// terminals, browser, agents using the browser and the computer, extensions,
-// any machine, layout, the iPhone app, open source), why it is a multiplexer and not an OS, then the layout details,
+// work": a short list of what is new in cmux NEXT (Chief, agent chats, the
+// browser and computer use, columns, machines, sessions, the iPhone app, open
+// source), why it is a multiplexer and not an OS, then the layout details,
 // notification rings and programmability; everything else is one line near
 // the bottom.
 const ONE_APP = [
-  "agents",
   "chief",
-  "ghostty",
+  "agents",
   "chromium",
   "browserUse",
   "computerUse",
-  "extensions",
+  "columns",
   "machines",
-  "layout",
+  "sessions",
   "phone",
   "open",
 ] as const;
@@ -223,17 +218,8 @@ function Bullets({ items }: { items: { key: string; title: string; body: string 
  */
 export default function NextLandingPage() {
   const t = useTranslations("next");
+  const locale = useLocale();
 
-  const download = (
-    <a
-      href={CMUX_NEXT_DOWNLOAD_PATH}
-      className={`${ctaButtonBase} ${ctaButtonDefaultSize}`}
-      style={ctaButtonStyle}
-    >
-      <AppleMark />
-      {t("download")}
-    </a>
-  );
 
   const stripTags = (s: string) => s.replace(/<\/?[a-zA-Z]+>/g, "");
   const faqJsonLd = {
@@ -272,9 +258,22 @@ export default function NextLandingPage() {
           <h1 className="text-2xl font-semibold tracking-tight">{`cmux ${nextEditionShortName()}`}</h1>
         </div>
 
-        <p className="text-lg leading-relaxed mb-3 text-foreground text-balance">
-          {t("landing.tagline")}
-        </p>
+        {/* English cycles the blank in "The open-source ___ multiplexer for
+            agentic work." through the c-words; other locales keep the static
+            tagline until they have their own word list. */}
+        {locale === "en" ? (
+          <CyclingTagline
+            className="text-lg leading-relaxed mb-3 text-foreground"
+            label={t("landing.tagline")}
+            before={t("landing.taglineCycle.before")}
+            after={t("landing.taglineCycle.after")}
+            words={t.raw("landing.taglineCycle.words") as string[]}
+          />
+        ) : (
+          <p className="text-lg leading-relaxed mb-3 text-foreground text-balance">
+            {t("landing.tagline")}
+          </p>
+        )}
         <p
           className="text-base text-muted text-pretty lg:-mr-32 xl:-mr-48"
           style={{ lineHeight: 1.5 }}
@@ -286,7 +285,7 @@ export default function NextLandingPage() {
           className="flex flex-wrap items-center gap-3"
           style={{ marginTop: 21, marginBottom: 10 }}
         >
-          {download}
+          <DownloadButton location="next-hero" macHref={CMUX_NEXT_DOWNLOAD_PATH} />
           <GitHubButton location="next" />
         </div>
         <p className="text-[13px] text-muted mb-4">
@@ -309,15 +308,21 @@ export default function NextLandingPage() {
           </noscript>
         </div>
 
+        {/* Features: one line each, like the cmux home page's list. Each body
+            carries its locale's separator (": " in English). */}
         <section className="mb-10">
           <SectionTitle>{t("landing.oneApp.title")}</SectionTitle>
-          <Bullets
-            items={ONE_APP.map((key) => ({
-              key,
-              title: t(`landing.oneApp.items.${key}.title`),
-              body: t(`landing.oneApp.items.${key}.body`),
-            }))}
-          />
+          <ul className="space-y-3 text-[15px]" style={{ lineHeight: 1.275 }}>
+            {ONE_APP.map((key) => (
+              <li key={key} className="flex gap-3">
+                <span className="text-muted shrink-0">-</span>
+                <span>
+                  <strong className="font-medium">{t(`landing.oneApp.items.${key}.title`)}</strong>
+                  <span className="text-muted">{t(`landing.oneApp.items.${key}.body`)}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
         </section>
 
         <section className="mb-10">
@@ -420,7 +425,7 @@ export default function NextLandingPage() {
         </section>
 
         <div className="flex flex-wrap items-center justify-center gap-3 mt-12">
-          {download}
+          <DownloadButton location="next-bottom" macHref={CMUX_NEXT_DOWNLOAD_PATH} />
         </div>
       </main>
     </div>

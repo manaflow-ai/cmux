@@ -14,6 +14,7 @@ for (const locale of locales) {
 let currentLocale: Locale = "en";
 
 mock.module("next-intl", () => ({
+  useLocale: () => currentLocale,
   useTranslations: (namespace: string) =>
     createTranslator({
       locale: currentLocale,
@@ -34,8 +35,10 @@ mock.module("../app/[locale]/components/site-header", () => ({
 }));
 
 // The page links into the cmux NEXT docs; next-intl's navigation needs the
-// request context, so a plain anchor stands in.
+// request context, so a plain anchor stands in (and the download button reads
+// the path).
 mock.module("../i18n/navigation", () => ({
+  usePathname: () => "/next",
   Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
     <a href={href} {...rest}>{children}</a>
   ),
