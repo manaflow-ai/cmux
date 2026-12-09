@@ -78,7 +78,10 @@ HOSTED_SECRET_JOBS = ('sentry-dsyms-nightly', 'sign-release-notes', 'publish-rel
                       # (test_nightly_owned_minis_only.HOSTED_RESTORE_JOBS).
                       'restore-historical-notes',
                       # #76134: test_nightly_owned_minis_only.HOSTED_TAIL_JOBS names it (the reserved label since #75351).
-                      'republish-nightly-deltas')
+                      'republish-nightly-deltas',
+                      # #78082: cancels older queued nightly-next runs with an actions: write token, on the same JIT
+                      # anchor as admit-nightly-next-source (every manaflow-ai attempt takes RESERVED_LINUX).
+                      'supersede-queued-nightly-next')
 # Leo, 2026-11-19 (ask-b3e8183722): "why isn't nightly getting priority then? on the linux things". These hosted
 # jobs queued behind the org's busy hosted pool (publish-release-notes waited 24 min on ubuntu-24.04, run
 # 44556480014), so on attempt 1 they take cmux-need-secret-nightly first: one-job GCE VMs (no service account, no
