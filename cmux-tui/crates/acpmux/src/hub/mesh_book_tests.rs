@@ -878,8 +878,8 @@ fn an_ssh_peers_hub_heartbeat_is_kept_for_the_offline_verdict() {
 
 /// The first book read after a hub stall past the 30 s row TTL lists only the machines the hub
 /// heard from since: a live machine still in its heartbeat backoff is missing from it. Its gates
-/// wait for a read to list it again instead of refusing it (session-move-gcp 2026-12-01 04:48Z:
-/// fs-agent-lane-1 and fs-agent-lane-14 each "not listed" for the other), and admit only what a
+/// wait for a read to list it again instead of refusing it (2026-12-01 04:48Z: two lane machines
+/// each "not listed" for the other), and admit only what a
 /// read lists: a machine never listed, or not back in time, is still refused.
 #[cfg(feature = "hub-carrier")]
 #[tokio::test]
