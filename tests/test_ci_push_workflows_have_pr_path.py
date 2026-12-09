@@ -5,7 +5,7 @@ Why: in the two days to 2026-12-09, half of feat-cmux-next's base reds came from
 push and on no pull request, so a pull request merged green and the base went red. A workflow reaches a pull
 request when it has a `pull_request` (or `pull_request_target`) trigger, or a workflow that has one calls it
 (`uses: ./.github/workflows/NAME.yml`, as pr-router.yml does). Every other workflow with a push trigger that
-reaches feat-cmux-next needs an entry in scripts/ci/push_only_workflows.json, of one kind:
+reaches feat-cmux-next needs an entry in ci/push_only_workflows.json, of one kind:
 
   step      a pull request runs the same check as the ci/steps.toml step `step` (pr-pipeline.yml);
   pr-twin   a pull request runs the same check in the workflow `twin`, which this test checks reaches one;
@@ -34,7 +34,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW_DIR = ROOT / ".github" / "workflows"
-ALLOWLIST = ROOT / "scripts" / "ci" / "push_only_workflows.json"
+ALLOWLIST = ROOT / "ci" / "push_only_workflows.json"
 BASE = "feat-cmux-next"
 KINDS = {
     "step": ("step",),
@@ -126,7 +126,7 @@ class PushWorkflowsHavePrPath(unittest.TestCase):
             [],
             "These workflows run on a feat-cmux-next push and on no pull request, so a pull request can merge "
             "green and turn the base red. Give each a pull_request trigger on its paths, call it from "
-            "pr-router.yml (scripts/ci/pr_router.json), or add it to scripts/ci/push_only_workflows.json "
+            "pr-router.yml (scripts/ci/pr_router.json), or add it to ci/push_only_workflows.json "
             "with a kind and a reason.",
         )
 
