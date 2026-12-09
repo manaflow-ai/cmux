@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// This run's folder for the rows on disk, in Caches; the folders earlier runs left are deleted.
 public enum WorkspaceRowFolder {

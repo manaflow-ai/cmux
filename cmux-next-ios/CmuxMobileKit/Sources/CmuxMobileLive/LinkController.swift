@@ -6,7 +6,9 @@ import CmuxMobileTransport
 import CmuxTelemetryUplink
 import Foundation
 import Observation
+#if canImport(OSLog)
 import OSLog
+#endif
 
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "link")
 
