@@ -39,7 +39,7 @@ const RESOURCE_TERMINAL = terminalId(`term_${"c".repeat(32)}`);
 function withSocketRuntime<T>(run: () => T): T {
   const previousXdg = process.env.XDG_RUNTIME_DIR;
   const previousTmp = process.env.TMPDIR;
-  process.env.XDG_RUNTIME_DIR = "/run/user/501";
+  process.env.XDG_RUNTIME_DIR = "/r";
   delete process.env.TMPDIR;
   try {
     return run();
@@ -54,7 +54,7 @@ function withSocketRuntime<T>(run: () => T): T {
 async function withSocketRuntimeAsync<T>(run: () => Promise<T>): Promise<T> {
   const previousXdg = process.env.XDG_RUNTIME_DIR;
   const previousTmp = process.env.TMPDIR;
-  process.env.XDG_RUNTIME_DIR = "/run/user/501";
+  process.env.XDG_RUNTIME_DIR = "/r";
   delete process.env.TMPDIR;
   try {
     return await run();
@@ -108,7 +108,7 @@ test("preferred runtime socket wins over the raw /tmp compatibility path", () =>
     const session = "main";
     assert.equal(
       defaultSocketPath(session),
-      join("/run/user/501", `cmux-tui-${process.getuid?.() ?? 0}`, `${session}.sock`),
+      join("/r", `cmux-tui-${process.getuid?.() ?? 0}`, `${session}.sock`),
     );
   });
 });
@@ -121,7 +121,7 @@ test("long session socket paths use a bindable digest fallback", async () => {
     assert.equal(
       socketPath,
       join(
-        "/run/user/501",
+        "/r",
         `cmux-tui-hashed-${process.getuid?.() ?? 0}`,
         `${digest}.sock`,
       ),
@@ -155,7 +155,7 @@ test("non-ASCII long session paths use the shared UTF-8 SHA-256 digest", () => {
     assert.equal(
       socketPath,
       join(
-        "/run/user/501",
+        "/r",
         `cmux-tui-hashed-${process.getuid?.() ?? 0}`,
         `${digest}.sock`,
       ),
