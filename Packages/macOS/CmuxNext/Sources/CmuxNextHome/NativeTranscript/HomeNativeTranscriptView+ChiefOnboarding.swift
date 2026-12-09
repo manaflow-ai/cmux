@@ -2,12 +2,12 @@ public import AppKit
 
 /// Meet Chief (``HomeChiefOnboardingCard``) on the empty Chief chat: the host shows the state of the app's
 /// ``ChiefOnboarding`` here and runs the clicks it reports (``onChiefOnboarding``). While it shows it takes the
-/// first-run panel's place, between the header (and anything pinned under it) and the message box, and the chat's
-/// own messages hide until it ends.
+/// first-run panel's place, between the header (and anything pinned under it) and the message box. The message box
+/// stays live: the first message the person sends ends it, with Chief's greeting kept above that message.
 extension HomeNativeTranscriptView {
-    /// Shows Meet Chief at `state`, or removes it (nil). The card rises in the first time it shows; a new step
-    /// changes its content in place.
-    /// - Parameter state: What the card shows, nil for no card.
+    /// Shows Meet Chief at `state`, or removes it (nil). It rises in the first time it shows; a new state changes
+    /// its content in place.
+    /// - Parameter state: What Meet Chief shows, nil for none.
     public func showChiefOnboarding(_ state: HomeChiefOnboardingState?) {
         let appearing = chiefOnboarding.state == nil && state != nil
         if let state {
@@ -16,26 +16,40 @@ extension HomeNativeTranscriptView {
             chiefOnboarding.clear()
         }
         chiefOnboarding.isHidden = state == nil
-        // Meet Chief shows only its own messages: the chat's rows (the welcome, an earlier conversation) hide while
-        // it shows and come back as they were when it ends (Lucas 2026-12-08).
+        // Meet Chief shows only its own messages: the chat's rows (an earlier conversation, when it was reopened
+        // from the palette) hide while it shows and come back as they were when it ends (Lucas 2026-12-08).
         transcript.rowsHidden = state != nil
         updateFirstRun()
         needsLayout = true
         if appearing { chiefOnboarding.animateIn() }
     }
 
-    /// A click on the card: the host runs it; Start chatting also puts the keyboard in the message box.
+    /// A click on Meet Chief: the host runs it.
     func chiefOnboardingClicked(_ action: HomeChiefOnboardingAction) {
-        let starts = action == .next && chiefOnboarding.state?.isLast == true
         onChiefOnboarding(action)
-        if starts { transcript.focusPrimaryInputForTyping() }
     }
 
-    /// A message typed in the box while the card shows: the card takes it as the step's answer (true), and the box
-    /// clears; false sends it as usual.
+    /// A message sent from the box while Meet Chief shows: Meet Chief takes it (true, and the box clears), keeps
+    /// Chief's greeting in the chat, and sends it on (``sendChiefOnboardingHeld(_:)``). False sends it as usual: no
+    /// Meet Chief on screen, or the message is the one it sends on.
     func chiefOnboardingAnswered(_ text: String) -> Bool {
-        guard !chiefOnboarding.isHidden, chiefOnboarding.state != nil else { return false }
-        return chiefOnboarding.takeAnswer(text)
+        guard !sendsChiefOnboardingHeld, !chiefOnboarding.isHidden, chiefOnboarding.state != nil else { return false }
+        onChiefOnboarding(.send(text))
+        return true
+    }
+
+    /// Sends `text` to the Chief as the person's own message: the one Meet Chief took from the box, or a prompt
+    /// clicked under Chief's messages. What the person typed in the box meanwhile stays there.
+    /// - Parameter text: The message.
+    public func sendChiefOnboardingHeld(_ text: String) {
+        let typed = transcript.draftText
+        sendsChiefOnboardingHeld = true
+        transcript.setDraft(text)
+        let refused = transcript.sendDraft()
+        sendsChiefOnboardingHeld = false
+        // Refused (the transcript is not ready): the text stays in the box for the person to send.
+        if refused == nil { transcript.setDraft(typed) }
+        transcript.focusPrimaryInputForTyping()
     }
 
     /// Places Meet Chief as the chat's first messages (the lab's inline variant): the column runs from the

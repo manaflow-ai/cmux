@@ -1,210 +1,76 @@
 import AppKit
-import CmuxNextDesign
 
-/// Meet Chief's layout, in the lab's numbers (outputs/2026-12-07-chief-onboarding, inline variant): the answered
-/// steps first (Chief's bubbles 3 points apart, then the person's answer on the trailing edge, 12 points between
-/// groups: the column's 10 and the sent group's 2), then the step's bubbles, 5 points to the card (16 point radius,
-/// 12 point side padding, a hairline between rows), 7 points to the pills (7 apart). The view is the chat's column:
-/// Chief's side is no wider than ``maxWidth``. Every number is at the default text size and follows the interface
-/// scale.
+/// Where Meet Chief's views go: one column down the chat's leading side, as Chief's messages are, at most
+/// ``HomeChiefOnboardingCard/column`` wide. The view's frame holds the bubbles' bodies; a tail reaches past it.
 extension HomeChiefOnboardingCard {
-    static let cardGap: CGFloat = 5
-    /// Between two bubbles of one group (`.imsg-group` gap), and between groups (`.imsg-column` gap plus the sent
-    /// group's 2 point margin).
-    static let bubbleGap: CGFloat = 3
-    static let groupGap: CGFloat = 12
-    static let cardRadius: CGFloat = 16
-    static let sidePad: CGFloat = 12
-    /// A capability row's and a stacked setting row's top and bottom padding (`.cap-row`, `.setting-row-stack`).
-    static let rowPad: CGFloat = 9
-    /// A setting row's (`.setting-row`).
-    static let settingPad: CGFloat = 8
-    /// A card section's (`.imsg-card-section`) and the gap between the harness cards (`.harness-grid`).
-    static let sectionPad: CGFloat = 10
-    static let tileGap: CGFloat = 6
-    /// The gap between a stacked row's line and its hint (`.setting-row-stack`).
-    static let stackGap: CGFloat = 5
-    /// The identity row (`.identity-row`): 11 by 12 points of padding, 11 between the photo and the name.
-    static let identityPad: CGFloat = 11
-    static let identityGap: CGFloat = 11
-    /// The name field (`.mac-input`): 30 high, a 7 point radius, its text 10 in.
-    static let fieldHeight: CGFloat = 30
-    static let fieldRadius: CGFloat = 7
-    static let fieldInset: CGFloat = 10
-    static let actionsGap: CGFloat = 7
-    static let pillGap: CGFloat = 7
-    /// ChromeLabel's own text inset: a label's frame starts this far before its first letter.
-    static let labelInset: CGFloat = 2
-
-    /// One device pixel.
-    var hairline: CGFloat { 1 / max(1, window?.backingScaleFactor ?? 2) }
-
-    /// The frames of everything the card shows, for a view `width` wide, from its top; `height` is the view's, and
-    /// `lines` the card's hairlines.
-    func frames(width: CGFloat) -> (height: CGFloat, place: [(NSView, CGRect)], lines: [CGRect]) {
-        let s = scale, reach = HomeChiefOnboardingBubble.tailReach * s, x0 = reach
-        let column = max(0, min(width, Self.maxWidth * s) - x0), pad = Self.sidePad * s, inner = max(0, column - 2 * pad), x = x0 + pad
+    /// The frames of the views on screen when the view is `width` wide, and its height. Views of another shape are
+    /// hidden and have no frame here.
+    func frames(width: CGFloat) -> (place: [(NSView, CGRect)], height: CGFloat) {
+        let s = scale
         var place: [(NSView, CGRect)] = []
-        var lines: [CGRect] = []
-        func line(_ y: CGFloat) { lines.append(CGRect(x: x0, y: y, width: column, height: hairline)) }
-        func label(_ view: ChromeLabel, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
-            let height = ceil(view.size(forWidth: width + 2 * Self.labelInset * s).height)
-            place.append((view, CGRect(x: x - Self.labelInset * s, y: y, width: width + 2 * Self.labelInset * s, height: height)))
-            return height
+        // A fixed stage draws its own page: the content sits 12 points inside it.
+        let pad: CGFloat = stage == .system ? 0 : 12 * s
+        let tail = HomeChiefOnboardingBubble.tailReach * s
+        let x = pad + tail
+        let full = max(0, width - 2 * pad - 2 * tail)
+        let column = min(full, Self.column * s)
+        var y = pad
+        if let dev {
+            let height = dev.height(for: full)
+            place.append((dev, CGRect(x: x, y: y, width: full, height: height)))
+            y += height + 14 * s
         }
-
-        var y: CGFloat = 0
-        func chief(_ view: HomeChiefOnboardingBubble) {
-            let size = view.size(maxWidth: column)
-            place.append((view, CGRect(x: x0, y: y, width: size.width, height: size.height)))
+        func put(_ bubble: HomeChiefOnboardingBubble, gap: CGFloat) {
+            let size = bubble.size(maxWidth: column)
+            place.append((bubble, CGRect(x: x, y: y, width: size.width, height: size.height)))
+            y += size.height + gap * s
+        }
+        // Chief's group: 2 points between its bubbles, as in Messages.
+        put(helloBubble, gap: 2)
+        switch shape {
+        case .checking:
+            put(aboutBubble, gap: 10)
+            // The spinner stands where Chief's next message will start, in line with a bubble's text.
+            let side = 12 * s, textX = x + HomeChiefOnboardingBubble.padX * s
+            let label = checkingLabel.naturalSize
+            let row = max(side, ceil(label.height))
+            place.append((spinner, CGRect(x: textX, y: y + ((row - side) / 2).rounded(), width: side, height: side)))
+            place.append((checkingLabel, CGRect(x: textX + side + 7 * s, y: y + ((row - label.height) / 2).rounded(),
+                                                width: min(ceil(label.width), max(0, column - side - 7 * s)), height: ceil(label.height))))
+            y += row + 6 * s
+        case .ready:
+            put(aboutBubble, gap: 2)
+            put(engineBubble, gap: 2)
+            put(changeBubble, gap: 8)
+            place.append((pill, CGRect(x: x, y: y, width: min(pill.fittingWidth, column), height: pill.height)))
+            y += pill.height + 20 * s
+            let label = tryLabel.naturalSize
+            place.append((tryLabel, CGRect(x: x + HomeChiefOnboardingBubble.padX * s, y: y, width: min(ceil(label.width), column), height: ceil(label.height))))
+            y += ceil(label.height) + 8 * s
+            for button in starters {
+                place.append((button, CGRect(x: x, y: y, width: min(button.fittingWidth, column), height: button.height)))
+                y += button.height + 6 * s
+            }
+            y -= 6 * s
+        case .clean:
+            put(aboutBubble, gap: 2)
+            put(engineBubble, gap: 10)
+            // The two ways on, the column wide: Particle-1's glass capsule, then the person's own agents.
+            place.append((particleOption, CGRect(x: x, y: y, width: column, height: particleOption.height)))
+            y += particleOption.height + 8 * s
+            place.append((offerList, CGRect(x: x, y: y, width: column, height: offerList.height)))
+            y += offerList.height
+        }
+        if state?.held != nil {
+            // The person's side: against the trailing edge, its tail past it.
+            let size = heldBubble.size(maxWidth: column)
+            y += 14 * s
+            place.append((heldBubble, CGRect(x: x + full - size.width, y: y, width: size.width, height: size.height)))
             y += size.height
         }
-        func sent(_ view: HomeChiefOnboardingBubble) {
-            let size = view.size(maxWidth: min(column, max(0, width - 2 * reach)))
-            place.append((view, CGRect(x: width - reach - size.width, y: y, width: size.width, height: size.height)))
-            y += size.height
-        }
-        for exchange in history {
-            chief(exchange.message)
-            y += Self.bubbleGap * s
-            chief(exchange.ask)
-            y += Self.groupGap * s
-            sent(exchange.answer)
-            y += Self.groupGap * s
-        }
-        chief(bubble)
-        y += Self.bubbleGap * s
-        chief(askBubble)
-        if !noteBubble.isHidden {
-            y += Self.bubbleGap * s
-            chief(noteBubble)
-        }
-        for retry in retries {
-            y += Self.groupGap * s
-            sent(retry.sent)
-            y += Self.groupGap * s
-            chief(retry.reply)
-        }
-        y += Self.cardGap * s
-        let cardTop = y
-
-        // Meet: what Chief does, one row each, a hairline between them.
-        for (index, row) in features.enumerated() {
-            if index > 0 { line(y) }
-            y += Self.rowPad * s
-            let height = row.height(for: inner)
-            place.append((row, CGRect(x: x, y: y, width: inner, height: height)))
-            y += height + Self.rowPad * s
-        }
-
-        // Harness: the cards two by two in their section, then the setting rows.
-        if !tiles.isEmpty {
-            y += Self.sectionPad * s
-            let gap = Self.tileGap * s, tileWidth = floor((inner - gap) / 2)
-            for start in stride(from: 0, to: tiles.count, by: 2) {
-                if start > 0 { y += gap }
-                let pair = Array(tiles[start..<min(start + 2, tiles.count)])
-                let rowHeight = pair.map { $0.height(for: tileWidth) }.max() ?? 0
-                for (column, tile) in pair.enumerated() {
-                    place.append((tile, CGRect(x: x + CGFloat(column) * (tileWidth + gap), y: y, width: tileWidth, height: rowHeight)))
-                }
-                y += rowHeight
-            }
-            if !notice.isHidden {
-                y += 8 * s
-                let height = notice.height(for: inner)
-                place.append((notice, CGRect(x: x, y: y, width: inner, height: height)))
-                y += height
-            }
-            y += Self.sectionPad * s
-            if !modelPopup.isHidden {
-                line(y)
-                let h = HomeChiefOnboardingPopup.height * s, w = min(modelPopup.fittingWidth, inner * 0.6)
-                y = settingRow(&place, label: modelLabel, control: modelPopup, size: CGSize(width: w, height: h), x: x, y: y, width: inner)
-            }
-            if !effortSegments.isHidden {
-                line(y)
-                y = settingRow(&place, label: effortLabel, control: effortSegments,
-                               size: CGSize(width: effortSegments.fittingWidth, height: effortSegments.height), x: x, y: y, width: inner)
-            }
-            line(y)
-            // Auto-route: its name and line, the switch at the end (`.setting-row-stack`).
-            y += Self.rowPad * s
-            let switchSize = autoRouteSwitch.intrinsicContentSize
-            let copyWidth = max(0, inner - switchSize.width - 10 * s)
-            let top = y
-            y += label(autoRouteLabel, x: x, y: y, width: copyWidth)
-            y += 1 * s
-            y += label(autoRouteDetail, x: x, y: y, width: copyWidth)
-            place.append((autoRouteSwitch, CGRect(x: x + inner - switchSize.width, y: top + (y - top - switchSize.height) / 2,
-                                                  width: switchSize.width, height: switchSize.height)))
-            y += Self.rowPad * s
-        }
-
-        // Customize: the photo and the name, then Permissions with its line.
-        if !avatar.isHidden {
-            y += Self.identityPad * s
-            let side = HomeChiefOnboardingAvatar.side * s, fieldHeight = Self.fieldHeight * s
-            place.append((avatar, CGRect(x: x, y: y, width: side, height: side)))
-            let fieldX = x + side + Self.identityGap * s, fieldWidth = max(0, inner - side - Self.identityGap * s)
-            let box = CGRect(x: fieldX, y: y + (side - fieldHeight) / 2, width: fieldWidth, height: fieldHeight)
-            place.append((nameFieldBox, box))
-            let textHeight = ceil(nameField.intrinsicContentSize.height)
-            place.append((nameField, CGRect(x: box.minX + Self.fieldInset * s - Self.labelInset * s, y: box.midY - textHeight / 2,
-                                            width: max(0, box.width - 2 * Self.fieldInset * s + 2 * Self.labelInset * s), height: textHeight)))
-            y += side + Self.identityPad * s
-            line(y)
-            y += Self.rowPad * s
-            let segmentsSize = CGSize(width: modeSegments.fittingWidth, height: modeSegments.height)
-            let labelHeight = ceil(permissionsLabel.intrinsicContentSize.height)
-            place.append((permissionsLabel, CGRect(x: x - Self.labelInset * s, y: y + (segmentsSize.height - labelHeight) / 2,
-                                                   width: max(0, inner - segmentsSize.width - 10 * s) + 2 * Self.labelInset * s,
-                                                   height: labelHeight)))
-            place.append((modeSegments, CGRect(x: x + inner - segmentsSize.width, y: y, width: segmentsSize.width, height: segmentsSize.height)))
-            y += segmentsSize.height + Self.stackGap * s
-            y += label(modeHint, x: x, y: y, width: inner)
-            y += Self.rowPad * s
-        }
-        place.append((surface, CGRect(x: x0, y: cardTop, width: column, height: y - cardTop)))
-
-        // The pills: the primary, Back, then Skip as quiet text, on one line.
-        y += Self.actionsGap * s
-        let rowHeight = primary.height
-        var pillX = x0
-        for button in [primary, back, skip] where !button.isHidden {
-            let w = button.fittingWidth
-            place.append((button, CGRect(x: pillX, y: y + (rowHeight - button.height) / 2, width: w, height: button.height)))
-            pillX += w + Self.pillGap * s
-        }
-        y += rowHeight
-        return (ceil(y), place, lines)
+        return (place, y + pad)
     }
 
-    /// One setting row from `y` (`.setting-row`): its label, and `control` at `size` at the trailing edge; returns the
-    /// y under it.
-    private func settingRow(_ place: inout [(NSView, CGRect)], label: ChromeLabel, control: NSView, size: CGSize, x: CGFloat,
-                            y: CGFloat, width: CGFloat) -> CGFloat {
-        let s = scale, rowHeight = size.height + 2 * Self.settingPad * s
-        let labelHeight = ceil(label.intrinsicContentSize.height)
-        place.append((label, CGRect(x: x - Self.labelInset * s, y: y + (rowHeight - labelHeight) / 2,
-                                    width: max(0, width - size.width - 10 * s) + 2 * Self.labelInset * s, height: labelHeight)))
-        place.append((control, CGRect(x: x + width - size.width, y: y + Self.settingPad * s, width: size.width, height: size.height)))
-        return y + rowHeight
-    }
-
-    /// Keeps one hairline view per line in `lines`, at its frame.
-    func syncSeparators(_ lines: [CGRect]) {
-        while separators.count < lines.count {
-            let view = NSView()
-            view.wantsLayer = true
-            view.setAccessibilityElement(false)
-            addSubview(view, positioned: .above, relativeTo: surface)
-            separators.append(view)
-            applyStoredColors()
-        }
-        for (index, view) in separators.enumerated() {
-            view.isHidden = index >= lines.count
-            if index < lines.count, view.frame != lines[index] { view.frame = lines[index] }
-        }
-    }
+    /// The view's height when `width` wide.
+    func height(for width: CGFloat) -> CGFloat { frames(width: width).height }
 }

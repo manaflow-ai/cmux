@@ -4,28 +4,38 @@ import CmuxNextHomeModel
 import Foundation
 public import Observation
 
-/// The Chief that Meet Chief sets up (``ChiefOnboarding/follow(in:conversation:store:archivedChiefs:registry:chief:)``):
-/// the harness step reads and writes its brain's engine (``HomeChiefEngineSource``, as the Chief settings card does,
-/// through the same rules: `chief_settings.engineTitles`, `harnessPick`), and the customize step renames it.
+/// The Chief that Meet Chief introduces (``ChiefOnboarding/follow(in:conversation:store:archivedChiefs:registry:chief:)``):
+/// it reads and writes the brain's engine (``HomeChiefEngineSource``, as the Chief settings card does, through the
+/// same rules: `chief_settings.engineTitles`, `harnessPick`), runs the startup check, and hands a first message on.
 ///
-/// A pick is optimistic (Lucas 2026-12-08: "just optimistically let the user choose, and after we'll get them to
-/// set up"): the card shows it at once and the engine is written behind it, with no harness check and no failure
-/// note. The model menu and the efforts are the picked harness's own, from this Mac's model catalog
-/// (`_acpmux/models`, as the agent pane's picker), titled by the same `engineTitles` rules as the settings card, so
-/// Antigravity offers its Gemini models and each model only the efforts it takes.
+/// The startup check is safe and silent: this Mac's harness health (`_acpmux/harness/health`: no Keychain prompt, no
+/// chat turn) and its model catalog (`_acpmux/models`). It names the harness Chief runs on by default, in this
+/// order: Claude, Antigravity, Codex (``winner(_:catalog:)``); with none of them signed in, Chief offers Particle-1
+/// and the sign-ins. The default is written once, and only for a Chief whose engine the person never chose.
+///
+/// A pick is optimistic: it shows at once and the engine is written behind it, with no harness check and no failure
+/// note. The models and efforts are the picked harness's own, from the catalog, titled by the same `engineTitles`
+/// rules as the settings card.
 ///
 /// ```swift
-/// HomeChiefOnboardingChief(source: control.engineSource(), catalog: { try? await harnesses.models() }, rename: { await rename($0) })
+/// HomeChiefOnboardingChief(source: control.engineSource(), catalog: { try? await harnesses.models() },
+///                          health: { try? await harnesses.health() }, keep: { await keep($0) }, rename: { await rename($0) })
 /// ```
 @MainActor
 @Observable
 public final class HomeChiefOnboardingChief {
-    /// The harness step's engine; nil until the brain first answers.
+    /// The engine Meet Chief shows; nil until the brain or the catalog first answers.
     public private(set) var engine: HomeChiefOnboardingEngine?
+    /// What the startup check found (or the DEV bar's preview of it).
+    public private(set) var setup = HomeChiefOnboardingSetup.checking
+    /// The message the person sent while the check ran; it goes once the check answers.
+    public private(set) var held: String?
     /// The last rename did not take.
     public private(set) var renameFailed = false
     @ObservationIgnored private let source: any HomeChiefEngineSource
     @ObservationIgnored private let catalogs: @MainActor () async -> JSONValue?
+    @ObservationIgnored private let healths: @MainActor () async -> [JSONValue]?
+    @ObservationIgnored private let keeps: @MainActor ([String]) async -> Void
     @ObservationIgnored private let renames: @MainActor (String) async -> HomeChiefRenameFailure?
     @ObservationIgnored private var shown: HomeChiefSnapshot?
     /// This Mac's model catalog (`_acpmux/models`); nil until read.
@@ -34,6 +44,18 @@ public final class HomeChiefOnboardingChief {
     @ObservationIgnored private var picked = Picks()
     /// The newest read or write: an older one's answer never undoes a newer pick.
     @ObservationIgnored private var newest = 0
+    /// This Mac's own answer to the startup check (``setup`` may show a DEV preview instead).
+    @ObservationIgnored private var live = HomeChiefOnboardingSetup.checking
+    /// The DEV bar's preview, and the picks made inside it: they change nothing on the brain.
+    @ObservationIgnored private var simulation = HomeChiefOnboardingSimulation.live
+    @ObservationIgnored private var simulated = Picks()
+    /// The startup check under way or done.
+    @ObservationIgnored private var check: Task<Void, Never>?
+    /// The default was written (once per Chief shown).
+    @ObservationIgnored private var applied = false
+    /// The messages that wait for the check, oldest first, and the hand-off that sends them.
+    @ObservationIgnored private var pending: [String] = []
+    @ObservationIgnored private var sending: Task<Void, Never>?
 
     struct Picks: Equatable {
         var harness: String?
@@ -45,32 +67,78 @@ public final class HomeChiefOnboardingChief {
     /// - Parameters:
     ///   - source: The brain that answers this Chief.
     ///   - catalog: This Mac's model catalog (`_acpmux/models`), nil when it could not be read.
+    ///   - health: The daemon's last check of every harness (`_acpmux/harness/health`), nil when it could not be read.
+    ///   - keep: Stores Chief's greeting as the chat's first messages, before the person's first message goes.
     ///   - rename: Renames the Chief; nil when the name was saved, else why not.
     public init(source: any HomeChiefEngineSource, catalog: @escaping @MainActor () async -> JSONValue? = { nil },
+                health: @escaping @MainActor () async -> [JSONValue]? = { nil },
+                keep: @escaping @MainActor ([String]) async -> Void = { _ in },
                 rename: @escaping @MainActor (String) async -> HomeChiefRenameFailure?) {
         self.source = source
         catalogs = catalog
+        healths = health
+        keeps = keep
         renames = rename
     }
 
-    /// Reads the engine and the model catalog again and shows them.
+    /// Reads the engine again and runs the startup check; the task ends once both answered.
     @discardableResult
     public func refresh() -> Task<Void, Never> {
-        // task-owner: one catalog read; ends with its answer
-        Task { [weak self] in
+        let read = run { source async throws(HomeChiefEngineError) -> HomeChiefSnapshot in try await source.read() }
+        // task-owner: one startup check (two daemon reads); ends with their answers
+        let task = Task { [weak self] in
             guard let self else { return }
-            let read = await catalogs()
-            catalog = read ?? catalog
-            show()
+            let models = await catalogs()
+            let health = await healths()
+            await read.value
+            catalog = models ?? catalog
+            resolve(health)
         }
-        return run { source async throws(HomeChiefEngineError) -> HomeChiefSnapshot in try await source.read() }
+        check = task
+        return task
     }
+
+    /// Takes the check's answer: the default harness, written once where the person chose nothing yet.
+    private func resolve(_ health: [JSONValue]?) {
+        if let health {
+            let connections = Self.connections(health)
+            let winner = Self.winner(connections, catalog: catalog)
+            live = HomeChiefOnboardingSetup(phase: winner == nil ? .clean : .ready, connections: connections, winner: winner?.harness,
+                                            winnerModel: winner?.modelName, winnerModelID: winner?.model)
+            if let winner { applyDefault(winner) }
+        } else {
+            // The check could not run (an older daemon): Chief says what its brain runs on, with no account line.
+            live = HomeChiefOnboardingSetup(phase: .ready, winner: liveHarness ?? ChiefBackend.claude.id)
+        }
+        show()
+    }
+
+    /// Writes the check's default, once, for a Chief whose engine the person never chose: a Chief with an engine of
+    /// its own keeps it (Meet Chief reopened from the palette).
+    private func applyDefault(_ winner: Winner) {
+        guard !applied, let shown, shown.harness == nil, shown.model == nil, picked == Picks() else { return }
+        applied = true
+        var fields: [String: String?] = [:]
+        if winner.harness != liveHarness { fields = HomeChiefCardRules.harnessPick(winner.harness, shown: shown, local: source.isLocal).fields }
+        if let model = winner.model { fields["model"] = .some(model) }
+        if let effort = winner.effort { fields["effort"] = .some(effort) }
+        guard !fields.isEmpty else { return }
+        picked = Picks(harness: winner.harness, model: winner.model.map { Optional.some($0) }, effort: winner.effort)
+        _ = write(fields)
+    }
+
+    // MARK: Picks
 
     /// The person picked harness `id`: shown at once, on its own default model and effort, and written behind it.
     @discardableResult
     public func pickHarness(_ id: String) -> Task<Void, Never> {
         // The harness on now: its model and effort stay, as the brain keeps them (`harnessPick`).
         guard id != currentHarness else { return Task {} }
+        guard simulation == .live else {
+            simulated = Picks(harness: id, model: .some(nil), effort: nil)
+            show()
+            return Task {}
+        }
         picked = Picks(harness: id, model: .some(nil), effort: nil)
         show()
         return write(HomeChiefCardRules.harnessPick(id, shown: shown, local: source.isLocal).fields)
@@ -79,6 +147,12 @@ public final class HomeChiefOnboardingChief {
     /// The person picked model `value` (nil: Default); an effort the model does not take is cleared with it.
     @discardableResult
     public func pickModel(_ value: String?) -> Task<Void, Never> {
+        guard simulation == .live else {
+            simulated.model = .some(value)
+            simulated.effort = nil
+            show()
+            return Task {}
+        }
         picked.model = .some(value)
         // The settings card's rule: a model that takes no Fast clears Fast with it.
         var fields = HomeChiefCardRules.modelPick(value, shown: shown)
@@ -90,15 +164,36 @@ public final class HomeChiefOnboardingChief {
         return write(fields)
     }
 
+    /// The person picked model `value` of harness `id`: one write for both when the harness changes.
+    @discardableResult
+    public func pick(harness id: String, model value: String?) -> Task<Void, Never> {
+        guard id != currentHarness else { return pickModel(value) }
+        guard simulation == .live else {
+            simulated = Picks(harness: id, model: .some(value), effort: nil)
+            show()
+            return Task {}
+        }
+        picked = Picks(harness: id, model: .some(value), effort: nil)
+        show()
+        var fields = HomeChiefCardRules.harnessPick(id, shown: shown, local: source.isLocal).fields
+        fields["model"] = .some(value)
+        return write(fields)
+    }
+
     /// The person picked effort `value`.
     @discardableResult
     public func pickEffort(_ value: String) -> Task<Void, Never> {
+        guard simulation == .live else {
+            simulated.effort = value
+            show()
+            return Task {}
+        }
         picked.effort = value
         show()
         return write(["effort": value])
     }
 
-    /// The person named the Chief `name`; an empty name or the same one is not sent.
+    /// The person named the Chief `name`; an empty name is not sent.
     @discardableResult
     public func rename(to name: String) -> Task<Void, Never>? {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -111,11 +206,61 @@ public final class HomeChiefOnboardingChief {
         }
     }
 
+    /// DEV: shows `simulation` in place of this Mac's own answer. Picks made while it shows change the preview
+    /// only; `live` shows this Mac's own again.
+    public func simulate(_ simulation: HomeChiefOnboardingSimulation) {
+        self.simulation = simulation
+        simulated = Picks()
+        show()
+    }
+
+    // MARK: The first message
+
+    /// Chief's greeting as the chat keeps it: who Chief is, what it does and what it runs on (this Mac's own
+    /// answer, never a DEV preview).
+    public var greeting: [String] {
+        var state = HomeChiefOnboardingState(step: .meet, index: 0, count: 1, mode: .default, canChooseMode: false, modeManaged: false,
+                                             autoRoute: false, writeFailed: false,
+                                             engine: Self.engine(shown, picked: picked, catalog: catalog))
+        state.setup = live
+        return state.greeting
+    }
+
+    /// Stores Chief's greeting as the chat's first messages once the startup check answered (the owner keeps one
+    /// copy however often it is asked).
+    public func keepGreeting() async {
+        await check?.value
+        await keeps(greeting)
+    }
+
+    /// The person sent `text` while Meet Chief shows: it is held (and shown as sent) until the startup check
+    /// answered, then Chief's greeting is stored as the chat's first messages and `deliver` sends the text after it.
+    /// - Parameters:
+    ///   - text: The message.
+    ///   - deliver: Sends one held message to the Chief (the transcript's own send).
+    public func send(_ text: String, deliver: @escaping @MainActor (String) -> Void) {
+        pending.append(text)
+        held = pending.joined(separator: "\n")
+        guard sending == nil else { return }
+        // task-owner: one hand-off; ends once the held messages went
+        sending = Task { [weak self] in
+            guard let self else { return }
+            await keepGreeting()
+            let texts = pending
+            pending = []
+            held = nil
+            sending = nil
+            for text in texts { deliver(text) }
+        }
+    }
+
+    // MARK: Engine reads and writes
+
     private func write(_ fields: [String: String?]) -> Task<Void, Never> {
         run { source async throws(HomeChiefEngineError) -> HomeChiefSnapshot in try await source.set(fields) }
     }
 
-    /// Runs one read or write of the engine, then shows its answer, or why it failed.
+    /// Runs one read or write of the engine, then shows its answer.
     private func run(_ body: @escaping @Sendable (any HomeChiefEngineSource) async throws(HomeChiefEngineError) -> HomeChiefSnapshot)
         -> Task<Void, Never> {
         newest += 1
@@ -125,28 +270,44 @@ public final class HomeChiefOnboardingChief {
             let result: Result<HomeChiefSnapshot, HomeChiefEngineError>
             do throws(HomeChiefEngineError) { result = .success(try await body(source)) } catch { result = .failure(error) }
             guard let self, newest == id else { return }
-            // An engine that did not take is not reported here: the pick stays, and setup follows after onboarding.
+            // An engine that did not take is not reported here: the pick stays.
             if case .success(let snapshot) = result { shown = snapshot }
             show()
         }
     }
 
-    /// The harness the card shows: the person's pick, else the brain's.
-    private var currentHarness: String? {
+    /// The harness the brain runs on under the person's own pick (never a DEV preview's).
+    private var liveHarness: String? {
         picked.harness ?? shown.flatMap { HomeChiefOnboardingEngine.card(for: $0.harness ?? $0.effective?.harness ?? ChiefBackend.claude.id) }
     }
 
-    /// Shows the brain's last answer under the person's picks.
+    /// The harness Meet Chief shows: the preview's while one shows, else the brain's under the person's pick.
+    private var currentHarness: String? {
+        simulation == .live ? liveHarness : simulated.harness ?? HomeChiefOnboardingPreview(simulation).harness
+    }
+
+    /// Shows the brain's last answer under the person's picks, or the DEV preview.
     private func show() {
+        guard simulation == .live else {
+            let preview = HomeChiefOnboardingPreview(simulation)
+            setup = preview.setup
+            engine = preview.engine(picks: simulated)
+            return
+        }
+        setup = live
         engine = Self.engine(shown, picked: picked, catalog: catalog)
     }
 
-    /// The card's engine for `snapshot` under `picked` (nil snapshot: nothing read yet).
+    /// The engine for `snapshot` under `picked`; with no snapshot yet (the brain has not answered), the catalog's
+    /// own models for the picked harness.
     static func engine(_ snapshot: HomeChiefSnapshot?, picked: Picks = Picks(), catalog: JSONValue? = nil) -> HomeChiefOnboardingEngine {
         let harnesses = HomeChiefOnboardingEngine.offered
         guard let snapshot else {
-            return HomeChiefOnboardingEngine(harnesses: harnesses, harness: picked.harness, models: [], model: nil, modelTitle: "",
-                                             efforts: [], effort: nil, busy: picked.harness == nil)
+            guard catalog != nil || picked.harness != nil else {
+                return HomeChiefOnboardingEngine(harnesses: harnesses, harness: nil, models: [], model: nil, modelTitle: "", efforts: [],
+                                                 effort: nil, busy: true)
+            }
+            return catalogEngine(harness: picked.harness ?? ChiefBackend.claude.id, picks: picked, catalog: catalog)
         }
         let running = HomeChiefOnboardingEngine.card(for: snapshot.harness ?? snapshot.effective?.harness ?? ChiefBackend.claude.id)
         let harness = picked.harness ?? running
@@ -154,15 +315,19 @@ public final class HomeChiefOnboardingChief {
         let effort = picked.harness == nil || picked.effort != nil ? picked.effort ?? snapshot.effort ?? snapshot.effective?.effort : nil
         let titles = HomeChiefEngineTitles(view(of: snapshot, harness: harness, running: running, model: model, effort: effort,
                                                 catalog: catalog))
-        // One flat menu: the families' headers are left out (Lucas 2026-12-08: "no need to have the categories").
+        // One flat list: the families' headers are left out.
         var models = [HomeChiefOnboardingEngine.Item(value: nil, title: titles.defaultModel)]
         for case .model(let item) in titles.menu.entries { models.append(.init(value: item.value, title: item.title)) }
         let modelTitle = model.map { value in models.first { $0.value == value }?.title ?? value } ?? titles.defaultModel
         let efforts = Self.named(titles.efforts.map { HomeChiefOnboardingEngine.Item(value: $0.value, title: $0.title) })
         let shownEffort = effort.flatMap { value in efforts.contains { $0.value == value } ? value : nil }
             ?? (harness == running ? snapshot.effective?.effort : nil)
+        let groups = harnesses.map { offered in
+            HomeChiefOnboardingEngine.Group(id: offered.id, title: offered.title,
+                                            models: offered.id == harness ? models : catalogItems(offered.id, catalog: catalog))
+        }
         return HomeChiefOnboardingEngine(harnesses: harnesses, harness: harness, models: models, model: model, modelTitle: modelTitle,
-                                         efforts: efforts, effort: shownEffort)
+                                         efforts: efforts, effort: shownEffort, groups: groups)
     }
 
     /// The snapshot the titles read for `harness`: the brain's own while it is the harness the brain runs; another
@@ -190,30 +355,10 @@ public final class HomeChiefOnboardingChief {
         return named(titles.efforts.map { HomeChiefOnboardingEngine.Item(value: $0.value, title: $0.title) }).compactMap(\.value)
     }
 
-    /// The levels the app has a name for: one it does not know shows as its raw id ("ultra"), out of place in the
-    /// segmented row (Lucas 2026-12-08: "remove ultra from here"). Every level when it knows none.
+    /// The levels the app has a name for: one it does not know shows as its raw id ("ultra"), out of place in a
+    /// short row. Every level when it knows none.
     static func named(_ efforts: [HomeChiefOnboardingEngine.Item]) -> [HomeChiefOnboardingEngine.Item] {
         let named = efforts.filter { $0.title != $0.value }
         return named.isEmpty ? efforts : named
-    }
-
-    /// `harness`'s models in the catalog (`_acpmux/models` `harnesses[].models`), in the catalog's top order first,
-    /// without the ones this account cannot run.
-    static func catalogModels(_ harness: String, catalog: JSONValue?) -> [ChiefEngineReport.Model] {
-        guard let entries = catalog?["harnesses"]?.arrayValue,
-              let entry = entries.first(where: { $0["harness"]?.stringValue == harness }),
-              let rows = entry["models"]?.arrayValue else { return [] }
-        let decoder = JSONDecoder()
-        let models = rows.compactMap { row -> ChiefEngineReport.Model? in
-            guard row["unavailable"] == nil, let id = row["id"]?.stringValue, id != "default" else { return nil }
-            if let data = try? JSONEncoder().encode(row), let model = try? decoder.decode(ChiefEngineReport.Model.self, from: data) {
-                return model
-            }
-            return ChiefEngineReport.Model(id: id, name: row["name"]?.stringValue ?? id)
-        }
-        let top = entry["topModels"]?.arrayValue?.compactMap(\.stringValue) ?? []
-        guard !top.isEmpty else { return models }
-        let rank = Dictionary(top.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        return models.sorted { (rank[$0.id] ?? Int.max) < (rank[$1.id] ?? Int.max) }
     }
 }

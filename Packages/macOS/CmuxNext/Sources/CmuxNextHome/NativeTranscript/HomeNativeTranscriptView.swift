@@ -34,6 +34,8 @@ public final class HomeNativeTranscriptView: NSView {
     let chiefOnboarding = HomeChiefOnboardingCard()
     /// A click on Meet Chief's card; the host runs it on the app's ``ChiefOnboarding``.
     public var onChiefOnboarding: (HomeChiefOnboardingAction) -> Void = { _ in }
+    /// A message Meet Chief held is going out now (``sendChiefOnboardingHeld(_:)``): Meet Chief does not take it again.
+    var sendsChiefOnboardingHeld = false
     var starterSent = false
     var starterIntakes = 0 { didSet { updateStarterAvailability() } }
     let me: ParticipantID
@@ -230,9 +232,13 @@ public final class HomeNativeTranscriptView: NSView {
         addSubview(firstRun)
         chiefOnboarding.isHidden = true
         chiefOnboarding.onAction = { [weak self] action in self?.chiefOnboardingClicked(action) }
-        // While Meet Chief shows, a message typed in the box answers its step (Lucas 2026-12-08: "more interactable
-        // via text messages"); it is not sent to the Chief.
+        // While Meet Chief shows, a message typed in the box goes through it: Chief's greeting is kept as the chat's
+        // first messages, then the message goes to the Chief (at once, or when the startup check answers).
         transcript.onTakeSend = { [weak self] text in self?.chiefOnboardingAnswered(text) ?? false }
+        // The keyboard reaches Meet Chief's controls from the message box with Tab, and comes back with Tab past
+        // the last one or Esc.
+        transcript.onComposerTab = { [weak self] backward in self?.chiefOnboarding.takeKeyboard(backward: backward) ?? false }
+        chiefOnboarding.onLeaveKeyboard = { [weak self] in self?.transcript.focusPrimaryInputForTyping() }
         addSubview(chiefOnboarding)
         noticeLabel.isHidden = true
         noticeLabel.font = Typography.caption

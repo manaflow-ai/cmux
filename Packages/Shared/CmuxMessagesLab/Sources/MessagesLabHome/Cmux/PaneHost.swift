@@ -538,6 +538,10 @@ final class ChatController: NSObject, NSTextViewDelegate {
     var onInstalled: [(ChatController) -> Void] = []
     /// cmux: the host's shared stop action (Home: stop the Chief's turn).
     var onStop: (() -> Void)?
+    /// cmux: Tab (false) or Shift-Tab (true) in the message box with no `/` menu open. A host with controls over
+    /// the box (Meet Chief's pill and prompts) moves the keyboard to them and answers true; nil or false leaves the
+    /// key to the field.
+    var onTabOut: ((Bool) -> Bool)?
     /// cmux: after an accepted stop, the same button offers Continue until
     /// the next person message or turn.
     var onContinue: (() -> Void)?

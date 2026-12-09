@@ -1,140 +1,178 @@
 import CmuxNextHomeModel
 import Foundation
 
-/// Meet Chief's words (``HomeChiefOnboardingCard``), in the Home module's catalog. Chief's messages speak in the
-/// first person, as the onboarding lab writes them.
+/// Meet Chief's words (``HomeChiefOnboardingCard``, the model pill and its picker), in the Home module's catalog.
+/// Chief's messages speak in the first person, plainly: no dashes, no emoji.
 enum HomeChiefOnboardingStrings {
-    static func progress(_ step: Int, of count: Int) -> String {
-        String(format: String(localized: "home.chiefOnboarding.progress", defaultValue: "Step %1$d of %2$d", bundle: .localizedModule), step, count)
-    }
-    static var skip: String { String(localized: "home.chiefOnboarding.skip", defaultValue: "Skip", bundle: .localizedModule) }
-    static var back: String { String(localized: "home.chiefOnboarding.back", defaultValue: "Back", bundle: .localizedModule) }
-    static var next: String { String(localized: "home.chiefOnboarding.next", defaultValue: "Continue", bundle: .localizedModule) }
-    static var start: String { String(localized: "home.chiefOnboarding.start", defaultValue: "Start chatting", bundle: .localizedModule) }
+    /// The view's name, for VoiceOver.
+    static var title: String { String(localized: "home.chiefOnboarding.meet.title", defaultValue: "Meet Chief", bundle: .localizedModule) }
 
-    /// The step's name, for VoiceOver (the chat shows no title).
-    static func title(_ step: ChiefOnboardingStep) -> String {
-        switch step {
-        case .meet: String(localized: "home.chiefOnboarding.meet.title", defaultValue: "Meet Chief", bundle: .localizedModule)
-        case .harness: String(localized: "home.chiefOnboarding.harness.title", defaultValue: "Choose a harness", bundle: .localizedModule)
-        case .customize: String(localized: "home.chiefOnboarding.customize.title", defaultValue: "Customize your Chief", bundle: .localizedModule)
-        }
-    }
+    // MARK: Chief's messages
 
-    /// Chief's message at the top of the step.
-    static func message(_ step: ChiefOnboardingStep) -> String {
-        switch step {
-        case .meet:
-            String(localized: "home.chiefOnboarding.meet.message",
-                   defaultValue: "Hey, I’m Chief, your assistant in cmux. Tell me what you want done, in plain words. I work only for you.",
-                   bundle: .localizedModule)
-        case .harness:
-            String(localized: "home.chiefOnboarding.harness.message",
-                   defaultValue: "Choose a harness and model to power my turns. You can switch any time.", bundle: .localizedModule)
-        case .customize:
-            String(localized: "home.chiefOnboarding.customize.message",
-                   defaultValue: "Last step: customize your Chief. Pick a name, photo and permissions.", bundle: .localizedModule)
-        }
-    }
-
-    /// Chief's second message on the step: what to reply with, so a typed answer works as well as a click.
-    static func ask(_ step: ChiefOnboardingStep) -> String {
-        switch step {
-        case .meet:
-            String(localized: "home.chiefOnboarding.meet.ask", defaultValue: "Ready to set me up? Reply here, or tap Continue.",
-                   bundle: .localizedModule)
-        case .harness:
-            String(localized: "home.chiefOnboarding.harness.ask", defaultValue: "Which one should I run on? Reply with its name, or tap a card.",
-                   bundle: .localizedModule)
-        case .customize:
-            String(localized: "home.chiefOnboarding.customize.ask", defaultValue: "What should I call myself? Reply with a name.",
-                   bundle: .localizedModule)
-        }
-    }
-
-    /// The person's answer that a click on Continue sends on the meet step.
-    static var meetReply: String {
-        String(localized: "home.chiefOnboarding.meet.reply", defaultValue: "Sounds good, let’s pick a harness.", bundle: .localizedModule)
-    }
-
-    /// The person's answer that a click on Continue sends on the harness step: the harness, its model and routing.
-    static func harnessReply(harness: String, model: String, autoRoute: Bool) -> String {
-        autoRoute
-            ? String(format: String(localized: "home.chiefOnboarding.harness.replyRouted", defaultValue: "Use %1$@ (%2$@) with auto-routing.",
-                                    bundle: .localizedModule), harness, model)
-            : String(format: String(localized: "home.chiefOnboarding.harness.reply", defaultValue: "Use %1$@ (%2$@).", bundle: .localizedModule),
-                     harness, model)
-    }
-
-    /// A typed answer on the harness step that names no harness.
-    static var harnessUnknown: String {
-        String(localized: "home.chiefOnboarding.harness.unknown",
-               defaultValue: "Reply with Claude, Codex, Antigravity or Particle-1, or tap a card below.", bundle: .localizedModule)
-    }
-
-    // What Chief does (the first step).
-    static var agentsTitle: String { String(localized: "home.chiefOnboarding.agents.title", defaultValue: "Runs agents for you", bundle: .localizedModule) }
-    static var agentsDetail: String {
-        String(localized: "home.chiefOnboarding.agents.detail",
-               defaultValue: "Bigger jobs go to coding agents, each in its own workspace you can watch and join.", bundle: .localizedModule)
-    }
-    static var memoryTitle: String { String(localized: "home.chiefOnboarding.memory.title", defaultValue: "Remembers what matters", bundle: .localizedModule) }
-    static var memoryDetail: String {
-        String(localized: "home.chiefOnboarding.memory.line",
-               defaultValue: "Your preferences, projects and decisions. See and edit what it keeps any time.", bundle: .localizedModule)
-    }
-    static var followUpTitle: String { String(localized: "home.chiefOnboarding.followUp.title", defaultValue: "Follows up", bundle: .localizedModule) }
-    static var followUpDetail: String {
-        String(localized: "home.chiefOnboarding.followUp.line",
-               defaultValue: "Checks on agents, builds and PRs, and messages you here when something needs you.", bundle: .localizedModule)
-    }
-
-    // The harness step.
-    /// One line under a harness card's name; nil for a harness with none.
-    static func harnessDetail(_ id: String) -> String? {
-        switch id {
-        case ChiefBackend.claude.id:
-            String(localized: "home.chiefOnboarding.harness.claude", defaultValue: "Claude Code, MCP tools, steers mid-turn.", bundle: .localizedModule)
-        case HomeChiefOnboardingEngine.antigravity:
-            String(localized: "home.chiefOnboarding.harness.antigravity", defaultValue: "Runs on this Mac with your Google account.",
-                   bundle: .localizedModule)
-        case HomeChiefOnboardingEngine.particle:
-            String(localized: "home.chiefOnboarding.harness.particle", defaultValue: "Free hosted inference. Non-ZDR, shared for training.",
-                   bundle: .localizedModule)
-        case ChiefBackend.muse.id:
-            String(localized: "home.chiefOnboarding.harness.muse", defaultValue: "Runs on this Mac with your Muse sign-in.", bundle: .localizedModule)
-        case ChiefBackend.unii.id:
-            String(localized: "home.chiefOnboarding.harness.unii", defaultValue: "Runs on your UniiChat account.", bundle: .localizedModule)
-        default: ChiefBackend(id: id)?.hint
-        }
-    }
-    static var antigravity: String { String(localized: "home.chiefOnboarding.harness.antigravity.title", defaultValue: "Antigravity", bundle: .localizedModule) }
-    static var particle: String { String(localized: "home.chiefOnboarding.harness.particle.title", defaultValue: "Particle-1", bundle: .localizedModule) }
-    static var freeTag: String { String(localized: "home.chiefOnboarding.harness.free", defaultValue: "Free", bundle: .localizedModule) }
-    /// Particle-1's model, as the person's answer names it.
-    static var particleModel: String { String(localized: "home.chiefOnboarding.harness.particle.model", defaultValue: "Non-ZDR", bundle: .localizedModule) }
-    /// The notice under the harness cards while Particle-1 is picked: its title, in bold, then its line.
-    static var particleNoticeTitle: String {
-        String(localized: "home.chiefOnboarding.harness.particle.noticeTitle", defaultValue: "Free non-ZDR inference.", bundle: .localizedModule)
-    }
-    static var particleNotice: String {
-        String(localized: "home.chiefOnboarding.harness.particle.notice",
-               defaultValue: "Particle may retain prompts, files and outputs for training. Switch harnesses any time.", bundle: .localizedModule)
-    }
-    static var defaultTag: String { String(localized: "home.chiefOnboarding.harness.default", defaultValue: "Default", bundle: .localizedModule) }
-    static var model: String { String(localized: "home.chiefOnboarding.model", defaultValue: "Model", bundle: .localizedModule) }
-    static var effort: String { String(localized: "home.chiefOnboarding.effort", defaultValue: "Effort", bundle: .localizedModule) }
-    static var autoRoute: String { String(localized: "home.chiefOnboarding.autoRoute", defaultValue: "Auto-route subagents", bundle: .localizedModule) }
-    static var autoRouteDetail: String {
-        String(localized: "home.chiefOnboarding.autoRoute.detail", defaultValue: "Pick the best agent per task, such as Codex for code.",
+    static var hello: String {
+        String(localized: "home.chiefOnboarding.hello",
+               defaultValue: "I’m Chief, your ongoing chat in cmux. I remember everything across days and weeks, and you can shape how I work just by talking to me.",
                bundle: .localizedModule)
     }
+    static var about: String {
+        String(localized: "home.chiefOnboarding.about",
+               defaultValue: "I start coding agents like Claude Code, Codex, Antigravity, OpenCode, or pi in their own workspaces, and they report back here. I also organize, rename, and group your workspaces, and change cmux settings.",
+               bundle: .localizedModule)
+    }
+    static var checking: String {
+        String(localized: "home.chiefOnboarding.checking", defaultValue: "Checking your connected models…", bundle: .localizedModule)
+    }
 
-    // The customize step. The modes' names are Settings' own (``SettingsSchema``).
+    /// "By default, I’m running on Claude Opus 5.5 via Claude Code (Claude subscription · api.anthropic.com), since
+    /// that’s what I detected on your Mac."
+    static func defaultLine(model: String, harness: String, receipt: String?) -> String {
+        guard let receipt else {
+            return String(format: String(localized: "home.chiefOnboarding.defaultLine.plain",
+                                         defaultValue: "By default, I’m running on %1$@ via %2$@, since that’s what I detected on your Mac.",
+                                         bundle: .localizedModule), model, harness)
+        }
+        return String(format: String(localized: "home.chiefOnboarding.defaultLine",
+                                     defaultValue: "By default, I’m running on %1$@ via %2$@ (%3$@), since that’s what I detected on your Mac.",
+                                     bundle: .localizedModule), model, harness, receipt)
+    }
+
+    /// The same line after the person picked another harness or model.
+    static func changedLine(model: String, harness: String, receipt: String?) -> String {
+        guard let receipt else {
+            return String(format: String(localized: "home.chiefOnboarding.changedLine.plain", defaultValue: "I’m now running on %1$@ via %2$@.",
+                                         bundle: .localizedModule), model, harness)
+        }
+        return String(format: String(localized: "home.chiefOnboarding.changedLine", defaultValue: "I’m now running on %1$@ via %2$@ (%3$@).",
+                                     bundle: .localizedModule), model, harness, receipt)
+    }
+
+    /// The same line for Particle-1, which is its own harness and model.
+    static func particleLine(receipt: String?) -> String {
+        guard let receipt else {
+            return String(localized: "home.chiefOnboarding.particleLine.plain", defaultValue: "I’m now running on Particle-1.", bundle: .localizedModule)
+        }
+        return String(format: String(localized: "home.chiefOnboarding.particleLine", defaultValue: "I’m now running on Particle-1 (%@).",
+                                     bundle: .localizedModule), receipt)
+    }
+
+    /// A Mac with none of Claude, Antigravity and Codex signed in: Chief's line over the Particle-1 option and the
+    /// three agents' rows.
+    static var cleanLine: String {
+        String(localized: "home.chiefOnboarding.cleanLine",
+               defaultValue: "I didn’t find Claude Code, Antigravity, or Codex signed in on this Mac yet. Start right away with Particle-1 (Free), or connect your own coding agent:",
+               bundle: .localizedModule)
+    }
+    static var changeHere: String {
+        String(localized: "home.chiefOnboarding.changeHere", defaultValue: "You can change the model here:", bundle: .localizedModule)
+    }
+    static var tryAsking: String {
+        String(localized: "home.chiefOnboarding.tryAsking", defaultValue: "Things to try asking me", bundle: .localizedModule)
+    }
+    /// The starter prompts under Chief's messages; a click sends one.
+    static var starters: [String] {
+        [
+            String(localized: "home.chiefOnboarding.starter.import", defaultValue: "Bring in my existing chats from Claude Code, Codex, and OpenCode",
+                   bundle: .localizedModule),
+            String(localized: "home.chiefOnboarding.starter.organize", defaultValue: "Organize and group my open workspaces", bundle: .localizedModule),
+            String(localized: "home.chiefOnboarding.starter.codex", defaultValue: "Start a Codex task in a new workspace to fix a bug",
+                   bundle: .localizedModule),
+            String(localized: "home.chiefOnboarding.starter.settings", defaultValue: "Customize my cmux settings and shortcuts", bundle: .localizedModule),
+        ]
+    }
+
+    // MARK: Harnesses
+
+    /// The harness as Chief and the picker name it.
+    static func harnessName(_ id: String) -> String {
+        switch id {
+        case ChiefBackend.claude.id: String(localized: "home.chiefOnboarding.harness.claude.title", defaultValue: "Claude Code", bundle: .localizedModule)
+        case ChiefBackend.codex.id: String(localized: "home.chiefOnboarding.harness.codex.title", defaultValue: "Codex", bundle: .localizedModule)
+        case HomeChiefOnboardingEngine.antigravity:
+            String(localized: "home.chiefOnboarding.harness.antigravity.title", defaultValue: "Antigravity", bundle: .localizedModule)
+        case HomeChiefOnboardingEngine.particle:
+            String(localized: "home.chiefOnboarding.harness.particle.title", defaultValue: "Particle-1", bundle: .localizedModule)
+        default: ChiefBackend(id: id)?.title ?? id
+        }
+    }
+    /// What Particle-1 is, where the picker names it.
+    static var particleDetail: String {
+        String(localized: "home.chiefOnboarding.particle.detail", defaultValue: "Free hosted inference, non-ZDR, shared for training",
+               bundle: .localizedModule)
+    }
+    /// The Particle-1 option on a Mac with nothing connected, and the line under it.
+    static var startParticle: String {
+        String(localized: "home.chiefOnboarding.particle.start", defaultValue: "Start free with Particle-1", bundle: .localizedModule)
+    }
+    static var particleSubtitle: String {
+        String(localized: "home.chiefOnboarding.particle.subtitle", defaultValue: "Free · Non-ZDR, shared for training",
+               bundle: .localizedModule)
+    }
+    /// VoiceOver's name for the list of the person's own agents under it.
+    static var connectYourOwn: String {
+        String(localized: "home.chiefOnboarding.connectYourOwn", defaultValue: "Connect your own coding agent", bundle: .localizedModule)
+    }
+    /// The model Chief runs on a harness by default, as its row names it before the harness is connected (the
+    /// startup check's own preference; a model's name is not translated).
+    static func preferredModel(_ harness: String) -> String {
+        switch harness {
+        case ChiefBackend.claude.id: "Opus 5.5"
+        case HomeChiefOnboardingEngine.antigravity: "Gemini 4 Neon Medium"
+        case ChiefBackend.codex.id: "GPT-6.2 Sol Medium"
+        default: ""
+        }
+    }
+    static var defaultModel: String { String(localized: "home.chiefOnboarding.defaultModel", defaultValue: "Default", bundle: .localizedModule) }
+
+    /// One word for what the startup check found.
+    static func status(_ status: HomeChiefOnboardingSetup.Connection.Status?) -> String {
+        switch status {
+        case .ready: String(localized: "home.chiefOnboarding.status.ready", defaultValue: "Connected", bundle: .localizedModule)
+        case .signedOut: String(localized: "home.chiefOnboarding.status.signedOut", defaultValue: "Sign in", bundle: .localizedModule)
+        case .expired: String(localized: "home.chiefOnboarding.status.expired", defaultValue: "Sign in again", bundle: .localizedModule)
+        case .missing: String(localized: "home.chiefOnboarding.status.missing", defaultValue: "Install", bundle: .localizedModule)
+        case nil: ""
+        }
+    }
+
+    /// "Sign in to Codex", "Install Antigravity".
+    static func connect(_ harness: String, status: HomeChiefOnboardingSetup.Connection.Status?) -> String {
+        let format = status == .missing
+            ? String(localized: "home.chiefOnboarding.connect.install", defaultValue: "Install %@", bundle: .localizedModule)
+            : String(localized: "home.chiefOnboarding.connect.signIn", defaultValue: "Sign in to %@", bundle: .localizedModule)
+        return String(format: format, harness)
+    }
+
+    // MARK: The model pill and its picker
+
+    /// VoiceOver's name for the pill: "Model: Claude Opus 5.5, High, Bypass".
+    static func pill(model: String, detail: String) -> String {
+        String(format: String(localized: "home.chiefOnboarding.pill", defaultValue: "Model: %1$@, %2$@", bundle: .localizedModule), model, detail)
+    }
+    static var harness: String { String(localized: "home.chiefOnboarding.harness", defaultValue: "Harness", bundle: .localizedModule) }
+    static var model: String { String(localized: "home.chiefOnboarding.model", defaultValue: "Model", bundle: .localizedModule) }
+    static var effort: String { String(localized: "home.chiefOnboarding.effort", defaultValue: "Effort", bundle: .localizedModule) }
+    static var reasoning: String { String(localized: "home.chiefOnboarding.reasoning", defaultValue: "Reasoning", bundle: .localizedModule) }
     static var permissions: String { String(localized: "home.chiefOnboarding.permissions", defaultValue: "Permissions", bundle: .localizedModule) }
-    static var editPhoto: String { String(localized: "home.chiefOnboarding.editPhoto", defaultValue: "Edit", bundle: .localizedModule) }
-    static var name: String { String(localized: "home.chiefOnboarding.name", defaultValue: "Chief’s name", bundle: .localizedModule) }
-    static var photo: String { String(localized: "home.chiefOnboarding.photo", defaultValue: "Change Chief’s photo", bundle: .localizedModule) }
+    static var account: String { String(localized: "home.chiefOnboarding.account", defaultValue: "Account", bundle: .localizedModule) }
+    static var search: String { String(localized: "home.chiefOnboarding.search", defaultValue: "Search models", bundle: .localizedModule) }
+    static func noMatch(_ query: String) -> String {
+        String(format: String(localized: "home.chiefOnboarding.noMatch", defaultValue: "No model matches “%@”", bundle: .localizedModule), query)
+    }
+    static var noEffort: String {
+        String(localized: "home.chiefOnboarding.noEffort", defaultValue: "This model sets its own", bundle: .localizedModule)
+    }
+    static var notChecked: String {
+        String(localized: "home.chiefOnboarding.notChecked", defaultValue: "Connection not checked yet", bundle: .localizedModule)
+    }
+
+    /// The mode's short name on the pill and in the picker.
+    static func modeName(_ mode: ChiefPermissionMode) -> String {
+        switch mode {
+        case .bypass: String(localized: "home.chiefOnboarding.mode.bypass.name", defaultValue: "Bypass", bundle: .localizedModule)
+        case .auto: String(localized: "home.chiefOnboarding.mode.auto.name", defaultValue: "Auto", bundle: .localizedModule)
+        case .manual: String(localized: "home.chiefOnboarding.mode.manual.name", defaultValue: "Manual", bundle: .localizedModule)
+        }
+    }
     static func modeDetail(_ mode: ChiefPermissionMode) -> String {
         switch mode {
         case .bypass:
@@ -150,9 +188,36 @@ enum HomeChiefOnboardingStrings {
     static var managed: String {
         String(localized: "home.chiefOnboarding.managed", defaultValue: "Your organization sets this.", bundle: .localizedModule)
     }
-    static var writeFailed: String {
-        // retry-prompt-ok: the person's own answer, saved again only when they choose
-        String(localized: "home.chiefOnboarding.writeFailed",
-               defaultValue: "That didn’t save. Try again, or change it in Settings.", bundle: .localizedModule)
+
+    // MARK: The DEV bar (tagged dev builds only; not translated)
+
+    static let devTag = "DEV"
+    static let devPicker = "Picker"
+    static let devSimulate = "Simulate"
+    static func devSimulation(_ simulation: HomeChiefOnboardingSimulation) -> String {
+        switch simulation {
+        case .live: "Live"
+        case .checking: "Checking…"
+        case .claude: "Claude ready"
+        case .antigravity: "Antigravity only"
+        case .codex: "Codex only"
+        case .cleanMissing: "Clean Mac (nothing installed)"
+        case .cleanSignedOut: "Clean Mac (signed out)"
+        }
+    }
+    static func devStage(_ stage: HomeChiefOnboardingStage) -> String {
+        switch stage {
+        case .system: "System"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+    static func devStyle(_ style: HomeChiefPickerStyle) -> String {
+        switch style {
+        case .concentric: "Concentric Pill-Morph Panel"
+        case .menu: "Native Menu + Glass Dock"
+        case .split: "Split Utility Sheet"
+        case .lens: "Quiet Progressive Lens"
+        }
     }
 }

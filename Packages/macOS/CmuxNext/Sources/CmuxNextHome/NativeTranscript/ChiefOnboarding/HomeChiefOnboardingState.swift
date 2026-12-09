@@ -1,29 +1,34 @@
 public import CmuxNextHomeModel
 
-/// What Meet Chief's card shows (``HomeNativeTranscriptView/showChiefOnboarding(_:)``): a value copy of
-/// ``ChiefOnboarding``, so the card holds no reference to the model (the Home's snapshot boundary).
+/// What Meet Chief shows (``HomeNativeTranscriptView/showChiefOnboarding(_:)``): a value copy of
+/// ``ChiefOnboarding`` with the Chief's engine and what the startup check found, so the view holds no reference to
+/// the model (the Home's snapshot boundary).
 public struct HomeChiefOnboardingState: Sendable, Equatable {
-    /// The step on screen.
+    /// The rules' step (one step: the whole of Meet Chief is one conversation).
     public var step: ChiefOnboardingStep
     /// The step's place, from 0.
     public var index: Int
     /// How many steps there are.
     public var count: Int
-    /// The mode the customize step shows.
+    /// The permission mode of Chief's own turns.
     public var mode: ChiefPermissionMode
     /// Whether the person may change the mode here.
     public var canChooseMode: Bool
-    /// An administrator sets the mode (the customize step says so instead of offering the choice).
+    /// An administrator sets the mode.
     public var modeManaged: Bool
     /// Whether Chief routes each subagent to the best agent (`chief.autoRouteSubagents`).
     public var autoRoute: Bool
     /// The last change did not save.
     public var writeFailed: Bool
-    /// The harness step's engine; nil until the brain answers, or with no engine to show.
+    /// Chief's engine; nil until the brain answers, or with no engine to show.
     public var engine: HomeChiefOnboardingEngine?
+    /// What the startup check found.
+    public var setup = HomeChiefOnboardingSetup.checking
+    /// The message the person sent while the check ran: it shows as sent, and goes once the check answers.
+    public var held: String?
     /// The last rename did not take.
     public var renameFailed = false
-    /// The Chief's name now (the customize step's field and monogram).
+    /// The Chief's name now.
     public var chiefName = ""
 
     public init(step: ChiefOnboardingStep, index: Int, count: Int, mode: ChiefPermissionMode, canChooseMode: Bool,
@@ -39,8 +44,8 @@ public struct HomeChiefOnboardingState: Sendable, Equatable {
         self.engine = engine
     }
 
-    /// The card's state for `onboarding` now; nil while it does not show. Read inside observation, it follows
-    /// every change the card draws (the step, a pick, a setting changed elsewhere).
+    /// The state for `onboarding` now; nil while it does not show. Read inside observation, it follows every
+    /// change the view draws (a pick, a setting changed elsewhere).
     /// - Parameter onboarding: The app's Meet Chief.
     @MainActor
     public init?(_ onboarding: ChiefOnboarding) {
@@ -50,8 +55,57 @@ public struct HomeChiefOnboardingState: Sendable, Equatable {
                   writeFailed: onboarding.writeFailed)
     }
 
-    /// Whether Back shows.
+    /// Whether Back shows (never: there is one step).
     public var canGoBack: Bool { index > 0 }
-    /// Whether the primary button ends it (Start chatting).
-    public var isLast: Bool { index == count - 1 }
+    /// Whether `next` ends it (always: there is one step).
+    public var isLast: Bool { index >= count - 1 }
+
+    // MARK: What Chief says
+
+    /// The harness the turns run on: the engine's, else the check's default.
+    public var harness: String? { engine?.harness ?? setup.winner }
+
+    /// What the check found for the running harness.
+    public var connection: HomeChiefOnboardingSetup.Connection? { setup.connection(harness) }
+
+    /// The running model as Chief names it: the check's own name while its default still runs, else the engine's.
+    public var modelName: String {
+        if let name = setup.winnerModel, harness == setup.winner, engine?.model == nil || engine?.model == setup.winnerModelID { return name }
+        if let engine, !engine.shortModelTitle.isEmpty { return engine.shortModelTitle }
+        return setup.winnerModel ?? HomeChiefOnboardingStrings.defaultModel
+    }
+
+    /// "Claude subscription · api.anthropic.com": where the running harness's credential comes from and where its
+    /// turns go; nil when the check knows neither.
+    public var receipt: String? { Self.receipt(connection) }
+
+    static func receipt(_ connection: HomeChiefOnboardingSetup.Connection?) -> String? {
+        let parts = [connection?.account, connection?.endpoint].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// A Mac where nothing can run a turn yet: none of Claude, Antigravity and Codex is signed in, and the person
+    /// has not picked Particle-1. Chief offers Particle-1 and the sign-ins in place of the model pill.
+    public var needsConnection: Bool {
+        setup.phase == .clean && harness != HomeChiefOnboardingEngine.particle && connection?.isReady != true
+    }
+
+    /// Chief's line about what it runs on: nil while the check runs. The default while the person changed nothing;
+    /// what runs now after a pick; on a clean Mac, the offer of Particle-1.
+    public var engineLine: String? {
+        if setup.phase == .checking { return nil }
+        if needsConnection { return HomeChiefOnboardingStrings.cleanLine }
+        guard let harness else { return nil }
+        if harness == HomeChiefOnboardingEngine.particle { return HomeChiefOnboardingStrings.particleLine(receipt: receipt) }
+        let name = HomeChiefOnboardingStrings.harnessName(harness)
+        return harness == setup.winner
+            ? HomeChiefOnboardingStrings.defaultLine(model: modelName, harness: name, receipt: receipt)
+            : HomeChiefOnboardingStrings.changedLine(model: modelName, harness: name, receipt: receipt)
+    }
+
+    /// Chief's words, in order, as the chat keeps them once the person sends a first message: who Chief is, what it
+    /// does, and what it runs on.
+    public var greeting: [String] {
+        [HomeChiefOnboardingStrings.hello, HomeChiefOnboardingStrings.about] + [engineLine].compactMap { $0 }
+    }
 }

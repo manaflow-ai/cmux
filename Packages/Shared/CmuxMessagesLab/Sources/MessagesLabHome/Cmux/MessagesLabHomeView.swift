@@ -210,6 +210,13 @@ public final class MessagesLabHomeView: NSView {
         set { controller.isWorking = newValue }
     }
 
+    /// cmux: Tab (false) or Shift-Tab (true) in the message box. The host moves the keyboard to its own controls
+    /// over the box (Meet Chief's pill and prompts) and answers true; false leaves the key to the field.
+    public var onComposerTab: ((Bool) -> Bool)? {
+        get { controller.onTabOut }
+        set { controller.onTabOut = newValue }
+    }
+
     /// The host's shared stop action.
     public var onStop: (() -> Void)? {
         get { controller.onStop }

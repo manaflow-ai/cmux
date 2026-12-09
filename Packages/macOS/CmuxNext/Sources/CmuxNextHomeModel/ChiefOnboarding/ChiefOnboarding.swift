@@ -44,6 +44,9 @@ public final class ChiefOnboarding {
     public var isLast: Bool { now.isLast }
     /// Whether Chief's welcome and the Set Up cmux card wait: Meet Chief shows, or the launch has not decided yet.
     public var holdsWelcome: Bool { now.holdsWelcome }
+    /// Whether Meet Chief showed at any time since this launch: Chief's own greeting then stands in for the old
+    /// welcome, which never plays after it, and the first run opens no workspace of its own.
+    public private(set) var startedThisLaunch = false
     /// The state the properties above read: the rules' last answer (`welcome.onboarding`).
     private var now = View()
     /// The person's permission pick while its write runs (optimistic), else nil.
@@ -82,8 +85,9 @@ public final class ChiefOnboarding {
         for await shows in ObservationStream({ self.shows }) where !shows { return }
     }
 
-    /// The steps, in order.
-    public var steps: [ChiefOnboardingStep] { ChiefOnboardingStep.allCases }
+    /// The steps, in order: one. Meet Chief is one conversation in the chat (the rules' `access` and `look` names
+    /// of an older three step card decode to it).
+    public var steps: [ChiefOnboardingStep] { [.meet] }
 
     /// The primary button: the next step, or on the last one, the end.
     public func next() { apply("next") }
@@ -119,6 +123,7 @@ public final class ChiefOnboarding {
         guard let reply: Reply = welcomeRule("welcome.onboarding", input, fallback: nil) else { return false }
         if let store = reply.store { defaults.set(store, forKey: Self.stateKey) }
         if reply.view != now { now = reply.view }
+        if now.shows, !startedThisLaunch { startedThisLaunch = true }
         return reply.started
     }
 

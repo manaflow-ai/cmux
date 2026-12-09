@@ -1,268 +1,316 @@
 import AppKit
 import CmuxNextDesign
 import CmuxNextHomeModel
-import CmuxNextIcons
-import CmuxNextSettings
 
-/// Meet Chief on the empty Chief chat (``ChiefOnboarding``), drawn as Chief's first message (the lab's inline
-/// variant, outputs/2026-12-07-chief-onboarding): the step's sentence in Chief's received bubble, a rich attachment
-/// card under it with the step's content, then a row of pills: the primary (Continue, Start chatting on the last
-/// step), Back, and Skip as quiet text.
+/// Meet Chief on the empty Chief chat (``ChiefOnboarding``), as a conversation and nothing else: no card, no steps,
+/// no button that must be pressed. Chief's messages are its own received bubbles: who it is, what it does, and what
+/// it runs on. While the startup check reads the connected models, a small spinner stands where that last message
+/// will be. Then one glass pill (``HomeChiefModelPill``) holds every engine choice (harness, model, effort,
+/// permission mode; a click opens ``HomeChiefPickerController``), and four prompts under it send themselves into
+/// the chat. The message box stays live the whole time: a message typed during the check shows as sent and goes
+/// when the check answers.
 ///
-/// The steps go from simple to more, as the lab's: what Chief does (agents, memory, follow-ups); the harness and
-/// model its turns run on (the harness cards, the model menu, the effort and subagent routing); then its name, photo
-/// and permissions. It draws a value (``HomeChiefOnboardingState``) and reports clicks (`onAction`); it holds no model.
-final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
-    /// The current step's message, and under it Chief's question (the last bubble of the group, with the tail).
-    let bubble = HomeChiefOnboardingBubble()
-    let askBubble = HomeChiefOnboardingBubble()
-    /// Chief's reply to a typed answer it could not use, or the engine's note: a message under the question, above the
-    /// card (Lucas 2026-12-08: "comments like this should be sent as a message"). It takes the group's tail.
-    let noteBubble = HomeChiefOnboardingBubble()
-    /// The steps answered so far (``rebuildHistory(for:)``).
-    var history: [Exchange] = []
-    /// What the person typed as each step's answer (``takeAnswer(_:)``).
-    var replies: [ChiefOnboardingStep: String] = [:]
-    /// This step's typed answers it could not use, each with Chief's reply (``takeAnswer(_:)``): one more pair for
-    /// every such message (Lucas 2026-12-08).
-    var retries: [Retry] = []
-    /// The attachment card under the bubble.
-    let surface = NSView()
-    let primary = HomeChiefOnboardingButton(style: .primary, title: HomeChiefOnboardingStrings.next)
-    let back = HomeChiefOnboardingButton(style: .secondary, title: HomeChiefOnboardingStrings.back)
-    let skip = HomeChiefOnboardingButton(style: .quiet, title: HomeChiefOnboardingStrings.skip)
-    // The harness step.
-    /// Particle-1's notice, while it is picked.
-    let notice = HomeChiefOnboardingNotice()
-    let modelLabel = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.model)
-    let modelPopup = HomeChiefOnboardingPopup()
-    let effortLabel = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.effort)
-    let effortSegments = HomeChiefOnboardingSegments()
-    let autoRouteLabel = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.autoRoute)
-    let autoRouteDetail = ChromeLabel(wrappingLabelWithString: HomeChiefOnboardingStrings.autoRouteDetail)
-    let autoRouteSwitch = HomeChiefOnboardingSwitch()
-    // The customize step.
-    let avatar = HomeChiefOnboardingAvatar()
-    let nameField = NSTextField()
-    let nameFieldBox = NSView()
-    let permissionsLabel = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.permissions)
-    let modeSegments = HomeChiefOnboardingSegments()
-    /// The picked mode's line, that an administrator sets it, or that the last change did not save.
-    let modeHint = ChromeLabel(wrappingLabelWithString: "")
-    /// The card's hairlines between its rows and sections (placed by layout, as many as it needs).
-    var separators: [NSView] = []
-    /// The meet step's rows.
-    private(set) var features: [HomeChiefOnboardingFeatureRow] = []
-    /// The harness step's cards.
-    private(set) var tiles: [HomeChiefOnboardingHarnessTile] = []
+/// On a Mac with nothing connected, Chief says so and offers two ways on in the pill's place: start on Particle-1
+/// at once (``HomeChiefOnboardingParticleOption``, the one glass surface), or connect Claude Code, Antigravity or
+/// Codex, each row with exactly what it needs, Install or Sign in (``HomeChiefOnboardingOfferList``). In a dev build a bar at the top switches the picker layout, previews the
+/// startup states and fixes a light or dark stage (``HomeChiefOnboardingDevBar``).
+///
+/// It draws a value (``HomeChiefOnboardingState``) and reports clicks (`onAction`); it holds no model.
+final class HomeChiefOnboardingCard: NSView {
+    /// What the view shows under Chief's first two messages.
+    enum Shape: Equatable {
+        /// The startup check runs.
+        case checking
+        /// A harness runs the turns: the engine line, the pill and the prompts.
+        case ready
+        /// Nothing can run a turn: the offers.
+        case clean
+    }
+
+    let helloBubble = HomeChiefOnboardingBubble()
+    let aboutBubble = HomeChiefOnboardingBubble()
+    /// What Chief runs on, or on a clean Mac what it found.
+    let engineBubble = HomeChiefOnboardingBubble()
+    /// "You can change the model here:", the last of Chief's group, over the pill.
+    let changeBubble = HomeChiefOnboardingBubble()
+    /// The message the person sent during the check, shown as sent until it goes.
+    let heldBubble = HomeChiefOnboardingBubble(outgoing: true)
+    let spinner = NSProgressIndicator()
+    let checkingLabel = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.checking)
+    let pill = HomeChiefModelPill()
+    let tryLabel = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.tryAsking)
+    let starters: [HomeChiefOnboardingButton]
+    /// A Mac with nothing connected: start on Particle-1, over the person's own agents.
+    let particleOption = HomeChiefOnboardingParticleOption()
+    let offerList: HomeChiefOnboardingOfferList
+    /// The DEV bar; nil outside a dev build.
+    let dev: HomeChiefOnboardingDevBar?
+    /// The page a fixed light or dark stage draws on.
+    let stageFill = NSView()
+    let picker = HomeChiefPickerController()
     private(set) var state: HomeChiefOnboardingState?
     var onAction: (HomeChiefOnboardingAction) -> Void = { _ in }
+    /// The keyboard leaves Meet Chief's controls (Tab past the last one, Shift-Tab before the first, or Esc): the
+    /// host gives it back to the message box.
+    var onLeaveKeyboard: () -> Void = {}
     /// The live interface scale (``applyScale(_:)``).
     private(set) var scale: CGFloat = 1
     var colors: Colors?
+    /// The appearance it draws in (the DEV bar's stage).
+    private(set) var stage = HomeChiefOnboardingStage.system
 
-    /// The harness step's views other than its cards.
-    var harnessViews: [NSView] {
-        [notice, modelLabel, modelPopup, effortLabel, effortSegments, autoRouteLabel, autoRouteDetail, autoRouteSwitch]
-    }
-    /// The customize step's views.
-    var customizeViews: [NSView] { [avatar, nameFieldBox, nameField, permissionsLabel, modeSegments, modeHint] }
-
-    /// Chief's bubbles' and the card's widest (the lab's `max-width: 432px`), plus the tail's room before them.
-    static let maxWidth: CGFloat = 432 + HomeChiefOnboardingBubble.tailReach
-    /// How far a new step's content rises into place.
+    /// Chief's bubbles' widest (the lab's `max-width: 432px`).
+    static let column: CGFloat = 432
+    /// How far new content rises into place.
     static let rise: CGFloat = 6
 
+    var shape: Shape {
+        guard let state, state.setup.phase != .checking else { return .checking }
+        return state.needsConnection ? .clean : .ready
+    }
+
+    /// Chief's bubbles, in order.
+    var bubbles: [HomeChiefOnboardingBubble] { [helloBubble, aboutBubble, engineBubble, changeBubble] }
+
     override init(frame: NSRect) {
+        starters = HomeChiefOnboardingStrings.starters.map { HomeChiefOnboardingButton(style: .secondary, title: $0) }
+        // The person's own agents, in the order the startup check prefers them; Particle-1 has its own option.
+        offerList = HomeChiefOnboardingOfferList(harnesses: HomeChiefOnboardingEngine.offered.map(\.id)
+            .filter { $0 != HomeChiefOnboardingEngine.particle })
+        dev = HomeChiefOnboardingDev.isEnabled ? HomeChiefOnboardingDevBar() : nil
         super.init(frame: frame)
-        bubble.hasTail = false
-        addSubview(bubble)
-        addSubview(askBubble)
-        noteBubble.isHidden = true
-        addSubview(noteBubble)
-        surface.wantsLayer = true
-        addSubview(surface)
-        for label in [modelLabel, effortLabel, autoRouteLabel, autoRouteDetail, permissionsLabel, modeHint] {
+        stageFill.wantsLayer = true
+        stageFill.layer?.cornerCurve = .continuous
+        stageFill.isHidden = true
+        addSubview(stageFill)
+        helloBubble.text = HomeChiefOnboardingStrings.hello
+        aboutBubble.text = HomeChiefOnboardingStrings.about
+        changeBubble.text = HomeChiefOnboardingStrings.changeHere
+        helloBubble.hasTail = false
+        aboutBubble.hasTail = false
+        for bubble in bubbles { addSubview(bubble) }
+        addSubview(heldBubble)
+        spinner.style = .spinning
+        spinner.controlSize = .mini
+        spinner.isIndeterminate = true
+        spinner.isDisplayedWhenStopped = false
+        addSubview(spinner)
+        for label in [checkingLabel, tryLabel] {
             label.isSelectable = false
             label.setAccessibilityRole(.staticText)
+            addSubview(label)
         }
-        for label in [autoRouteDetail, modeHint] { label.maximumNumberOfLines = 0 }
-        nameFieldBox.wantsLayer = true
-        nameField.isBordered = false
-        nameField.isBezeled = false
-        nameField.drawsBackground = false
-        nameField.focusRingType = .none
-        nameField.usesSingleLineMode = true
-        nameField.lineBreakMode = .byTruncatingTail
-        nameField.cell?.isScrollable = true
-        nameField.delegate = self
-        nameField.setAccessibilityLabel(HomeChiefOnboardingStrings.name)
-        for view in harnessViews + customizeViews { addSubview(view) }
-        // Each control is named by its row's label, so VoiceOver reads more than "switch, off".
-        for (control, name) in [(modelPopup, HomeChiefOnboardingStrings.model), (effortSegments, HomeChiefOnboardingStrings.effort),
-                                (autoRouteSwitch, HomeChiefOnboardingStrings.autoRoute), (modeSegments, HomeChiefOnboardingStrings.permissions)] as [(NSView, String)] {
-            control.setAccessibilityLabel(name)
+        pill.onClick = { [weak self] in self?.togglePicker() }
+        addSubview(pill)
+        for (button, text) in zip(starters, HomeChiefOnboardingStrings.starters) {
+            button.onClick = { [weak self] in self?.onAction(.send(text)) }
+            addSubview(button)
         }
-        modelPopup.onPick = { [weak self] value in self?.onAction(.model(value)) }
-        effortSegments.onPick = { [weak self] value in self?.onAction(.effort(value)) }
-        autoRouteSwitch.onToggle = { [weak self] on in self?.onAction(.autoRoute(on)) }
-        avatar.onClick = { [weak self] in self?.onAction(.editPhoto) }
-        modeSegments.setItems(ChiefPermissionMode.allCases.map { (value: $0.rawValue, title: Self.modeName($0)) })
-        modeSegments.onPick = { [weak self] value in
-            guard let mode = ChiefPermissionMode(rawValue: value) else { return }
-            self?.onAction(.choose(mode))
+        particleOption.onClick = { [weak self] in self?.onAction(.engine(harness: HomeChiefOnboardingEngine.particle, model: nil)) }
+        addSubview(particleOption)
+        offerList.onConnect = { [weak self] harness in self?.onAction(.connect(harness)) }
+        addSubview(offerList)
+        if let dev {
+            dev.onStyle = { [weak self] style in self?.choose(style) }
+            dev.onSimulate = { [weak self] simulation in self?.onAction(.simulate(simulation)) }
+            dev.onStage = { [weak self] stage in self?.choose(stage) }
+            dev.show(style: .current, stage: stage, simulated: false)
+            addSubview(dev)
         }
-        for button in [primary, back, skip] { addSubview(button) }
-        skip.onClick = { [weak self] in self?.onAction(.skip) }
-        back.onClick = { [weak self] in self?.onAction(.back) }
-        primary.onClick = { [weak self] in
-            self?.commitName()
-            self?.onAction(.next)
+        // The keyboard's order through the controls: each hands the arrows, Tab and Esc to the card.
+        for control in [pill, particleOption] as [HomeChiefGlassControl] {
+            control.onKey = { [weak self, weak control] event in
+                guard let self, let control else { return false }
+                return takeKey(event, on: control)
+            }
         }
+        for button in starters + offerList.rows.map(\.button) {
+            button.onKey = { [weak self, weak button] event in
+                guard let self, let button else { return false }
+                return takeKey(event, on: button)
+            }
+        }
+        picker.onAction = { [weak self] action in self?.onAction(action) }
+        picker.onKeyEquivalent = { [weak self] event in self?.takeStyleKey(event) ?? false }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel(HomeChiefOnboardingStrings.title(.meet))
+        setAccessibilityLabel(HomeChiefOnboardingStrings.title)
         applyFonts()
+        showShape()
     }
 
     required init?(coder: NSCoder) { nil }
 
     nonisolated override var isFlipped: Bool { true }
 
-    /// Shows `state`. A new step rebuilds the content and plays its short entrance; the same step only updates
-    /// what changed (a pick, a failed save, the engine's answer).
+    /// Shows `state`. The check's answer brings in what follows it (Chief's engine line, the pill, the prompts, or
+    /// the offers) under the messages already there, so nothing above moves.
     func apply(_ state: HomeChiefOnboardingState) {
         guard state != self.state else { return }
-        let newStep = state.step != self.state?.step
-        let oldHarnesses = self.state?.engine?.harnesses.map(\.id)
-        let historyBefore = history.count
+        let before = self.state == nil ? nil : shape
         self.state = state
-        if newStep { clearRetries() }
-        rebuildHistory(for: state)
-        // The step's title and count have no line of their own in the chat: VoiceOver reads them on the group.
-        setAccessibilityValue(HomeChiefOnboardingStrings.progress(state.index + 1, of: state.count))
-        bubble.text = HomeChiefOnboardingStrings.message(state.step)
-        askBubble.text = HomeChiefOnboardingStrings.ask(state.step)
-        primary.title = state.isLast ? HomeChiefOnboardingStrings.start : HomeChiefOnboardingStrings.next
-        back.isHidden = !state.canGoBack
-        let harness = state.step == .harness, customize = state.step == .customize
-        if newStep || oldHarnesses != state.engine?.harnesses.map(\.id) { rebuildContent(for: state) }
-        applyHarness(state, shown: harness)
-        applyCustomize(state, shown: customize)
+        engineBubble.text = state.engineLine ?? ""
+        let context = HomeChiefPickerContext(state)
+        pill.show(harness: state.harness, model: state.modelName, detail: context.detailLine)
+        heldBubble.text = state.held ?? ""
+        offerList.show(state.setup)
+        dev?.show(style: .current, stage: stage, simulated: state.setup.simulated)
+        showShape()
         applyStoredColors()
+        if shape == .ready {
+            if let ink = colors.map(look)?.ink { picker.update(context: context, ink: ink) }
+        } else {
+            picker.close()
+        }
         invalidateIntrinsicContentSize()
         needsLayout = true
         superview?.needsLayout = true
-        if newStep { animateContentIn(newAnswer: history.count > historyBefore ? history.last?.answer : nil) }
+        if let before, before != shape, shape != .checking { animateAnswerIn() }
     }
 
-    private func applyHarness(_ state: HomeChiefOnboardingState, shown: Bool) {
-        let engine = state.engine
-        for view in harnessViews { view.isHidden = !shown }
-        showNote(shown ? engine?.note : nil)
-        notice.isHidden = !shown || engine?.harness != HomeChiefOnboardingEngine.particle
-        let busy = engine?.busy ?? true
-        for tile in tiles {
-            tile.isOn = tile.id == engine?.harness
-            tile.isEnabled = !busy
-        }
-        let models = engine?.models ?? []
-        modelPopup.show(items: models, selected: engine?.model, title: engine?.modelTitle ?? "")
-        modelPopup.isEnabled = !busy
-        for view in [modelLabel, modelPopup] as [NSView] { view.isHidden = !shown || models.count < 2 }
-        let efforts = engine?.efforts ?? []
-        effortSegments.setItems(efforts.compactMap { item in item.value.map { (value: $0, title: item.title) } })
-        effortSegments.selected = engine?.effort
-        effortSegments.isEnabled = !busy
-        for view in [effortLabel, effortSegments] as [NSView] { view.isHidden = !shown || efforts.isEmpty }
-        autoRouteSwitch.isOn = state.autoRoute
+    /// Hides and shows the views of the shape on screen.
+    private func showShape() {
+        let shape = shape
+        let checking = shape == .checking, ready = shape == .ready, clean = shape == .clean
+        spinner.isHidden = !checking
+        checkingLabel.isHidden = !checking
+        if checking { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        engineBubble.isHidden = checking
+        // The tail is on the last bubble of Chief's group.
+        engineBubble.hasTail = clean
+        changeBubble.isHidden = !ready
+        pill.isHidden = !ready
+        tryLabel.isHidden = !ready
+        for button in starters { button.isHidden = !ready }
+        particleOption.isHidden = !clean
+        offerList.isHidden = !clean
+        heldBubble.isHidden = state?.held == nil
     }
 
-    private func applyCustomize(_ state: HomeChiefOnboardingState, shown: Bool) {
-        for view in customizeViews { view.isHidden = !shown }
-        avatar.show(name: state.chiefName)
-        if nameField.currentEditor() == nil { nameField.stringValue = state.chiefName }
-        modeSegments.selected = state.mode.rawValue
-        modeSegments.isEnabled = state.canChooseMode
-        modeHint.stringValue = state.writeFailed || state.renameFailed ? HomeChiefOnboardingStrings.writeFailed
-            : state.modeManaged ? HomeChiefOnboardingStrings.managed : HomeChiefOnboardingStrings.modeDetail(state.mode)
-    }
-
-    /// Forgets what it showed (the card left); the next ``apply(_:)`` builds its step again.
+    /// Forgets what it showed (the view left); the next ``apply(_:)`` starts again.
     func clear() {
         state = nil
-        replies = [:]
-        clearRetries()
-        showNote(nil)
-        for exchange in history { exchange.views.forEach { $0.removeFromSuperview() } }
-        history = []
+        picker.close()
+        showShape()
     }
 
-    private func rebuildContent(for state: HomeChiefOnboardingState) {
-        for view in features as [NSView] + tiles as [NSView] { view.removeFromSuperview() }
-        features = []
-        tiles = []
-        switch state.step {
-        case .meet:
-            features = [
-                HomeChiefOnboardingFeatureRow(icon: .agentChat, title: HomeChiefOnboardingStrings.agentsTitle,
-                                              detail: HomeChiefOnboardingStrings.agentsDetail),
-                HomeChiefOnboardingFeatureRow(icon: .toolThought, title: HomeChiefOnboardingStrings.memoryTitle,
-                                              detail: HomeChiefOnboardingStrings.memoryDetail),
-                HomeChiefOnboardingFeatureRow(icon: .notification, title: HomeChiefOnboardingStrings.followUpTitle,
-                                              detail: HomeChiefOnboardingStrings.followUpDetail),
-            ]
-        case .harness:
-            let harnesses = state.engine?.harnesses ?? HomeChiefOnboardingEngine.offered
-            tiles = harnesses.map { harness in
-                let free = harness.id == HomeChiefOnboardingEngine.particle
-                let tag = harness.isDefault ? HomeChiefOnboardingStrings.defaultTag : free ? HomeChiefOnboardingStrings.freeTag : nil
-                let tile = HomeChiefOnboardingHarnessTile(id: harness.id, title: harness.title,
-                                                          detail: HomeChiefOnboardingStrings.harnessDetail(harness.id), tag: tag, free: free)
-                tile.onClick = { [weak self] in self?.onAction(.harness(harness.id)) }
-                return tile
-            }
-        case .customize:
-            break
+    // MARK: The picker and the DEV bar
+
+    private func togglePicker() {
+        guard let state, let ink = colors.map(look)?.ink, shape == .ready else { return }
+        picker.toggle(from: pill, style: .current, context: HomeChiefPickerContext(state), ink: ink)
+    }
+
+    /// The DEV bar picked a layout: the picker opens in it, so two layouts compare in two clicks.
+    private func choose(_ style: HomeChiefPickerStyle) {
+        HomeChiefPickerStyle.current = style
+        dev?.show(style: style, stage: stage, simulated: state?.setup.simulated ?? false)
+        guard let state, let ink = colors.map(look)?.ink, shape == .ready, window != nil else { return }
+        picker.open(from: pill, style: style, context: HomeChiefPickerContext(state), ink: ink)
+    }
+
+    private func choose(_ stage: HomeChiefOnboardingStage) {
+        guard stage != self.stage else { return }
+        self.stage = stage
+        dev?.show(style: .current, stage: stage, simulated: state?.setup.simulated ?? false)
+        applyStoredColors()
+        if let state, let ink = colors.map(look)?.ink { picker.update(context: HomeChiefPickerContext(state), ink: ink) }
+        needsLayout = true
+        superview?.needsLayout = true
+    }
+
+    /// Control-Option-1 to 4 pick a layout (dev builds); true when the key was one of them.
+    private func takeStyleKey(_ event: NSEvent) -> Bool {
+        guard dev != nil, state != nil, !isHiddenOrHasHiddenAncestor,
+              event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock]) == [.control, .option],
+              let style = Self.styleKeys[event.keyCode] else { return false }
+        choose(style)
+        return true
+    }
+
+    /// The key codes of 1, 2, 3 and 4.
+    private static let styleKeys: [UInt16: HomeChiefPickerStyle] = [18: .concentric, 19: .menu, 20: .split, 21: .lens]
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        takeStyleKey(event) || super.performKeyEquivalent(with: event)
+    }
+
+    // MARK: The keyboard
+
+    /// The controls the keyboard goes through, top to bottom, in the shape on screen: the pill and the prompts, or
+    /// on a Mac with nothing connected the Particle-1 option and each agent's button.
+    private var keyChain: [NSView] {
+        switch shape {
+        case .checking: []
+        case .ready: [pill] + (starters as [NSView])
+        case .clean: [particleOption] + (offerList.rows.map(\.button) as [NSView])
         }
-        for row in features { row.applyScale(scale); addSubview(row) }
-        for tile in tiles { tile.applyScale(scale); addSubview(tile) }
-        setAccessibilityLabel(HomeChiefOnboardingStrings.title(state.step))
     }
 
-    /// The mode's name as Settings shows it (`chief.permissionMode`'s choices), so the card and Settings agree.
-    static func modeName(_ mode: ChiefPermissionMode) -> String {
-        guard let descriptor = SettingsSchema.descriptor(for: ["chief", "permissionMode"]), case .choice(let choices) = descriptor.kind,
-              let choice = choices.first(where: { $0.value == mode.rawValue }) else { return mode.rawValue }
-        return choice.title
+    /// Takes the keyboard from the message box (Tab there): the first control, or the last one for Shift-Tab.
+    /// False with nothing to take it (Meet Chief does not show, or the check still runs).
+    func takeKeyboard(backward: Bool) -> Bool {
+        guard state != nil, !isHiddenOrHasHiddenAncestor, let window, let target = backward ? keyChain.last : keyChain.first else { return false }
+        return FocusRoute(.person, "Meet Chief: Tab from the message box").moveKeyboard(in: window, to: target)
     }
 
-    // MARK: Name
-
-    /// Sends the typed name once it differs from the Chief's.
-    private func commitName() {
-        let name = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let state, state.step == .customize, !name.isEmpty, name != state.chiefName else { return }
-        onAction(.rename(name))
+    /// A key on one of the controls: Tab, Down and Right go to the next one, Shift-Tab, Up and Left to the one
+    /// before, and past either end, or on Esc, the keyboard goes back to the message box. (Down on the pill opens
+    /// the picker, as on any pop-up button, and never comes here.)
+    private func takeKey(_ event: NSEvent, on control: NSView) -> Bool {
+        let chain = keyChain
+        guard let at = chain.firstIndex(where: { $0 === control }) else { return false }
+        let delta: Int
+        switch event.keyCode {
+        case 48: delta = event.modifierFlags.contains(.shift) ? -1 : 1 // Tab
+        case 125, 124: delta = 1 // Down, Right
+        case 126, 123: delta = -1 // Up, Left
+        case 53: // Esc
+            onLeaveKeyboard()
+            return true
+        default: return false
+        }
+        let next = at + delta
+        if next >= 0, let target = chain.dropFirst(next).first {
+            _ = FocusRoute(.person, "Meet Chief: a key moved to the next control").moveKeyboard(in: window, to: target)
+        } else {
+            onLeaveKeyboard()
+        }
+        return true
     }
 
-    func controlTextDidEndEditing(_ obj: Notification) { commitName() }
+    // MARK: Coming back to cmux
 
-    func controlTextDidChange(_ obj: Notification) { avatar.show(name: nameField.stringValue) }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if let window { NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: window) }
+        if newWindow == nil { picker.close() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey(_:)), name: NSWindow.didBecomeKeyNotification, object: window)
+    }
+
+    /// The person is back in cmux, perhaps from a sign-in: on a Mac with nothing connected the check runs again.
+    @objc private func windowBecameKey(_ note: Notification) {
+        guard let state, state.needsConnection, !state.setup.simulated, !isHiddenOrHasHiddenAncestor else { return }
+        onAction(.recheck)
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        picker.close()
+    }
 
     // MARK: Motion
 
-    /// The step's message, card and pills rise and fade in, as a new message does (the lab's 6 point rise), on
-    /// the Home motion gate (Reduce Motion: a fade only; animation off: in place).
-    private func animateContentIn(newAnswer: NSView?) {
-        var views: [NSView] = [bubble, askBubble, noteBubble, surface, primary, back, skip]
-        if let newAnswer { views.insert(newAnswer, at: 0) }
-        views += harnessViews + customizeViews
-        views += separators
-        views += features as [NSView]
-        views += tiles as [NSView]
-        for view in views {
-            guard !view.isHidden else { continue }
+    /// What the check's answer brought rises and fades in, as a new message does, on the Home motion gate (Reduce
+    /// Motion: a fade only; animation off: in place).
+    private func animateAnswerIn() {
+        let views: [NSView] = [engineBubble, changeBubble, pill, tryLabel, particleOption, offerList] + (starters as [NSView])
+        for view in views where !view.isHidden {
             view.wantsLayer = true
             guard let layer = view.layer else { continue }
             Motion.home.set(layer, "transform.translation.y", to: CGFloat(0), movementFade: .fadeIn, from: Self.rise * scale)
@@ -270,7 +318,7 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
         }
     }
 
-    /// The card's entrance the first time it shows: it rises and fades in (as the Chief's intro bubble does).
+    /// The entrance the first time it shows: it rises and fades in (as the Chief's intro bubble does).
     func animateIn() {
         wantsLayer = true
         guard let layer else { return }
@@ -281,40 +329,28 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
     func applyScale(_ scale: CGFloat) {
         guard self.scale != scale else { return }
         self.scale = scale
-        for view in [bubble, askBubble, noteBubble] + history.flatMap(\.views) + retries.flatMap(\.views) { view.applyScale(scale) }
-        notice.applyScale(scale)
-        for button in [skip, back, primary] { button.applyScale(scale) }
-        for row in features { row.applyScale(scale) }
-        for tile in tiles { tile.applyScale(scale) }
-        modelPopup.applyScale(scale)
-        effortSegments.applyScale(scale)
-        modeSegments.applyScale(scale)
-        autoRouteSwitch.applyScale(scale)
-        avatar.applyScale(scale)
+        for bubble in bubbles + [heldBubble] { bubble.applyScale(scale) }
+        pill.applyScale(scale)
+        for button in starters { button.applyScale(scale) }
+        particleOption.applyScale(scale)
+        offerList.applyScale(scale)
+        dev?.applyScale(scale)
         applyFonts()
         invalidateIntrinsicContentSize()
         needsLayout = true
     }
 
     private func applyFonts() {
-        surface.layer?.cornerRadius = Self.cardRadius * scale // concentric-allow: a chat bubble's corner; its capsule buttons sit in rows, not on its edge
-        nameFieldBox.layer?.cornerRadius = Self.fieldRadius * scale
-        // The lab's setting labels (12.5 medium) and lines (11) on the type scale's steps.
-        for label in [modelLabel, effortLabel, autoRouteLabel, permissionsLabel] {
-            label.font = .systemFont(ofSize: TypeScale.Base.body * scale)
-        }
-        for label in [autoRouteDetail, modeHint] { label.font = .systemFont(ofSize: TypeScale.Base.caption * scale) }
-        nameField.font = .systemFont(ofSize: TypeScale.Base.body * scale)
+        checkingLabel.font = .systemFont(ofSize: TypeScale.Base.detail * scale)
+        tryLabel.font = .systemFont(ofSize: TypeScale.Base.caption * scale, weight: .medium)
     }
-
-    /// The card's height when `width` wide.
-    func height(for width: CGFloat) -> CGFloat { frames(width: width).height }
 
     override func layout() {
         super.layout()
         let frames = frames(width: bounds.width)
-        syncSeparators(frames.lines)
         for (view, frame) in frames.place where view.frame != frame { view.frame = frame }
+        stageFill.frame = bounds
+        stageFill.layer?.cornerRadius = 14 * scale // radius-allow: the DEV stage's page, a surface of its own
     }
 
     override func viewDidChangeBackingProperties() {
