@@ -53,8 +53,11 @@ class CloudChatProofTests(unittest.TestCase):
     def run_proof(self, *, backend_name="staging", backend=None, environment=None, wrong_bundle=False,
                   signed_in=True, reply="CLOUD_BROWSER_PROOF_OK title=Example Domain", cleanup_exit=0, app_exits=True,
                   from_folder=False, folder_reply=True, cut_off_chat=False, grant=False, login="", agent="claude",
-                  cache=False, secret_exit=0, shipped=False, codex_import=None):
+                  cache=False, secret_exit=0, shipped=False, codex_import=None, owner_stop_exit=0, owner_pids=(),
+                  owner_survives=False):
         calls = []
+        owners = list(owner_pids)
+        signals = []
         stored = {}
         codex = agent == "codex"
         FakeCodexImport.made = []
@@ -169,6 +172,10 @@ class CloudChatProofTests(unittest.TestCase):
             def run(command, *, env=None, capture_output, text, timeout, input=None):
                 nonlocal clock, auth_reads
                 clock += 0.25
+                if command[0] == "/usr/bin/pgrep" and "--headless --session" in command[-1]:
+                    # The NIGHTLY session's owner process, left up by an earlier run (run 48136800878).
+                    return subprocess.CompletedProcess(command, 0 if owners else 1,
+                                                       "".join(f"{pid}\n" for pid in owners), "")
                 if command[0] == "/usr/bin/pgrep":
                     # launch_diagnostics (#64908) lists the app's processes when a launch never answers.
                     return subprocess.CompletedProcess(command, 1, "", "")
@@ -265,7 +272,9 @@ class CloudChatProofTests(unittest.TestCase):
                     value = {"quitting": True}
                 elif words == ["daemon", "stop"]:
                     # A shipped app's launch first stops the session's owner (any NIGHTLY copy's).
-                    value = {"stopped": False}
+                    self.assertGreaterEqual(timeout, 120, "the stop waits out the CLI's own 120 s restore wait")
+                    code = owner_stop_exit
+                    value = {"stopped": code == 0}
                 else:
                     self.fail(f"Unexpected CLI invocation: {words!r}")
                 return subprocess.CompletedProcess(command, code,
@@ -286,6 +295,13 @@ class CloudChatProofTests(unittest.TestCase):
             # unified log (launch_diagnostics, #64908), which reads as an empty log here.
             launch = Mock(return_value=launcher)
 
+            def kill(pid, signum):
+                # Only the owner pids the fake pgrep names are ever signalled; they go unless they survive.
+                self.assertIn(pid, owner_pids)
+                signals.append((pid, signum))
+                if not owner_survives and pid in owners:
+                    owners.remove(pid)
+
             def popen(command, **kwargs):
                 if command[1:2] == ["show"] and "--predicate" in command:
                     log = Mock()
@@ -300,9 +316,15 @@ class CloudChatProofTests(unittest.TestCase):
                     patch("subprocess.Popen", side_effect=popen), \
                     patch.object(codex_chatgpt_import, "Import", FakeCodexImport), \
                     patch("time.monotonic", side_effect=lambda: clock), \
-                    patch("time.sleep", side_effect=sleep), contextlib.redirect_stdout(io.StringIO()):
+                    patch("time.sleep", side_effect=sleep), patch("os.kill", side_effect=kill), \
+                    contextlib.redirect_stdout(io.StringIO()):
                 with self.assertRaises(SystemExit) as stopped:
                     runpy.run_path(str(SCRIPT), run_name="__main__")
+            self.kill_signals = signals
+            if owners:
+                # An owner that survives its own process's SIGKILL fails the proof before any launch.
+                self.assertEqual(launch.call_count, 0)
+                return stopped.exception.code, json.loads(evidence_path.read_text()), calls
             expected_launch = ["/usr/bin/open", "-W", "-g", "-n", "--env", "CMUX_NEXT_SOCKET_PATH=/tmp/cmux-debug-proof-test.sock",
                                "--env", "CMUX_NEXT_ALLOW_SECOND_INSTANCE=1"]
             if codex:
@@ -401,6 +423,31 @@ class CloudChatProofTests(unittest.TestCase):
         self.assertLess(calls.index(["daemon", "stop"]), calls.index(["app", "identify", "--json"]))
         self.assertIn("stop the app session's owner", steps)
         self.assertIn("owners_before_launch", evidence)
+
+    def test_a_shipped_nightly_whose_owner_stop_timed_out_kills_the_owner_process_and_launches(self):
+        # Run 48136800878: `daemon stop` timed out after 30 s and was recorded as a pass; the launch then waited on
+        # that owner's stalled restore until "launched app ready" timed out. A failed stop is a failed step, and the
+        # proof stops the owner's own process (SIGTERM, then SIGKILL) before it launches.
+        code, evidence, calls = self.run_proof(backend_name="prod", shipped=True, owner_stop_exit=124,
+                                               owner_pids=(4283,))
+        self.assertEqual(code, 0, evidence)
+        self.assertEqual(evidence["result"], "pass")
+        steps = {step["step"]: step for step in evidence["steps"]}
+        self.assertEqual(steps["stop the app session's owner"]["exit"], 124)
+        self.assertEqual(steps["stop the stuck session owner's process"]["pids"], [4283])
+        self.assertEqual(steps["session owner gone"]["exit"], 0)
+        self.assertEqual(self.kill_signals, [(4283, signal.SIGTERM)])
+
+    def test_a_shipped_nightly_whose_owner_survives_its_kill_fails_before_its_launch(self):
+        code, evidence, calls = self.run_proof(backend_name="prod", shipped=True, owner_stop_exit=124,
+                                               owner_pids=(4283,), owner_survives=True)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(evidence["result"], "fail: stop the app session's owner")
+        steps = {step["step"]: step for step in evidence["steps"]}
+        self.assertEqual(steps["stop the stuck session owner's process"]["killed"], [4283])
+        self.assertEqual(steps["session owner gone"]["left"], [4283])
+        self.assertEqual(self.kill_signals, [(4283, signal.SIGTERM), (4283, signal.SIGKILL)])
+        self.assertNotIn(["app", "identify", "--json"], calls)
 
     def test_a_shipped_nightly_caches_the_login_for_the_user_its_machine_list_names(self):
         # Run 45797490933: the shipped path read sign-in from list-machines but the cache step read `actual`,

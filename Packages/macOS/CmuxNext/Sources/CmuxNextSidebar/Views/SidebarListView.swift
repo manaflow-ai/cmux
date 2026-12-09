@@ -52,16 +52,16 @@ final class SidebarListView: NSView {
     /// The rails before the nested-groups prototype (a capture's "before"); off draws the subtree rails.
     var legacyNestedRails = false
     var sections: [SectionID: SidebarSection] = [:]
-    /// The sections the list draws in their own arrangement (tiles, a grid, a line, item rows) on the sidebar document.
-    var blocks: SidebarListBlocks? {
-        // A held drag hit-tests a geometry built at its begin: new blocks rebuild it at the next move, on a base laid
-        // out with them (the drag's kept base holds the old blocks' heights, and no reload has to follow new blocks).
-        didSet {
-            guard blocks != oldValue else { return }
-            drag?.docGeometry = nil
-            drag?.base = nil
-        }
+    /// The sections the list draws in their own arrangement (tiles, a grid, a line, item rows) on the sidebar document,
+    /// as the sidebar gave them. The list draws `blocks`: these, or these in lines (`SidebarListView+LineBlocks`).
+    var givenBlocks: SidebarListBlocks? {
+        didSet { if givenBlocks != oldValue { givenBlocksChanged() } }
     }
+    /// `givenBlocks` with each run of item rows cut into lines, from a group's lift until its card has landed
+    /// (`SidebarListView+LineBlocks`); nil at any other time.
+    var lineBlocks: SidebarListBlocks?
+    /// The sections whose runs did not go into lines at the group's lift (their rows did not add up to their block).
+    var lineSkips: Set<String> = []
     /// Each block's height in the shown layout, as the last reload made it (its options' `blockHeights`): an in-place
     /// block patch keeps exactly these (`patchBlocks`). Nil after a reload under a drag, whose layout is the drag's own.
     var drawnBlockHeights: [String: CGFloat]?
@@ -111,8 +111,8 @@ final class SidebarListView: NSView {
     /// Recycled row views by class; only rows near the viewport have views.
     var rowPool = SidebarRowViewPool()
     /// Keeps spare workspace row views (SidebarListView+SpareRow): the sidebar's list does, a space page's does not.
-    var keepsSpareRow = false
-    var spareRowScheduled = false
+    var keepsSpareRow = false, spareRowScheduled = false
+    var framesFollow: @MainActor () -> Bool = { NSApp?.isRunning ?? false } // the app's event loop runs, so frames follow this pass: a held drag leaves row views to them only then (`showLookRows`). Tests inject an answer.
     /// Whether `window` shows its lists now (spares are made only then): on screen and not fully covered. Tests inject an answer.
     var windowShowsRows: @MainActor (NSWindow) -> Bool = { $0.isVisible && $0.occlusionState.contains(.visible) }
     /// Runs work once the current pass committed its frame (`AfterFrameCommit`).

@@ -16,6 +16,19 @@ import Testing
         #expect(fractions.bottom == ScrollEdgeFadeView.fadeFractions(height: height).bottom)
     }
 
+    @Test func aCurveClampsItsStopsAndCollapsesWhenHeld() {
+        let fractions = ScrollEdgeFadeView.Fractions(top: 0.25, bottom: 0.125)
+        let curve = [CGPoint(x: -8, y: 0), CGPoint(x: 32, y: 0.1), CGPoint(x: 100, y: 1)]
+        let stops = ScrollEdgeFadeView.locations(height: 256, fractions: fractions, topClip: 0, topCurve: curve)
+        let heldStops = ScrollEdgeFadeView.locations(
+            height: 256, fractions: fractions, topClip: 0, holdsTop: true, topCurve: curve
+        )
+
+        #expect(stops.prefix(curve.count) == [0, 0.125, 0.25])
+        #expect(heldStops.prefix(curve.count) == [0, 0, 0])
+        #expect(heldStops.dropFirst(curve.count) == stops.dropFirst(curve.count))
+    }
+
     @Test func theCurveShowsOnlyWithContentAbove() {
         #expect(ScrollEdgeFadeView.alphas(for: .top, topCurve: Self.curve).prefix(3) == [0, 0.1, 1])
         #expect(ScrollEdgeFadeView.alphas(for: [], topCurve: Self.curve).prefix(3) == [1, 1, 1])
