@@ -2349,6 +2349,12 @@ def cmd_rfb_bench(args):
 REACH_ADMIT_S = 600
 
 
+def _cmd_brief(cmd):
+    """A failed call's command for its error: the program, then the tail that carries its arguments. A bare cmd[:80]
+    ended right after "clock-probe --addr " (2026-12-09, cmux17), so the address read as empty when it was not."""
+    return cmd if len(cmd) <= 160 else f"{cmd[:60]} ... {cmd[-96:]}"
+
+
 class Remote:
     def __init__(self, name, via):
         self.name, self.via = name, via
@@ -2373,7 +2379,7 @@ class Remote:
         if p.returncode != 0:
             # The probes (clock-probe, localnet-probe) print their JSON error on stdout, not stderr.
             out = p.stdout.strip().splitlines()[-1:] if p.stdout else []
-            raise RuntimeError(f"{self.name}: {cmd[:80]}: exit {p.returncode}: {p.stderr.strip()[-400:]}"
+            raise RuntimeError(f"{self.name}: {_cmd_brief(cmd)}: exit {p.returncode}: {p.stderr.strip()[-400:]}"
                                + (f" stdout: {out[0][-300:]}" if out else ""))
         return p.stdout
 
@@ -2618,7 +2624,7 @@ class PeerRemote(SpoolRemote):
                 break
             except urllib.error.HTTPError as e:
                 if e.code != 502:
-                    raise RuntimeError(f"{self.name}: peer refused {cmd[:80]}: HTTP {e.code}") from None
+                    raise RuntimeError(f"{self.name}: peer refused {_cmd_brief(cmd)}: HTTP {e.code}") from None
                 # peer-relay could not reach the viewer half: the connection, like OSError below
                 err = e.read().decode(errors="replace")[-300:]
                 if attempt == 3:
@@ -2631,7 +2637,7 @@ class PeerRemote(SpoolRemote):
         if res.get("timeout"):
             raise subprocess.TimeoutExpired(cmd, timeout)
         if res.get("rc") != 0:
-            raise RuntimeError(f"{self.name}: {cmd[:80]}: exit {res.get('rc')}: {res.get('err', '').strip()[-400:]}")
+            raise RuntimeError(f"{self.name}: {_cmd_brief(cmd)}: exit {res.get('rc')}: {res.get('err', '').strip()[-400:]}")
         return res.get("out", "")
 
     def done(self):
