@@ -1025,31 +1025,36 @@ class SourceAdmission(unittest.TestCase):
             **skipped_admission, 'needs.resolve-nightly-cmux-tui-client.result': 'failure',
         }))
 
-    def test_force_reserves_and_proof_is_checked_only_after_acquisition(self):
+    def test_force_reserves_and_a_published_source_skips_the_wait(self):
+        # RFD 0021: the reservation is per source, so a source already in the appcasts needs no wait; the proof
+        # runs before acquire (and again after it). A forced build never skips. The proof during the wait is
+        # tests/test_nightly_admission_stops_when_published.py's.
         step = next(s for s in DOC['jobs'][self.job_name]['steps'] if s.get('id') == 'acquire')
         with tempfile.TemporaryDirectory() as temp:
             helper = Path(temp) / 'python3'
             helper.write_text(
                 '#!/bin/bash\nprintf "%s\\n" "$*" >> "$COMMANDS"\n'
+                'if [[ "$1" == *nightly_next_same_sha.py ]]; then [[ "$PUBLISHED" == true ]]; exit; fi\n'
                 '[[ "$2" != acquire || "$BLOCKED" != true ]]\n'
             )
             helper.chmod(0o755)
             scripts = Path(temp) / 'scripts' / 'ci'
             scripts.mkdir(parents=True)
             (scripts / 'timeout.sh').write_text('shift\nexec "$@"\n')
-            for force, blocked, expected, actions in (
-                ('false', 'false', 'published=true\n', ['acquire', 'proof', 'release']),
-                ('true', 'false', 'attempt=2\n', ['acquire']),
-                ('false', 'true', '', ['acquire']),
+            for force, blocked, published, expected, actions in (
+                ('false', 'false', 'true', 'published=true\n', ['proof', 'release']),
+                ('false', 'false', 'false', 'attempt=2\n', ['proof', 'acquire', 'proof']),
+                ('true', 'false', 'true', 'attempt=2\n', ['acquire']),
+                ('false', 'true', 'false', '', ['proof', 'acquire']),
             ):
-                with self.subTest(force=force, blocked=blocked):
+                with self.subTest(force=force, blocked=blocked, published=published):
                     output, commands = Path(temp) / 'output', Path(temp) / 'commands'
                     output.write_text('')
                     commands.write_text('')
                     result = subprocess.run(['bash', '-c', step['run']], cwd=temp, capture_output=True, env={
                         **os.environ, 'PATH': f"{temp}:{os.environ['PATH']}", 'GITHUB_OUTPUT': str(output),
                         'COMMANDS': str(commands), 'FORCE_BUILD': force, 'BLOCKED': blocked,
-                        'GITHUB_RUN_ATTEMPT': '2', 'BUILD_SHA': 'a' * 40,
+                        'PUBLISHED': published, 'GITHUB_RUN_ATTEMPT': '2', 'BUILD_SHA': 'a' * 40,
                     }, check=False)
                     self.assertEqual(result.returncode == 0, blocked == 'false')
                     self.assertEqual(output.read_text(), expected)
