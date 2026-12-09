@@ -320,6 +320,10 @@ jobs:
         if: env.SELECTED == 'true' && steps.build-cmux-tui.outcome == 'success' && steps.zig-cache.outputs.save-key != ''
         continue-on-error: true
         uses: ./.github/actions/cache-save
+        env:
+          # The GitHub store here (no backend), but every cache-save caller declares the R2 URL
+          # (tests/test_ci_r2_cache_public_url.py).
+          CI_CACHE_R2_PUBLIC_URL: ${{ vars.CI_CACHE_R2_PUBLIC_URL || 'https://ci-cache.cmux.com' }}
         with:
           path: ${{ steps.zig-cache.outputs.dir }}
           key: ${{ steps.zig-cache.outputs.save-key }}
