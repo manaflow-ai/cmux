@@ -140,6 +140,15 @@ public final class RemoteSpaceCoordinator {
         return nil
     }
 
+    /// ``daemonOrWait(for:windowID:)`` for a Space action that makes a workspace now (New Workspace in Space, New
+    /// Window in Space): a Remote Space whose computer connects or is offline, or a Cloud Space (a new machine per
+    /// workspace, which only New Workspace starts), throws `refusal`, so nothing starts on This Mac instead.
+    public func spawnDaemon(for space: ProfileID, windowID: String?, refusal: @autoclosure () -> any Error) throws -> DaemonService {
+        if case .cloud = resolution(for: space) { throw refusal() }
+        guard let daemon = daemonOrWait(for: space, windowID: windowID) else { throw refusal() }
+        return daemon
+    }
+
     /// Friendly computer name of a Remote Space; nil for a Local Space (`This Mac`).
     public func computerLabel(for space: ProfileID) -> String? {
         switch resolution(for: space) {
