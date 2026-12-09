@@ -2,8 +2,8 @@
 // `__cmuxPaintAfter`); its pane keeps the tab before it until then. The Markdown page holds that report until
 // its first screen is in (`MarkdownStore.firstScreen`, held in main.tsx with `holdFirstPaint`): the file in
 // the editor, or a state that shows no file. It reported at once before, and a Markdown tab selected or
-// reopened showed its row over an empty editor or "Loading…" for about 0.1 s (films of a bench build,
-// 2026-12-08; Aziz 2026-12-07: "Check whether Markdown files trigger an edge case").
+// reopened showed its row over an empty editor or "Loading…" for 1 to 4 refreshes (films of a bench build,
+// 2026-12-08; User 2026-12-07: "Check whether Markdown files trigger an edge case").
 import { expect, test } from "bun:test";
 import { pageError, type PageClient } from "../shared/pageClient";
 import { MARKDOWN_CONFIG_OP, MARKDOWN_UNAVAILABLE } from "./host";

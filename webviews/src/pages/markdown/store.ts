@@ -215,7 +215,7 @@ export class MarkdownStore {
    * empty state, a file that did not open, no link to the app). The page holds its first frame report on it
    * (`holdFirstPaint`): its pane keeps the tab before it until that report, so the frame the page is shown
    * with is the file. It reported at once before, and the pane showed the page's row over an empty editor
-   * or "Loading…" for about 0.1 s (films of a bench build, 2026-12-08, a Markdown tab selected and reopened).
+   * or "Loading…" for 1 to 4 refreshes (films of a bench build, 2026-12-08, a Markdown tab selected and reopened).
    */
   firstScreen(): Promise<void> {
     if (this.firstScreenIn()) return Promise.resolve();
