@@ -90,7 +90,9 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
         hover = PointerHover(self) { [weak self] _ in self?.paintFill(animated: true) }
         density.update { [weak self] in
             self?.applyImage()
+            _ = OmnibarStyle.starPlateCornerRadius(side: OmnibarStyle.starPlateSize)
             self?.applySpacing()
+            self?.needsLayout = true
         }
         density.start()
     }

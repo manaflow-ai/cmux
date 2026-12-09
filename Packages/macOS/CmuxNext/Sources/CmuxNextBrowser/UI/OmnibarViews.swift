@@ -216,6 +216,7 @@ final class OmnibarPillView: NSView {
         // A radius the person set for the bar (`browser.omnibar.cornerRadius`) wins over the tab's.
         let framelessCard = isFramelessShell && state == .editing
         let asTab = tabFillShare != nil && state != .card && !framelessCard && look.cornerRadius == nil
+            && !(CornerFlush.isShellActive && OmnibarPlacement.current == .separate)
         let height = bounds.height > 0 ? bounds.height : OmnibarStyle.barHeight
         let radius = (state == .card || framelessCard) ? OmnibarStyle.cardCornerRadius
             : asTab ? OmnibarStyle.tabCornerRadius(height: height)

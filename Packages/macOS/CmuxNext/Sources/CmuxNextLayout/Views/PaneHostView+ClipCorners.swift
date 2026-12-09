@@ -14,6 +14,11 @@ extension PaneHostView {
     /// curve runs parallel inside the clip's; a corner as far from it as the radius stays
     /// square. Where two clips meet one corner the larger radius wins: the ring must clear both.
     func clipCorners(of rect: CGRect) -> PaneOverlayView.ClipCorners {
+        if CornerFlush.isShellActive && DesignSettings.shared.tabBarPosition != .bottom {
+            let radius = Metrics.mainPaneCornerRadius(windowCornerRadius: window?.frameCornerRadius ?? 0)
+            return PaneOverlayView.ClipCorners(radius: radius, corners: [.layerMinXMinYCorner, .layerMaxXMinYCorner,
+                                                                         .layerMinXMaxYCorner, .layerMaxXMaxYCorner])
+        }
         var result = PaneOverlayView.ClipCorners()
         var ancestor = superview
         while let view = ancestor {

@@ -144,10 +144,11 @@ extension LayoutStyle {
             // Stacked vertical splits already include the lower pane strip's own top gap (`pillTop`),
             // so a 0 pt vertical divider keeps window-top, pill-to-card, and card-to-lower-pill equal at every density.
             style.verticalDividerThickness = 0
-            // Separate adjacent columns with the same 5 pt recessed shell moat as horizontal splits;
+            // Separate adjacent columns with the same recessed shell moat as horizontal splits and tab padding;
             // outer viewport edges stay flush inside the window's own CornerFlush bezel (`stripOuterGap == 0`).
-            style.columnGap = max(Metrics.stripColumnGap, bezel)
-            // Generous grab zone centered on the 5 pt moat so resizing split and column islands feels effortless.
+            let columnGapSet = DesignSettings.shared.overrides[.columnGap] != nil || MetricTunables.columnGap.tunable.override != nil
+            style.columnGap = columnGapSet ? max(Metrics.stripColumnGap, bezel) : bezel
+            // Generous grab zone centered on the moat so resizing split and column islands feels effortless.
             style.dividerHitThickness = max(Metrics.dividerHitWidth, bezel + 4)
         } else {
             style.dividerThickness = style.floatingPanes ? 0 : Metrics.dividerThickness

@@ -89,8 +89,13 @@ enum OmnibarStyle {
     /// The trailing badges' (the star's) gap to the bar's end: as wide as the star plate's gap to the bar's top and
     /// bottom, Helium's 2 pt at Compact.
     static var badgesTrailingInset: CGFloat { max(0, (barHeight - starPlateSize) / 2) }
-    /// The plate's corners: Helium's 6 pt on 24, a quarter of its side, circular.
-    static func starPlateCornerRadius(side: CGFloat) -> CGFloat { side / 4 }
+    /// The plate's corners: concentric with the address bar in Shell / Connected Tab Sheet, else Helium's quarter-side.
+    static func starPlateCornerRadius(side: CGFloat) -> CGFloat {
+        if CornerFlush.isShellActive, !Metrics.cornerRadiusIsSet {
+            return min(Metrics.corners.nested(in: barCornerRadius, inset: max(0, (barHeight - side) / 2)), side / 2)
+        }
+        return side / 4
+    }
     /// The plate's hover fill: Helium's over its dark bar, white at 12.8% (the bar's 68 to the plate's 92 of 255, measured
     /// from Lucas's screenshot 2026-11-18); over a light bar black at 6%, Chrome's light hover tone (not measured in Helium).
     static func starHoverFill(isDark: Bool) -> NSColor { isDark ? NSColor(white: 1, alpha: 0.128) : NSColor(white: 0, alpha: 0.06) } // colour-allow: Helium's measured star plate over its bar (Lucas 2026-11-18: "match it 1:1"); no theme token is this step
@@ -142,6 +147,9 @@ enum OmnibarStyle {
     /// height (Lucas 2026-11-14: "keep the same roundness throughout all densities"; never Chrome's pill).
     static var barCornerRadius: CGFloat {
         if Metrics.cornerRadiusIsSet { return Metrics.cornerRadius }
+        if CornerFlush.isShellActive, OmnibarPlacement.current == .separate {
+            return min(TabLayoutStyle.current.innerCornerRadius(inset: barTop(scale: 2)), barHeight / 2)
+        }
         return token("omnibarCornerRadius")
             ?? (isBrowserDensity ? (barHeight * 8 / 28).rounded() : Metrics.tabCornerRadius)
     }
@@ -167,7 +175,13 @@ enum OmnibarStyle {
         let icon = min(Metrics.tabIconSize, side)
         return icon + (side - icon).rounded(.down)
     }
-    static var chipButtonCornerRadius: CGFloat { Metrics.buttonCornerRadius(proportionalTo: chipSize) }
+    static var chipButtonCornerRadius: CGFloat { chipButtonCornerRadius(side: chipSize) }
+    static func chipButtonCornerRadius(side: CGFloat) -> CGFloat {
+        if CornerFlush.isShellActive, !Metrics.cornerRadiusIsSet {
+            return min(Metrics.corners.nested(in: barCornerRadius, inset: max(0, (barHeight - side) / 2)), side / 2)
+        }
+        return Metrics.buttonCornerRadius(proportionalTo: side)
+    }
     /// The page-info chip's x: a density's `omnibarIconLeading` (`kLocationBarLeadingDecorationEdgePadding`: Helium 2 at
     /// Default, Chrome 5 at Comfortable), else Helium's share of the bar (``BrowserChromeTuning/chipLeading(bar:chromeColumn:)``,
     /// Lawrence 2026-11-13), so the typed text and each suggestion's text start on one column (the rows take these,
@@ -258,6 +272,7 @@ enum OmnibarStyle {
     /// roundness as the new tab"; the card drew Helium's 13 pt under a tab's 8), unless the glass look sets its own radius.
     static var cardCornerRadius: CGFloat {
         guard OmnibarGlassLook.current.cornerRadius == nil else { return OmnibarGlassLook.current.resolvedCornerRadius(barHeight: barHeight) }
+        if CornerFlush.isShellActive, OmnibarPlacement.current == .separate { return barCornerRadius }
         return tabCornerRadius(height: barHeight)
     }
     /// A tab's corner on a bar `height` tall (`TabStripMetrics.cornerRadius`): the bar at rest and its open card.

@@ -599,9 +599,9 @@
 /* Keep identical padding at rest and when scrolled so lifting the floating corner pill shifts no icon. */
 .acpmux-header[data-shell-card] .acpmux-handoff-header-tools {
   margin-inline-start: auto;
-  margin-inline-end: -3px;
-  padding: 2px 3px;
-  border-radius: calc(var(--cmux-toolbar-button-radius, var(--ds-radius-control)) + 3px);
+  margin-inline-end: -2px;
+  padding: 2px;
+  border-radius: calc(var(--cmux-toolbar-button-radius, var(--ds-radius-control)) + 2px);
   pointer-events: auto;
   background: transparent;
   box-shadow: none;

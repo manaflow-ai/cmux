@@ -180,6 +180,9 @@ extension Metrics {
     /// borderless window has no rim.
     public static func windowEdgeInset(_ inset: CGFloat, in window: NSWindow?) -> CGFloat {
         guard let window, window.styleMask.contains(.titled), !window.styleMask.contains(.fullScreen) else { return inset }
+        // Shell / Connected Tab Sheet starts the top tab strip under the 1 pt lit rim (`WindowTitlebar.topRowRim`),
+        // so add that same rim to the other window edges for equal clear padding on every side.
+        if CornerFlush.isShellActive, DesignSettings.shared.tabBarPosition != .bottom { return inset + PaneTabRowRim.height }
         return max(inset, PaneTabRowRim.height)
     }
     /// Black's alpha over the chrome around the main pane (the sidebar, the titlebar and the tab row

@@ -255,7 +255,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
 
     /// Reads what `showWorkspace` depends on (the request, each machine's workspace list): O(machines), no id list.
     private static func readShowInputs(_ state: WindowState, machines: MachineRegistry, windows: WindowManager) {
-        _ = (state.workspaceID, state.page, state.machineID, multiViewEnabled, LayoutTunables.dockedWorkspaces.value)
+        _ = (state.workspaceID, state.page, state.machineID, multiViewEnabled, multiViewGap, LayoutTunables.dockedWorkspaces.value)
         _ = windows.registry.members(of: state.id)
         for daemon in machines.daemons { _ = (daemon.store.isLoaded, daemon.store.workspaces.count) }
     }

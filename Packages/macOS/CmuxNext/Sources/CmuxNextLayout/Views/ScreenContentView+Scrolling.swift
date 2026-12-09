@@ -7,7 +7,7 @@ import CmuxNextDesign
 extension ScreenContentView {
     /// The strip the reducer sees now; nil on a split screen.
     private var strip: ColumnStrip? {
-        ColumnStrip(layout: layout, geometry: geometry, gap: context.style.stripGap)
+        ColumnStrip(layout: layout, geometry: geometry, gap: context.style.stripOuterGap)
     }
 
     /// Feeds the layout, geometry and focus to the reducer and presents once.
@@ -36,7 +36,7 @@ extension ScreenContentView {
                 let implicit = ColumnStrip(
                     columns: [.init(id: ColumnID("implicit:\(screenID.rawValue)"), frame: CGRect(origin: .zero, size: bounds.size),
                                     panes: layout.panes, paneFrames: geometry.panes)],
-                    viewportWidth: bounds.width, contentWidth: bounds.width, gap: context.style.stripGap
+                    viewportWidth: bounds.width, contentWidth: bounds.width, gap: context.style.stripOuterGap
                 )
                 _ = scrollState.reduce(.sync(implicit, focused: focused, source: source, animated: false, reveals: false))
                 scrollState.spring.snap(to: 0)
