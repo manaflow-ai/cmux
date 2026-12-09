@@ -1,0 +1,73 @@
+name: Zig cache save proof (scratch, not for merge)
+
+# Throwaway proof for cmux#78240: the journey's "Save the built Zig global cache" gate, run on this scratch branch
+# with no secrets or environment. A push here is not a saving event, so save-key is empty; the save key falls back to
+# a proof key so the gate itself is shown: it saves after a green build and is skipped after a failed one.
+on:
+  push:
+    branches: [lane/zig-cache-save-proof-9389]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [green, failed]
+    runs-on: cmux-linux
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Resolve Ghostty Zig version
+        id: ghostty-zig-version
+        env:
+          GHOSTTY_ZIG_SOURCE: ghostty-next
+        run: echo "version=$(bash ./scripts/ghostty-zig-version.sh)" >> "$GITHUB_OUTPUT"
+      - uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
+        with:
+          version: ${{ steps.ghostty-zig-version.outputs.version }}
+          use-cache: false
+      - name: Restore the Zig global cache
+        id: zig-cache
+        continue-on-error: true
+        uses: ./.github/actions/zig-global-cache
+        with:
+          save: "false"
+      - name: Show the action's outputs
+        env:
+          DIR: ${{ steps.zig-cache.outputs.dir }}
+          SAVE_KEY: ${{ steps.zig-cache.outputs.save-key }}
+        run: |
+          echo "dir=$DIR"
+          echo "save-key=[$SAVE_KEY] (empty: a push to this branch is not a saving event)"
+          test -n "$DIR"
+      - name: Build
+        id: build
+        continue-on-error: true
+        env:
+          BUILD: ${{ matrix.build }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/proof" && cd "$RUNNER_TEMP/proof"
+          if [[ "$BUILD" == green ]]; then
+            printf 'pub fn main() void {}\n' > main.zig
+          else
+            printf 'pub fn main() void { undefined_name(); }\n' > main.zig
+          fi
+          zig build-exe main.zig
+      - name: Save the built Zig global cache
+        if: steps.build.outcome == 'success' && (steps.zig-cache.outputs.save-key != '' || steps.zig-cache.outputs.dir != '')
+        continue-on-error: true
+        uses: ./.github/actions/cache-save
+        with:
+          path: ${{ steps.zig-cache.outputs.dir }}
+          key: ${{ steps.zig-cache.outputs.save-key || format('zig-cache-save-proof-{0}-{1}', github.sha, matrix.build) }}
+      - name: Report the gate
+        if: always()
+        env:
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          SAVE_OUTCOME: ${{ steps.build.outcome == 'success' && 'ran' || 'skipped' }}
+        run: echo "build=$BUILD_OUTCOME save=$SAVE_OUTCOME"
