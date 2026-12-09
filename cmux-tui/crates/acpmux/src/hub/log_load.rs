@@ -159,7 +159,9 @@ impl Hub {
             adopted.as_mut().enable();
             {
                 let plan = self.load_plan.lock().unwrap_or_else(|e| e.into_inner());
-                if !plan.adopting.contains(id) || plan.adopted.contains(id) {
+                if plan.adopted.contains(id)
+                    || (!plan.adopting.contains(id) && (!plan.listed || *ready.borrow()))
+                {
                     return;
                 }
             }
