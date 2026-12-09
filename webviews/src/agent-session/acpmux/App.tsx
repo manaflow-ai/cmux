@@ -816,6 +816,7 @@ import {
 import { experimentArm } from "../../experiments/experiment";
 import { usePaneView } from "./paneViewStore";
 import { useExperimentSwitch } from "../../experiments/switches";
+import { afterSwapRestored } from "../../pages/shared/swapHandoff";
 import { holdWebSwap } from "../../pages/shared/webSwap";
 import { useWebSwapHold } from "../../pages/shared/useWebSwapHold";
 import {
@@ -8591,12 +8592,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       if (first) performance.mark?.(PANE_PAINTED_MARK);
       // Ends the perf watch's page-load span, once per page (perfReporter.ts).
       if (first) acpmuxPerf.markLaunch("painted");
-      void callNative("pane.painted", {
-        drewKeptTail,
-        ...(newTab !== undefined ? { newTabDrawn: newTabChunkDrawn || hostErrorSaid } : {}),
-        ...(settledNow ? { settled: true } : {}),
-        ...(liveNow ? { live: true } : {}),
-      }).catch(() => undefined);
+      // After a web swap's hand-off the document stays invisible until it is the chat it was
+      // (swapHandoff.ts): the host's reload cover goes on this report, so the report waits for that.
+      afterSwapRestored(() => {
+        void callNative("pane.painted", {
+          drewKeptTail,
+          ...(newTab !== undefined ? { newTabDrawn: newTabChunkDrawn || hostErrorSaid } : {}),
+          ...(settledNow ? { settled: true } : {}),
+          ...(liveNow ? { live: true } : {}),
+        }).catch(() => undefined);
+      });
       if (!first) return;
       void loadHighlightedCode();
       void loadEditDiffHunks();
