@@ -97,6 +97,7 @@ class Run:
     created: float  # unix seconds
     minutes: float = 0.0  # run_started_at to updated_at: how long the attempt ran
     event: str = "push"  # push or workflow_dispatch: a healer dispatch stays in flight until its point job runs
+    started: float | None = None  # run_started_at: this attempt's start (a re-run keeps created_at, not this)
 
 
 def _ts(value: str | None) -> float | None:
@@ -110,7 +111,7 @@ def parse_runs(payload: dict) -> list[Run]:
         started, updated = _ts(r.get("run_started_at")) or created, _ts(r.get("updated_at"))
         minutes = (updated - started) / 60 if updated is not None else 0.0
         runs.append(Run(int(r["id"]), r["status"], r.get("conclusion"), int(r.get("run_attempt") or 1), created,
-                        minutes, r.get("event") or "push"))
+                        minutes, r.get("event") or "push", started))
     return runs
 
 
@@ -150,7 +151,9 @@ def cloud_recovery_action(candidate_action: str, failed_jobs: list[str]) -> str:
 
 def decide(lag_min: float | None, runs: list[Run], now: float, *, lag_bound: float = 45,
            rerun_max_age_h: float = 6, max_attempt: int = 3, starve_min: float = 120,
-           compile_red: Callable[[int], bool] = lambda run_id: False) -> tuple[str, int | None, str]:
+           dispatch_bound_min: float = 90,
+           compile_red: Callable[[int], bool] = lambda run_id: False,
+           doomed: Callable[[int], str | None] = lambda run_id: None) -> tuple[str, int | None, str]:
     """Return (action, run_id, why). action is fresh, waiting, hold, rerun or dispatch.
 
     hold: the newest completed run failed a build leg on a Rust compile error (compile_red). A rerun builds the same
@@ -167,9 +170,25 @@ def decide(lag_min: float | None, runs: list[Run], now: float, *, lag_bound: flo
     # does (this job's own, or cmux-tui-tree-request.yml's), which builds in its own per-run group and cannot be
     # replaced by a newer window, so ticks still never stack dispatches.
     starved = lag_min is None or lag_min > starve_min
+    # DOOMED DISPATCH: a starved tick still waited on an in-flight dispatch however it was going. 2026-12-08
+    # 13:53Z-15:19Z every tick said "waiting" on dispatch 48079768384 while its cmux_next_ daemon tests had already
+    # failed at 14:19Z (runner disk under the floor), so the channel sat 3.3 h behind with nothing to rerun until the
+    # run's slow publish jobs ended. A starved tick now passes a dispatch whose required job already failed (doomed)
+    # or whose attempt has run past dispatch_bound_min: neither can move the channel, so it holds no tick.
+    passed: list[str] = []
     for r in runs:
-        if r.status in IN_FLIGHT and (not starved or r.event == "workflow_dispatch"):
-            return "waiting", r.id, f"lag {lag_txt}; run {r.id} ({r.event}) is {r.status}"
+        if r.status not in IN_FLIGHT or (starved and r.event != "workflow_dispatch"):
+            continue
+        if starved:
+            ran_min = (now - (r.started or r.created)) / 60
+            why_not = doomed(r.id) or (f"its attempt has run {ran_min:.0f} min (bound {dispatch_bound_min:.0f})"
+                                       if ran_min > dispatch_bound_min else None)
+            if why_not:
+                passed.append(f"in-flight dispatch {r.id} no longer holds the tick: {why_not}")
+                continue
+        return "waiting", r.id, f"lag {lag_txt}; run {r.id} ({r.event}) is {r.status}"
+    if passed:
+        lag_txt = f"{lag_txt}; " + "; ".join(passed)
     for r in runs:  # newest first, as the API lists them
         if r.status != "completed":
             continue
@@ -276,6 +295,18 @@ def failed_on_compile_error(repo: str, run_id: int) -> bool:
     return compile_error_failure(jobs, log_of)
 
 
+REQUIRED_JOB_PREFIXES = ("cmux_next_ daemon tests", "build / build ", "build-linux / build ")
+
+
+def required_job_failed(jobs: dict) -> str | None:
+    """The first required job (daemon tests or a build leg) of a run's latest attempt that already failed, named."""
+    for j in jobs.get("jobs", []):
+        name = j.get("name", "")
+        if name.startswith(REQUIRED_JOB_PREFIXES) and j.get("conclusion") == "failure":
+            return f"its job '{name}' already failed"
+    return None
+
+
 def cloud_main(dry: bool) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux")
     branch = os.environ.get("BRANCH", "feat-cmux-next")
@@ -334,7 +365,10 @@ def main() -> int:
                                  rerun_max_age_h=float(os.environ.get("HEAL_RERUN_MAX_AGE_H", "6")),
                                  max_attempt=int(os.environ.get("HEAL_MAX_ATTEMPT", "3")),
                                  starve_min=float(os.environ.get("HEAL_STARVE_MIN", "120")),
-                                 compile_red=lambda run_id: failed_on_compile_error(repo, run_id))
+                                 dispatch_bound_min=float(os.environ.get("HEAL_DISPATCH_BOUND_MIN", "90")),
+                                 compile_red=lambda run_id: failed_on_compile_error(repo, run_id),
+                                 doomed=lambda run_id: required_job_failed(
+                                     gh("GET", f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")))
     mac_txt = "unknown" if mac_lag is None else f"{mac_lag:.0f} min"
     print(f"channel-heal: channel {commit[:12] or '?'} mac-live {mac_commit[:12] or '?'} (lag {mac_txt}) "
           f"action={action} {why}")

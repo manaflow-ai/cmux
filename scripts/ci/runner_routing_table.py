@@ -134,11 +134,15 @@ def blacksmith_linux_term(term: str, pools: dict[str, list[str]] | None = None,
     blacksmith = [member for member in members if re.fullmatch(r"blacksmith-\d+vcpu-ubuntu-\d+(?:-arm)?", member)]
     # Every x64 Linux pool leads with our own fleet label (#47803); the variable may name it or a Blacksmith size,
     # and the pool's Blacksmith members are the overflow it moves to. Any other member is not this overflow.
-    return bool(blacksmith) and all(member in blacksmith or member in POOL_FLEET_MEMBERS for member in members)
+    return bool(blacksmith) and all(member in blacksmith or member in POOL_FLEET_MEMBERS
+                                    or POOL_SIZE_TIER.fullmatch(member) for member in members)
 
 
 # The owned Linux label a declared x64 pool may lead with (.github/runners.json, #47803).
 POOL_FLEET_MEMBERS = ("cmux-fleet-linux-x64",)
+# The provider-agnostic size tier beside each Blacksmith size in a pool (cmux#75953: Linux jobs ask for
+# cmux-linux-{2,4,8,16,32}vcpu): the same overflow under its vendor-free name, so it is no other route.
+POOL_SIZE_TIER = re.compile(r"cmux-linux-\d+vcpu")
 
 
 # Nightlies never run on Blacksmith (user, 2026-10-30): a nightly route's overflow is our own
