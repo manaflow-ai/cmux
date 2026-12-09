@@ -878,19 +878,29 @@ choose_cmux_dev_port_end() {
   echo "$end"
 }
 
-set_plist_env() {
-  local plist="$1"
-  local key="$2"
-  local value="$3"
-  /usr/libexec/PlistBuddy -c "Set :LSEnvironment:${key} \"${value}\"" "$plist" 2>/dev/null \
-    || /usr/libexec/PlistBuddy -c "Add :LSEnvironment:${key} string \"${value}\"" "$plist"
+# The tagged app's Info.plist edits are queued (plist_edit) and written by one process (plist_edits_apply,
+# scripts/lib/plist-edit.py), not one PlistBuddy run per key: about 50 of them ran after every tagged build
+# (cmux#77567 measured ~15 s of post-build work). Each op is the PlistBuddy command it replaces.
+PLIST_EDITS=()
+plist_edit() {
+  PLIST_EDITS+=("$@")
 }
 
-set_plist_url_scheme() {
+plist_edits_apply() {
   local plist="$1"
-  local scheme="$2"
-  /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:1:CFBundleURLSchemes:0 \"${scheme}\"" "$plist" 2>/dev/null \
-    || true
+  (( ${#PLIST_EDITS[@]} > 0 )) || return 0
+  python3 -I "$SCRIPT_DIR/lib/plist-edit.py" "$plist" "${PLIST_EDITS[@]}" || return 1
+  PLIST_EDITS=()
+}
+
+# Set :LSEnvironment:KEY, else Add it as a string (queued; the plist argument is the one plist_edits_apply writes).
+set_plist_env() {
+  plist_edit set-string "LSEnvironment:$2" "$3"
+}
+
+# Set the tag's auth callback scheme when the second URL type has one (queued).
+set_plist_url_scheme() {
+  plist_edit set-if-present "CFBundleURLTypes:1:CFBundleURLSchemes:0" "$2"
 }
 
 # Seconds since the epoch with a fraction, for the post-build timing line.
@@ -1062,26 +1072,44 @@ validate_app_bundle() {
     echo "error: app executable not found after xcodebuild: $executable_path" >&2
     return 1
   fi
+  # The three checks read the bundle and change nothing, so they run side by side; each one's output is
+  # printed whole, in this order, once all are done.
+  local out_dir bundle_pid="" bench_pid="" version_pid="" bundle_rc=0 bench_rc=0 version_rc=0
+  out_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-app-checks.XXXXXX")" || return 1
   # Every BUNDLED first-party app package (and its native server binary)
   # must be where the daemon loads it (cx-t2rz, cx-0uo1).
   if [[ -x "$SCRIPT_DIR/cmux-next/check-app-bundle.sh" ]]; then
-    "$SCRIPT_DIR/cmux-next/check-app-bundle.sh" "$app_path" || return 1
+    "$SCRIPT_DIR/cmux-next/check-app-bundle.sh" "$app_path" >"$out_dir/bundle" 2>&1 &
+    bundle_pid=$!
   fi
   # A bench build must carry the bench marker (the flags reached the app's modules); any other build
   # must not (scripts/cmux-next/check-no-bench-hooks.sh, also run by the release and nightly pipelines).
   if [[ -x "$SCRIPT_DIR/cmux-next/check-no-bench-hooks.sh" ]]; then
     if [[ "$BENCH_HOOKS" -eq 1 ]]; then
-      "$SCRIPT_DIR/cmux-next/check-no-bench-hooks.sh" --expect "$app_path" || return 1
+      "$SCRIPT_DIR/cmux-next/check-no-bench-hooks.sh" --expect "$app_path" >"$out_dir/bench" 2>&1 &
     else
-      "$SCRIPT_DIR/cmux-next/check-no-bench-hooks.sh" "$app_path" || return 1
+      "$SCRIPT_DIR/cmux-next/check-no-bench-hooks.sh" "$app_path" >"$out_dir/bench" 2>&1 &
     fi
+    bench_pid=$!
   fi
   # Every version surface (app, bundled CLIs) says the cmux-next version. A dev
   # build warns only: a branch may bundle its base tree's cmux-tui (tree
   # fallback) until its own tree publishes. nightly.yml fails on it.
   if [[ -x "$SCRIPT_DIR/cmux-next/check-version-surfaces.sh" ]]; then
-    "$SCRIPT_DIR/cmux-next/check-version-surfaces.sh" "$app_path" \
-      || echo "warning: the built app's version surfaces disagree (see above)" >&2
+    "$SCRIPT_DIR/cmux-next/check-version-surfaces.sh" "$app_path" >"$out_dir/version" 2>&1 &
+    version_pid=$!
+  fi
+  [[ -z "$bundle_pid" ]] || wait "$bundle_pid" || bundle_rc=$?
+  [[ -z "$bench_pid" ]] || wait "$bench_pid" || bench_rc=$?
+  [[ -z "$version_pid" ]] || wait "$version_pid" || version_rc=$?
+  local name
+  for name in bundle bench version; do
+    [[ -f "$out_dir/$name" ]] && cat "$out_dir/$name" >&2
+  done
+  rm -rf "$out_dir"
+  (( bundle_rc == 0 && bench_rc == 0 )) || return 1
+  if (( version_rc != 0 )); then
+    echo "warning: the built app's version surfaces disagree (see above)" >&2
   fi
 }
 
@@ -2460,22 +2488,18 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
   /bin/cp -cR "$APP_PATH" "$TAG_APP_STAGING_PATH"
   INFO_PLIST="$TAG_APP_STAGING_PATH/Contents/Info.plist"
   if [[ -f "$INFO_PLIST" ]]; then
-    /usr/libexec/PlistBuddy -c "Set :CFBundleName $APP_NAME" "$INFO_PLIST" 2>/dev/null \
-      || /usr/libexec/PlistBuddy -c "Add :CFBundleName string $APP_NAME" "$INFO_PLIST"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $APP_NAME" "$INFO_PLIST" 2>/dev/null \
-      || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string $APP_NAME" "$INFO_PLIST"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$INFO_PLIST" 2>/dev/null \
-      || /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $BUNDLE_ID" "$INFO_PLIST"
-    /usr/libexec/PlistBuddy -c "Set :CrProductDirName ${BUNDLE_ID}/Chromium" "$INFO_PLIST" 2>/dev/null \
-      || /usr/libexec/PlistBuddy -c "Add :CrProductDirName string ${BUNDLE_ID}/Chromium" "$INFO_PLIST"
+    plist_edit set-string CFBundleName "$APP_NAME"
+    plist_edit set-string CFBundleDisplayName "$APP_NAME"
+    plist_edit set-string CFBundleIdentifier "$BUNDLE_ID"
+    plist_edit set-string CrProductDirName "${BUNDLE_ID}/Chromium"
     # The commit the build was made from, as the nightly stamps it, plus whether tracked files had
     # local changes then. try-pr sorts a PR against it (scripts/cmux-next/try-pr.sh), and crash
     # reports name it (CrashReportIdentity).
-    /usr/libexec/PlistBuddy -c 'Delete :CMUXCommit' "$INFO_PLIST" 2>/dev/null || true
-    /usr/libexec/PlistBuddy -c 'Delete :CMUXCommitDirty' "$INFO_PLIST" 2>/dev/null || true
+    plist_edit delete CMUXCommit
+    plist_edit delete CMUXCommitDirty
     if [[ -n "$build_commit" ]]; then
-      /usr/libexec/PlistBuddy -c "Add :CMUXCommit string $build_commit" "$INFO_PLIST"
-      /usr/libexec/PlistBuddy -c "Add :CMUXCommitDirty bool $build_dirty" "$INFO_PLIST"
+      plist_edit set-string CMUXCommit "$build_commit"
+      plist_edit set-bool CMUXCommitDirty "$build_dirty"
     fi
     if [[ -n "${TAG_SLUG:-}" ]]; then
       APP_SUPPORT_DIR="$HOME/Library/Application Support/cmux"
@@ -2488,7 +2512,7 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
         # is "Permission denied", which is not this build's failure.
         { echo "$CMUX_DEBUG_LOG" > /tmp/cmux-last-debug-log-path; } 2>/dev/null || true
       fi
-      /usr/libexec/PlistBuddy -c "Add :LSEnvironment dict" "$INFO_PLIST" 2>/dev/null || true
+      plist_edit ensure-dict LSEnvironment
       set_plist_url_scheme "$INFO_PLIST" "$CMUX_AUTH_CALLBACK_SCHEME_VALUE"
       set_plist_env "$INFO_PLIST" CMUX_BUNDLE_ID "$BUNDLE_ID"
       set_plist_env "$INFO_PLIST" CMUXD_UNIX_PATH "$CMUXD_SOCKET"
@@ -2502,12 +2526,11 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
         0|1) ;;
         *) echo "error: CMUX_DEV_CLOUD_ENABLED must be 0 or 1" >&2; exit 1 ;;
       esac
-      /usr/libexec/PlistBuddy -c 'Delete :CMUXCloudDogfoodEnabled' "$INFO_PLIST" 2>/dev/null || true
-      /usr/libexec/PlistBuddy -c "Add :CMUXCloudDogfoodEnabled bool ${CMUX_DEV_CLOUD_ENABLED:-1}" "$INFO_PLIST"
+      plist_edit set-bool CMUXCloudDogfoodEnabled "${CMUX_DEV_CLOUD_ENABLED:-1}"
       # Swift live mode's mark (LiveCode.isLive): only a live code build (scripts/live-code/build.sh) has it.
-      /usr/libexec/PlistBuddy -c 'Delete :CMUXLiveCodeBuild' "$INFO_PLIST" 2>/dev/null || true
+      plist_edit delete CMUXLiveCodeBuild
       if [[ "${CMUX_LIVE_CODE_BUILD:-0}" == "1" ]]; then
-        /usr/libexec/PlistBuddy -c "Add :CMUXLiveCodeBuild bool true" "$INFO_PLIST"
+        plist_edit set-bool CMUXLiveCodeBuild true
       fi
       if [[ "${LIVE_CODE_DEV:-0}" -eq 1 ]]; then
         # The tag's own live folder: two tagged DEV apps never load each other's patches.
@@ -2563,6 +2586,7 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
         rm -f "$CMUXD_SOCKET"
       fi
     fi
+    plist_edits_apply "$INFO_PLIST" || { echo "error: could not write the tagged app's Info.plist ($INFO_PLIST)" >&2; exit 1; }
   fi
   APP_PATH="$TAG_APP_STAGING_PATH"
   POST_BUILD_TIMES+=("$(reload_since "tag copy+plist" "$POST_BUILD_MARK")")
