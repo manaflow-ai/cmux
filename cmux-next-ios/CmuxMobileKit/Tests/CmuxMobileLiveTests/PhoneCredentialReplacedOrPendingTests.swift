@@ -161,6 +161,50 @@ import Testing
         }
     }
 
+    /// While the fresh channel comes, the message the Mac refused for its channel shows in the chat
+    /// as its turn, its working row saying "Reconnecting to <Mac>…", with no error and no draft
+    /// back; the Mac's record of it takes its place once it goes. Before, nothing showed it: it left
+    /// the composer and the chat drew nothing until that record came.
+    @Test(.timeLimit(.minutes(1))) func aMessageRefusedForItsChannelShowsReconnectingUntilTheNextOne() async throws {
+        for reason in ["device.replaced", "device.full_access_changed"] {
+            let mac = ChatHeldPromptShownTests.Mac()
+            let hub = AcpmuxHub()
+            await hub.bind(try await Self.refusingPrompts(reason).openChannel(service: "acpmux", args: [:]))
+            let healthy = ChatHeldPromptShownTests.link(mac)
+            // The fresh channel opens once the test has looked at the chat meanwhile.
+            let (opened, open) = AsyncStream<Void>.makeStream()
+            hub.onStall = {
+                for await _ in opened { break }
+                await hub.bind(try? await healthy.openChannel(service: "acpmux", args: [:]))
+            }
+            let source = hub.source(sessionID: "s1", summary: ChatHeldPromptShownTests.summary)
+            let store = AgentChatStore(source: source)
+            for _ in 0..<200 { await Task.yield() }
+            store.send(prompt: "fix the build")
+            try await waitUntil("\(reason): the refused message shown", within: .seconds(20)) {
+                store.turns.first?.id.hasPrefix("held-") == true && store.startLabels[store.turns.first?.id ?? ""] != nil
+            }
+            let held = try #require(store.turns.first?.id)
+            #expect(store.turns.map(\.prompt) == ["fix the build"], "\(reason)")
+            #expect(store.startLabels[held] == "Reconnecting to mini…", "\(reason)")
+            #expect(store.clientError == nil, "\(reason)")
+            #expect(store.returnedDraft == nil, "\(reason)")
+            #expect(mac.prompts.isEmpty, "\(reason): nothing went yet")
+
+            open.yield()
+            try await waitUntil("\(reason): the Mac's record", within: .seconds(20)) { store.turns.first?.id == "t1" }
+            for _ in 0..<100 { await Task.yield() }
+            #expect(mac.prompts.map(\.text) == ["fix the build"], "\(reason): sent once, on the next channel")
+            #expect(store.turns.map(\.id) == ["t1"], "\(reason): the Mac's turn, never the shown one beside it")
+            #expect(store.startLabels.isEmpty, "\(reason)")
+            #expect(store.clientError == nil, "\(reason)")
+            #expect(store.returnedDraft == nil, "\(reason)")
+            #expect(source.shown.isEmpty, "\(reason)")
+            #expect(!source.reconnectingRefused, "\(reason)")
+            withExtendedLifetime(hub) {}
+        }
+    }
+
     /// A Full access the person changed since the channel connected (`device.full_access_changed`)
     /// is the channel's, not this iPhone's: what failed meanwhile says the link's "Reconnecting to
     /// <Mac>…", as a replaced credential does, never the Mac's English.
