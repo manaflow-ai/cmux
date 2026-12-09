@@ -616,6 +616,8 @@ const READER_SCROLL_MS = 1000;
 /// moves a followed offset a pixel or two above the latest line as a reply grows (cx-02st5,
 /// agent-pane-follow-live), so a rise within the follow deadband is layout work.
 const UNSEEN_READER_MOVE_PX = FOLLOW_BOTTOM_DEADBAND_PX;
+/// How much of the latest row must be in view for a timed jump to count it visible (perf.ts timeJump): a line.
+const JUMP_VISIBLE_PX = 24;
 
 /// A pause in the wheel this long ends its gesture, for the travel `nudgeAtEnd` adds up: trackpad
 /// events come every frame or so while the fingers move.
@@ -6160,6 +6162,28 @@ function TranscriptView({
   const anchorTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const latestLayout = useRef({ layout, rows });
   latestLayout.current = { layout, rows };
+  // Jump timing (perf.ts timeJump), read after each painted frame: the latest message is visible once its row's top
+  // (plus a line, or the whole row if shorter) is inside the view and the rows end at the chat's latest, not a history
+  // page (canLoadNewer); the jump rests once the view is at the end with no glide in flight.
+  const endsAtLatest = useRef(!canLoadNewer);
+  endsAtLatest.current = !canLoadNewer;
+  useLayoutEffect(() => {
+    const probe = () => {
+      const node = ref.current;
+      const { layout: placed, rows: shown } = latestLayout.current;
+      if (!node || !endsAtLatest.current || shown.length === 0) return { visible: false, settled: false };
+      const last = shown.length - 1;
+      const viewBottom = layoutScrollTop(node) + node.clientHeight;
+      const lastTop = THREAD_TOP + placed.geometry.topAt(last);
+      const visible = viewBottom >= lastTop + Math.min(placed.geometry.heightAt(last), JUMP_VISIBLE_PX);
+      const atEnd = viewBottom >= placed.totalHeight - FOLLOW_BOTTOM_DEADBAND_PX;
+      return { visible, settled: visible && atEnd && jumpTarget.current === undefined };
+    };
+    acpmuxPerf.latestProbe = probe;
+    return () => {
+      if (acpmuxPerf.latestProbe === probe) acpmuxPerf.latestProbe = undefined;
+    };
+  }, []);
   // The stack outside the scroller (`stackOutside`): composer growth resizes the viewport after a
   // forced layout may have clamped the offset to a shorter end. While following, the end goes back on
   // the last row here, before paint, so the bottom edge holds every frame. Scrolled up, nothing writes.
