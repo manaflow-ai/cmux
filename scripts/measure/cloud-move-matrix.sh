@@ -137,6 +137,18 @@ for h in ${harness//,/ }; do
   fi
   echo "CMM harness $h installed: $(tail -n 1 "$out/harness-install-$h.log")"
 done
+# Codex's Cloud sign-in, before the copy's daemon starts: the stub's made-up ChatGPT login imported into the copy's
+# acpmux home as a Cloud-serving connection (codex-stub-home.py cloud-login). Without it run 48257106572 refused 9 of
+# 10 Codex moves to Cloud "team unreachable ... not signed in". A refusal is printed and the rows run on as before.
+if [[ ",$harness," == *",codex,"* && -z "$install_fail" ]]; then
+  # The copy's acpmux home: cli-env names it only for a --fresh copy; otherwise the managed install's path is under it.
+  login_home="${ACPMUX_HOME:-}"
+  if [[ -z "$login_home" ]]; then
+    login_home="$(tail -n 1 "$out/harness-install-codex.log" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path") or "")' 2>/dev/null || true)"
+    [[ "$login_home" == */codex-runtime/* ]] && login_home="${login_home%%/codex-runtime/*}" || login_home=""
+  fi
+  echo "CMM codex Cloud login (home ${login_home:-none}): $(ACPMUX_HOME="$login_home" python3 scripts/measure/codex-stub-home.py cloud-login "$app" 2>&1 | tail -n 1)"
+fi
 launch_env=()
 [[ -n "${CMUX_NEXT_CLOUD_BACKEND:-}" ]] && launch_env=(--env "CMUX_NEXT_CLOUD_BACKEND=$CMUX_NEXT_CLOUD_BACKEND")
 "$side" launch "$name" ${launch_env[@]+"${launch_env[@]}"} -- --skip-onboarding >&2 || exit 3
