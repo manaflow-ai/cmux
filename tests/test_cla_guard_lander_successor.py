@@ -22,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATOR = ROOT / "scripts/ci/validate-cla-policy.rb"
 CLA_YML = ROOT / ".github/workflows/cla.yml"
-ACTION = "manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085"
+ACTION = "manaflow-ai/cla-github-action@dfab3d61ac9c95e021dec5f4b85098e972faefef"
 FROM = "187d3203758bb8d2ee1e7c80fc1181eba29d405220b9c2c016278e3b3dfa4296"
 TO = "ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10"
 OTHER = "0" * 64
