@@ -80,8 +80,8 @@ def main():
     # digits-and-dots-only body are what stop a payload from surviving; a
     # widened pattern must update this assertion and think about it.
     _check(
-        r"^[0-9]+\.[0-9]+\.[0-9]+$" in str(step["run"]),
-        "the version step pins an anchored semver pattern with no wildcard tail",
+        r"^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$" in str(step["run"]),
+        "the version step pins an anchored stable release pattern with three or four numeric components",
     )
 
     for name, job_def in workflow["jobs"].items():
