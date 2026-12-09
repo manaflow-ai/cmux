@@ -88,7 +88,7 @@ class RevertTest(unittest.TestCase):
 
     def run_tool(self, *extra):
         return subprocess.run([sys.executable, str(TOOL), f"{REPO}#7", "--checkout", str(self.checkout), *extra],
-                              env=self.env, capture_output=True, text=True)
+                              env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def calls(self):
         return json.loads(self.state.read_text())["calls"]
@@ -136,7 +136,7 @@ class RevertTest(unittest.TestCase):
 
     def test_gh_merge_green_revert_runs_the_revert_tool(self):
         result = subprocess.run(["bash", str(ROOT / "scripts/gh-merge-green"), "--revert", "--help"],
-                                env=dict(os.environ, GH_MERGE_GREEN_NO_AUTO_UPDATE="1"), capture_output=True, text=True)
+                                env=dict(os.environ, GH_MERGE_GREEN_NO_AUTO_UPDATE="1"), capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("revert", result.stdout.lower())
         self.assertIn("OWNER/REPO#NUMBER", result.stdout)

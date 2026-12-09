@@ -103,7 +103,7 @@ class TreeFallbackTest(unittest.TestCase):
                    GITHUB_ENV=str(env_file), GITHUB_OUTPUT=str(self.outputs),
                    GITHUB_STEP_SUMMARY=str(self.tmp / "summary"), CAPS_PATH=CAPS_PATH, **job_env)
         result = subprocess.run(["bash", "-c", self.step["run"]], cwd=self.workspace, env=env,
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return dict(line.split("=", 1) for line in env_file.read_text().splitlines() if "=" in line)
 

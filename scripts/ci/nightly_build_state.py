@@ -216,10 +216,22 @@ def take_lease(state: Path) -> None:
     import fcntl
     me = {'tracking': os.environ.get('RUNNER_TRACKING_ID', ''), 'run': os.environ.get('GITHUB_RUN_ID', ''),
           'worker': worker_pid()}
-    with open(state / ONE_JOB_LEASE, 'a+', encoding='utf-8') as lease:
+    # LEASE_WAIT: a newer run's job waits (bounded) for an older run's job on the same Mac to end instead of failing
+    # at once. Runs 48225700812 and 48227407695 (2026-12-09) failed their nightly-next-prebuild in 0 s because the
+    # superseded run's prebuild still held the tree for a few more minutes. CMUX_ONE_JOB_LEASE_WAIT_S (default 900).
+    import time
+    wait_s = float(os.environ.get('CMUX_ONE_JOB_LEASE_WAIT_S', '900') or 0)
+    deadline = time.monotonic() + max(wait_s, 0.0)
+    waited_note = False
+    while True:
+        lease = open(state / ONE_JOB_LEASE, 'a+', encoding='utf-8')
         try:
             fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            lease.close()
+            if time.monotonic() < deadline:
+                time.sleep(5)
+                continue
             raise SystemExit(f'::error title=nightly build state::{state} is being taken by another job right now; '
                              'nightly-next-one never shares its kept tree')
         lease.seek(0)
@@ -228,8 +240,19 @@ def take_lease(state: Path) -> None:
         except ValueError:
             holder = {}
         if holder and holder.get('tracking') != me['tracking'] and live_worker(int(holder.get('worker') or 0)):
+            lease.close()
+            if time.monotonic() < deadline:
+                if not waited_note:
+                    print(f'{state} is held by run {holder.get("run")} (Runner.Worker {holder.get("worker")}); '
+                          f'waiting up to {int(wait_s)} s for that job to end', flush=True)
+                    waited_note = True
+                time.sleep(10)
+                continue
             raise SystemExit(f'::error title=nightly build state::{state} is held by run {holder.get("run")} '
-                             f'(Runner.Worker {holder.get("worker")}); nightly-next-one never shares its kept tree')
+                             f'(Runner.Worker {holder.get("worker")}) after a {int(wait_s)} s wait; '
+                             'nightly-next-one never shares its kept tree')
+        break
+    with lease:
         if holder and holder.get('tracking') != me['tracking']:
             print(f'Taking {state} from run {holder.get("run")}, whose job has ended')
         lease.seek(0)

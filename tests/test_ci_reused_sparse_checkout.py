@@ -81,7 +81,7 @@ class Fixture:
         # `shell: bash` is `bash --noprofile --norc -eo pipefail {0}`: run the step the way the runner does, so a pipe
         # whose reader exits early (`ls-files -v | grep -q`) fails here as it fails there.
         return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step_script()], env=env,
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def entries(self) -> list[str]:
         return sorted(p.name for p in self.ws.iterdir())
