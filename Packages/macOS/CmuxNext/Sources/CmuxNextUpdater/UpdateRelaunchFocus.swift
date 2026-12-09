@@ -150,11 +150,12 @@ public nonisolated struct UpdateFrontmostApp: Equatable, Sendable {
         self.bundleID = bundleID
     }
 
-    /// AppKit's answer. Read once, just before the app quits for the relaunch.
+    /// AppKit's answer. Read once, just before the app quits for the relaunch. A process with no NSApp (a test
+    /// runner) reads AppKit's frontmost app alone instead of trapping on the implicitly unwrapped NSApp.
     @MainActor public static func current() -> UpdateFrontmostApp {
         let front = NSWorkspace.shared.frontmostApplication
         let me = ProcessInfo.processInfo.processIdentifier
-        return UpdateFrontmostApp(isThisApp: NSApp.isActive || front?.processIdentifier == me,
+        return UpdateFrontmostApp(isThisApp: NSApp?.isActive == true || front?.processIdentifier == me,
                                   pid: front?.processIdentifier, bundleID: front?.bundleIdentifier)
     }
 }

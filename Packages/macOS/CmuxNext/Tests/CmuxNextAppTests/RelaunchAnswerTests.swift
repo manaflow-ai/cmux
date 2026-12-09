@@ -15,6 +15,7 @@ import Testing
                                      enableSparkle: false, recordsUpdates: false)
         updater.readInstalledBuild = { installed }
         updater.startCommandRelaunchHelper = nil // a real helper would signal the test process
+        updater.frontmost = { UpdateFrontmostApp(isThisApp: false, pid: nil, bundleID: nil) }
         return updater
     }
 
