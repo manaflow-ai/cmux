@@ -20,7 +20,21 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nightly_workflow_text import expand as nightly_expand  # noqa: E402  (moved step scripts back inline)
 import workflow_jobs  # noqa: E402
-from workflow_jobs import holds_secret  # noqa: E402
+from workflow_jobs import environment_spec  # noqa: E402
+
+# #78289: most nightly.yml jobs read CI_INFRA_READ_TOKEN to fetch cmux-infra's scripts/ci at its ci-stable ref. It is a
+# read-only token for that one private repo, not a routing credential: the secret test below does not count it, so
+# the jobs that hold nothing else stay light jobs and controls.
+READ_ONLY_SECRETS = frozenset({'CI_INFRA_READ_TOKEN'})
+
+
+def secret_names(job):
+    """workflow_jobs.secret_names without the read-only secrets."""
+    return workflow_jobs.secret_names(job) - READ_ONLY_SECRETS
+
+
+def holds_secret(job):
+    return bool(secret_names(job)) or environment_spec(job) is not None
 
 import yaml
 
@@ -78,7 +92,10 @@ HOSTED_SECRET_JOBS = ('sentry-dsyms-nightly', 'sign-release-notes', 'publish-rel
                       # (test_nightly_owned_minis_only.HOSTED_RESTORE_JOBS).
                       'restore-historical-notes',
                       # #76134: test_nightly_owned_minis_only.HOSTED_TAIL_JOBS names it (the reserved label since #75351).
-                      'republish-nightly-deltas')
+                      'republish-nightly-deltas',
+                      # #78082: cancels older queued nightly-next runs with an actions: write token, on the same JIT
+                      # anchor as admit-nightly-next-source (every manaflow-ai attempt takes RESERVED_LINUX).
+                      'supersede-queued-nightly-next')
 # Leo, 2026-11-19 (ask-b3e8183722): "why isn't nightly getting priority then? on the linux things". These hosted
 # jobs queued behind the org's busy hosted pool (publish-release-notes waited 24 min on ubuntu-24.04, run
 # 44556480014), so on attempt 1 they take cmux-need-secret-nightly first: one-job GCE VMs (no service account, no
@@ -688,7 +705,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         self.assertGreater(checked, 20)
 
     def test_visual_gate_only_reads_public_cache_on_the_session_runner(self):
-        self.assertFalse(workflow_jobs.secret_names(DOC['jobs']['visual-gate-nightly']))
+        self.assertFalse(secret_names(DOC['jobs']['visual-gate-nightly']))
 
     def test_every_secret_job_is_hosted_or_named_owned(self):
         # HOSTED_SECRET_JOBS is a route choice, so a new secret job must be named in it or in OWNED_SECRET_JOBS
@@ -1084,7 +1101,7 @@ class LightJobsOnCmuxLinux(unittest.TestCase):
         for job in self.LIGHT:
             with self.subTest(job=job):
                 self.assertNotIn('environment', DOC['jobs'][job])
-                self.assertEqual(workflow_jobs.secret_names(DOC['jobs'][job]), set())
+                self.assertEqual(secret_names(DOC['jobs'][job]), set())
                 self.assertNotIn('id-token', DOC['jobs'][job].get('permissions', {}))
 
     def test_the_build_job_places_nothing(self):
@@ -1131,7 +1148,7 @@ class MemoryHeavyJobsOffElasticSlots(unittest.TestCase):
         for job in RESERVED_MEMORY_JOBS:
             with self.subTest(job=job):
                 self.assertNotIn('environment', DOC['jobs'][job])
-                self.assertEqual(workflow_jobs.secret_names(DOC['jobs'][job]), set())
+                self.assertEqual(secret_names(DOC['jobs'][job]), set())
                 self.assertNotIn('id-token', DOC['jobs'][job].get('permissions', {}))
 
 
