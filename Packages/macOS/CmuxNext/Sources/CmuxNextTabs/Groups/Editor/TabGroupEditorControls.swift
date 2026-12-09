@@ -84,7 +84,7 @@ final class TabGroupEditorRow: NSView {
     init(title: String) {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = Metrics.itemCornerRadius
+        layer?.cornerRadius = Metrics.cornerRadius(nestedIn: Metrics.buttonContainer(padding: Metrics.space5).outerRadius, inset: Metrics.space5)
         layer?.cornerCurve = .continuous
         label.font = Typography.body
         label.stringValue = title

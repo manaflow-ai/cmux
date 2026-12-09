@@ -196,10 +196,12 @@ final class PaletteMenuRow: NSView {
     private let keys = PaletteKeycapsView()
     private let isSelected: Bool
     private let isDestructive: Bool
+    private let cornerRadius: CGFloat
 
-    init(command: PaletteCommand, keycaps: [String]?, isSelected: Bool) {
+    init(command: PaletteCommand, keycaps: [String]?, isSelected: Bool, cornerRadius: CGFloat = PaletteLayout.actionsMenuRowCornerRadius) {
         self.isSelected = isSelected
         isDestructive = command.isDestructive
+        self.cornerRadius = cornerRadius
         super.init(frame: .zero)
         icon.image = PaletteText.symbol(command.symbol ?? "command", size: PaletteLayout.menuSymbolPointSize)
         icon.imageScaling = .scaleProportionallyDown
@@ -237,7 +239,7 @@ final class PaletteMenuRow: NSView {
         guard isSelected else { return }
         performWithTheme {
             Palette.selectionFill.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: PaletteLayout.rowCornerRadius, yRadius: PaletteLayout.rowCornerRadius).fill()
+            NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius).fill()
         }
     }
 

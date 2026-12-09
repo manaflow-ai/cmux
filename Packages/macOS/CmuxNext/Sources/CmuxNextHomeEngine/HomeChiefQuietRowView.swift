@@ -121,7 +121,7 @@ final class HomeChiefQuietRowView: NSView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        layer?.cornerRadius = Metrics.buttonCornerRadius
+        layer?.cornerRadius = Metrics.cornerRadius(nestedIn: HomeChiefFormGroup.corner, inset: HomeChiefFormGroup.listInset)
         layer?.cornerCurve = .continuous
         label.stringValue = title
         label.font = Typography.body
@@ -164,7 +164,7 @@ final class HomeChiefQuietRowView: NSView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        layer?.cornerRadius = Metrics.buttonCornerRadius
+        layer?.cornerRadius = Metrics.cornerRadius(nestedIn: HomeChiefFormGroup.corner, inset: HomeChiefFormGroup.listInset)
         layer?.cornerCurve = .continuous
         leading.translatesAutoresizingMaskIntoConstraints = false
         trailing.translatesAutoresizingMaskIntoConstraints = false
@@ -208,7 +208,7 @@ final class HomeChiefQuietRowView: NSView {
     }
 
     private func applyTheme() {
-        layer?.cornerRadius = Metrics.buttonCornerRadius
+        layer?.cornerRadius = Metrics.cornerRadius(nestedIn: HomeChiefFormGroup.corner, inset: HomeChiefFormGroup.listInset)
         performWithTheme {
             let fill: NSColor? = isHovering && showsHoverFill && DesignSettings.shared.showsHoverFills ? Palette.hoverFill : nil
             layer?.backgroundColor = fill?.cgColor

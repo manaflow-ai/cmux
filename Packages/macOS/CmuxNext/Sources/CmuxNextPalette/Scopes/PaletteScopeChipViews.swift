@@ -96,12 +96,18 @@ final class PaletteScopeChipView: NSView {
     /// The icon's square: matches row glyphs (`Metrics.iconSize`) so the scope chip icon lines up with the list below.
     static var iconBox: CGFloat { Metrics.iconSize }
 
+    /// Horizontal padding inside a `.token` chip: aligns the chip's leading icon with `PaletteLayout.gutter`
+    /// while the chip itself sits `PaletteLayout.scopeChipInset` from the card's leading edge.
+    private var tokenPadding: CGFloat { max(Metrics.space3, PaletteLayout.gutter - PaletteLayout.scopeChipInset) }
+
     var preferredHeight: CGFloat {
-        style == .token ? max(PaletteText.height(label) + Metrics.space2, PaletteLayout.rowHeight) : max(PaletteText.height(label), Metrics.iconSize)
+        style == .token
+            ? max(PaletteText.height(label) + Metrics.space2, PaletteLayout.searchHeight - PaletteLayout.scopeChipInset * 2)
+            : max(PaletteText.height(label), Metrics.iconSize)
     }
 
     var fittingWidth: CGFloat {
-        let padding = style == .token ? Metrics.space3 * 2 : 0
+        let padding = style == .token ? tokenPadding * 2 : 0
         let ruleSpace = rule.isHidden ? 0 : Metrics.space4 + Metrics.dividerThickness
         return padding + Self.iconBox + Metrics.space2 + PaletteText.fittingWidth(label) + ruleSpace
     }
@@ -134,13 +140,14 @@ final class PaletteScopeChipView: NSView {
                 }
                 layer?.borderColor = Palette.separator.cgColor
                 layer?.borderWidth = ink.outlined ? Metrics.dividerThickness : 0
-                layer?.cornerRadius = Metrics.buttonCornerRadius(fitting: bounds.size)
+                layer?.cornerCurve = .continuous
+                layer?.cornerRadius = PaletteLayout.scopeChipCornerRadius(fitting: bounds.size)
             } else {
                 layer?.backgroundColor = nil
                 layer?.borderWidth = 0
             }
         }
-        let inset = style == .token ? Metrics.space3 : 0
+        let inset = style == .token ? tokenPadding : 0
         let iconSize = Self.iconBox
         icon.frame = NSRect(x: inset, y: (bounds.height - iconSize) / 2, width: iconSize, height: iconSize)
         let labelHeight = PaletteText.height(label)

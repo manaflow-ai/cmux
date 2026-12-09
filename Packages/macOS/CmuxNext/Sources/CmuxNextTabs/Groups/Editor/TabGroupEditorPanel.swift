@@ -69,7 +69,9 @@ final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate, FullScr
         collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
         let content = ThemeHookView()
         let glass = Glass.makeMenuPanel(content: content)
-        adoptPopupStyle(card: glass)
+        let host = adoptPopupStyle(card: glass)
+        let container = Metrics.buttonContainer(padding: Metrics.space5)
+        host.cornerRadius = container.outerRadius
         self.glass = glass
         // Adopting a scope and every theme change of it repaint the content.
         content.onThemeChange = { [weak self] in self?.applyColors() }
@@ -90,7 +92,7 @@ final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate, FullScr
         nameField.delegate = self
         nameField.lineBreakMode = .byTruncatingTail
         field.wantsLayer = true
-        field.layer?.cornerRadius = Metrics.itemCornerRadius
+        field.layer?.cornerRadius = Metrics.cornerRadius(nestedIn: Metrics.buttonContainer(padding: Metrics.space5).outerRadius, inset: Metrics.space5)
         field.layer?.cornerCurve = .continuous
         nameField.translatesAutoresizingMaskIntoConstraints = false
         field.addSubview(nameField)

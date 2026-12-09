@@ -73,7 +73,8 @@ final class PaletteShortcutRecorderView: NSView {
         rowViews.forEach { $0.removeFromSuperview() }
         let options = state.options
         rowViews = options.enumerated().map { index, option in
-            let row = PaletteMenuRow(command: Self.command(option), keycaps: Self.keycaps(option), isSelected: index == 0 && state.pending != nil)
+            let row = PaletteMenuRow(command: Self.command(option), keycaps: Self.keycaps(option), isSelected: index == 0 && state.pending != nil,
+                                     cornerRadius: PaletteLayout.actionsMenuRowCornerRadius)
             // Press, drag and release, as in the Actions menu: the release picks the option it ends on.
             row.onPress = { [weak self] event in
                 guard let self else { return }
@@ -138,8 +139,9 @@ final class PaletteShortcutRecorderView: NSView {
         message.preferredMaxLayoutWidth = width
         message.frame = content.pixelAligned(NSRect(x: padding, y: y, width: width, height: Self.messageHeight))
         y += Self.messageHeight + Metrics.space2
+        let rowInset = PaletteLayout.listInset
         for row in rowViews {
-            row.frame = NSRect(x: Metrics.space2, y: y, width: bounds.width - 2 * Metrics.space2, height: PaletteLayout.actionsMenuRowHeight)
+            row.frame = NSRect(x: rowInset, y: y, width: bounds.width - 2 * rowInset, height: PaletteLayout.actionsMenuRowHeight)
             y += PaletteLayout.actionsMenuRowHeight
         }
     }

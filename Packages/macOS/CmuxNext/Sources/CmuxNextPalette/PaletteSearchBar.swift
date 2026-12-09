@@ -166,8 +166,9 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
             x = magnifier.frame.maxX + gap
         }
         if !chips.isHidden {
-            // Line the scope chip's leading icon directly up with the rows' icon column (`PaletteLayout.gutter`).
-            let chipX = style == .token ? max(PaletteLayout.listInset, PaletteLayout.gutter - Metrics.space3) : PaletteLayout.gutter
+            // Token chips sit `scopeChipInset` from the card's leading edge so their corner is concentric with
+            // the card's corner, while their internal leading padding keeps the icon on `PaletteLayout.gutter`.
+            let chipX = style == .token ? PaletteLayout.scopeChipInset : PaletteLayout.gutter
             let width = min(chips.fittingWidth(height: bounds.height), bounds.width / 2)
             chips.frame = NSRect(x: chipX, y: 0, width: width, height: bounds.height)
             x = chips.frame.maxX + gap
@@ -326,11 +327,13 @@ final class PaletteScopeBarView: NSView {
         super.layout()
         let track = trackRect
         let inset = Metrics.space1
+        let trackRadius = PaletteLayout.nestedCornerRadius(inset: PaletteLayout.horizontalPadding, fitting: track.size)
         let count = CGFloat(max(1, buttons.count))
         let width = (track.width - inset * 2) / count
         for (index, button) in buttons.enumerated() {
             button.frame = pixelAligned(NSRect(x: track.minX + inset + width * CGFloat(index), y: track.minY + inset,
                                                width: width, height: track.height - inset * 2))
+            button.fillCornerRadius = PaletteLayout.nestedCornerRadius(in: trackRadius, inset: inset, fitting: button.bounds.size)
             let label = labels[index]
             let height = PaletteText.height(label)
             label.frame = button.pixelAligned(NSRect(x: 0, y: (button.bounds.height - height) / 2, width: button.bounds.width, height: height))
@@ -343,7 +346,7 @@ final class PaletteScopeBarView: NSView {
         guard track.width > 0, track.height > 0 else { return }
         performWithTheme {
             Palette.hoverFill.setFill()
-            let radius = Metrics.buttonCornerRadius(fitting: track.size)
+            let radius = PaletteLayout.nestedCornerRadius(inset: PaletteLayout.horizontalPadding, fitting: track.size)
             NSBezierPath(roundedRect: track, xRadius: radius, yRadius: radius).fill()
         }
     }
