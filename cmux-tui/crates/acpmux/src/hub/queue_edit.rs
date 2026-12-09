@@ -288,7 +288,7 @@ impl Hub {
     /// `resume` needs no `promptId`. Answers `{sessionId, promptId, op, ok}`, and `send_now` and `interrupt` also how it was sent
     /// (`sent`: `steer`, `interrupt` or `next`). `steer` is `send_now`, except that it stops a turn
     /// its agent cannot steer instead of putting the prompt next. `ok` is false when the prompt no
-    /// longer waits. The person's own, under `control`, the trust gate and their paired `device`.
+    /// longer waits.
     pub async fn queue_edit(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -296,19 +296,6 @@ impl Hub {
         control: Control,
         trust_gate: bool,
         device: Option<&str>,
-    ) -> Result<Value, RpcError> {
-        self.queue_edit_by(session, params, (control, trust_gate, device), true).await
-    }
-
-    /// [`Self::queue_edit`] under the editor's control, trust gate and paired device; `person`:
-    /// the person's own (neither an agent's connection nor a trigger's), whose Resume or Send now
-    /// takes over a prompt whose sender is unknown (`phone_sender.rs`); anyone else's leaves it.
-    pub async fn queue_edit_by(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        params: &Value,
-        (control, trust_gate, device): (Control, bool, Option<&str>),
-        person: bool,
     ) -> Result<Value, RpcError> {
         let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
         // `resume` lets go of the whole queue: it needs no prompt to name it, so the session's own
@@ -332,13 +319,6 @@ impl Hub {
         let mut reply = json!({"sessionId": session.id, "op": op});
         if !prompt_id.is_empty() {
             reply.set("promptId", json!(prompt_id));
-        }
-        // One whose sender is unknown waits for the person (`phone_sender.rs`): their Send now
-        // makes it theirs here, their Resume in `resume_queue`, under the lock that lets it go.
-        let by = person.then_some((control, trust_gate, device));
-        if let Some(by) = by.filter(|_| matches!(op, "send_now" | "steer" | "interrupt")) {
-            let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            Hub::take_over_unknown(&mut queue, Some((prompt_id, editor)), by);
         }
         let new_value = match op {
             "update" => {
@@ -388,7 +368,7 @@ impl Hub {
                 json!(sent.is_some())
             }
             "resume" => {
-                let resumed = self.resume_queue(session, by);
+                let resumed = self.resume_queue(session);
                 // The Stop's hold is over: what the inbox held back goes in (`inbox_review`).
                 self.inbox_review(session);
                 json!(resumed)
@@ -595,7 +575,7 @@ impl Hub {
                 };
                 crate::author::may_change(editor, q.sender())?;
                 // Under the lock that makes it a steer (`queue_approve.rs`).
-                super::queue::may_send_now(q)?;
+                super::queue::released(q)?;
                 let run = PromptRun {
                     size: q.run.size.clone(),
                     blocks: q.run.blocks.clone(),

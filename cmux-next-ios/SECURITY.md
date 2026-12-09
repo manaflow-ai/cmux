@@ -102,11 +102,12 @@ where a section below says otherwise, this section wins.
   (`Hub::phone_as_app_ended`, `hub/phone_sweep.rs`): a queued prompt or one sent as a steer
   before its turn showed, a steer its agent has not read (taken back), a message a bridged
   chat's rate-limit hold keeps, the continuation of its cut turn (also one that starts to wait as
-  the sweep runs). A queued prompt is read again under the lock that takes it out: one the Mac
-  app edited meanwhile is the Mac's and stays. The phone sends it again under the rules it has
-  now. Each is checked again as it runs, also when it runs later: a carried turn
-  at every carry, a first send or model retry, a handoff the phone started, a prompt the phone
-  edited or sent now (the editor's or sender's device).
+  the sweep runs; only that continuation ends, and the chat's rate-limit hold stays to its
+  reset). A queued prompt is read again under the lock that takes it out: one the Mac app edited
+  meanwhile is the Mac's and stays. The phone sends it again under the rules it has now. Each is
+  checked again as it runs, also when it runs later: a carried turn at every carry, a first send
+  or model retry, a handoff the phone started, a prompt the phone edited or sent now (the
+  editor's or sender's device).
 - **Across a restart:** what acpmux keeps to run later names the phone that sent it by its
   pairing record's name (`phoneAsApp`, `hub/phone_sender.rs`), which the person gives it; the
   phone's own request names no sender. Read back, it is the live phone record of that name,
@@ -115,23 +116,14 @@ where a section below says otherwise, this section wins.
   queue (a lost start, an unread steer), a cut turn's continuation, the turn result that names a
   carried turn. A phone removed and paired again under its name before that record is the phone
   that sent it. A carried turn or a continuation of a Web turn names no machine.
-- **Records from before the update:** a Local record from before records named their sender runs
-  as the Mac app's when acpmux wrote it itself (a trigger, an inbox notice, its compactions), when
-  its provenance says it came another way than the app's connection (`transport`, which acpmux
-  stamps: an agent's message over the unix socket; the phone served as the app comes only as
-  `app`), or when the Mac never paired a phone. Any other, the person's and the phone's alike
-  (nothing in it tells them apart), is held (`queue_paused` with reason `sender_unknown`, which
-  the app shows as waiting for the person after the update): it never goes in by itself. A rate
-  limit's reset, a continuation that ends well, a Retry, and a Resume or Send now from an agent's
-  or a trigger's connection all leave it held (an agent's Send now is refused with
-  `queue.sender_unknown`); one that lets the rest go logs the pause again for it. Only the
-  person's own Resume or Send now (no agent's connection, no trigger's) take it over as theirs,
-  under the stricter of its rules and theirs and under the lock that lets it go, so the phone's
-  Send now runs it as that phone's. Not kept across a restart: one that has not run waits again. A dispatch that reaches one anyway refuses it with
-  `remote.sender_unknown`. A Retry of a failed Local turn that waited through the update runs for
-  the device its record names, as before the update: the phone's only while that phone's Full
-  access holds, one that names none as the Mac app's. A turn that was already running at such a
-  restart (adopted, carried or continued) is the Mac app's, as it was.
+- **Records from before the update (a one-time migration):** a record written before records
+  named their sender (no `phoneAsApp`) restores exactly as the daemon before did: a queued
+  prompt, an unread steer and its copy put back in the queue, a carried turn and a continuation
+  run for no machine (the Mac app's); a Retry that waited runs for the device it recorded, so the
+  phone's Retry is refused once that phone's Full access is off. So a phone's prompt queued before
+  the update, whose phone is turned off or removed before that prompt runs, still runs once, as it
+  would have before. Only records written before the update; every record the new daemon writes
+  names its sender and takes every check above.
 
 ## Who the peer is
 

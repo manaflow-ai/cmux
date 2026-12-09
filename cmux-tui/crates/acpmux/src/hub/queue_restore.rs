@@ -322,8 +322,6 @@ impl Hub {
         let mut ledger = session.prompts.lock().unwrap_or_else(|e| e.into_inner());
         let mut restored = session.restored.lock().unwrap_or_else(|e| e.into_inner());
         let mut restored_any = false;
-        // What waits for the person as its sender is unknown, not already held by a pause.
-        let mut unknown_held = Vec::new();
         for e in waiting {
             let field = |k: &str| e.msg.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
             let (prompt_id, turn_id, text) = (field("promptId"), field("turnId"), field("text"));
@@ -385,14 +383,10 @@ impl Hub {
                 && agent.is_none()
                 && !super::inbox::is_notice(provenance.as_ref());
             // A Local one names the phone served as the app that sent it, if one did, as of its
-            // newest edit (`phone_sender.rs`). One from before records named their sender, which
-            // may be the person's or the phone's, waits for the person's Resume or Send now.
+            // newest edit (`phone_sender.rs`). One from before records named their sender names
+            // none, as before.
             let since = e.msg.get(EDITED_AT).and_then(Value::as_u64).unwrap_or(e.at);
             let device = self.restored_phone(&e.msg, control, since);
-            let unknown = device.as_deref() == Some(phone_sender::SENDER_UNKNOWN);
-            if unknown && !held.contains(&prompt_id) {
-                unknown_held.push(prompt_id.clone());
-            }
             queue.push(QueuedPrompt {
                 prompt_id: prompt_id.clone(),
                 turn_id,
@@ -425,8 +419,8 @@ impl Hub {
                 steer: false,
                 steer_on_start: false,
                 agent_steer: e.msg.get("agentSteer") == Some(&Value::Bool(true)),
-                retries: if waits_for_resume || unknown { PERSON_RETRIES } else { 0 },
-                held: held.contains(&prompt_id) || unknown,
+                retries: if waits_for_resume { PERSON_RETRIES } else { 0 },
+                held: held.contains(&prompt_id),
                 awaiting_owner,
                 revision,
                 declined: Default::default(),
@@ -437,12 +431,6 @@ impl Hub {
             restored_any = true;
             session.queued.fetch_add(1, Ordering::SeqCst);
             ledger.push_back((prompt_id, Arc::new(tokio::sync::watch::channel(None).0)));
-        }
-        // Logged under the lock that holds them (`QUEUE_KINDS`), saying why: a client then shows
-        // they wait for the person after the update, not after an error. Read back, it holds them.
-        if !unknown_held.is_empty() {
-            let msg = json!({"held": unknown_held, "reason": phone_sender::PAUSED});
-            self.append(session, "mux", "queue_paused", msg);
         }
         let restored_count = queue.len();
         drop(restored);

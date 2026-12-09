@@ -1,7 +1,8 @@
 //! What the phone served as the app sent and acpmux keeps to run later runs as the app only
 //! while that phone's Full access holds (`phone_sender.rs`): read back after a restart, joined
 //! with other messages, edited, steered or copied back into the queue, it keeps its sender. A
-//! record written before records named one waits for the person (`phone_upgrade_tests.rs`).
+//! record written before records named one runs as the daemon before ran it
+//! (`phone_upgrade_tests.rs`).
 
 use super::*;
 use crate::hub::digest::DigestTurn;
@@ -39,8 +40,7 @@ fn refusal(e: Option<RpcError>) -> String {
 }
 
 /// A restored Local prompt runs for the phone its record names (the live record of that name),
-/// for the Mac app when it names none, and for no one acpmux would run as the app when its record
-/// is from before records named their sender and this Mac has paired a phone.
+/// and for the Mac app when it names none or is from before records named their sender.
 #[tokio::test]
 async fn a_restored_prompt_runs_for_whoever_its_record_names() {
     let (hub, s) = chat().await;
@@ -69,12 +69,11 @@ async fn a_restored_prompt_runs_for_whoever_its_record_names() {
         (row.run.control, row.run.full_access_device.clone())
     };
     assert_eq!(device("phone").1.as_deref(), Some(phone.id.as_str()));
-    for id in ["mac", "trigger", "web", "peer"] {
+    // One from before records named their sender names none, as before (`phone_sender.rs`).
+    for id in ["mac", "older", "trigger", "web", "peer"] {
         assert_eq!(device(id).1, None, "{id}");
     }
-    let (control, older) = device("older");
-    let reason = refusal(hub.phone_as_app_ended(control, older.as_deref()));
-    assert_eq!(reason, "remote.sender_unknown", "older: {older:?}");
+    assert!(restored.iter().all(|q| !q.held), "none waits held");
 }
 
 /// The phone's prompt queued while it was served as the app, restored after a restart: run when

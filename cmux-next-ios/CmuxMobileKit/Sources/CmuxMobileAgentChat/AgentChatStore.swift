@@ -281,18 +281,13 @@ public final class AgentChatStore {
     public private(set) var permissionAnswerUncertain = false
     /// acpmux holds the waiting prompts (`queue_paused`) until the person resumes them.
     public private(set) var queuePaused = false
-    /// The pause's reason as acpmux logged it (`stop`: a person's Stop held agent messages;
-    /// `sender_unknown`: prompts queued before an update recorded who sent them wait for the
-    /// person's Resume or Send now, acpmux `phone_sender.rs`). Another reason reads as an error's.
+    /// The pause's reason as acpmux logged it (`stop`: a person's Stop held agent messages).
     public private(set) var queuePauseReason: String?
     /// The paused queue's note. After an error it says why in the failure card's plain words
     /// (`TurnFailureCopy`), never the agent's raw message: it read "Paused after an error: API
     /// Error: 529 {"type":"error",…" (I35 audit).
     public var queuePausedNote: String {
         if queuePauseReason == "stop" { return String(localized: "Paused after Stop") }
-        if queuePauseReason == "sender_unknown" {
-            return String(localized: "Waiting for you after the update: Resume or Send now to run it.")
-        }
         guard let error = turns.last(where: { $0.status == .failed })?.errorText?.trimmingCharacters(in: .whitespacesAndNewlines),
               !error.isEmpty,
               let reason = TurnFailureCopy(message: error, harness: summary.harness, harnessName: summary.agentName).reason

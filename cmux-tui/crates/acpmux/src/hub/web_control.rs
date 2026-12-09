@@ -679,13 +679,6 @@ impl Hub {
         if self.owner_phone_as_app(Some(device)) {
             return None;
         }
-        // Restored from a record that did not say who sent it (`phone_sender.rs`).
-        if device == super::remote_floor::phone_sender::SENDER_UNKNOWN {
-            let e = "this was queued before cmux recorded who sent it, so it does not run by itself; send it again";
-            return Some(
-                RpcError::new(-32000, e).with_data(json!({"reason": "remote.sender_unknown"})),
-            );
-        }
         Some(
             RpcError::new(
                 -32000,

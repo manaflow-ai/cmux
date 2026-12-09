@@ -250,6 +250,15 @@ impl RateHold {
         let s = self.lock();
         s.until.is_some() || s.parked.is_some() || s.strikes > 0
     }
+
+    /// The hold for `turn` outlives its continuation, which ended unsent (`compact_first.rs`):
+    /// its timer ends it at the reset. True when that came already, and it ends now.
+    pub(super) fn alone(&self, turn: &str) -> bool {
+        let mut s = self.lock();
+        let ours = s.turn.as_deref() == Some(turn);
+        s.continuation &= !ours;
+        ours && s.until.is_some_and(|until| now_ms() >= until)
+    }
 }
 
 impl Hub {
@@ -841,7 +850,8 @@ impl Hub {
                 break true;
             }
         };
-        if !came {
+        // Not when its phone's Full access ended: it ends alone, the hold stays.
+        if !came && !self.phone_ended_wait(session, wake) {
             self.lift_rate_hold(session, "stopped");
         }
         came
@@ -871,7 +881,7 @@ impl Hub {
             session
                 .queue()
                 .iter()
-                .filter(|q| q.held && q.run.agent.is_some() && !q.sender_unknown())
+                .filter(|q| q.held && q.run.agent.is_some())
                 .map(|q| q.prompt_id.clone()),
         );
         self.resume_held(session, &release);

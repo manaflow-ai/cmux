@@ -62,6 +62,15 @@ impl Hub {
         }
     }
 
+    /// Whether `wake` is a continuation's [`Self::phone_wait`] whose phone's Full access ended:
+    /// it ends alone, and the rate-limit hold it waited on stays (`rate_hold.rs`
+    /// `wait_rate_hold`). Found under the chat's lock, checked outside it.
+    pub(in crate::hub) fn phone_ended_wait(&self, session: &Session, wake: &Notify) -> bool {
+        let ours = |w: &&Wait| std::ptr::eq(w.wake.as_ptr(), wake);
+        let found = waits(session).iter().find(ours).map(|w| (w.control, w.device.clone()));
+        found.is_some_and(|(control, d)| self.phone_as_app_ended(control, Some(&d)).is_some())
+    }
+
     /// Refuses now, in every chat, what the phone served as the app sent that has not run and
     /// that its Full access no longer covers ([module docs](self)).
     pub(in crate::hub) fn sweep_phone_work(self: &Arc<Self>) {
@@ -87,13 +96,11 @@ impl Hub {
 
     /// The queued prompts of `session` that the phone's Full access no longer covers leave the
     /// queue, refused: each one's call answers the refusal, as one an inbox digest took answers
-    /// that digest's turn (`queue.rs` `gone_reply`). One whose sender is unknown stays, held for
-    /// the person (`phone_sender.rs`); so does one an edit made another's meanwhile (the Mac app's
-    /// edit makes it the Mac's), read again under the lock that takes it out.
+    /// that digest's turn (`queue.rs` `gone_reply`). One an edit made another's meanwhile (the Mac
+    /// app's edit makes it the Mac's) stays, read again under the lock that takes it out.
     fn refuse_queued_ended(&self, session: &Arc<Session>) {
         let ends = |q: &crate::hub::queue::QueuedPrompt| {
-            let device = q.run.full_access_device.as_deref();
-            if q.sender_unknown() { None } else { self.phone_as_app_ended(q.run.control, device) }
+            self.phone_as_app_ended(q.run.control, q.run.full_access_device.as_deref())
         };
         let ended: Vec<_> = session
             .queue

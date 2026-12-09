@@ -253,3 +253,53 @@ async fn every_carry_of_the_phones_turn_ends_once_its_full_access_ended() {
     open(&gates, 3, "end");
     done(f).await;
 }
+
+const LIMIT: &str =
+    "API Error: Request rejected (429) · This request would exceed your account's rate limit";
+
+/// Review of #77642 at 433441ed, F4: turning the phone's Full access off while the continuation
+/// of its cut turn waits out the chat's rate limit ends that continuation only. The hold stays to
+/// its reset: the Mac app's prompt queued behind it starts no turn before the reset, then runs
+/// alone, without the continuation's words, and the hold ends as reset, not as stopped.
+#[tokio::test]
+async fn turning_the_phone_off_ends_its_continuation_and_keeps_the_rate_limit_hold() {
+    let mut f = fixture("rate-swept").await;
+    f.hub.config.write().await.auto_resume_delays_ms = Some(vec![25, 25, 25, 25]);
+    let s = f.phone.started(&f.d, "fagent").await;
+    let mut cut = prompt(&s, &format!("recover-once: {LIMIT}; Retry-After: 4"));
+    cut["_meta"] = json!({"acpmux": {"promptId": "p-cut"}});
+    let r = f.phone.call(method::SESSION_PROMPT, cut).await;
+    assert!(r.get("error").is_some(), "{r}");
+    let scheduled = first(&mut f.person, &s, "auto_resume_scheduled", 10, |_| true).await;
+    assert_eq!(scheduled["reason"], "rate_limit", "{scheduled}");
+    let held = first(&mut f.person, &s, "rate_limit_held", 1, |_| true).await;
+    let until = held["until"].as_u64().expect("the hold's reset");
+    let mac = f.person.send(method::SESSION_PROMPT, prompt(&s, "from-the-mac")).await;
+    wait_events(&mut f.person, &s, "from-the-mac").await;
+    full_access_off(&mut f).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(acpmux::store::now_ms() < until, "the test reached the reset before it looked");
+    let log = f.hub.events(&s, 0, 10_000).unwrap();
+    let kinds: Vec<&str> = log.iter().map(|e| e.kind.as_str()).collect();
+    assert!(!kinds.contains(&"rate_limit_lifted"), "the hold ended before its reset: {kinds:?}");
+    let starts = kinds.iter().filter(|k| **k == "turn_started").count();
+    assert_eq!(starts, 1, "a turn started before the reset: {kinds:?}");
+    let resumed = |m: &Value| m["promptId"].as_str().is_some_and(|p| p.starts_with("p-cut~"));
+    let refused = first(&mut f.person, &s, "prompt_refused", 5, resumed).await;
+    assert_eq!(refused["data"]["reason"], "remote.full_access_ended", "{refused}");
+    let r = tokio::time::timeout(Duration::from_secs(15), f.person.reply(mac))
+        .await
+        .expect("the Mac app's prompt ran after the reset");
+    assert!(r.get("error").is_none(), "{r}");
+    let log = f.hub.events(&s, 0, 10_000).unwrap();
+    let lifted: Vec<&Value> =
+        log.iter().filter(|e| e.kind == "rate_limit_lifted").map(|e| &e.msg).collect();
+    assert_eq!(lifted.len(), 1, "{lifted:?}");
+    assert_eq!(lifted[0]["why"], "reset", "{lifted:?}");
+    let macs = |e: &&acpmux::store::EventRecord| e.msg.to_string().contains("from-the-mac");
+    let started = log.iter().filter(|e| e.kind == "turn_started").find(macs).expect("its turn");
+    assert!(started.at >= until, "it started before the reset: {} < {until}", started.at);
+    let said = log.iter().filter(|e| e.kind == "user_message").find(macs).expect("its words");
+    assert!(!said.msg.to_string().contains("HTTP 429"), "it took the continuation's words");
+    done(f).await;
+}

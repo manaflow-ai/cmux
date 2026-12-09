@@ -41,23 +41,20 @@ fn a_record_names_the_phone_and_reads_back_as_its_live_record() {
     assert_eq!(hub.restored_phone(&named, Control::Web, written), None);
 }
 
+/// A record from before records named their sender runs as the daemon before ran it: for no
+/// machine, whatever came how, on a Mac that paired a phone too.
 #[test]
-fn a_record_from_before_records_named_their_sender_is_the_macs_only_when_provably() {
+fn a_record_from_before_records_named_their_sender_names_none() {
     let hub = hub();
     let older = json!({"text": "hi"});
     assert_eq!(hub.restored_phone(&older, Control::Local, 1), None, "no phone was ever paired");
     drop(hub.pairing.issue_phone("phone").unwrap());
-    assert_eq!(hub.restored_phone(&older, Control::Local, 1).as_deref(), Some(SENDER_UNKNOWN));
     let came = |transport: &str| {
         let sender = crate::prompt_provenance::named_sender("lane", "chat");
         let p = crate::prompt_provenance::observed(sender, transport);
         crate::prompt_provenance::marked(older.clone(), Some(&p))
     };
-    // As acpmux stamped it: an agent's message over the unix socket is the Mac's; one over the
-    // app's connection may be the phone's, served as the app.
-    assert_eq!(hub.restored_phone(&came("unix"), Control::Local, 1), None, "the unix socket's");
-    let app = hub.restored_phone(&came("app"), Control::Local, 1);
-    assert_eq!(app.as_deref(), Some(SENDER_UNKNOWN), "the app's connection's");
-    let trigger = crate::prompt_provenance::marked(older, Some(&json!({"kind": "trigger"})));
-    assert_eq!(hub.restored_phone(&trigger, Control::Local, 1), None, "a trigger's");
+    for record in [older.clone(), came("unix"), came("app")] {
+        assert_eq!(hub.restored_phone(&record, Control::Local, 1), None, "{record}");
+    }
 }

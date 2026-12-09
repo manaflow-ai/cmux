@@ -310,12 +310,13 @@ impl Pairing {
 
     /// The id of the live phone record named `name`, if any: the one [`Self::issue_phone`] replaces.
     pub fn live_phone_id(&self, name: &str) -> Option<String> {
-        self.lock()
-            .store
-            .devices
-            .iter()
-            .find(|d| d.revoked_ms.is_none() && d.name == name && d.role == Role::Phone)
-            .map(|d| d.id.clone())
+        Self::live_phone_in(&self.lock(), name)
+    }
+
+    /// [`Self::live_phone_id`] in `inner`, locked by the caller.
+    fn live_phone_in(inner: &Inner, name: &str) -> Option<String> {
+        let live = |d: &&Device| d.revoked_ms.is_none() && d.name == name && d.role == Role::Phone;
+        inner.store.devices.iter().find(live).map(|d| d.id.clone())
     }
 
     fn vouched(&self) -> std::sync::MutexGuard<'_, HashMap<String, bool>> {
@@ -600,18 +601,13 @@ impl Pairing {
     /// leaves a revoked record.
     pub fn phone_named(&self, name: &str, since_ms: u64) -> Option<String> {
         let inner = self.lock();
-        let mut named =
-            inner.store.devices.iter().filter(|d| d.role == Role::Phone && d.name == name);
-        if named.clone().any(|d| d.revoked_ms.is_some_and(|at| at >= since_ms)) {
+        let removed = |d: &Device| {
+            d.role == Role::Phone && d.name == name && d.revoked_ms.is_some_and(|at| at >= since_ms)
+        };
+        if inner.store.devices.iter().any(removed) {
             return None;
         }
-        named.find(|d| d.revoked_ms.is_none()).map(|d| d.id.clone())
-    }
-
-    /// Whether this store ever held a phone record, live or removed: with none, no Local request
-    /// ever came from the phone served as the app (`server/pairing.rs` `origin_of`).
-    pub fn ever_paired_phone(&self) -> bool {
-        self.lock().store.devices.iter().any(|d| d.role == Role::Phone)
+        Self::live_phone_in(&inner, name)
     }
 
     /// Whether device `id` is the owner's own paired phone now: a live `phone` record. Only the

@@ -6,7 +6,6 @@
 //! relaunch, a quit and a reboot.
 
 use super::queue_admission::QueueLimits;
-use super::remote_floor::phone_sender::By;
 use super::subsession_runs::{ClaimedTurn, TurnGuard, WaitMark};
 use super::*;
 use cmux_json::JsonSet as _;
@@ -49,7 +48,7 @@ mod queue_restore;
 mod queue_approve;
 pub use queue_approve::Approver;
 pub(crate) use queue_approve::approved_prompts_error;
-pub(super) use queue_approve::{HeldFold, approved_error, declined_error, may_send_now, released};
+pub(super) use queue_approve::{HeldFold, approved_error, declined_error, released};
 
 // `_meta.acpmux.supersede`: a prompt replaces its sender's queued one under the same key.
 #[path = "supersede.rs"]
@@ -142,12 +141,12 @@ impl QueuedPrompt {
     /// A surge digest has no agent sender, so it was held as the person's prompt: a coordinator
     /// whose turns hit "429 no non-exhausted claude accounts" spent its three retries and then
     /// sat on "queue paused" for 19 hours with the digest undelivered (2026-11-30
-    /// 03:24Z; Leo: the coordinators were "stuck ... doing nothing"). One whose sender is unknown
-    /// waits for the person (`phone_sender.rs`).
+    /// 03:24Z; Leo: the coordinators were "stuck ... doing nothing").
     pub(super) fn goes_in_by_itself(&self) -> bool {
-        let p = self.run.provenance.as_ref();
-        let own = super::inbox::is_notice(p) || super::surge_triage::is_digest(p);
-        (self.run.agent.is_some() || own) && !self.sender_unknown()
+        let provenance = self.run.provenance.as_ref();
+        self.run.agent.is_some()
+            || super::inbox::is_notice(provenance)
+            || super::surge_triage::is_digest(provenance)
     }
 
     /// Whether a failed turn's hold of it waits for the person's Resume (`queue_paused`). Another
@@ -1337,20 +1336,18 @@ impl Hub {
         }
     }
 
-    /// Runs the prompts a failed turn held (`_acpmux/queue_edit` `resume`), the person's (`by`)
-    /// taking over first, under the same lock, those whose sender is unknown (`phone_sender.rs`).
-    pub(super) fn resume_queue(&self, session: &Arc<Session>, by: Option<By<'_>>) -> bool {
+    /// Runs the prompts a failed turn held (`_acpmux/queue_edit` `resume`). False when none was.
+    pub(super) fn resume_queue(&self, session: &Arc<Session>) -> bool {
         let mut resumed = false;
         let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // A person's Stop's hold ends with it (`cancel.rs`), under the lock that begins it.
         session.stop_hold.store(0, Ordering::SeqCst);
-        by.into_iter().for_each(|by| Self::take_over_unknown(&mut queue, None, by));
         for q in queue.iter_mut() {
-            resumed |= q.let_go();
+            resumed |= std::mem::take(&mut q.held);
         }
         if resumed {
             session.queue_moved.notify_waiters();
-            self.log_resumed(session, &queue, json!({"queued": session.queued()}));
+            self.append(session, "mux", "queue_resumed", json!({"queued": session.queued()}));
         }
         drop(queue);
         resumed
@@ -1366,7 +1363,10 @@ impl Hub {
         let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let stop_held = session.stop_hold.load(Ordering::SeqCst) != 0;
         for q in queue.iter_mut() {
-            if ids.contains(&q.prompt_id) && !(stop_held && q.goes_in_by_itself()) && q.let_go() {
+            if ids.contains(&q.prompt_id)
+                && !(stop_held && q.goes_in_by_itself())
+                && std::mem::take(&mut q.held)
+            {
                 released.push(q.prompt_id.clone());
             }
         }
@@ -1376,7 +1376,7 @@ impl Hub {
             // Only those it let go: one the Stop still holds stays held, in a client and after a
             // restart (`restore_queue`).
             let msg = json!({"queued": session.queued(), "promptIds": released});
-            self.log_resumed(session, &queue, msg);
+            self.append(session, "mux", "queue_resumed", msg);
         }
         drop(queue);
         resumed
@@ -1399,7 +1399,7 @@ impl Hub {
             let Some(item) = queue.get(from) else { return Ok(false) };
             crate::author::may_change(editor, item.sender())?;
             // Checked under the lock that moves it (`queue_approve.rs`).
-            may_send_now(item)?;
+            released(item)?;
             // Only the last prompt sent now: one sent before it is a queued prompt again.
             queue.iter_mut().for_each(|q| q.sent_now = false);
             let mut q = queue.remove(from);
