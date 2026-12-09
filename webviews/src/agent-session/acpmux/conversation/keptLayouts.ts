@@ -65,6 +65,9 @@ export class KeptLayouts<D, R extends KeptRow = KeptRow> {
   /// Chats likely shown next, never shown in this page, whose rows wait to be measured ahead (`offerAhead`).
   private ahead = new Map<string, readonly R[]>();
   private aheadListeners = new Set<() => void>();
+  /// Layouts a chat's render seed carried across a relaunch (chatSnapshot/dataSeed.ts `takeBootSeed`):
+  /// the heights its rows had when the last launch quit, taken by the chat's first show in this page.
+  private adopted = new Map<string, { heights: ReadonlyMap<string, KeptHeight>; drawn: D }>();
 
   constructor(
     private readonly limit = KEPT_LAYOUTS,
@@ -90,6 +93,15 @@ export class KeptLayouts<D, R extends KeptRow = KeptRow> {
   show(sessionId: string, look: unknown, view: unknown, registry: unknown, scale: number): D | undefined {
     this.seeding.delete(sessionId);
     const kept = this.kept.get(sessionId);
+    // A chat this page never laid out, whose render seed came with the launch: its rows place at the
+    // heights they had at the quit (each still keyed by id, version and text, so a row that changed since
+    // is measured as before), and its drawn heights are the quit's, so the first frame is the last one.
+    const adopted = this.adopted.get(sessionId);
+    this.adopted.delete(sessionId);
+    if (!kept && adopted) {
+      this.seeding.set(sessionId, { heights: adopted.heights, passes: 0 });
+      return adopted.drawn;
+    }
     if (!kept || kept.look !== look || kept.view !== view || kept.registry !== registry) return undefined;
     const heights = new Map<string, KeptHeight>();
     for (const row of kept.rows) {
@@ -141,6 +153,17 @@ export class KeptLayouts<D, R extends KeptRow = KeptRow> {
     return into;
   }
 
+  /// What the transcript showing `sessionId` last laid out, for the chat's render seed (references only).
+  peek(sessionId: string): KeptLayout<D, R> | undefined {
+    return this.kept.get(sessionId);
+  }
+
+  /// A render seed's layout for `sessionId` (chatSnapshot/dataSeed.ts), taken by the chat's next `show`
+  /// when this page has none of its own. One per chat; a newer one replaces it.
+  adopt(sessionId: string, heights: ReadonlyMap<string, KeptHeight>, drawn: D): void {
+    this.adopted.set(sessionId, { heights, drawn });
+  }
+
   /// Whether a layout is kept for `sessionId`.
   has(sessionId: string): boolean {
     return this.kept.has(sessionId);
@@ -184,6 +207,7 @@ export class KeptLayouts<D, R extends KeptRow = KeptRow> {
   /// `sessionId` is measured with another look or registry: nothing it kept places a row now.
   forget(sessionId: string): void {
     this.kept.delete(sessionId);
+    this.adopted.delete(sessionId);
     this.seeding.delete(sessionId);
   }
 
@@ -193,6 +217,7 @@ export class KeptLayouts<D, R extends KeptRow = KeptRow> {
 
   clear(): void {
     this.kept.clear();
+    this.adopted.clear();
     this.seeding.clear();
     this.ahead.clear();
   }
