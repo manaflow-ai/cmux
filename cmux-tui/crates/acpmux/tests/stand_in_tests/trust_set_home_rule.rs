@@ -4,7 +4,8 @@
 //! folder itself only with `homeConfirmed`, once the person chose it as the chat's folder. Each
 //! kind of connection, with the home folder named for the test (`Hub::set_trust_home`), never the
 //! real one: the owner's phone served as the app's pane, a Web client, a set a peer daemon forwards,
-//! and the unix socket and the Mac app's own pane, which keep what they had.
+//! and the unix socket and the Mac app's own pane, which keep what they had. The guard of a set
+//! recorded here past the folder step is `src/server/remote_guard/home_rule_tests.rs`.
 #![cfg(unix)]
 
 use acpmux::config::{Config, StoreMode};
@@ -116,6 +117,11 @@ fn reason(v: &Value) -> &str {
     v["error"]["data"]["reason"].as_str().unwrap_or_default()
 }
 
+/// Whether a refusal names the folder it resolved to (`data.cwd`): only the owner's phone is told.
+fn tells_folder(v: &Value) -> bool {
+    v["error"]["data"].get("cwd").is_some()
+}
+
 struct Client(mpsc::Sender<String>, mpsc::Receiver<String>, i64);
 
 impl Client {
@@ -168,6 +174,13 @@ async fn the_owners_phone_trusts_only_the_folders_the_mac_would() {
             Some(refusal) => {
                 assert_eq!(reason(&r), refusal, "{what}: {r}");
                 assert!(!r["error"]["message"].as_str().unwrap().contains("trust."), "{r}");
+                // The phone is told what its answer resolved to.
+                let resolved = match (what, refusal) {
+                    ("/", _) => "/".to_owned(),
+                    (_, HOME_UNCONFIRMED) => text(&f.home),
+                    _ => text(&f.t),
+                };
+                assert_eq!(r["error"]["data"]["cwd"], json!(resolved), "{what}: {r}");
             }
             None => assert_eq!(r["result"]["level"], "trusted", "{what}: {r}"),
         }
@@ -211,6 +224,9 @@ async fn a_web_client_is_refused_home_and_above_for_the_folder_rules_reason() {
                 _ => rule(what).unwrap(),
             };
             assert_eq!(reason(&r), refusal, "{who}, {what}: {r}");
+            if rule(what).is_some() {
+                assert!(!tells_folder(&r), "the Web is not told this machine's folders: {r}");
+            }
         }
     }
     assert!(record(&f, "mac").is_empty(), "a Web client records no trust");
@@ -248,7 +264,10 @@ async fn a_set_a_peer_forwards_meets_the_folder_rule_where_the_folder_is() {
         match (what, rule(what)) {
             // B's Web roots, which never hold home, still refuse it past the folder rule.
             ("home, chosen by the person", _) => assert_eq!(reason(&r), OUTSIDE_ROOTS, "{r}"),
-            (_, Some(refusal)) => assert_eq!(reason(&r), refusal, "{what}: {r}"),
+            (_, Some(refusal)) => {
+                assert_eq!(reason(&r), refusal, "{what}: {r}");
+                assert!(!tells_folder(&r), "B tells a peer none of its folders: {r}");
+            }
             (_, None) => {
                 assert_eq!(r["result"]["peer"], "b", "{what}: {r}");
                 assert_eq!(r["result"]["level"], "trusted", "{what}: {r}");

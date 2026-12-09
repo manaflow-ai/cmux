@@ -27,7 +27,7 @@ to a peer), `server/local_app.rs` (the LocalApp origin), `server/redact.rs` (rep
 - Setting a preset's harness args or system prompt; a LocalApp `session/new` that names a preset refuses args, systemPrompt, env, argv, command, harness and harnessCommand.
 - No reply carries a token: `webUrl`, peer URL userinfo, query and fragment, preset args, env and system prompt (`hasArgs`/`hasEnv`/`hasSystemPrompt` instead) are removed (`redact.rs`).
 - Folder fields (`cwd`, `additionalDirectories`) of `session/new`, `session/fork`, `session/load`, `session/resume` and `acp.trust.set` must be absolute existing directories; the request goes on with the canonical path.
-- An `acp.trust.set` that trusts `/` or a folder above this user's home folder (`trust.above_home`), or the home folder without `homeConfirmed: true` (`trust.home_unconfirmed`), from every connection but the Mac app's own pane, whose relay holds the same line with its roots: the owner's phone too, the Web and a peer (T45, `server/remote_guard/home_rule.rs`, the daemon's `agent-session-trust` rule).
+- An `acp.trust.set` that trusts `/` or a folder above this user's home folder (`trust.above_home`), or the home folder without `homeConfirmed: true` (`trust.home_unconfirmed`), from LocalApp on a phone credential (the owner's phone, `ConnAuth::Device`), the Web or a peer. LocalApp on this launch's app token (the Mac app's own pane) is not held: its relay holds the same line with its roots. Only the phone is told the folder its answer resolved to (`data.cwd`). (T45, `server/remote_guard/home_rule.rs`, the daemon's `agent-session-trust` rule.)
 
 ## Web only
 

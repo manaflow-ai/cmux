@@ -13,7 +13,12 @@
 //! The folder is judged once it is canonical (symlinks, `..` and a trailing slash resolved, in the
 //! spelling the filesystem stores), and before the Web roots, so every client is refused for the
 //! same reason. The Web's own rules still follow it: a folder outside the roots, and any trust
-//! answer from the Web (`trust.remote`).
+//! answer from the Web (`trust.remote`). Only the owner's phone is told the resolved folder
+//! (`data.cwd`); the Web and a peer get the reason alone.
+//!
+//! Two places judge it: `check_inner`'s folder step, and `local_trust_folder`, the last guard of
+//! every set recorded here; the only one for a set that skipped that step because it named a
+//! peer's chat, and found the chat gone when the forward looked.
 //!
 //! Not held: the unix socket (the person's CLI, the app's own calls, and the daemon, whose
 //! `agent-session-trust` judged the rule before it asks), and the Mac app's own pane, proven by
@@ -76,8 +81,14 @@ pub(super) async fn check(
             HomeRefusal::AboveHome => ABOVE_HOME,
             HomeRefusal::HomeUnconfirmed => HOME_UNCONFIRMED,
         };
-        RpcError::invalid_params(refusal.message())
-            .with_data(json!({"reason": reason, "cwd": canonical}))
+        // The owner's phone is told the folder its answer resolved to; the Web and a peer are not
+        // told this machine's folders (home, a link's target), as `peer_folder.rs` holds.
+        let data = if origin.web_class() {
+            json!({"reason": reason})
+        } else {
+            json!({"reason": reason, "cwd": canonical})
+        };
+        RpcError::invalid_params(refusal.message()).with_data(data)
     })
 }
 
@@ -88,3 +99,7 @@ async fn home(hub: &Hub) -> Option<PathBuf> {
     let home = named.or_else(dirs::home_dir)?;
     super::fs_spelling(&home.to_string_lossy()).await
 }
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "home_rule_tests.rs"]
+mod tests;

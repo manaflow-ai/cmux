@@ -88,9 +88,11 @@ where a section below says otherwise, this section wins.
   or asking policy (auto and bypass modes, as on the Mac), lasting grants ("Always allow",
   "switch to auto mode"), `acp.trust.set`, opencode and the codex-acp adapter, and every chat
   setting the Mac's pane can set. The phone's prompt through the local relay
-  (`via: cloud-mobile`) is held to the same rules as the Mac's own. `acp.trust.set` from a phone or
-  a Web client follows the Mac pane's folder rule: never `/` or a folder above home, and home only
-  with `homeConfirmed`, once the person chose it as the chat's folder (`remote_guard/home_rule.rs`).
+  (`via: cloud-mobile`) is held to the same rules as the Mac's own. `acp.trust.set` from the phone
+  (Full access on) follows the Mac pane's folder rule: never `/` or a folder above home, and home
+  only with `homeConfirmed`, once the person chose it as the chat's folder
+  (`remote_guard/home_rule.rs`); a Web client is refused every trust answer, and for home and above
+  gets this rule's reason first.
 - **The phone app** offers what the Mac offers (#75554, "an approved phone hides, filters and
   refuses nothing on its own").
 - **What stays the Mac app's own limit:** what the app's pane itself cannot send (MCP servers,
