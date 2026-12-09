@@ -9,9 +9,8 @@
   "name": "Minimal sessions",
   "description": "One line per session: its status, then its name.",
 
-  // One short line per row, at the default text size, in one flat list.
+  // One short line per row, in one flat list.
   "sidebar.density": "compact",
-  "sidebar.textSize": "default",
   "sidebar.groupBy": "none",
   "sidebar.groupHeader.memberCount": false,
   "sidebar.groupHeader.unreadCount": false,

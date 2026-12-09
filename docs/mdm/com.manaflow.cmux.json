@@ -7404,17 +7404,6 @@
       "title" : "Sidebar Style",
       "type" : "string"
     },
-    "sidebar.textSize" : {
-      "default" : "default",
-      "description" : "Makes the sidebar's names, icons and rows larger together.",
-      "enum" : [
-        "default",
-        "large",
-        "larger"
-      ],
-      "title" : "Sidebar Text Size",
-      "type" : "string"
-    },
     "sidebar.topBandMaxShare" : {
       "default" : 0.3333333333333333,
       "description" : "The share of the sidebar the top sections fill before they scroll.",

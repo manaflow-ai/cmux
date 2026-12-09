@@ -84,7 +84,8 @@ public nonisolated enum SidebarSectionsSetting {
         result.groupBy = ColumnLayoutSettings.choice(root, groupByPath, fallback: groupByDefault, diagnostics: &diagnostics)
         result.folderlessUngrouped = flag(root, folderlessUngroupedPath, fallback: folderlessUngroupedDefault, &diagnostics)
         result.density = ColumnLayoutSettings.choice(root, densityPath, fallback: densityDefault, diagnostics: &diagnostics)
-        result.textSize = ColumnLayoutSettings.choice(root, textSizePath, fallback: textSizeDefault, diagnostics: &diagnostics)
+        // `sidebar.textSize` is retired (2026-12-08): the sidebar's text follows `appearance.density`, and a launch
+        // migration moved an old value there (`SettingsController.migrateSidebarTextSize`), so it is never read.
         result.profileMenuStyle = ColumnLayoutSettings.choice(root, profileMenuStylePath, fallback: profileMenuStyleDefault,
                                                               diagnostics: &diagnostics)
         result.style = ColumnLayoutSettings.choice(root, stylePath, fallback: styleDefault, diagnostics: &diagnostics)

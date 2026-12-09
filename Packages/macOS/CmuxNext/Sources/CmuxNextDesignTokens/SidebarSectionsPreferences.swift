@@ -184,8 +184,10 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// Compact (the default), comfortable or expanded workspace rows
     /// (`sidebar.density`); minimal mode does not change them.
     public var density: SidebarDensity = .compact
-    /// How large the list's text, leading glyphs and rows are (`sidebar.textSize`, ``SidebarTextSize``):
-    /// the original size by default; Larger matches the ChatGPT app's sidebar.
+    /// How large the list's text, leading glyphs and rows are, on top of the density (``SidebarTextSize``). No
+    /// setting writes it since `sidebar.textSize` was retired (2026-12-08): the sidebar's text follows
+    /// `appearance.density` like the rest of the app, so it stays the original size outside tests and the
+    /// Debug menu's States Playground, which lay the list out at each size.
     public var textSize: SidebarTextSize = .standard
     /// What the profile button at the sidebar's foot opens (`sidebar.profileMenu.style`,
     /// ``SidebarProfileMenuStyle``): cmux's app menu by default; Account puts accounts and switching first.

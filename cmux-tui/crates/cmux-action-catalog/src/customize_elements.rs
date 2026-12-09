@@ -67,7 +67,7 @@ pub static ELEMENTS: &[CustomizeElement] = &[
         title: SIDEBAR,
         surface: "sidebar",
         menus: &["sidebarBackground", "sidebarFooter"],
-        settings: &["sidebar.side", "sidebar.style", "sidebar.density", "sidebar.textSize", "sidebar.showSpaces", "sidebar.showProfileControl", "sidebar.showSearchButton", "appearance.sidebarSurface", "appearance.surfaces.sidebar.color", "appearance.surfaces.sidebar.opacity", "appearance.metrics.sidebarWidth"],
+        settings: &["sidebar.side", "sidebar.style", "sidebar.density", "sidebar.showSpaces", "sidebar.showProfileControl", "sidebar.showSearchButton", "appearance.sidebarSurface", "appearance.surfaces.sidebar.color", "appearance.surfaces.sidebar.opacity", "appearance.metrics.sidebarWidth"],
         tokens: &["sidebarBackground", "sidebarStep", "textPrimary", "textSecondary", "separator"],
     },
     CustomizeElement {

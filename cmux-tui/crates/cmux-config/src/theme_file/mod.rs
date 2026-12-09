@@ -107,7 +107,7 @@ const LOOK_PREFIXES: [&str; 8] = [
 /// (`agentPane.display.streaming`)
 /// (docs/cmux-next/transcript-customization.md); and Markdown's reading
 /// face. Keep in step with Swift `ThemeFileOverlay.lookKeys`.
-const LOOK_KEYS: [&str; 49] = [
+const LOOK_KEYS: [&str; 48] = [
     "terminal.fontFamily",
     "agentPane.display.code.family",
     "terminal.fontSize",
@@ -121,7 +121,6 @@ const LOOK_KEYS: [&str; 49] = [
     "sidebar.look",
     "sidebar.drawnMenus",
     "sidebar.density",
-    "sidebar.textSize",
     "sidebar.groupHeader.background",
     "sidebar.groupPalette",
     "sidebar.groupGradient",

@@ -651,11 +651,6 @@
               "summary": "Match the main pane surface or use a separate rail background."
             },
             {
-              "key": "sidebar.textSize",
-              "title": "Sidebar text size",
-              "summary": "Text size of workspace names and labels in the sidebar."
-            },
-            {
               "key": "workspaceColors.indicatorStyle",
               "title": "Workspace color style",
               "summary": "How workspace color tags appear on each sidebar row."

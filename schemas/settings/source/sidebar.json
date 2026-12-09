@@ -1027,66 +1027,6 @@
           }
         },
         {
-          "key": "sidebar.textSize",
-          "title": {
-            "key": "settings.sidebar.textSize",
-            "text": "Sidebar Text Size"
-          },
-          "help": {
-            "key": "settings.sidebar.textSize.help",
-            "text": "Makes the sidebar's names, icons and rows larger together."
-          },
-          "kind": "choice",
-          "choices": [
-            {
-              "value": "default",
-              "title": {
-                "key": "settings.choice.default",
-                "text": "Default"
-              },
-              "swift_case": "standard"
-            },
-            {
-              "value": "large",
-              "title": {
-                "key": "settings.choice.sidebarTextLarge",
-                "text": "Large"
-              }
-            },
-            {
-              "value": "larger",
-              "title": {
-                "key": "settings.choice.sidebarTextLarger",
-                "text": "Larger"
-              }
-            }
-          ],
-          "default": "default",
-          "keywords": [
-            "sidebar",
-            "text",
-            "size",
-            "font",
-            "bigger",
-            "larger",
-            "large",
-            "zoom",
-            "readable",
-            "accessibility",
-            "chatgpt",
-            "rows"
-          ],
-          "swift_enum": {
-            "name": "SidebarTextSize",
-            "generated": false,
-            "module": "CmuxNextDesign"
-          },
-          "swift_owner": {
-            "type": "SidebarSectionsSetting",
-            "prefixed": true
-          }
-        },
-        {
           "key": "sidebar.profileMenu.style",
           "name": "profileMenuStyle",
           "title": {

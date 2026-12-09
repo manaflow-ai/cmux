@@ -7,7 +7,6 @@ test("minimal-sessions.json's keys over the default look give the minimal look",
   const themeFile = {
     name: "Minimal sessions",
     "sidebar.density": "compact",
-    "sidebar.textSize": "default",
     "sidebar.workspaceRow.statusPlacement": "leading",
     "sidebar.detailedStatusIcons": true,
     "sidebar.workspaceRow.icon": false,

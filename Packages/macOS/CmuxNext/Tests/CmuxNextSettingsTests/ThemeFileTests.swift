@@ -160,19 +160,19 @@ import Testing
         #expect(overlay.diagnostics.map(\.path) == ["sidebar.showChats"])
     }
 
-    /// The sidebar's rows are part of a look too (density, text size, status icons, grouping and the row's own
+    /// The sidebar's rows are part of a look too (density, status icons, grouping and the row's own
     /// elements), so one file restyles the sidebar; a per-kind row override and what the sidebar holds stay out.
     /// cmux-config's `a_theme_file_sets_how_the_sidebar_rows_draw` checks the same file.
     @Test func aThemeFileSetsHowTheSidebarRowsDraw() {
         let overlay = Self.overlay(#"""
-            { "sidebar.density": "compact", "sidebar.textSize": "large", "sidebar.detailedStatusIcons": true,
+            { "sidebar.density": "compact", "sidebar.detailedStatusIcons": true,
               "sidebar.showColors": false, "sidebar.groupBy": "none", "workspaceColors.indicatorStyle": "dot",
               "sidebar.workspaceRow.icon": false, "sidebar.workspaceRow.working": true,
               "sidebar.workspaceRow.secondLineOrder": ["branch"],
               "sidebar.workspaceRow.agent.icon": true, "sidebar.showChats": false }
             """#)
         #expect(Set(overlay.values.map { $0.path.joined(separator: ".") }) == [
-            "sidebar.density", "sidebar.detailedStatusIcons", "sidebar.groupBy", "sidebar.showColors", "sidebar.textSize",
+            "sidebar.density", "sidebar.detailedStatusIcons", "sidebar.groupBy", "sidebar.showColors",
             "sidebar.workspaceRow.icon", "sidebar.workspaceRow.secondLineOrder", "sidebar.workspaceRow.working",
             "workspaceColors.indicatorStyle",
         ])
