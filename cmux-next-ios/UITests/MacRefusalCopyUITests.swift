@@ -8,8 +8,16 @@ import XCTest
 ///     again in a moment.";
 ///   - `device.revoked` (the person removed this iPhone on the Mac): "This iPhone was removed from <Mac>…";
 ///   - `daemon.outdated` (an older Mac): "Update cmux on <Mac>…";
+///   - `device.pending` (the Mac still setting up this iPhone's access): asked again quietly, then
+///     "<Mac> is still setting up this iPhone's access; try again in a moment.";
+///   - `chief.separate_agent_service` (Chief there on a separate agent service): "Chief on <Mac>
+///     runs on a separate agent service, so it takes this iPhone's chats only while Full access is
+///     on."; `chief.owner_outdated` (an older cmux runs Chief there): "An older cmux runs Chief on
+///     <Mac>, so it takes this iPhone's chats only while Full access is on.";
 /// - a message in a running chat on a Mac that names its reasons, which it refuses:
 ///   - `device.revoked`: "This iPhone was removed from <Mac>…", the draft back;
+///   - `chief.separate_agent_service`, `chief.owner_outdated`: the same sentences as the start's,
+///     the draft back;
 ///   - `device.replaced` (its credential replaced by the Mac app), `device.full_access_changed`
 ///     (Full access changed since the channel opened): the message shows as the chat's turn,
 ///     "Reconnecting to <Mac>…", with no error and nothing back in the composer, and goes on the
@@ -19,6 +27,8 @@ import XCTest
 final class MacRefusalCopyUITests: XCTestCase {
     static let mac = "MacBook Pro"
     static let message = "Ship it"
+    static let chiefSeparate = "Chief on \(mac) runs on a separate agent service, so it takes this iPhone's chats only while Full access is on."
+    static let chiefOwnerOutdated = "An older cmux runs Chief on \(mac), so it takes this iPhone's chats only while Full access is on."
 
     override func setUp() {
         continueAfterFailure = true
@@ -46,20 +56,31 @@ final class MacRefusalCopyUITests: XCTestCase {
                          says: "Update cmux on \(Self.mac)")
     }
 
+    @MainActor func testStartOnAMacStillSettingUpThisIPhoneSaysSoAfterTheQuietTries() throws {
+        try refusedStart("device.pending", look: "start-device-pending", quiet: true,
+                         says: "\(Self.mac) is still setting up this iPhone's access; try again in a moment.")
+    }
+
+    @MainActor func testStartChiefOnASeparateAgentServiceRefusesSaysSo() throws {
+        try refusedStart("chief.separate_agent_service", look: "start-chief-separate", quiet: false, says: Self.chiefSeparate)
+    }
+
+    @MainActor func testStartAnOlderCmuxRunningChiefRefusesSaysSo() throws {
+        try refusedStart("chief.owner_outdated", look: "start-chief-owner-outdated", quiet: false, says: Self.chiefOwnerOutdated)
+    }
+
     // MARK: A message in a chat
 
     @MainActor func testMessageOnAMacThisIPhoneWasRemovedFromSaysSo() throws {
-        let app = launch("agent-refused-chat", reason: "device.revoked")
-        defer { app.terminate() }
-        openChat(app, look: "chat-device-revoked")
-        send(Self.message, in: app)
-        let toast = app.descendants(matching: .any)["agentChat.clientError"].firstMatch
-        XCTAssertTrue(toast.waitForExistence(timeout: 30), "the refusal shows\n\(app.debugDescription)")
-        pause(0.8) // the toast fades in: its frame shows it settled
-        shot(app, "refusal-chat-device-revoked-1-refused")
-        XCTAssertTrue(text(app, "This iPhone was removed from \(Self.mac)").exists, "the removal, in the phone's words\n\(toast.debugDescription)")
-        assertNoMacEnglish(app, "chat-device-revoked")
-        XCTAssertEqual(composerText(app), Self.message, "the draft comes back")
+        try refusedMessage("device.revoked", look: "chat-device-revoked", says: "This iPhone was removed from \(Self.mac)")
+    }
+
+    @MainActor func testMessageChiefOnASeparateAgentServiceRefusesSaysSo() throws {
+        try refusedMessage("chief.separate_agent_service", look: "chat-chief-separate", says: Self.chiefSeparate)
+    }
+
+    @MainActor func testMessageAnOlderCmuxRunningChiefRefusesSaysSo() throws {
+        try refusedMessage("chief.owner_outdated", look: "chat-chief-owner-outdated", says: Self.chiefOwnerOutdated)
     }
 
     @MainActor func testMessageOnAReplacedCredentialWaitsReconnectingAndGoes() throws {
@@ -87,6 +108,22 @@ final class MacRefusalCopyUITests: XCTestCase {
         XCTAssertTrue(toast.waitForExistence(timeout: 40), "\(look): the refusal shows\n\(app.debugDescription)")
         pause(0.8) // the toast fades in: its frame shows it settled
         shot(app, "refusal-\(look)-2-refused")
+        XCTAssertTrue(text(app, line).exists, "\(look): says \"\(line)\"\n\(toast.debugDescription)")
+        assertNoMacEnglish(app, look)
+        XCTAssertEqual(composerText(app), Self.message, "\(look): the draft comes back")
+    }
+
+    /// A message in the chat the Mac refuses for this iPhone with `reason`: the refusal in the
+    /// phone's words, the draft back in the composer.
+    @MainActor private func refusedMessage(_ reason: String, look: String, says line: String) throws {
+        let app = launch("agent-refused-chat", reason: reason)
+        defer { app.terminate() }
+        openChat(app, look: look)
+        send(Self.message, in: app)
+        let toast = app.descendants(matching: .any)["agentChat.clientError"].firstMatch
+        XCTAssertTrue(toast.waitForExistence(timeout: 30), "\(look): the refusal shows\n\(app.debugDescription)")
+        pause(0.8) // the toast fades in: its frame shows it settled
+        shot(app, "refusal-\(look)-1-refused")
         XCTAssertTrue(text(app, line).exists, "\(look): says \"\(line)\"\n\(toast.debugDescription)")
         assertNoMacEnglish(app, look)
         XCTAssertEqual(composerText(app), Self.message, "\(look): the draft comes back")
