@@ -859,7 +859,7 @@ impl Hub {
         session: &Arc<Session>,
         ends_terminal: Option<crate::adopt::EndsTerminal>,
     ) -> Result<Value, RpcError> {
-        super::take_over_wait::while_live(super::take_over_wait::WAIT_LIVE_MAX, || {
+        take_over_wait::while_live(take_over_wait::WAIT_LIVE_MAX, || {
             self.watch_take_over(session, IfLive::Refuse, ends_terminal)
         })
         .await
@@ -996,6 +996,10 @@ impl Hub {
         Ok(self.session_summary(session))
     }
 }
+
+/// A reply's take over held while another app runs the conversation (`waitWhileLive`).
+#[path = "take_over_wait.rs"]
+mod take_over_wait;
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "watch_tests.rs"]
