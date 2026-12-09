@@ -73,6 +73,9 @@ pub(super) async fn run_daemon(
             SessionLimits::default(),
             DaemonSessionPolicy { resume_lease: options.resume_lease },
         )?;
+        #[cfg(unix)]
+        let carrier_authorization_daemon =
+            options.carrier_grant_config.as_ref().map(|_| daemon.clone());
         let workspace = cmux_remote::workspace::WorkspaceService::new();
         // The admin proof and service forwarding must use the same resolved
         // destination, including when the configured path is a symlink.
@@ -302,6 +305,16 @@ pub(super) async fn run_daemon(
                 options.local_sockets.clone(),
                 acpmux_socket,
             );
+            #[cfg(unix)]
+            if let Some(daemon) = carrier_authorization_daemon {
+                tokio::select! {
+                    () = services.run_with_shutdown(clients, shutdown) => {}
+                    () = watch_carrier_authorizations(&daemon) => {}
+                }
+            } else {
+                services.run_with_shutdown(clients, shutdown).await;
+            }
+            #[cfg(not(unix))]
             services.run_with_shutdown(clients, shutdown).await;
         } else {
             shutdown_failures.push(anyhow!("daemon owner stopped during startup"));
@@ -345,6 +358,79 @@ pub(super) async fn run_daemon(
         let _ = ready.send(Err(format!("{error:#}")));
     }
     setup
+}
+
+/// Recheck each distinct Cloud install authorization while it has live sessions.
+#[cfg(unix)]
+async fn watch_carrier_authorizations(daemon: &cmux_remote::daemon::RemoteDaemon) {
+    use cmux_host::cloud::carrier_authorization::MAX_AUTHORIZATIONS;
+    use std::collections::BTreeMap;
+
+    const AUTHORIZATION_LEASE: Duration = Duration::from_secs(60);
+
+    let mut renew_by = BTreeMap::<String, tokio::time::Instant>::new();
+    let mut interval = tokio::time::interval(Duration::from_secs(15));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        let mut by_handle = BTreeMap::<String, Vec<_>>::new();
+        for connection in daemon.connections().await {
+            let Some(handle) = connection.service_authority().install_authorization() else {
+                continue;
+            };
+            by_handle.entry(handle.to_owned()).or_default().push(connection);
+        }
+        renew_by.retain(|handle, _| by_handle.contains_key(handle));
+        let entries = by_handle.into_iter().collect::<Vec<_>>();
+        for batch in entries.chunks(MAX_AUTHORIZATIONS) {
+            let handles = batch.iter().map(|(handle, _)| handle.as_str()).collect::<Vec<_>>();
+            let started = tokio::time::Instant::now();
+            let active = refresh_carrier_authorizations(&handles).await;
+            let checked = tokio::time::Instant::now();
+            for (index, (handle, connections)) in batch.iter().enumerate() {
+                let deadline =
+                    renew_by.entry(handle.clone()).or_insert(started + AUTHORIZATION_LEASE);
+                let answer = active.as_ref().and_then(|statuses| statuses.get(index)).copied();
+                if answer == Some(true) {
+                    *deadline = checked + AUTHORIZATION_LEASE;
+                }
+                if answer == Some(false) || checked >= *deadline {
+                    for connection in connections {
+                        let connection = connection.clone();
+                        tokio::spawn(async move {
+                            let _ = connection.close().await;
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+async fn refresh_carrier_authorizations(handles: &[&str]) -> Option<Vec<bool>> {
+    use cmux_host::cloud::carrier_authorization::{REQUEST_KEY, active_of};
+    use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+
+    let mut request = serde_json::to_vec(&serde_json::json!({
+        REQUEST_KEY: { "authorizations": handles },
+    }))
+    .ok()?;
+    request.push(b'\n');
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let mut stream =
+            tokio::net::UnixStream::connect(cmux_host::cloud::wire::AGENT_SOCKET).await.ok()?;
+        stream.write_all(&request).await.ok()?;
+        let mut reply = Vec::new();
+        BufReader::new(stream.take(1024)).read_until(b'\n', &mut reply).await.ok()?;
+        if reply.last() != Some(&b'\n') {
+            return None;
+        }
+        active_of(&serde_json::from_slice(&reply).ok()?, handles.len())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// Installs the carrier grant verifier from `path`. A config that cannot be

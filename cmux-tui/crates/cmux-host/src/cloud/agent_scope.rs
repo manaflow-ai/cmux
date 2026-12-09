@@ -280,8 +280,12 @@ pub const PLUMBING: &[Plumbing] = &[
     Plumbing {
         what: "the session host's relay tickets and keys",
         cli: &[],
-        socket: &["carrier_ticket", "carrier_keyset"],
-        platform: &["/v1/cloud/machines/{machine}/carrier", "/v1/cloud/keyset"],
+        socket: &["carrier_ticket", "carrier_keyset", "carrier_authorization"],
+        platform: &[
+            "/v1/cloud/machines/{machine}/carrier",
+            "/v1/cloud/machines/{machine}/carrier-authorization",
+            "/v1/cloud/keyset",
+        ],
     },
     Plumbing {
         what: "the machine agent's own reports, sign-in and vault (never an agent's ask)",

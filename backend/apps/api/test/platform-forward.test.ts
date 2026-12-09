@@ -57,6 +57,7 @@ const requests: ReadonlyArray<readonly [string, () => Request]> = [
   ["cloud client-session", () => post(`/v1/cloud/machines/${VM}/client-session`, "{}")],
   ["cloud guest exec", () => post(`/v1/cloud/machines/${VM}/exec`, "{}")],
   ["cloud carrier ticket", () => post(`/v1/cloud/machines/${VM}/carrier`, "{}")],
+  ["cloud carrier authorization", () => post(`/v1/cloud/machines/${VM}/carrier-authorization`, '{"authorizations":["synthetic.handle.signature"]}')],
   ["inference gateway read", () => new Request(`${ORIGIN}/v1/cloud/inference-gateway`)],
   ["inference gateway set", () => new Request(`${ORIGIN}/v1/cloud/inference-gateway`, { method: "PUT", body: '{"mode":"gateway"}' })],
   ["inference gateway socket", () => new Request(`${ORIGIN}/v1/cloud/inference-gateway/connect`, { headers: { upgrade: "websocket" } })],

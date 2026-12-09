@@ -86,7 +86,42 @@ fn a_valid_grant_admits_with_its_signed_services() {
     assert_eq!(grant.expires_at, NOW + 200);
     assert_eq!(grant.vm_kind, None);
     assert!(!grant.owner(), "a grant without vmk is never the owner's");
+    assert_eq!(grant.install_authorization(), None);
     assert_eq!((grant.chats, grant.name), (None, None));
+}
+
+#[test]
+fn install_authorization_is_read_as_signed_and_redacted_in_debug_output() {
+    let signer = Signer::generate("k1");
+    let (verifier, _) = verifier(&signer);
+    let key = [3_u8; 32];
+    let mut c = claims(&key);
+    let authorization = "opaque.install.authorization";
+    c["install_authorization"] = json!(authorization);
+    let grant = verifier.verify(&signer.sign(GRANT_TYP, &c), &key, ATTEMPT).unwrap();
+    assert_eq!(grant.install_authorization(), Some(authorization));
+    assert!(!format!("{grant:?}").contains(authorization));
+}
+
+#[test]
+fn malformed_install_authorization_is_refused_and_spends_nothing() {
+    let signer = Signer::generate("k1");
+    let (verifier, _) = verifier(&signer);
+    let key = [3_u8; 32];
+    let cases = [
+        (json!(null), "claims_malformed"),
+        (json!(7), "claims_malformed"),
+        (json!(""), "install_authorization"),
+        (json!("has a space"), "install_authorization"),
+        (json!("a".repeat(1025)), "install_authorization"),
+    ];
+    for (value, reason) in cases {
+        let mut c = claims(&key);
+        c["install_authorization"] = value;
+        let refusal = verifier.verify(&signer.sign(GRANT_TYP, &c), &key, ATTEMPT).unwrap_err();
+        assert_eq!(refusal.reason, reason);
+    }
+    verifier.verify(&signer.sign(GRANT_TYP, &claims(&key)), &key, ATTEMPT).unwrap();
 }
 
 #[test]
