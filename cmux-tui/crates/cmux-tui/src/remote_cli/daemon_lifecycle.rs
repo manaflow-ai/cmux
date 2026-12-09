@@ -223,7 +223,8 @@ pub(super) fn run_remote_sidecar(args: &[String]) -> anyhow::Result<()> {
             carrier_grant_config: None,
             iroh: false,
             advertised_routes: Vec::new(),
-            resume_lease: cmux_remote::daemon::DEFAULT_RESUME_LEASE,
+            // Held, not timed: a link back after days resumes the same session.
+            resume_lease: cmux_remote::daemon::DaemonSessionPolicy::held().resume_lease,
             replaceable_sidecar: true,
             local_sockets: Vec::new(),
         },

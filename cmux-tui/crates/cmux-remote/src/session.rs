@@ -157,11 +157,31 @@ impl fmt::Debug for ReliableSession {
     }
 }
 
+/// Whether the tunnel lane replays across a carrier change, fixed for a session's whole life:
+/// both ends must agree, so the handshake settles it before either end makes its session
+/// (`tunnel-resume-v1`). Off, a generation change resets the tunnel lane and its streams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TunnelReplay {
+    #[default]
+    Off,
+    On,
+}
+
 impl ReliableSession {
     pub fn new(session: SessionId, link: Arc<dyn FrameLink>, limits: SessionLimits) -> Self {
+        Self::with_tunnel_replay(session, link, limits, TunnelReplay::Off)
+    }
+
+    pub fn with_tunnel_replay(
+        session: SessionId,
+        link: Arc<dyn FrameLink>,
+        limits: SessionLimits,
+        tunnel: TunnelReplay,
+    ) -> Self {
         let shared = Arc::new(SharedState {
             session,
             limits,
+            tunnel,
             transition: Arc::new(tokio::sync::RwLock::new(())),
             lane_sends: PerLane::from_fn(|_| tokio::sync::Mutex::new(())),
             outbound_progress: PerLane::from_fn(|_| tokio::sync::Notify::new()),
@@ -237,6 +257,16 @@ impl ReliableSession {
         self.shared.session
     }
 
+    pub fn tunnel_replay(&self) -> TunnelReplay {
+        self.shared.tunnel
+    }
+
+    /// Whether `lane`'s frames cross a carrier change: every lane but the tunnel's, and the
+    /// tunnel's too in a session with [`TunnelReplay::On`].
+    pub fn lane_replays(&self, lane: Lane) -> bool {
+        self.shared.replays(lane)
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -246,11 +276,8 @@ impl ReliableSession {
         Lane::ALL
             .into_iter()
             .map(|lane| {
-                let cursor = if lane.replays_across_generations() {
-                    state.inbound(lane).contiguous
-                } else {
-                    0
-                };
+                let cursor =
+                    if self.shared.replays(lane) { state.inbound(lane).contiguous } else { 0 };
                 (lane, cursor)
             })
             .collect()
@@ -303,7 +330,7 @@ impl ReliableSession {
         if state.generation != self.generation {
             return false;
         }
-        let rolled_back = state.rollback_unscheduled(lane, sequence);
+        let rolled_back = state.rollback_unscheduled(lane, sequence, self.shared.replays(lane));
         drop(state);
         if rolled_back {
             self.shared.outbound_progress.get(lane).notify_waiters();
@@ -350,7 +377,8 @@ impl ReliableSession {
             let encoded = Bytes::from(
                 frame.encode_at(self.link.frame_version()).map_err(SessionError::Frame)?,
             );
-            outbound.push(frame, encoded.len(), self.shared.limits)?;
+            let replays = self.shared.replays(lane);
+            outbound.push(frame, encoded.len(), self.shared.limits, replays)?;
             outbound.next_sequence = next_sequence;
             (sequence, encoded)
         };
@@ -360,7 +388,8 @@ impl ReliableSession {
                 if error.is_definitely_unscheduled() {
                     let mut state = self.shared.lock_state();
                     if state.generation == self.generation {
-                        let rolled_back = state.rollback_unscheduled(lane, sequence);
+                        let replays = self.shared.replays(lane);
+                        let rolled_back = state.rollback_unscheduled(lane, sequence, replays);
                         debug_assert!(rolled_back);
                         drop(state);
                         if rolled_back {
@@ -418,7 +447,7 @@ impl ReliableSession {
                         .is_some_and(|bytes| bytes <= self.shared.limits.delivery_bytes_per_lane)
             }
             SessionError::ReplayFull(full_lane) if *full_lane == lane => {
-                lane.replays_across_generations()
+                self.shared.replays(lane)
                     && self.shared.limits.replay_frames_per_lane > 0
                     && encoded_bytes
                         .is_some_and(|bytes| bytes <= self.shared.limits.replay_bytes_per_lane)
@@ -583,7 +612,7 @@ impl ReliableSession {
             staged.generation = generation;
             let mut replay = Vec::new();
             for lane in lane_priority_order() {
-                if !lane.replays_across_generations() {
+                if !self.shared.replays(lane) {
                     staged.reset_lane_for_generation(lane);
                     continue;
                 }
@@ -705,6 +734,7 @@ async fn run_ack_sender(
 struct SharedState {
     session: SessionId,
     limits: SessionLimits,
+    tunnel: TunnelReplay,
     transition: Arc<tokio::sync::RwLock<()>>,
     lane_sends: PerLane<tokio::sync::Mutex<()>>,
     outbound_progress: PerLane<tokio::sync::Notify>,
@@ -716,6 +746,10 @@ impl SharedState {
     /// panicked while holding it; the state stays usable.
     fn lock_state(&self) -> MutexGuard<'_, ReliabilityState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn replays(&self, lane: Lane) -> bool {
+        lane.replays_across_generations() || self.tunnel == TunnelReplay::On
     }
 }
 
@@ -781,7 +815,7 @@ impl ReliabilityState {
         *self.inbound.get_mut(lane) = InboundLane::default();
     }
 
-    fn rollback_unscheduled(&mut self, lane: Lane, sequence: u64) -> bool {
+    fn rollback_unscheduled(&mut self, lane: Lane, sequence: u64, replays: bool) -> bool {
         let outbound = self.outbound_mut(lane);
         if outbound.next_sequence != sequence.saturating_add(1) {
             return false;
@@ -789,18 +823,14 @@ impl ReliabilityState {
         if outbound.delivery.back().map(|entry| entry.sequence) != Some(sequence) {
             return false;
         }
-        if lane.replays_across_generations()
-            && outbound.replay.back().map(|entry| entry.frame.sequence) != Some(sequence)
-        {
+        if replays && outbound.replay.back().map(|entry| entry.frame.sequence) != Some(sequence) {
             return false;
         }
         // Both back entries were checked above.
         if let Some(delivery) = outbound.delivery.pop_back() {
             outbound.delivery_bytes = outbound.delivery_bytes.saturating_sub(delivery.bytes);
         }
-        if lane.replays_across_generations()
-            && let Some(entry) = outbound.replay.pop_back()
-        {
+        if replays && let Some(entry) = outbound.replay.pop_back() {
             outbound.replay_bytes = outbound.replay_bytes.saturating_sub(entry.bytes);
         }
         outbound.next_sequence = sequence;
@@ -859,13 +889,14 @@ impl OutboundLane {
         frame: WireFrame,
         bytes: usize,
         limits: SessionLimits,
+        replays: bool,
     ) -> Result<(), SessionError> {
         if self.delivery.len() >= limits.delivery_frames_per_lane
             || self.delivery_bytes.saturating_add(bytes) > limits.delivery_bytes_per_lane
         {
             return Err(SessionError::DeliveryWindowFull(frame.lane));
         }
-        if frame.lane.replays_across_generations()
+        if replays
             && (self.replay.len() >= limits.replay_frames_per_lane
                 || self.replay_bytes.saturating_add(bytes) > limits.replay_bytes_per_lane)
         {
@@ -873,7 +904,7 @@ impl OutboundLane {
         }
         self.delivery_bytes += bytes;
         self.delivery.push_back(DeliveryEntry { sequence: frame.sequence, bytes });
-        if frame.lane.replays_across_generations() {
+        if replays {
             self.replay_bytes += bytes;
             self.replay.push_back(ReplayEntry { frame, bytes });
         }

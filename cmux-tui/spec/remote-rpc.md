@@ -327,7 +327,7 @@ Create a daemon-side target:
 }
 ```
 
-The response is `{"type":"route-created","route":9,"host":"127.0.0.1","port":3000}`. For each local accepted connection, open `tcp-tunnel` with `{"route":"9"}` metadata. After `opened`, copy raw TCP bytes in both directions. A tunnel is bound to one carrier generation and closes on reconnect; the local application reconnects it. Close the registration with `{"type":"close-route","route":9}`.
+The response is `{"type":"route-created","route":9,"host":"127.0.0.1","port":3000}`. For each local accepted connection, open `tcp-tunnel` with `{"route":"9"}` metadata. After `opened`, copy raw TCP bytes in both directions. Without `tunnel-resume-v1` a tunnel is bound to one carrier generation and closes on reconnect, and the local application reconnects it; with it the tunnel outlives the reconnect (see remote-daemon.md, Reliability). Under `tunnel-resume-v1`, `tcp-tunnel` also opens a forward to the session daemon's own loopback in place of a route: metadata `{"loopback-host":"localhost","loopback-port":"3000"}` (no `route`). It needs the `mux-control` authority too, and the session daemon decides and connects under `loopback-open`'s checks and audit (commands.md, `loopback-splice`); `opened` then carries `address`, the connected target. A refusal's code is the daemon's `loopback.*` code; `unsupported` means the session daemon has no splice, and the client keeps `loopback-open` on `mux-control`. Close the registration with `{"type":"close-route","route":9}`.
 
 ## Computer-use placeholders
 

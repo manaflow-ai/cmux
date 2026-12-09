@@ -32,6 +32,18 @@ pub const MUX_LINE_ZLIB_MIN_BYTES: usize = 16 << 10;
 pub const TERMINAL_BYTES_VIEWER_SIZE_PRIORITY: &str = "viewer_size_priority";
 pub const TERMINAL_BYTES_VIEWER_SIZE_PRIORITY_PREFERRED: &str = "preferred";
 
+/// The session feature both ends agree on at the handshake (the client's hello asks, the
+/// daemon's link-ready answers): tunnel-lane frames replay across a carrier change like the
+/// other lanes, a tunnel stream outlives its generation, and every tunnel stream is flow
+/// controlled by [`crate::FrameFlags::WINDOW`] grants.
+pub const TUNNEL_RESUME_V1: &str = "tunnel-resume-v1";
+
+/// `tcp-tunnel` open metadata of a `tunnel-resume-v1` session: instead of a route, a
+/// connection to this loopback host and [`TCP_TUNNEL_LOOPBACK_PORT`] on the daemon's machine,
+/// under the machine's loopback-forward policy (the browser's forwarded connections).
+pub const TCP_TUNNEL_LOOPBACK_HOST: &str = "loopback-host";
+pub const TCP_TUNNEL_LOOPBACK_PORT: &str = "loopback-port";
+
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]

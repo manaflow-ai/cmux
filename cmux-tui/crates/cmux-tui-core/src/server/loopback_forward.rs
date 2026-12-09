@@ -65,6 +65,12 @@ const AUDIT_CAPACITY: usize = 256;
 const MAX_HOST_BYTES: usize = 253;
 const THREAD_STACK_BYTES: usize = 256 * 1024;
 
+/// `loopback-splice`: one forwarded connection as a raw byte stream of its own
+/// connection (the session host's resumable tunnel), under the same checks.
+#[cfg(unix)]
+#[path = "loopback_splice.rs"]
+pub(super) mod splice;
+
 // MARK: Policy
 
 /// Daemon-side switch and port rules, from `server.loopback_forward` in
@@ -901,53 +907,25 @@ fn connect_and_start(
 ) {
     let forwarder = &mux.control_clients().loopback;
     let started = Instant::now();
-    let mut failure = OpenError::Refused;
-    let mut connected = None;
-    let (candidates, is_loopback) = match target {
-        ForwardTarget::Loopback(loopback) => (loopback.candidates(port), true),
-        ForwardTarget::RemoteEgress(ref remote_host) => match egress::resolve_egress_addrs(remote_host, port) {
-            Ok(addrs) => (addrs, false),
-            Err(()) => {
-                failure = OpenError::DeniedHost;
-                (Vec::new(), false)
-            }
-        },
-    };
-    for address in candidates {
-        match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
-            Ok(socket) => {
-                let peer_ok = socket.peer_addr().is_ok_and(|peer| {
-                    if is_loopback { peer.ip().to_canonical().is_loopback() } else { egress::egress_ip_allowed(peer.ip()) }
-                });
-                if peer_ok {
-                    connected = Some((socket, address));
-                    break;
-                }
-                let _ = socket.shutdown(Shutdown::Both);
-                failure = OpenError::DeniedHost;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
-                failure = OpenError::Timeout;
-            }
-            Err(_) => {}
+    let (socket, address) = match connect_target(target, port) {
+        Ok(connected) => connected,
+        Err(failure) => {
+            forwarder.release(client);
+            forwarder.state.lock().recover_poison().refused += 1;
+            forwarder.record(AuditRecord {
+                at_ms: now_ms(),
+                client,
+                stream: stream_id,
+                host,
+                port,
+                outcome: failure.code().to_string(),
+                bytes_to_target: 0,
+                bytes_from_target: 0,
+                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            });
+            open_error(&writer, id, failure);
+            return;
         }
-    }
-    let Some((socket, address)) = connected else {
-        forwarder.release(client);
-        forwarder.state.lock().recover_poison().refused += 1;
-        forwarder.record(AuditRecord {
-            at_ms: now_ms(),
-            client,
-            stream: stream_id,
-            host,
-            port,
-            outcome: failure.code().to_string(),
-            bytes_to_target: 0,
-            bytes_from_target: 0,
-            duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        });
-        open_error(&writer, id, failure);
-        return;
     };
     let _ = socket.set_nodelay(true);
     let overflow = json!({"event": "loopback-closed", "stream": stream_id, "error": "overflow"});
@@ -1026,6 +1004,47 @@ fn connect_and_start(
             return;
         }
     }
+}
+
+/// Connects to the first candidate of `target` that answers within
+/// [`CONNECT_TIMEOUT`] and whose connected peer passes the target's check again
+/// (defense in depth): a loopback target needs a loopback peer (no DNS decided
+/// it); a `remote-egress-v1` target needs every resolved address and the peer
+/// to be allowed egress addresses.
+fn connect_target(target: ForwardTarget, port: u16) -> Result<(TcpStream, SocketAddr), OpenError> {
+    let (candidates, is_loopback) = match target {
+        ForwardTarget::Loopback(loopback) => (loopback.candidates(port), true),
+        ForwardTarget::RemoteEgress(ref remote_host) => {
+            match egress::resolve_egress_addrs(remote_host, port) {
+                Ok(addrs) => (addrs, false),
+                Err(()) => return Err(OpenError::DeniedHost),
+            }
+        }
+    };
+    let mut failure = OpenError::Refused;
+    for address in candidates {
+        match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
+            Ok(socket) => {
+                let peer_ok = socket.peer_addr().is_ok_and(|peer| {
+                    if is_loopback {
+                        peer.ip().to_canonical().is_loopback()
+                    } else {
+                        egress::egress_ip_allowed(peer.ip())
+                    }
+                });
+                if peer_ok {
+                    return Ok((socket, address));
+                }
+                let _ = socket.shutdown(Shutdown::Both);
+                failure = OpenError::DeniedHost;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                failure = OpenError::Timeout;
+            }
+            Err(_) => {}
+        }
+    }
+    Err(failure)
 }
 
 fn ok(writer: &MessageWriter, id: Option<Value>, data: Value) -> bool {
