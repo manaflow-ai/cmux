@@ -61,17 +61,27 @@ pub fn width_effect(prev: char, ch: char) -> WidthEffect {
         }
         return if ch == '\u{FE0F}' { WidthEffect::Wide } else { WidthEffect::Narrow };
     }
-    if width(ch) == 0 || in_ranges(u32::from(ch), tables::ZERO_IN_GRAPHEME) {
+    // An emoji modifier is in uucode's zero-in-grapheme set, but Ghostty
+    // clears that flag (upstream a0e3e2592, libghostty-vt 1.0.2): a skin tone
+    // asks for the emoji form, so a text-default base such as U+261D becomes
+    // 2 cells, as it does with VS16.
+    let cp = u32::from(ch);
+    if width(ch) == 0 || (in_ranges(cp, tables::ZERO_IN_GRAPHEME) && !is_modifier(cp)) {
         WidthEffect::NoChange
     } else {
         WidthEffect::Wide
     }
 }
 
+/// The Fitzpatrick skin tone modifiers U+1F3FB..=U+1F3FF.
+fn is_modifier(cp: u32) -> bool {
+    (0x1F3FB..=0x1F3FF).contains(&cp)
+}
+
 /// Emoji modifiers are the only ranges in `ZERO_IN_GRAPHEME` besides the
 /// prepends.
 fn is_prepend(cp: u32) -> bool {
-    !(0x1F3FB..=0x1F3FF).contains(&cp) && in_ranges(cp, tables::ZERO_IN_GRAPHEME)
+    !is_modifier(cp) && in_ranges(cp, tables::ZERO_IN_GRAPHEME)
 }
 
 /// Letters and symbols that start a cluster after anything but a prepend

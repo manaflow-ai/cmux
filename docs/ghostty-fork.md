@@ -12,6 +12,28 @@ When we change the fork, update this document and the parent submodule SHA.
 
 ## Current fork changes
 
+### Upstream libghostty-vt vt-1.0.2 merged into the pin (ghostty-next)
+
+- Release branch `release/cmux-vt-1.0.2` at `59c00cdfb`: a merge of upstream tag `vt-1.0.2` (`573c4a21e`, on
+  ghostty-org/ghostty main, 2026-11-24) into `eec9bac44`, the tip of `release/cmux-vt-1.0.1-cell-bg`
+  (manaflow-ai/ghostty-next#102). It brings the 106 upstream commits after `vt-1.0.1`, up to the tag.
+  GhosttyNextKit `xcframework-59c00cdfbf1b6a3030567235fe26f790b51fa459-apple-v6` (zip sha256 `3e248248...bf776d`, run 47829523155).
+- C API: no key or value changes (upstream changed doc comments in `mouse/encoder.h` and `unicode.h`, and the version:
+  `lib_version` `1.0.2-dev`, `version.h` `1.0.2`). cmux-tui's binding needs no change.
+- Behavior that reaches cmux: `copy-on-select` defaults to `primary` on macOS and `true` means `primary` (the private
+  selection pasteboard that Paste Selection reads; upstream `a0fe573fe`). cmux NEXT writes no `copy-on-select` line,
+  so a selection now fills that private pasteboard by default (before: nothing), and `copy-on-select = true` in a
+  user's Ghostty config now means `primary` instead of the system clipboard; only `copy-on-select = clipboard` still
+  copies there. IL/DL keep the soft wraps of rows that move together. A skin tone modifier widens its cluster (the
+  phone projection's `unicode::width_effect` follows). The mouse encoder keeps its last cell across syncs that change
+  nothing. A restored snapshot keeps a pending wrap at any column.
+- Conflicts: 13 `.github/workflows` files stay deleted; `Screen.cursorScrollAbove` takes upstream's
+  `cursorRowFillBackground` after the fork's `breakWrapAbove`; `insertLines`/`deleteLines` take upstream's wrap edges,
+  except that the row above the cursor goes through the fork's `Screen.breakWrapAbove(top, top_joined)` so a compressed
+  history page stays compressed (`breakWrapAtLineEdges` is gone); `snapshot.zig` keeps both sides' tests. The merge
+  commit's message has the details.
+- `scripts/ci/zig-packages.lock` mirrors the new iterm2 themes package (`N-V-__8AAOKfBg...`).
+
 ### vt-1.0.1 and the cell background keys in one pin (ghostty-next, cmux #50150)
 
 - Release branch `release/cmux-vt-1.0.1-cell-bg` at `5c01c7171`: a `--no-ff` merge of `release/cmux-gi-land-1-cell-guard`

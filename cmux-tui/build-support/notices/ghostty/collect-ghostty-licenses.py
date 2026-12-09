@@ -43,7 +43,7 @@ MAX_LICENSE_BYTES = 2 * 1024 * 1024
 # also changes this script, which keys the Ghostty helper caches.
 PINNED_LICENSES = Path(__file__).resolve().parent / "pinned-licenses"
 PINNED_MANIFEST_SHA256 = (
-    "a2cb041d5712fee5eaf8f6d6408edaebbac56584d8b11fe8b0643592d99eaa43"
+    "49b60f3370cd4f801bdea90ab346ff3276b320a33e8fa08ae89a1f3eefb2eece"
 )
 
 

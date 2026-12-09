@@ -22,6 +22,7 @@ import CmuxNextTestSupport
         @objc func undo(_ sender: Any?) { runs.append("undo") }
         @objc func redo(_ sender: Any?) { runs.append("redo") }
         @objc func selectAll(_ sender: Any?) { runs.append("selectAll") }
+        @objc func pasteAsPlainText(_ sender: Any?) { runs.append("pasteAsPlainText") }
         func count(_ name: String) -> Int { runs.filter { $0 == name }.count }
     }
 
@@ -285,5 +286,42 @@ import CmuxNextTestSupport
         harness.session.surfaceView.copy(nil)
         await Self.wait(within: .seconds(5)) { harness.written.contains("\u{1b}[99;9u") }
         #expect(harness.written.contains("\u{1b}[99;9u"), "the program got \(harness.written.debugDescription)")
+    }
+
+    /// Cmd-Shift-V in a terminal is Ghostty's Paste Selection (`paste_from_selection`): it pastes the selection
+    /// pasteboard that copy-on-select fills (libghostty-vt vt-1.0.2's macOS default), and Edit > Paste and Match Style
+    /// on the same chord never takes it first (it pasted the system clipboard). With that pasteboard empty, nothing.
+    @Test func commandShiftVPastesTheSelectionPasteboard() async throws {
+        let harness = try Self.harness(userConfig: "")
+        defer { harness.close() }
+        let probe = Probe()
+        // Edit's "v" with Shift, as AppKit matches a synthesized Shift-V (an uppercase equivalent).
+        let item = NSMenuItem(title: "Paste and Match Style", action: #selector(Probe.pasteAsPlainText(_:)), keyEquivalent: "V")
+        item.keyEquivalentModifierMask = [.command]
+        item.target = probe
+        let menu = Self.menuBar([item])
+        let selection = TerminalPasteboard.pasteboard(.selection)
+        selection.clearContents()
+        selection.setString("c11selection", forType: .string)
+        defer { selection.clearContents() }
+        try Self.withMenu(menu, harness) { () throws in
+            let took = try Self.press("V", keyCode: 9, shift: true, in: harness)
+            #expect(took)
+        }
+        await Self.wait(within: .seconds(5)) { harness.written.contains("c11selection") }
+        #expect(probe.runs.isEmpty, "Edit > Paste and Match Style took Cmd-Shift-V from the terminal")
+        #expect(harness.written.contains("c11selection"), "Paste Selection never pasted (wrote \(harness.written.debugDescription))")
+
+        selection.clearContents()
+        let before = harness.written
+        try Self.withMenu(menu, harness) { () throws in
+            let took = try Self.press("V", keyCode: 9, shift: true, in: harness)
+            #expect(took)
+        }
+        try? await Task.sleep(for: .milliseconds(200))
+        // The general pasteboard is read only through the menu item (the probe) or Cmd-V, so an empty probe means
+        // it was never pasted; the test leaves the host's general pasteboard alone.
+        #expect(probe.runs.isEmpty, "Edit > Paste and Match Style took Cmd-Shift-V with the selection pasteboard empty")
+        #expect(harness.written == before, "an empty selection pasteboard pasted \(harness.written.debugDescription)")
     }
 }
