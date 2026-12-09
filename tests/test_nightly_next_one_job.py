@@ -304,7 +304,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertIs(steps[warm_index].get("continue-on-error"), True)
         self.assertIn("permission-contents: read", blobs[warm_index])
         publication = [i for i, b in enumerate(blobs)
-                       if self.PUBLICATION_SECRET.search(b) and i != warm_index]
+                       if self.PUBLICATION_SECRET.search(b)
+                       and ("permission-contents: write" in b or "steps.writer-token." in b)
+                       and i != warm_index]
         self.assertTrue(signing and publication)
         self.assertLess(first, min(signing), "the first check precedes the first signing secret")
         # The publication fence precedes the first step that materializes publication credentials. Anchored
