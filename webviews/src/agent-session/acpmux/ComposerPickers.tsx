@@ -1672,8 +1672,8 @@ export function ComposerPickers({
   const pickReasoning = (configId: string, value: string, landedPick?: (value: string) => void) => {
     const current = {
       harness: chipHarness,
-      family: families?.current,
-      model: modelName,
+      family: chipFamily,
+      model: named.id ?? shown,
       reasoning: effortValue,
       place: "this-mac" as const,
     };
@@ -1730,18 +1730,17 @@ export function ComposerPickers({
           accounts: chatAccounts,
           current: {
             harness: chipHarness,
-            family: families?.current,
-            model: modelName,
+            family: chipFamily,
+            model: named.id ?? shown,
             reasoning: effortValue,
             place: "this-mac",
           },
+          // acpmuxs answer lands whole: its model (with its level) through the chips own pick, else
+          // only its level. Another harnesss answer is not this chats to land here.
           land: (pick) => {
-            const pickedModel = families?.list
-              .flatMap((family) => [...family.models, ...family.more])
-              .flatMap((model) => [model, ...(model.offers ?? [])])
-              .find((model) => model.id === pick.model && (!pick.harness || model.harness === pick.harness));
-            if (pickedModel) families?.onPick(pickedModel);
-            if (pick.reasoning && pick.reasoning !== effortValue) quickEffort?.onPick(pick.reasoning);
+            const sameHarness = !pick.harness || pick.harness === chipHarness;
+            if (sameHarness && pick.model && pick.model !== (named.id ?? shown)) land(pick.model, pick.reasoning);
+            else if (pick.reasoning && pick.reasoning !== effortValue) quickEffort?.onPick(pick.reasoning);
           },
         }
       : undefined;
