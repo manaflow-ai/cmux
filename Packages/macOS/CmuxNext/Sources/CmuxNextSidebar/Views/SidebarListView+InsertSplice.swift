@@ -8,11 +8,12 @@ extension SidebarListViewComponents {
     /// The layout with the model's last set's one new row spliced in, its key, and the options it was laid out with;
     /// the list's row caches take the row. Nil (nothing changed) when that set added more, the list shows a layout
     /// made from another revision or other options, a drag owns the rows, or the selection's move changes other rows.
+    /// A set that added no loose row may have added one member to a group (`spliceMemberInsertion`).
     func spliceInsertion() -> (layout: SidebarLayout, row: SidebarRowKey, options: SidebarLayoutOptions)? {
         guard let insertion = model.rowInsertion, insertion.to == model.sectionsRevision, insertion.content == model.contentRevision, let base = spliceBase,
               base.revision == insertion.from, drag == nil, settling == nil, landing == nil, external == nil,
               leaving.isEmpty, let ws = insertion.workspace, workspaces[ws.id] == nil,
-              let shown = sections[insertion.section.id], shown.nodes.count + 1 == insertion.section.nodes.count else { return nil }
+              let shown = sections[insertion.section.id], shown.nodes.count + 1 == insertion.section.nodes.count else { return spliceMemberInsertion() }
         // The section the list drew is the set's without the new node: not when `listingEachWorkspaceOnce` left out a
         // workspace an earlier section lists too, which the cache would take back. The very section the model held
         // (`before`) is known by its storage and no node is read; any other is read node by node, a copied row by its storage.
@@ -27,6 +28,33 @@ extension SidebarListViewComponents {
         var layout = displayed
         guard layout.insertLoose(insertion, metrics: metrics, options: o) else { return nil }
         workspaces[ws.id] = ws
+        sections[insertion.section.id] = insertion.section
+        return (layout, .workspace(ws.id), o)
+    }
+
+    /// `spliceInsertion` for a set that only added one workspace to a group (a create from a row in a group): the
+    /// layout with that member row spliced in (`SidebarLayout.insertMember`), its key, and the options it was laid out
+    /// with; the list's row caches take the row and the group. Nil (nothing changed) on the same terms, or when the
+    /// layout's rule does not know the case: the list then lays out in full, as before.
+    func spliceMemberInsertion() -> (layout: SidebarLayout, row: SidebarRowKey, options: SidebarLayoutOptions)? {
+        guard let insertion = model.memberInsertion, insertion.to == model.sectionsRevision, insertion.content == model.contentRevision,
+              let base = spliceBase, base.revision == insertion.from, drag == nil, settling == nil, landing == nil, external == nil,
+              leaving.isEmpty, let group = insertion.group, let ws = insertion.workspace, workspaces[ws.id] == nil,
+              let shown = sections[insertion.section.id], shown.nodes.count == insertion.section.nodes.count else { return nil }
+        // The section the list drew is the set's without the new member: the very section the model held (`before`) is
+        // known by its storage and no node is read; any other is read node by node, a copied row by its storage.
+        guard insertion.before?.isDrawn(as: shown) == true
+            || insertion.section.adds(memberAt: insertion.member, ofNode: insertion.node, to: shown) else { return nil }
+        let o = options(includeGap: true)
+        // The selection moves to the new row with the insert: it must leave every other row where it was, both ways.
+        var (now, then) = (o, base.options)
+        (now.activeWorkspaceID, then.activeWorkspaceID) = (nil, nil)
+        guard now == then, keepsRows(selecting: base.options.activeWorkspaceID, inserted: ws.id, o),
+              keepsRows(selecting: o.activeWorkspaceID, inserted: ws.id, o) else { return nil }
+        var layout = displayed
+        guard layout.insertMember(insertion, metrics: metrics, options: o) else { return nil }
+        workspaces[ws.id] = ws
+        groups[group.id] = group
         sections[insertion.section.id] = insertion.section
         return (layout, .workspace(ws.id), o)
     }
