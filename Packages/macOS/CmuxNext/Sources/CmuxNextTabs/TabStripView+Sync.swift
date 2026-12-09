@@ -207,9 +207,9 @@ extension TabStripView {
         // Fold an insert's reveal into the same strip move as its width and neighbour
         // reflow. Starting a second spring immediately after relayout retargets the
         // scroll independently and makes crowded strips jitter at the new tab's edge.
-        relayout(animated: animated || (styleChanged && !reduceMotion), added: added, growsAdded: cellsAnimate && adding && !restoring, atSlot: restoring,
+        relayout(animated: animated || (styleChanged && !reduceMotion), added: added, growsAdded: cellsAnimate && adding && !restoring,
                  token: cellsAnimate && closing && !adding ? .tabClose : nil,
-                 keepsSelectedInView: revealsSelection)
+                 keepsSelectedInView: revealsSelection, atSlot: restoring)
         if let selected, selected != lastSelectedID, !revealsSelection { reveal(selected, animated: animated) }
         lastSelectedID = selected
         refreshHoverCard()
