@@ -913,7 +913,7 @@ jobs:
     # The tick's route (nightly-next-tick.yml): a re-run takes Blacksmith (Leo, 2026-12-08: "why cant we just use
     # more blacksmith and namepsace to unstuck these NOW"); on 2026-12-08 promote run 47985650619 queued here on the
     # starved JIT label and held this group while the feed stood 2 hours behind.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-2c'] }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'blacksmith-2vcpu-ubuntu-2404' }}
     # One header-directed quota-reset wait (at most 65m), then the guard/move.
     timeout-minutes: 90
     permissions:
