@@ -26,7 +26,8 @@ public nonisolated struct PaletteImageChoice: Sendable {
 /// filling the icon tile where a theme row draws its swatch strip, and a check on the value in effect, which the step
 /// opens on. The rows show at once with their symbols; the pictures follow, decoded off the main thread. Moving the
 /// selection previews the row (`preview`); leaving the step previews nil, so the owner shows the saved value again.
-public enum PaletteImageChoicePage {
+public struct PaletteImageChoicePage {
+    public init() {}
     public static func make(id: String, title: String, placeholder: String, symbol: String,
                             choices: [PaletteImageChoice], current: String,
                             choose: @escaping @MainActor (String) -> Void,
