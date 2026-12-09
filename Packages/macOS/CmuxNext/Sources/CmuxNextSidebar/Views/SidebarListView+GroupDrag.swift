@@ -35,7 +35,8 @@ extension SidebarListViewComponents {
 
     /// A pointer move of a held group drag: the slot under the card's centre; the rows move only when it changes.
     func updateGroupDrag(_ drag: Drag) {
-        if drag.group.map({ $0.revision != model.sectionsRevision }) == true { rebaseGroupDrag(drag) }
+        // Not while a change waits under the drag: its frozen base is what the list draws (`holdsChangeUnderDrag`).
+        if !holdsChangeUnderDrag, drag.group.map({ $0.revision != model.sectionsRevision }) == true { rebaseGroupDrag(drag) }
         guard let group = drag.group else { return }
         let slot = group.slots.slot(cardCentre: groupCardCentre(drag, group))
         guard slot != group.slot else { return }
