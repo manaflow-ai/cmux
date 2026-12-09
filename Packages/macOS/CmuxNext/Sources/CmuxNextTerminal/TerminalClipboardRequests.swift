@@ -136,12 +136,17 @@ final class TerminalClipboardRequests {
 
     /// Ghostty's write callback. Ghostty already applied `clipboard-write`:
     /// it asks for confirmation only when the user set `ask` (and drops the
-    /// write for `deny`), so an unconfirmed write is committed silently.
+    /// write for `deny`), so an unconfirmed write is committed silently. A
+    /// program on another machine always asks, as a clipboard read does
+    /// (``ClipboardReadPolicy``), so the remote host cannot replace the
+    /// person's clipboard without an answer: no config choice makes a remote
+    /// write silent.
     func write(items: [TerminalClipboardItem], location: TerminalPasteboardLocation, requiresConfirmation: Bool) {
         // Nothing to copy: no write, and no dialog asking to copy nothing.
         guard !TerminalPasteboard.isBlank(items) else { return }
         switch Self.writeDecision(userInitiated: userClipboardWriteInProgress,
-                                  requiresConfirmation: requiresConfirmation) {
+                                  requiresConfirmation: requiresConfirmation,
+                                  remoteHost: view?.session?.io.predictsEcho ?? false) {
         case .write:
             guard userClipboardWriteInProgress || bounded(items) else { return }
             TerminalPasteboard.write(items, to: location)
@@ -151,9 +156,13 @@ final class TerminalClipboardRequests {
     }
 
     /// What a clipboard write callback does: a user's own copy always
-    /// writes; a program write asks only when Ghostty's config says `ask`.
-    nonisolated static func writeDecision(userInitiated: Bool, requiresConfirmation: Bool) -> TerminalClipboardWriteDecision {
-        userInitiated || !requiresConfirmation ? .write : .confirm
+    /// writes; a program write asks when Ghostty's config says `ask` or the
+    /// program runs on another machine. `TerminalIO.predictsEcho` is true
+    /// when the shell runs on another machine (a Cloud machine, a remote
+    /// daemon), the same fact that makes a clipboard read ask.
+    nonisolated static func writeDecision(userInitiated: Bool, requiresConfirmation: Bool,
+                                          remoteHost: Bool = false) -> TerminalClipboardWriteDecision {
+        userInitiated || (!requiresConfirmation && !remoteHost) ? .write : .confirm
     }
 
     private func confirmProgramWrite(contents: String, contentBytes: Int, state: UncheckedPointer) {
