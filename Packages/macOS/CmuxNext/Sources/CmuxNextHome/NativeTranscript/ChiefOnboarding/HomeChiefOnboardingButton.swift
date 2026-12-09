@@ -225,3 +225,13 @@ final class HomeChiefOnboardingButton: NSView {
         return true
     }
 }
+
+extension NSEvent {
+    /// A pointer's press or release: a click, not a key, made a view the first responder.
+    var isPointerPress: Bool {
+        switch type {
+        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp: true
+        default: false
+        }
+    }
+}

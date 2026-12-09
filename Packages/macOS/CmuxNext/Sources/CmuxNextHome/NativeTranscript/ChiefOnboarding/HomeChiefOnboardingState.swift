@@ -1,6 +1,6 @@
 public import CmuxNextHomeModel
 
-/// What Meet Chief shows (``HomeNativeTranscriptView/showChiefOnboarding(_:)``): a value copy of
+/// What Meet Chief shows (``HomeNativeTranscriptView/showChiefOnboarding(_:)``, as rows of the chat: ``HomeChiefOnboardingRows``): a value copy of
 /// ``ChiefOnboarding`` with the Chief's engine and what the startup check found, so the view holds no reference to
 /// the model (the Home's snapshot boundary).
 public struct HomeChiefOnboardingState: Sendable, Equatable {
@@ -93,7 +93,7 @@ public struct HomeChiefOnboardingState: Sendable, Equatable {
     /// Chief's line about what it runs on: nil while the check runs. The default while the person changed nothing;
     /// what runs now after a pick; on a clean Mac, the offer of Particle-1.
     public var engineLine: String? {
-        if setup.phase == .checking { return nil }
+        if setup.phase == .checking || setup.phase == .failed { return nil }
         if needsConnection { return HomeChiefOnboardingStrings.cleanLine }
         guard let harness else { return nil }
         if harness == HomeChiefOnboardingEngine.particle { return HomeChiefOnboardingStrings.particleLine(receipt: receipt) }

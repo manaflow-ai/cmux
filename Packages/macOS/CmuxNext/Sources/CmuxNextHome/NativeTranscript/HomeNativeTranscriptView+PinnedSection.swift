@@ -82,6 +82,8 @@ extension HomeNativeTranscriptView {
             if shown > 0 { bottom = frame.maxY }
         }
         // The oldest message scrolls clear of the cards (only the top of the scroll range moves).
+        // Meet Chief's DEV bar (dev builds) goes under them, and Meet Chief's rows start under it.
+        if let dev = layoutChiefDevBar(top: bottom.map { $0 + 8 } ?? transcript.headerHeight + 6) { bottom = dev + 6 }
         transcript.rowsTopClearance = bottom.map { max(0, $0 - transcript.headerHeight + 4) } ?? 0
     }
 

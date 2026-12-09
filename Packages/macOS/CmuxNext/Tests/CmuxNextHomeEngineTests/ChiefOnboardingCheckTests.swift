@@ -81,4 +81,32 @@ import Testing
         let claude = HomeChiefOnboardingPreview(.claude).engine(picks: .init())
         #expect(claude.model == "claude-opus-5-5" && claude.effort == "high")
     }
+
+    /// Each failure preview is the daemon's two answers with a fault in them, run through the check's own rules: the
+    /// class the rules read from the daemon's words, and what the check still offers.
+    @Test func eachFaultReadsAsItsFailureClass() {
+        func found(_ simulation: HomeChiefOnboardingSimulation) -> (phase: HomeChiefOnboardingSetup.Phase, kinds: [HomeChiefSetupFailure.Kind], winner: String?) {
+            let setup = HomeChiefOnboardingPreview(simulation).setup
+            return (setup.phase, setup.failures.map(\.kind), setup.winner)
+        }
+        #expect(found(.cleanMissing) == (.clean, [.notFound], nil))
+        #expect(found(.cleanSignedOut) == (.clean, [.signedOut], nil))
+        #expect(found(.authExpired) == (.clean, [.expired], nil))
+        #expect(found(.oldVersion) == (.ready, [.tooOld], "antigravity"))
+        #expect(found(.daemonRefused) == (.failed, [.daemonUnreachable], nil))
+        #expect(found(.offline) == (.ready, [.providerUnreachable], "claude"))
+        #expect(found(.usageLimit) == (.ready, [.usageLimit], "claude"))
+        #expect(found(.rateLimited) == (.ready, [.rateLimited], "claude"))
+        #expect(found(.noModels) == (.ready, [.modelsUnavailable], "claude"))
+        #expect(found(.startTimeout) == (.ready, [.startTimedOut], "claude"))
+        // The one card of a clean Mac names the other agents, and carries the daemon's own words.
+        let expired = HomeChiefOnboardingPreview(.authExpired).setup.failures.first
+        #expect(expired?.harness == "claude" && expired?.detail == "OAuth token has expired" && expired?.version == "2.1.3")
+        #expect(expired?.others == ["Antigravity: not installed", "Codex: not installed"])
+        // A daemon without the health call is no failure: Chief says what its brain runs on.
+        let old = HomeChiefOnboardingChief.setup(.init(health: .failure(.unsupported), catalog: .failure(.unsupported)), catalog: nil, running: "codex")
+        #expect(old.setup.phase == .ready && old.setup.winner == "codex" && old.setup.failures.isEmpty)
+        // A healthy Mac has none.
+        #expect(HomeChiefOnboardingPreview(.claude).setup.failures.isEmpty)
+    }
 }

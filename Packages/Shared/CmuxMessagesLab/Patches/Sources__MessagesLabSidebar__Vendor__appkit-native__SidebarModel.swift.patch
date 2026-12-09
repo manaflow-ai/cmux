@@ -13,7 +13,38 @@
  }
  
  /// v1.1: the context-menu actions an owner supports for one conversation. An action that is
-@@ -116,6 +122,8 @@
+@@ -45,15 +51,25 @@
+ 
+ /// v1.1: a context-menu item that runs a closure (for `menuItemsFor`).
+ final class SidebarMenuItem: NSMenuItem {
+-    private let handler: () -> Void
+-    init(title: String, image: NSImage? = nil, handler: @escaping () -> Void) {
++    private var handler: (() -> Void)?
++    /// cmux: Convenience, so the item keeps NSMenuItem's designated initializers: AppKit's copy of the item (or of its
++    /// menu) sends -init to this class, and with an own designated init that traps (manaflow-ai/cmux#72444).
++    convenience init(title: String, image: NSImage? = nil, handler: @escaping () -> Void) {
++        self.init(title: title, action: #selector(SidebarMenuItem.run), keyEquivalent: "")
+         self.handler = handler
+-        super.init(title: title, action: #selector(run), keyEquivalent: "")
+         self.image = image
+         target = self
+     }
+-    required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+-    @objc private func run() { handler() }
++    /// cmux: a copy runs the same handler, targeting itself.
++    override func copy(with zone: NSZone? = nil) -> Any {
++        let copy = super.copy(with: zone)
++        if let item = copy as? SidebarMenuItem {
++            item.handler = handler
++            if target === self { item.target = item }
++        }
++        return copy
++    }
++    @objc private func run() { handler?() }
+ }
+ 
+ /// v1.1: one row of a host's extra search section.
+@@ -116,6 +132,8 @@
      func sidebar(_ sidebar: SidebarController, delete id: ConversationID) {}
      /// v1.2: a pinned tile was dragged to `index` in the pinned order (default: the tiles go back).
      func sidebar(_ sidebar: SidebarController, movePinned id: ConversationID, to index: Int) {}
@@ -22,7 +53,7 @@
  }
  
  /// v1.1: where the sidebar's strings come from. Every sidebar string is in one catalog,
-@@ -156,6 +164,9 @@
+@@ -156,6 +174,9 @@
      static var showAlerts: String { s("sidebar.menu.showAlerts", "Show Alerts") }
      static var delete: String { s("sidebar.menu.delete", "Delete Conversation…") }
      static var noResults: String { s("sidebar.noResults", "No Results") }
@@ -32,7 +63,7 @@
      static var conversations: String { s("sidebar.list", "Conversations") }
      static var pinned: String { s("sidebar.pinned", "Pinned") }
      static var typing: String { s("sidebar.typing", "Typing") }
-@@ -222,9 +233,12 @@
+@@ -222,9 +243,12 @@
      // Width. The host owns the width, its storage and its reset; the list reads only the
      // width it gets and reports these two (SidebarController.minimumWidth / preferredWidth).
      static let preferredWidth: CGFloat = 320
@@ -48,7 +79,7 @@
      static let compactBelow: CGFloat = 180
      /// A pinned column needs this much width: 3 columns from 260 pt, 2 from 180 pt.
      static let minTileWidth: CGFloat = 80
-@@ -238,21 +252,25 @@
+@@ -238,21 +262,25 @@
      static let searchBottomGap: CGFloat = 10
  
      // Rows.
@@ -83,7 +114,7 @@
      static let timeSize: CGFloat = 12
      static let timeGap: CGFloat = 6
  
-@@ -260,24 +278,44 @@
+@@ -260,24 +288,44 @@
      static let pinColumns = 3
      static let pinInsetX: CGFloat = 10
      static let pinTopPad: CGFloat = 12
@@ -132,7 +163,7 @@
      var compact: Bool { width < Self.compactBelow }
      /// 3 at normal widths, 2 when 3 do not fit, 1 in the compact list.
      var columns: Int {
-@@ -286,29 +324,79 @@
+@@ -286,29 +334,79 @@
      }
      var tileWidth: CGFloat { ((width - 2 * Self.pinInsetX) / CGFloat(columns)).rounded(.down) }
      /// Grows with the tile in the 3-column grid, from 52 pt at its narrowest to 76 pt; with fewer
@@ -220,7 +251,7 @@
  }
  
  /// Colors resolved for one appearance and window state (CGColors: the background renderer
-@@ -323,6 +411,8 @@
+@@ -323,6 +421,8 @@
      var selectionActive: CGColor
      var selectionInactive: CGColor
      var selectedText: CGColor
@@ -229,7 +260,7 @@
      var monogramTop: CGColor
      var monogramBottom: CGColor
      var groupDisc: CGColor
-@@ -349,17 +439,21 @@
+@@ -349,17 +449,21 @@
              }
              return SidebarPalette(
                  dark: dark,

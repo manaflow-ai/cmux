@@ -220,6 +220,15 @@
          let head = NSMenuItem(title: "", action: nil, keyEquivalent: "")
          head.image = symbol
          m.addItem(head)   // a pull-down's first item is its title
+@@ -556,7 +627,7 @@
+             it.state = f == filter ? .on : .off
+             m.addItem(it)
+         }
+-        filterButton.menu = m
++        filterButton.menu = NSMenu.systemFree(m)
+         filterButton.contentTintColor = on ? (selectionColor ?? .controlAccentColor) : .secondaryLabelColor
+         filterButton.isHidden = availableFilters.count < 2
+     }
 @@ -581,7 +652,7 @@
          let typingNow = Set(fresh.items.lazy.filter(\.typing).map(\.id))
          defer { typingIDs = typingNow }
@@ -595,10 +604,12 @@
          // Configured for this width (the stale check compares it).
          l.shownKey = SidebarBitmapKey(kind: .tile, id: c.id, version: c.version, width: metrics.tileWidth, emphasized: false, generation: generation)
          l.contentsScaleAll(s)
-@@ -1255,6 +1423,20 @@
+@@ -1253,6 +1421,20 @@
+         case let .row(r)?: if let l = rowLayers[r] { configure(l, row: r, sync: true) }
+         case nil: break
          }
-     }
- 
++    }
++
 +    /// cmux: the person opened `id` (a plain click, Return, an accessibility press): it is
 +    /// selected, then the delegate's `didOpen` moves the keyboard into it. An extra result has
 +    /// its own start (`didSelectSearchResult`).
@@ -611,11 +622,9 @@
 +    /// cmux: Return in the list opens the highlighted conversation (none: nothing).
 +    func openHighlighted() {
 +        if let id = highlightID { open(id) }
-+    }
-+
+     }
+ 
      /// Up/down: pinned tiles in order, then the rows.
-     func moveSelection(_ delta: Int) {
-         let order = pinnedItems.count + rowItems.count
 @@ -1373,7 +1555,7 @@
          let cached = cache.keys
          let selected = windowActive ? highlightID : nil
@@ -697,16 +706,20 @@
          guard active != windowActive else { return }
          windowActive = active
          CATransaction.begin(); CATransaction.setDisableActions(true)
-@@ -1634,7 +1833,7 @@
+@@ -1634,7 +1833,11 @@
      weak var controller: SidebarController?
      let id: ConversationID
      init(controller: SidebarController, id: ConversationID) { self.controller = controller; self.id = id; super.init() }
 -    override func accessibilityPerformPress() -> Bool { controller?.highlight(id); return true }
 +    override func accessibilityPerformPress() -> Bool { controller?.open(id); return true } // cmux: a press opens
++    /// AXEnabled: CuaDriver (0.32.0) indexes an NSAccessibilityElement, so a client can press it, only when it
++    /// answers AXEnabled, though AppKit lists its AXPress either way (goal agent-shortcut-found, repro on
++    /// a fleet Mac 2026-11-26: the same link with this override indexed, without it not).
++    override func isAccessibilityEnabled() -> Bool { true }
      override func isAccessibilityElement() -> Bool { true }
      /// On screen, from the list's own (flipped) geometry at the time of the call: a frame in
      /// parent space came out mirrored on the list's height (dogfood 2026-10-08: rows at y 28590).
-@@ -1662,6 +1861,8 @@
+@@ -1662,6 +1865,8 @@
      var shownText: CGImage?
      var avatarSpec: AvatarSpec?
      var avatarGeneration = -1
@@ -715,7 +728,7 @@
      override init() {
          super.init()
          let none: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "hidden": NSNull(), "contents": NSNull(),
-@@ -1677,10 +1878,11 @@
+@@ -1677,10 +1882,11 @@
      required init?(coder: NSCoder) { fatalError() }
      /// Hands the typing bubble to the caller (it fades it out elsewhere); the row has none after.
      func detachTyping() -> SidebarTypingLayer? { let t = typing; typing = nil; return t }
@@ -728,7 +741,7 @@
          typing?.animate()
      }
      func contentsScaleAll(_ s: CGFloat) {
-@@ -1734,7 +1936,13 @@
+@@ -1734,11 +1940,17 @@
          if let c = controller, c.swipeClick(at: point(event)) { return }
          guard let c = controller, let h = c.hit(point(event)), let s = c.summary(h) else { return } // a stale hit selects nothing
          c.highlight(s.id, reveal: false)
@@ -743,7 +756,12 @@
      }
      override func mouseDragged(with event: NSEvent) { controller?.tileDragMoved(to: point(event)) }
      override func mouseUp(with event: NSEvent) { controller?.tileDragEnded(at: point(event)) }
-@@ -1746,6 +1954,9 @@
+-    override func menu(for event: NSEvent) -> NSMenu? { controller?.menu(at: point(event)) }
++    override func menu(for event: NSEvent) -> NSMenu? { NSMenu.systemFree(controller?.menu(at: point(event))) }
+     override func keyDown(with event: NSEvent) {
+         switch event.keyCode {
+         case 125: controller?.moveSelection(1)
+@@ -1746,6 +1958,9 @@
          default: interpretKeyEvents([event])
          }
      }

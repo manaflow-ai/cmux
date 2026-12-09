@@ -11,13 +11,7 @@ import AppKit
 extension HomeNativeTranscriptView {
     func wireChiefPicker() {
         chiefPicker.onAction = { [weak self] action in self?.chiefOnboardingClicked(action) }
-        chiefPicker.onKeyEquivalent = { [weak self] event in self?.chiefOnboarding.takeStyleKey(event) ?? false }
-        chiefOnboarding.pickerIsOpen = { [weak self] in self?.chiefPicker.isOpen ?? false }
-        chiefOnboarding.onLook = { [weak self] in self?.refreshChiefPicker() }
-        chiefOnboarding.onPicker = { [weak self] style in
-            guard let self else { return }
-            if let style { openChiefPicker(in: style) } else { toggleChiefPicker() }
-        }
+        chiefPicker.onKeyEquivalent = { [weak self] event in self?.takeChiefPickerStyleKey(event) ?? false }
     }
 
     /// The values the picker shows now: the Chief's engine, the startup check's answer and the permission mode. Nil
@@ -25,13 +19,15 @@ extension HomeNativeTranscriptView {
     /// - Parameter state: The picker's values, nil for none.
     public func showChiefPicker(_ state: HomeChiefOnboardingState?) {
         chiefPickerState = state
+        // Rows kept after Meet Chief ended name what runs now.
+        if chiefIntro.live == nil, chiefIntro.kept != nil { applyChiefIntroRows() }
         refreshChiefPicker()
     }
 
     /// What the picker can open with: its values once the startup check answered, and the chat's ink.
     private var chiefPickerLook: (context: HomeChiefPickerContext, ink: HomeChiefOnboardingInk, solid: Bool)? {
-        guard let state = chiefPickerState, state.setup.phase != .checking, let ink = chiefOnboarding.pickerInk else { return nil }
-        return (HomeChiefPickerContext(state), ink, chiefOnboarding.pickerIsSolid)
+        guard let state = chiefPickerState, state.setup.phase != .checking, let ink = chiefIntro.ink else { return nil }
+        return (HomeChiefPickerContext(state), ink, false)
     }
 
     /// An open picker takes the newest values and ink, or closes when there are none.

@@ -210,6 +210,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
     func start() {
         controller.approvalDecision = { [weak self] ref, allow in _ = self?.decideApproval(ref, allow: allow) }
         controller.turnFailureAction = { [weak self] ref, action in self?.turnFailureAction(ref, action) }
+        controller.introCardAction = { [weak self] ref, element in self?.introCardClicked(ref, element) }
         refresh()
         noteObservedInputs()
         observe()
@@ -227,6 +228,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
         controller.intents = nil
         controller.approvalDecision = nil
         controller.turnFailureAction = nil
+        controller.introCardAction = nil
         webVideos.stop()
     }
 
@@ -465,6 +467,11 @@ final class HomeProjection: @preconcurrency ChatIntents {
 
     /// cmux: a typed message the host answers itself instead of sending (true: taken, the field clears).
     var onTakeSend: ((String) -> Bool)?
+    /// cmux: a typed message the host sends itself a moment later (Meet Chief stores Chief's greeting first): true
+    /// keeps the text in the field and sends nothing now.
+    var onHoldSend: ((String) -> Bool)?
+    /// cmux: a click on an element of an introduction card: the row's id (``HomeIntroRow/id``) and the element's.
+    var onIntroCard: ((String, String) -> Void)?
 
     /// `deferred`: the thread (root, parent) a held send was made in (`refresh`); nil reads the open view.
     private func send(thread deferred: (root: MessageID?, parent: MessageID?)?) -> String? {
@@ -483,6 +490,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
         // no .send, no flash, no jump, nothing to HomeStore); then a chip whose attachment is not prepared.
         guard Reducer.canSend(draft), !typed.isEmpty || !attachments.isEmpty else { return noteSend("refused: empty_draft") }
         // The host takes a typed answer itself (Meet Chief's steps): it is not sent, and the field clears.
+        if deferred == nil, attachments.isEmpty, !typed.isEmpty, let hold = onHoldSend, hold(typed) { return noteSend("held: the host sends it") }
         if deferred == nil, attachments.isEmpty, !typed.isEmpty, let take = onTakeSend, take(typed) {
             controller.dispatch(.setDraft(""))
             return noteSend("taken: the host answered it")

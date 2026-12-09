@@ -30,14 +30,19 @@ public final class HomeNativeTranscriptView: NSView {
     }
     let transcript: MessagesLabHomeView
     let firstRun = HomeFirstRunView()
-    /// Meet Chief on the empty Chief chat (HomeNativeTranscriptView+ChiefOnboarding.swift); hidden while none shows.
-    let chiefOnboarding = HomeChiefOnboardingCard()
+    /// Meet Chief, as rows of the chat (HomeNativeTranscriptView+ChiefOnboarding.swift): what the view keeps of it.
+    var chiefIntro = ChiefIntro()
+    var chiefIntroIconsDark: Bool?  // the look the harness marks in Meet Chief's rows were last drawn for
+    /// Meet Chief's DEV bar (dev builds), over the top of the chat while Meet Chief shows.
+    let chiefDevBar: HomeChiefOnboardingDevBar? = HomeChiefOnboardingDev.isEnabled ? HomeChiefOnboardingDevBar() : nil
+    /// Home's conversations: Meet Chief's rows go into this chat's transcript through it.
+    let homeStore: HomeStore
     /// The Chief's model picker: one floating panel under the header's name pill, opened by that pill and by the
     /// pill in Meet Chief's messages (HomeNativeTranscriptView+ChiefPicker.swift).
     let chiefPicker = HomeChiefPickerController()
     /// What the picker shows (the host's last ``showChiefPicker(_:)``); nil: this chat has no picker.
     var chiefPickerState: HomeChiefOnboardingState?
-    /// A click on Meet Chief's card; the host runs it on the app's ``ChiefOnboarding``.
+    /// A click on one of Meet Chief's rows or in the model picker; the host runs it on the app's ``ChiefOnboarding``.
     public var onChiefOnboarding: (HomeChiefOnboardingAction) -> Void = { _ in }
     /// A message Meet Chief held is going out now (``sendChiefOnboardingHeld(_:)``): Meet Chief does not take it again.
     var sendsChiefOnboardingHeld = false
@@ -226,6 +231,7 @@ public final class HomeNativeTranscriptView: NSView {
         // first pass installs it at the newest message, as it does a chat another
         // view holds open (https://github.com/manaflow-ai/cmux/issues/26397).
         binding = HomeStoreBinding(store: store, conversation: conversation)
+        homeStore = store
         transcript = MessagesLabHomeView(store: store, conversation: conversation, me: me, wake: HomeDemandWake(), diagrams: diagrams)
         transcript.onComposerFocused = composerFocused
         // The running indicator's look (Debug Settings > Home), read at each of its ticks.
@@ -235,17 +241,13 @@ public final class HomeNativeTranscriptView: NSView {
         wantsLayer = true
         addSubview(transcript)
         addSubview(firstRun)
-        chiefOnboarding.isHidden = true
-        chiefOnboarding.onAction = { [weak self] action in self?.chiefOnboardingClicked(action) }
         // While Meet Chief shows, a message typed in the box goes through it: Chief's greeting is kept as the chat's
-        // first messages, then the message goes to the Chief (at once, or when the startup check answers).
+        // first messages, then the message goes to the Chief: from the box once the startup check answered (held
+        // there for that moment), or from a sent row under Meet Chief's rows while the check still runs.
+        transcript.onHoldSend = { [weak self] text in self?.chiefOnboardingHolds(text) ?? false }
         transcript.onTakeSend = { [weak self] text in self?.chiefOnboardingAnswered(text) ?? false }
-        // The keyboard reaches Meet Chief's controls from the message box with Tab, and comes back with Tab past
-        // the last one or Esc.
-        transcript.onComposerTab = { [weak self] backward in self?.chiefOnboarding.takeKeyboard(backward: backward) ?? false }
-        chiefOnboarding.onLeaveKeyboard = { [weak self] in self?.transcript.focusPrimaryInputForTyping() }
+        transcript.onIntroCard = { [weak self] row, element in self?.chiefIntroClicked(row: row, element: element) }
         wireChiefPicker()
-        addSubview(chiefOnboarding)
         noticeLabel.isHidden = true
         noticeLabel.font = Typography.caption
         noticeLabel.alignment = .center
@@ -261,6 +263,7 @@ public final class HomeNativeTranscriptView: NSView {
         connectAttachments()
         connectPlusMenu()
         connectVoice()
+        wireChiefDevBar()
         firstRun.isHidden = true
         firstRun.onAction = { [weak self] action in self?.onFirstRunAction(action) }
         firstRun.onAgent = { [weak self] id in self?.onFirstRunAgent(id) }
@@ -524,7 +527,7 @@ public final class HomeNativeTranscriptView: NSView {
 
     func applyTextScale(_ scale: CGFloat) {
         firstRun.applyScale(scale)
-        chiefOnboarding.applyScale(scale)
+        chiefDevBar?.applyScale(scale)
         // The notice above the field sits outside the magnified transcript: its caption follows the chat's scale.
         // Default's caption at every density (user 2026-11-16: Compact draws the chat as Default does).
         let caption = Typography.caption
@@ -557,7 +560,6 @@ public final class HomeNativeTranscriptView: NSView {
         let top = transcript.headerHeight + pinnedSectionClearance
         let panel = CGRect(x: 0, y: top, width: bounds.width, height: max(0, transcript.fieldTop - top))
         if firstRun.frame != panel { firstRun.frame = panel }
-        layoutChiefOnboarding(in: panel)
         layoutNotice()
         layoutFind()
         followToasts()
@@ -610,8 +612,8 @@ public final class HomeNativeTranscriptView: NSView {
 
     /// The first-run panel shows only in an empty Chief conversation.
     func updateFirstRun() {
-        // Meet Chief takes the empty Chief chat's front page while it shows.
-        firstRun.isHidden = holdsFirstRun || welcomesInChat || chiefOnboarding.state != nil
+        // Meet Chief's rows are the Chief chat's front page while it shows.
+        firstRun.isHidden = holdsFirstRun || welcomesInChat || chiefIntro.live != nil || chiefIntro.kept != nil
             || !(transcript.isEmpty && transcript.conversationSummary?.kind(me: me) == .chief)
     }
 
@@ -668,9 +670,7 @@ public final class HomeNativeTranscriptView: NSView {
             firstRun.applyColors(primary: Palette.textPrimary, secondary: Palette.textSecondary, tertiary: Palette.textTertiary, fill: Palette.elevatedBackground,
                                  hover: Palette.hoverFill, border: Palette.separator, attention: Palette.attention,
                                  danger: Palette.danger, done: Palette.highlight)
-            chiefOnboarding.applyColors(bubbles: active, primary: Palette.textPrimary, secondary: Palette.textSecondary, tertiary: Palette.textTertiary,
-                                        fill: Palette.elevatedBackground, hover: Palette.hoverFill, selection: Palette.selectionFill, inset: Palette.groupFill,
-                                        border: Palette.separator, lit: Palette.litGlyph, danger: Palette.danger)
+            applyChiefIntroColors(bubbles: active)
             noticeLabel.textColor = Palette.textSecondary
         }
         drop.highlight.applyTheme()

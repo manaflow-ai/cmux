@@ -1,7 +1,7 @@
 import CmuxNextHomeModel
 import Foundation
 
-/// Meet Chief's words (``HomeChiefOnboardingCard``, the model pill and its picker), in the Home module's catalog.
+/// Meet Chief's words (``HomeChiefOnboardingRows``, the model pill and its picker), in the Home module's catalog.
 /// Chief's messages speak in the first person, plainly: no dashes, no emoji.
 enum HomeChiefOnboardingStrings {
     /// The view's name, for VoiceOver.
@@ -198,6 +198,55 @@ enum HomeChiefOnboardingStrings {
         String(localized: "home.chiefOnboarding.managed", defaultValue: "Your organization sets this.", bundle: .localizedModule)
     }
 
+    // MARK: Setup failures
+
+    /// One plain sentence for a failure; `name` is the agent's name.
+    static func failure(_ kind: HomeChiefSetupFailure.Kind, name: String) -> String {
+        let format: String
+        switch kind {
+        case .notFound:
+            format = String(localized: "home.chiefOnboarding.failure.notFound", defaultValue: "%@ is not installed on this Mac.", bundle: .localizedModule)
+        case .signedOut:
+            format = String(localized: "home.chiefOnboarding.failure.signedOut", defaultValue: "%@ is installed but not signed in.", bundle: .localizedModule)
+        case .expired:
+            format = String(localized: "home.chiefOnboarding.failure.expired", defaultValue: "The sign-in of %@ expired.", bundle: .localizedModule)
+        case .providerUnreachable:
+            format = String(localized: "home.chiefOnboarding.failure.providerUnreachable",
+                            defaultValue: "%@ could not reach its service. This Mac may be offline, or a proxy may block the connection.",
+                            bundle: .localizedModule)
+        case .versionCheckFailed:
+            format = String(localized: "home.chiefOnboarding.failure.versionCheckFailed", defaultValue: "%@ did not answer its version check.",
+                            bundle: .localizedModule)
+        case .tooOld:
+            format = String(localized: "home.chiefOnboarding.failure.tooOld", defaultValue: "%@ is too old for cmux.", bundle: .localizedModule)
+        case .modelsUnavailable:
+            format = String(localized: "home.chiefOnboarding.failure.modelsUnavailable", defaultValue: "%@ returned no models.", bundle: .localizedModule)
+        case .usageLimit:
+            format = String(localized: "home.chiefOnboarding.failure.usageLimit", defaultValue: "%@ reached its usage limit.", bundle: .localizedModule)
+        case .rateLimited:
+            format = String(localized: "home.chiefOnboarding.failure.rateLimited", defaultValue: "%@ is rate limited right now.", bundle: .localizedModule)
+        case .startTimedOut:
+            format = String(localized: "home.chiefOnboarding.failure.startTimedOut", defaultValue: "%@ did not start in time.", bundle: .localizedModule)
+        case .daemonUnreachable:
+            return String(localized: "home.chiefOnboarding.failure.daemonUnreachable", defaultValue: "cmux could not reach its background service.",
+                          bundle: .localizedModule)
+        case .checkTimedOut:
+            return String(localized: "home.chiefOnboarding.failure.checkTimedOut", defaultValue: "The startup check did not finish in time.",
+                          bundle: .localizedModule)
+        case .checkFailed:
+            return String(localized: "home.chiefOnboarding.failure.checkFailed", defaultValue: "The startup check failed.", bundle: .localizedModule)
+        }
+        return String(format: format, name)
+    }
+    static var copyFixPrompt: String {
+        String(localized: "home.chiefOnboarding.failure.copyPrompt", defaultValue: "Copy Fix Prompt", bundle: .localizedModule)
+    }
+    static var copied: String { String(localized: "home.chiefOnboarding.failure.copied", defaultValue: "Copied", bundle: .localizedModule) }
+    static var retry: String { String(localized: "home.chiefOnboarding.failure.retry", defaultValue: "Retry", bundle: .localizedModule) }
+    static var retrying: String {
+        String(localized: "home.chiefOnboarding.failure.retrying", defaultValue: "Checking…", bundle: .localizedModule)
+    }
+
     // MARK: The DEV bar (tagged dev builds only; not translated)
 
     static let devTag = "DEV"
@@ -210,15 +259,16 @@ enum HomeChiefOnboardingStrings {
         case .claude: "Claude ready"
         case .antigravity: "Antigravity only"
         case .codex: "Codex only"
-        case .cleanMissing: "Clean Mac (nothing installed)"
+        case .cleanMissing: "Clean Mac (no CLI on PATH)"
         case .cleanSignedOut: "Clean Mac (signed out)"
-        }
-    }
-    static func devStage(_ stage: HomeChiefOnboardingStage) -> String {
-        switch stage {
-        case .system: "System"
-        case .light: "Light"
-        case .dark: "Dark"
+        case .authExpired: "Fail: sign-in expired"
+        case .oldVersion: "Fail: CLI too old"
+        case .daemonRefused: "Fail: daemon socket refused"
+        case .offline: "Fail: offline or proxy blocked"
+        case .usageLimit: "Fail: usage limit reached"
+        case .rateLimited: "Fail: rate limited"
+        case .noModels: "Fail: model list empty"
+        case .startTimeout: "Fail: session start timeout"
         }
     }
     static func devStyle(_ style: HomeChiefPickerStyle) -> String {

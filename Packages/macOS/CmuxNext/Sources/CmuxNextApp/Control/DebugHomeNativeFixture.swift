@@ -113,6 +113,7 @@ final class DebugHomeNativeFixture: InternalPageProvider {
             return .object(["ok": .bool(fixture.debugTyping(params["on"]?.boolValue ?? true))])
         case "typing": return JSONValue(foundation: view.debugTypingState()) ?? .null
         case "rows": return JSONValue(foundation: view.debugRowsState()) ?? .null
+        case "chief_intro": return JSONValue(foundation: view.debugChiefIntro(simulate: params["simulate"]?.stringValue, row: params["row"]?.stringValue, element: params["element"]?.stringValue)) ?? .null
         case "seed": return JSONValue(foundation: view.debugStartSeed(rows: params["rows"]?.intValue)) ?? .null
         case "resize":
             // Width changes in one main-thread turn (one display frame): the pass counters and rows after each.

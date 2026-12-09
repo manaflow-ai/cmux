@@ -434,6 +434,8 @@ final class ChatController: NSObject, NSTextViewDelegate {
     var approvalDecision: ((PartRef, Bool) -> Void)?
     /// A failed-turn card's button (HomeTurnFailureRowProvider): Retry, Copy error or Details.
     var turnFailureAction: ((PartRef, HomeTurnFailureRowProvider.Action) -> Void)?
+    /// A click on an element of an introduction card (HomeIntroCardRowProvider): the row and the element's id.
+    var introCardAction: ((PartRef, String) -> Void)?
     /// cmux: a click on an app link (`URL.isCmuxAppLink`): the host runs it; nil opens nothing.
     var onAppLink: ((URL) -> Void)?
     /// Each app.links line this transcript logs for a link press (tests; nil in the app).
@@ -1050,6 +1052,7 @@ final class ChatController: NSObject, NSTextViewDelegate {
         if demo.longTextBandHit(p) { return "a long message's band" }
         if approvalClicked(at: p) { return "an approval" }
         if turnFailureClicked(at: p) { return "a turn failure" }
+        if introCardClicked(at: p) { return "an introduction card" }
         // cmux: the red "!" of my Not Delivered message opens Try Again and Delete (Messages' pair).
         if failedMarkClicked(at: p) { return "a Not Delivered mark" }
         guard let hit = demo.hit(p) else {

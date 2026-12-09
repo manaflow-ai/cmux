@@ -36,6 +36,9 @@ public struct TranscriptItem: Hashable, Sendable, Identifiable {
     /// For a row of the Feed in the main Chief's transcript (``HomeFeedRow``); nil for every
     /// conversation message.
     public var feedRow: HomeFeedRow?
+    /// For a row of a Chief's introduction (``HomeIntroRow``: a greeting not stored yet, a card of controls); nil
+    /// for every conversation message.
+    public var introRow: HomeIntroRow?
     /// Local files for this row's attachment parts, by content hash, when
     /// this client has them (my sends, before and after the echo). Empty
     /// otherwise: fetch the bytes with `HomeStore.fetchAttachment`.

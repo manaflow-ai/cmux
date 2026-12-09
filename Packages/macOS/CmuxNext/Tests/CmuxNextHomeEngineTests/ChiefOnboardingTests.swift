@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDaemon
+import CmuxHomeCore
 @testable import CmuxNextHome
 @testable import CmuxNextHomeEngine
 import CmuxNextHomeModel
@@ -252,81 +253,122 @@ import Testing
         #expect(HomeChiefOnboardingStrings.starters.count == 4)
     }
 
-    /// While the check runs there is a spinner and no pill; its answer brings Chief's line about what it runs on
-    /// (model, harness, account and endpoint), the pill and the four prompts. A prompt sends itself.
-    @Test func theViewShowsTheCheckThenTheDefaultAndSendsAPrompt() {
-        _ = NSApplication.shared
-        let card = HomeChiefOnboardingCard()
-        var clicks: [HomeChiefOnboardingAction] = []
-        card.onAction = { clicks.append($0) }
-        card.apply(Self.state(setup: .checking, engine: nil))
-        #expect(card.shape == .checking)
-        #expect(!card.spinner.isHidden && !card.checkingLabel.isHidden && card.pill.isHidden && card.engineBubble.isHidden)
-        #expect(card.starters.allSatisfy(\.isHidden))
-        let checking = card.height(for: 480)
-        #expect(checking > 0)
+    /// The ids of the rows Meet Chief puts in the chat for `state`, top to bottom, and its cards by row id.
+    static func rows(_ state: HomeChiefOnboardingState) -> (ids: [String], cards: [String: HomeIntroCard], texts: [String: String]) {
+        var cards: [String: HomeIntroCard] = [:], texts: [String: String] = [:]
+        let rows = HomeChiefOnboardingRows(state: state).rows(dark: true)
+        for row in rows {
+            switch row.content {
+            case .card(let card): cards[row.id] = card
+            case .text(let text), .sent(let text): texts[row.id] = text
+            }
+        }
+        return (rows.map(\.id), cards, texts)
+    }
 
-        card.apply(Self.state(setup: Self.ready))
-        #expect(card.shape == .ready)
-        #expect(card.spinner.isHidden && !card.pill.isHidden && !card.changeBubble.isHidden)
-        #expect(card.engineBubble.text
+    /// Meet Chief is rows of the chat's own list, not a view of its own. While the check runs there is a caption and
+    /// no pill; its answer adds Chief's line about what it runs on, the pill and the four prompts under the two rows
+    /// already there, which keep their ids (so they do not move). A prompt's click names itself.
+    @Test func theRowsShowTheCheckThenTheDefaultAndThePrompts() {
+        let checking = Self.rows(Self.state(setup: .checking, engine: nil))
+        #expect(checking.ids == ["chief-onboarding-0", "chief-onboarding-1", "chief-intro-checking"])
+        let ready = Self.rows(Self.state(setup: Self.ready))
+        #expect(ready.ids == ["chief-onboarding-0", "chief-onboarding-1", "chief-onboarding-2", "chief-intro-change", "chief-intro-pill",
+                              "chief-intro-starters"])
+        #expect(ready.texts["chief-onboarding-2"]
             == "By default, I\u{2019}m running on Claude Opus 5.5 via Claude Code (Claude subscription \u{00B7} api.anthropic.com), since that\u{2019}s what I detected on your Mac.")
-        #expect(card.starters.count == 4 && card.starters.allSatisfy { !$0.isHidden })
-        #expect(card.particleOption.isHidden && card.offerList.isHidden)
-        #expect(card.height(for: 480) > checking, "the answer adds under the messages already there")
-        _ = card.starters.first?.accessibilityPerformPress()
-        #expect(clicks == [.send(HomeChiefOnboardingStrings.starters[0])])
+        #expect(ready.cards["chief-intro-pill"]?.elements == [.pill(id: "picker", icon: "chief.harness.claude.dark", title: "Claude Opus 5.5",
+                                                                    detail: "High \u{00B7} Bypass")])
+        guard case .buttons(let starters, let stacked)? = ready.cards["chief-intro-starters"]?.elements.last else {
+            Issue.record("no prompts")
+            return
+        }
+        #expect(stacked && starters.map(\.title) == HomeChiefOnboardingStrings.starters)
+        let builder = HomeChiefOnboardingRows(state: Self.state(setup: Self.ready))
+        #expect(builder.target(starters[0].id) == .starter(0) && builder.target("picker") == .picker)
+        #expect(HomeChiefOnboardingRows.starter(0) == HomeChiefOnboardingStrings.starters[0])
     }
 
     /// A Mac with nothing connected gets two ways on in the pill's place: Particle-1 at once, or Claude Code,
     /// Antigravity and Codex in the check's order, each with exactly what it needs (Install for a tool not on this
     /// Mac, Sign in for one that is installed and signed out).
     @Test func aCleanMacOffersParticleAndTheSignIns() {
-        _ = NSApplication.shared
-        let card = HomeChiefOnboardingCard()
-        var clicks: [HomeChiefOnboardingAction] = []
-        card.onAction = { clicks.append($0) }
         let clean = HomeChiefOnboardingSetup(phase: .clean, connections: [.init(id: "claude", status: .signedOut), .init(id: "antigravity", status: .missing),
                                                                           .init(id: "codex", status: .expired), .init(id: "cmux", status: .ready)])
         var state = Self.state(setup: clean)
         #expect(state.needsConnection && state.engineLine == HomeChiefOnboardingStrings.cleanLine)
-        card.apply(state)
-        #expect(card.shape == .clean && card.pill.isHidden && card.starters.allSatisfy(\.isHidden))
-        #expect(card.engineBubble.text
+        let rows = Self.rows(state)
+        #expect(rows.ids == ["chief-onboarding-0", "chief-onboarding-1", "chief-onboarding-2", "chief-intro-connect"])
+        #expect(rows.texts["chief-onboarding-2"]
             == "I didn\u{2019}t find Claude Code, Antigravity, or Codex signed in on this Mac yet. Start right away with Particle-1 (Free), or connect your own coding agent:")
-        #expect(!card.particleOption.isHidden && !card.offerList.isHidden)
-        #expect(card.particleOption.accessibilityLabel() == "Start free with Particle-1")
+        let options = rows.cards["chief-intro-connect"]?.elements ?? []
+        var ids: [String] = [], actions: [String?] = []
+        for case .option(let id, _, _, _, let action, _) in options {
+            ids.append(id)
+            actions.append(action)
+        }
+        #expect(ids == ["particle", "connect:claude", "connect:antigravity", "connect:codex"], "the check's order")
+        #expect(actions == [nil, "Sign in", "Install", "Sign in again"])
         #expect(HomeChiefOnboardingStrings.particleSubtitle == "Free \u{00B7} Non-ZDR, shared for training")
-        #expect(card.offerList.rows.map(\.harness) == ["claude", "antigravity", "codex"], "the check's order")
-        #expect(card.offerList.rows.map(\.button.title) == ["Sign in", "Install", "Sign in again"])
-        // The two ways on stack under Chief's line, the column wide, and do not overlap.
-        card.frame = CGRect(x: 0, y: 0, width: 480, height: card.height(for: 480))
-        card.layoutSubtreeIfNeeded()
-        #expect(card.particleOption.frame.width == card.offerList.frame.width)
-        #expect(card.engineBubble.frame.maxY < card.particleOption.frame.minY && card.particleOption.frame.maxY < card.offerList.frame.minY)
-        #expect(card.offerList.frame.maxY <= card.bounds.maxY)
-        _ = card.particleOption.accessibilityPerformPress()
-        for row in card.offerList.rows { _ = row.button.accessibilityPerformPress() }
-        #expect(clicks == [.engine(harness: "cmux", model: nil), .connect("claude"), .connect("antigravity"), .connect("codex")])
+        let builder = HomeChiefOnboardingRows(state: state)
+        #expect(builder.target("particle") == .particle && builder.target("connect:codex") == .connect("codex"))
 
         // Particle-1 picked: Chief says so, and the pill and the prompts take the offers' place.
         state.engine?.harness = "cmux"
         #expect(!state.needsConnection)
         #expect(state.engineLine == HomeChiefOnboardingStrings.particleLine(receipt: nil))
-        card.apply(state)
-        #expect(card.shape == .ready && !card.pill.isHidden)
+        #expect(Self.rows(state).ids.contains("chief-intro-pill"))
     }
 
-    /// A message sent during the check shows as sent until it goes.
+    /// A message sent during the check is a sent row under Meet Chief's rows until it goes.
     @Test func aMessageSentDuringTheCheckShowsAsSent() {
-        _ = NSApplication.shared
-        let card = HomeChiefOnboardingCard()
         var state = Self.state(setup: .checking, engine: nil)
-        card.apply(state)
-        #expect(card.heldBubble.isHidden)
+        #expect(!Self.rows(state).ids.contains("chief-intro-held"))
         state.held = "fix the build"
-        card.apply(state)
-        #expect(!card.heldBubble.isHidden && card.heldBubble.text == "fix the build")
+        let rows = HomeChiefOnboardingRows(state: state).rows(dark: true)
+        #expect(rows.last == HomeIntroRow(id: "chief-intro-held", content: .sent("fix the build")))
+    }
+
+    /// A setup failure is a card row under the others: one sentence, the detected facts, "Copy Fix Prompt" and
+    /// "Retry". A retry under way changes the button in place (the row keeps its id and its place). The prompt it
+    /// copies is one self-contained message: the goal, the daemon's exact words, the commands to check, and how to
+    /// verify; it holds no credential.
+    @Test func aFailureIsACardWithAPromptThatFixesIt() {
+        var setup = Self.ready
+        let failure = HomeChiefSetupFailure(kind: .expired, harness: "claude", program: "claude", version: "2.1.3", path: "/opt/homebrew/bin/claude",
+                                            detail: "OAuth token has expired", login: "claude auth login", others: ["Codex: not installed"],
+                                            checkedAt: Date(timeIntervalSince1970: 1_796_800_000))
+        setup.failures = [failure]
+        var builder = HomeChiefOnboardingRows(state: Self.state(setup: setup))
+        builder.system = "macOS 27.0 (arm64)"
+        let row = builder.rows(dark: true).first { $0.id == "chief-intro-failure-expired.claude" }
+        guard case .card(let card)? = row?.content else {
+            Issue.record("no failure card")
+            return
+        }
+        #expect(card.framed && card.elements.first == .text("The sign-in of Claude Code expired."))
+        guard case .buttons(let buttons, _)? = card.elements.last else {
+            Issue.record("no buttons")
+            return
+        }
+        #expect(buttons.map(\.title) == ["Copy Fix Prompt", "Retry"] && buttons.allSatisfy(\.isEnabled))
+        #expect(builder.target(buttons[0].id) == .copyPrompt("expired.claude") && builder.target(buttons[1].id) == .retry)
+        builder.state.setup.rechecking = true
+        builder.copied = failure.id
+        guard case .card(let busy)? = builder.rows(dark: true).first(where: { $0.id == "chief-intro-failure-expired.claude" })?.content,
+              case .buttons(let waiting, _)? = busy.elements.last else {
+            Issue.record("no failure card while it checks again")
+            return
+        }
+        #expect(waiting.map(\.title) == ["Copied", "Checking\u{2026}"] && waiting.map(\.isEnabled) == [true, false])
+
+        let prompt = HomeChiefFixPrompt.prompt(for: failure, system: "macOS 27.0 (arm64)", timeZone: TimeZone(identifier: "America/Los_Angeles") ?? .current)
+        #expect(prompt.hasPrefix("Make Claude Code work with cmux Chief on this Mac."))
+        for part in ["\"OAuth token has expired\"", "version 2.1.3", "/opt/homebrew/bin/claude", "macOS 27.0 (arm64)", "`command -v claude`",
+                     "`claude auth login`", "Success looks like:", "Run `claude --version`; expect", "Also on this Mac: Codex: not installed",
+                     "Do not print, paste or log any token"] {
+            #expect(prompt.contains(part), "\(part)")
+        }
     }
 
     /// Chief says the default while it runs, and what runs now after a pick; the chat keeps those lines.
@@ -491,10 +533,6 @@ import Testing
     /// the keys from the search field.
     @Test func noControlDrawsAFocusRing() {
         _ = NSApplication.shared
-        let card = HomeChiefOnboardingCard()
-        #expect(card.pill.focusRingType == .none && card.particleOption.focusRingType == .none)
-        #expect(card.starters.allSatisfy { $0.focusRingType == .none })
-        #expect(card.offerList.rows.allSatisfy { $0.button.focusRingType == .none })
         #expect(HomeChiefPickerSearchField().field.focusRingType == .none)
         let segments = HomeChiefOnboardingSegments()
         segments.setItems([(value: "low", title: "Low"), (value: "high", title: "High")])

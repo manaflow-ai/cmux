@@ -89,6 +89,8 @@ public final class HomeStore {
     @ObservationIgnored var agentSessionStarts: [String: Date] = [:]
     /// The Feed rows the main Chief's transcript shows, and that conversation (``setFeedRows(_:in:)``).
     @ObservationIgnored var feedRows: (conversation: ConversationID, rows: [HomeFeedRow])?
+    /// Each conversation's introduction rows (Meet Chief) and their place (``setIntroRows(_:author:in:now:)``).
+    @ObservationIgnored var introBlocks: [ConversationID: HomeIntroBlock] = [:]
     @ObservationIgnored var liveBook = HomeLiveBook()
     /// Conversations whose `run.live` request is out (one at a time).
     @ObservationIgnored var liveRequests: Set<ConversationID> = []
@@ -337,6 +339,7 @@ public final class HomeStore {
             let since = mirror.windows[id]?.reachedStart == false ? items.first(where: { $0.delivery == .committed })?.createdAt : nil
             items = HomeFeedRow.inserting(feed.rows, into: items, since: since)
         }
+        if let intro = introBlocks[id] { items = intro.inserting(into: items, me: me) }
         transcriptCache[id] = (version, me, items)
         return items
     }

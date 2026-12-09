@@ -10,6 +10,8 @@ public struct HomeChiefOnboardingSetup: Sendable, Equatable {
         case ready
         /// None of Claude, Antigravity and Codex is signed in: Chief offers Particle-1 and the sign-ins.
         case clean
+        /// The check itself could not run (``HomeChiefOnboardingSetup/failures`` says why): Chief offers a retry.
+        case failed
     }
 
     /// One harness as the check found it.
@@ -51,6 +53,11 @@ public struct HomeChiefOnboardingSetup: Sendable, Equatable {
     public var winnerModelID: String?
     /// A DEV preview, not this Mac's own answer.
     public var simulated: Bool
+    /// What stops an agent, or the check, from working, in the order Meet Chief shows them; each is a card in the
+    /// chat with a prompt that fixes it.
+    public var failures: [HomeChiefSetupFailure] = []
+    /// A retry is under way: the failures stay as they are until it answers.
+    public var rechecking = false
 
     public init(phase: Phase, connections: [Connection] = [], winner: String? = nil, winnerModel: String? = nil, winnerModelID: String? = nil,
                 simulated: Bool = false) {
@@ -75,12 +82,34 @@ public struct HomeChiefOnboardingSetup: Sendable, Equatable {
 /// The startup states the DEV bar previews (``HomeChiefOnboardingAction/simulate(_:)``); `live` is this Mac's own.
 public enum HomeChiefOnboardingSimulation: String, CaseIterable, Sendable, Identifiable {
     case live, checking, claude, antigravity, codex
-    /// A Mac with none of Claude Code, Antigravity and Codex installed: every row offers Install.
+    /// A Mac with none of Claude Code, Antigravity and Codex installed (no CLI on the PATH): every row offers Install.
     case cleanMissing
     /// A Mac with the three installed and none signed in: every row offers Sign in.
     case cleanSignedOut
+    /// Claude Code's sign-in is past its end.
+    case authExpired
+    /// Antigravity's CLI is older than cmux can drive.
+    case oldVersion
+    /// The daemon's socket refuses the check.
+    case daemonRefused
+    /// Claude Code cannot reach its provider (offline, or a proxy blocks it).
+    case offline
+    /// Claude Code's account is at its usage limit.
+    case usageLimit
+    /// Claude Code's provider is rate limiting it.
+    case rateLimited
+    /// Claude Code answers the model probe with no models.
+    case noModels
+    /// Claude Code did not start a session within the model probe's time.
+    case startTimeout
 
     public var id: String { rawValue }
-    /// A state with nothing connected.
-    public var isClean: Bool { self == .cleanMissing || self == .cleanSignedOut }
+    /// A state the preview builds from daemon answers with a fault in them (the health rows, the model catalog or
+    /// the call's error), run through the startup check's own rules; the other states are set as values.
+    public var isFault: Bool {
+        switch self {
+        case .live, .checking, .claude, .antigravity, .codex: false
+        default: true
+        }
+    }
 }

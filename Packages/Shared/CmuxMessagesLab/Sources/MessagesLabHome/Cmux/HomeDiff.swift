@@ -159,6 +159,8 @@ struct HomeDiff: Equatable {
     /// Actions for one shown message; false when MessagesLab cannot express it.
     private static func changes(from o: TranscriptItem, to n: TranscriptItem, oldSummary: ConversationSummary?,
                                 newSummary: ConversationSummary?, me: ParticipantID, id: ID, into d: inout HomeDiff) -> Bool {
+        // An introduction row whose content changed (the pill's model, a card's button) is drawn again in place.
+        if o.introRow != n.introRow, n.introRow != nil { return false }
         if !o.isRetracted, n.isRetracted {
             // A Chief chat drops the row (Delete, #36019); elsewhere Messages' unsend note.
             d.actions.append(HomeMapping.hidesRetracted(newSummary, me: me) ? .delete(id) : .unsend(id))

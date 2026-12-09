@@ -2,19 +2,19 @@ import AppKit
 import CmuxNextDesign
 
 /// Meet Chief's DEV bar, in a Debug or tagged dev build only (``HomeChiefOnboardingDev``): the picker layout
-/// (1 to 4, also Control-Option-1 to 4), a startup state to preview without changing the Chief's engine, and a fixed
-/// light or dark stage. Its controls wrap onto another line in a narrow chat. Not translated.
+/// (1 to 4, also Control-Option-1 to 4) and a startup state to preview without changing the Chief's engine, each
+/// failure class among them. It lies over the top of the chat, under the header, as a pinned section does: Meet
+/// Chief's messages are rows of the chat and start under it. Its controls wrap onto another line in a narrow chat.
+/// Not translated.
 final class HomeChiefOnboardingDevBar: NSView {
     var onStyle: (HomeChiefPickerStyle) -> Void = { _ in }
     var onSimulate: (HomeChiefOnboardingSimulation) -> Void = { _ in }
-    var onStage: (HomeChiefOnboardingStage) -> Void = { _ in }
 
     private let badge = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.devTag)
     private let pickerLabel = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.devPicker)
     private let styles = HomeChiefOnboardingSegments()
     private let styleName = ChromeLabel(labelWithString: "")
     private let simulate = HomeChiefPickerMenuButton(caption: HomeChiefOnboardingStrings.devSimulate)
-    private let stages = HomeChiefOnboardingSegments()
     private let line = NSView()
     private var simulation = HomeChiefOnboardingSimulation.live
     private var scale: CGFloat = 1
@@ -38,11 +38,6 @@ final class HomeChiefOnboardingDevBar: NSView {
             self?.onStyle(style)
         }
         styles.setAccessibilityLabel(HomeChiefOnboardingStrings.devPicker)
-        stages.setItems(HomeChiefOnboardingStage.allCases.map { (value: $0.rawValue, title: HomeChiefOnboardingStrings.devStage($0)) })
-        stages.onPick = { [weak self] value in
-            guard let stage = HomeChiefOnboardingStage(rawValue: value) else { return }
-            self?.onStage(stage)
-        }
         simulate.prefix = HomeChiefOnboardingStrings.devSimulate + ": "
         simulate.onPick = { [weak self] row in
             guard let self, let picked = HomeChiefOnboardingSimulation.allCases.first(where: { $0.rawValue == row.id }) else { return }
@@ -51,7 +46,7 @@ final class HomeChiefOnboardingDevBar: NSView {
             onSimulate(picked)
         }
         line.wantsLayer = true
-        for view in [styles, simulate, stages, line] as [NSView] { addSubview(view) }
+        for view in [styles, simulate, line] as [NSView] { addSubview(view) }
         showSimulation()
         applyScale(1)
     }
@@ -61,10 +56,9 @@ final class HomeChiefOnboardingDevBar: NSView {
     nonisolated override var isFlipped: Bool { true }
 
     /// The picked layout and stage, and whether the state on screen is a preview (false: this Mac's own, Live).
-    func show(style: HomeChiefPickerStyle, stage: HomeChiefOnboardingStage, simulated: Bool) {
+    func show(style: HomeChiefPickerStyle, simulated: Bool) {
         styles.selected = String(style.rawValue)
         styleName.stringValue = HomeChiefOnboardingStrings.devStyle(style)
-        stages.selected = stage.rawValue
         if !simulated, simulation != .live {
             simulation = .live
             showSimulation()
@@ -87,16 +81,16 @@ final class HomeChiefOnboardingDevBar: NSView {
         pickerLabel.font = .systemFont(ofSize: TypeScale.Base.caption * scale)
         styleName.font = .systemFont(ofSize: TypeScale.Base.caption * scale)
         styles.applyScale(scale)
-        stages.applyScale(scale)
         needsLayout = true
     }
 
     func applyInk(_ ink: HomeChiefOnboardingInk) { // theme-scoped
         for label in [badge, pickerLabel, styleName] { label.textColor = ink.secondary }
         styles.applyInk(ink, hover: ink.hover)
-        stages.applyInk(ink, hover: ink.hover)
         simulate.applyInk(ink)
         line.layer?.backgroundColor = ink.separator.cgColor
+        wantsLayer = true
+        layer?.backgroundColor = ink.page.cgColor  // rows scroll under it
     }
 
     /// Where each control goes when the bar is `width` wide, and the bar's height: one line where they fit, more
@@ -118,8 +112,7 @@ final class HomeChiefOnboardingDevBar: NSView {
         put(pickerLabel, pickerLabel.naturalSize, gap: 6)
         put(styles, CGSize(width: styles.fittingWidth, height: styles.height), gap: 8, wraps: false)
         put(styleName, styleName.naturalSize, gap: 14, wraps: false)
-        put(simulate, CGSize(width: simulate.fittingWidth, height: 24), gap: 10)
-        put(stages, CGSize(width: stages.fittingWidth, height: stages.height), gap: 0)
+        put(simulate, CGSize(width: simulate.fittingWidth, height: 24), gap: 0)
         return (place, y + row + Self.below * scale)
     }
 

@@ -112,6 +112,8 @@ enum HomeMapping {
         // A Feed row (an update, a merged pull request) is a line from the Feed, not a message: no
         // sender's name or avatar over it, and it never joins the Chief's run (HomeFeedRow.author).
         if item.feedRow != nil { message.cmuxAside = true }
+        // A card of the Chief's introduction (the model pill, the prompts) is the introduction's, not a message.
+        if case .card? = item.introRow?.content { message.cmuxAside = true }
         if item.isRetracted, hidesRetracted(summary, me: me) {
             // A Chief chat shows no "unsent" row: a deleted message is gone (#36019).
             message.deletedAt = message.retractedAt
@@ -149,6 +151,8 @@ enum HomeMapping {
         guard !item.isRetracted else { return ([], []) }
         // A Feed row in the main Chief's transcript: one muted caption line, not a bubble from the Chief.
         if let row = item.feedRow, let caption = HomeAgentFoldRowProvider.part(feed: row) { return ([caption], [0]) }
+        // A card of the Chief's introduction: one drawn row (HomeIntroCardRowProvider).
+        if case .card(let card)? = item.introRow?.content, let part = HomeIntroCardRowProvider.part(card) { return ([part], [0]) }
         if let row = item.agentMessage {
             // An agents row or a note: a drawn row, no bubble (HomeAgentFoldRowProvider).
             if let caption = HomeAgentFoldRowProvider.part(row) { return ([caption], [0]) }

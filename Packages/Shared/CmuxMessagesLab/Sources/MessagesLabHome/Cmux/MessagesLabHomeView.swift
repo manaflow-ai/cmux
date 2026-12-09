@@ -57,6 +57,7 @@ public final class MessagesLabHomeView: NSView {
         addSubview(controller.host)
         HomeApprovalRowProvider.install()
         HomeTurnFailureRowProvider.install()
+        HomeIntroCardRowProvider.install()
         projection.start()
         // Reduce Motion changes (the system setting or the host's pin) still or restart the loops
         // already running (MessagesLabHomeView+Motion.swift).
@@ -619,24 +620,39 @@ public final class MessagesLabHomeView: NSView {
         window.makeFirstResponder(field)
     }
 
-    /// cmux: hides the conversation's rows while the host shows its own messages in their place (Meet Chief); the
-    /// field stays. Showing them again brings the conversation back as it was.
-    public var rowsHidden = false {
-        didSet { if rowsHidden != oldValue { applyRowsHidden() } }
+    /// cmux: a conversation shorter than the pane rests under the header, not on the message box (Meet Chief's
+    /// rows): a message sent under them lands there and moves none of them. Once the rows fill the pane the chat
+    /// scrolls as every chat does. Set once, before or with the first rows.
+    public var topAlignsShortRows = false {
+        didSet {
+            guard topAlignsShortRows != oldValue else { return }
+            guard let demo = controller.demo else {
+                controller.onInstalled.append { [weak self] controller in
+                    guard let self else { return }
+                    controller.demo?.setTopAlignsShortRows(topAlignsShortRows)
+                }
+                return
+            }
+            demo.setTopAlignsShortRows(topAlignsShortRows)
+        }
     }
 
-    /// The rows draw in the transcript layer behind the scroll view (``HostView/install(_:)``), and hosted rows and
-    /// the text selection in its page followers: all hide, and the scroll view stops taking the wheel.
-    private func applyRowsHidden() {
-        controller.host.scrollView.isHidden = rowsHidden
-        guard let demo = controller.demo else {
-            controller.onInstalled.append { [weak self] _ in self?.applyRowsHidden() }
-            return
-        }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for layer in [demo.collection.layer] + demo.pageFollowers { layer.isHidden = rowsHidden }
-        CATransaction.commit()
+    /// cmux: a click on an element of an introduction card (``HomeIntroCard``): the row's id and the element's id.
+    public var onIntroCard: ((String, String) -> Void)? {
+        get { projection.onIntroCard }
+        set { projection.onIntroCard = newValue }
+    }
+
+    /// cmux: the picture an introduction card's `icon` names (a harness's mark in the chat's ink).
+    public func setIntroIcon(_ image: CGImage, named name: String) {
+        HomeIntroCardRowProvider.registered?.setIcon(image, named: name)
+    }
+
+    /// cmux: a typed message the host sends itself a moment later (Meet Chief stores Chief's greeting first): true
+    /// keeps the text in the field and sends nothing now.
+    public var onHoldSend: ((String) -> Bool)? {
+        get { projection.onHoldSend }
+        set { projection.onHoldSend = newValue }
     }
 
     /// cmux: a typed message the host answers itself (Meet Chief's steps) instead of sending; true takes it and

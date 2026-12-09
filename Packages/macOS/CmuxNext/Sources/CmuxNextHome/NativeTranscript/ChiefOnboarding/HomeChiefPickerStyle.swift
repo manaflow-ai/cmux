@@ -24,14 +24,6 @@ enum HomeChiefPickerStyle: Int, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// The appearance Meet Chief draws in: the chat's own, or a fixed light or dark stage (the DEV bar), so both looks
-/// can be checked without changing the Mac's appearance.
-enum HomeChiefOnboardingStage: String, CaseIterable, Identifiable, Sendable {
-    case system, light, dark
-
-    var id: String { rawValue }
-}
-
 /// Whether this build shows Meet Chief's DEV bar: a Debug build or a tagged dev build, never a nightly or a release.
 enum HomeChiefOnboardingDev {
     @MainActor static let isEnabled: Bool = {

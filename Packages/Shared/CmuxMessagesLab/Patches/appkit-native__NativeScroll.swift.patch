@@ -9,10 +9,11 @@
  
      override init(frame: NSRect) {
          super.init(frame: frame)
-@@ -73,6 +75,36 @@
+@@ -72,7 +74,37 @@
+ 
      /// The shared window view's transcript list (a layer-only scroll view).
      var collection: UIScrollView? { demo?.collection }
- 
++
 +    /// cmux: a wheel or trackpad event over the transcript: true when the open thread view took it.
 +    /// While a thread or reply view is open, every wheel is the view's (it scrolls when taller than its
 +    /// space, MessagesWindowView.scrollThread) and the dimmed transcript under it never moves; with no
@@ -36,7 +37,7 @@
 +            return self.routeThreadWheel(e) ? nil : e
 +        }
 +    }
-+
+ 
 +    /// cmux: the event's view is this scroll view or one of its subviews.
 +    private func isUnderPointer(_ e: NSEvent) -> Bool {
 +        guard let frameView = window?.contentView?.superview else { return false }
@@ -66,14 +67,14 @@
          pushOffset()
 +        knownOrigin = clip.bounds.origin.y // cmux
      }
-+
+ 
 +    /// cmux: the offset the model last pushed and where AppKit left the clip for it, with the document and clip
 +    /// heights that decide that place. A push of the same offset into the same geometry, the clip still there, is no
 +    /// move: pinned to the bottom, the offset is past the document's end and AppKit stops the clip short of it, and
 +    /// each key set the origin again, marking the window's tracking areas dirty (a walk of every view in the next
 +    /// display; HomeKeyTranscriptSyncTests).
 +    private var pushed: (target: CGFloat, origin: CGFloat, document: CGFloat, clip: CGFloat)?
- 
++
      private func pushOffset() {
          guard let cv = collection else { return }
          let y = cv.contentOffset.y + shift
@@ -117,7 +118,7 @@
      }
  
      override func tile() {
-@@ -531,7 +595,10 @@
+@@ -531,10 +595,13 @@
          window?.firstResponder?.keyDown(with: event)
      }
      private func hostPoint(_ e: NSEvent) -> CGPoint { controller?.host.convert(e.locationInWindow, from: nil) ?? .zero }
@@ -128,7 +129,11 @@
 +    }
      override func mouseDragged(with event: NSEvent) { controller?.mouseDragged(at: hostPoint(event), event) }
      override func mouseUp(with event: NSEvent) { controller?.mouseUp(at: hostPoint(event), event) }
-     override func menu(for event: NSEvent) -> NSMenu? { controller?.menu(at: hostPoint(event)) }
+-    override func menu(for event: NSEvent) -> NSMenu? { controller?.menu(at: hostPoint(event)) }
++    override func menu(for event: NSEvent) -> NSMenu? { NSMenu.systemFree(controller?.menu(at: hostPoint(event))) }
+ }
+ 
+ /// The overlay scroller over a paged history: knob position and length come
 @@ -563,6 +630,29 @@
          get { super.knobProportion }
          set { super.knobProportion = fixed?.proportion ?? newValue }

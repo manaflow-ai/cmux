@@ -504,7 +504,28 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
 
     // MARK: Geometry
 
-    var anchorY: CGFloat { compose.anchorBase - (compose.fieldHeight - ComposeView.height(lines: 1, chips: false)) - rowsBottomInset }
+    var anchorY: CGFloat {
+        let base = compose.anchorBase - (compose.fieldHeight - ComposeView.height(lines: 1, chips: false)) - rowsBottomInset
+        // cmux: rows shorter than the pane rest under the header (`topAlignsShortRows`): the anchor is their own bottom.
+        return topAlignsShortRows ? min(base, rowsTopInset + model.total) : base
+    }
+    /// cmux: a conversation shorter than the pane rests under the header, not on the field (Meet Chief's rows are rows
+    /// of this list: a message sent under them lands there and moves none of them). false (Messages): on the field.
+    private(set) var topAlignsShortRows = false
+    /// cmux: sets ``topAlignsShortRows``; the rows take their new place at once.
+    func setTopAlignsShortRows(_ on: Bool) {
+        guard on != topAlignsShortRows else { return }
+        let anchor = visibleAnchor()
+        topAlignsShortRows = on
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layout.bottomPad = bounds.height - anchorY
+        _ = layout.rebaseIfNeeded()
+        layout.invalidateLayout()
+        restore(anchor)
+        updateThumb()
+        CATransaction.commit()
+    }
     /// cmux: room kept clear under the newest row (Home's toasts over the chat, PaneHost.extraRowsBottom): the
     /// rows' anchor rises by it. 0: none (Messages).
     private(set) var rowsBottomInset: CGFloat = 0

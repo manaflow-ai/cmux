@@ -261,13 +261,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         }
         // Meet Chief's Chief: its engine, the startup check (the daemon's harness health and model catalog: no Keychain
         // prompt, no chat turn), and the greeting it keeps as the chat's first messages once the person sends one.
-        let meetChief = HomeChiefOnboardingChief(source: control.engineSource(), catalog: { [weak services] () async -> CmuxNextDaemon.JSONValue? in
-            guard let services else { return nil }
-            return try? await services.agentHarnesses.models().daemonValue
-        }, health: { [weak services] () async -> [CmuxNextDaemon.JSONValue]? in
-            guard let services else { return nil }
-            return try? await services.agentHarnesses.health().map(\.daemonValue)
-        }, keep: { [weak service] texts in
+        let meetChief = HomeChiefOnboardingChief(source: control.engineSource(), keep: { [weak service] texts in
             guard let service, !service.isCloudConversation(id), let connection = service.chief.connection else { return }
             intro.markShown(.welcome, for: id)
             await ChiefWelcome.keepOnboarding(texts, in: id, source: service.homeSource, connection: connection)
@@ -275,10 +269,8 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             guard let service else { return .noConnection }
             return await service.renameChief(conversation: id.rawValue, to: name)
         })
-        meetChief.freshHealth = { [weak services] () async -> [CmuxNextDaemon.JSONValue]? in
-            guard let services else { return nil }
-            return try? await services.agentHarnesses.health(refresh: true).map(\.daemonValue)
-        }
+        // Its two daemon reads with their errors: a check that cannot run says why in the chat.
+        meetChief.probe = { [weak services] fresh in await services.flatMap(QuitAgents.environment)?.meetChiefProbe(fresh: fresh) ?? .unsupported }
         chiefOnboardingWatch = onboarding.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, registry: services.registry,
                                                  chief: meetChief, settings: { [weak services] in
             try? services?.settingsWindow.show(section: nil, focus: true, route: "#/settings/chief")

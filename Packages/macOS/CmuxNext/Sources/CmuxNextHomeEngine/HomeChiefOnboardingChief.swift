@@ -34,11 +34,14 @@ public final class HomeChiefOnboardingChief {
     public private(set) var renameFailed = false
     /// The permission mode picked inside a DEV preview: shown, never written; nil outside a preview.
     public var previewMode: ChiefPermissionMode?
-    /// The harness health read new, not the daemon's last answer: the person may have signed in since
-    /// (``refresh(fresh:)``). Nil reads the last answer.
-    @ObservationIgnored public var freshHealth: (@MainActor () async -> [JSONValue]?)?
-    /// A fresh check is under way: a second one waits for the next ask.
+    /// The startup check's two daemon reads with their errors (``HomeChiefOnboardingProbe``); `fresh` asks the daemon
+    /// to check the harnesses again, not for its last answer: the person may have signed in since
+    /// (``refresh(fresh:)``). Nil reads through `catalog` and `health`, which report no error.
+    @ObservationIgnored public var probe: (@MainActor (_ fresh: Bool) async -> HomeChiefOnboardingProbe)?
+    /// A fresh check is under way: a second one waits for the next ask, and the rows say so (`setup.rechecking`).
     @ObservationIgnored private var rechecking = false
+    /// When the DEV preview on screen was picked: its faults are dated then.
+    @ObservationIgnored private var simulatedAt = Date()
     @ObservationIgnored private let source: any HomeChiefEngineSource
     @ObservationIgnored private let catalogs: @MainActor () async -> JSONValue?
     @ObservationIgnored private let healths: @MainActor () async -> [JSONValue]?
@@ -101,37 +104,38 @@ public final class HomeChiefOnboardingChief {
     @discardableResult
     public func refresh(fresh: Bool = false) -> Task<Void, Never> {
         if fresh, rechecking, let check { return check }
-        let asksFresh = fresh && freshHealth != nil
-        if asksFresh { rechecking = true }
+        if fresh {
+            rechecking = true
+            show()
+        }
         let read = run { source async throws(HomeChiefEngineError) -> HomeChiefSnapshot in try await source.read() }
         // task-owner: one startup check (two daemon reads); ends with their answers
         let task = Task { [weak self] in
             guard let self else { return }
-            defer { if asksFresh { rechecking = false } }
-            let models = await catalogs()
-            let health: [JSONValue]?
-            if asksFresh, let freshHealth { health = await freshHealth() } else { health = await healths() }
+            let answer: HomeChiefOnboardingProbe
+            if let probe {
+                answer = await probe(fresh)
+            } else {
+                // No errors to report: a read that did not answer counts as a daemon without the call.
+                let models = await catalogs(), health = await healths()
+                answer = HomeChiefOnboardingProbe(health: health.map { .success($0) } ?? .failure(.unsupported),
+                                                  catalog: models.map { .success($0) } ?? .failure(.unsupported))
+            }
             await read.value
-            catalog = models ?? catalog
-            resolve(health)
+            if case .success(let models) = answer.catalog { catalog = models }
+            if fresh { rechecking = false }
+            resolve(answer)
         }
         check = task
         return task
     }
 
     /// Takes the check's answer: the default harness, written once where the person chose nothing yet.
-    private func resolve(_ health: [JSONValue]?) {
-        if let health {
-            let connections = Self.connections(health)
-            let winner = Self.winner(connections, catalog: catalog)
-            live = HomeChiefOnboardingSetup(phase: winner == nil ? .clean : .ready, connections: connections, winner: winner?.harness,
-                                            winnerModel: winner?.modelName, winnerModelID: winner?.model)
-            lastWinner = winner
-            if let winner { applyDefault(winner) }
-        } else {
-            // The check could not run (an older daemon): Chief says what its brain runs on, with no account line.
-            live = HomeChiefOnboardingSetup(phase: .ready, winner: liveHarness ?? ChiefBackend.claude.id)
-        }
+    private func resolve(_ answer: HomeChiefOnboardingProbe) {
+        let found = Self.setup(answer, catalog: catalog, running: liveHarness)
+        live = found.setup
+        lastWinner = found.winner
+        if let winner = found.winner { applyDefault(winner) }
         show()
     }
 
@@ -235,6 +239,7 @@ public final class HomeChiefOnboardingChief {
     /// only; `live` shows this Mac's own again.
     public func simulate(_ simulation: HomeChiefOnboardingSimulation) {
         self.simulation = simulation
+        simulatedAt = Date()
         simulated = Picks()
         previewMode = nil
         show()
@@ -309,18 +314,22 @@ public final class HomeChiefOnboardingChief {
 
     /// The harness Meet Chief shows: the preview's while one shows, else the brain's under the person's pick.
     private var currentHarness: String? {
-        simulation == .live ? liveHarness : simulated.harness ?? HomeChiefOnboardingPreview(simulation).harness
+        simulation == .live ? liveHarness : simulated.harness ?? HomeChiefOnboardingPreview(simulation, at: simulatedAt).harness
     }
 
     /// Shows the brain's last answer under the person's picks, or the DEV preview.
     private func show() {
         guard simulation == .live else {
-            let preview = HomeChiefOnboardingPreview(simulation)
-            setup = preview.setup
+            let preview = HomeChiefOnboardingPreview(simulation, at: simulatedAt)
+            var shown = preview.setup
+            shown.rechecking = rechecking
+            setup = shown
             engine = preview.engine(picks: simulated)
             return
         }
-        setup = live
+        var found = live
+        found.rechecking = rechecking && found.phase != .checking
+        setup = found
         engine = Self.engine(shown, picked: picked, catalog: catalog)
     }
 
