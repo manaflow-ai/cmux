@@ -34,9 +34,9 @@ function CheckIcon() {
   return (
     <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
       <path
-        d="M2.2 6.3 4.8 8.9 9.8 3.4"
+        d="M2.5 6.2 5 8.6l4.6-5.2"
         stroke="currentColor"
-        strokeWidth="1.5"
+        strokeWidth="1.6"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -46,8 +46,13 @@ function CheckIcon() {
 
 function StarOutline() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-      <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -89,13 +94,13 @@ export function ModelPickerPopover({
       render: () => (
         <span className="mp-avatar-wrap">
           <span className="mp-avatar-disc">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#18181b" strokeWidth="2.1" aria-hidden="true">
-              <circle cx="12" cy="8.5" r="3.5" />
-              <path d="M5.5 19.5c1.5-3.4 4.2-4.8 6.5-4.8s5 1.4 6.5 4.8" strokeLinecap="round" />
+            <svg width="13.44" height="13.44" viewBox="0 0 12 12" fill="none" stroke="#0e0e10" strokeWidth="1.1" aria-hidden="true">
+              <circle cx="6" cy="4.2" r="2.1" />
+              <path d="M2.2 10.6c.6-2 2-3 3.8-3s3.2 1 3.8 3" strokeLinecap="round" />
             </svg>
           </span>
           <span className="mp-avatar-badge">
-            <ClaudeMark size={8} />
+            <ClaudeMark size={9} />
           </span>
         </span>
       ),
@@ -108,27 +113,27 @@ export function ModelPickerPopover({
     {
       id: "claude",
       label: "Claude",
-      render: () => <ClaudeMark size={15} />,
+      render: () => <ClaudeMark size={16} />,
     },
     {
       id: "openai",
       label: "OpenAI",
-      render: () => <OpenAIMark size={15} />,
+      render: () => <OpenAIMark size={16} />,
     },
     {
       id: "gemini",
       label: "Gemini",
-      render: () => <GeminiMark size={15} idSuffix="mp" />,
+      render: () => <GeminiMark size={16} idSuffix="mp" />,
     },
     {
       id: "opencode",
       label: "OpenCode",
-      render: () => <OpenCodeMark size={14} />,
+      render: () => <OpenCodeMark size={16} />,
     },
     {
       id: "copilot",
       label: "Copilot",
-      render: () => <CopilotMark size={15} />,
+      render: () => <CopilotMark size={16} />,
     },
   ];
 
@@ -141,7 +146,7 @@ export function ModelPickerPopover({
     >
       {/* Column 1: Left provider icon rail */}
       <div className="mp-rail" role="tablist" aria-label="Providers">
-        {railItems.map((item) => (
+        {railItems.map((item, index) => (
           <button
             key={item.id}
             type="button"
@@ -149,7 +154,7 @@ export function ModelPickerPopover({
             aria-selected={provider === item.id}
             aria-label={item.label}
             title={item.label}
-            className={`mp-rail-btn${provider === item.id ? " on" : ""}`}
+            className={`mp-rail-btn${provider === item.id ? " on" : ""}${index === 0 ? " mp-rail-corner" : ""}`}
             data-tour={`mp-provider-${item.id}`}
             onClick={() => {
               setLocalProvider(item.id);
@@ -164,7 +169,7 @@ export function ModelPickerPopover({
       {/* Column 2: Search + Model rows */}
       <div className="mp-mid">
         <div className="mp-search">
-          <Search size={13} strokeWidth={1.8} className="mp-search-ic" />
+          <Search size={14} strokeWidth={1.6} className="mp-search-ic" />
           <div className="mp-search-input-wrap">
             {!query && <span className="nt-amber-caret mp-caret" aria-hidden="true" />}
             <input
