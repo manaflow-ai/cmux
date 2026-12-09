@@ -28,6 +28,7 @@ cmux-error-journal = { path = "../cmux-error-journal" }
 # The feed push rules (src/feed_push.rs: `feed_push_*`), shared with the phones.
 cmux-feed-push-core = { path = "../cmux-feed-push-core" }
 cmux-focus-core = { path = "../cmux-focus-core" }
+cmux-hang-report = { path = "../cmux-hang-report" }
 cmux-imessage = { path = "../cmux-imessage" }
 cmux-layout-reducer = { path = "../cmux-layout-reducer" }
 cmux-mobile-host-core = { path = "../cmux-mobile-host-core" }
