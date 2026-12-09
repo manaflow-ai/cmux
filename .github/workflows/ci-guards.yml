@@ -1658,6 +1658,10 @@ jobs:
         if: ${{ matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_testflight_external_distribution.py
 
+      - name: Validate TestFlight internal group assign retries NOT_FOUND
+        if: ${{ matrix.group == 'release-ios' }}
+        run: python3 tests/test_asc_assign_group_retries_not_found.py
+
       - name: Validate iOS App Store lane identity
         if: ${{ matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_appstore_lane_identity.py

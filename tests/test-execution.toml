@@ -2771,3 +2771,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_netem_route_owned.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_asc_assign_group_retries_not_found.py"
+lane = "linux-guard"
