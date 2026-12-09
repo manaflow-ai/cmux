@@ -173,4 +173,34 @@ slot user's own GUI session, never the person's screens.
 
 ## Measured
 
-Pending: filled in by the PR that ships this, from cmux35 (15 cores, 24 GB).
+On the first slot's Mac, a 15-core fleet Mac (24 GB) that also runs CI, on 2026-12-08. Its 1-minute load ran
+from 13 to 148 during these runs.
+
+**Before: keep-warm on the old rules** (`history.jsonl` and `keep-warm.log`, 12 runs). It built the exact tip,
+with daemons from source because `local` stuck, under `taskpolicy -b`:
+
+| | runs | total | daemons phase (cargo) |
+|---|---|---|---|
+| ok | 7 | 1795 to 3831 s (median 2688 s) | 307 to 1746 s |
+| failed | 5 | 296 to 3604 s | 218 to 2900 s; 3 Xcode build-service crashes, 1 acpmux compile error, 1 `cargo build` 3600 s timeout |
+
+A fleet DEV build per change is about 30 minutes (`cmux-ci build`, artifact, side instance). PR push to CI
+verdict ran p50 26.2 min and p95 29.5 min that day.
+
+**After: latest-ish** (`refresh`, newest published tree):
+
+| step | seconds |
+|---|---|
+| resolve the target (`resolve-newest-published` in the no-file worktree) | 15 to 57 |
+| daemons (the published artifact, no cargo) | 1.7 |
+| first build after the seat sat 22 h behind (load about 100) | 2500 (BUILD SUCCEEDED, then hung in reload.sh's live code relink waiting on its own tag lock; fixed in the reload PR) |
+| next incremental build + relaunch, health ok | 291 (build 244, relaunch 45) |
+
+**Cadence.** `feat-cmux-next` took 450 commits in 24 h (about 19 an hour; 117 touched cmux-tui). The newest
+published tree trailed the tip by 7 to 27 commits (0 to 1 h). Following the exact tip would mean a cargo build on
+most moves and a rebuild every few minutes, so the slot follows the newest published tree instead. keep-warm checks
+every 10 minutes while the slot is idle. An incremental rebuild at rest is about 5 minutes, so an idle slot trails
+latest-ish by at most about 15 minutes and costs no cargo.
+
+**Lease-to-first-pixel and edit-to-pixel (Swift, web):** not measured yet. The slot's Mac was reserved for another
+lane mid-run (the fleet's owner-only hosts), so `lease` and `push` could not run there.

@@ -1589,7 +1589,9 @@ def refresh_slot(p, state, exact_tip: bool, owner: str) -> dict:
     if not sha or sha == state.get("built_sha"):
         return {"slot": slot, "skipped": "at latest-ish", **target}
     # A target that already failed here fails again: retrying it every 10 minutes only adds incremental sessions.
-    if (state.get("last") or {}).get("sha") == sha and (state.get("last") or {}).get("ok") is False:
+    # An asked-for `refresh` tries again.
+    if owner == KEEP_WARM_OWNER and (state.get("last") or {}).get("sha") == sha and \
+            (state.get("last") or {}).get("ok") is False:
         return {"slot": slot, "skipped": "target failed here", **target}
     os.environ.pop("LOOP_BACKGROUND", None)
     res = remote_apply(argparse.Namespace(slot=slot, sha=sha, fetch=None, want_sha=None, branch=BASE_BRANCH,
