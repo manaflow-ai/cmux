@@ -551,7 +551,7 @@ jobs:
         id: app-input-digest
         if: ${{ !cancelled() && steps.decide.outputs.head_sha != '' }}
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 2
         env:
           HEAD_SHA: ${{ steps.decide.outputs.head_sha }}
           PUBLISHED_SHA: ${{ steps.decide.outputs.published_sha }}
