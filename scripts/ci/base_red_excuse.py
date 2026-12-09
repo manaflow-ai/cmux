@@ -4805,6 +4805,11 @@ def merge_train_verdict(repo: str, sha: str, github) -> str:
 # cannot see a red the job never reached: a job whose red format or lint step skipped a later vet, test, build or
 # compile step is refused, naming them; its fix is the base's format red, or a workflow whose format step continues
 # on error so the rest still run (hq build-fleet-go.yml's does). Handbook: judged-job-skipped-behind-a-red-it-needs.
+# A job that went on past its red lint is not that (2026-12-09, cmux-infra#2998 at db6b2351): 'tests' failed
+# 'ws-check lint and ratchet sweeps' and then ran 'moved tools' tests' and 'Run each changed test file', while two
+# 'Run the changed Rust crate's tests' steps were skipped by their own `if:` (no crate changed). Those skips were
+# read as hidden by the red and the PR was refused for steps that had no reason to run. When any checking step ran
+# after the red, the job did not stop at it, and its skipped steps are not the red's.
 FORMAT_STEP = re.compile(r"(?:go ?fmt|rustfmt|cargo fmt|swift-?format|prettier|black|ruff format|clang-format|"
                          r"\bfmt|\bformat(?:ting)?|\blint)\b", re.IGNORECASE)
 CHECKING_STEP = re.compile(r"\b(?:vet|tests?|build|compile|clippy|check)\b", re.IGNORECASE)
@@ -4820,7 +4825,11 @@ def format_red_hid_steps(name: str, job: dict) -> str | None:
     first = next((index for index, step in enumerate(steps) if step.get("conclusion") == "failure"), None)
     if first is None or not FORMAT_STEP.search(steps[first].get("name") or ""):  # step-name: classify
         return None
-    hidden = [step.get("name") or "" for step in steps[first + 1:]  # step-name: display
+    later = steps[first + 1:]
+    if any(step.get("conclusion") in ("success", "failure") and CHECKING_STEP.search(step.get("name") or "")  # step-name: classify
+           for step in later):
+        return None  # a checking step ran after the red: the job went on, and a skip is its own `if:`, not the red's
+    hidden = [step.get("name") or "" for step in later  # step-name: display
               if step.get("conclusion") == "skipped" and CHECKING_STEP.search(step.get("name") or "")]  # step-name: classify
     if not hidden:
         return None

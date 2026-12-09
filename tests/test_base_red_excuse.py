@@ -20325,6 +20325,25 @@ class FormatRedHidSteps(unittest.TestCase):
         steps = [("Checkout", "success"), ("go test", "success"), ("gofmt", "failure"), ("Post Checkout", "success")]
         self.assertIsNone(excuse.format_red_hid_steps("go vet + go test", self.job(steps)))
 
+    def test_a_job_that_ran_its_tests_after_the_red_lint_hid_nothing(self):
+        # cmux-infra#2998 at db6b2351, run 48243548298: the sweeps step failed, the job went on and ran its tests,
+        # and the two Rust crate steps were skipped by their own `if:` (no crate changed).
+        steps = [("Set up job", "success"), ("Run actions/checkout@v4", "success"),
+                 ("ws-check lint and ratchet sweeps on what this change brings (tools/ws_check_lints.py)", "failure"),
+                 ("ws-check lint and ratchet sweeps over the whole tree on main (tools/ws_check_lints.py --whole-tree)",
+                  "success"),
+                 ("moved tools' tests", "success"), ("release scripts parse", "success"),
+                 ("Run each changed test file", "success"),
+                 ("Run the changed Rust crate's tests (flyweight-run)", "skipped"),
+                 ("Run the changed Rust crate's tests (cmux-ci-hook)", "skipped"),
+                 ("Post Run actions/checkout@v4", "success"), ("Complete job", "success")]
+        self.assertIsNone(excuse.format_red_hid_steps("tests", self.job(steps)))
+
+    def test_an_always_step_after_the_red_does_not_unhide_the_skipped_tests(self):
+        steps = list(self.STEPS_49911)
+        steps.insert(-4, ("upload the gofmt diff", "success"))
+        self.assertIsNotNone(excuse.format_red_hid_steps("go vet + go test", self.job(steps)))
+
 
 if __name__ == "__main__":
     unittest.main()
