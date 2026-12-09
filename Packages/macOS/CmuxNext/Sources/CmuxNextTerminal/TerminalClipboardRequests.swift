@@ -247,7 +247,7 @@ final class TerminalClipboardRequests {
             buttons: [
                 CmuxDialogButton(id: "deny", title: String(localized: "terminal.clipboard.deny", defaultValue: "Deny", bundle: .localizedModule), role: .cancel),
                 CmuxDialogButton(id: "allow", title: String(localized: "terminal.clipboard.allow", defaultValue: "Allow", bundle: .localizedModule),
-                                 role: .default),
+                                 role: kind == .paste ? .default : .normal),
             ],
             identifier: "cmux.dialog.terminalClipboard")
     }

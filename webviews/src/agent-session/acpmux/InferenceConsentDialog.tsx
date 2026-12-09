@@ -31,7 +31,6 @@ export function InferenceConsentDialog({
 }) {
   const t = useT();
   const notNow = useRef<HTMLButtonElement | null>(null);
-  const agreeButton = useRef<HTMLButtonElement | null>(null);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(failedBefore);
   const agree = () => {
@@ -53,7 +52,7 @@ export function InferenceConsentDialog({
       onOpenChange={(open) => {
         if (!open && !pending) onClose();
       }}
-      initialFocus={view.canAgree ? agreeButton : notNow}
+      initialFocus={notNow}
       className="ui-glass ui-glass-floats acpmux-inference-consent"
     >
       <DialogTitle>
@@ -99,8 +98,9 @@ export function InferenceConsentDialog({
       {view.team === "admin_enables" && <p data-testid="inference-consent-team">{t("inferenceConsent.teamAdmin")}</p>}
       {failed && <p role="alert">{t("inferenceConsent.failed")}</p>}
       <div className="acpmux-inference-consent-actions">
+        {/* Return presses "Not now": agreeing is never a key's default. */}
         <DialogButton
-          dialogKey="escape"
+          dialogKey="return"
           className="ui-button ui-btn"
           data-variant="subtle"
           data-size="md"
@@ -112,11 +112,10 @@ export function InferenceConsentDialog({
           {t(warn ? "inferenceConsent.keepZdr" : "inferenceConsent.notNow")}
         </DialogButton>
         <DialogButton
-          dialogKey={view.canAgree ? "return" : null}
+          dialogKey={null}
           className="ui-button ui-btn"
           data-variant="solid"
           data-size="md"
-          ref={agreeButton}
           onClick={agree}
           disabled={pending || !view.canAgree}
           title={view.canAgree ? undefined : t("inferenceConsent.teamAsk")}

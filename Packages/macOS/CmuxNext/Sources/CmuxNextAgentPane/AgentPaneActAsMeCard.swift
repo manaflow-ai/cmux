@@ -24,8 +24,6 @@ public final class AgentPaneActAsMeCard: CmuxFloatingDialogPanel {
     private var personDown: (event: NSEvent, allow: NSControl)?
     /// The last mouse-up that answered Allow: each click answers once.
     private var spentUp: (number: Int, time: TimeInterval)?
-    /// The last Return key-down that answered Allow: each key press answers once.
-    private var spentKey: (time: TimeInterval, keyCode: UInt16)?
     /// When ``show()`` put the card up (the events' clock, the system uptime); nil until it shows.
     var shownAt: TimeInterval?
     /// How long after the card shows a mouse-down on Allow is ignored: the card appears when an agent's Send
@@ -58,30 +56,10 @@ public final class AgentPaneActAsMeCard: CmuxFloatingDialogPanel {
         case .leftMouseUp:
             body()
             endClick(event)
-        case .keyDown:
-            personDown = nil
-            if takePersonReturn(event) {
-                grant.turnOn(.init())
-                hide()
-                return
-            }
-            body()
         default:
             personDown = nil
             body()
         }
-    }
-
-    /// SECURITY: hardware Return/Keypad Enter confirms Allow once armed and verified by ``isPersonEvent``.
-    private func takePersonReturn(_ event: NSEvent) -> Bool {
-        guard !grant.isOn, let allow = content.allow, allow.isEnabled,
-              event.type == .keyDown, !event.isARepeat, [36, 76].contains(event.keyCode) else { return false }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard flags.isDisjoint(with: [.option, .control]) else { return false }
-        guard event.windowNumber == windowNumber, isArmed(at: event.timestamp), isPersonEvent(event) else { return false }
-        if let spent = spentKey, spent.time == event.timestamp, spent.keyCode == event.keyCode { return false }
-        spentKey = (event.timestamp, event.keyCode)
-        return true
     }
 
     /// SECURITY: Allow turns the grant on here, from the person's click itself, never from the button's action.
@@ -114,8 +92,6 @@ public final class AgentPaneActAsMeCard: CmuxFloatingDialogPanel {
     /// Shows the card (the cmux dialog card at the top right of the screen) with the grant's current state.
     public func show() {
         shownAt = ProcessInfo.processInfo.systemUptime
-        spentKey = nil
-        takesKeyboardOnShow = NSApp.isActive
         content.rebuild()
         present(content)
     }

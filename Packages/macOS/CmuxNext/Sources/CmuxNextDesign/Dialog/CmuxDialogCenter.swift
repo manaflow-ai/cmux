@@ -47,9 +47,6 @@ public final class CmuxDialogCenter {
     public var host: any CmuxDialogHosting {
         didSet { rehost(from: oldValue) }
     }
-    /// Whether an event is the person's own hardware HID input (wired to `PersonInputCheck` in the app),
-    /// enabling hardware Return on ``CmuxDialogButton/personOnly`` consent dialogs while keeping posted input blocked.
-    public var isPersonEvent: @MainActor (NSEvent) -> Bool = { _ in false }
     private var entries: [Int: Entry] = [:]
     private var queue = CmuxDialogQueue<ScopeKey>()
     private var nextID = 1
@@ -256,7 +253,6 @@ public final class CmuxDialogCenter {
             return
         }
         let dialog = CmuxDialogPresentation(id: id, spec: entry.spec, activeLook: scope.window?.backdropActiveLook)
-        dialog.isPersonEvent = isPersonEvent
         dialog.onPress = { [weak self, weak dialog] button in
             guard let self, let dialog else { return }
             self.cardPressed(dialog, button: button)

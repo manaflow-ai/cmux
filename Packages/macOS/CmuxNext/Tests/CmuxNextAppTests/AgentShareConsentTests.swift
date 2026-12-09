@@ -99,11 +99,11 @@ struct AgentShareConsentTests {
         #expect(ask.lines.count == 2)
     }
 
-    /// The sheet is a cmux dialog whose Allow is the Return default while remaining userOnly for automation.
-    @Test func theSheetsAllowIsTheReturnDefaultAndUserOnlyForAutomation() {
+    /// The sheet is a cmux dialog whose Return presses nothing: Allow is a deliberate click.
+    @Test func theSheetsAllowIsNotTheReturnKey() {
         let spec = AgentShareConsentSheet.spec(AgentShareConsentAsk(chat: "Fix the build", ttlSecs: nil, uses: nil))
         #expect(spec.buttons.map(\.id) == ["cancel", "allow"])
-        #expect(spec.buttons.last?.role == .default)
+        #expect(spec.buttons.allSatisfy { $0.role != .default })
         // The debug socket's dialog press never answers it: the asking script cannot approve its own link.
         #expect(spec.identifier == AgentShareConsentSheet.identifier)
         #expect(DebugDialog.userOnly.contains(AgentShareConsentSheet.identifier))

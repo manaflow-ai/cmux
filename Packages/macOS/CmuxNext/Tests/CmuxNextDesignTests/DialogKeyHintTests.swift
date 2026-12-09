@@ -100,29 +100,6 @@ import Testing
         #expect(pressed == ["delete"])
     }
 
-    /// Person-only consent dialogs show the Return hint, ignore synthetic Return, and confirm on verified hardware Return.
-    @Test func personOnlyDialogConfirmsOnVerifiedHardwareReturnOnly() throws {
-        let spec = CmuxDialogSpec(title: "Allow access?", buttons: [
-            .cancel(),
-            CmuxDialogButton(id: "allow", title: "Allow", role: .default, personOnly: true),
-        ])
-        let dialog = CmuxDialogPresentation(id: 3, spec: spec, activeLook: nil)
-        #expect(dialog.hint(for: spec.buttons[1]) == .return)
-        var pressed: [String] = []
-        dialog.onPress = { pressed.append($0) }
-        #expect(!dialog.handle(.return, modifiers: []))
-        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                                                  timestamp: ProcessInfo.processInfo.systemUptime + 10,
-                                                  windowNumber: 0, context: nil, characters: "\r",
-                                                  charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
-        dialog.isPersonEvent = { _ in false }
-        #expect(!dialog.handle(event))
-        #expect(pressed.isEmpty)
-        dialog.isPersonEvent = { _ in true }
-        #expect(dialog.handle(event))
-        #expect(pressed == ["allow"])
-    }
-
     /// Leo 2026-11-22: "this command palette's icons are really bad and not even properly depicting the keys".
     /// A keycap prints a named key as the Mac keyboard does, keeps modifiers and other keys as they are, and a
     /// chord splits into its strokes.

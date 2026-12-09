@@ -156,8 +156,6 @@ final class ApprovalPanel: NSPanel {
     private var lastDown: TimeInterval?
     /// The person's mouse-down on an Allow, held until its click ends.
     private var held: (event: NSEvent, button: ApprovalButton, choice: ApprovalChoice)?
-    /// The last hardware Return key-down that answered Allow: each key press answers once.
-    private var spentKey: (time: TimeInterval, keyCode: UInt16)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -166,7 +164,6 @@ final class ApprovalPanel: NSPanel {
     func shown(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         shownAt = uptime
         held = nil
-        spentKey = nil
     }
 
     override func sendEvent(_ event: NSEvent) {
@@ -196,31 +193,10 @@ final class ApprovalPanel: NSPanel {
         case .leftMouseUp:
             body()
             endClick(event)
-        case .keyDown:
-            held = nil
-            if let choice = takePersonReturn(event) {
-                onAllow(choice)
-                return
-            }
-            body()
         default:
             held = nil
             body()
         }
-    }
-
-    private func takePersonReturn(_ event: NSEvent) -> ApprovalChoice? {
-        guard event.type == .keyDown, !event.isARepeat, [36, 76].contains(event.keyCode) else { return nil }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard flags.isDisjoint(with: [.option, .control]) else { return nil }
-        guard event.windowNumber == windowNumber, isPersonEvent(event) else { return nil }
-        let delay = NSEvent.doubleClickInterval
-        guard event.timestamp >= shownAt + delay, lastDown.map({ event.timestamp >= $0 + delay }) ?? true else { return nil }
-        if let spent = spentKey, spent.time == event.timestamp, spent.keyCode == event.keyCode { return nil }
-        guard let view = contentView as? ApprovalView,
-              let (_, choice) = view.allows.first(where: { $0.0.isEnabled }) else { return nil }
-        spentKey = (event.timestamp, event.keyCode)
-        return choice
     }
 
     private func allow(at event: NSEvent) -> (ApprovalButton, ApprovalChoice)? {

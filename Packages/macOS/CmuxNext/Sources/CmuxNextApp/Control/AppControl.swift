@@ -81,7 +81,6 @@ final class AppControl {
     }
 
     func start(registry: ActionRegistry, settings: SettingsController, launch: LaunchIdentity, services: AppServices, afterFirstFrame: @escaping @MainActor () async -> Void) async throws {
-        CmuxDialogCenter.shared.isPersonEvent = { [weak input = services.personInput] in input?.isPerson($0) ?? false }
         await settings.waitForLoad(atLeast: 1)
         let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: .forNightly(launch: launch, auth: services.cloud.auth) { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") }); DebugTimings.markLaunch("control.socket_bound")
         self.service = service; DebugTimings.markLaunch("control.socket_bound")

@@ -71,7 +71,6 @@ final class CookieImportConsentPanel {
         panel.contentView = makeContent()
         panel.allow = { [weak self] in self?.allowButton }
         panel.onPersonAllow = { [weak self] in self?.answer(.allow) }
-        panel.onCancel = { [weak self] in self?.answer(.deny) }
     }
 
     /// Shows the panel on `window` and returns the person's answer (Deny on close or after ``limit``).
@@ -133,8 +132,8 @@ final class CookieImportConsentPanel {
         let deny = CmuxDialogButtonView(standalone: CmuxDialogButton(id: "deny", title: CookieImportStrings.deny, role: .cancel),
                                         target: self, action: #selector(deny))
         deny.setAccessibilityIdentifier(Self.accessibilityID + ".deny")
-        // The default look with Return hint: hardware Return or click confirms Allow (``CmuxDialogPersonClick``).
-        let allow = CmuxDialogButtonView(CmuxDialogButton(id: "allow", title: CookieImportStrings.allow, role: .default), hint: .return,
+        // The default look with no key: a consent prompt never allows on Return (dialog-key-hints-AUDIT.md).
+        let allow = CmuxDialogButtonView(CmuxDialogButton(id: "allow", title: CookieImportStrings.allow, role: .default), hint: nil,
                                          target: self, action: #selector(allowPressed))
         allow.setAccessibilityIdentifier(Self.accessibilityID + ".allow")
         allowButton = allow
@@ -220,7 +219,6 @@ final class CookieImportConsentPanel {
         window.themeScope.adopt(panel)
         place()
         panel.arm()
-        if NSApp.isActive { FocusRoute(.system, "cookie import consent panel takes Return").makeKey(panel) }
         // Draws the person's eye without activating cmux (a Dock bounce while another app is in front).
         NSApp.requestUserAttention(.informationalRequest)
         let center = NotificationCenter.default
@@ -273,23 +271,13 @@ final class CookieImportConsentWindow: NSPanel {
     let personClick = CmuxDialogPersonClick(activationDelay: NSEvent.doubleClickInterval)
     /// The Allow button shown now (nil when none).
     var allow: @MainActor () -> NSControl? = { nil }
-    /// Runs once per click or hardware Return of the person's on Allow.
+    /// Runs once per click of the person's on Allow.
     var onPersonAllow: @MainActor () -> Void = {}
-    /// Runs when Escape cancels the panel.
-    var onCancel: @MainActor () -> Void = {}
 
     /// The frame the guard was last armed for.
     private var armedFrame: NSRect?
 
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-
-    override func cancelOperation(_ sender: Any?) { onCancel() }
-
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown, !isKeyWindow {
-            FocusRoute(.person, "click into cookie import consent panel gives it the keyboard").makeKey(self)
-        }
         dispatch(event) { super.sendEvent(event) }
     }
 
@@ -304,7 +292,7 @@ final class CookieImportConsentWindow: NSPanel {
     /// mouse-down on a panel that moved since it was armed (an Accessibility client set its position) arms
     /// it again at that click, so that click is not taken.
     func dispatch(_ event: NSEvent, _ body: () -> Void) {
-        if (event.type == .leftMouseDown || event.type == .keyDown), frame != armedFrame {
+        if event.type == .leftMouseDown, frame != armedFrame {
             armedFrame = frame
             personClick.shown(at: event.timestamp)
         }

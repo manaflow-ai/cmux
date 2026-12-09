@@ -140,26 +140,13 @@ public final class CmuxDialogPresentation {
     /// How long before the dialog showed a typed Return is still type-ahead (a close question's daemon read takes well under it).
     public static let typeAheadWindow: TimeInterval = 10
 
-    /// Whether an event is the person's own hardware HID input (``CmuxDialogCenter/isPersonEvent``): gates
-    /// keyboard Return on ``CmuxDialogButton/personOnly`` consent buttons so real hardware Enter confirms
-    /// while posted/synthetic keys remain blocked.
-    public var isPersonEvent: @MainActor (NSEvent) -> Bool = { _ in false }
-
     /// Runs the person's key-down `event` against this dialog (the card's keyboard, a key that missed it); true when
     /// the dialog used it. A typed-ahead Return (``isTypedAheadReturn(_:)``) is taken and presses nothing.
     @discardableResult
     public func handle(_ event: NSEvent) -> Bool {
         if isTypedAheadReturn(event) { return true }
         guard let key = Self.key(event) else { return false }
-        let modifiers = Self.modifiers(event)
-        if handle(key, modifiers: modifiers) { return true }
-        if key == .return, modifiers.isDisjoint(with: [.option, .control]),
-           let button = spec.personReturnButton, isPersonEvent(event),
-           event.timestamp == 0 || event.timestamp >= shownAt + NSEvent.doubleClickInterval {
-            press(button.id)
-            return true
-        }
-        return false
+        return handle(key, modifiers: Self.modifiers(event))
     }
 
     /// Runs `key` against this dialog; true when the dialog used it.
@@ -186,7 +173,7 @@ public final class CmuxDialogPresentation {
     public func hint(for button: CmuxDialogButton) -> CmuxDialogKeyHint? {
         if let hint = DialogWireButtonInSpec(button, spec).hint("dialog.shownHint") { return hint }
         guard spec.layout != .safeDefault else { return nil }
-        if spec.returnButton?.id == button.id || spec.personReturnButton?.id == button.id { return .return }
+        if spec.returnButton?.id == button.id { return .return }
         return nil
     }
 

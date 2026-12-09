@@ -21,9 +21,9 @@ import Testing
     }
 
     @Test(arguments: [TerminalClipboardRequestKind.osc52Read, .osc52Write])
-    func aProgramsClipboardRequestAllowsOnReturnAndDeniesOnEscape(_ kind: TerminalClipboardRequestKind) {
+    func aProgramsClipboardRequestHasNoReturnKey(_ kind: TerminalClipboardRequestKind) {
         let spec = TerminalClipboardRequests.spec(for: kind, preview: Self.text)
-        #expect(CmuxDialogKeys.action(for: .return, modifiers: [], in: spec) == .press("allow"))
+        #expect(CmuxDialogKeys.action(for: .return, modifiers: [], in: spec) == nil)
         #expect(CmuxDialogKeys.action(for: .escape, modifiers: [], in: spec) == .press("deny"))
     }
 }
