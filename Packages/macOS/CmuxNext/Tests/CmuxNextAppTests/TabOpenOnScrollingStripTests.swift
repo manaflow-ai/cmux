@@ -70,8 +70,10 @@ import Testing
         try #require(strip.result.isOverflowing, "SETUP: \(count) tabs do not overflow the strip (\(strip.viewportWidth) pt)")
         try #require(TabCloseMotionTests.moveKeys(strip).isEmpty, "SETUP: a strip move runs before the add")
         let frame = try #require(strip.cells[id], "SETUP: the selected tab has no cell").frame
-        try #require(frame.minX >= strip.scrollMapping.band - edge && frame.maxX <= strip.viewportWidth + edge,
-                     "SETUP: the selected tab (\(frame)) is not in view (\(strip.scrollMapping.band) to \(strip.viewportWidth))")
+        // Conditions joined by `&&` stand outside the macros in this file: one inside `#require` beside one outside
+        // it in the same closure does not compile (the compiler names both autoclosures alike).
+        let selectedInView = frame.minX >= strip.scrollMapping.band - edge && frame.maxX <= strip.viewportWidth + edge
+        try #require(selectedInView, "SETUP: the selected tab (\(frame)) is not in view (\(strip.scrollMapping.band) to \(strip.viewportWidth))")
         return rig
     }
 
@@ -111,8 +113,8 @@ import Testing
             try #require(abs(strip.scrollOffset - offset) > 0.5, "SETUP: the strip did not have to scroll for the new tab (offset \(offset))")
             let cell = try #require(strip.cells[id], "the new tab has no cell")
             let place = cell.frame, low = strip.scrollMapping.band, high = strip.viewportWidth
-            try #require(place.width > 20 && place.minX >= low - Self.edge && place.maxX <= high + Self.edge,
-                         "SETUP: the new tab's place (\(place)) is not in view (\(low) to \(high))")
+            let placeInView = place.width > 20 && place.minX >= low - Self.edge && place.maxX <= high + Self.edge
+            try #require(placeInView, "SETUP: the new tab's place (\(place)) is not in view (\(low) to \(high))")
 
             // Every tick: the new tab at its place, full width, inside the strip's visible bounds.
             let ticks = try Self.ticks(from: begin)
@@ -185,9 +187,10 @@ import Testing
             #expect(off.isEmpty, "the second add (its place \(place.minX), \(place.width) pt wide, view \(low) to \(high)) is wrong on \(off.count) ticks:\n\(off.joined(separator: "\n"))")
             let slot = first.frame, end = try #require(ticks.last)
             let rest = TabCloseMotionTests.shown(first, at: end)
-            #expect(slot.width > 20 && abs(slot.maxX - place.minX) <= Self.edge, "the first new tab's slot is \(slot): want it ending where the second starts (\(place.minX))")
-            #expect(abs(rest.x - slot.minX) <= Self.edge && abs(rest.width - slot.width) <= Self.edge,
-                    "the first new tab ends the slide at \(rest.x), \(rest.width) pt wide: its slot is \(slot)")
+            let slotMeets = slot.width > 20 && abs(slot.maxX - place.minX) <= Self.edge
+            #expect(slotMeets, "the first new tab's slot is \(slot): want it ending where the second starts (\(place.minX))")
+            let atRest = abs(rest.x - slot.minX) <= Self.edge && abs(rest.width - slot.width) <= Self.edge
+            #expect(atRest, "the first new tab ends the slide at \(rest.x), \(rest.width) pt wide: its slot is \(slot)")
         }
     }
 }
