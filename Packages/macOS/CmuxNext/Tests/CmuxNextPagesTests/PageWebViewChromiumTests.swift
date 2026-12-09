@@ -30,6 +30,7 @@ struct PageWebViewChromiumTests {
         await view.chromiumStart?.value
         let page = try #require(hosting.made.first)
         let bridge = try #require(view.chromiumSession?.bridge)
+        let dispatch = try #require(bridge.onMessage)
         let target = try #require(URL(string: "https://example.com/linked"))
         let body = ["url": target.absoluteString]
         var opened: [URL] = []
@@ -37,11 +38,15 @@ struct PageWebViewChromiumTests {
 
         page.senderURL = "https://other.example/"
         let foreignProcessed: Bool? = await PageTestWait.value("foreign page message") { done in
-            bridge.onFirstMessage = { done(true) }
+            bridge.onMessage = { message, name, body in
+                dispatch(message, name, body)
+                done(true)
+            }
             page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
                 "name": PageChromiumDocumentScripts.navigateHandler, "body": body,
             ], context: 91)))
         }
+        bridge.onMessage = dispatch
         #expect(foreignProcessed == true)
         #expect(opened.isEmpty)
 
