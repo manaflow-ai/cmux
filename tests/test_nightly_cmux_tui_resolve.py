@@ -327,6 +327,15 @@ for line in blocks.get("build-nightly-app", "").splitlines():
     if "key: xcode-compilation-release-" in line:
         check(line.rstrip().endswith(BUILD_SHA), f"build-nightly-app cache key must use build_sha: {line.strip()}")
 
+# Detector: tree publish latency vs the nightly's 30 min wait. A cmux-tui tree takes 85-130 min to
+# publish while ~40 commits land an hour, so the newest published tree is 60-100 commits back. A
+# search window under 300 falls through to waiting for the tip's own tree and fails at 1799s.
+windows = re.findall(r'CMUX_TUI_TREE_SEARCH_COMMITS: "(\d+)"', text)
+check(len(windows) >= 2, "both nightly resolver steps must set CMUX_TUI_TREE_SEARCH_COMMITS")
+check(all(int(w) >= 300 for w in windows),
+      f"CMUX_TUI_TREE_SEARCH_COMMITS must be >= 300 (tree publish ~85-130 min vs the 30 min wait): {windows}")
+check(len(set(windows)) <= 1, f"the nightly resolver steps must agree on the search window: {windows}")
+
 test = ROOT / "scripts/cmux-next/tests/pin-cmux-tui-resolve-newest.test.sh"
 result = subprocess.run(["bash", str(test)], capture_output=True, text=True)
 check(result.returncode == 0, f"{test.name} failed:\n{result.stdout}{result.stderr}")

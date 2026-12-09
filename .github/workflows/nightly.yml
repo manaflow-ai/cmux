@@ -2563,7 +2563,11 @@ jobs:
           TIP_SHA: ${{ needs.decide.outputs.head_sha }}
           GH_TOKEN: ${{ github.token }}
           # The resolver's bounds: NIGHTLY_TREE_MATCH asks the same search before building the tip.
-          CMUX_TUI_TREE_SEARCH_COMMITS: "50"
+          # 300 commits, not 50: a tree takes 1.5-2 h to publish and feat-cmux-next lands ~40 commits an hour, so the
+          # newest published tree's commit is 60-100 commits behind the tip. At 50 the search found none (run
+          # 48370324090, 2026-12-09), the tip built, waited 30 min for its own tree and failed. The 24 h age bound
+          # and the same-paths rule still hold, and the resolve step below uses the same bound.
+          CMUX_TUI_TREE_SEARCH_COMMITS: "300"
           CMUX_TUI_TREE_MAX_AGE_HOURS: "24"
           CMUX_TUI_TREE_SAME_PATHS: .github/workflows/nightly.yml Native/OptChat/optchat-chief/Cargo.lock scripts/ci/nightly-steps
         run: bash scripts/ci/nightly-steps/resolve-tree-pending.sh
@@ -2572,7 +2576,7 @@ jobs:
         id: resolve
         if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && steps.pending.outputs.tree_pending != 'true'
         env:
-          CMUX_TUI_TREE_SEARCH_COMMITS: "50"
+          CMUX_TUI_TREE_SEARCH_COMMITS: "300"
           CMUX_TUI_TREE_MAX_AGE_HOURS: "24"
           CMUX_TUI_TREE_SAME_PATHS: .github/workflows/nightly.yml Native/OptChat/optchat-chief/Cargo.lock scripts/ci/nightly-steps
           TRACK: ${{ needs.decide.outputs.track }}
