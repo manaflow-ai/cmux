@@ -1511,6 +1511,9 @@ if [[ -n "$TAG" ]]; then
   # The lock's pids are new on every reload, and nothing this script starts reads them. Left exported,
   # they reached xcodebuild, which hands its whole environment to SwiftPM, which keys its manifest cache
   # by it: every reload re-evaluated every package manifest and planned a new build description.
+  # Kept unexported: the live code relink below execs this script again under the same lock supervisor,
+  # and without the owner it would wait on the lock its own supervisor holds, forever.
+  RELOAD_TAG_LOCK_HELD="${CMUX_RELOAD_TAG_LOCK_OWNER:-}"
   unset CMUX_RELOAD_TAG_LOCK_OWNER CMUX_RELOAD_TAG_LOCK_WATCHER
   if [[ "$NAME_SET" -eq 0 ]]; then
     APP_NAME="cmux DEV ${TAG_SLUG}"
@@ -2441,6 +2444,7 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
       # a changed flag and relinks.
       echo "==> live code: the CmuxNext symbols changed; linking again so every one can be repointed"
       exec env CMUX_LIVE_CODE_DEV_RELINK=1 CMUX_LIVE_CODE_INTERPOSABLE_LIST="$live_code_list_path" \
+        CMUX_RELOAD_TAG_LOCK_OWNER="${RELOAD_TAG_LOCK_HELD:-}" \
         "$SCRIPT_DIR/reload.sh" "${RELOAD_ORIGINAL_ARGS[@]}"
     fi
     printf '%s\n' "$live_code_list_path" > "$LIVE_CODE_DEV_DIR/interposable.path"
