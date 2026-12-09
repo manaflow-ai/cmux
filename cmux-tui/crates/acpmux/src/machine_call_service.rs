@@ -322,6 +322,24 @@ impl MachineCallGate for ConfiguredGate {
                 // A hands call is the files call it translates to, under the same gate below.
                 #[cfg(feature = "fleet-hands")]
                 let (method, params) = if method == HANDS_CALL {
+                    // The audit line: every remote hands call, before the gate, with the asking
+                    // machine (from the carrier's proof, never the request) and its command's head.
+                    let action = params.get("action").and_then(Value::as_str).unwrap_or_default();
+                    let command: String = params
+                        .pointer("/params/command")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .chars()
+                        .take(200)
+                        .collect();
+                    tracing::info!(
+                        target: "acpmux::hands_audit",
+                        machine = %machine,
+                        from = %from,
+                        action,
+                        command = %command,
+                        "remote hands call"
+                    );
                     (FILES_CALL.to_owned(), crate::hands::target::to_files_call(&params)?)
                 } else {
                     (method, params)
