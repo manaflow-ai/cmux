@@ -1411,6 +1411,16 @@ class TerminalController {
             if let workspaceParamError = v2UnsupportedWorkspaceAliasError(method: request.method, params: request.params) {
                 return v2Result(id: request.id, workspaceParamError)
             }
+            if Self.androidEmulatorMethods.contains(request.method) {
+                return v2Error(
+                    id: request.id,
+                    code: "invalid_dispatch",
+                    message: String(
+                        localized: "socket.android.asyncDispatchRequired",
+                        defaultValue: "android.* methods require asynchronous socket dispatch"
+                    )
+                )
+            }
             if request.method == "surface.sync_codex_native_title" {
                 return v2Error(
                     id: request.id,

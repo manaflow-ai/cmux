@@ -274,7 +274,7 @@ extension AppDelegate {
     private func canMoveSurfaceIntoDock(_ source: ContainerSurfaceLocation) -> Bool {
         switch source {
         case .workspace(_, let workspace, let panelId, _):
-            if workspace.panels[panelId]?.panelType == .simulator {
+            if let type = workspace.panels[panelId]?.panelType, type == .simulator || type == .androidEmulator {
                 // Simulator control and persistence route through Workspace. Until
                 // Dock has an equivalent owner, keep the live panel with that owner.
                 return false
@@ -285,7 +285,8 @@ extension AppDelegate {
             // would leave the Dock panel detached from its remote owner.
             return false
         case .dock(let dock, let panelId):
-            return dock.panels[panelId]?.panelType != .simulator
+            let type = dock.panels[panelId]?.panelType
+            return type != .simulator && type != .androidEmulator
         }
     }
 

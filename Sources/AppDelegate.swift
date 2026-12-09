@@ -2235,6 +2235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private func deferTerminateForOwnedCleanupAndFreshSnapshot(reason: String) -> Bool {
         let markedForKill = remoteTmuxController.windowsMarkedForKillOnClose()
         let simulatorCleanupTasks = SimulatorPanel.beginApplicationTerminationCleanup()
+        let androidCleanupTasks = AndroidEmulatorPanel.beginApplicationTerminationCleanup()
         let hasSudoApprovalRuntime = sudoApprovalCoordinator?.requiresShutdown == true
         // A mirror that owes tmux a goodbye is owned cleanup too. Without this the app can quit
         // with the deferred phase never running, and the remote half keeps the tmux client —
@@ -2242,6 +2243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let mirrorsOwingDetach = remoteTmuxController.connectionsOwingDeliberateDetach.count
         let hasOwnedRuntimeCleanup = !markedForKill.isEmpty
             || !simulatorCleanupTasks.isEmpty
+            || !androidCleanupTasks.isEmpty
             || mirrorsOwingDetach > 0
         let hasLocalTerminalSurfaces = hasLocalTerminalSurfacesForQuit
         guard hasOwnedRuntimeCleanup || hasLocalTerminalSurfaces
@@ -2254,6 +2256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 fields: [
                     "windows": String(markedForKill.count),
                     "simulatorPanels": String(simulatorCleanupTasks.count),
+                    "androidEmulators": String(androidCleanupTasks.count),
                     "mirrorsOwingDetach": String(mirrorsOwingDetach),
                     "freshAgentIndex": "1",
                     "sudoApproval": hasSudoApprovalRuntime ? "1" : "0",
@@ -2275,6 +2278,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     await cleanupTask.value
                     guard !Task.isCancelled else { return }
                 }
+                // Bounded by the Android budget, which the watchdog deadline exceeds, so a slow
+                // emulator never cancels quit; the willTerminate backstop kills any leftover.
+                await AndroidEmulatorPanel.waitForApplicationTerminationCleanup(androidCleanupTasks)
+                guard !Task.isCancelled else { return }
                 let simulatorCleanupSucceeded = await TerminalController.shared
                     .simulatorCameraCleanupOwnershipScope
                     .waitForPendingCleanup()
@@ -2343,6 +2350,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
             if hasLocalTerminalSurfaces {
                 cleanupDeadline = max(cleanupDeadline, .seconds(5) + AgentQuitTerminationCoordinator().budget)
+            }
+            if !androidCleanupTasks.isEmpty {
+                cleanupDeadline = max(cleanupDeadline, .seconds(5) + AndroidEmulatorPanel.applicationTerminationCleanupBudget)
             }
             terminateCleanupWatchdogTask?.cancel()
             terminateCleanupWatchdogTask = Task { @MainActor in
@@ -2577,6 +2587,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationWillTerminate(_ notification: Notification) {
         cloudWorkspaceOperationController?.cancelAll()
         StartupBreadcrumbLog.append("appDelegate.willTerminate.begin")
+        AndroidEmulatorPanel.shutDownOwnedEmulatorsForApplicationTermination()
         agentChatTranscriptService.shutdown()
         // Backstop for any terminate path that did not route through
         // prepareForConfirmedAppTermination(). Normal confirmed termination has already

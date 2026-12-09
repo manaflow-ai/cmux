@@ -8533,6 +8533,8 @@ struct CMUXCLI {
             try runSimulatorNamespace(commandArgs: commandArgs, client: client, jsonOutput: jsonOutput, idFormat: idFormat, windowOverride: windowId)
         case "ios":
             try runIOSNamespace(commandArgs: commandArgs, client: client, jsonOutput: jsonOutput, idFormat: idFormat, windowOverride: windowId)
+        case "android":
+            try runAndroidNamespace(commandArgs: commandArgs, client: client, jsonOutput: jsonOutput, idFormat: idFormat, windowOverride: windowId)
         case "workspace":
             try runWorkspaceNamespace(
                 commandArgs: commandArgs,
@@ -21241,6 +21243,8 @@ struct CMUXCLI {
             return simulatorSubcommandUsage()
         case "ios":
             return iosSubcommandUsage()
+        case "android":
+            return androidSubcommandUsage()
         case "events":
             let timeoutDescription = String(
                 localized: "cli.events.help.timeout",
@@ -22608,7 +22612,7 @@ struct CMUXCLI {
             Create a new pane in the workspace.
 
             Flags:
-              --type <terminal|browser|simulator|chief>
+              --type <terminal|browser|simulator|android|chief>
                                                   Pane type (default: terminal)
               --direction <left|right|up|down>    Split direction (default: right)
               --placement <workspace|dock>        Target container (default: workspace).
@@ -22624,6 +22628,7 @@ struct CMUXCLI {
               cmux new-pane
               cmux new-pane --type browser --direction down --url https://example.com
               cmux new-pane --type simulator --direction right
+              cmux new-pane --type android --direction right
               cmux new-pane --type chief --direction right
               cmux new-pane --type browser --placement dock --url https://example.com
             """
@@ -22634,7 +22639,7 @@ struct CMUXCLI {
             Create a new surface (tab) in a pane.
 
             Flags:
-              --type <terminal|browser|simulator|agent-session|chief>
+              --type <terminal|browser|simulator|android|agent-session|chief>
                                           Surface type (default: terminal)
               --pane <id|ref|index>       Target pane
               --placement <workspace|dock>  Target container (default: workspace).
@@ -22656,6 +22661,7 @@ struct CMUXCLI {
               cmux new-surface --type browser --pane pane:1 --url https://example.com
               cmux new-surface --type browser --pane pane:1 --url https://example.com --profile work
               cmux new-surface --type simulator --pane pane:1 --focus true
+              cmux new-surface --type android --pane pane:1 --focus true
               cmux new-surface --type agent-session --provider claude --renderer solid --focus true
               cmux new-surface --type browser --placement dock --url https://example.com
             """

@@ -21,6 +21,13 @@ extension CMUXCLI {
         )
     }
 
+    var androidCommandUsageLine: String {
+        String(
+            localized: "cli.help.android",
+            defaultValue: "android <subcommand> [args] [--surface <id|ref|index>]"
+        )
+    }
+
     struct SimulatorArguments {
         var surface: String?
         var readsStandardInput = false

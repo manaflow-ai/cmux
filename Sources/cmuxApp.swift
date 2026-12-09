@@ -949,6 +949,10 @@ struct cmuxApp: App {
                     }
                 }
 
+                Button(String(localized: "menu.file.newAndroidEmulatorPane", defaultValue: "New Android Emulator Pane")) {
+                    performNewAndroidEmulatorPaneFromMenu()
+                }
+
                 splitCommandButton(title: String(localized: "menu.file.newWorkspaceGroup", defaultValue: "New Workspace Group"), shortcut: menuShortcut(for: .newWorkspaceGroup)) {
                     _ = AppDelegate.shared?.createEmptyWorkspaceGroup(
                         tabManager: activeTabManager,

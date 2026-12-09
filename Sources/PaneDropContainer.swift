@@ -309,7 +309,7 @@ extension PaneDropContainer {
                 return nil
             }
             return .editor
-        case .browser, .markdown, .rightSidebarTool, .customSidebar, .simulator,
+        case .browser, .markdown, .rightSidebarTool, .customSidebar, .simulator, .androidEmulator,
              .agentSession, .project, .extensionBrowser, .workspaceTodo, .coderouterGuide,
              .notifications, .cloudVMLoading, .mobilePairing, .accountSignIn, .cloudVPNSetup, .chief:
             return nil
