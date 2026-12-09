@@ -43,6 +43,43 @@ pub(super) fn recoverable(
 }
 
 impl Mux {
+    /// After a recovered terminal re-attached with no `tree-changed`: `Workspace.recovered`
+    /// reads the runtime of every tab of a workspace (`workspace-recovered-v1`), so each
+    /// workspace that shows the terminal may be a recovery workspace again, which no tab
+    /// delta says. Each sends its own entity. Nothing for a terminal that is not a
+    /// recovered one (the common case).
+    #[cfg(any(unix, windows))]
+    pub(super) fn emit_recovered_workspaces_changed(
+        &self,
+        terminal_id: &str,
+        public_id: &TerminalPublicId,
+    ) {
+        if !self.presentation_snapshot().recovered_terminals.contains(terminal_id) {
+            return;
+        }
+        let workspaces = self.with_state(|state| {
+            let mut workspaces = Vec::new();
+            for placement in
+                state.placements_of_content(&ContentPublicId::Terminal(public_id.clone()))
+            {
+                let workspace = state
+                    .pane_of(*placement)
+                    .and_then(|pane| state.screen_of(pane))
+                    .and_then(|(workspace, _)| state.workspaces.get(workspace))
+                    .map(|workspace| workspace.id);
+                if let Some(workspace) = workspace
+                    && !workspaces.contains(&workspace)
+                {
+                    workspaces.push(workspace);
+                }
+            }
+            workspaces
+        });
+        for workspace in workspaces {
+            self.emit(MuxEvent::WorkspacePresentationChanged(workspace));
+        }
+    }
+
     /// Import the live host `record`, which no registry row names, as a
     /// terminal of the recovery workspace (`workspace`, created on first
     /// use). The ordinary adoption handshake follows.

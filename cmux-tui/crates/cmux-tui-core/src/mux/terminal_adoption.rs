@@ -747,7 +747,9 @@ impl Mux {
         // session from creating terminals.
         let first_adoption = orphan_hosts::placed_on_adoption(&terminal)
             && registry.terminal_resource_id(terminal_id)?.is_none();
-        if first_adoption && !has_restored_placements {
+        // Whether this adoption added a screen: the one change of an adoption
+        // that no tab's own delta carries.
+        let placed_in_new_screen = if first_adoption && !has_restored_placements {
             // Cloud snapshot template, first adoption: its builder's placement
             // was wiped with the builder's registry, so it gets a new one here.
             // The template marker stays on the durable row, so a later daemon
@@ -758,12 +760,14 @@ impl Mux {
                 &terminal.workspace_key,
                 surface,
             )?;
+            true
         } else if has_restored_placements || surface.resource_identity().is_none() {
             anyhow::ensure!(
                 !self.consume_terminal_adoption_insert_failure(),
                 "injected terminal adoption topology failure"
             );
             insert_restored_terminal_runtime_checked(&mut state, surface)?;
+            false
         } else {
             // One-release import path for a host that predates public content
             // identities. Give it a real initial placement so the normal
@@ -773,7 +777,8 @@ impl Mux {
                 &terminal.workspace_key,
                 surface,
             )?;
-        }
+            true
+        };
 
         let revision = match commit_terminal_lifecycle(
             &mut registry,
@@ -790,9 +795,11 @@ impl Mux {
                 return Err(error);
             }
         };
-        if let Some(public_id) = restored_public_id {
+        if let Some(public_id) = &restored_public_id {
             let mut names = self.restored_tab_names.lock().unwrap_or_else(PoisonError::into_inner);
-            for placement in state.placements_of_content(&ContentPublicId::Terminal(public_id)) {
+            for placement in
+                state.placements_of_content(&ContentPublicId::Terminal(public_id.clone()))
+            {
                 if let (Some(name), Some(surface)) =
                     (names.remove(placement), state.surfaces.get(placement))
                 {
@@ -812,8 +819,22 @@ impl Mux {
         adopted.publish_pending_progress();
         self.publish_adopted_detached_terminal(terminal_id);
         // Clients read tab liveness from the tree: an adopting tab is live now.
+        // Each tab that shows the terminal says so in its own `tab-changed`.
+        // A start adopts every host the last daemon left, one after another,
+        // and a `tree-changed` for each made a delta client read the whole
+        // tree again each time (1 to 7 more reads of 6.9 MB after each
+        // update of a session of 1,488 workspaces). A terminal no tab shows
+        // changes no tree field and sends no tree event; its
+        // `terminal-registry-changed` went out above. An adoption that added
+        // a screen changed what no keyed delta carries.
         if self.clear_pending_terminal(terminal_id) {
-            self.emit(MuxEvent::TreeChanged);
+            match &restored_public_id {
+                Some(public_id) if !placed_in_new_screen => {
+                    self.emit_terminal_tabs_changed(public_id);
+                    self.emit_recovered_workspaces_changed(terminal_id, public_id);
+                }
+                _ => self.emit(MuxEvent::TreeChanged),
+            }
         }
         // Adoption makes the terminal's resource surface available. Retry
         // only hooks scoped to this terminal, not the entire pending table.
