@@ -334,6 +334,45 @@ fn a_full_disk_while_archiving_keeps_the_segment_and_the_next_pass_moves_it() {
     assert_eq!(all(&store), expected(1200));
 }
 
+/// A segment holding a line longer than a chunk's old limit (a prompt with an image inline,
+/// megabytes) goes cold and reads back whole, and so do the segments after it. Before, its archive
+/// failed its own read-back and every pass stopped at it: a 10.6 GB chat on cosmic-gray had 28 of
+/// its 1,176 segments compressed (2026-12-09).
+#[test]
+fn a_segment_with_a_line_of_megabytes_goes_cold_and_the_next_ones_follow() {
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
+    let store = store(&sessions);
+    let big = |seq: u64| EventRecord {
+        seq,
+        at: seq,
+        dir: "in".into(),
+        kind: "session/prompt".into(),
+        msg: serde_json::json!({"image": "QUJD".repeat(900_000)}),
+        host_seq: None,
+    };
+    let mut want = Vec::new();
+    for seq in 1..=1200u64 {
+        let rec = if seq == 40 || seq == 41 { big(seq) } else { record(seq) };
+        store.append(ID, &rec).unwrap();
+        want.push(rec);
+    }
+    store.close_log(ID);
+    let segs = store.segment_files(ID).unwrap();
+    assert!(segs.len() > 4, "{} segments", segs.len());
+    let line = std::fs::read(&segs[0].1).unwrap().len();
+    assert!(line as u64 > CHUNK_RAW as u64 * 4 + (1 << 20), "{line} bytes");
+    assert_eq!(move_all(&store), segs.len() as u64 - 1);
+    let listed = store.segment_files(ID).unwrap();
+    assert!(listed[..listed.len() - 1].iter().all(|(_, p)| is_cold(p)));
+    assert_eq!(all(&store), want);
+    let comp: u64 = names(&sessions.join(ID).join(COLD_DIR))
+        .iter()
+        .map(|n| std::fs::metadata(sessions.join(ID).join(COLD_DIR).join(n)).unwrap().len())
+        .sum();
+    assert!(comp < line as u64, "{comp} compressed bytes for a {line}-byte first segment");
+}
+
 /// An archive whose bytes are wrong before its check never goes in place: the segment stays.
 #[test]
 fn a_byte_flipped_before_the_check_keeps_the_segment() {

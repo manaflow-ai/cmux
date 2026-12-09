@@ -180,9 +180,19 @@ impl ColdFile {
     }
 }
 
+/// The longest log line a cold segment takes. A line is never cut across chunks, so a chunk holds
+/// at most [`CHUNK_RAW`] raw bytes or one line longer than that, on its own (`write_archive`).
+/// Prompts with images inline run to megabytes: 3.7 MB the longest of a coordinator chat's
+/// 8.6M records (2026-12-09), 1 in 8 of its segments holding a line past 1.4 MB.
+pub(super) const LINE_MAX: u64 = 64 << 20;
+
 /// The most bytes one chunk's frame may name: a chunk holds about [`CHUNK_RAW`] raw bytes cut at a
-/// line end, and zstd never grows data by more than a small fraction.
-pub(super) const CHUNK_MAX: u64 = 4 * CHUNK_RAW as u64 + 1024 * 1024;
+/// line end, or one line of at most [`LINE_MAX`], and zstd never grows data by more than a small
+/// fraction. It was `4 * CHUNK_RAW + 1 MiB` (1.5 MiB): a segment with one longer line wrote an
+/// archive that failed its own read-back, so the segment never went cold, and the budget pass,
+/// which moves a chat's oldest segments first, stopped at it on every pass: a 10.6 GB chat against
+/// a 256 MiB budget with 28 of its 1,176 segments compressed.
+pub(super) const CHUNK_MAX: u64 = 4 * CHUNK_RAW as u64 + LINE_MAX + (1 << 20);
 
 /// One chunk's raw bytes, its frame's checksum and length checked. A length the index names past
 /// [`CHUNK_MAX`] or past the archive's end is damage, never an allocation (#43562 review F4).
