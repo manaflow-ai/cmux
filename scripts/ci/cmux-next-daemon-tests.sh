@@ -97,15 +97,6 @@ if [[ -n "$giant_lock" ]]; then
 fi
 log="$log_dir/cmux-next-tests.txt"
 
-# This gate's own output root is cmux-tui/target. A runner that kept earlier builds there ran out of disk ("No space
-# left on device", cmux-tui artifacts jobs 148265160005 and 148252848943,
-# 2026-12-09) and no tree got its daemon-tests marker, so the feat-cmux-next channel stood on 50f274197 for 25 h.
-# Below CMUX_NEXT_TESTS_MIN_FREE_GIB (default 30) free on the target's filesystem, drop that directory before building.
-free_gib_at_target() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print int($4 / 1048576) }'; }
-clean_own_target() { if [[ -d target ]]; then echo "cmux_next tests: cleaning cmux-tui/target ($1)" >&2; cargo clean 2>/dev/null || rm -rf target; fi; }
-free_now=$(free_gib_at_target .)
-if [[ -n "$free_now" ]] && ((free_now < ${CMUX_NEXT_TESTS_MIN_FREE_GIB:-30})); then clean_own_target "${free_now} GiB free"; fi
-
 # Only the members whose sources name cmux_next_ (the filter matches the
 # test path, so no other member can hold one): skips the test binaries of
 # every other member. Falls back to --workspace.
@@ -171,9 +162,6 @@ for attempt in 1 2 3; do
     fi
     echo "::error::cargo test ran no cmux_next_ test (the filter matched nothing)" >&2
     exit 1
-  fi
-  if [[ "$status" -ne 0 ]] && grep -q 'No space left on device' "$log"; then
-    clean_own_target "attempt $attempt ran out of disk"
   fi
   if [[ "$attempt" -lt 3 ]]; then
     # A rustc the kernel SIGKILLed (no error[...] line) fails the same way at the same -j: halve the jobs.
