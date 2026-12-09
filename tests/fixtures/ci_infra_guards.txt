@@ -42,6 +42,7 @@ tests/test_base_autofix_pushed_exports.py
 tests/test_base_coalesce_direct_push.py
 tests/test_base_coalesce_record_dir.py
 tests/test_base_merge_warning.py
+tests/test_base_red_excuse_gate_moved_need.py
 tests/test_base_red_excuse_property.py
 tests/test_base_red_fast_gates.py
 tests/test_bash32_linux_job.py
@@ -646,6 +647,7 @@ tests/test_triage_radar.py
 tests/test_triage_rules.py
 tests/test_tui_clippy_seed_cargo_home.py
 tests/test_tui_focused_filter_guard.py
+tests/test_ui_proof_post_refused.py
 tests/test_unittest_results.py
 tests/test_update_release_tag.py
 tests/test_upload_sentry_dsyms.sh
@@ -659,3 +661,4 @@ tests/test_xcode_build_timeline.py
 tests/test_zig_free_step_lockfiles.py
 tests/test_zig_package_mirror.py
 tests/test_nightly_golden.py
+tests/test_ci_routers_ratchet.py

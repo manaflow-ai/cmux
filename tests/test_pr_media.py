@@ -1446,7 +1446,7 @@ class PrivacyTests(unittest.TestCase):
             self.ocr_calls.append(local.name)
             data = local.read_bytes()
             # TERM: a frame showing the private-terms list's "glow-box".
-            return ["cmux@cmux7s-Mac-mini ~ %"] if b"LEAK" in data else ["ssh glow-box"] if b"TERM" in data else ["ok"]
+            return ["cmux@cmux7-Mac-mini ~ %"] if b"LEAK" in data else ["ssh glow-box"] if b"TERM" in data else ["ok"]
 
         def lookup(numbers):
             self.lookups.append(numbers)

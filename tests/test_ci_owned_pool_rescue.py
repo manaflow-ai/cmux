@@ -297,7 +297,7 @@ class Refusal(unittest.TestCase):
         self.assertFalse(rescue.refused({**refused_job(), "conclusion": "cancelled"}))
 
     def test_a_job_whose_runner_was_lost_counts_as_a_refusal_whatever_its_length(self):
-        # PR 15160's run 36420353579: cmux14-glaeda took compile admission at 12:20:18
+        # PR 15160's run 36420353579: a fleet mini's runner took compile admission at 12:20:18
         # with its listener stopped; GitHub failed it at 12:30:18 ("The self-hosted
         # runner lost communication with the server") and it listed no step at all.
         lost = refused_job(seconds=600, steps=[])
@@ -1652,7 +1652,7 @@ def nightly_run(*, queued_at=15, started_at=None, refused_at=None):
         else:
             started = started_at is not None and seconds >= started_at
             app = job("build-nightly-app", labels=[TRUSTED], created=queued_at,
-                      status="in_progress" if started else "queued", runner="cmux15-glaeda" if started else "")
+                      status="in_progress" if started else "queued", runner="cmux75-glaeda" if started else "")
             if started:
                 app["started_at"] = stamp(started_at)
         return found + [app, job("build-nightly-ghostty-cli-helper", labels=["blacksmith-6vcpu-macos-26"],
@@ -1764,7 +1764,7 @@ class Nightly(unittest.TestCase):
         # The nightly slot nightly-next's build picker offers first (also when it cannot read the runners).
         self.assertEqual(rescue.job_pool({"labels": ["glaeda-nightly-std-xcode-26.6"]}), "glaeda-nightly-std-xcode-26.6")
         # nightly.yml asks for the pool and one runner's own label together.
-        self.assertEqual(rescue.job_pool({"labels": [TRUSTED, "glaeda-runner-cmux15-glaeda"]}), TRUSTED)
+        self.assertEqual(rescue.job_pool({"labels": [TRUSTED, "glaeda-runner-cmux75-glaeda"]}), TRUSTED)
         self.assertEqual(rescue.job_pool({"labels": ["glaeda-root-trusted-std-xcode-26.6"]}),
                          "glaeda-root-trusted-std-xcode-26.6")
         # NEXT's all-nightly reservation is not a normal persistent pool, but
@@ -1937,7 +1937,7 @@ class Nightly(unittest.TestCase):
         """A nightly-next run whose app build is done and whose visual gate asks for a session runner."""
         def jobs(seconds):
             app = job("build-nightly-app", labels=[TRUSTED], status=app_status, created=15,
-                      runner="cmux15-glaeda" if app_status != "queued" else "")
+                      runner="cmux75-glaeda" if app_status != "queued" else "")
             if app_status == "completed":
                 app.update(conclusion="success", started_at=stamp(16))
             gate = (refused_job("visual-gate-nightly", labels=(SESSION,)) if gate_status == "refused" else

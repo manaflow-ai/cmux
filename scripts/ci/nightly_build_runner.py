@@ -205,7 +205,7 @@ def read_admission(github: Any, label: str | Sequence[str], runs: int = RECENT_R
 def dedicated_builder(runner: Mapping[str, Any]) -> bool:
     """A glaeda runner.dedicated runner: it registers with exactly its declared labels, so no `self-hosted`.
 
-    A pool runner that also carries the dedicated label (cmux15's trusted runners did until
+    A pool runner that also carries the dedicated label (the signer Mac's trusted runners did until
     2026-10-27, from runner.trustedNextNightly) applies the pool's capacity units and attempt-1
     rule, so an idle one is not the builder: run 40593692340 was refused there at "Set up runner"
     on attempts 1 and 2."""
@@ -361,7 +361,7 @@ def blacksmith_route(variable: str, snapshot: Mapping[str, Any] | None, now: dt.
 # The all-nightly reservation (vars.CI_NIGHTLY_ONLY_RUNNER) and its warm app builder: one runner per dedicated Mac
 # also carries the builder label, so build-nightly-app lands on the runner whose workspace and caches it last left
 # warm. Any of the plain label's ten runners is cold the first time it builds: run 41340244486 on
-# cmux7s-mac-mini-glaeda-nightly-only-3 took 452 s to check out (14 s warm) and 282 s for Swift packages (1 s warm).
+# a dedicated nightly Mac's nightly-only-3 runner took 452 s to check out (14 s warm) and 282 s for Swift packages (1 s warm).
 NIGHTLY_ONLY_LABEL = "glaeda-nightly-only-m4pro"
 NIGHTLY_ONLY_BUILDER_LABEL = "glaeda-nightly-only-m4pro-builder"
 # The xl Mac Studio's own warm builders (two runners), asked for ahead of the M4 Pro pair's builders while

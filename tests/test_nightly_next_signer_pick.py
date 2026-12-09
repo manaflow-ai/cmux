@@ -13,6 +13,7 @@ import datetime as dt
 import gzip
 import importlib.util
 import json
+import os
 import re
 import sys
 import unittest
@@ -21,10 +22,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/nightly_next_signer_pick.py"
-spec = importlib.util.spec_from_file_location("nightly_next_signer_pick", SCRIPT)
-pick_mod = importlib.util.module_from_spec(spec)
-sys.modules["nightly_next_signer_pick"] = pick_mod
-spec.loader.exec_module(pick_mod)
+sys.path.insert(0, str(SCRIPT.parent))
+# The signer hosts are configuration the script reads (NIGHTLY_NEXT_SIGNER_ORDER), never code: its DEFAULT_HOSTS is
+# empty. The tests set that variable to neutral placeholder hosts, so this public copy names no fleet host, and give
+# host_order the same placeholders as its fallback list.
+PLACEHOLDER_HOSTS = ("first-mac", "second-mac")
+with mock.patch.dict(os.environ, {"NIGHTLY_NEXT_SIGNER_ORDER": ",".join(PLACEHOLDER_HOSTS)}):
+    os.environ.pop("NIGHTLY_NEXT_SIGNER_EXCLUDE", None)
+    import nightly_next_signer_pick as pick_mod  # noqa: E402
+assert pick_mod.HOSTS == PLACEHOLDER_HOSTS and pick_mod.DEFAULT_HOSTS == (), (pick_mod.HOSTS, pick_mod.DEFAULT_HOSTS)
+pick_mod.DEFAULT_HOSTS = PLACEHOLDER_HOSTS
 
 # Names from the runner config, not spelled here: the runner label prefix (pr_runner_pool.RUNNER_LABEL_PREFIX),
 # its pool (the part before "-runner-") and the runner-name mark signing_runner.member parses ("-" + pool).
@@ -268,6 +275,15 @@ class PickTests(unittest.TestCase):
 class SignerOrderTests(unittest.TestCase):
     """SIGNER_ORDER: the repository variable NIGHTLY_NEXT_SIGNER_ORDER puts the fastest signer first."""
 
+    def test_the_code_names_no_default_host(self):
+        """The hosts come from NIGHTLY_NEXT_SIGNER_ORDER; unset, the census's signers by name, and the fallback
+        names no host (its pin is the label alone either way)."""
+        self.assertIn("DEFAULT_HOSTS: tuple[str, ...] = ()", SCRIPT.read_text())
+        with mock.patch.object(pick_mod, "HOSTS", ()), mock.patch.object(pick_mod, "DEFAULT_HOSTS", ()):
+            host, pin, why = pick_mod.pick(fleet(), [])
+            self.assertEqual(host, SIGNER_A, why)
+            self.assertEqual(json.loads(pin)[0], SIGNER)
+
     def test_the_variable_s_hosts_go_first_then_the_rest(self):
         first, second = pick_mod.DEFAULT_HOSTS
         self.assertEqual(pick_mod.host_order(second), (second, first))
@@ -329,6 +345,18 @@ class EvaluateTests(unittest.TestCase):
         # the listing, the two open loop runs, and the one finished loop run (its last outcome)
         self.assertEqual(len(api.paths), 4, api.paths)
         self.assertFalse(any("/runs/500/" in p or "/runs/4/" in p for p in api.paths), api.paths)
+
+    def test_a_build_pinned_to_a_runner_that_left_holds_no_mac(self):
+        """DEAD_PIN: a queued build pinned to a runner no online census runner carries never starts, so it is no
+        claim; the same build pinned to an online runner still is one."""
+        gone = one("queued", labels=(SIGNER, f"{RUNNER_PREFIX}signer-x-{POOL}-1"))
+        self.assertTrue(pick_mod.dead_pin(gone, fleet()))
+        live = one("queued", labels=(SIGNER, f"{RUNNER_PREFIX}{SIGNER_A}-{POOL}"))
+        self.assertFalse(pick_mod.dead_pin(live, fleet()))
+        self.assertFalse(pick_mod.dead_pin(one("in_progress", runner_name=f"{SIGNER_A}-{POOL}"), fleet()))
+        self.assertFalse(pick_mod.dead_pin(one("queued"), fleet()))
+        offline = fleet(primary_pool=runner(f"{SIGNER_A}-{POOL}", status="offline"))
+        self.assertTrue(pick_mod.dead_pin(live, offline))
 
     def test_live_sibling_job_overrides_an_idle_census(self):
         """cmux#77194: a sign variant that started after the census on a sibling runner holds the Mac."""
@@ -554,7 +582,7 @@ class EvaluateTests(unittest.TestCase):
                 pick_mod.main({"GITHUB_OUTPUT": str(out)})
             self.assertIn(f"host=\npin={LABEL_ONLY}\n", out.read_text(), "a fallback pick never claims a shared host slot")
             out.unlink()
-            # A hedge on the primary's own host, or one that is not a signer pin, is refused.
+            # A hedge on the primary's host, or one that is not a signer pin, is refused.
             for bad in ((SIGNER_B, ultra, "same"), (SIGNER_A, '["macos-26"]', "wide")):
                 with mock.patch.object(pick_mod, "evaluate_all", return_value=((SIGNER_B, ultra, "ok"), bad)):
                     pick_mod.main({"GITHUB_OUTPUT": str(out)})

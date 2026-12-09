@@ -167,11 +167,11 @@ def check_pinned_job_names(documents: dict[Path, dict], failures: list[str]) -> 
 def _module(name: str):
     if str(CI_SCRIPTS) not in sys.path:
         sys.path.insert(0, str(CI_SCRIPTS))
-    spec = importlib.util.spec_from_file_location(f"run_sources_{name}", CI_SCRIPTS / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # dataclasses resolve their module by name
-    spec.loader.exec_module(module)
-    return module
+    import mac_grants
+    import owned_pool_rescue
+    # By name, never by path: a path load makes a second module object for a file other tests import
+    # (test_script_module_loads).
+    return {"owned_pool_rescue": owned_pool_rescue, "mac_grants": mac_grants}[name]
 
 
 def rescue_route(document: dict, picker_job: str, marker_prefix: str, grant_labels: tuple[str, ...]) -> str:

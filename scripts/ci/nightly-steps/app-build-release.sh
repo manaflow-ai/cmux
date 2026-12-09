@@ -189,7 +189,7 @@ github_egress_probe >&2
 # BUILD_ROOT/.spm-cache/.package-cache, so SwiftPM reads that directory's artifacts/, never the account's default
 # cache. A CCmuxAppFFI compiled from the checkout (nightly-app-ffi-tip-pin.sh) is pinned to a release URL that does
 # not exist yet: seeded only into the default cache, the resolve downloaded it, got 404 and the nightly stopped
-# (run 47487073551, cmux30, 2026-12-05). The tip pin also files that zip in the host's checksum-keyed store, and this
+# (run 47487073551, a fleet mini, 2026-12-05). The tip pin also files that zip in the host's checksum-keyed store, and this
 # seed links every binary artifact of the graph (that one, WebRTC, GhosttyNextKit, ...) from the store into the
 # build root's cache: hard links, no download when the store has them. It never fails the step; the resolve below
 # fetches whatever it missed.
