@@ -80,6 +80,8 @@ final class PaneCommitMotion {
     var serial = 0
     /// Each animation in flight.
     var moved: [(layer: CALayer, key: String)] = []
+    /// The media time at which the moves of the act being placed begin (``begin(_:on:)``); nil: with their commit.
+    var begins: CFTimeInterval?
     /// Clips temporarily rounded with direct `cornerRadius` + `masksToBounds` during motion (no offscreen mask pass).
     var roundedClips: [ObjectIdentifier: (host: PaneHostView, layer: CALayer, radius: CGFloat, curve: CALayerCornerCurve, masksToBounds: Bool)] = [:]
     /// The pane hosts that show ground strips, and the largest size each showed in this motion.
@@ -265,9 +267,11 @@ final class PaneCommitMotion {
             finish()
             return .none
         }
-        let endTime = max(remaining, time)
+        let lead = Self.startLead(of: act, on: screen)
+        let endTime = max(remaining, time + lead)
         MotionTrace.note("layout.commit: \(act) moves \(changes.count) panes for \(time) s")
         serial += 1
+        begins = lead > 0 ? CACurrentMediaTime() + lead : nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         dropLastFrame() // a second act in an unzoom's time: no old picture shows over a new layout
@@ -305,6 +309,7 @@ final class PaneCommitMotion {
             }
         }
         CATransaction.commit()
+        begins = nil
         remaining = endTime
         if case .idle = motionActivity, remaining > 0 {
             let holdID = MainFrameBudget.beginLiveMotionHold(reason: "pane.commit.\(act)")
@@ -313,6 +318,20 @@ final class PaneCommitMotion {
         }
         screen.context.requestFrames()
         return act == .zoom || act == .unzoom ? .started(act: act, change: changes[0]) : .none
+    }
+
+    /// The seconds a split's moves begin after the pass that adds them: one refresh of the window's display.
+    ///
+    /// A move that begins with its commit is on its way before a frame shows it: the render server shows a commit
+    /// some refreshes after the pass that made it, and a split's spring is short, so the new pane was first seen well
+    /// away from the edge that it comes from. A move that begins one refresh later has where the panes showed until
+    /// then (``begin(_:on:)``): the frame that first shows the split shows the new pane nearer that edge, and the rest
+    /// of its way follows in the spring's own steps. The frame clock counts the same lead (`endTime`), so ``finish()``
+    /// cuts no spring before its end. A close, a zoom and an unzoom begin with their commit: a zoom's dim steps on the
+    /// frame clock beside its pane's move.
+    static func startLead(of act: Act, on screen: ScreenContentView) -> TimeInterval {
+        guard act == .split, let window = screen.window else { return 0 }
+        return MotionClock.forWindow(window).nextFrameInterval
     }
 
     /// Where a pane that comes into `rect` starts: with no room on the edge away from the pane that gave it its room,

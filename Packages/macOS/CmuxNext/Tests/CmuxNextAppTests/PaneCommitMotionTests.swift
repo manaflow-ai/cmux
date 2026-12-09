@@ -304,6 +304,12 @@ import Testing
         }
     }
 
+    /// The seconds `act`'s springs begin after the pass that adds them (``PaneCommitMotion/startLead(of:on:)``): a
+    /// split's one refresh, a close's and a zoom's none.
+    static func lead(of act: Act, on screen: ScreenContentView) -> TimeInterval {
+        act.name.hasPrefix("split") ? PaneCommitMotion.startLead(of: .split, on: screen) : 0
+    }
+
     /// The motion ends by the layout's frame clock in the act's time: frames are asked for while a pane moves, the
     /// frame that ends it leaves the layout after the act alone on the screen, and no frame is asked for after it.
     @Test(arguments: acts)
@@ -318,8 +324,9 @@ import Testing
             asks = harness.root.advanceFrame(Self.dt)
             ticks += 1
         }
-        let spent = Double(ticks) * Self.dt
-        #expect(spent >= act.time / 2 && spent <= act.time + 2 * Self.dt, "the motion ended \(spent) s after the frame that began it; its time is \(act.time) s")
+        // A split's springs begin one refresh after the pass that adds them, and the frame clock counts that lead.
+        let spent = Double(ticks) * Self.dt, lead = Self.lead(of: act, on: screen)
+        #expect(spent >= act.time / 2 && spent <= act.time + lead + 2 * Self.dt, "the motion ended \(spent) s after the frame that began it; its time is \(act.time) s")
         #expect(begun.new.isShown(by: Commit.shown(screen)), "after the motion's end the screen shows more or less than the layout after the act: \(Commit.shown(screen).panes)")
         #expect(PaneZoomDimTests.dim(harness) == nil, "a dim shows after the motion's end")
         #expect(!harness.root.advanceFrame(Self.dt) || !harness.root.advanceFrame(Self.dt), "frames run on after the motion's end")

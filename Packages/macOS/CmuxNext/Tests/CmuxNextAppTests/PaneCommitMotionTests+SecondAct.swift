@@ -90,7 +90,7 @@ extension PaneCommitMotionTests {
         #expect(moved, "no pane moved in the hold: each split shows in one frame")
         // Three frames were stepped after the frame that showed the last split.
         let (ticks, _) = Self.toTheEnd(harness, screen)
-        #expect(Double(ticks + 3) * Self.dt <= Self.split.time + 2 * Self.dt,
+        #expect(Double(ticks + 3) * Self.dt <= Self.split.time + Self.lead(of: Self.split, on: screen) + 2 * Self.dt,
                 "the motion ended \(Double(ticks + 3) * Self.dt) s after the frame that showed the last split; a split's time is \(Self.split.time) s")
         #expect(last.isShown(by: Commit.shown(screen)), "after the hold the screen does not show the last layout alone")
         #expect(!harness.root.advanceFrame(Self.dt) || !harness.root.advanceFrame(Self.dt), "frames run on after the hold's last motion")

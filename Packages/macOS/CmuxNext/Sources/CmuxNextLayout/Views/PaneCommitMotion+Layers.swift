@@ -67,7 +67,9 @@ extension PaneCommitMotion {
         guard rest.width + size.width < 0 || rest.height + size.height < 0 else { return }
         func left(_ rest: CGFloat, _ change: CGFloat) -> Double { rest + change < 0 ? max(0, Double(rest / -change)) : 1 }
         let key = "pane.commit.\(serial).room"
-        layer.add(Motion.panes.hiddenUntil(token, left: min(left(rest.width, size.width), left(rest.height, size.height))), forKey: key)
+        let gate = Motion.panes.hiddenUntil(token, left: min(left(rest.width, size.width), left(rest.height, size.height)))
+        begin(gate, on: layer)
+        layer.add(gate, forKey: key)
         moved.append((layer: layer, key: key))
     }
 
@@ -75,9 +77,19 @@ extension PaneCommitMotion {
     func add(_ keyPath: String, from: NSValue, to: NSValue, on layer: CALayer, _ token: MotionSpring) {
         let animation = Motion.panes.springAnimation(token, keyPath, from: from, to: to)
         animation.isAdditive = true
+        begin(animation, on: layer)
         let key = "pane.commit.\(serial).\(keyPath)"
         layer.add(animation, forKey: key)
         moved.append((layer: layer, key: key))
+    }
+
+    /// An animation of an act with a lead (``startLead(of:on:)``) begins at ``begins`` and has its first value until
+    /// then: each move and each step of the act has that one begin, so they stay in step. Any other begins with its
+    /// commit.
+    func begin(_ animation: CAAnimation, on layer: CALayer) {
+        guard let begins else { return }
+        animation.beginTime = layer.convertTime(begins, from: nil)
+        animation.fillMode = .backwards
     }
 
     /// Attaches a discrete render-server opacity step (`from` until `duration`, then `to` held forward) in the active
