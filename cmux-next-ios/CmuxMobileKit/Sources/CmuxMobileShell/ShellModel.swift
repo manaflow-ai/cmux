@@ -375,8 +375,12 @@ final class ShellModel {
         #if DEBUG
         // `CMUX_MOBILE_TASK_DRAFTS_ON_DISK=N`: N saved drafts in a folder (the drafts list's
         // captures and memory checks with thousands of drafts; at most a window of them in memory).
-        let draftsFolder = ProcessInfo.processInfo.environment["CMUX_MOBILE_TASK_DRAFTS_ON_DISK"].flatMap(Int.init)
+        // `CMUX_MOBILE_MOCK_TASK_DRAFTS=NAME`: sample data's drafts on disk too, in a folder of their
+        // own (a UI test relaunches the app while a task waits on its folder trust question).
+        let environment = ProcessInfo.processInfo.environment
+        let draftsFolder = environment["CMUX_MOBILE_TASK_DRAFTS_ON_DISK"].flatMap(Int.init)
             .flatMap { $0 > 0 ? TaskDraftStore.sampleFolder(drafts: $0) : nil }
+            ?? environment["CMUX_MOBILE_MOCK_TASK_DRAFTS"].flatMap { Self.taskDraftsFolder(account: "mock-\($0)") }
             ?? (mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id))
         #else
         let draftsFolder = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)

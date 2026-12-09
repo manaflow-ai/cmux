@@ -4,21 +4,25 @@ import XCTest
 /// for its folder's trust (`-cmux-mobile-mock-trust-pending`: the mock Mac's acpmux has no folder
 /// trusted yet) asks the Mac's "Trust this folder?" on the phone, right after Start closes the
 /// composer. Trust Folder records it and the task's workspace is made; Not Now gives the task back.
+/// While the question waits the task is kept in Drafts, and it leaves them when it starts.
 /// Frames: `uistate~~Folder Trust~~<id>~~<look>`.
 final class FolderTrustUITests: UIStateCaptureCase {
     typealias C = UIStateCaptureCase
     private static let group = "Folder Trust"
     private static let prompt = "Fix the flaky upload test"
 
+    /// `drafts`: New Task's drafts on disk in a folder of that name, kept across a relaunch
+    /// (sample data keeps them in memory otherwise). `fresh`: New Task's setup starts clean.
     @MainActor
-    private func launch(_ look: Look) -> XCUIApplication {
+    private func launch(_ look: Look, drafts: String? = nil, fresh: Bool = true) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         XCUIDevice.shared.appearance = look.device
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        if let drafts { app.launchEnvironment["CMUX_MOBILE_MOCK_TASK_DRAFTS"] = drafts }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces",
-                                "-cmux-mobile-fresh-task-setup", "-cmux-mobile-mock-trust-pending",
-                                "-cmuxMobile.settings.appearance", look.rawValue]
+                                "-cmux-mobile-mock-trust-pending", "-cmuxMobile.settings.appearance", look.rawValue]
+        if fresh { app.launchArguments.append("-cmux-mobile-fresh-task-setup") }
         app.launch()
         _ = app.wait(for: .runningForeground, timeout: 20)
         C.pause(2)
@@ -26,19 +30,35 @@ final class FolderTrustUITests: UIStateCaptureCase {
         return app
     }
 
-    /// New Task: the prompt, opened in a chat (a terminal launch starts no agent session), Start.
+    /// New Task's composer, open.
     @MainActor
-    private static func startTask(_ app: XCUIApplication) -> String? {
-        let field = any(app, "taskComposer.prompt")
-        return steps([
+    private static func openComposer(_ app: XCUIApplication) -> String? {
+        steps([
             { tap(any(app, "workspaces.newTask"), "New Task button") },
-            { field.waitForExistence(timeout: 10) ? nil : "composer did not open" },
+            { any(app, "taskComposer.prompt").waitForExistence(timeout: 10) ? nil : "composer did not open" },
             {
                 let next = app.buttons["Continue"].firstMatch
                 if next.waitForExistence(timeout: 1.5), next.isHittable { next.tap() }
                 return nil
             },
+        ])
+    }
+
+    /// New Task: the prompt, opened in a chat (a terminal launch starts no agent session), Start.
+    @MainActor
+    private static func startTask(_ app: XCUIApplication) -> String? {
+        let field = any(app, "taskComposer.prompt")
+        return steps([
+            { openComposer(app) },
             { field.tap(); field.typeText(prompt); return nil },
+            { chatAndStart(app) },
+        ])
+    }
+
+    /// Task Options: Chat (a terminal launch starts no agent session), then Start.
+    @MainActor
+    private static func chatAndStart(_ app: XCUIApplication) -> String? {
+        steps([
             { tap(any(app, "taskComposer.options"), "Task Options") },
             { any(app, "taskComposer.options.done").waitForExistence(timeout: 6) ? nil : "Task Options did not open" },
             { tap(app.segmentedControls.buttons["Chat"].firstMatch, "Chat") },
@@ -99,5 +119,50 @@ final class FolderTrustUITests: UIStateCaptureCase {
         let field = C.any(app, "taskComposer.prompt")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertEqual(field.value as? String, Self.prompt, "the task is back in the composer")
+    }
+
+    /// Closed while the question waits, unanswered: the task is in Drafts after a relaunch (it
+    /// waited there, so closing the app lost nothing). Started from Drafts it asks again; Trust
+    /// Folder starts it, and it is no longer in Drafts (it left them before its start went again).
+    @MainActor
+    func testTheTaskWaitsInDraftsAndLeavesThemWhenItStarts() {
+        for look in Look.allCases {
+            let drafts = "folder-trust-\(look.rawValue)-\(UUID().uuidString.prefix(8))"
+            var app = launch(look, drafts: drafts)
+            XCTAssertNil(Self.startTask(app), "\(look)")
+            XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 10), "\(look): the trust question shows")
+            C.pause(1)
+            app.terminate()
+            app = launch(look, drafts: drafts, fresh: false)
+            XCTAssertNil(Self.openComposer(app), "\(look)")
+            XCTAssertNil(C.tap(C.any(app, "taskComposer.drafts"), "Drafts"), "\(look)")
+            let row = app.buttons.matching(identifier: "taskComposer.draftRow").firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "\(look): the task waited in Drafts")
+            XCTAssertEqual(app.buttons.matching(identifier: "taskComposer.draftRow").count, 1, "\(look): once")
+            XCTAssertTrue(C.label(app, contains: Self.prompt).exists, "\(look): its prompt")
+            C.pause(0.6)
+            attachShot(group: Self.group, id: "drafts-while-it-waits", look: look, miss: nil)
+            XCTAssertNil(C.tap(row, "the draft"), "\(look)")
+            let field = C.any(app, "taskComposer.prompt")
+            XCTAssertTrue(field.waitForExistence(timeout: 10), "\(look): the composer")
+            C.pause(1)
+            XCTAssertEqual(field.value as? String, Self.prompt, "\(look): the task is back in the composer")
+            XCTAssertNil(Self.chatAndStart(app), "\(look)")
+            let alert = app.alerts.firstMatch
+            XCTAssertTrue(alert.waitForExistence(timeout: 10), "\(look): asked again")
+            attachShot(group: Self.group, id: "asked-again", look: look, miss: nil)
+            Self.alertButton(app, id: "folderTrust.trust", title: "Trust Folder").tap()
+            XCTAssertTrue(alert.waitForNonExistence(timeout: 5), "\(look): the question goes")
+            XCTAssertTrue(C.label(app, contains: Self.prompt).waitForExistence(timeout: 10), "\(look): the start went again")
+            XCTAssertFalse(C.label(app, contains: "Couldn't start the task").waitForExistence(timeout: 4), "\(look): no refusal")
+            C.pause(1)
+            attachShot(group: Self.group, id: "started-again", look: look, miss: nil)
+            XCTAssertNil(Self.openComposer(app), "\(look)")
+            XCTAssertNil(C.tap(C.any(app, "taskComposer.drafts"), "Drafts"), "\(look)")
+            XCTAssertTrue(C.any(app, "taskComposer.drafts.empty").waitForExistence(timeout: 10), "\(look): the started task left Drafts")
+            C.pause(0.6)
+            attachShot(group: Self.group, id: "drafts-after-start", look: look, miss: nil)
+            app.terminate()
+        }
     }
 }
