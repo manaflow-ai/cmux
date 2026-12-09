@@ -153,9 +153,23 @@ jobs:
           echo "CARGO_HOME=$want (was $have)"
 
       - name: Seed the target from the base's clippy build
+        id: seed
         timeout-minutes: 8
         continue-on-error: true
         run: bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # A restore killed at its bound leaves the dependency archive half-extracted in the target, and the compile
+      # then reads rustc E0463/E0460 (can't find crate, possibly newer version) as a red tip and bisects it in that
+      # target to an innocent merge: 6 of 7 tip reds, 2026-12-06/07 (tip_compile_watch.py STALE_TARGET). Compile cold
+      # instead (about 26 min, as on a seed miss). Leo: "you guys absolutely need to be rushing to fix compile breaks".
+      - name: Drop a target the seed restore did not finish
+        if: ${{ steps.seed.outcome != 'success' }}
+        timeout-minutes: 3
+        env:
+          SEED_OUTCOME: ${{ steps.seed.outcome }}
+        run: |
+          echo "clippy base seed: the restore ended $SEED_OUTCOME; the tip compiles cold, not over a half-written target" | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -rf -- "$CARGO_TARGET_DIR"
 
       - name: Compile the tip, and on a red find the first red merge
         id: watch
