@@ -15,7 +15,7 @@ public final class SidebarDocument {
     /// app's icon questions (a bookmark, a recent page, an omnibar row) read the same table. The app starts it.
     public let openTabFavicons = OpenTabFavicons()
     /// Each workspace's key and resource id, kept apart from the passes that list them (`SidebarRowIdentities`); nil
-    /// reads them from the models. Made with the reload delta's switch; a test sets its own.
+    /// reads them from the models. Made unless `CMUX_NEXT_SIDEBAR_PASS_BY_CHANGE=0`; a test sets its own.
     public var identities: SidebarRowIdentities? = SidebarRowIdentities.asked ? SidebarRowIdentities.workspaces() : nil
     private let stores: @MainActor () -> [DaemonStore]
     private let machine: @MainActor (String) -> DaemonStore?

@@ -1,5 +1,6 @@
 import CmuxNextCompat
 import CmuxNextWakeups
+import Foundation
 import Observation
 
 /// Read once by a pass that asks ``SidebarRowIdentities``; moves when a model's names changed after a pass read them.
@@ -62,9 +63,11 @@ public final class SidebarRowIdentities {
         }
     }
 
-    /// Whether the app's environment asks for the rows pass by change (`CMUX_NEXT_SIDEBAR_RELOAD_DELTA=1`, the
-    /// reload delta's switch): the app's document then keeps a table, and a window's pass keeps its sections.
-    public static var asked: Bool { SidebarReloadDelta.asked }
+    /// Whether the rows pass works by change: the app's document keeps a table, and a window's pass keeps its
+    /// sections and, in a section that changed, the rows that stand. On unless the app's environment says
+    /// `CMUX_NEXT_SIDEBAR_PASS_BY_CHANGE=0` (read once): the pass then names every row at every run, as it did.
+    /// The list's reload by delta has a switch of its own (`SidebarReloadDelta`), which this does not read.
+    public nonisolated static let asked = ProcessInfo.processInfo.environment["CMUX_NEXT_SIDEBAR_PASS_BY_CHANGE"] != "0"
 
     private var cells: [ObjectIdentifier: Cell] = [:]
     private var unobserved: [ObjectIdentifier] = []

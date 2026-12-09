@@ -46,7 +46,7 @@ public final class SidebarFaceBatch {
     /// Held by a row batch between its begin and its run (`SidebarMapping.FaceRowBatch`); a batch begun meanwhile
     /// takes buffers of its own.
     var inUse = false
-    /// Whether a feed's pass keeps its sections from the last one (`keeping`): the reload-delta switch, or a test's word.
+    /// Whether a feed's pass keeps its sections from the last one (`keeping`): on unless `CMUX_NEXT_SIDEBAR_PASS_BY_CHANGE=0`, or a test's word.
     public var keepsSections = SidebarRowIdentities.asked
     /// The kept sections of the feed whose pass uses these buffers (`keeping`); the feed owns them.
     weak var kept: SidebarKeptSections?
