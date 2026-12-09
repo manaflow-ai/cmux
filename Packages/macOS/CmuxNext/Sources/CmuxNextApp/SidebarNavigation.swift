@@ -17,7 +17,8 @@ enum SidebarNavigation {
     /// stands for it (cx-ebm.59.5), and the Channels entry while `channels`
     /// (its dock shows Channels, cx-frn2y).
     static func selectedItem(page: TopPageRoute?, workspace: String?, creationRow: String? = nil, layout: SidebarLayoutDocument,
-                             room: String? = nil, refs: WorkspaceLayoutRefs? = nil, home: String? = nil, channels: Bool = false) -> SidebarItem? {
+                             room: String? = nil, refs: WorkspaceLayoutRefs? = nil, home: String? = nil, channels: Bool = false,
+                             usesDocument: Bool = false) -> SidebarItem? {
         let topItem = { (route: TopPageRoute) in
             layout.sections.filter { $0.region == .top }.flatMap(\.items).first { TopPageRoute.route(for: $0.ref) == route }
         }
@@ -26,7 +27,10 @@ enum SidebarNavigation {
         guard let workspace else { return nil }
         if workspace == home, channels { return .topItem(SidebarTransientItem.channelsID) }
         if workspace == home, let item = topItem(.home) { return .topItem(item.id) }
-        if let ref = refs?.ref(forWorkspace: workspace), let item = layout.topItem(for: ref, room: room) { return .topItem(item.id) }
+        if let ref = refs?.ref(forWorkspace: workspace),
+           let item = layout.blockRenderedTopItem(for: ref, room: room, usesDocument: usesDocument) {
+            return .topItem(item.id)
+        }
         return .workspace(WorkspaceID(workspace))
     }
 
@@ -52,7 +56,8 @@ enum SidebarNavigation {
         selectedItem(page: window.state.page, workspace: window.state.workspaceID,
                      creationRow: nil, layout: window.sidebar.model.layout,
                      room: window.state.profileID.rawValue, refs: WorkspaceLayoutRefs(machines: services.machines),
-                     home: services.home.dockedHomeID(in: window.state), channels: services.home.dockShowsChannels)
+                     home: services.home.dockedHomeID(in: window.state), channels: services.home.dockShowsChannels,
+                     usesDocument: services.sidebarDoc.isActive)
     }
 
     /// Selects `item` as a click does: a top item runs (its page opens), a

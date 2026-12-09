@@ -251,7 +251,8 @@ fn a_drag_start_walks_each_group_tree_once() {
         doc::SUBTREE_VISITS.with(|visits| visits.set(0));
         let table = drag_begin(&s.doc, &rows, std::slice::from_ref(&item));
         let visits = doc::SUBTREE_VISITS.with(std::cell::Cell::get);
-        assert_eq!(table.len(), rows.len());
+        assert!(rows.iter().all(|row| table.contains_key(&row.key)));
+        assert!(table.len() >= rows.len());
         assert!(
             visits <= 3 * rows.len(),
             "groups of {group_size}: {visits} subtree visits for {} rows",

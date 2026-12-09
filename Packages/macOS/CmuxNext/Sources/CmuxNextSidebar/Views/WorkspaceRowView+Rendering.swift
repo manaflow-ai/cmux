@@ -106,7 +106,13 @@ extension WorkspaceRowView {
             // Archived (archiving-DESIGN.md): the title drops to the detail ink, no opacity of its own (Leo 2026-10-27).
             [subtitle, timeLabel, metaLabel, tabCount].forEach { $0.setColor(SidebarStyle.TextInk.tertiary.color) }
             mutedMark.setTint(Palette.textTertiary)
-            pinMark.setTint(Palette.textTertiary)
+            pinMark.setTint(Palette.textSecondary)
+            // Match `SidebarItemRowView`: clear secondary ink at standard glyph opacity so pinned rows read immediately.
+            leadingPin.setTint(Palette.textSecondary)
+            let restPinAlpha = (isArchived ? SidebarStyle.archivedAlpha : 1) * SidebarStyle.glyphOpacity
+            leadingPinToggle?.markRestAlpha = restPinAlpha
+            if !exitingLeadingPin { leadingPin.alphaValue = leadingPinToggle?.markAlpha ?? restPinAlpha }
+            if !exitingTrailingPin { pinMark.alphaValue = restPinAlpha }
             prBadge.setColor(Palette.textSecondary)
             tintSessionTree()
             let waits = if case .waiting = activityState { true } else { false }
@@ -150,6 +156,31 @@ extension WorkspaceRowView {
         // A custom workspace icon or favicon takes the leading slot; without one the title starts
         // at the leading inset (no default kind glyph).
         let leading = columns.lead
+        if agentMarkVariant == .replacesStatus { agentMark.isHidden = agentMark.image == nil }
+        let leadingMark = leadingStatusMark
+        if statusLeads, agentMarkVariant == .replacesStatus, leadingMark !== agentMark { agentMark.isHidden = true }
+
+        // Exhaustive pin slot typestate: leading column by default for every pinned workspace (standalone,
+        // pinned inside a pinned or unpinned group, or sole-member pinned group stand-in), falling back to
+        // the trailing cluster when `.ownIcon` mode or a leading status spinner claims the leading slot.
+        let targetPinSlot = pinPresentation.iconSlot(
+            hasOwnIcon: iconKind != nil,
+            leadsWithOwnIcon: SidebarStyle.pinnedRowLeadsWithOwnIcon,
+            hasLeadingStatus: leadingMark != nil,
+            isPlaceholder: isShowingPlaceholder
+        )
+        let previousPinSlot = drawnPinSlot
+        drawnPinSlot = targetPinSlot
+        let showsLeadingPin = targetPinSlot == .leading
+        let showsTrailingPin = targetPinSlot == .trailing
+        let pinSide = SidebarStyle.pinGlyphSide
+        if showsLeadingPin, leadingPin.image?.size.width != pinSide {
+            leadingPin.image = NSImage.icon(.statePinned, size: pinSide, style: .solid)
+        }
+        if showsTrailingPin, pinMark.image == nil {
+            pinMark.image = NSImage.icon(.statePinned, size: SidebarStyle.indicatorSize, style: .solid)
+        }
+        let pinShift = showsLeadingPin ? (columns.text - columns.lead) : 0
         // A `leftRail` row's bar sits in the row's leading inset, left of the one title edge, so it takes no slot
         // (Lawrence 2026-11-09, "red dot on left feels weird": the dot's slot pushed that one title right).
         let side: CGFloat
@@ -162,15 +193,51 @@ extension WorkspaceRowView {
         // the pins' and Home's do (`SidebarStyle.iconColumnGlyphX`, Lawrence msg 19643); the text column is the
         // grid's, one gap after the box.
         icon.leadsWithInk = SidebarStyle.leadingColumnLook != .centered
-        icon.frame = NSRect(x: leading, y: cy - side / 2, width: side, height: side)
-        // `statusPlacement` `leading`: the status mark takes the icon's slot while it shows (read here, since a
-        // static-look change shows or hides the status glyph with no configure). Set on every pass: the icon view's
-        // configure skips an unchanged icon, so it would not show the icon again when the placement goes back to trailing.
-        // An agent mark standing in for the status shows again before the pick (configure shows it only with an image),
-        // then gives way when the row badge leads: the trailing layout skips it, so it would stay where it last drew.
-        if agentMarkVariant == .replacesStatus { agentMark.isHidden = agentMark.image == nil }
-        let leadingMark = leadingStatusMark
-        if statusLeads, agentMarkVariant == .replacesStatus, leadingMark !== agentMark { agentMark.isHidden = true }
+        icon.frame = NSRect(x: leading + pinShift, y: cy - side / 2, width: side, height: side)
+        let scale = window?.backingScaleFactor ?? 2
+        let leadingPinRect: NSRect = {
+            if let image = leadingPin.image,
+               let pinInk = SidebarGlyphInk.shared.box(of: image, glyph: SidebarItemRowView.pinGlyph),
+               let optical = SidebarStyle.rowGlyphOptics.frame(imageSize: image.size, ink: pinInk, leading: leading, centerY: cy,
+                                                               flipped: isFlipped, scale: scale) {
+                return optical
+            }
+            return NSRect(x: SidebarStyle.iconColumnGlyphX(leading: leading, ink: CGRect(x: 0, y: 0, width: pinSide, height: pinSide)),
+                          y: cy - pinSide / 2, width: pinSide, height: pinSide)
+        }()
+        let animatePinTransition = previousPinSlot != nil && previousPinSlot != targetPinSlot && Motion.sidebar.animatesMovement(in: window)
+        let willExitLeading = exitingLeadingPin || (animatePinTransition && previousPinSlot == .leading && !showsLeadingPin)
+        if showsLeadingPin || willExitLeading {
+            leadingPin.frame = leadingPinRect
+        } else {
+            leadingPin.frame = .zero
+        }
+        let restPinAlpha = (isArchived ? SidebarStyle.archivedAlpha : 1) * SidebarStyle.glyphOpacity
+        if !animatePinTransition {
+            if exitingLeadingPin && showsLeadingPin {
+                pinAnimGeneration &+= 1
+                exitingLeadingPin = false
+                SidebarPinMotion.reset(pins: [leadingPin], followers: [title, icon, subtitle, metaLabel], restOpacity: Float(leadingPinToggle?.markAlpha ?? restPinAlpha))
+            }
+            if !exitingLeadingPin {
+                leadingPin.isHidden = !showsLeadingPin
+                if !showsLeadingPin { leadingPin.image = nil }
+            }
+            if exitingTrailingPin && showsTrailingPin {
+                pinAnimGeneration &+= 1
+                exitingTrailingPin = false
+                SidebarPinMotion.reset(pins: [pinMark], followers: [], restOpacity: Float(restPinAlpha))
+            }
+            if !exitingTrailingPin {
+                pinMark.isHidden = !showsTrailingPin
+                if !showsTrailingPin { pinMark.image = nil }
+            }
+        }
+        if !showsLeadingPin && willExitLeading {
+            leadingPinToggle?.button.isHidden = true
+        } else {
+            layoutLeadingPinToggle(over: leadingPinRect, shows: showsLeadingPin)
+        }
         icon.isHidden = !SidebarIconView.showsIcon(iconKind) || leadingMark != nil
         if let leadingMark { layoutLeadingStatus(leadingMark, leading: leading, slot: columns.iconBox, centerY: cy) }
         layoutTreeLine(leading: SidebarStyle.columns(rowWidth: b.width).lead)
@@ -282,9 +349,9 @@ extension WorkspaceRowView {
             activity.frame = columns.trailingFrame(before: trailing, centerY: cy, size: CGSize(width: SidebarStyle.statusGlyphSize, height: SidebarStyle.statusGlyphSize))
             trailing = columns.trailingEdge(before: activity.frame)
         }
-        if !pinMark.isHidden {
+        if !pinMark.isHidden || showsTrailingPin || exitingTrailingPin {
             pinMark.frame = columns.trailingFrame(before: trailing, centerY: cy, size: CGSize(width: ind, height: ind))
-            trailing = columns.trailingEdge(before: pinMark.frame)
+            if showsTrailingPin { trailing = columns.trailingEdge(before: pinMark.frame) }
         }
         if !mutedMark.isHidden {
             mutedMark.frame = columns.trailingFrame(before: trailing, centerY: cy, size: CGSize(width: ind, height: ind))
@@ -306,9 +373,11 @@ extension WorkspaceRowView {
         }
 
         // Without an icon the title starts on lead; with one (or a left rail's kept dot slot), on the text column
-        // (`workspaceTitleX`).
-        // A leading status keeps the icon slot idle or not, so the title's x never moves as work starts or stops.
-        var textX = SidebarStyle.workspaceTitleX(icon: iconKind, treeDepth: treeDepth, reservesIconSlot: statusLeads)
+        // (`workspaceTitleX`). A pinned row with a leading pin shifts past the pin column unless `workspaceTitleX`
+        // already reserved that single leading icon column (e.g. `statusLeads` or `textOnlyKeepsIconSlot` with no own icon).
+        let pinShiftsTitle = iconKind != nil || (!statusLeads && !SidebarStyle.textOnlyKeepsIconSlot)
+        let titlePinShift = (showsLeadingPin && pinShiftsTitle) ? pinShift : 0
+        var textX = SidebarStyle.workspaceTitleX(icon: iconKind, treeDepth: treeDepth, reservesIconSlot: statusLeads) + titlePinShift
         if !agentMark.isHidden && agentMarkVariant == .besideTitle {
             agentMark.frame = NSRect(x: textX + Self.labelInset, y: cy - ind / 2, width: ind, height: ind)
             textX = SidebarStyle.titleXAfterLeadingMark(textX)
@@ -323,7 +392,7 @@ extension WorkspaceRowView {
                                       width: max(0, textW - 2 * Self.labelInset) * placeholderFraction, height: barHeight)
         // The marquee fades glyphs out across the padding left of them.
         let inset = Self.labelInset
-        let fadeStart = side > 0 ? icon.frame.maxX : columns.lead
+        let fadeStart = side > 0 ? icon.frame.maxX : (showsLeadingPin ? leadingPin.frame.maxX : columns.lead)
         // A leading status mark owns its slot: the marquee fades out after it, never across it.
         title.leadingPadding = textX + inset - (statusLeads ? max(fadeStart, leading + columns.iconBox) : fadeStart)
         title.fadeWidth = SidebarStyle.titleFadeWidth
@@ -351,7 +420,8 @@ extension WorkspaceRowView {
         // status stack, the counts and the time hide in place (no layout shift). Only what a person
         // points at keeps its place: the audio button.
         let controlsShow = !shownControls.isEmpty
-        for mark in ([activity, rowBadge, agentMark, pinMark, mutedMark, audioSlot.made, presenceDots, timeLabel, tabCount, prBadge] as [NSView?]).compactMap(\.self) {
+        var trailingPinOccluded = false
+        for mark in ([activity, rowBadge, agentMark, exitingTrailingPin ? nil : pinMark, mutedMark, audioSlot.made, presenceDots, timeLabel, tabCount, prBadge] as [NSView?]).compactMap(\.self) {
             // The column's mark gives way while the hover controls show; so does a status spinner left of it.
             // A leading status mark sits before the title, clear of the hover controls: it never gives way.
             let statusMark = mark === activity || (mark === agentMark && markReplacesStatus)
@@ -361,7 +431,12 @@ extension WorkspaceRowView {
             let covered = mark === columnMark?.view ? markGivesWay || controlsShow
                 : (controlsShow && !keepsPlace) || (status && coverStart != nil) || coverStart.map { mark.frame.maxX > $0 - Metrics.space1 } == true
             let underControl = Self.covers(shownControls, mark)
-            fadeOpacity(mark, to: covered || underControl ? 0 : 1, fades: fades)
+            if mark === pinMark {
+                trailingPinOccluded = covered || underControl
+                fadeOpacity(mark, to: trailingPinOccluded ? 0 : restPinAlpha, fades: fades)
+            } else {
+                fadeOpacity(mark, to: covered || underControl ? 0 : 1, fades: fades)
+            }
         }
         giveWayToControls(shownControls, fades: fades)
         // Whatever the rules above left drawn, no two icons share a box: the ✕, the ⋮, the pin, the tree chevron, the
@@ -375,6 +450,52 @@ extension WorkspaceRowView {
         if showsNeedsYouGlow { hideMarksForNeedsYouGlow() } else { marksHiddenForGlow = false } // the mark pass showed them
         clearTrailingForRename(markReplacesStatus: markReplacesStatus)
         layoutStatus(x: textX, width: max(0, b.width - Metrics.space3 - textX), head: b.maxY, bottom: full.maxY)
+        if animatePinTransition, let previousPinSlot {
+            pinAnimGeneration &+= 1
+            let generation = pinAnimGeneration
+            let restOpacity = Float(restPinAlpha)
+            let columnShift = pinShiftsTitle ? (columns.text - columns.lead) : 0
+            let followers: [NSView] = [title, icon, subtitle, metaLabel]
+            if targetPinSlot == .leading && previousPinSlot != .leading {
+                exitingLeadingPin = false
+                leadingPin.frame = leadingPinRect
+                leadingPin.isHidden = false
+                SidebarPinMotion.enterPin(leadingPin, targetOpacity: Float(leadingPinToggle?.markAlpha ?? restPinAlpha))
+                SidebarPinMotion.slideFollowers(followers, fromDeltaX: -columnShift, entering: true)
+            } else if previousPinSlot == .leading && targetPinSlot != .leading {
+                exitingLeadingPin = true
+                leadingPin.frame = leadingPinRect
+                leadingPin.isHidden = false
+                SidebarPinMotion.exitPin(leadingPin) { [weak self] in
+                    guard let self, self.pinAnimGeneration == generation else { return }
+                    self.exitingLeadingPin = false
+                    self.leadingPin.isHidden = true
+                    self.leadingPin.frame = .zero
+                    if !self.pinPresentation.isPinned { self.leadingPin.image = nil }
+                    let currentRest = Float((self.isArchived ? SidebarStyle.archivedAlpha : 1) * SidebarStyle.glyphOpacity)
+                    SidebarPinMotion.reset(pins: [self.leadingPin], followers: [], restOpacity: currentRest)
+                }
+                SidebarPinMotion.slideFollowers(followers, fromDeltaX: columnShift, entering: false)
+            }
+            if targetPinSlot == .trailing && previousPinSlot != .trailing {
+                exitingTrailingPin = false
+                pinMark.isHidden = false
+                if !trailingPinOccluded && !showsNeedsYouGlow {
+                    SidebarPinMotion.enterPin(pinMark, targetOpacity: restOpacity)
+                }
+            } else if previousPinSlot == .trailing && targetPinSlot != .trailing {
+                exitingTrailingPin = true
+                pinMark.isHidden = false
+                SidebarPinMotion.exitPin(pinMark) { [weak self] in
+                    guard let self, self.pinAnimGeneration == generation else { return }
+                    self.exitingTrailingPin = false
+                    self.pinMark.isHidden = true
+                    if !self.pinPresentation.isPinned { self.pinMark.image = nil }
+                    let currentRest = Float((self.isArchived ? SidebarStyle.archivedAlpha : 1) * SidebarStyle.glyphOpacity)
+                    SidebarPinMotion.reset(pins: [self.pinMark], followers: [], restOpacity: currentRest)
+                }
+            }
+        }
         if titleArrivalPending && !titleArrivalScheduled {
             titleArrivalScheduled = true
             CATransaction.begin(); CATransaction.setCompletionBlock { [weak self] in self?.startTitleArrival() }; CATransaction.commit()

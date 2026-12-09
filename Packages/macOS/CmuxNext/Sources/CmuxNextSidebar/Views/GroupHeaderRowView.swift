@@ -153,6 +153,12 @@ final class GroupHeaderRowView: SidebarRowView {
         ])
     }
 
+    /// Tracks same-group pin transitions so the group's leading pin and name glide fluidly on pin/unpin.
+    private var lastPinGroupID: GroupID?
+    private var drawnShowsPin: Bool?
+    private var exitingGroupPin = false
+    private var groupPinAnimGeneration = 0
+
     override func prepareForReuse(key: SidebarRowKey) {
         super.prepareForReuse(key: key)
         lookTracking = nil // its end cancels it; the next paint arms one for the new group
@@ -161,6 +167,7 @@ final class GroupHeaderRowView: SidebarRowView {
         isEditing = false
         collapsed = false
         configuredOnce = false
+        resetGroupPinTransition()
         chevron.setOpen(true, animated: false)
         activityEnding = false
         activity.configure(.idle); activity.unreadOverlay = .none
@@ -168,6 +175,15 @@ final class GroupHeaderRowView: SidebarRowView {
         onEdit = nil
         onAdd = nil
         onUnpin = nil
+    }
+
+    private func resetGroupPinTransition() {
+        groupPinAnimGeneration &+= 1
+        lastPinGroupID = nil
+        drawnShowsPin = nil
+        exitingGroupPin = false
+        pinToggle?.place(over: .zero, enabled: false)
+        SidebarPinMotion.reset(pins: [pin], followers: [name, glyph, machineMark])
     }
 
     /// Shows `group`. A collapsed header shows its loading spinner on the right; `details` turns
@@ -179,6 +195,10 @@ final class GroupHeaderRowView: SidebarRowView {
                    status rollUp: StatusIndicatorState? = nil, busyAndUnread: Bool? = nil, busyUnreadMark: SidebarBusyUnreadMark? = nil, animated: Bool) {
         let content = Content(group, row: row, details: details, rollUp: rollUp, busyAndUnread: busyAndUnread, busyUnreadMark: busyUnreadMark)
         guard needsConfigure(content) else { return }
+        if lastPinGroupID != group.id {
+            resetGroupPinTransition()
+            lastPinGroupID = group.id
+        }
         tint = group.tint
         backgroundStyle = details.background
         name.stringValue = group.name
@@ -191,7 +211,11 @@ final class GroupHeaderRowView: SidebarRowView {
         glyph.configure(icon: showsFolder ? Self.folderIcon : group.icon)
         hostLook = group.hostLook
         configureMachine(group.machine)
-        pin.image = pinned ? NSImage.icon(.statePinned, size: SidebarStyle.pinGlyphSide, style: .solid) : nil
+        if pinned {
+            pin.image = NSImage.icon(.statePinned, size: SidebarStyle.pinGlyphSide, style: .solid)
+        } else if drawnShowsPin == nil && !exitingGroupPin {
+            pin.image = nil
+        }
         collapsed = row.isCollapsed
         count.stringValue = details.memberCount && collapsed && row.childCount > 0 ? "\(row.childCount)" : ""
         chevronIcon = Self.disclosureIcon(collapsed: collapsed)
@@ -639,7 +663,20 @@ final class GroupHeaderRowView: SidebarRowView {
         // A pinned group keeps its pin, and its own icon (or a machine mark) takes the next column, as a pinned workspace
         // row's does (`SidebarPinnedRowLeading.pinThenIcon`, #42431, #63247). The Debug `ownIcon` look draws it in the pin's place.
         let showsPin = pinned && (!(hasIcon || leadsWithMachineMark) || !SidebarStyle.pinnedRowLeadsWithOwnIcon)
-        pin.isHidden = !showsPin
+        let previousShowsPin = drawnShowsPin
+        drawnShowsPin = showsPin
+        let animateGroupPin = previousShowsPin != nil && previousShowsPin != showsPin && Motion.sidebar.animatesMovement(in: window)
+        if !animateGroupPin {
+            if exitingGroupPin && showsPin {
+                groupPinAnimGeneration &+= 1
+                exitingGroupPin = false
+                SidebarPinMotion.reset(pins: [pin], followers: [name, glyph, machineMark], restOpacity: Float(pinToggle?.markAlpha ?? 1))
+            }
+            if !exitingGroupPin {
+                pin.isHidden = !showsPin
+                if !showsPin { pin.image = nil }
+            }
+        }
         // `configure` sets the image; a density or type scale change since then moves `pinGlyphSide`.
         if showsPin, pin.image?.size.width != pinSide { pin.image = NSImage.icon(.statePinned, size: pinSide, style: .solid) }
         let pinInk = pin.image.flatMap { SidebarGlyphInk.shared.box(of: $0, glyph: SidebarItemRowView.pinGlyph) }
@@ -656,7 +693,11 @@ final class GroupHeaderRowView: SidebarRowView {
             let pinX = SidebarStyle.iconColumnCenterX(leading: lead) - (pinInk?.midX ?? pinSide / 2)
             pin.frame = NSRect(x: (pinX * scale).rounded() / scale, y: (b.height - pinSide) / 2, width: pinSide, height: pinSide)
         }
-        layoutPinToggle(shows: showsPin && !renaming)
+        if !(showsPin && !renaming) && (exitingGroupPin || (animateGroupPin && !showsPin)) {
+            pinToggle?.button.isHidden = true
+        } else {
+            layoutPinToggle(shows: showsPin && !renaming)
+        }
         // After a pin, the header's own icon and name move one icon column in, as a pinned row's do.
         let inner = showsPin ? SidebarStyle.columns(rowWidth: b.width, leadingOffset: columns.text - columns.lead) : columns
         glyph.frame = NSRect(x: inner.lead, y: (b.height - glyphSide) / 2, width: glyphSide, height: glyphSide)
@@ -678,6 +719,30 @@ final class GroupHeaderRowView: SidebarRowView {
         }
         let nameWidth = min(titleIntrinsicWidth, max(0, trailing - nx))
         name.frame = NSRect(x: nx, y: SidebarStyle.textY(name, centerY: b.midY), width: nameWidth, height: nh)
+        if animateGroupPin {
+            groupPinAnimGeneration &+= 1
+            let generation = groupPinAnimGeneration
+            let columnShift = columns.text - columns.lead
+            let followers: [NSView] = [name, glyph, machineMark]
+            if showsPin {
+                exitingGroupPin = false
+                pin.isHidden = false
+                let targetOpacity = Float(pinToggle?.markAlpha ?? 1)
+                SidebarPinMotion.enterPin(pin, targetOpacity: targetOpacity)
+                SidebarPinMotion.slideFollowers(followers, fromDeltaX: -columnShift, entering: true)
+            } else {
+                exitingGroupPin = true
+                pin.isHidden = false
+                SidebarPinMotion.exitPin(pin) { [weak self] in
+                    guard let self, self.groupPinAnimGeneration == generation else { return }
+                    self.exitingGroupPin = false
+                    self.pin.isHidden = true
+                    if !self.pinned { self.pin.image = nil }
+                    SidebarPinMotion.reset(pins: [self.pin], followers: [])
+                }
+                SidebarPinMotion.slideFollowers(followers, fromDeltaX: columnShift, entering: false)
+            }
+        }
         // Every look draws its background (Lawrence 2026-11-05: groups always have a visible background).
         pill.isHidden = false
         // The cx-rcby chip: one full-width rounded bar, the row's full height like a workspace row's fill.

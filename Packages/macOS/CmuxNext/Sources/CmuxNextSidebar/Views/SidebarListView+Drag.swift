@@ -605,6 +605,7 @@ extension SidebarListViewComponents {
         } : nil
         decorations.frame = bounds
         decorations.setGap(gapFrame, animated: true)
+        decorations.setPinnedDivider(pinnedDividerFrame(in: layout), animated: true)
         let lines = groupLineViews.update(groupLines(layout), from: groupLines(layout, current: true), in: self, above: decorations, animated: true)
         SidebarDragSpring.move(lines.springs, in: self)
         Motion.sidebar.animate(.move, in: self, { lines.changes() }, completion: { [leaving = lines.leaving] in leaving.forEach { $0.removeFromSuperview() } })

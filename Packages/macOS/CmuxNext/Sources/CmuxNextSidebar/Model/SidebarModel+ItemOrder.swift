@@ -66,7 +66,16 @@ extension SidebarModel {
         // the band draws it (a hidden Home is no anchor); other client items are not stops.
         let hidden = SidebarItemInfo.hiddenItems(in: layout.sections, infos: itemInfo)
         let shown = layout.sections(in: .top, room: activeProfileID?.rawValue).presenting(hidingItems: hidden, apps: suppressedApps)
-        let placed = placingTransientItems(in: shown, anchoredOnly: true)
+        let placed = placingTransientItems(in: shown, anchoredOnly: true).map { section in
+            switch SidebarPinnedState.workspaceRenderMode(for: section.id, usesDocument: docDrag != nil) {
+            case .unifiedListRows:
+                var section = section
+                section.items.removeAll { $0.ref.kind == LayoutItemRef.workspaceKind }
+                return section
+            case .blockItems:
+                return section
+            }
+        }
         let top = placed.flatMap(\.items).filter { item in
             let info = itemInfo[item.id]
             return info?.isHidden != true && info?.isMissing != true && !suppressedApps.contains(item.owningAppID ?? "")
@@ -139,6 +148,7 @@ nonisolated struct SidebarItemOrderInputs: Equatable, Sendable {
     var openDoneFolds: Set<SidebarDoneFoldID>
     var openShowMore: Set<SidebarDoneFoldID>
     var treeShape: SidebarSessionTreeState?
+    var usesDocument: Bool
 
     @MainActor init(_ model: SidebarModel) {
         sectionsRevision = model.observedSectionsRevision
@@ -155,5 +165,6 @@ nonisolated struct SidebarItemOrderInputs: Equatable, Sendable {
         foldsDone = model.foldsDone
         (openDoneFolds, openShowMore) = (model.openDoneFolds, model.openShowMore)
         treeShape = SidebarSessionTree.shared.drawn(keeping: model.keptStartedRows)?.shape
+        usesDocument = model.docDrag != nil
     }
 }

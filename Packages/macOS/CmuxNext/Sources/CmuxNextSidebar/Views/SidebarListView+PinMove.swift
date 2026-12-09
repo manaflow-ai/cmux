@@ -30,7 +30,13 @@ extension SidebarListViewComponents {
         }
         // The model's document as well: the rows reload before the view sets the new `blocks`
         // (`SidebarView+Sections`), so a pin's row leaves while neither the drawn regions nor `blocks` show its tile yet.
+        // On the document, `sec_pinned` workspaces draw natively as unified list rows (not tiles), so skip `sec_pinned`
+        // so Pin/Unpin glides as a normal native list row move.
         for section in model.layout.sections where section.region == .top {
+            switch SidebarPinnedState.workspaceRenderMode(for: section.id, usesDocument: model.docDrag != nil) {
+            case .unifiedListRows: continue
+            case .blockItems: break
+            }
             for item in section.items { if let id = model.itemInfo[item.id]?.workspace { tiled.insert(id) } }
         }
         return SidebarPinMove(tiled: tiled)

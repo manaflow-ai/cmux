@@ -223,6 +223,24 @@ public final class SidebarDocSections {
             listed.formUnion(members.map(\.id))
             sections.append(CmuxNextDaemon.SidebarSection(group: model(group), workspaces: members))
         }
+        // Standalone workspaces in `.unifiedListRows` top sections (`sec_pinned`) are mapped with their
+        // machine's rows so `SidebarDocProjection.arrange` renders them natively as unified list rows.
+        for section in projection.layout.sections where section.region == .top {
+            switch SidebarPinnedState.workspaceRenderMode(for: section.id, usesDocument: true) {
+            case .blockItems:
+                continue
+            case .unifiedListRows:
+                let prefix = session + ":"
+                let pinnedWorkspaces = section.items.compactMap { item -> WorkspaceModel? in
+                    guard item.ref.kind == LayoutItemRef.workspaceKind, item.ref.value.hasPrefix(prefix) else { return nil }
+                    return byResource[String(item.ref.value.dropFirst(prefix.count))]
+                }
+                if !pinnedWorkspaces.isEmpty {
+                    listed.formUnion(pinnedWorkspaces.map(\.id))
+                    sections.append(CmuxNextDaemon.SidebarSection(group: nil, workspaces: pinnedWorkspaces))
+                }
+            }
+        }
         let placed = projection.placedBySession[session] ?? []
         var unplaced = workspaces.filter { w in !listed.contains(w.id) && !(w.resourceID.map { placed.contains($0.rawValue) } ?? false) }
         // One that listed before keeps its slot (its group, under the same row) until the document places it again.

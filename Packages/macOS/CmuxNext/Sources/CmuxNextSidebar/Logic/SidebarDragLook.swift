@@ -262,7 +262,9 @@ nonisolated struct SidebarDragLook {
     /// counting them.
     private func loose(at index: Int, section s: Int, metrics m: SidebarLayoutMetrics) -> (layout: SidebarLayout, slot: Range<Int>)? {
         let section = sections[s]
-        guard !section.isDocSection, !hidingSections.contains(section.id), let range = sectionRows[section.id] else { return nil }
+        let isUnifiedPinned = section.id == .custom(SidebarDocStore.pinnedSection)
+            && base.position(of: .block(SidebarDocStore.pinnedSection)) == nil
+        guard (!section.isDocSection || isUnifiedPinned), !hidingSections.contains(section.id), let range = sectionRows[section.id] else { return nil }
         // A section that draws its rows out of node order (a Done or Archived fold at its end), folded, or as its empty
         // drop zone.
         for kind in [SidebarDoneFoldID.Kind.done, .archived]

@@ -46,7 +46,8 @@ extension SidebarListViewComponents {
     /// The item ids the list shows under `target`'s section and parent, in order; nil when it does not draw them.
     private func shownSiblings(of target: SidebarDocTarget) -> [String]? {
         guard let doc = model.docDrag else { return nil }
-        if target.parent == nil, let block = blocks?.sections[target.section] {
+        if target.parent == nil, let block = blocks?.sections[target.section],
+           target.section != SidebarDocStore.pinnedSection {
             // A band cut into runs (`SidebarBandRuns`) lists its items and its groups in the document's order.
             if let band = blocks?.bands[target.section] { return band.sequence.filter { !LayoutItemID($0).isTransient } }
             // A block draws its section's items (its groups list as rows after them, in no order shared with them).
@@ -62,13 +63,20 @@ extension SidebarListViewComponents {
                 }
             }
         }
-        return section.nodes.compactMap { node in
-            switch node {
+        var siblings: [String] = []
+        if target.section == SidebarDocStore.pinnedSection, let block = blocks?.sections[target.section] {
+            siblings.append(contentsOf: block.items.filter { !$0.id.isTransient }.map(\.id.rawValue))
+        }
+        for node in section.nodes {
+            let id: String? = switch node {
             case let .workspace(workspace): doc.item(.workspace(workspace.id))
-            case let .group(group): group.id.rawValue
+            case let .group(group) where group.parent == nil: group.id.rawValue
+            case .group: nil
             case let .item(listed): listed.id
             }
+            if let id, !siblings.contains(id) { siblings.append(id) }
         }
+        return siblings
     }
 
     /// The base y whose hit puts a block drag's items back at their own place in `source`'s section, or nil when no

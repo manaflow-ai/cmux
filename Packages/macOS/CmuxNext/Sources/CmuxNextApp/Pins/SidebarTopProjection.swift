@@ -16,9 +16,11 @@ enum SidebarTopProjection: Equatable {
     case layout(hidden: Set<String>)
 
     /// The projection for a window showing `room`.
-    @MainActor static func make(_ layout: SidebarLayoutService, machines: MachineRegistry, room: String?) -> SidebarTopProjection {
+    /// When `usesDocument` is true, workspaces in `.unifiedListRows` sections (`sec_pinned`) stay in
+    /// the list so `SidebarDocListing.arrange` places them natively in `sec_pinned`.
+    @MainActor static func make(_ layout: SidebarLayoutService, machines: MachineRegistry, room: String?, usesDocument: Bool = false) -> SidebarTopProjection {
         guard layout.unavailableReason == nil else { return .legacy }
-        return .layout(hidden: WorkspaceLayoutRefs(machines: machines).topWorkspaceIDs(in: layout.document, room: room))
+        return .layout(hidden: WorkspaceLayoutRefs(machines: machines).topWorkspaceIDs(in: layout.document, room: room, usesDocument: usesDocument))
     }
 
     /// `filtered` (the window's rows) under this projection.

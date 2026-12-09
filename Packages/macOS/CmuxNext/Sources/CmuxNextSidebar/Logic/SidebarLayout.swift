@@ -155,7 +155,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
         let live = Self.hidesArchived(o) ? Self.withoutArchived(once, keeping: o.activeWorkspaceID) : once
         // Projects and Recents takes the loose rows out of the computers' lists; they draw under "Recents" after them.
         let recents = Self.drawsRecents(o) ? Self.splittingRecents(live, options: o) : nil
-        let sections = recents?.sections ?? live
+        var sections = recents?.sections ?? live
         var rows: [SidebarRow] = []
         var y = m.topPadding
         var gapY: CGFloat?
@@ -181,6 +181,16 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
 
         // The session tree's chat history, never while filtering.
         var chats = SidebarChatHistoryPlacement(filtering ? nil : o.chatHistory, metrics: m)
+        let needsEmptyPinned = (o.emptyDocSections.contains(SidebarDocStore.pinnedSection)
+            || o.gap?.section == .custom(SidebarDocStore.pinnedSection))
+            && !sections.contains(where: { $0.id == .custom(SidebarDocStore.pinnedSection) })
+        if needsEmptyPinned {
+            let insertAt = sections.firstIndex(where: { $0.machine != nil }) ?? sections.count
+            sections.insert(
+                SidebarSection(kind: .custom(SidebarCustomSection(id: SidebarDocStore.pinnedSection, title: "", showsTitle: false, region: .top)), nodes: []),
+                at: insertAt
+            )
+        }
         let lastMachine = sections.lastIndex { $0.machine != nil }
 
         var firstSection = true, statusShown = false, statusListed = false
@@ -336,15 +346,24 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
             if collapsed { continue }
 
             // Each later run draws under the rows of the group its key names. One whose group lists no row here (the
-            // drag lifted it, the filter hides it) follows the run before it, so the runs keep the document's order.
+            // drag lifted it, the filter hides it) falls back to the nearest preceding visible top-level group in
+            // document order (or the leading block when none precedes it), so the runs keep the document's order even
+            // when an earlier group has no run of its own.
             var runsUnder: [String: [String]] = [:] // by top-level group; "": under the leading block
             if !runs.isEmpty {
                 let topGroups = Set(nodes.compactMap { entry -> String? in
                     if case let .group(group) = entry.node, group.parent == nil { group.id.rawValue } else { nil }
                 })
+                var anchorFor: [String: String] = [:]
+                var lastShown = ""
+                for case let .group(group) in section.nodes where group.parent == nil {
+                    let id = group.id.rawValue
+                    if topGroups.contains(id) { lastShown = id }
+                    anchorFor[id] = lastShown
+                }
                 var under = ""
                 for key in runs {
-                    if let group = SidebarBandRuns.group(ofKey: key), topGroups.contains(group) { under = group }
+                    if let group = SidebarBandRuns.group(ofKey: key), let anchor = anchorFor[group] { under = anchor }
                     runsUnder[under, default: []].append(key)
                 }
             }
@@ -436,9 +455,12 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
                 let fold = SidebarDoneFoldID(section: section.id, group: nil)
                 let tree = Self.treeRows(nodes.map { $0.node }, tree: o.sessionTree, filtering: filtering)
                 let treeRow = Dictionary(tree.map { ($0.index, $0) }, uniquingKeysWith: { first, _ in first })
-                let drawn = Self.foldingDone(tree.map { ($0.index, $0.depth) },
-                                             workspace: { if case let .workspace(ws) = nodes[$0].node { ws } else { nil } }, fold: fold,
-                                             limits: { !isGroup(nodes[$0]) }, options: o)
+                let isPinnedBand = section.id == .pinned || section.id == .custom(SidebarDocStore.pinnedSection)
+                let drawn = isPinnedBand
+                    ? tree.map { ($0.index, $0.depth) }
+                    : Self.foldingDone(tree.map { ($0.index, $0.depth) },
+                                       workspace: { if case let .workspace(ws) = nodes[$0].node { ws } else { nil } }, fold: fold,
+                                       limits: { !isGroup(nodes[$0]) }, options: o)
                 let foldedGap = Self.gapEntry(drawn, gap: o.gap, section: section.id, group: nil, count: nodes.count)
                 if !runs.isEmpty { placeRuns(before: 0) }
                 for (index, depth) in drawn {

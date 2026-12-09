@@ -58,6 +58,7 @@ mod scale_tests;
 mod stale;
 #[cfg(test)]
 mod stale_tests;
+pub mod state;
 mod unpin;
 pub mod view;
 

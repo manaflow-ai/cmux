@@ -2,13 +2,14 @@ import AppKit
 import CmuxNextDesign
 import QuartzCore
 
-/// Layer-hosting view under the rows that draws the drag gap as a plain
-/// CALayer, animated with a CA spring. Group lines are views that move with
-/// the rows (SidebarGroupLineViews, cx-ai79). The selection highlight is not
+/// Layer-hosting view under the rows that draws the drag gap and the Pinned/Unpinned
+/// boundary hairline as plain CALayers, animated with a CA spring. Group lines are views
+/// that move with the rows (SidebarGroupLineViews, cx-ai79). The selection highlight is not
 /// here: each selected row and item paints its own fill in place
 /// (SIDEBAR-SELECTION-NO-TRAVEL-ANIMATION).
 final class SidebarDecorationView: NSView {
     private let gap = CALayer()
+    private let pinnedDivider = CALayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -20,8 +21,10 @@ final class SidebarDecorationView: NSView {
         wantsLayer = true
         gap.cornerCurve = .continuous
         gap.opacity = 0
+        pinnedDivider.opacity = 0
         root.addSublayer(gap)
-        // Flat gray gap: no rim, no shadow, no border.
+        root.addSublayer(pinnedDivider)
+        // Flat gray gap and hairline divider: no rim, no shadow, no border.
         updateColors()
     }
 
@@ -46,19 +49,22 @@ final class SidebarDecorationView: NSView {
         CATransaction.setDisableActions(true)
         performWithTheme {
             gap.backgroundColor = Palette.hoverFill.cgColor
+            pinnedDivider.backgroundColor = Palette.separator.cgColor
         }
         gap.cornerRadius = SidebarStyle.rowCornerRadius
         CATransaction.commit()
     }
 
-    /// Moves the gap by `dy` at once, from where it shows now, with the rows
+    /// Moves decorative layers by `dy` at once, from where they show now, with the rows
     /// and the scroll offset (the sidebar keeping what the user sees after a
     /// close; close-focus.md): no visible change.
     func shift(by dy: CGFloat) {
-        let current = gap.presentation()?.frame ?? gap.frame
-        gap.removeAnimation(forKey: "position")
-        gap.removeAnimation(forKey: "bounds")
-        Motion.sidebar.transaction(nil) { gap.frame = current.offsetBy(dx: 0, dy: dy) }
+        for layer in [gap, pinnedDivider] {
+            let current = layer.presentation()?.frame ?? layer.frame
+            layer.removeAnimation(forKey: "position")
+            layer.removeAnimation(forKey: "bounds")
+            Motion.sidebar.transaction(nil) { layer.frame = current.offsetBy(dx: 0, dy: dy) }
+        }
     }
 
     /// Shows the drag gap placeholder (nil hides it): springs it to `frame`
@@ -66,7 +72,17 @@ final class SidebarDecorationView: NSView {
     /// jump) and fades it in or out.
     func setGap(_ frame: CGRect?, animated: Bool) {
         updateColors()
-        let layer = gap
+        animate(gap, to: frame, animated: animated)
+    }
+
+    /// Shows the hairline divider between the Pinned section (`sec_pinned`) and the unpinned
+    /// workspace list below it (nil hides it), springing with the rows on layout and drag updates.
+    func setPinnedDivider(_ frame: CGRect?, animated: Bool) {
+        updateColors()
+        animate(pinnedDivider, to: frame, animated: animated)
+    }
+
+    private func animate(_ layer: CALayer, to frame: CGRect?, animated: Bool) {
         let spring = MotionSpring.move
         let visible = frame != nil
         let shownOpacity = layer.animation(forKey: "opacity") != nil

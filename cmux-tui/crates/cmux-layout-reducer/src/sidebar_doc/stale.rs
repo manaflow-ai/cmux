@@ -42,7 +42,12 @@ pub(super) fn rebase<'a>(doc: &Doc, op: &'a Op) -> Option<Cow<'a, Op>> {
     let section_op = |id: &str| doc.section(id).is_some().then_some(Cow::Borrowed(op));
     match op {
         Op::Move { items, to } => {
-            doc.section(&to.section)?;
+            if doc.section(&to.section).is_none() {
+                // Dropping onto Pinned before `sec_pinned` exists creates it on demand in `reduce::apply_op`.
+                if to.section != PINNED_SECTION_ID || to.parent.is_some() {
+                    return None;
+                }
+            }
             let kept = present(items)?;
             let to_now = move_target(doc, to, &kept)?;
             if kept.len() == items.len() && to_now == *to {

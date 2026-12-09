@@ -19,19 +19,34 @@ extension SidebarDocProjection {
     @MainActor public func arrange(_ sections: [SidebarSection], drag: SidebarDocDrag) -> [SidebarSection] {
         let projection = self
         let bandIDs = Set(projection.bandGroups.map(\.id))
+        let pinnedSectionID = SidebarDocStore.pinnedSection
+        let pinnedWorkspaceItems: Set<String> = Set(
+            (projection.layout.section(SidebarLayoutDocument.pinnedSectionID)?.items ?? [])
+                .filter { $0.ref.kind == LayoutItemRef.workspaceKind }
+                .map(\.id.rawValue)
+        )
         var pulled: [String: SidebarGroup] = [:]
+        var pulledPinnedWorkspaces: [String: SidebarWorkspace] = [:]
         var arranged = sections.map { section in
             var section = section.unwrappedHostGroup()
             section.nodes.removeAll { node in
-                guard case .group(let group) = node, bandIDs.contains(group.id.rawValue) else { return false }
-                // A group whose members sit on more than one machine comes once per machine: one group again.
-                if var seen = pulled[group.id.rawValue] {
-                    seen.workspaces += group.workspaces
-                    pulled[group.id.rawValue] = seen
-                } else {
-                    pulled[group.id.rawValue] = group
+                switch node {
+                case .group(let group) where bandIDs.contains(group.id.rawValue):
+                    // A group whose members sit on more than one machine comes once per machine: one group again.
+                    if var seen = pulled[group.id.rawValue] {
+                        seen.workspaces += group.workspaces
+                        pulled[group.id.rawValue] = seen
+                    } else {
+                        pulled[group.id.rawValue] = group
+                    }
+                    return true
+                case .workspace(let ws):
+                    guard let item = drag.item(.workspace(ws.id)), pinnedWorkspaceItems.contains(item) else { return false }
+                    if pulledPinnedWorkspaces[item] == nil { pulledPinnedWorkspaces[item] = ws }
+                    return true
+                default:
+                    return false
                 }
-                return true
             }
             if section.machine != nil {
                 section.nodes = Self.machineNodes(section, projection, drag: drag)
@@ -43,14 +58,13 @@ extension SidebarDocProjection {
             return section
         }
         // A list arranged before (a fold passes the shown list back in) holds the document's sections
-        // already: their groups are pulled above, and they come again below, once.
+        // already: their groups and pinned workspaces are pulled above, and they come again below, once.
         let made = Set(projection.layout.sections.filter { $0.content != .workspaces }.map(\.id.rawValue))
         arranged.removeAll { if case .custom(let id) = $0.id { made.contains(id) } else { false } }
         // The groups this window lists a workspace of (pulled) stay, and so do the groups under them.
         let elsewhere = projection.bandGroupsNotListedHere(drag: drag, listedHere: Set(pulled.keys))
-        // Every section of the document in its order: the sections before the machine lists (Pinned,
-        // custom, app sections) draw their items in their own arrangement (a block) and their groups as
-        // list rows; the machine lists follow; a section after them lists its groups only.
+        // Every section of the document in its order: Pinned draws its workspaces and groups natively as one
+        // unified list in document order (`bandOrder`); custom and app sections keep their block arrangement.
         var before: [SidebarSection] = [], after: [SidebarSection] = []
         var passedMachines = false
         for layoutSection in projection.layout.sections {
@@ -59,11 +73,47 @@ extension SidebarDocProjection {
                 continue
             }
             let id = layoutSection.id.rawValue
-            let nodes = projection.bandGroups.filter { $0.section == id }.compactMap { group -> SidebarNode? in
+            let sectionGroups = projection.bandGroups.filter { $0.section == id }
+            func makeGroupNode(_ group: Group) -> SidebarNode? {
                 if let shown = pulled[group.id] { return .group(shown) }
                 // Not listed here: another window lists an open workspace of it, or it is another space's; else none
                 // does (its header alone, also while its last one closes or a new one waits for its window's row).
                 return elsewhere.contains(group.id) ? nil : .group(Self.emptyGroup(group, folds: drag.document?.groupFolds))
+            }
+            let nodes: [SidebarNode]
+            if id == pinnedSectionID {
+                let groupsByID = Dictionary(sectionGroups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                var childrenByParent: [String: [Group]] = [:]
+                for group in sectionGroups where group.parent != nil {
+                    if let parent = group.parent { childrenByParent[parent, default: []].append(group) }
+                }
+                var built: [SidebarNode] = []
+                var emittedGroups = Set<String>()
+                var emittedWorkspaces = Set<String>()
+                func emitGroupTree(_ group: Group) {
+                    guard emittedGroups.insert(group.id).inserted else { return }
+                    if let node = makeGroupNode(group) { built.append(node) }
+                    for child in childrenByParent[group.id] ?? [] { emitGroupTree(child) }
+                }
+                let order = projection.bandOrder[id] ?? (layoutSection.items.map(\.id.rawValue) + sectionGroups.filter { $0.parent == nil }.map(\.id))
+                for itemID in order {
+                    if let group = groupsByID[itemID] {
+                        emitGroupTree(group)
+                    } else if let ws = pulledPinnedWorkspaces[itemID], emittedWorkspaces.insert(itemID).inserted {
+                        built.append(.workspace(ws))
+                    }
+                }
+                // Preserve any group or workspace absent from `bandOrder` (e.g. a pending local edit).
+                for group in sectionGroups where group.parent == nil { emitGroupTree(group) }
+                for item in layoutSection.items where item.ref.kind == LayoutItemRef.workspaceKind {
+                    let itemID = item.id.rawValue
+                    if let ws = pulledPinnedWorkspaces[itemID], emittedWorkspaces.insert(itemID).inserted {
+                        built.append(.workspace(ws))
+                    }
+                }
+                nodes = built
+            } else {
+                nodes = sectionGroups.compactMap(makeGroupNode)
             }
             // After the lists a section draws its groups; an app section draws its view (a block) with none.
             guard !passedMachines || !nodes.isEmpty || layoutSection.content == .app else { continue }

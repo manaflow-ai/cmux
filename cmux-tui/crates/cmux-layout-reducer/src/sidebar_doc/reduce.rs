@@ -278,6 +278,12 @@ fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<()
     let Some(op) = super::stale::rebase(tx.doc, op) else { return Ok(()) };
     match op.as_ref() {
         Op::Move { items, to } => {
+            if to.section == PINNED_SECTION_ID && to.parent.is_none() {
+                if items.iter().any(|id| tx.doc.item(id).is_some_and(Item::archived)) {
+                    unarchive(tx, items)?;
+                }
+                ensure_pinned_section(tx);
+            }
             place(tx, items, to)?;
             wake_groups_of(tx, items)
         }
@@ -703,10 +709,14 @@ pub(super) fn place(tx: &mut Tx, ids: &[ItemId], to: &Target) -> Result<(), Refu
     if let Some(group) = &to.parent {
         // A group lists its pinned members first (pinning-DESIGN.md): a run
         // that mixes both goes in two steps, and each keeps to its side. A
-        // row that comes pinned (a member pinned in another group, a workspace
-        // from the Pinned band) keeps its pin in this one.
+        // row that comes pinned (`ItemPinState::keeps_pin_in_group`: a member
+        // pinned in another group or a workspace from the Pinned band) keeps
+        // its pin in this one.
         let stays_pinned = |id: &ItemId| {
-            tx.doc.item(id).is_some_and(|item| item.pinned_in_group() || band_workspace(item))
+            tx.doc
+                .item(id)
+                .filter(|item| item.body.workspace().is_some())
+                .is_some_and(|item| super::state::ItemPinState::classify(tx.doc, item).keeps_pin_in_group())
         };
         let (pinned, unpinned): (Vec<ItemId>, Vec<ItemId>) =
             moved.iter().cloned().partition(|id| stays_pinned(id));
@@ -720,16 +730,6 @@ pub(super) fn place(tx: &mut Tx, ids: &[ItemId], to: &Target) -> Result<(), Refu
     }
     let to = archived_side(tx.doc, to, &moved_set, archived)?;
     place_run(tx, &moved, &moved_set, &to)
-}
-
-/// A workspace pinned at the top level of the Pinned band. A row that is being
-/// made (Adopt, ItemAdd into a pinned group) sits in its section with no order
-/// key until it is placed: it is not a band row.
-fn band_workspace(item: &Item) -> bool {
-    item.section == PINNED_SECTION_ID
-        && item.parent.is_none()
-        && item.body.workspace().is_some()
-        && !item.order.is_empty()
 }
 
 /// `to` moved to the pinned (or unpinned) side of `group`'s members.
@@ -814,13 +814,32 @@ fn place_run(
             (ids, item.section.clone())
         })
         .collect();
+    // Resolve each moved item's typestate transition once before mutating (`MovePinEffect`).
+    let dest = super::state::DropDestination::classify(tx.doc, &to.section, to.parent.as_deref())
+        .ok_or(Refusal::UnknownSection)?;
+    let effects: HashMap<ItemId, super::state::MovePinEffect> = moved
+        .iter()
+        .filter_map(|id| {
+            let item = tx.doc.item(id)?;
+            let source = super::state::ItemPinState::classify(tx.doc, item);
+            let already_in_pinned_band = item.section == PINNED_SECTION_ID && item.parent.is_none();
+            let effect = super::state::MovePinEffect::resolve(
+                source,
+                dest,
+                item.body.workspace().is_some(),
+                already_in_pinned_band,
+            );
+            Some((id.clone(), effect))
+        })
+        .collect();
     // Where each item entering the Pinned band sat (its section, the group it was a member of, the
     // sibling before it), for Unpin.
-    let enters_band = to.section == PINNED_SECTION_ID && to.parent.is_none();
     let unpin_to: HashMap<ItemId, Value> = moved
         .iter()
         .filter_map(|id| tx.doc.item(id))
-        .filter(|item| enters_band && (item.section != PINNED_SECTION_ID || item.parent.is_some()))
+        .filter(|item| {
+            matches!(effects.get(&item.id), Some(super::state::MovePinEffect::EnterPinnedBand))
+        })
         .map(|item| {
             let after =
                 tx.doc.list_entries(&item.section, item.parent.as_deref()).and_then(|set| {
@@ -840,32 +859,35 @@ fn place_run(
             (item.id.clone(), place)
         })
         .collect();
-    // A workspace pinned in the band keeps its pin as a member of a group.
-    let band_pins: HashSet<ItemId> = moved
-        .iter()
-        .filter(|id| to.parent.is_some() && tx.doc.item(id).is_some_and(band_workspace))
-        .cloned()
-        .collect();
     for (id, key) in assignments {
         let is_moved = moved_set.contains(&id);
         let remembered = unpin_to.get(&id).cloned();
-        let band_pin = band_pins.contains(&id);
+        let effect = effects.get(&id).copied();
         tx.edit_item(&id, |item| {
             item.order = key;
             if is_moved {
-                // A pin inside a group goes with the member into another
-                // group. At a top level the place says it: the Pinned band
-                // pins, a list does not, and no mark stays to revive later.
-                if to.parent.is_none() {
-                    item.extra.remove(PINNED_IN_GROUP_KEY);
-                } else if band_pin {
-                    item.extra.insert(PINNED_IN_GROUP_KEY.into(), Value::Bool(true));
-                }
-                if to.section != PINNED_SECTION_ID || to.parent.is_some() {
-                    item.extra.remove(UNPIN_TO_KEY);
-                }
-                if let Some(place) = remembered {
-                    item.extra.insert(UNPIN_TO_KEY.into(), place);
+                match effect {
+                    Some(super::state::MovePinEffect::EnterPinnedBand) => {
+                        item.extra.remove(PINNED_IN_GROUP_KEY);
+                        if let Some(place) = remembered {
+                            item.extra.insert(UNPIN_TO_KEY.into(), place);
+                        }
+                    }
+                    Some(super::state::MovePinEffect::ReorderInPinnedBand) => {
+                        item.extra.remove(PINNED_IN_GROUP_KEY);
+                    }
+                    Some(super::state::MovePinEffect::PinInGroup) => {
+                        item.extra.insert(PINNED_IN_GROUP_KEY.into(), Value::Bool(true));
+                        item.extra.remove(UNPIN_TO_KEY);
+                    }
+                    Some(super::state::MovePinEffect::UnpinnedInGroup) => {
+                        item.extra.remove(PINNED_IN_GROUP_KEY);
+                        item.extra.remove(UNPIN_TO_KEY);
+                    }
+                    Some(super::state::MovePinEffect::TopLevelUnpinned) | None => {
+                        item.extra.remove(PINNED_IN_GROUP_KEY);
+                        item.extra.remove(UNPIN_TO_KEY);
+                    }
                 }
                 item.section = to.section.clone();
                 item.parent = to.parent.clone();
@@ -979,6 +1001,12 @@ fn pin(tx: &mut Tx, ids: &[ItemId]) -> Result<(), Refusal> {
 }
 
 fn adopt(tx: &mut Tx, refs: &[WorkspaceRef], to: Option<&Target>) -> Result<(), Refusal> {
+    if let Some(to) = to
+        && to.section == PINNED_SECTION_ID
+        && to.parent.is_none()
+    {
+        ensure_pinned_section(tx);
+    }
     let mut adopted = Vec::new();
     for reference in refs {
         if tx.doc.workspace_item(reference).is_some() {

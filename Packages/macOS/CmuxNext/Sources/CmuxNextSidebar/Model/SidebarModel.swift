@@ -420,15 +420,19 @@ public final class SidebarModel {
         collapsedSections = Set((saved?.sidebarSections ?? []).filter(\.isCollapsed).map(\.id))
         awaitsDocument = saved?.drawsDocument == true && !documentShown
     }
-    /// The document state the last `setSections` arranged by (sorts, archived, sections, band groups, pins inside groups).
-    @ObservationIgnored private var arrangedDoc: (sorts: [String: SidebarGroupSort], archived: Set<String>, sections: [LayoutSectionID], bandGroups: [SidebarDocProjection.Group], pinned: Set<String>) = ([:], [], [], [], [])
+    /// The document state the last `setSections` arranged by (sorts, archived, sections, band groups, band order,
+    /// pinned workspace items, pins inside groups).
+    @ObservationIgnored private var arrangedDoc: (sorts: [String: SidebarGroupSort], archived: Set<String>, sections: [LayoutSectionID], bandGroups: [SidebarDocProjection.Group], bandOrder: [String: [String]], pinnedItems: [LayoutItemID], pinned: Set<String>) = ([:], [], [], [], [:], [], [])
     /// Settings are part of the projection cache key: a live cmux.json reload must redraw even when live rows match.
     @ObservationIgnored private var arrangedCustomization = SidebarProjectionCustomization.defaults
-    /// Whether the document and settings match the last `setSections` arrangement (pins inside groups too: a Pin or Unpin may move no row).
+    /// Whether the document and settings match the last `setSections` arrangement (including unified `sec_pinned`
+    /// item/group order and pins inside groups: a Pin, Unpin, or band reorder must always re-project).
     public var arrangementIsCurrent: Bool {
         let shown = docDrag?.document?.shown
+        let pinnedItems = shown?.layout.section(SidebarLayoutDocument.pinnedSectionID)?.items.map(\.id) ?? []
         return (shown?.groupSorts ?? [:]) == arrangedDoc.sorts && (shown?.archived ?? []) == arrangedDoc.archived
             && (shown?.layout.sections.map(\.id) ?? []) == arrangedDoc.sections && (shown?.bandGroups ?? []) == arrangedDoc.bandGroups
+            && (shown?.bandOrder ?? [:]) == arrangedDoc.bandOrder && pinnedItems == arrangedDoc.pinnedItems
             && (shown?.pinnedInGroup ?? []) == arrangedDoc.pinned
             && arrangedCustomization == sectionCustomization
     }
@@ -571,8 +575,12 @@ public final class SidebarModel {
         let projection = SidebarCustomizationPlanner.apply(projected, customization: sectionCustomization, selected: activeWorkspaceID)
         let shown = projection.sections
         selectionSpared = projection.selectionSpared
-        arrangedDoc = (docDrag?.document?.shown?.groupSorts ?? [:], docDrag?.document?.shown?.archived ?? [],
-                       docDrag?.document?.shown?.layout.sections.map(\.id) ?? [], docDrag?.document?.shown?.bandGroups ?? [], docDrag?.document?.shown?.pinnedInGroup ?? [])
+        let shownDoc = docDrag?.document?.shown
+        arrangedDoc = (shownDoc?.groupSorts ?? [:], shownDoc?.archived ?? [],
+                       shownDoc?.layout.sections.map(\.id) ?? [], shownDoc?.bandGroups ?? [],
+                       shownDoc?.bandOrder ?? [:],
+                       shownDoc?.layout.section(SidebarLayoutDocument.pinnedSectionID)?.items.map(\.id) ?? [],
+                       shownDoc?.pinnedInGroup ?? [])
         arrangedCustomization = sectionCustomization
         let next = holdingLaunchOrder(Self.folding(Self.hidingItems(hiddenItemRefs, in: shown), collapsedSections).map { $0.resolvingGroupDepths() })
         // How the set differs from the stored sections, found once (each section's changed window): the in-place row
