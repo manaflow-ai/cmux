@@ -47,7 +47,7 @@
 #
 # Usage: scripts/cmux-next/base-autofix-repair.sh REPO
 # CMUX_BASE_AUTOFIX_SCRIPT: the repair (default: base-autofix.sh beside this one).
-# CMUX_BASE_AUTOFIX_DUMP: a command that prints REPO's package dump (default: the Swift container).
+# CMUX_BASE_AUTOFIX_DUMP: a command that prints REPO's package dump (default: swift_dump, the pinned Swift 6.2 on the host).
 set -euo pipefail
 repo="$(cd "${1:?usage: $0 REPO}" && pwd)"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -56,29 +56,19 @@ again="${CMUX_BASE_AUTOFIX_AGAIN:-}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-swift_image=docker.io/library/swift@sha256:eccc7a97f9b9881d9659e2e788081fd7675f86d39793b51200bfb178398b3784
-# A pull can fail partway through unpacking a layer on the runner's containerd ("failed to Lchown
-# .../usr/lib/liblldb.so.17.0.0 ... no such file or directory"): base autofix run 46298440468 failed
-# that way in both its CI target graph and autofix jobs, on two runners, with nothing wrong in the
-# base. A later pull unpacks the layer again, so the image is pulled first, at most
-# CMUX_BASE_AUTOFIX_PULL_TRIES times (default 3), each bounded at CMUX_BASE_AUTOFIX_PULL_TIMEOUT_S
-# seconds (default 300), before the run that needs it.
-pull_swift_image() {
-  local tries="${CMUX_BASE_AUTOFIX_PULL_TRIES:-3}" timeout_s="${CMUX_BASE_AUTOFIX_PULL_TIMEOUT_S:-300}" try
-  for ((try = 1; try <= tries; try++)); do
-    docker image inspect "$swift_image" >/dev/null 2>&1 && return 0
-    timeout "$timeout_s" docker pull -q "$swift_image" >/dev/null && return 0
-    echo "::warning::docker pull of the Swift 6.2 image failed (try $try of $tries)" >&2
-    ((try < tries)) && sleep $((try * 10))
-  done
-  echo "::error::could not pull the Swift 6.2 image after $tries tries: the CI target graph needs it" >&2
-  return 1
-}
-
-swift_dump() { # dump-package needs the Swift 6.2 tools. The checkout is mounted read-only at its
-  # own path: the manifest's local package dependencies resolve outside the package directory.
-  pull_swift_image
-  docker run --rm -v "$1:$1:ro" -w "$1/Packages/macOS/CmuxNext" "$swift_image" swift package dump-package
+# dump-package needs the Swift 6.2 tools. They come from scripts/ci/ensure-swift.sh (the owned-ci image's baked copy, the
+# runner's tool cache, else the pinned swift.org tarball), not a Swift container: this runs on cmux-need-secret, whose
+# owned runner users hold no docker group on purpose (docker is root beside the box's secrets; cmuxterm-hq
+# docs/handbook/ci-runner-user-on-a-secrets-host.md). base autofix run 48236722929 failed "permission denied while
+# trying to connect to the docker API" three times and left feat-cmux-next red.
+# The build state goes to a scratch path outside the checkout, as the read-only mount kept it out before.
+swift_dump() {
+  local bin
+  bin="$(bash "$here/../ci/ensure-swift.sh" | tail -n 1)" || {
+    echo "::error::could not set up Swift 6.2 (scripts/ci/ensure-swift.sh): the CI target graph needs it" >&2
+    return 1
+  }
+  (cd "$1/Packages/macOS/CmuxNext" && "$bin/swift" package --scratch-path "$work/swift-scratch" dump-package)
 }
 
 args=(--app-host-committed-exports)

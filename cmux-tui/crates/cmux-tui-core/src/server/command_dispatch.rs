@@ -279,6 +279,7 @@ fn dispatch_command(
                 known.as_ref(),
                 limit,
                 after,
+                writer.row_shape(),
             ),
         },
         Command::GetFrontendProjection { frontend, scope, subject_key } => {
