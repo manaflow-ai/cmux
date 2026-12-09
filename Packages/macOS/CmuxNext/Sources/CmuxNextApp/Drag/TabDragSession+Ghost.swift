@@ -114,7 +114,7 @@ extension TabDragSession {
             drag.settleDrop = if let hand { hand.begin(winner?.proposal) } else { winner?.provider.dropEnded(committed: winner?.proposal) }
             guard let transaction = drag.lifecycle.beginCommit() else { return land(drag, at: drag.motion.targetRect, cardness: 0, opacity: 0, scale: 1) }
             execute(outcome, drag: drag, transaction: transaction)
-            if let hand, let opacity = hand.take(drag.ghost, sync: { paneController(stripID: hand.stripID)?.syncStripFromStore() }) { return land(drag, at: hand.card, cardness: 0, opacity: opacity, scale: 1) }
+            if let hand, let opacity = hand.take(drag.ghost, sync: { if let left = drag.source.pane, left.stripModel.stripID != hand.stripID, !left.pane.tabs.isEmpty { left.syncStripFromStore() }; paneController(stripID: hand.stripID)?.syncStripFromStore() }) { return land(drag, at: hand.card, cardness: 0, opacity: opacity, scale: 1) } // the pane the tab left first: it shows its next tab in this turn, else the new pane's show waits behind it for display frames (`canTakeContent`); not a pane left with no tab (the move's own close)
             if let slot = winner?.proposal.ghostFrame {
                 land(drag, at: slot, cardness: 0, opacity: 1, scale: 1)
             } else {
