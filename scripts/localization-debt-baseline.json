@@ -299,10 +299,6 @@
     "Packages/macOS/CmuxNext/Sources/CmuxNextFilesUI/Resources/Files.xcstrings": {
       "identical": 8
     },
-    "Packages/macOS/CmuxNext/Sources/CmuxNextFloating/Resources/ChiefPet.xcstrings": {
-      "identical": 8,
-      "needs_review": 80
-    },
     "Packages/macOS/CmuxNext/Sources/CmuxNextHistory/Resources/Localizable.xcstrings": {
       "identical": 7,
       "needs_review": 423

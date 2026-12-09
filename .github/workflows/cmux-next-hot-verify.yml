@@ -848,6 +848,9 @@ jobs:
             scripts/cmux-next/hot-verify-pr.sh
             scripts/ci/gh_budget_wait.sh
             scripts/ci/ui_proof_verdict.py
+            scripts/ci/ui_shot_check.py
+            scripts/cmux-next/ui_routes.py
+            cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
             scripts/ci/proof_record.py
             scripts/ci/gate_read.py
             scripts/ci/ci_pool_tokens.py
@@ -876,6 +879,9 @@ jobs:
             scripts/cmux-next/hot-verify-pr.sh
             scripts/ci/gh_budget_wait.sh
             scripts/ci/ui_proof_verdict.py
+            scripts/ci/ui_shot_check.py
+            scripts/cmux-next/ui_routes.py
+            cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
             scripts/ci/proof_record.py
             scripts/ci/gate_read.py
             scripts/ci/ci_pool_tokens.py
