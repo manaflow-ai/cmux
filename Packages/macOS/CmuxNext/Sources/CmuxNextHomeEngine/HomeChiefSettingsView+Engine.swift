@@ -23,7 +23,7 @@ extension HomeChiefSettingsView {
             if let self, source.isLocal {
                 listedAnswer = await listHarnesses()
                 setUp = await setUpHarnesses()
-                catalog = await listModels() ?? catalog
+                catalog = await listModels().map(Self.daemonJSON) ?? catalog
             }
             let result = await Task.detached { () async -> Result<HomeChiefSnapshot, HomeChiefEngineError> in
                 do { return .success(try await source.read()) } catch let error as HomeChiefEngineError { return .failure(error) } catch { return .failure(.other(String(describing: error))) }
@@ -215,9 +215,8 @@ extension HomeChiefSettingsView {
     }
 
     /// `snapshot`, with this Mac's catalog models and efforts for its harness while the brain lists none.
-    static func listing(_ snapshot: HomeChiefSnapshot, catalog: CmuxNextSettings.JSONValue?) -> HomeChiefSnapshot {
-        guard snapshot.models.isEmpty, let data = try? JSONEncoder().encode(catalog),
-              let catalog = try? JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: data) else { return snapshot }
+    static func listing(_ snapshot: HomeChiefSnapshot, catalog: CmuxNextDaemon.JSONValue?) -> HomeChiefSnapshot {
+        guard snapshot.models.isEmpty, let catalog else { return snapshot }
         let harness = snapshot.harness ?? snapshot.effective?.harness ?? ChiefBackend.claude.id
         let models = HomeChiefOnboardingChief.catalogModels(harness, catalog: catalog, keepDefault: true)
         guard !models.isEmpty else { return snapshot }
@@ -227,6 +226,18 @@ extension HomeChiefSettingsView {
             listed.efforts = models.first(where: { $0.id != "default" && $0.efforts?.isEmpty == false })?.efforts ?? []
         }
         return listed
+    }
+
+    /// `value` as the daemon's JSON type: the same cases, so no encode and decode.
+    nonisolated static func daemonJSON(_ value: CmuxNextSettings.JSONValue) -> CmuxNextDaemon.JSONValue {
+        switch value {
+        case .null: .null
+        case .bool(let bool): .bool(bool)
+        case .number(let number): .number(number)
+        case .string(let string): .string(string)
+        case .array(let array): .array(array.map(daemonJSON))
+        case .object(let object): .object(object.mapValues(daemonJSON))
+        }
     }
 
     @objc func picked(_ sender: NSPopUpButton) {
