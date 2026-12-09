@@ -1010,7 +1010,7 @@ struct HomeChiefModelPickerView: View {
                 model.handleKey(.right)
                 return .handled
             }
-            .onKeyPress(.tab) { press in
+            .onKeyPress(keys: [.tab]) { press in
                 model.handleKey(press.modifiers.contains(.shift) ? .backtab : .tab)
                 return .handled
             }
