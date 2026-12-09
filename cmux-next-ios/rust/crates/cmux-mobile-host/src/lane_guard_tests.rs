@@ -33,9 +33,10 @@ fn the_store_says_the_phones_record_as_acpmux_reads_it() {
 }
 
 /// T45: on a phone's Chief lane hostd could not mark, with no store to read (the app named no
-/// acpmux), each agent verb is refused with the reason the lane is unmarked, not retryable, in
-/// its protocol's error shape; every other line goes on. A lane hostd does not mark at all (a
-/// machine peer's Chief lane) refuses nothing.
+/// acpmux), each agent verb is refused as unconfirmed (`chief.access_unconfirmed`, not retryable)
+/// whatever the owner, in its protocol's error shape, its English naming no reason code; every
+/// other line goes on. A lane hostd does not mark at all (a machine peer's Chief lane) refuses
+/// nothing.
 #[tokio::test]
 async fn an_unmarked_chief_lane_with_no_store_refuses_only_its_agent_verbs() {
     let start = json!({"id": "a1", "cmd": "agent-session-start", "surface": 3}).to_string();
@@ -43,20 +44,19 @@ async fn an_unmarked_chief_lane_with_no_store_refuses_only_its_agent_verbs() {
         "operation": "agent.message.send", "params": {}})
     .to_string();
     let list = json!({"id": "p1", "cmd": "conversation-list"}).to_string();
-    for (unmarked, reason) in [
-        (Unmarked::SeparateAgentService, "chief.separate_agent_service"),
-        (Unmarked::OwnerOutdated, "chief.owner_outdated"),
-    ] {
+    let reason = "chief.access_unconfirmed";
+    let copy = "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac, then try again";
+    for unmarked in [Unmarked::SeparateAgentService, Unmarked::OwnerOutdated] {
         let mut guard = LaneGuard::new(Marked::Unmarked(unmarked), "ab-12", &Lane::Chief(None));
         let answer: Value = serde_json::from_slice(&guard.refusal(start.as_bytes()).await.unwrap()).unwrap();
         assert_eq!(answer["id"], json!("a1"), "{answer}");
         assert_eq!(answer["ok"], json!(false), "{answer}");
         assert_eq!(answer["data"], json!({"reason": reason}), "{answer}");
-        assert_eq!(answer["error"], json!(unmarked.message()), "{answer}");
-        assert!(unmarked.message().ends_with("only while its Full access is on"), "{answer}");
+        assert_eq!(answer["error"], json!(copy), "{answer}");
         let answer: Value =
             serde_json::from_slice(&guard.refusal(message.as_bytes()).await.unwrap()).unwrap();
         assert_eq!(answer["error"]["details"]["reason"], json!(reason), "{answer}");
+        assert_eq!(answer["error"]["message"], json!(copy), "{answer}");
         assert_eq!(answer["error"]["retryable"], json!(false), "{answer}");
         assert_eq!(guard.refusal(list.as_bytes()).await, None);
     }
