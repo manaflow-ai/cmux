@@ -260,8 +260,8 @@ class PickTests(unittest.TestCase):
 
     def test_a_runner_without_the_signer_label_is_never_pinned(self):
         runners = [runner(f"ultra1-{POOL}", signer=False), runner(f"cmux15-{POOL}", busy=True)]
-        host, pin, why = pick_mod.pick(runners, [one("pending", labels=[SIGNER, f"{RUNNER_PREFIX}cmux15-{POOL}"])])
-        self.assertEqual((host, pin), ("cmux15", LABEL_ONLY), why)
+        host, pin, why = pick_mod.pick(runners, [one("pending", labels=[SIGNER, f"{RUNNER_PREFIX}{PRIMARY_HOST}-{POOL}"])])
+        self.assertEqual((host, pin), (PRIMARY_HOST, LABEL_ONLY), why)
 
 
 class SignerOrderTests(unittest.TestCase):
@@ -322,9 +322,9 @@ class EvaluateTests(unittest.TestCase):
         runs = [loop_run(1), loop_run(2, event="workflow_dispatch", title="Retry nightly-next (1 of 2)"),
                 loop_run(3, status="completed"), loop_run(4, event="workflow_dispatch", title="Nightly"),
                 loop_run(500)]
-        api = Api(runs, {1: [one("in_progress", f"cmux15-{POOL}")]})
+        api = Api(runs, {1: [one("in_progress", f"{PRIMARY_HOST}-{POOL}")]})
         host, pin, why = pick_mod.evaluate(env(), api, now=NOW)
-        self.assertEqual(host, "ultra1", why)
+        self.assertEqual(host, SECONDARY_HOST, why)
         # the listing, the two open loop runs, and the one finished loop run (its last outcome)
         self.assertEqual(len(api.paths), 4, api.paths)
         self.assertFalse(any("/runs/500/" in p or "/runs/4/" in p for p in api.paths), api.paths)
@@ -372,7 +372,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn("after 1 earlier pick", why)
         self.assertIn(f"ultra1-{POOL}", pin)
         # once the earlier run's nightly-next-one exists it is a claim of its own, counted once
-        api = Api(runs, {1: [earlier, one("queued", labels=json.loads(pick_mod.pin_for(f"cmux15-{POOL}")))],
+        api = Api(runs, {1: [earlier, one("queued", labels=json.loads(pick_mod.pin_for(f"{PRIMARY_HOST}-{POOL}")))],
                          500: [later]})
         host, _, why = pick_mod.evaluate(env(), api, now=NOW)
         self.assertEqual(host, "ultra1", why)
@@ -435,10 +435,10 @@ class EvaluateTests(unittest.TestCase):
         def passed(runner_name):
             return dict(one("completed", runner_name), conclusion="success")
         runs = [loop_run(7, status="completed"), loop_run(6, status="completed"), loop_run(5, status="completed")]
-        host, _, why = pick_mod.evaluate(env(), Api(runs, {7: [failed(f"cmux15-{POOL}")]}), now=NOW)
-        self.assertEqual(host, "ultra1", why)
-        host, _, why = pick_mod.evaluate(env(), Api(runs, {7: [failed(f"ultra1-{POOL}")]}), now=NOW)
-        self.assertEqual(host, "cmux15", why)
+        host, _, why = pick_mod.evaluate(env(), Api(runs, {7: [failed(f"{PRIMARY_HOST}-{POOL}")]}), now=NOW)
+        self.assertEqual(host, SECONDARY_HOST, why)
+        host, _, why = pick_mod.evaluate(env(), Api(runs, {7: [failed(f"{SECONDARY_HOST}-{POOL}")]}), now=NOW)
+        self.assertEqual(host, PRIMARY_HOST, why)
         # the newest outcome per host wins: cmux15 failed earlier, then built green
         api = Api(runs, {7: [passed(f"{PRIMARY_HOST}-{POOL}")], 6: [failed(f"{PRIMARY_HOST}-{POOL}")]})
         host, _, why = pick_mod.evaluate(env(), api, now=NOW)
