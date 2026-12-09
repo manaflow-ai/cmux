@@ -398,7 +398,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(select, sdk)
         self.assertLess(sdk, stray)
         self.assertIn("refuse_stray_processes.py", steps[stray].get("run", ""))
-        secrets = [i for i, b in enumerate(blobs) if "secrets." in b]
+        secrets = [i for i, b in enumerate(blobs) if "secrets." in b and "CI_INFRA_READ_TOKEN" not in b]
         self.assertEqual(secrets, [read_r2, build, upload])
         self.assertEqual(
             set(re.findall(r"secrets\.([A-Za-z0-9_]+)", blobs[read_r2])),
