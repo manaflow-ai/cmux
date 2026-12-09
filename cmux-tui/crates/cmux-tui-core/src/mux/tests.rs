@@ -34,7 +34,13 @@ mod agent_turn_end_crash_order;
 pub(crate) mod at_rest_writers;
 mod cell_pixel_fanout;
 mod cell_pixels;
+#[cfg(unix)]
+mod checkpoint_boundary_rows;
+#[cfg(unix)]
+mod checkpoint_count_first;
 mod checkpoint_retention;
+#[cfg(unix)]
+mod checkpoint_row_persisted_format;
 mod column_update;
 #[cfg(unix)]
 mod create_after_discard;
