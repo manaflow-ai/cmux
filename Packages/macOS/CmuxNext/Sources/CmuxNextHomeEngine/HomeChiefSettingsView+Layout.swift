@@ -14,8 +14,8 @@ extension HomeChiefSettingsView {
         view.widthAnchor.constraint(equalTo: target.widthAnchor).isActive = true
     }
 
-    /// Centered V3 header: compact 40pt avatar, always-highlighted editable name pill + trailing pencil
-    /// (clicking edits inline cleanly), and quiet single-line host subtitle.
+    /// Centered header, as Messages' info panel draws its contact: a 56 pt avatar, the bold name (a click
+    /// edits it inline), and quiet single-line host subtitle.
     func buildHeader() {
         avatarButton.target = self
         avatarButton.action = #selector(showPictureMenu)
@@ -29,7 +29,7 @@ extension HomeChiefSettingsView {
         nameField.cell?.sendsActionOnEndEditing = true
         nameField.setAccessibilityLabel(HomeEngineStrings.name)
         nameField.placeholderString = HomeEngineStrings.name
-        nameField.font = Typography.system(size: TypeScale.field, weight: TypeScale.emphasis)
+        nameField.font = HomeChiefNameControl.font
         nameField.alignment = .center
         nameField.delegate = nameFieldDelegate
         nameFieldDelegate.onReturn = { [weak self] in
@@ -52,18 +52,18 @@ extension HomeChiefSettingsView {
             self?.commitEditing()
         }
 
-        place.font = Typography.system(size: TypeScale.caption, weight: TypeScale.regular)
+        place.font = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
         place.ink = .secondary
         place.lineBreakMode = .byTruncatingTail
         place.maximumNumberOfLines = 1
         place.stringValue = HomeEngineStrings.runsHere
 
-        hostSeparator.font = Typography.system(size: TypeScale.caption, weight: TypeScale.regular)
+        hostSeparator.font = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
         hostSeparator.ink = .tertiary
         hostSeparator.isHidden = true
         hostSeparator.setAccessibilityElement(false)
 
-        hostSwitch.textFont = Typography.system(size: TypeScale.caption, weight: TypeScale.regular)
+        hostSwitch.textFont = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
         hostSwitch.ink = .secondary
         hostSwitch.isHidden = true
         hostSwitch.setAccessibilityIdentifier("cmux.home.chief.switchHost")
@@ -77,17 +77,47 @@ extension HomeChiefSettingsView {
         headerView.orientation = .vertical
         headerView.alignment = .centerX
         headerView.spacing = 0
-        headerView.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 10, right: 14)
+        headerView.edgeInsets = NSEdgeInsets(top: 18, left: 14, bottom: 10, right: 14)
         headerView.translatesAutoresizingMaskIntoConstraints = false
         for view in [avatarButton, nameControl, hostLine] as [NSView] {
             headerView.addArrangedSubview(view)
         }
-        headerView.setCustomSpacing(6, after: avatarButton)
-        headerView.setCustomSpacing(2, after: nameControl)
+        headerView.setCustomSpacing(8, after: avatarButton)
+        headerView.setCustomSpacing(1, after: nameControl)
         NSLayoutConstraint.activate([
             nameControl.widthAnchor.constraint(equalTo: headerView.widthAnchor, constant: -28),
             hostLine.widthAnchor.constraint(lessThanOrEqualTo: headerView.widthAnchor, constant: -28),
         ])
+    }
+
+    /// The engine's card (Harness, Model, Effort, Speed) and the harness hint under it as its footnote.
+    func addEngineCard() {
+        for (button, label) in [(harness, HomeEngineStrings.harness), (model, HomeEngineStrings.model), (effort, HomeEngineStrings.effort),
+                                (speed, HomeEngineStrings.speed)] {
+            button.target = self
+            button.action = #selector(picked(_:))
+            button.setAccessibilityLabel(label)
+            engineCard.add(HomeChiefQuietRowView.card(title: label, control: button))
+        }
+        speed.superview?.isHidden = true
+        // The hint is the card's footnote, under it, as a form's footer sits under its group.
+        let labelInset = HomeChiefFormGroup.listHairlineInset
+        harnessHint.font = Typography.caption
+        harnessHint.ink = .secondary
+        harnessHint.isHidden = true
+        harnessHint.setAccessibilityIdentifier("cmux.home.chief.harnessHint")
+        harnessHint.preferredMaxLayoutWidth = Self.width - 2 * Self.inset - 2 * labelInset
+        let hintWrap = HomeChiefQuietRowView.inset(harnessHint, horizontal: labelInset, top: 0, bottom: 0)
+        harnessHintContainer = hintWrap
+        let engineBlock = NSStackView(views: [engineCard, hintWrap])
+        engineBlock.orientation = .vertical
+        engineBlock.alignment = .leading
+        engineBlock.spacing = 6
+        for view in [engineCard, hintWrap] {
+            view.widthAnchor.constraint(equalTo: engineBlock.widthAnchor).isActive = true
+        }
+        addFullWidth(engineBlock)
+        sections[.settings].setCustomSpacing(Self.cardGap, after: engineBlock)
     }
 
     /// Detaches the header and footer so ``HomeChiefProfileView`` pins them above and below the scroll view.
@@ -103,9 +133,7 @@ extension HomeChiefSettingsView {
 
     /// Keeps section hairlines synchronized so no orphan divider ever shows when a section is empty.
     func syncDividers() {
-        let hasQuick = quickRows.arrangedSubviews.contains { !$0.isHidden }
-        quickRows.isHidden = !hasQuick
-        quickDivider.isHidden = !hasQuick
+        quickRows.hideWhenEmpty()
         connectionsDivider.isHidden = connections.isHidden
         automationsDivider.isHidden = !showsAutomations
     }
@@ -162,15 +190,13 @@ extension HomeChiefSettingsView {
         return label
     }
 
-    /// Adds a row to the V3 Controls quick section (`Show Chief Pet` toggle). Bubble Style, Chat Colors,
-    /// and the pet character grid are cut from the V3 minimal popover and remain in full Settings > Chief.
+    /// Adds a switch row to the quick controls' card. Bubble Style and Chat Colors are cut from the V3
+    /// minimal popover and remain in full Settings > Chief.
     public func addAppearanceRow(_ title: String, control: NSView) {
         guard control is NSSwitch else { return }
-        let row = HomeChiefQuietRowView(title: title, control: control)
-        row.translatesAutoresizingMaskIntoConstraints = false
+        let row = HomeChiefQuietRowView.card(title: title, control: control)
         let insertIndex = quickRows.arrangedSubviews.firstIndex(where: { $0 === primaryRowView }) ?? quickRows.arrangedSubviews.count
-        quickRows.insertArrangedSubview(row, at: insertIndex)
-        row.widthAnchor.constraint(equalTo: quickRows.widthAnchor).isActive = true
+        quickRows.insert(row, at: insertIndex)
         syncDividers()
         onResize()
     }
