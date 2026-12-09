@@ -29,8 +29,8 @@ const WALLPAPERS = {
   sessions: ["/next/live/bierstadt-storm-rockies.avif", "center 30%"],
 } as const;
 
-// One recording fills the 920x540 window space; two share it, offset so
-// they barely overlap.
+// One recording fills the 920x540 window space; two share it, Computer Use
+// in the top-left corner and Browser Use in the bottom-right.
 const single = (name: string, label: string): StageWindow[] => [
   { name, label, x: 30, y: 0, width: 860, height: 540 },
 ];
@@ -105,8 +105,9 @@ export function NextDemos({ copy }: { copy: NextDemosCopy }) {
         wallpaper={WALLPAPERS.use}
         label={`${name(use.browserLabel)}; ${name(use.computerLabel)}`}
         windows={[
-          { name: "browser-use", label: name(use.browserLabel), x: 0, y: 0, width: 540, height: 339 },
-          { name: "computer-use", label: name(use.computerLabel), x: 380, y: 201, width: 540, height: 339 },
+          // Back to front: Computer Use sits on top.
+          { name: "browser-use", label: name(use.browserLabel), x: 280, y: 138, width: 640, height: 402 },
+          { name: "computer-use", label: name(use.computerLabel), x: 0, y: 0, width: 640, height: 402 },
         ]}
       />
       <DemoRow

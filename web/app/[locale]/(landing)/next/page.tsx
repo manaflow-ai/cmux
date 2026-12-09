@@ -11,7 +11,6 @@ import {
 import { Link } from "@/i18n/navigation";
 import { buildAlternates, openGraphDefaults, twitterSummary } from "@/i18n/seo";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
-import { BrandLogoLink } from "@/app/[locale]/components/brand-logo-link";
 import { DownloadButton } from "@/app/[locale]/components/download-button";
 import { GitHubButton } from "@/app/[locale]/components/github-button";
 import { CyclingTagline } from "./cycling-tagline";
@@ -254,20 +253,13 @@ export default function NextLandingPage() {
           __html: JSON.stringify(faqJsonLd).replace(/</g, "\\u003c"),
         }}
       />
-      <SiteHeader edition="next" hideLogo />
+      <SiteHeader edition="next" />
 
-      <main className="mx-auto w-full max-w-2xl px-6 py-16 sm:py-24">
-        <div className="mb-10 flex items-center gap-4">
-          <BrandLogoLink className="shrink-0">
-            <img src="/logo.png" alt="cmux icon" width={48} height={48} className="rounded-xl" />
-          </BrandLogoLink>
-          <p className="text-2xl font-semibold tracking-tight">cmux</p>
-        </div>
-
+      <main className="mx-auto w-full max-w-4xl px-6 py-16 sm:py-24">
         {/* English cycles the blank in "The open-source ___ multiplexer for
             agentic work." through the c-words; other locales keep the static
             tagline until they have their own word list. */}
-        <h1 className="mb-3 text-lg font-normal leading-relaxed text-foreground">
+        <h1 className="mb-4 text-[24px] font-medium leading-snug tracking-[-0.02em] text-foreground sm:text-[30px]">
           {locale === "en" ? (
             <CyclingTagline
               as="span"
@@ -282,11 +274,11 @@ export default function NextLandingPage() {
         </h1>
         <HeroSubtitle
           subtitle={t("landing.subtitle")}
-          className="text-base leading-[1.75] text-muted text-pretty"
+          className="text-[17px] leading-[1.75] text-muted text-pretty sm:text-[19px]"
         />
 
         <div style={{ marginTop: 21, marginBottom: 10 }}>{downloads("next-hero")}</div>
-        <p className="mb-4 text-xs text-muted">
+        <p className="mb-4 text-[13px] text-muted">
           {t("landing.requirements")}
           {" · "}
           <Link href={nextEditionHref("/docs")} className={linkClass}>
@@ -314,7 +306,7 @@ export default function NextLandingPage() {
           <NextDemos copy={t.raw("landing.showcases") as NextDemosCopy} />
         </div>
 
-        <section id="faq" className="mb-10 pt-8">
+        <section id="faq" className="mb-10 max-w-2xl pt-8">
           <h2 className="mb-3 text-xs font-medium tracking-tight text-muted">
             {t("landing.faqTitle")}
           </h2>

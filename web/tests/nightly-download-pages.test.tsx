@@ -63,11 +63,9 @@ describe("nightly download pages", () => {
     // never the build before the one the app offers as an update.
     expect(html).toContain('href="/api/download/next"');
     expect(html).not.toContain("releases/download/nightly-next/");
-    // The hero shows the normal cmux icon, not the NIGHTLY one.
-    expect(html).toContain('src="/logo.png"');
+    // The page never shows the NIGHTLY icon.
     expect(html).not.toContain('src="/next/icon-96.webp"');
-    // The hero names cmux beside its icon; the tagline is the page heading.
-    expect(html).toContain(">cmux</p>");
+    // The header carries the cmux logo; the tagline is the page heading.
     expect(html.match(/<h1[\s\S]*?<\/h1>/)?.[0]).toContain(enMessages.next.landing.tagline);
     // The page closes on a call to action, with no NIGHTLY blurb.
     expect(html).toContain(`>${enMessages.next.landing.ctaTitle}</h2>`);
