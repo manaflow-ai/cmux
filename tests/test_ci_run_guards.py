@@ -172,6 +172,36 @@ class StepsFinish(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("nope", output)
 
+    def test_a_step_past_its_timeout_minutes_fails_by_name(self) -> None:
+        # Run 48247644543: the OCR step (timeout-minutes: 6) hung, and with no per-step bound
+        # CI fast guards ran out its 10-minute job timeout with 242 of 244 steps done at 86 s.
+        step = run_ci_guards.Step(name="hangs", run="echo before; sleep 600", env={},
+                                  working_directory=None, timeout_minutes=0.02)
+        with tempfile.TemporaryDirectory() as temp, concurrent.futures.ThreadPoolExecutor(1) as pool:
+            future = pool.submit(run_ci_guards.run_step, step, Path(temp), {"PATH": "/usr/bin:/bin"}, Path(temp) / "log")
+            code, output = future.result(timeout=60)
+        self.assertEqual(code, run_ci_guards.STEP_TIMED_OUT)
+        self.assertIn("before", output)
+        self.assertIn("timed out after 0.02 minutes", output)
+
+    def test_the_plan_keeps_each_steps_timeout_minutes(self) -> None:
+        workflow = run_ci_guards.load_yaml(run_ci_guards.WORKFLOW)
+        declared = {}
+        for job in workflow["jobs"].values():
+            for raw in job.get("steps", []):
+                if "run" in raw and isinstance(raw.get("timeout-minutes"), (int, float)):
+                    declared[str(raw.get("name"))] = float(raw["timeout-minutes"])
+        self.assertIn("Validate the media publishing gate with real OCR", declared)
+        planned = {step.name: step.timeout_minutes
+                   for unit in run_ci_guards.plan(workflow, "base", "head") for step in unit.steps}
+        for name, minutes in declared.items():
+            if name in planned:
+                with self.subTest(step=name):
+                    self.assertEqual(planned[name], minutes)
+        self.assertEqual(run_ci_guards.step_timeout_minutes("${{ inputs.unknown }}", {}), None)
+        self.assertEqual(run_ci_guards.step_timeout_minutes(None, {}), None)
+        self.assertEqual(run_ci_guards.step_timeout_minutes(6, {}), 6.0)
+
 
 class PortableSubstitutes(unittest.TestCase):
     PAYLOAD = ROOT / "scripts/ci/run_ci_guard_payload.sh"
