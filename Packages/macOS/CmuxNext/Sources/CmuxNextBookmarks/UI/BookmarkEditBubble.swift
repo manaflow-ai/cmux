@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import Observation
 import SwiftUI
@@ -52,6 +53,8 @@ public final class BookmarkEditBubble: NSObject {
     private let pageTitle: (() -> String?)?
     /// The name the bubble filled in last (from the page); a different name is the user's.
     private var filledTitle: String
+    /// The armed tracking of the page's title: one at a time, cancelled when the bubble closes or is released.
+    private var titleTracking: CancellableTracking.Held?
     /// The open bubble, so a second press on the star closes it.
     public private(set) static var current: BookmarkEditBubble?
 
@@ -106,10 +109,14 @@ public final class BookmarkEditBubble: NSObject {
     /// While the bubble shows, a page title that arrives (or changes) becomes the name, unless the
     /// user edited the name. The star saves the bookmark at once, often before the page has a title.
     private func followPageTitle() {
-        guard let pageTitle, popup.isShown, !finished else { return }
-        let title = withObservationTracking { pageTitle() } onChange: { [weak self] in
+        guard let pageTitle, popup.isShown, !finished else {
+            titleTracking = nil // the bubble closed: its end cancels it
+            return
+        }
+        let (title, registration) = CancellableTracking.track { pageTitle() } onChange: { [weak self] in
             Task { @MainActor in self?.followPageTitle() }
         }
+        titleTracking = registration.held
         guard let title, !title.isEmpty, title != filledTitle, model.title == filledTitle else { return }
         filledTitle = title
         model.title = title

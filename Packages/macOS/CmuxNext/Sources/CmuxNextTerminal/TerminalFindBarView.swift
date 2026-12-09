@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextIcons
 import CmuxNextTerminalFind
@@ -71,12 +72,15 @@ final class TerminalFindBarView: NSView {
 
     /// Re-renders whenever the controller state it reads changes.
     private func observe() {
-        withObservationTracking {
+        renderTracking = CancellableTracking.track {
             render()
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }
-        }
+        }.registration.held
     }
+
+    /// The armed tracking of ``render()``: one at a time, cancelled when the bar is released.
+    private var renderTracking: CancellableTracking.Held?
 
     private func render() {
         let presented = find.isPresented

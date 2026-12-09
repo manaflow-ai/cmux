@@ -1221,7 +1221,7 @@ sim_create() {
     rm -f "$err"; die "simctl create $* failed (above)"
   fi
   rm -f "$err"
-  echo "ios-live: $(date -u +%FT%TZ) simctl create: runtime path not found with no simulator running; restarting this user's CoreSimulatorService and creating again" >&2
+  ( trap '' PIPE; echo "ios-live: $(date -u +%FT%TZ) simctl create: runtime path not found with no simulator running; restarting this user's CoreSimulatorService and creating again" >&2 ) || true
   launchctl kill SIGTERM "user/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService" || true
   sleep 2
   simctl create "$@"

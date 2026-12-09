@@ -1,5 +1,6 @@
 //! Workspace pins and workspace drags on the daemon's sidebar document
-//! (`sidebar-doc-v1`): Pin is the document's Pinned section, and a drop is
+//! (`sidebar-doc-v1`): Pin is the document's (the Pinned section for a loose
+//! row, inside its group for a member of one), and a drop is
 //! one `sidebar.move` next to the drawn neighbor. The tree is already in the
 //! document's order, so a drop slot's neighbors are the drawn ones. Without
 //! the document a drop keeps the old `move-workspace` and there is no pin.

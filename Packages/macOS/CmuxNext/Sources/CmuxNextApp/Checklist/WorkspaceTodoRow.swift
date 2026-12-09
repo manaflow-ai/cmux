@@ -2,6 +2,7 @@ import CmuxNextChecklist
 import CmuxNextDaemon
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// One checklist item on the Todo page: its state mark (click toggles complete), its text
 /// (double-click edits), how many images it has, and a menu of its actions.
@@ -12,6 +13,7 @@ struct WorkspaceTodoRow: View {
     @State private var text = ""
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Button { actions.toggle(item.id) } label: {
                 Image(systemName: Self.symbol(item.state))

@@ -10,9 +10,21 @@ extension SidebarStyle {
     /// `lead` sits `contentInset` inside the highlight, the padding the row's text has above and below it (Lawrence
     /// 2026-11-09: even on all four sides), and an iconless title starts there (Lawrence 2026-10-23: as far left as the
     /// row allows). The trailing line is `trailingCenterInset` inside the fill, mirroring that inset.
+    ///
+    /// Everything but the row's own width, depth and offset comes from the look (the density, the text size, the type
+    /// scale, a look's metrics, the Sidebar Row Tuner), so it is derived once per look change and shared by every row
+    /// (`SidebarStyleMemos`): a workspace row's layout reads the columns from six places, and each read derived about
+    /// ten tokens through the row inset, Home's glyph and the title font again (52 samples of 194 in the layout pass
+    /// while scrolling 1,450 workspaces, sample-scroll 2026-12-07).
     static func columns(rowWidth: CGFloat, depth: Int = 0, leadingOffset: CGFloat = 0) -> SidebarColumns {
-        SidebarColumns(rowWidth: rowWidth, comfortable: SidebarDensityTokens.isComfortable,
-                       depth: depth, leadingOffset: leadingOffset,
+        var columns = SidebarStyleMemos.columns.value { derivedColumns }
+        (columns.rowWidth, columns.depth, columns.leadingOffset) = (rowWidth, depth, leadingOffset)
+        return columns
+    }
+
+    /// The look's columns at no width, depth or offset, worked out from their inputs without the memo.
+    static var derivedColumns: SidebarColumns {
+        SidebarColumns(rowWidth: 0, comfortable: SidebarDensityTokens.isComfortable,
                        leadingInset: LayoutGrid.sidebarLead - contentInset,
                        trailingCenterInset: trailingCenterInset, minIconBox: iconBox,
                        minTrailingCenterInset: minTrailingCenterInset,

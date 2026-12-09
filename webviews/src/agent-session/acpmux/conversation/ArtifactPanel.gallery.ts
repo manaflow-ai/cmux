@@ -258,7 +258,6 @@ export default agentPaneEntry({
     "agent-session/acpmux/conversation/ArtifactPanel.tsx",
     "agent-session/acpmux/conversation/artifactPin.ts",
     "agent-session/acpmux/conversation/OpenPreview.tsx",
-    "agent-session/acpmux/conversation/writtenArtifacts.tsx",
     "ui/SplitEdge.tsx",
   ],
   variants: {
