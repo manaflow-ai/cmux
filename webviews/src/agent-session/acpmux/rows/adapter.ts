@@ -123,6 +123,7 @@ export function adaptRow(
           text: String(body.text ?? ""),
           streaming: row.open,
           ...turnStart(row.group ? held.get(row.group) : undefined),
+          ...turnAnswer(row, row.group ? held.get(row.group) : undefined),
         },
       ];
     case "thinking":
@@ -181,6 +182,14 @@ function timed(item: AcpmuxActivity, body: Record<string, unknown>): AcpmuxActiv
 function turnStart(group?: ChatRow): { turnStartedAtMs?: number } {
   const start = (group?.body as { startMs?: unknown } | undefined)?.startMs;
   return typeof start === "number" ? { turnStartedAtMs: start } : {};
+}
+
+/// Whether the turn's group row names this reply its answer (home b, `answer`): the daemon works it
+/// out (acpmux-book translate/answer.rs), the view only finds it. Unset when the group names none
+/// (no group held, or a daemon from before it), and the view works it out as v1 does.
+function turnAnswer(row: ChatRow, group?: ChatRow): { turnAnswer?: boolean } {
+  const answer = (group?.body as { answer?: unknown } | undefined)?.answer;
+  return answer === undefined ? {} : { turnAnswer: answer === row.id };
 }
 
 /// The turn-end notice: its own fields, and the turn's time and calls from its group row (home b).

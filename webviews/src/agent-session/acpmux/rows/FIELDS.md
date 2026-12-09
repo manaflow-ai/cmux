@@ -157,7 +157,7 @@ The first table (FIELDS.md) has a reader for each. The list summary (e) also car
 - **previous**: `foldedMessages(hidden)` (turns.ts:1818). The group needs the count of messages in the fold. (Correction to A0's sort: these are not group fields.)
 - **workedRuns**: the tool items of every run in the fold (turns.ts:1821-1826), which grows with the turn. The group needs per-kind call counts, at most 8 kinds.
 - **changedFiles**: `turnChangedFiles(body)` over the turn (turns.ts:2003). The group needs `changedFiles: true` (or a count of edited files).
-- **answerId**: the turn's answer row (turns.ts:2019). The group needs `answer`, one rowId.
+- **answerId**: the turn's answer row. Built: acpmux-book writes `answer` (a rowId, or null for none) on the group row as the turn goes (translate/answer.rs, the rule of turns.ts `answerAt`), and the adapter marks the reply it names `turnAnswer`; `answerAt` finds that row and walks nothing. v1's rows keep the walk until v1-folded chats get rows (RFD 0226 section 6, step 4).
 - **turnCopy**: `turnCopyParts(body)`, every reply and tool line (turns.ts:2010), which is unbounded. The group says `answer` only; Copy reads the turn with a page read when pressed.
 - **turnWork**: `turnWork(body)`, every timed call (turns.ts:2004), which is unbounded. (Correction to A0's b-from-group-fields: the group's `ms` is not enough.) Timeline reads the turn's tool rows (ms times, 2c) with a page read when opened. The group says nothing more.
 - **nextStep**: a wrap-up, a tagged ask parsed from the answer text, or a cut-off ask from a steered row (turns.ts:1702-1708). The group needs `ask`, the rowId that holds it.
@@ -203,7 +203,7 @@ This section is the input for rows/notYet.ts.
 - **a, tool rows:** `locations`, `exitCode`, `background`, `reaction`, `approved`, `inputPath.canonical`, Claude's `title` and `kind`. (Built, and so off this list: startedAt and endedAt in ms, written by translate/calls.rs; the parity corpus shows them drawn the same.)
 - **a:** `workflow` and `promptSuggestion`, as a row or a patch (2c decides).
 - **a:** `answersPerson` on a text row.
-- **b, the group row:** `turnStartedAtMs` (ms), `answer` (for answerId and turnCopy), `ask` (nextStep), `walkthrough` (rowId), `changedFiles`, `workedMessages` (sent, received), `previous` (count), `workedRuns` (per-kind counts, at most 8), `merged` (count and at most 8 ids), `backgroundRun` (count and at most 8 ids), and `foldRun`/`messageRun`/`joined` (first rowId and count, at most 8).
+- **b, the group row:** `turnStartedAtMs` (ms), `ask` (nextStep), `walkthrough` (rowId), `changedFiles`, `workedMessages` (sent, received), `previous` (count), `workedRuns` (per-kind counts, at most 8), `merged` (count and at most 8 ids), `backgroundRun` (count and at most 8 ids), and `foldRun`/`messageRun`/`joined` (first rowId and count, at most 8).
 - **c, the open group row's live state** (working, retrying, stopping), when the agent was last heard, the retry's attempt and time, and turn tokens, patched at most once a second. This gives `isWorking`'s state, `stopping`, `turnTokens`, `turnTokenSplit`, `retry`, `retriedMs`, and every live-line field.
 
 ### 2d (the queue, decision 232)

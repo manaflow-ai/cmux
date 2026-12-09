@@ -100,6 +100,10 @@ const UNCOMPARED: readonly { field: string; why: string }[] = [
     field: "version",
     why: "v1 counts its own edits of a row, the store gives the row's `rev`; either only tells the view a row changed",
   },
+  {
+    field: "turnAnswer",
+    why: "the daemon names its turn's answer on a reply (acpmux-book translate/answer.rs), v1's page works it out; the view comparison checks both draw the same answer (answerId, the footer's text)",
+  },
 ];
 const UNCOMPARED_KEYS = new Set(UNCOMPARED.map((entry) => entry.field));
 
