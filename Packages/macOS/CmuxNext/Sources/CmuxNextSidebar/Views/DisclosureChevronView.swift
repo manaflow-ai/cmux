@@ -25,11 +25,16 @@ final class DisclosureChevronView: NSView {
     /// Whether the chevron points down (the group is open).
     private(set) var isOpen = false
 
-    /// The glyph's turn, in radians, for `open`. Core Animation turns a positive angle counterclockwise in an
-    /// unflipped layer, so a quarter turn clockwise (right to down) is negative there and positive in a flipped one.
+    /// The glyph's turn, in radians, for `open`: a quarter turn clockwise on screen, from right to down. The glyph is
+    /// a sublayer of this view's layer, and AppKit draws a view's sublayers in the view's own coordinates wherever
+    /// the view is shown, so the sign follows this view's ``isFlipped``: y runs up here, where a positive angle turns
+    /// counterclockwise, so down is negative. Never a reading of the layers above the glyph
+    /// (`contentsAreFlipped`): AppKit links a view's layer into its window's tree only when the window next draws,
+    /// so a header configured before that (a group's lifted card) read a tree that was not the one it is drawn in,
+    /// took the other sign and pointed up (user, 2026-12-08: the arrow only ever faces right or down).
     private func angle(open: Bool) -> CGFloat {
         guard open else { return 0 }
-        return glyph.contentsAreFlipped() ? .pi / 2 : -.pi / 2
+        return isFlipped ? .pi / 2 : -.pi / 2
     }
 
     override init(frame: NSRect) {
@@ -108,8 +113,6 @@ final class DisclosureChevronView: NSView {
             glyph.bounds = CGRect(x: 0, y: 0, width: side, height: side)
             glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
             shape.frame = glyph.bounds
-            // A flip of the layer tree after the last turn (first layout in a window) keeps the glyph's direction.
-            if glyph.animation(forKey: Self.rotation) == nil { setTurn(angle(open: isOpen)) }
         }
     }
 
