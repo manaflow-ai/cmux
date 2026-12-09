@@ -123,16 +123,9 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `appearance.machineColors` | dictionary | `{}` |  | Machine Color. By machine name: "#RRGGBB" or an accent name, such as red or blue. |
 | `ssh.linkAllowedHosts` | array | `[]` |  | Always Allowed SSH Link Hosts. ssh:// links from other apps connect to these hosts without asking. |
 | `machines.hosts` | string | `[]` |  | Hosts. Computers you reach over ssh, each a label and the addresses tried in order. cmux hosts check says which ones answer. |
-| `cloud.newWorkspacesInCloud` | boolean | `false` |  | Run New Workspaces in Cloud. Each new workspace gets its own Cloud machine, and its chats run there. |
-| `cloud.newWorkspaceFolder` | string | `"inherit"` | `inherit`, `empty` | New Cloud Workspaces Start In. Current Folder copies your git working copy to the new machine. |
-| `cloud.useMyGitHubLogin` | boolean | `true` |  | Use My GitHub Login on Cloud Machines. Cloud machines you start use this Mac’s GitHub login (from the GitHub CLI or git) for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine. |
-| `cloud.defaultImage` | string | `"auto"` |  | Default Image. The Cloud environment new Cloud chats start from. Auto picks one from the chat's repository. Any other environment gives each new chat its own machine. |
+| `cloud.useMyGitHubLogin` | boolean | `false` |  | Use My GitHub Login on Cloud Machines. Off by default. Turn this on to carry this Mac’s GitHub CLI (gh) login to your own Cloud machines as a fallback when the cmux GitHub App does not cover a repository. Team policies always win. To remove a shared login, run cmux github login forget on that machine. |
+| `cloud.githubAuthMode` | string | `"unset"` | `unset`, `app`, `local`, `none` | Cloud GitHub Auth Mode. How Cloud machines authenticate with GitHub: the cmux GitHub App, your local GitHub CLI login as a fallback, or none. |
 | `cloud.defaultMachineSize` | string | `"auto"` | `auto`, `sm`, `md`, `lg`, `xl`, `2xl` | Default Machine Size. The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max. |
-| `cloud.agentsStartWithoutAsking` | boolean | `true` |  | Let Agents Use Cloud Without Asking. Agents, `cmux cloud` in a terminal and scripts create Cloud machines, move chats to Cloud and start sessions there with no card asking you first. Your plan's limits still apply. Only you can change this. |
-| `cloud.turnCheckpoints` | boolean | `false` |  | Save a Checkpoint Before Each Cloud Chat Turn. Back to Before This Turn restores the machine in seconds. Keeps the newest few. |
-| `cloud.addFolderLive` | boolean | `true` |  | Add Folders to Running Cloud Chats. Sources shows Add Folder, and a folder an agent asks for joins its chat. Copies are read-only; secret files never go. |
-| `cloud.autoCloud` | boolean | `false` |  | Auto Places Chats in Cloud. Auto runs a new chat on this Mac when it has room, else on a Cloud machine. |
-| `cloud.agentMemory.follow` | boolean | `true` |  | Carry Your Agent Memory to Cloud Machines. Your CLAUDE.md, AGENTS.md, agents, commands, skills and Claude's memory notes follow you to Cloud machines. Never credentials or settings files. Agents' changes wait for you in Session Info; only you can change this. Off deletes your copy in the cloud and stops every push. |
 | `agents.subsessions.enabled` | boolean | `true` |  | Let Agents Start Sub-sessions. Agents can start sessions that work in parallel, shown under theirs. |
 | `agents.subsessions.answerQuestions` | boolean | `false` |  | Let Sessions Answer Their Sub-sessions' Questions. When an agent in a sub-session asks a question, the session that started it can answer, and the answer shows who gave it. Permission requests always wait for you. Off: only you answer. |
 | `agents.subsessions.maxChildren` | real | `1000` | 1 to 1000 | Open Sub-sessions per Session. Finished and closed sub-sessions don't count. |
@@ -300,7 +293,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `appearance.focusIndicator` | string | `"tabs"` | `border`, `tabs`, `both`, `none` | Focused Pane. How the focused pane stands out. |
 | `focus.inactiveTabStyle` | string | `"fade"` | `fade`, `tonal`, `quiet` | Unfocused Pane Tabs. How other panes' tabs look subtler when Focused Pane marks tabs. |
 | `ui.animationSpeed` | string | `"fast"` | `fast`, `normal`, `off` | Animations |
-| `appearance.chromeStyle` | string | `"flat"` | `default`, `card`, `card-outlined`, `flat`, `flat-sidebar-line`, `bare`, `panes`, `two-tone`, `floating`, `blocks` | Window Style. Whether panes sit in one rounded card, and where lines are drawn. |
+| `appearance.chromeStyle` | string | `"flat"` | `flat`, `shell`, `connected-tab-sheet` | Window Style. Whether panes sit in one rounded card, and where lines are drawn. |
 | `appearance.toolbarButtonStyle` | string | `"standard"` | `standard`, `plain`, `grouped`, `glass` | Top Right Buttons. How a pane's buttons draw: today's, plain glyphs, a grouped pill, or glass. |
 | `appearance.homeCardStyle` | string | `"standard"` | `standard`, `flat`, `raised`, `glass` | Home Cards. How the cards on Home and the New Tab page draw: today's, flat, raised, or glass. |
 | `appearance.titleAreaTone` | string | `"oneColor"` | `oneColor`, `subtleTone` | Title Area. The title bar, tab bar and sidebar in the content's color, or shaded apart. |
@@ -367,6 +360,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `ui.animations.indicators` | boolean | `true` |  | Animate Spinners and Progress. Spinners turn, status dots pulse and attention flashes blink. |
 | `ui.animations.feedback` | boolean | `true` |  | Animate Highlights and Colors. Hover, press, focus and theme color changes ease in. |
 | `ui.animations.web` | boolean | `true` |  | Animate cmux Web Pages. Animations in cmux's own pages, such as chats and New Tab. Websites are unchanged. |
+| `ui.haptics.dragReorder` | boolean | `true` |  | Drag-to-Reorder Haptics. Plays a light trackpad tick as items shift while dragging to reorder. Follows System Settings > Trackpad. |
 | `appearance.surfaces.sidebar.color` | string |  |  | Sidebar Color |
 | `appearance.surfaces.sidebar.opacity` | real |  | 0 to 1 | Sidebar Opacity |
 | `appearance.surfaces.tabBar.color` | string |  |  | Tab Bar Color |
@@ -469,7 +463,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `agentPane.display.sessionInfo.sections.usage` | boolean | `true` |  | Session Info: Usage. Tokens, cost and time this chat used. |
 | `agentPane.display.sessionInfo.sections.connectors` | boolean | `true` |  | Session Info: Connectors. The MCP servers and connectors the chat has. |
 | `agentPane.display.environment.placement` | string | `"left"` | `left`, `right`, `off` | Session Info Chip. Where the chip sits: under the tabs (Left) or in the header (Right). |
-| `agentPane.display.minimap` | string | `"compact"` | `compact`, `full`, `off` | Chat Minimap. What runs down the chat's edge. |
+| `agentPane.display.minimap` | string | `"compact"` | `compact`, `off` | Chat Minimap. What runs down the chat's edge. |
 | `agentPane.display.detail` | string | `"normal"` | `messages`, `normal`, `thinking`, `verbose` | Chat Detail. How much a chat shows: messages only, tool rows, thoughts, or every tool's output. A chat's ··· menu sets its own. |
 | `agentPane.display.transcriptView` | string | `"normal"` | `normal`, `thinking`, `verbose` | Transcript View. How much of each turn a chat shows. A chat's ··· menu sets its own. |
 | `agentPane.display.presentation` | string | `"transcript"` | `transcript`, `messages` | Chat Presentation |
@@ -499,7 +493,6 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `agentPane.display.rail.control` | boolean | `false` |  | Prompt Rail Button. Shows what the rail lists above it while you point at it. |
 | `agentPane.display.commandLabels` | string | `[]` |  | Command Labels. The names the chat shows for background commands. |
 | `experiments.chat_render_pipeline` | boolean | `false` |  | Chat Render Pipeline. Skip rendering offscreen rows from completed turns while keeping their place in the chat. |
-| `agentPane.display.layout.messages` | string | `"bubbles"` | `bubbles`, `flat`, `card` | Message Layout. How your messages sit in the chat: a bubble on the right, a flat row on the left with an accent rule, or a card on the left. |
 | `agentPane.display.layout.composer` | string | `"rounded"` | `rounded`, `pill`, `square` | Message Box Shape. The message box's outline: rounded, a pill, or square and docked. |
 | `agentPane.display.layout.header` | string | `"full"` | `full`, `quiet` | Chat Header. Full shows the chat's header tools at all times; Quiet shows them only while the pointer is over the header. |
 | `terminal.fontFamily` | string |  |  | Font Family. A monospaced font installed on this Mac. |
@@ -797,8 +790,6 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `home.attachments.keepLocation` | boolean | `false` |  | Keep Location in Photos and Videos. When off, location data is removed from photos and videos before they are attached. |
 | `home.clipboardHistory` | boolean | `true` |  | Clipboard History in the + Menu. The Chief's + menu lists text and images you copied recently, so you can add one with a click. The list stays in memory on this Mac and skips passwords. When off, cmux doesn't read your clipboard for it. |
 | `home.channelsEnabled` | boolean | `false` |  | Channels. Show Channels below Home in the sidebar. |
-| `home.chiefPetEnabled` | boolean | `false` |  | Show Chief Pet. A small Chief over every app shows agent events. ⌃⌥⌘C opens its reply box. |
-| `home.chiefPetMascot` | string | `"orb"` | `fox`, `machine`, `machine-cyan`, `machine-blue`, `moon`, `moon-blue`, `mochi`, `captain`, `sprout`, `bolt`, `fox-arctic`, `machine-violet`, `machine-gold`, `moon-rose`, `orb`, `orb-spark`, `orb-hood` | Character |
 | `home.chiefDock.sidePanel` | boolean | `false` |  | Chief in Side Panel. Keeps the Chief docked beside every workspace. Cmd-I hides or shows it. |
 | `home.chiefDock.edge` | string | `"left"` | `left`, `right`, `top`, `bottom` | Dock Edge. The window edge the Chief docks to. |
 | `home.chiefPanel.style` | string | `"composeBar"` | `composeBar`, `pill`, `card`, `panel`, `bubble`, `seeThrough`, `seeThroughBar` | Floating Chief Style. How the Chief looks floating over a workspace. Drag any style by its grip. |
@@ -946,7 +937,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `agentPane.dictationShortcut` | string | `""` |  | Dictation App Shortcut. The shortcut sent to your dictation app. Empty uses the app's default. |
 | `agentPane.spellChecking` | boolean | `false` |  | Check Spelling While Typing. Underlines misspellings and offers system suggestions in the composer. |
 | `agentPane.composerVimKeys` | boolean | `false` |  | Vim Keys in the Composer. Esc for normal mode, i to type again; h j k l, w b e, 0 $, x, dd and u edit. Return still sends. |
-| `agentPane.attachmentView` | string | `"strip"` | `inline`, `strip`, `both` | Attachment View. How pictures and files show in the composer and in sent messages. |
+| `agentPane.attachmentView` | string | `"inline"` | `inline`, `strip`, `both` | Attachment View. How pictures and files show in the composer and in sent messages. |
 | `agentPane.scrollToBottomOnSend` | boolean | `true` |  | Scroll to Bottom When I Send. When off, sending while you are reading up keeps your place and shows new messages below. |
 | `agentPane.showMachineLoadWarnings` | boolean | `true` |  | Show Machine Load Warnings. Shows a warning when a remote machine is at its CPU or memory budget in the Computer menu. |
 | `agentPane.newChatsIn` | string | `"local"` | `local`, `cloud` | Start New Chats In. Cloud copies your project to your Cloud machine. A chat's composer can change it. |

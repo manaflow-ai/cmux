@@ -287,7 +287,8 @@ struct TabsToolbar: View {
                 // Its chips fade out at both ends before Back and Tabs.
                 // Between Back and Tabs, as Conductor's: a chip is gone by the side buttons' edge.
                 let frame = layout.stripFrame(metrics: theme.metrics)
-                PagedTabStrip(entries: strip.entries, activeID: strip.activeID, restToken: strip.restToken, frame: frame, centerX: safeLeading + bandWidth / 2,
+                PagedTabStrip(entries: strip.entries, activeID: strip.activeID, restToken: strip.restToken, drawerToken: strip.drawerToken,
+                              frame: frame, centerX: safeLeading + bandWidth / 2,
                               onMove: strip.onMove, onRelease: strip.onRelease, onActiveTap: { capsule in
                                   // The tab's menu, never the address field: a web page's address
                                   // is edited from its own search field (Aziz, 2026-12-03).
@@ -866,6 +867,8 @@ struct ToolbarStrip {
     var onNewTabMenuDismiss: () -> Void = {}
     /// Bumped to send the strip back to the active chip (a New Tab that failed).
     var restToken: Int
+    /// Bumped to open the active chip's drawer as a tap on it does (`PagedTabStrip.drawerToken`).
+    var drawerToken: Int = 0
     var onMove: (CGFloat) -> Void
     var onRelease: (Int) -> Void
     /// The quick slide (`TabsKitQuickSlide`); nil: off.

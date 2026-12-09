@@ -43,6 +43,9 @@ MOVED_BASELINE_PATHS = {
     # huge-split-acpmux-hub moved turns.rs's pdf attachments root into turns/prompt_blocks.rs.
     "cmux-tui/crates/acpmux/src/hub/turns/prompt_blocks.rs":
         "cmux-tui/crates/acpmux/src/hub/turns.rs",
+    # #75167 moved server/mod.rs's socket accept loop (1 spawn) into server/unix_serve.rs; mod.rs keeps a row of 6.
+    "cmux-tui/crates/acpmux/src/server/unix_serve.rs":
+        "cmux-tui/crates/acpmux/src/server/mod.rs",
 }
 
 

@@ -766,10 +766,23 @@ const openIncluded: Play = async (ctx) => {
   const expected = ["Particle-1", "DeepSeek V4.1 Flash", "Kimi K3.1 Pro", "GLM 5.3 Flash"];
   if (rows().length !== expected.length || expected.some((name, index) => !rows()[index]!.startsWith(name)))
     throw new Error(`Particle lists ${rows().join(" | ")}`);
-  if (!rows()[2]!.includes("shared-data") || !rows()[0]!.includes("zero data retention"))
+  if (!rows()[2]!.includes("Non-ZDR") || !rows()[0]!.includes("ZDR") || rows()[0]!.includes("Non-ZDR"))
     throw new Error("each included row names its own data tier");
+  // The rail's first tab draws Particle's own mark, never a harness's of the same name.
+  if (!tabs()[0]?.querySelector("svg")) throw new Error("the Particle tab draws no mark");
   const running = ctx.document.querySelector<HTMLElement>('.acpmux-cols-row[aria-selected="true"]')?.textContent ?? "";
   if (!running.startsWith("Particle-1")) throw new Error(`the running row is ${running}`);
+};
+
+/// The same picker for a person in shared-data mode: every row says Non-ZDR with the usage multiple, in short.
+const openIncludedShared: Play = async (ctx) => {
+  await ctx.waitFor(() => (ctx.document.querySelector(".acpmux-chips")?.textContent ?? "").includes("Particle-1"));
+  await ctx.click(MODEL);
+  const rows = () =>
+    [...ctx.document.querySelectorAll<HTMLElement>(".acpmux-cols-row")].map((row) => row.textContent?.trim() ?? "");
+  await ctx.waitFor(() => rows().length > 0);
+  if (rows().length !== 4 || rows().some((row) => !row.includes("Included · Non-ZDR (3x)")))
+    throw new Error(`shared-data rows read ${rows().join(" | ")}`);
 };
 
 const openMode: Play = async (ctx) => {
@@ -929,8 +942,9 @@ export default componentEntry<Props>({
     },
     "cloud-included-shared": {
       height: 420,
-      note: "The same picker for a person in shared-data mode: every model that mode serves says shared-data and how much more included usage it gives, never zero data retention.",
+      note: "The same picker for a person in shared-data mode: every model that mode serves says Non-ZDR and how many times more included usage it gives, never ZDR; the long form is the note's tooltip.",
       props: { cloudIncluded: "shared" },
+      play: openIncludedShared,
     },
     "pill-rail": {
       note: "The 400 px Codex rail keeps model, effort and access quiet; its reported collaboration mode has no footer control.",

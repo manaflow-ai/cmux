@@ -51,8 +51,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     var bandPins: [NSLayoutConstraint] = []
     var isBandActive: Bool { !bandPins.isEmpty }
     private var reportedChrome: (header: CGFloat, footer: CGFloat, leading: CGFloat, framed: Bool) = (-1, -1, -1, true)
-    let paintHold = PanePaintHold(owner: "pane.paint-hold"), stripHold = PaneStripHold(owner: "pane.strip-hold")
-    var holdKeepsStrip = false
+    let paintHold = PanePaintHold(owner: "pane.paint-hold", journal: { InputJournal.shared.append(window: nil, .content(tab: "-", event: $0)) }), stripHold = PaneStripHold(owner: "pane.strip-hold")
+    var holdKeepsStrip = false, browserPageStays: ((BrowserChromeView) -> Bool)? // asked before a paint hold keeps a browser's view; true: its tab's page is still on screen under it (its hide is owed, `OwedPageHides`)
     var launchImageView: NSView?
     var launchImageSizes: [CGSize] = []
     var launchImageInvokesResizeCallback = true
@@ -61,8 +61,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     let launchImageDeadline = DemandTimer(owner: "pane.launch-image")
     let launchReveal: LaunchReveal
     var parked: [ParkedContent] = []
-    var keepsClosedPage: ((NSView) -> Bool)? // asked before a closed tab's page leaves the window; true: `NewTabSparePool.keepInWindow` moved it
-    let browserChrome = BrowserPaneChrome(), rowField = PaneTabRowFieldRow() // the pane's browser tabs' one chrome; the shown view's address field in the tab row (`OmnibarPlacement`)
+    var keepsClosedPage: ((NSView, _ paneLeaves: Bool) -> Bool)? // asked before a closed tab's page leaves the window; true: `NewTabSparePool.keepInWindow` has it (it waits here, hidden, for the pool's turn at rest; moved at once when the pane leaves)
+    let browserChrome = BrowserPaneChrome(), rowField = PaneTabRowFieldRow(), ownOmnibars = PaneOwnOmnibarStates() // the pane's browser tabs' one chrome; the shown view's address field in the tab row (`OmnibarPlacement`) and its per-tab state
 
     init(stripModel: TabStripModel, reveal: LaunchReveal = .shared) {
         stripView = TabStripView(model: stripModel)
@@ -81,7 +81,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         agentTagObservation = observeAgentTag(stripModel).owned()
         themeDidChange()
         tokenObservation = Task { [weak self] in
-            for await _ in ObservationStream({ (PaneChromeMetrics.current, ChromeTunables.nativeRowTools.value, stripModel.hidesLoneTab, OmnibarPlacement.current) }) {
+            for await _ in ObservationStream({ (PaneChromeMetrics.current, ChromeTunables.nativeRowTools.value, CornerFlush.isShellActive, stripModel.hidesLoneTab, OmnibarPlacement.current) }) {
                 self?.needsLayout = true
                 self?.refreshBandHeight()
             }
@@ -132,7 +132,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
             in: bounds,
             chrome: PaneTargetGeometry.PaneChrome(hidesStrip: hidesStrip, barOnBottom: !onTop, verticalTabWidth: listWidth, fillsPane: isBandActive || rowTools > 0 || rowField.liesUnderRow, stripHeightOverride: stripHeight),
             chromeMetrics: .current, scale: targetBackingScale)
-        contentHost.paintsRestingGround = rowTools <= 0
+        contentHost.paintsRestingGround = rowTools <= 0 && !rowField.liesUnderRow
         let hostChanged = contentHost.frame != hostFrame
         if hostChanged { contentHost.frame = hostFrame; paintHold.placeKept() } // a kept outgoing view stays where it shows until the swap
         reportHeaderIfChanged() // after the host's frame: its leading edge is the list's width
@@ -194,6 +194,9 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         nativeToolOwner.model = displayedAgentPaneView?.model
         toolbar?.refresh()
     }
+
+    /// Mirrors the visible browser's website chrome color onto the tab strip for Connected Tab Sheet.
+    func syncStripSiteChrome() { stripView.activeTabSiteChromeARGB = (visibleContent as? BrowserChromeView)?.activeSiteChromeARGB }
 
     var paneFramesContent: Bool { !(visibleContent is AgentPaneView) }
 
@@ -280,12 +283,12 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         let hosted = previous.flatMap { $0.superview === contentHost ? $0 : nil }
         // An agent page draws nothing until it paints: what this pane showed stays until then
         // (`beginPaintHold`), not an empty pane. Not a browser whose header band the strip leaves
-        // now (its header would jump while it stays). While an earlier switch waits, what shows is the content it keeps.
+        // now (its header would jump while it stays), nor one whose page was withdrawn (its toolbar over an emptied page): it stays only with its page (`browserPageStays`). While an earlier switch waits, what shows is the content it keeps.
         let kept = paintHold.kept.flatMap { $0.superview === contentHost ? $0 : nil }
         let shown = kept ?? hosted
         if let terminal = view as? TerminalHostView { terminal.prepareTargetForHoldCheck(targetRect: paneTargetHostBounds(for: terminal, in: self), scale: targetBackingScale) }; defer { (view as? TerminalHostView)?.clearPendingRevealTarget() }
         let wasBandActive = isBandActive
-        let holds = !wasBandActive && PanePaintHold.holds(view, replacing: shown)
+        let holds = !wasBandActive && (shown as? BrowserChromeView).map({ browserPageStays?($0) == true }) != false && PanePaintHold.holds(view, replacing: shown)
         // The strip's band pins end before the browser leaves (R109).
         if hosted !== view { releaseBand() }
         if holds, kept != nil {
@@ -299,7 +302,10 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         // Its omnibar row on this pane's edge before it lays out here.
         (view as? any ToolbarEdgeHosting)?.toolbarPosition = toolbarPosition
         contentHost.easesGround(TabSwitchMorph.isOn) { if let view, !windowEntry.defers(view, to: contentHost) { install(view, replacing: leaving) } } // TabSwitchMorph
-        if holds || (kept == nil && !wasBandActive && PanePaintHold.holds(view, replacing: hosted)), let shown, let view { leaving = nil; beginPaintHold(outgoing: shown, incoming: view) } // asked again once in: a chat back from drawn parking learns its move here (`AgentPaneView.movedPageWaits`)
+        content = view // before `beginPaintHold` so synchronous `whenFirstPainted` sees `outgoing !== content` and retires `outgoing`
+        // Lay out a New Tab page synchronously inside the swap transaction so its native omnibar renders on frame 0.
+        if let agent = view as? AgentPaneView, agent.model.newTab != nil, agent.superview === contentHost { agent.needsLayout = true; agent.layoutSubtreeIfNeeded() }
+        if holds || (kept == nil && !wasBandActive && (hosted as? BrowserChromeView).map({ browserPageStays?($0) == true }) != false && PanePaintHold.holds(view, replacing: hosted)), let shown, let view { leaving = nil; beginPaintHold(outgoing: shown, incoming: view) } // asked again once in: a chat back from drawn parking learns its move here (`AgentPaneView.movedPageWaits`)
         // A terminal's theme scope inherits this pane's workspace theme.
         view?.reparentRootedThemeScope()
         // Another pane may own `previous` now and have taken its callback.
@@ -307,6 +313,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
             (previous as? PaneContentChrome)?.onPaneHeaderHeightChange = nil
             (previous as? AgentPaneView)?.onNativeToolOwnerChange = nil
             (previous as? AgentPaneView)?.onNativeToolMenuRequested = nil
+            (previous as? BrowserChromeView)?.onSiteChromeARGBChange = nil
         }
         if let agent = view as? AgentPaneView {
             let ownerModel = agent.model
@@ -319,12 +326,15 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
                 self.toolbar?.view.presentNativeMenu(toolID: id, menuItemID: menuItemID)
             }
         }
-        content = view
+        if let chrome = view as? BrowserChromeView {
+            chrome.onSiteChromeARGBChange = { [weak self, weak chrome] _ in if let self, let chrome, self.visibleContent === chrome { self.syncStripSiteChrome() } }
+        }
         stripHold.follow(view, strip: stripView, first: previous == nil && view is InternalPageView) // a new pane's tab shows with its page
         refreshNativeToolOwner()
+        syncStripSiteChrome()
         // After the incoming view is in: a browser that leaves stays parked
         // here, and the keyboard it held goes to what shows now.
-        if let leaving { retire(leaving) }
+        if let leaving { retire(leaving) }; paintHold.retireOrphans(in: contentHost, keeping: content, eligible: { $0 is PaneParkableContent }) { retire($0) }
         if let inner = innerChrome {
             // A toolbar or bookmarks bar height change only reshapes the
             // pane's rounded area and ring. It arrives from the browser
@@ -365,13 +375,14 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         (shown as? PaneContentChrome)?.onPaneHeaderHeightChange = nil
         (shown as? AgentPaneView)?.onNativeToolOwnerChange = nil
         (shown as? AgentPaneView)?.onNativeToolMenuRequested = nil
+        (shown as? BrowserChromeView)?.onSiteChromeARGBChange = nil
         content = nil
         refreshNativeToolOwner()
+        syncStripSiteChrome()
         if let shown {
-            if parks {
-                retire(shown)
-            } else if !(keepsClosed && keepsClosedPage?(shown) == true) {
-                shown.removeFromSuperview()
+            if parks { retire(shown) } else {
+                NewTabPage.dismissOmnibarEditing(in: shown)
+                if !(keepsClosed && keepsClosedPage?(shown, true) == true) { shown.removeFromSuperview() }
             }
         }
         applyCornerRadius()
@@ -389,8 +400,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     /// The strip's scope follows the pane's (a workspace theme).
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        // Cmd-N's panes are built outside the window: the New Tab page moves in now, never out of the window.
-        if let view = windowEntry.entered(contentHost), view === content { show(view) }
+        // Cmd-N and Cloud panes built outside the window move in here: refresh Chromium visibility after show (earlier refresh read it parked).
+        if let view = windowEntry.entered(contentHost), view === content { show(view); refreshChromiumVisibility() }
         // The pins need both views in one window (v4 note 1).
         updateBand()
         reparentRootedThemeScope()

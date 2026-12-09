@@ -331,12 +331,12 @@ public final class ConversationComposeViewController: UIViewController {
     }
 
     /// The native scroll edge effect under the sheet's bars (iOS 26): To: is the list's top edge
-    /// element and the message bar its bottom one (through a shelf behind the bar's glass,
-    /// `ConversationComposerView.addBottomEdge(for:)`), as the conversation's header and composer
+    /// element and the message bar its bottom one (on iOS 26 through a shelf behind the bar's glass,
+    /// `ConversationComposerView.addBottomEdge(for:host:)`), as the conversation's header and composer
     /// are for its transcript.
     private func installEdgeEffects() {
         if #available(iOS 26.0, *) {
-            composer.addBottomEdge(for: suggestionsTable)
+            composer.addBottomEdge(for: suggestionsTable, host: composerContainer)
         }
         updateEdgeEffects()
     }
@@ -1205,7 +1205,7 @@ extension ConversationComposeViewController: ConversationAudioHost {
 
     private func presentPhotoPicker() {
         var configuration = PHPickerConfiguration()
-        configuration.filter = .images
+        configuration.filter = .any(of: [.images, .videos])
         configuration.selectionLimit = PhotoDrawerGeometry.selectionLimit(iOS27: ConversationComposerView.isIOS27)
         configuration.selection = .ordered
         let picker = PHPickerViewController(configuration: configuration)
@@ -1219,6 +1219,8 @@ extension ConversationComposeViewController: UIDocumentPickerDelegate {
     /// else as a document chip (``ConversationMediaDelegate/composerAttachment(for:traits:)``).
     public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         let traits = traitCollection
+        // A movie goes as a video, as from Photos.
+        let urls = urls.filter { !ConversationMediaDelegate.queueVideo($0, in: composer) }
         Task { [weak self] in
             for url in urls {
                 guard let attachment = await ConversationMediaDelegate.composerAttachment(for: url, traits: traits) else { continue }
@@ -1231,9 +1233,19 @@ extension ConversationComposeViewController: UIDocumentPickerDelegate {
 extension ConversationComposeViewController: PHPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     public func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
-        let providers = results.map(\.itemProvider)
-        // In the order picked, once every photo has loaded (they finish in any order).
-        Task { [weak self] in
+        // Videos take their cards at once and prepare there (``ConversationVideoImport``).
+        var providers: [NSItemProvider] = []
+        for provider in results.map(\.itemProvider) {
+            guard let video = ConversationVideoImport.PickedVideo(provider) else {
+                providers.append(provider)
+                continue
+            }
+            composer.queueVideo(thumbnail: nil, durationMs: 0) { progress in
+                try await ConversationVideoImport.prepare(picked: video, progress: progress)
+            }
+        }
+        // Photos in the order picked, once every photo has loaded (they finish in any order).
+        Task { [weak self, providers] in
             var picked: [ComposerAttachment] = []
             for provider in providers {
                 if let attachment = await Self.attachment(from: provider) { picked.append(attachment) }

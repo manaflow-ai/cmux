@@ -28,7 +28,10 @@ The loop (`start`; `cmux live start --rust` runs it):
    the new build is renamed over that file (the cmux-tui link to it stays), the
    owner gets SIGTERM, and the app's reconnect runs its own `server ensure`
    from the file, with its own install key, so the app's launch identity is
-   kept. Measured on a side copy of a DEV app (cmux#36389): 1.38 s to the PR's
+   kept. A Team-signed app (a NIGHTLY or release) takes only a build signed
+   by its own team, the rule its launcher checks at every daemon start; an
+   ad-hoc build is refused and the app's file is left alone (`team_refusal`).
+   Measured on a side copy of a DEV app (cmux#36389): 1.38 s to the PR's
    daemon, 1.34 s back, 1.16 s forward again; same app pid and shells. `stop`
    puts the app's own file back and hands the daemon back to it. Any other
    daemon: `server restart` when the build has it (cmux#36313); otherwise
@@ -923,8 +926,10 @@ class Swapper:
     @staticmethod
     def app_file(exe: Path) -> Path | None:
         """The file a cmux app runs its daemon from, when `exe` is in an app's bin folder (the real
-        file: `cmux-tui` there is a link to `cmux`, and both must stay one build)."""
-        return exe.resolve() if APP_BIN in str(exe) else None
+        file: `cmux-tui` there is a link to `cmux`, and both must stay one build). A link into an app's
+        bin folder (launchd runs ~/.local/bin/acpmux) is the app's file too."""
+        real = exe.resolve()
+        return real if APP_BIN in str(real) or APP_BIN in str(exe) else None
 
     @staticmethod
     def installed_app(target: Path) -> bool:
@@ -979,6 +984,19 @@ class Swapper:
         staged.chmod(0o755)
         self.swap_in(staged, target)  # the running owner keeps the file it mapped
         self.marks["linked"] = time.monotonic()
+        if self.owner_takes_over():
+            # RFD 0082 path 8: an owner that advertises daemon-takeover-v1 is replaced by `server restart`, which
+            # starts the new owner beside it and hands over the listener and the session: no SIGTERM, no poll.
+            restart = self.cli(target, "server", "restart", timeout=APP_OWNER_SECS)
+            self.marks["takeover"] = time.monotonic()
+            if restart.returncode == 0 and (self.owner_pid(target, timeout=APP_OWNER_SECS) or pid) != pid:
+                self.marks["new_answered"] = time.monotonic()
+                before.unlink(missing_ok=True)
+                return
+            os.replace(before, target)  # the old owner kept the session: only the file goes back
+            raise RuntimeError(f"server restart did not take over from {pid}: "
+                               f"{(restart.stderr or restart.stdout).strip()[:200]}; {target} is back as it was")
+        # An owner without take-over (an older build) keeps the cold path.
         self.terminate_owner(new, pid)
         self.marks["sigterm"] = time.monotonic()
         if self.wait_for_new_owner(new, pid) is None:
@@ -992,6 +1010,17 @@ class Swapper:
                 self.hand_back(target, late)
             raise RuntimeError(f"no new daemon answered {APP_OWNER_SECS} s after the handoff; {target} is back as it was")
         before.unlink(missing_ok=True)
+
+    def owner_takes_over(self) -> bool:
+        """The running owner's `identify` lists daemon-takeover-v1 (cmux-tui server restart then hands over warm)."""
+        sock = self.owner_sock or self.sock
+        if not sock:
+            return False
+        try:
+            caps = request(Path(sock), {"cmd": "identify"}, timeout=1.0).get("capabilities") or []
+        except (OSError, RuntimeError, ValueError, TypeError):
+            return False
+        return "daemon-takeover-v1" in caps
 
     def handoff_to_file(self, pid: int, target: Path) -> int | None:
         """SIGTERM to the owner `pid`; the app's reconnect starts the next one from `target`. Returns
@@ -1071,6 +1100,11 @@ class Swapper:
                 raise RuntimeError(f"{target} is in an installed app: a swapped file breaks its code seal and the app "
                                    "refuses its daemon. Nothing was changed. Run `cmux app try .` and `live start --rust` "
                                    "against that copy")
+            # A Team-signed app runs only its team's builds (AcpmuxDaemonLauncher's strict check): an ad-hoc
+            # build in its bin folder is refused at every launch, and the app is left with no daemon.
+            refusal = team_refusal(new, target) if owner and target else None
+            if refusal:
+                raise RuntimeError(refusal)
             self.marks["owner_found"] = time.monotonic()
             if PREWARM:
                 # The new build's first exec (its macOS scan), apart from the restart: started when cargo wrote it.
@@ -1122,6 +1156,64 @@ class Swapper:
             steps["acpmux"] = "daemon restart"
             steps["acpmux_secs"] = round(time.monotonic() - t0, 3)
         return steps
+
+
+def app_bundle(path: Path) -> Path | None:
+    """The .app folder `path` is inside, or None."""
+    for parent in path.parents:
+        if parent.suffix == ".app" and (parent / "Contents").is_dir():
+            return parent
+    return None
+
+
+def app_team(app: Path) -> str | None:
+    """The Apple Team ID the app's main executable is validly signed by; None for an ad-hoc (DEV) app."""
+    import plistlib
+    try:
+        with open(app / "Contents" / "Info.plist", "rb") as f:
+            name = plistlib.load(f).get("CFBundleExecutable")
+    except (OSError, ValueError):
+        return None
+    return code_team(app / "Contents" / "MacOS" / name) if name else None
+
+
+def code_team(path: Path) -> str | None:
+    """The Team ID `path` is validly signed by (`codesign -v --strict`), or None: ad-hoc, unsigned or invalid."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        verify = run(["codesign", "-v", "--strict", str(path)], timeout=120)
+        if verify.returncode != 0:
+            return None
+        shown = run(["codesign", "-dv", "--verbose=2", str(path)], timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    match = re.search(r"^TeamIdentifier=(\S+)$", shown.stderr, re.M)
+    team = match.group(1) if match else None
+    return team if team and team != "not set" else None
+
+
+def team_refusal(new: Path, target: Path, team_of=code_team, app_team_of=app_team) -> str | None:
+    """Why `new` must not take `target`'s place in its app, or None when it may.
+
+    The rule is the app's own (AcpmuxServerPeer.executableSignedByAppTeam, checked at every daemon
+    launch): a Team-signed app starts only a binary validly signed by the same team. An ad-hoc build
+    renamed into its bin folder makes every launch fail with untrustedExecutable until the file is put
+    back (2026-12-06: twelve minutes without a daemon and the "background service stopped" banner).
+    `cmux app try` refuses the same swap (cmux#72151). A DEV app (ad-hoc) takes any build."""
+    app = app_bundle(target)
+    if app is None:
+        return None
+    team = app_team_of(app)
+    if team is None:
+        return None
+    built = team_of(new)
+    if built == team:
+        return None
+    signed = f"signed by team {built}" if built else "ad-hoc signed"
+    return (f"refused: {app.name} is signed by team {team} and runs only that team's builds, but this build is "
+            f"{signed}, so the app could not start its daemon from it. {target} is unchanged. Run the loop "
+            f"against a DEV (ad-hoc) app's daemon, or build with the team's signing identity.")
 
 
 def skew_verdict(path: str | None) -> dict | None:

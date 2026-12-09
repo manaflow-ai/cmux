@@ -377,6 +377,10 @@ const MAX_JSON_LINE_BYTES: usize = crate::REMOTE_CLIENT_MESSAGE_MAX_BYTES;
 const WORKSPACE_REGISTRY_CAPABILITY: &str = "workspace-registry-v1";
 pub const GUARDED_BROWSER_POINTER_CAPABILITY: &str = "browser-pointer-frame-guard-v1";
 pub const DAEMON_HANDOFF_FORCE_CAPABILITY: &str = "daemon-handoff-force-v1";
+/// `--take-over-from PID:GENERATION`: a new owner takes this owner's
+/// listener and session warm (`server/takeover.rs`, RFD 0082 path 4).
+#[cfg(unix)]
+pub const DAEMON_TAKEOVER_CAPABILITY: &str = "daemon-takeover-v1";
 pub const VIEWPORT_SPLITS_CAPABILITY: &str = "viewport-splits-v1";
 pub const VIEWPORT_COLUMN_RESIZE_CAPABILITY: &str = "viewport-column-resize-v1";
 /// `set-layout-sizes`: a resize gesture's divider values as one change (R-DAEMON-STATE DESIGN 2.10.1).
@@ -648,7 +652,9 @@ pub use frontend_browser_history::{
 /// `move-tab-to-column`, `move-tab-to-new-workspace`, layout undo for
 /// same-screen drags, and a client `transaction` id echoed in `tab-changed`.
 pub const TAB_DRAG_CAPABILITY: &str = "tab-drag-v1";
-pub use split_respawn::{TAB_SPLIT_KEEP_FOCUS_CAPABILITY, TAB_SPLIT_RESPAWN_CAPABILITY};
+pub use split_respawn::{
+    TAB_SPLIT_CLIENT_PANE_CAPABILITY, TAB_SPLIT_KEEP_FOCUS_CAPABILITY, TAB_SPLIT_RESPAWN_CAPABILITY,
+};
 pub use tab_column::{TAB_COLUMN_CLIENT_PANE_CAPABILITY, TAB_COLUMN_RESPAWN_CAPABILITY};
 /// Optional `name` on `move-tab-to-new-workspace`: the new workspace takes
 /// it in the same commit (else the default `workspace-N`).
@@ -1060,6 +1066,12 @@ enum Command {
         /// Checked under the handoff reservation, which refuses new clients.
         #[serde(default)]
         if_idle: bool,
+        /// A replacement owner's private side socket, next to the session
+        /// socket: once the handoff commits, the listening socket goes there
+        /// instead of closing, so the socket file never goes missing
+        /// (`server/takeover.rs`, RFD 0082 path 4). Older owners ignore it.
+        #[serde(default)]
+        hand_listener_to: Option<PathBuf>,
     },
     Ping,
     SetClientInfo {
@@ -2054,22 +2066,7 @@ enum Command {
         transaction: Option<String>,
     },
     /// Drop a tab on a pane edge: a new split beside `pane` holding the tab.
-    MoveTabToSplit {
-        surface: SurfaceId,
-        pane: PaneId,
-        edge: String,
-        #[serde(default)]
-        ratio: Option<f32>,
-        #[serde(default)]
-        sizing: Option<crate::SplitSizingPolicy>,
-        #[serde(default)]
-        respawn: Option<SplitRespawnRequest>,
-        /// `tab-split-keep-focus-v1`: the focused pane stays focused.
-        #[serde(default)]
-        keep_focus: bool,
-        #[serde(default)]
-        transaction: Option<String>,
-    },
+    MoveTabToSplit(split_respawn::MoveTabToSplitParams),
     /// Drop a tab between strip columns: a new column holding the tab.
     MoveTabToColumn(tab_column::MoveTabToColumnParams),
     NewRow(rows::NewRowParams),
@@ -3077,12 +3074,24 @@ use client_registry::{
 mod client_registry_views;
 
 mod listen;
+#[cfg(unix)]
+pub use listen::take_over_session_socket;
 pub use listen::{
     BoundSocket, PendingServer, START_LOCK_DEADLINE, SocketStartLock, bind_session_socket,
     connect_session_socket, prepare_socket_parent, remove_socket_start_lock, serve, serve_bound,
     serve_paused, socket_start_lock_path, verify_session_socket_directory,
 };
 mod restoring;
+#[cfg(unix)]
+mod takeover;
+
+/// Whether this daemon handed its listener to a new owner (a warm takeover),
+/// which adopts the terminal hosts next.
+pub(crate) fn listener_handed(mux: &Mux) -> bool {
+    mux.bound_socket_path.get().is_some_and(|path| takeover::handed(path))
+}
+#[cfg(unix)]
+pub use takeover::TakeOver;
 mod terminal_admission;
 #[cfg(all(test, unix))]
 use listen::still_at_path;
@@ -3209,9 +3218,9 @@ fn get_surface(mux: &Mux, id: SurfaceId) -> anyhow::Result<Arc<crate::Surface>> 
 
 /// [`get_surface`] that never starts a parked tab (closing one).
 fn get_surface_without_start(mux: &Mux, id: SurfaceId) -> anyhow::Result<Arc<crate::Surface>> {
-    mux.surface(id)
-        .filter(|surface| !surface.is_dead())
-        .ok_or_else(|| anyhow::anyhow!("unknown surface {id}"))
+    mux.surface(id).filter(|surface| !surface.is_dead()).ok_or_else(|| {
+        responses::unknown_surface(id, mux.with_state(|state| state.pane_of(id).is_some()))
+    })
 }
 
 fn require_pty(surface: &crate::Surface) -> anyhow::Result<()> {
@@ -3268,6 +3277,12 @@ use command_dispatch::handle_command_with_cancellation;
 
 /// Remove the socket file (call on clean shutdown).
 pub fn cleanup(path: &Path) {
+    // Handed to a replacement owner (`takeover.rs`): the file is its; tell
+    // it the session is free instead.
+    #[cfg(unix)]
+    if takeover::release(path) {
+        return;
+    }
     let _ = std::fs::remove_file(path);
 }
 
@@ -3397,6 +3412,4 @@ mod tests;
 mod cloud_api;
 #[cfg(unix)]
 mod cloud_repos;
-#[cfg(unix)]
-mod cloud_runs;
 mod language_packs_op;

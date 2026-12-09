@@ -81,6 +81,18 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     /// The column's width now (rows lay out at it less their margins).
     var columnWidth: CGFloat { columnWidth(in: collectionView?.bounds.width ?? 0) }
     private(set) var contentHeight: CGFloat = 0
+    /// Room kept before the first row and after the last for the turns the list does not hold
+    /// (`ChatListLength`): the layout's own spacing, no row and no cell. (0, 0) unless the list
+    /// is as long as the whole chat. It moves every row, so it changes only inside a reload,
+    /// which holds the reader's rows where they are.
+    var room: (before: CGFloat, after: CGFloat) = (0, 0) {
+        didSet { if room != oldValue { markDirty(0) } }
+    }
+    /// The rows' own height, without the room.
+    var rowsHeight: CGFloat {
+        prepareIfNeeded()
+        return max(0, contentHeight - room.before - room.after)
+    }
     /// Space under the last row.
     var trailingGap: CGFloat = 24 { didSet { if trailingGap != oldValue { markDirty(max(items.count - 1, 0)) } } }
     /// Whether a cell's measurement of this row can be its height now: false while a disclosure
@@ -263,13 +275,13 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         dirtyFrom = nil
         let from = min(dirty, items.count, tops.count)
         if tops.count > items.count { tops.removeSubrange(items.count...) }
-        var y: CGFloat = from > 0 && from - 1 < tops.count ? tops[from - 1] + heights[from - 1] : 0
+        var y: CGFloat = from > 0 && from - 1 < tops.count ? tops[from - 1] + heights[from - 1] : room.before
         for row in from..<items.count {
             y += items[row].gap
             if row < tops.count { tops[row] = y } else { tops.append(y) }
             y += heights[row]
         }
-        contentHeight = items.isEmpty ? 0 : y + trailingGap
+        contentHeight = items.isEmpty ? 0 : y + trailingGap + room.after
     }
 
     override func prepare() {
@@ -723,6 +735,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// The steady list core (`ChatListEngine`): rows' exact heights, known before they go in. Nil:
     /// the classic core.
     private let steady: ChatSteadyHeights?
+    /// The list is as long as the whole chat (`ChatListLength`, the `chat.indicator` switch): nil,
+    /// it is as long as the turns it holds.
+    let length: ChatListLength?
     /// Steady: the turns in the list, always the newest ones (a turn above them goes in once every
     /// row of it has its exact height).
     private var committedTurns: Set<String> = []
@@ -753,7 +768,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// Older turns that came in above the rows shown and were weighed for holding (`reload`):
     /// each is held out at most once, until its native rows are laid out.
     private var heldOnce: Set<String> = []
-    private var loaded = false
+    private(set) var loaded = false
     /// Applies (tests and the rig's log).
     private(set) var applies = 0
     /// The main actor's time in `reload`, in all (the scroll-up bench, `chat_scroll_fill_ui`: a
@@ -783,6 +798,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         self.surface = surface
         // An agent chat's own transcript; a subagent's keeps the classic core.
         steady = source == nil && ChatListEngine.isSteady ? ChatSteadyHeights() : nil
+        length = source == nil && ChatListEngine.isSteady && ChatListLength.isOn ? ChatListLength() : nil
         pace = source == nil ? ChatStreamPace() : nil
         let source = source ?? .chat(store)
         self.source = source
@@ -818,6 +834,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         collectionView.selfSizingInvalidation = .enabledIncludingConstraints
         collectionView.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (_: ChatTranscriptCollectionView, _: UITraitCollection) in
             self?.layout.forgetHeights()
+            self?.length?.forget()
             self?.environmentChanged()
         }
         MemoryPressure.shared.register(self) { [weak self] in self?.relieveMemoryPressure() }
@@ -841,6 +858,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     func show(store: AgentChatStore) {
         guard store !== self.store else { return }
         topJump = nil
+        seekLands = false
+        layout.room = (0, 0)
         self.store.hidden(by: self)
         store.shown(by: self)
         self.store = store
@@ -887,6 +906,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     weak var scrollDelegate: (any UIScrollViewDelegate)?
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        holdFlingAtRows()
         scrollDelegate?.scrollViewDidScroll?(scrollView)
         readAheadIfNear()
         steadyWarmNear()
@@ -896,7 +916,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// A row of the running answer that changed while the reader was far from it and has no height
     /// yet (`streamsOffScreen`), if any.
     private var streamUnmeasured: String?
-    private var reloading = false
+    private(set) var reloading = false
 
     /// The reader nears the running answer's unmeasured rows: they get their heights now, before
     /// their cells show. Nothing else would give them one while the answer stands still (a tool call
@@ -920,28 +940,35 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// more page ahead, so a fling up meets rows, never an empty top. Not on the tab grid's
     /// card, which holds its transcript.
     private func readAheadIfNear() {
+        // Far over the room kept for turns on disk: the page there, not the pages on the way.
+        if seekIfOverRoom() { return }
         // A subagent's window reads its pages off disk the same way (`SubagentWindow`).
         if readsAhead, loaded, !surface.holdsTranscript, let earlier = source.earlier, earlier.canLoad() {
-            let screensAbove = collectionView.pagedScreensToEdge(.up)
+            let screensAbove = screensToRows(.up)
             if screensAbove.isFinite, screensAbove < AgentChatStore.readAheadScreens { earlier.load() }
             return
         }
         // Newer turns on disk come back the same way, toward the reader scrolling down.
         if steady != nil, readsAhead, source.pagesHistory, loaded, !surface.holdsTranscript, store.newerOnDisk > 0,
            !store.isLoadingNewer, steadyWaitingBelow == 0 {
-            let screensBelow = collectionView.pagedScreensToEdge(.down)
+            let screensBelow = screensToRows(.down)
             if screensBelow.isFinite, screensBelow < AgentChatStore.readAheadScreens { store.loadNewer() }
         }
         guard readsAhead, source.pagesHistory, loaded, !surface.holdsTranscript, store.hasEarlierHistory, !store.isLoadingEarlier else { return }
         // Steady: the page that landed goes in first; the next is asked for from where the reader is then.
         guard steadyWaitingTurns == 0 else { return }
         // The shared paged-list measure (`PagedList`'s `.up` edge): screens of history above the reader.
-        let screensAbove = collectionView.pagedScreensToEdge(.up)
+        let screensAbove = screensToRows(.up)
         guard screensAbove.isFinite else { return }
         store.readAhead(screensAbove: screensAbove)
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { scrollDelegate?.scrollViewWillBeginDragging?(scrollView) }
+
+    /// A tap on the status bar: the transcript controller goes to the top its own way (`scrollTranscript`).
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        scrollDelegate?.scrollViewShouldScrollToTop?(scrollView) ?? true
+    }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         scrollDelegate?.scrollViewDidEndDragging?(scrollView, willDecelerate: decelerate)
@@ -984,6 +1011,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     /// Called once the chat's first page is in the list (`showOldest`).
     private var topJump: (() -> Void)?
+    /// A seek's page is on its way (`seekIfOverRoom`): the list opens on its first turns when it lands.
+    var seekLands = false
 
     /// The reader goes to the chat's first turn (Jump to top) while it is on this phone's disk:
     /// the list becomes the chat's first page at once, laid out before it shows, and `landed` is
@@ -993,6 +1022,32 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         guard steady != nil, source.pagesHistory, loaded, store.collapseToOldest() else { return false }
         topJump = landed
         return true
+    }
+
+    /// Whether turns before the first one shown are still to come, for a reader who asked for
+    /// the chat's top (`ChatKeyboardDock.topIntent`): the page before it is asked for, unless one
+    /// is being read or is waiting to go in.
+    func readOlderForTop() -> Bool {
+        guard source.pagesHistory, loaded else { return false }
+        // The chat's first page has no page before it, but the store holds its turns before the
+        // list has taken them in, and they then wait for their layouts: the jump is over only
+        // when the chat's first turn has a row.
+        guard store.hasEarlierHistory else { return steadyWaitingTurns > 0 || !showsFirstTurn }
+        if steadyWaitingTurns == 0 { store.loadEarlier() }
+        return true
+    }
+
+    /// Whether the first turn the store holds has a row among the list's first few (a header or
+    /// a pill may come before it).
+    private var showsFirstTurn: Bool {
+        guard let first = store.turns.first?.id else { return true }
+        return shownIDs.prefix(6).contains { rows[$0]?.turnID == first }
+    }
+
+    /// The oldest turn with a row in the list.
+    var oldestTurnShown: String? {
+        for id in shownIDs { if let turn = rows[id]?.turnID { return turn } }
+        return nil
     }
 
     /// The rows at the top get their layouts now, so a jump there meets rows already drawn.
@@ -1011,13 +1066,26 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         return (first, last)
     }
 
+    /// A reader over the room kept for turns not held (`ChatListLength`), where no row is on
+    /// screen: the turn at the end of the list nearest them, which the pages coming toward them
+    /// go in beside. The window is kept around it, so the pages read on the way to a far place
+    /// do not all stay in memory.
+    private func turnsBesideRoom() -> (first: String, last: String)? {
+        guard length != nil, collectionView.indexPathsForVisibleItems.isEmpty else { return nil }
+        let view = collectionView.bounds
+        let above = view.maxY <= layout.room.before
+        guard above || view.minY >= layout.contentHeight - layout.room.after,
+              let id = (above ? shownIDs.first { $0 != "session-start" } : shownIDs.last), let turn = rows[id]?.turnID else { return nil }
+        return (turn, turn)
+    }
+
     /// Steady: a reader in the middle of a long history holds the turns around them. Past
     /// `factor` times the trigger on either side, the far turns go to disk (`spillNewer`,
     /// `spillOlder`); scrolling toward them reads them back a page at a time. At rest `factor`
     /// is 1; while the list moves it is 2, so a long fling stays bounded without a reload per page.
-    private func spillAroundReader(factor: Int = 1, keeping: Int? = nil) {
+    func spillAroundReader(factor: Int = 1, keeping: Int? = nil) {
         guard steady != nil, source.pagesHistory, loaded, !surface.following, !surface.holdsTranscript,
-              steadyWaitingTurns == 0, steadyWaitingBelow == 0, let seen = turnsOnScreen() else { return }
+              steadyWaitingTurns == 0, steadyWaitingBelow == 0, let seen = turnsOnScreen() ?? turnsBesideRoom() else { return }
         let began = CACurrentMediaTime()
         defer { ChatPerfSignal.count("chat.spillMs", (CACurrentMediaTime() - began) * 1000) }
         let shown = store.shownTurns
@@ -1457,6 +1525,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         reweighTurns = []
         var waitingTurns: [String] = []
         var waitingRows = 0
+        var waitingAbove = 0, waitingBelow = 0
         if steady != nil {
             ChatPerfSignal.count("chat.buildMs", (CACurrentMediaTime() - buildStart) * 1000)
             let commitStart = CACurrentMediaTime()
@@ -1465,6 +1534,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             ids = settled.ids
             items = settled.items
             waitingTurns = Array(staged[..<settled.boundary]) + Array(staged[settled.end...])
+            waitingAbove = settled.boundary
+            waitingBelow = staged.count - settled.end
             for turnID in waitingTurns { waitingRows += shownTurns[turnID]?.ids.count ?? 0 }
             // A row that changed while it waits has no cell and is not in the list to reconfigure.
             if !changed.isEmpty || !forced.isEmpty {
@@ -1503,7 +1574,26 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let offsetBefore = collectionView.contentOffset.y
         let applyStart = CACurrentMediaTime()
         defer { ChatPerfSignal.count("chat.applyMs", (CACurrentMediaTime() - applyStart) * 1000) }
+        // The session line is the first turn's row. An older page that waits above for its heights
+        // takes it out of the list until it goes in (the line is that page's then): the row under
+        // it, and where it is now.
+        let underLine: (id: String, top: CGFloat)? = steady != nil && length == nil && loaded && shownIDs.first == "session-start"
+            && shownIDs.count > 1 ? layout.top(of: shownIDs[1]).map { (shownIDs[1], $0) } : nil
         layout.setItems(items)
+        keepRoom(turnsInList: staged.count - waitingAbove - waitingBelow, waitingAbove: waitingAbove, waitingBelow: waitingBelow)
+        if steady != nil, length == nil {
+            if waitingAbove > 0, ids.first != "session-start" {
+                // Its place is kept while the page waits. A reader at the very top (Jump to top
+                // going on through each older page) has no offset above to be held by: the list
+                // shrank by the line's height under them, and every row on screen moved up by it
+                // (28 pt), once for each page.
+                if let underLine, ids.first == underLine.id, let top = layout.top(of: underLine.id) {
+                    layout.room.before = max(0, underLine.top - top)
+                }
+            } else if layout.room.before != 0 {
+                layout.room.before = 0
+            }
+        }
         // A row whose cell type changes (native and SwiftUI) is reloaded; reconfiguring one
         // must dequeue the same cell type.
         var reconfigure: [String] = []
@@ -1602,6 +1692,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                   anchorShift, layout.contentHeight, UIView.inheritedAnimationDuration))
         #endif
         loaded = true
+        if seekLands, !ids.isEmpty, !store.isSeeking { seekLands = false }
         if let landed = topJump, !ids.isEmpty {
             topJump = nil
             landed()
@@ -1610,6 +1701,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if !missing.isEmpty { prepare(missing, urgent: false) }
         queueWarmUp(weighed)
         spillIfResting()
+        // A reader on their way to a far place (over the room, or held at the rows' end while page
+        // after page goes in): the pages behind them go to disk.
+        if length != nil, store.turns.count > 2 * AgentChatStore.windowTrigger { spillAroundReader(factor: 2) }
         // After the layout pass that places what this reload put in.
         if (source.pagesHistory && store.hasEarlierHistory && !store.isLoadingEarlier) || source.earlier?.canLoad() == true
             || (endsBeforeNewest && !store.isLoadingNewer) {
@@ -1800,7 +1894,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             }
         }
         var boundary = end
-        if opens, topJump != nil {
+        // A seek's page (`seekIfOverRoom`) opens the same way: the reader is at its first turns.
+        let fromTop = topJump != nil || seekLands
+        if opens, fromTop {
             // Jump to top: the list opens on the chat's first turns. They go in at once (two
             // screens of them); the turns after wait for their heights, as a page below does.
             boundary = 0
@@ -1819,7 +1915,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         var rowsIn = 0
         var heightIn: CGFloat = 0
-        for index in (0..<end).reversed() where !(opens && topJump != nil) {
+        for index in (0..<end).reversed() where !(opens && fromTop) {
             guard let turn = shownTurns[staged[index]] else { continue }
             let shownBefore = firstCommitted.map { index >= $0 } ?? false
             if !shownBefore {
@@ -1838,6 +1934,18 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let cellWidth = layout.columnWidth
         var budget = Self.steadySyncRows
         var late: [String] = []
+        // The native ones among them are laid out on every core at once first; the loop below then
+        // finds each made.
+        var together: [ChatNativeLayouts.Job] = []
+        gather: for turnIndex in (boundary..<end).reversed() {
+            guard let turn = shownTurns[staged[turnIndex]], !turn.unready.isEmpty else { continue }
+            for id in turn.ids.reversed() where turn.unready.contains(id) {
+                guard together.count < Self.steadySyncRows else { break gather }
+                guard let row = rows[id], !streamsOffScreen(row), let job = lookup.job(for: id) else { continue }
+                together.append(job)
+            }
+        }
+        if cellWidth > 0 { lookup.layouts.makeTogether(together) }
         var index = end - 1
         while index >= boundary {
             let turnID = staged[index]

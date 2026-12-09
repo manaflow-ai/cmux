@@ -125,6 +125,13 @@ pub const FLAG_PROGRAM_STATUS: u32 = 1 << 7;
 /// and only toward a host whose record advertises `supports_shell_activity`;
 /// older hosts reject the unknown bit.
 pub const FLAG_SHELL_ACTIVITY: u32 = 1 << 8;
+
+/// `Detach` payload of an owner handing its session to a successor: the host
+/// stops reading the PTY at the fence and resumes when the next owner mirror
+/// subscribes (or after a bound), so output produced during the handover
+/// reaches the successor as raw output instead of only the host's screen.
+/// Hosts that predate it ignore the payload and keep reading.
+pub const DETACH_FOR_SUCCESSOR: &[u8] = &[1];
 /// ResizeAck payload flag: this request changed the canonical grid and its
 /// sequenced Resized+Colors transition was enqueued immediately before the
 /// targeted acknowledgement.

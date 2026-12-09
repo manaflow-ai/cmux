@@ -211,10 +211,13 @@ struct PaneGroundCoversPaneTests {
 
     /// (c) Cmd-W on the middle of three split panes; (d) on the middle of three columns. A close is one commit, so the
     /// closed pane's place is never open. (c) resizes the panes that stay: until one frame tick shows the new layout,
-    /// the screen shows the old one, with the closed pane's own host in its place. (d) resizes no pane (the columns that
-    /// stay keep their widths): the close shows in its own turn, with the column on the right in the place. In the
-    /// close's turn, at that tick and after the closed pane's host is torn down, the place is covered by panes beyond
-    /// the gap it rests at and each pane's ground covers its content area; the tick asks for no other frame.
+    /// the screen shows the old one, with the closed pane's own host in its place. That tick is the first one, or one
+    /// tick later when a resized terminal's frame at its new size is not drawn yet (at most
+    /// ``SplitMotionTargetTests/waitBound`` ticks, each showing the old layout whole); never a mix. (d) resizes no pane
+    /// (the columns that stay keep their widths): the close shows in its own turn, with the column on the right in the
+    /// place. In the close's turn, at each tick and after the closed pane's host is torn down, the place is covered by
+    /// panes beyond the gap it rests at and each pane's ground covers its content area; the tick that shows the close
+    /// asks for no other frame.
     @Test(arguments: [false, true])
     func aCloseLeavesNoHoleWhereThePaneWas(columns: Bool) throws {
         let layout: ScreenLayout = columns
@@ -227,6 +230,7 @@ struct PaneGroundCoversPaneTests {
         let closing = try #require(rig.root.context.hosts["p2"])
         let place = closing.convert(closing.bounds, to: nil)
         #expect(try rig.uncoveredWidth(of: place) < 1, "SETUP: p2's place is not covered at rest")
+        let rested = rig.root.context.hosts.map { (host: $0.value, frame: $0.value.frame) }
         _ = try #require(rig.model.showPaneClose("p2"), "p2 did not close in the key's turn")
         rig.root.syncWithModel()
         rig.root.layoutSubtreeIfNeeded()
@@ -235,19 +239,33 @@ struct PaneGroundCoversPaneTests {
         var holes: [(when: String, width: CGFloat)] = [("the close's turn", first)]
         var found: [String] = rig.misses().map { "the close's turn: \($0)" }
         let hiddenInItsTurn = closing.isHidden
+        // The frame ticks at which a close that resizes a pane waits for a terminal's frame of its new size, at most
+        // `SplitMotionTargetTests.waitBound` ((d) resizes no pane and waits for none). A waiting tick asks for the next
+        // frame and shows the old layout whole: the closed pane's own host still in its place, no pane host moved. A
+        // tick that asks for more frames and shows anything else, or that comes after the bound, is no waiting tick: it
+        // is read as the tick that shows the close, and `frames` counts what follows it.
+        var waited = 0
+        var moving = rig.frame()
+        while moving, waited < SplitMotionTargetTests.waitBound, !closing.isHidden, rested.allSatisfy({ $0.host.frame == $0.frame }) {
+            let width = try rig.uncoveredWidth(of: place)
+            holes.append(("waiting frame tick \(waited + 1)", width))
+            found += rig.misses().map { "waiting frame tick \(waited + 1): \($0)" }
+            waited += 1
+            moving = rig.frame()
+        }
         // The frame tick that shows a close that waited for it, then each tick that the one before asked for.
         var frames = 0
-        var moving = rig.frame()
+        let shows = waited == 0 ? "the first frame tick" : "frame tick \(waited + 1)"
         let atTick = try rig.uncoveredWidth(of: place)
-        holes.append(("the first frame tick", atTick))
-        found += rig.misses().map { "the first frame tick: \($0)" }
+        holes.append((shows, atTick))
+        found += rig.misses().map { "\(shows): \($0)" }
         let hiddenAfterTick = closing.isHidden
         while moving, frames < 240 {
             frames += 1
             moving = rig.frame()
             let width = try rig.uncoveredWidth(of: place)
-            holes.append(("frame tick \(frames + 1)", width))
-            found += rig.misses().map { "frame tick \(frames + 1): \($0)" }
+            holes.append(("frame tick \(waited + frames + 1)", width))
+            found += rig.misses().map { "frame tick \(waited + frames + 1): \($0)" }
         }
         rig.commit()
         let rest = try rig.uncoveredWidth(of: place)

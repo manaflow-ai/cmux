@@ -10,7 +10,10 @@ import Testing
 
     /// A pulled-list read that stays pending until ``open()``.
     struct HeldList: Sendable {
-        let (stream, continuation) = AsyncStream<Void>.makeStream()
+        let stream: AsyncStream<Void>
+        let continuation: AsyncStream<Void>.Continuation
+        // A struct cannot bind two stored properties from one initializer expression.
+        init() { (stream, continuation) = AsyncStream<Void>.makeStream() }
         func fetch() async -> Data? {
             for await _ in stream { break }
             return nil

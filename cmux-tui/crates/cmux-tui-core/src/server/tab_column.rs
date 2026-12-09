@@ -82,7 +82,10 @@ pub(super) fn move_tab_to_column(
         !(keep_focus && respawn.is_some()),
         "bad request: keep_focus does not apply with respawn"
     );
-    get_surface(mux, surface)?;
+    // Allow moving a placed dead tab (e.g. failed PTY launch opened from Home dock).
+    if !mux.with_state(|state| state.pane_of(surface).is_some()) {
+        get_surface(mux, surface)?;
+    }
     let anchor = column_anchor(mux, pane, screen)?;
     let actor = origin_gate::connection_actor(mux, client);
     let destination = crate::mux::ColumnMove { pane: anchor, after_column, width, dock };

@@ -89,8 +89,14 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var chrome = ChromeState()
     /// Bumped when the strip must go back to the active chip by itself (a New Tab that failed).
     @State private var stripRestToken = 0
+    /// Bumped to open the active chip's drawer as a tap on it does: the page menu's ≡ when the
+    /// source makes it a second way into the drawer (`TabsDataSource.pageMenuOpensTabDrawer`).
+    @State private var stripDrawerToken = 0
     /// A tapped chip the page is sliding to.
     @State private var stripTapTarget: Int?
+    /// The strip's finger is moving the page (`stripMoved`), until the release it ends with
+    /// (`stripReleased`), or the strip going before it (`endStranded`).
+    @State private var stripDragging = false
     /// The quick slide's gesture in flight (`TabsKitQuickSlide`).
     @State private var quickSlide = QuickSlideState()
     /// The dock's frozen previews of the active pane's tabs, kept warm (`QuickSlidePreviewStore`).
@@ -328,7 +334,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                                          newTabIsPage: newTabIsPage,
                                                          newTabMenu: newTabMenuOpen ? source.newTabOptions : nil,
                                                          onNewTabPick: pickFromNewTabMenu, onNewTabMenuDismiss: dismissNewTabMenu,
-                                                         restToken: stripRestToken,
+                                                         restToken: stripRestToken, drawerToken: stripDrawerToken,
                                                          onMove: stripMoved, onRelease: { stripReleased($0) }, quick: quickSlideContext,
                                                          follow: stripFollow) : nil)
                 .opacity((1 - overviewShown) * chrome.drawerChrome)
@@ -339,7 +345,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             }
 
             // The quick slide over the page: its rail, scrubber, drawer or counter.
-            if let quick = quickSlideContext, zoomState.phase == .page, !chrome.editing {
+            if let quick = quickSlideContext, stripGestureHosts.quickSlideLayer {
                 QuickSlideLayer(context: quick, entries: stripEntries, activeIndex: stripShownIndex, preview: quickSlidePreview,
                                 stills: quick.mode == .dock ? quickPreviews : nil)
                     .allowsHitTesting(!chrome.menuOpen)
@@ -445,6 +451,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // The dock's stills follow the pane's tabs, and are drawn only between gestures.
         .onChange(of: quickPreviewPlan, initial: true) { _, plan in syncQuickPreviews(plan) }
         .onChange(of: quickPreviewsHeld, initial: true) { _, held in quickPreviews.held = held }
+        // A strip gesture whose view went before it ended (the grid opened by a second finger, the
+        // address field taking the bar) ends here, the one place that outlives both views.
+        .onChange(of: strandedStripGestures, initial: true) { _, stranded in endStranded(stranded) }
         // Leaving the foreground cancels the touches without ending their
         // gestures: a swipe up left part-way would keep the bar untouchable.
         .onChange(of: scenePhase) { _, phase in
@@ -537,9 +546,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
             zoomDriver.onHeadingToPage = nil
         }
         #if DEBUG
-        // Screenshot harness: use the same action and menu as a toolbar tap.
-        // The single delay is bounded and cancelled when this screen disappears.
-        .task {
+        // Screenshot harness: use the same action and menu as a toolbar tap, once the page has
+        // settled and again each time another tab becomes the active one (a UI test pages the
+        // strip to a tab, then reads that tab's page menu). The single delay is bounded and
+        // cancelled when this screen disappears or the tab changes again.
+        .task(id: activeID) {
             guard ProcessInfo.processInfo.arguments.contains("-tabs-kit-demo-page-menu") else { return }
             do { try await Task.sleep(for: .milliseconds(1_500)) } catch { return }
             guard !Task.isCancelled, activeTab?.features.contains(.pageMenu) == true else { return }
@@ -921,8 +932,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     /// `anchor`: the capsule a page's own row opened it from (nil: the bar's capsule).
     private func openPageMenu(from anchor: CGRect?) {
+        // Beside the drawer the source may make the menu a second way into it.
+        if showsStrip, !chrome.menuOpen, let tab = activeTab, source.pageMenuOpensTabDrawer(for: tab) {
+            stripDrawerToken += 1
+            return
+        }
         menuAnchor = anchor
-        menuGroups = activeTab.map { source.pageMenu(for: $0) } ?? []
+        menuGroups = activeTab.map { source.pageMenu(for: $0, from: .pageMenu(besideDrawer: showsStrip)) } ?? []
         chrome.menuOpen = true
         menuExpanded = false
         menuContent = false
@@ -942,7 +958,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// The active chip's tap: the tab's menu opens out of the chip's capsule.
     private func openDrawer(from chip: CGRect) {
         guard !chrome.menuOpen, activeTab != nil else { return }
-        menuGroups = activeTab.map { source.pageMenu(for: $0) } ?? []
+        // The drawer lists a submenu's rows inline.
+        menuGroups = activeTab.map { TabsKitMenuItem.flattened(source.pageMenu(for: $0, from: .tabDrawer)) } ?? []
         guard !menuGroups.isEmpty else { return }
         menuExpanded = false
         menuContent = false
@@ -1284,6 +1301,33 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                  landing: theme.metrics.quickSlideLanding, screenRadius: theme.metrics.screenRadius)
     }
 
+    /// Whether the strip (in the toolbar, gone on the settled grid and under the address field)
+    /// and the quick slide's layer (on the settled page) are mounted: the views whose handlers end
+    /// a strip gesture.
+    private var stripGestureHosts: StripGestureHosts {
+        StripGestureHosts(zoom: zoomState.phase, showsStrip: showsStrip, quickSlide: theme.metrics.quickSlide != .off,
+                          editing: chrome.editing)
+    }
+
+    /// A strip gesture whose view went before it ended.
+    private var strandedStripGestures: StripGestureHosts.Stranded {
+        stripGestureHosts.stranded(quickSlide: quickSlide.phase, stripDragging: stripDragging)
+    }
+
+    /// Ends what a strip gesture left set when the view that would end it went: the quick slide
+    /// closes where it is, with no jump, and a strip drag puts the page back on the active tab at
+    /// once, as its cancel would have (the strip that springs it back is gone). Before, the dock
+    /// stayed open and covered every terminal, and the swipe kept every page from taking input.
+    private func endStranded(_ stranded: StripGestureHosts.Stranded) {
+        if stranded.quickSlide { quickSlide.close() }
+        if stranded.stripDrag {
+            stripDragging = false
+            StripProbe.note { log, _ in log.cancelled() }
+            endStripSwipe()
+            chrome.swipeWarmed = nil
+        }
+    }
+
     /// What the dock's stills are drawn from: the pane's tabs (none unless the dock is on), the
     /// active tab (drawn outward from it) and their layout.
     private struct QuickPreviewPlan: Equatable {
@@ -1489,6 +1533,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let page = newTabIsPage ? min(position, CGFloat(stripLastTabIndex)) : position
         chrome.swipeOffset = (CGFloat(stripActiveIndex) - page) * size.width
         if !chrome.swiping { chrome.swiping = true }
+        if !stripDragging { stripDragging = true }
         if chrome.contentPaging { chrome.contentPaging = false }
     }
 
@@ -1499,7 +1544,15 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// own release and a tapped chip use the swipe spring).
     private func stripReleased(_ index: Int, animation: Animation? = nil) {
         let entries = stripEntries
-        guard entries.indices.contains(index) else { return }
+        // The strip's drag ends with its release, whatever it lands on.
+        if stripDragging { stripDragging = false }
+        // The strip's index can trail these entries by a render (a tab the Mac closed as the finger
+        // lifted): the page goes back to the active tab (`StripRelease`). Returning here left the
+        // swipe the drag started set, with no release left to end it.
+        guard let index = StripRelease.entry(index, count: entries.count,
+                                             active: entries.firstIndex(where: { $0.id == activeID })) else {
+            return endStripSwipe()
+        }
         let active = stripActiveIndex
         StripProbe.note { log, now in log.released(at: now) }
         let toChip = newTabIsPage && entries[index].isNewTab

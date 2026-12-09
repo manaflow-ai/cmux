@@ -4,6 +4,7 @@ import type {
   FolderManifest,
   FolderProjection,
   FolderPutRequest,
+  FolderStart,
   MachineFolderProjectRequest,
   MachineFolderRestoreRequest,
   MachineFolderRestoreResponse,
@@ -11,7 +12,7 @@ import type {
   ProjectionErrorCode,
   ProjectionFetch,
 } from "@cloud-ts/protocol/ext/folder";
-import { FOLDER_MAX_BYTES, FOLDER_NS, PROJECTION_BULK_FILES, PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
+import { FOLDER_MAX_BYTES, FOLDER_NS, PROJECTION_BULK_FILES, PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES, folderHomeParts } from "@cloud-ts/protocol/ext/folder";
 import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, LiveClient, RequestCtx } from "./types.ts";
 
@@ -37,7 +38,7 @@ const fail = (status: number, code: string, message: string) => json({ error: me
 
 type Arrival = { manifest: FolderManifest } | { projection: FolderProjection } | { error: string };
 /** A projected folder in use: who owns it, which machine may read it, which sockets serve it. */
-type Projected = { owner: string | null; machineId: string; servers: Set<LiveClient> };
+type Projected = { owner: string | null; machineId: string; servers: Set<LiveClient>; waiters: Set<() => void> };
 type Waiting = { id: string; done(r: Response): void; timer: ReturnType<typeof setTimeout> };
 type Pending = {
   owner: string | null;
@@ -45,6 +46,21 @@ type Pending = {
   arrived?: Arrival;
   wait?: (a: Arrival) => void;
 };
+
+/** Max early `serve` folder ids kept before a thread starts (prevents unbounded memory from stale/invalid ids). */
+const EARLY_SERVE_MAX = 4096;
+
+function normalizeProjection(pr: FolderProjection | undefined): FolderProjection | null {
+  if (!pr || pr.v !== 1 || typeof pr.name !== "string" || !pr.name || pr.name.includes("/") || pr.name === "." || pr.name === ".." || pr.root?.t !== "d") return null;
+  const home = folderHomeParts(pr.home) ? (pr.home as string) : undefined;
+  return {
+    v: 1,
+    name: pr.name,
+    ...(home ? { home } : {}),
+    root: { n: "", t: "d", m: Number(pr.root.m) & 0o7777, s: 0, mt: Number(pr.root.mt) || 0 },
+    ...(pr.fold === true ? { fold: true } : {}),
+  };
+}
 
 export type FoldersOptions = {
   /** How long a start waits for the client to finish the upload. */
@@ -61,8 +77,8 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
   const restoreMs = o.restoreMs ?? 10 * 60_000;
   const pending = new Map<string, Pending>();
   const projected = new Map<string, Projected>();
-  /** Sockets that said they serve a folder before its start bound it to a machine. */
-  const early = new Map<string, Set<LiveClient>>();
+  /** Sockets that said they serve a folder before its start bound it to a machine (socket -> principal owner). */
+  const early = new Map<string, Map<LiveClient, string | null>>();
   const waiting = new Map<string, Waiting>();
   const fetchMs = o.fetchMs ?? PROJECTION_FETCH_MS;
   /** Said in the chat's events once the folder is on the machine: a client reads how it came (`cloud status`, `start-chat --wait`). */
@@ -70,26 +86,50 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
   const errno = (code: ProjectionErrorCode, status: number, message: string) => json({ error: message, code }, status);
   const okPath = (p: unknown): p is string => typeof p === "string" && p.length <= 16_384 && (p === "" || p.split("/").every((x) => x && x !== "." && x !== ".." && !x.includes("\0")));
 
+  function takeEarlyServers(id: string, owner: string | null): Set<LiveClient> {
+    const map = early.get(id);
+    early.delete(id);
+    const servers = new Set<LiveClient>();
+    if (map) for (const [c, who] of map) if (who === owner) servers.add(c);
+    return servers;
+  }
+
   function loadProjected(id: string): Projected | undefined {
     let p = projected.get(id);
     if (!p) {
       const row = ctx.sql.get<{ owner: string | null; machine_id: string }>("SELECT owner, machine_id FROM folder_projections WHERE id = ?", id);
-      if (row) projected.set(id, (p = { owner: row.owner, machineId: row.machine_id, servers: early.get(id) ?? new Set() }));
+      if (row) projected.set(id, (p = { owner: row.owner, machineId: row.machine_id, servers: takeEarlyServers(id, row.owner), waiters: new Set() }));
     }
     return p;
   }
 
   /** The machine's question, held until the computer answers or the wait runs out. */
   async function relay(id: string, p: Projected, ask: ProjectionFetch): Promise<Response> {
-    // A computer that is reconnecting (or has not said `serve` yet, right after the start) is waited for briefly.
-    const until = Date.now() + Math.min(fetchMs, 4000);
-    while (!p.servers.size && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
-    const server = [...p.servers].at(-1);
+    // A computer that is reconnecting (or has not said `serve` yet, right after the start) is waited for briefly,
+    // waking immediately when `serve` arrives instead of polling.
+    if (!p.servers.size) {
+      const wait = Math.min(fetchMs, 4000);
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          p.waiters.delete(done);
+          resolve();
+        };
+        const timer = setTimeout(done, wait);
+        p.waiters.add(done);
+      });
+    }
+    const server = p.servers.values().next().value;
     if (!server) return errno("EIO", 503, "the person's computer is not connected");
     const req = `q${crypto.randomUUID().replace(/-/g, "")}`;
     return new Promise<Response>((resolve) => {
       const timer = setTimeout(() => {
         waiting.delete(req);
+        // If the pinned server timed out and another socket also serves this folder, demote it so the next call fails over.
+        if (p.servers.size > 1 && p.servers.has(server)) {
+          p.servers.delete(server);
+          p.servers.add(server);
+        }
         resolve(errno("EIO", 504, "the person's computer did not answer in time"));
       }, fetchMs);
       waiting.set(req, { id, done: resolve, timer });
@@ -182,7 +222,12 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
         for (const id of ids.slice(0, 256)) {
           if (typeof id !== "string") continue;
           const p = loadProjected(id);
-          if (p && p.owner === owner) ctx.sendToMachine(p.machineId, { op: "ext", ns: FOLDER_NS, type: "changed", body: { id } });
+          if (p && p.owner === owner) {
+            const active = p.servers.values().next().value;
+            // Ignore startup `changed` wakes from secondary bridge sockets while a pinned active server already serves the folder.
+            if (active && active !== client) continue;
+            ctx.sendToMachine(p.machineId, { op: "ext", ns: FOLDER_NS, type: "changed", body: { id } });
+          }
         }
         return;
       }
@@ -191,22 +236,31 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
         const p = loadProjected(id);
         if (p) {
           if (p.owner === owner) {
-            p.servers.delete(client); // the newest registration is asked first
-            p.servers.add(client);
+            // Keep the active server pinned across periodic `serve` heartbeats and secondary tabs so `ProjectionSource`
+            // keeps one epoch, `sent` set, and `ready` lookahead instead of ping-ponging `{ all: true }` every 5s.
+            if (!p.servers.has(client)) p.servers.add(client);
+            for (const wake of [...p.waiters]) wake();
           }
           continue;
         }
-        // Not started yet: only the socket of whoever asked for the folder's start may wait for it.
+        // Not started yet: hold by (id, owner) so a `serve` sent before `createThread` or `POST /v1/folders/:id`
+        // is already registered when `beforeSessionStart` binds the folder for the same owner.
         const w = stored(id);
-        if (!w || w.owner !== owner) continue;
-        let set = early.get(id);
-        if (!set) early.set(id, (set = new Set()));
-        set.add(client);
+        if (w && w.owner !== owner) continue;
+        let map = early.get(id);
+        if (!map) {
+          if (early.size >= EARLY_SERVE_MAX) early.delete(early.keys().next().value!);
+          early.set(id, (map = new Map()));
+        }
+        if (!map.has(client)) map.set(client, owner);
       }
     },
     onClientClose(client) {
       for (const p of projected.values()) p.servers.delete(client);
-      for (const set of early.values()) set.delete(client);
+      for (const [id, map] of early) {
+        map.delete(client);
+        if (!map.size) early.delete(id);
+      }
     },
     routes: () => ({
       "POST /v1/folders/:id": async (req, rc) => {
@@ -223,12 +277,19 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
         }
         const pr = (b as { projection?: FolderProjection }).projection;
         if (pr) {
-          const ok = pr.v === 1 && typeof pr.name === "string" && !!pr.name && !pr.name.includes("/") && pr.name !== "." && pr.name !== ".." && pr.root?.t === "d";
-          if (!ok) {
+          const norm = normalizeProjection(pr);
+          if (!norm) {
             arrive(id, { error: "bad folder projection" });
             return fail(400, "bad_projection", "bad folder projection");
           }
-          arrive(id, { projection: { v: 1, name: pr.name, root: { n: "", t: "d", m: Number(pr.root.m) & 0o7777, s: 0, mt: Number(pr.root.mt) || 0 }, ...(pr.fold === true ? { fold: true } : {}) } });
+          // Already bound inline via `CreateThreadRequest.folder.projection`: accept the backwards-compat POST cleanly
+          // and drop the pending entry created above.
+          const existing = loadProjected(id);
+          if (existing && existing.owner === owner) {
+            forget(id);
+            return json({ ok: true });
+          }
+          arrive(id, { projection: norm });
           return json({ ok: true });
         }
         const m = (b as { manifest?: FolderManifest }).manifest;
@@ -292,26 +353,27 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
       },
     }),
     async beforeSessionStart({ thread, machine, req }) {
-      const f = req.folder;
+      const f = req.folder as FolderStart | undefined;
       if (!f || typeof f.id !== "string") return;
       ctx.control.append(thread.id, { t: "status", status: "starting", detail: "folder" });
-      const p = entry(f.id, thread.createdBy ?? null);
-      if (p.owner !== (thread.createdBy ?? null)) throw new Error("the folder belongs to someone else");
+      const owner = thread.createdBy ?? null;
+      const inline = f.projection ? normalizeProjection(f.projection) : null;
+      const p = inline ? null : entry(f.id, owner);
+      if (p && p.owner !== owner) throw new Error("the folder belongs to someone else");
       try {
-        const a =
-          p.arrived ??
-          (await new Promise<Arrival>((resolve) => {
-            const t = setTimeout(() => resolve({ error: "the folder did not arrive in time" }), waitMs);
-            p.wait = (x) => {
-              clearTimeout(t);
-              resolve(x);
-            };
-          }));
+        const a: Arrival = inline
+          ? { projection: inline }
+          : (p!.arrived ??
+            (await new Promise<Arrival>((resolve) => {
+              const t = setTimeout(() => resolve({ error: "the folder did not arrive in time" }), waitMs);
+              p!.wait = (x) => {
+                clearTimeout(t);
+                resolve(x);
+              };
+            })));
         if ("error" in a) throw new Error(`The folder ${f.name} could not be brought to the machine: ${a.error}`);
         if ("projection" in a) {
-          const owner = thread.createdBy ?? null;
-          projected.set(f.id, { owner, machineId: machine.id, servers: early.get(f.id) ?? new Set() });
-          early.delete(f.id);
+          projected.set(f.id, { owner, machineId: machine.id, servers: takeEarlyServers(f.id, owner), waiters: new Set() });
           ctx.sql.run("INSERT OR REPLACE INTO folder_projections (id, owner, machine_id, name, created_at) VALUES (?, ?, ?, ?, ?)", f.id, owner, machine.id, a.projection.name, Date.now());
           const ask: MachineFolderProjectRequest = { sessionId: thread.sessionId, id: f.id, projection: a.projection };
           const r = await ctx.requestMachine<MachineFolderRestoreResponse>(machine.id, FOLDER_NS, "project", ask, restoreMs);

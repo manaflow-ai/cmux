@@ -1,3 +1,4 @@
+import CmuxSurfaceLatency
 import Foundation
 
 /// Sends a file to the Mac over the link's `upload` service (PROTOCOL.md):
@@ -43,10 +44,11 @@ public enum LinkUpload {
     /// Uploads `payload` as `name` and returns the file's absolute path on the Mac.
     /// Nonisolated async: the file reads run off the caller's actor.
     public static func upload(_ payload: Payload, name: String, cwd: String?, over link: any MacLink,
-                              scope: any SecurityScope = SystemSecurityScope()) async throws -> String {
+                              scope: any SecurityScope = SystemSecurityScope(),
+                              latency: SurfaceLatencyReporter = .shared) async throws -> String {
         switch payload {
         case .data(let data):
-            return try await send(name: name, size: data.count, cwd: cwd, over: link) { offset, count in
+            return try await send(name: name, size: data.count, cwd: cwd, over: link, latency: latency) { offset, count in
                 data.subdata(in: data.startIndex + offset..<data.startIndex + offset + count)
             }
         case .file(let url):
@@ -64,7 +66,7 @@ public enum LinkUpload {
                 throw unreadable(name)
             }
             defer { try? handle.close() }
-            return try await send(name: name, size: size, cwd: cwd, over: link) { _, count in
+            return try await send(name: name, size: size, cwd: cwd, over: link, latency: latency) { _, count in
                 try handle.read(upToCount: count) ?? Data()
             }
         }
@@ -74,10 +76,27 @@ public enum LinkUpload {
         Failure(code: "unreadable", message: "Couldn't read \(name) on this iPhone.")
     }
 
+    /// ``transfer(name:size:cwd:over:nextChunk:)``, timed for the `upload` latency surface: the whole
+    /// transfer, from opening the channel to the Mac's answer, with its bytes when it succeeded.
+    /// Every upload (a pasted image, a file, the share extension's) comes through here.
+    private static func send(name: String, size: Int, cwd: String?, over link: any MacLink, latency: SurfaceLatencyReporter,
+                             nextChunk: (_ offset: Int, _ count: Int) throws -> Data) async throws -> String {
+        let token = latency.begin()
+        do {
+            let path = try await transfer(name: name, size: size, cwd: cwd, over: link, nextChunk: nextChunk)
+            latency.finish(token, surface: .upload, op: "attachment", outcome: .ok, bytes: size)
+            return path
+        } catch {
+            // A cancelled upload is a person's choice, not the link's.
+            if let outcome = LatencyOutcome.of(error) { latency.finish(token, surface: .upload, op: "attachment", outcome: outcome) }
+            throw error
+        }
+    }
+
     /// Opens the channel with `size`, sends `nextChunk(offset, count)` until
     /// `size` bytes went, then reads the Mac's one reply.
-    private static func send(name: String, size: Int, cwd: String?, over link: any MacLink,
-                             nextChunk: (_ offset: Int, _ count: Int) throws -> Data) async throws -> String {
+    private static func transfer(name: String, size: Int, cwd: String?, over link: any MacLink,
+                                 nextChunk: (_ offset: Int, _ count: Int) throws -> Data) async throws -> String {
         var args = ["name": name, "size": String(size)]
         if let cwd, cwd.hasPrefix("/") { args["cwd"] = cwd }
         let channel: any LinkChannel

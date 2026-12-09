@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname } from "node:path";
+import { socketPath } from "./acpmux.ts";
 import { BrowserProxy, type BrowserRoute, type Dial, type Egress } from "./browser.ts";
 
 // The Cloud browser's proxy (browser.ts), as one process the bridges of a computer share.
@@ -126,8 +127,9 @@ export type ProxyOwner = number | { socket: string };
 
 /** The owner of a bridge started with `env`: its daemon's socket, else the process above it. */
 export function ownerFromEnv(env: Record<string, string | undefined> = process.env, ppid = process.ppid): ProxyOwner {
-  const socket = env.ACPMUX_SOCKET;
-  return socket && socket.startsWith("/") && !socket.includes("\n") ? { socket } : daemonOf(ppid);
+  const configured = env.ACPMUX_SOCKET;
+  // The socket the daemon binds: a configured path past the Unix socket limit is its short alias.
+  return configured && configured.startsWith("/") && !configured.includes("\n") ? { socket: socketPath(env) } : daemonOf(ppid);
 }
 
 const ownerText = (o: ProxyOwner) => (typeof o === "number" ? String(o) : `sock:${o.socket}`);

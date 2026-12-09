@@ -66,7 +66,9 @@
         "cmux-fleet-linux-x64",
         "cmux-freestyle-linux-x64",
         "blacksmith-4vcpu-ubuntu-2404",
-        "blacksmith-16vcpu-ubuntu-2404"
+        "cmux-linux-4vcpu",
+        "blacksmith-16vcpu-ubuntu-2404",
+        "cmux-linux-16vcpu"
       ]
     },
     "linux_2": {
@@ -75,7 +77,9 @@
         "cmux-fleet-linux-x64",
         "cmux-freestyle-linux-x64",
         "blacksmith-2vcpu-ubuntu-2404",
-        "blacksmith-4vcpu-ubuntu-2404"
+        "cmux-linux-2vcpu",
+        "blacksmith-4vcpu-ubuntu-2404",
+        "cmux-linux-4vcpu"
       ]
     },
     "linux_owned_small": {
@@ -83,7 +87,9 @@
       "members": [
         "glaeda-linux-arm64",
         "blacksmith-2vcpu-ubuntu-2404",
-        "blacksmith-4vcpu-ubuntu-2404"
+        "cmux-linux-2vcpu",
+        "blacksmith-4vcpu-ubuntu-2404",
+        "cmux-linux-4vcpu"
       ]
     },
     "linux_4": {
@@ -91,7 +97,9 @@
       "ephemeral_only": true,
       "members": [
         "blacksmith-4vcpu-ubuntu-2404",
-        "blacksmith-16vcpu-ubuntu-2404"
+        "cmux-linux-4vcpu",
+        "blacksmith-16vcpu-ubuntu-2404",
+        "cmux-linux-16vcpu"
       ]
     },
     "linux_8": {
@@ -100,9 +108,13 @@
         "cmux-fleet-linux-x64",
         "cmux-freestyle-linux-x64",
         "blacksmith-8vcpu-ubuntu-2404",
+        "cmux-linux-8vcpu",
         "blacksmith-4vcpu-ubuntu-2404",
+        "cmux-linux-4vcpu",
         "blacksmith-16vcpu-ubuntu-2404",
-        "blacksmith-32vcpu-ubuntu-2404"
+        "cmux-linux-16vcpu",
+        "blacksmith-32vcpu-ubuntu-2404",
+        "cmux-linux-32vcpu"
       ]
     },
     "linux_16": {
@@ -110,8 +122,11 @@
       "members": [
         "cmux-fleet-linux-x64",
         "blacksmith-16vcpu-ubuntu-2404",
+        "cmux-linux-16vcpu",
         "blacksmith-8vcpu-ubuntu-2404",
-        "blacksmith-32vcpu-ubuntu-2404"
+        "cmux-linux-8vcpu",
+        "blacksmith-32vcpu-ubuntu-2404",
+        "cmux-linux-32vcpu"
       ]
     },
     "linux_32": {
@@ -119,7 +134,9 @@
       "members": [
         "cmux-fleet-linux-x64",
         "blacksmith-32vcpu-ubuntu-2404",
-        "blacksmith-16vcpu-ubuntu-2404"
+        "cmux-linux-32vcpu",
+        "blacksmith-16vcpu-ubuntu-2404",
+        "cmux-linux-16vcpu"
       ]
     },
     "linux_arm64": {
@@ -134,7 +151,9 @@
       "ephemeral_only": true,
       "members": [
         "blacksmith-2vcpu-ubuntu-2404",
-        "blacksmith-4vcpu-ubuntu-2404"
+        "cmux-linux-2vcpu",
+        "blacksmith-4vcpu-ubuntu-2404",
+        "cmux-linux-4vcpu"
       ]
     },
     "windows": {
@@ -312,10 +331,6 @@
       "class": "apple-app-build",
       "picker_followup": "CI v2 R2 (#75095): mac-gui on attempt 1 while CI_PR_POOL_OWNED is 1; its picker, which no runs-on reached, is deleted."
     },
-    "cloud-rd-link-readback.yml#readback": {
-      "class": "macos-runtime-tests",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cmux-mobile-ffi.yml#apple": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
@@ -335,13 +350,12 @@
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "cmux-next-daemon-macos-shadow.yml#cmux-next-daemon-macos-shadow": {
-      "class": "macos-runtime-tests",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cmux-next-dev-daily.yml#sign": "apple-signing-release",
     "cmux-next-dev-daily.yml#sign-blacksmith": "apple-signing-release",
-    "cmux-next-dev-daily.yml#verify": "apple-signing-release",
+    "cmux-next-dev-daily.yml#verify": {
+      "class": "apple-signing-release",
+      "picker_followup": "CI v2 R2 (RFD 0106): cmux-mac, which the fleet scheduler places; the pool picker is deleted (#75690)."
+    },
     "cmux-next-fast-tier-seed.yml#seed": "apple-app-build",
     "cmux-next-frame-pacing.yml#bench": "apple-gui",
     "cmux-next-ios-kit.yml#kit-tests": "apple-swift-tests",
@@ -460,15 +474,27 @@
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "ios-reliability-matrix.yml#ios": "apple-ios",
-    "pr-pipeline.yml#ios": "apple-ios",
-    "cmux-next-pr-pipeline-ios-batch.yml#ios": "apple-ios",
-    "ios-screenshots.yml#screenshots": "apple-ios",
-    "ios-streamed-validate.yml#validate": {
+    "ios-reliability-matrix.yml#ios": {
+      "class": "apple-ios",
+      "picker_followup": "CI v2 R2 (RFD 0106): a per-run grant label the controller places; the pool picker is deleted (#75690)."
+    },
+    "pr-pipeline.yml#ios": {
+      "class": "apple-ios",
+      "picker_followup": "CI v2 R2 (RFD 0106): a per-run grant label the controller places; the pool picker is deleted (#75690)."
+    },
+    "cmux-next-pr-pipeline-ios-batch.yml#ios": {
+      "class": "apple-ios",
+      "picker_followup": "CI v2 R2 (RFD 0106): a per-run grant label the controller places; the pool picker is deleted (#75690)."
+    },
+    "ios-screenshots.yml#screenshots": {
+      "class": "apple-ios",
+      "picker_followup": "CI v2 R2 (RFD 0106): a per-run grant label the controller places; the pool picker is deleted (#75690)."
+    },
+    "ios-testflight.yml#upload": {
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "ios-testflight.yml#upload": {
+    "ios-streamed-validate.yml#validate": {
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
@@ -493,8 +519,7 @@
     "nightly-next-train.yml#build": "apple-app-build",
     "nightly.yml#build-nightly-app": "apple-app-build",
     "nightly.yml#macos-matrix-nightly": {
-      "class": "macos-runtime-tests",
-      "picker_followup": "None by design: the one VM host; runner-preflight skips the job when the census says it is offline, and the build is then not published."
+      "class": "macos-runtime-tests"
     },
     "nightly.yml#visual-gate-nightly-verdict": {
       "class": "portable-checks"
@@ -551,8 +576,7 @@
       "picker_followup": "Kept in the maintainers' notes."
     },
     "nightly.yml#nightly-next-one": {
-      "class": "apple-signing-release",
-      "picker_followup": "Kept in the maintainers' notes."
+      "class": "apple-signing-release"
     },
     "nightly.yml#build-nightly-deltas": "apple-signing-release",
     "nightly.yml#generate-nightly-deltas": {
@@ -565,10 +589,6 @@
       "picker_followup": "Kept in the maintainers' notes."
     },
     "nightly.yml#publish-nightly": {
-      "class": "apple-signing-release",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "nightly.yml#republish-nightly-deltas": {
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
     },
@@ -589,6 +609,7 @@
     },
     "nightly.yml#visual-gate-nightly": "apple-gui",
     "nightly.yml#nightly-next-prebuild": "apple-app-build",
+    "nightly.yml#nightly-next-build": "apple-app-build",
     "relay-publish-npm.yml#smoke": {
       "class": "macos-runtime-tests",
       "picker_followup": "Kept in the maintainers' notes."
@@ -625,9 +646,9 @@
       "class": "macos-runtime-tests",
       "placement_followup": "Kept in the maintainers' notes."
     },
-    "stable-next.yml#perf-budgets": {
+    "stable-next.yml#perf-budgets-fleet": {
       "class": "apple-gui",
-      "placement_followup": "Kept in the maintainers' notes."
+      "picker_followup": "Kept in the maintainers' notes."
     },
     "stable-next.yml#sign": {
       "class": "apple-signing-release",
@@ -678,7 +699,10 @@
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "cmux-next.yml#fast-tier-fleet-mac": "apple-swift-tests",
+    "cmux-next.yml#fast-tier-mac-fleet": {
+      "class": "apple-swift-tests",
+      "picker_followup": "Kept in the maintainers notes."
+    },
     "cmux-next.yml#swift-test-fleet": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
@@ -753,10 +777,6 @@
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "cloud-mvp-nightly-readback.yml#readback-fleet": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cmux-next-crash-notice.yml#notice": {
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
@@ -801,11 +821,7 @@
       "class": "apple-app-build",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "ios-base-bisect.yml#bisect": {
-      "class": "apple-ios",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "ios-fast-verdict-seed.yml#seed": {
+    "ios-link-ffi-cache-seed.yml#seed": {
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
@@ -815,7 +831,7 @@
     },
     "ios-link-ffi-cache-seed.yml#mac": {
       "class": "apple-app-build",
-      "placement_followup": "Kept in the maintainers' notes."
+      "picker_followup": "Kept in the maintainers' notes."
     },
     "ios-review-gate.yml#gate-products-fleet": {
       "class": "apple-ios",
@@ -909,6 +925,40 @@
     },
     "screen-share-remote-commands-timing.yml#viewer": {
       "class": "apple-gui",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
+    "cmux-next-base-autofix.yml#objc-probe": {
+      "class": "apple-app-build",
+      "placement_followup": "Kept in the maintainers' notes."
+    },
+    "cmux-next-objc-probe-heal.yml#probe": {
+      "class": "apple-app-build",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
+    "ios-beta-testflight.yml#archive": "apple-ios",
+    "ios-beta-testflight.yml#upload": {
+      "class": "apple-ios",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
+    "ios-cmux-testflight.yml#archive": {
+      "class": "apple-ios",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
+    "ios-cmux-testflight.yml#upload": {
+      "class": "apple-ios",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
+    "nightly-golden-compile.yml#compile": {
+      "class": "apple-app-build",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
+    "nightly.yml#macos-matrix-due": "macos-runtime-tests",
+    "nightly.yml#macos-matrix-dmg": "macos-runtime-tests",
+    "nightly.yml#macos-matrix-vm": "macos-runtime-tests",
+    "nightly.yml#macos-matrix-retry-route": "macos-runtime-tests",
+    "nightly.yml#macos-matrix-vm-fallback": "macos-runtime-tests",
+    "signer-key-handoff.yml#handoff": {
+      "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
     }
   },

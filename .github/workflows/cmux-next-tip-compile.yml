@@ -193,7 +193,7 @@ jobs:
     needs: compile
     if: ${{ always() && !cancelled() && github.repository_owner == 'manaflow-ai' && (needs.compile.outputs.verdict == 'green' || (needs.compile.outputs.verdict == 'red' && needs.compile.outputs.culprit != '')) }}
     continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: write
@@ -229,7 +229,7 @@ jobs:
     needs: compile
     if: ${{ always() && !cancelled() && github.repository_owner == 'manaflow-ai' && github.ref_name == 'feat-cmux-next' && needs.compile.outputs.verdict == 'red' && needs.compile.outputs.pr != '' }}
     continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 8
     permissions:
       actions: write

@@ -837,7 +837,7 @@ pub struct Mux {
     /// mutex on the reconnect hot path. Startup can adopt a hosted surface
     /// before the frontend installs the sink, so the first diagnostics are
     /// retained per mux until the first reporter arrives.
-    diagnostic_reporter: OnceLock<DiagnosticReporter>,
+    diagnostic_sinks: journal_maintenance::DiagnosticSinks,
     pending_diagnostics: Mutex<Vec<String>>,
     /// Held across one call of `seal_journal_segments`: the owner's sealers
     /// (the maintenance worker, a client's seal, the registry generator)

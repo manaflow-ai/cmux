@@ -35,7 +35,13 @@ root="$PWD"
 # plan the whole graph again.
 filter='ActionSurfaceParityTests|ActionCatalogTests|ActionContractTests|CLISurfaceParityTests|LinkExportTests'
 if [[ "${CMUX_ACTION_SURFACES_SKIP_BUILD:-}" == 1 ]]; then
-  CMUX_CHECK_GENERATED_EXPORTS=1 exec swift test -j "${CMUX_NEXT_SWIFT_JOBS:-4}" --skip-build --filter "$filter"
+  swift_jobs="${CMUX_NEXT_SWIFT_JOBS:-4}"
+  if [[ "${CMUX_CI_CPU_BUDGET:-}" =~ ^[1-9][0-9]*$ && "$swift_jobs" =~ ^[1-9][0-9]*$ ]] &&
+     (( CMUX_CI_CPU_BUDGET < swift_jobs )); then
+    echo "CMUX_CI_CPU_BUDGET=$CMUX_CI_CPU_BUDGET caps action-surface test jobs at $CMUX_CI_CPU_BUDGET (was $swift_jobs)"
+    swift_jobs="$CMUX_CI_CPU_BUDGET"
+  fi
+  CMUX_CHECK_GENERATED_EXPORTS=1 exec swift test -j "$swift_jobs" --skip-build --filter "$filter"
 fi
 # Otherwise build in place under the warm contract (lib/warm-swiftpm.sh), then test that build.
 # The fleet grant (CMUX_CI_CPU_BUDGET, --jobs in the shared flags) wins over -j.

@@ -27,12 +27,14 @@ export const askApp: NativeConsent = (ask) =>
 
 /** The app dialog's words: the sheet's own (InferenceConsentDialog.tsx), so the two never say different things. */
 export function nativeConsentAsk(view: Extract<ConsentView, { show: true }>, t: Translate): NativeConsentAsk {
-  const lines = [`${t("inferenceConsent.lead", { provider: view.provider })} ${t("inferenceConsent.revoke")}`];
+  const lead = t(view.free ? "inferenceConsent.leadFree" : "inferenceConsent.lead", { provider: view.provider });
+  const lines = [`${lead} ${t("inferenceConsent.revoke")}`];
   if (view.models.length > 0) lines.push(t("inferenceConsent.appliesTo", { models: view.models.join(", ") }));
   if (view.team === "admin_enables") lines.push(t("inferenceConsent.teamAdmin"));
   return {
-    title:
-      view.multiplier !== null
+    title: view.free
+      ? t("inferenceConsent.titleFree", { provider: view.provider })
+      : view.multiplier !== null
         ? t("inferenceConsent.titleMore", { times: view.multiplier })
         : t("inferenceConsent.title", { provider: view.provider }),
     lines,

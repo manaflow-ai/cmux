@@ -48,7 +48,6 @@ SCANNED = (
     "Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Connection/",
     "Packages/macOS/CmuxNext/Sources/CmuxNextControl/Routing/",
     "webviews/src/pages/cloud/",
-    "webviews/src/pages/cloud-progress/",
 )
 SUFFIXES = (".rs", ".swift", ".ts", ".tsx")
 

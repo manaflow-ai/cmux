@@ -260,6 +260,24 @@ describe("backgroundGroups", () => {
     expect(commandsGroup!.failed).toBe(1);
   });
 
+  test("a registry command acpmux cannot stop (an Antigravity command) keeps its id and has no stop", () => {
+    const commands: BackgroundCommand[] = [
+      {
+        id: "s/build",
+        command: "scripts/next-dogfood.sh wt tag",
+        description: "Build and launch the dev app",
+        state: "running",
+        processId: "s/build",
+        stoppable: false,
+        startedAt: 1_000,
+      },
+    ];
+    const [commandsGroup] = backgroundGroups(input([], {}, { commands }));
+    const [running] = commandsGroup!.running;
+    expect(running).toMatchObject({ title: "Build and launch the dev app", processId: "s/build" });
+    expect(running!.stop).toBeUndefined();
+  });
+
   test("a started chat is a group of its own that opens the chat", () => {
     const sessions = [{ sessionId: "s1", title: "Side quest", state: "running", createdAt: 2_000 } as StartedSession];
     const [chat] = backgroundGroups(input([], {}, { sessions }));

@@ -318,7 +318,7 @@ public struct WorkspaceScreen: View {
             .transition(.opacity)
         } else if let text = source.toastText {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "exclamationmark.circle")
+                ToastSymbolImage(source.toastSymbol)
                 Text(text).fixedSize(horizontal: false, vertical: true)
             }
             .font(theme.type.meta.weight(.semibold))

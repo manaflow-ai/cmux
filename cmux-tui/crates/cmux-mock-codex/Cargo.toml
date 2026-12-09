@@ -17,10 +17,13 @@ name = "cmux-mock-codex"
 path = "src/main.rs"
 
 # Only serde_json: no HTTP, TLS, socket or keychain crate, so the binary cannot reach a model or an
-# account. `tests/no_network.rs` fails if a dependency is added here.
+# account. `tests/no_credentials.rs` fails if a dependency is added here. The shared server's
+# WebSocket (`--listen unix://PATH`) is written out in `src/ws.rs` for that reason.
 [dependencies]
 serde_json.workspace = true
 
 [dev-dependencies]
 # The real Codex-to-ACP translator acpmux runs in process: the tests drive the mock through it.
 cmux-codex-acp = { git = "https://github.com/manaflow-ai/cmux-codex-acp", rev = "dfa59bc25deb4328b06c6a8a1ada74e86f447408", default-features = false }
+# The WebSocket client acpmux's pool relay is built on: the shared server's tests connect with it.
+tungstenite.workspace = true

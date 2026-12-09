@@ -77,6 +77,7 @@ async function open(
   const asked: Record<string, unknown>[] = [];
   const methods: string[] = [];
   const killed: string[] = [];
+  const takeOvers: Record<string, unknown>[] = [];
   let trusted = false;
   let other = "";
   class LiveElsewhere extends MockAcpmuxSocket {
@@ -97,7 +98,9 @@ async function open(
         if (method === "_acpmux/kill") killed.push(String(params.sessionId));
         if (method === "_acpmux/attach" && params.sessionId === "fork-1") await attachGate;
         if (method === "_acpmux/watch_take_over" && params.ifLive) await answerGate;
-        if (method === "_acpmux/watch_take_over" && !params.ifLive)
+        if (method === "_acpmux/watch_take_over") takeOvers.push(params);
+        // A reply's take over waits in acpmux while the other app runs it (`hub/take_over_wait.rs`), then goes.
+        if (method === "_acpmux/watch_take_over" && !params.ifLive && !params.waitWhileLive)
           throw Object.assign(new Error("claude session is open in another process"), {
             data: { reason: "adopt.live", details: { signal: "registry", pid: 4242, canFork: true } },
           });
@@ -135,7 +138,7 @@ async function open(
     undefined,
     () => new LiveElsewhere() as unknown as WebSocket,
   );
-  return { client, asked, methods, killed, other: () => other, now: () => snapshot };
+  return { client, asked, methods, killed, takeOvers, other: () => other, now: () => snapshot };
 }
 
 test("a chat another app runs opens View Only and asks nothing until a take over is refused", async () => {
@@ -152,6 +155,22 @@ test("a chat another app runs opens View Only and asks nothing until a take over
     expect(await client.takeOver()).toBe(false);
     await settle(() => Boolean(now().liveTakeOver));
     expect(now().liveTakeOver).toEqual({ canFork: true });
+  } finally {
+    client.close?.();
+  }
+});
+
+// Leo, 2026-12-08: "we shouldnt be seeing that message liek that nor encountering that situation". A reply to a
+// chat another app runs never asks Fork It or Open Anyway: acpmux holds its take over until that app lets go.
+test("a reply to a chat another app runs waits for it and asks nothing", async () => {
+  const { client, takeOvers, now } = await open(true);
+  try {
+    await settle(() => now().sessionId === "watched-1" && now().summary?.watching === "claude");
+    expect(await client.takeOver(undefined, { waitWhileLive: true })).toBe(true);
+    await settle(() => false);
+    expect(takeOvers).toEqual([{ sessionId: "watched-1", waitWhileLive: true }]);
+    expect(now().liveTakeOver).toBeUndefined();
+    expect(now().liveChat).toBeUndefined();
   } finally {
     client.close?.();
   }

@@ -7,8 +7,8 @@ import SwiftUI
 import Testing
 @testable import CmuxMobileShell
 
-/// I37 (Aziz, 2026-12-03, on the Message Chief sheet: "remove it"): Send Message… on a workspace
-/// or a tab, and the Message Chief shortcut, open the Chief tab (its root is the main Chief's
+/// I37 (Aziz, 2026-12-03, on the Message Chief sheet: "remove it"): Mention in Chief… (then Send
+/// Message…) on a workspace or a tab, and the Message Chief shortcut, open the Chief tab (its root is the main Chief's
 /// conversation) with the message in its own message box and the keyboard up, as the Mac's Home
 /// message box gets the link chip. No sheet, nothing pushed over the root, and nothing is sent
 /// until the person sends it there.

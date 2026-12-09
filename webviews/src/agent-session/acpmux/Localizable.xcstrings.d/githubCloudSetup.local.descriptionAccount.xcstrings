@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "githubCloudSetup.local.descriptionAccount" : {
+      "comment" : "Agent pane: first-time Cloud GitHub setup card option 2 description naming the detected local gh account; {user} is the GitHub username, {host} is the host (e.g. github.com) (GitHubCloudSetupCard.tsx)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمرّر مستودع هذه المحادثة فقط عبر تسجيل دخول gh على جهاز Mac (@{user} على {host}). يبقى الرمز على جهاز Mac ويعمل ما دام cmux مفتوحاً."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prosljeđuje samo repozitorij ovog razgovora putem gh prijave na vašem Macu (@{user} na {host}). Token ostaje na vašem Macu i radi dok je cmux otvoren."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giver kun proxy-adgang til denne chats repo via din Macs gh-login (@{user} på {host}). Dit token bliver på din Mac og virker, mens cmux er åben."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leitet nur das Repository dieses Chats über die gh-Anmeldung deines Mac weiter (@{user} auf {host}). Dein Token bleibt auf deinem Mac und funktioniert, solange cmux geöffnet ist."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Proxies only this chat's repo through your Mac's gh login (@{user} on {host}). Your token stays on your Mac and works while cmux is open."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo actúa como proxy para el repositorio de este chat mediante el inicio de sesión gh de tu Mac (@{user} en {host}). Tu token permanece en tu Mac y funciona mientras cmux esté abierto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Relaie uniquement le dépôt de ce chat via la connexion gh de votre Mac (@{user} sur {host}). Votre jeton reste sur votre Mac et fonctionne tant que cmux est ouvert."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inoltra solo il repository di questa chat tramite l'accesso gh del tuo Mac (@{user} su {host}). Il token rimane sul tuo Mac e funziona finché cmux è aperto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このチャットのリポジトリのみを Mac の gh ログイン（{host} の @{user}）経由でプロキシします。トークンは Mac に留まり、cmux が開いている間動作します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ប្រូកស៊ីតែឃ្លាំងកូដនៃការជជែកនេះប៉ុណ្ណោះតាមរយៈការចូល gh របស់ Mac អ្នក (@{user} លើ {host})។ ថូខឹនរបស់អ្នកនៅលើ Mac ហើយដំណើរការពេល cmux បើក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 채팅의 저장소만 Mac의 gh 로그인({host}의 @{user})을 통해 프록시합니다. 토큰은 Mac에 유지되며 cmux가 열려 있는 동안 작동합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ruter bare denne chattens repo via Mac-ens gh-innlogging (@{user} på {host}). Tokenet ditt forblir på Mac-en og fungerer mens cmux er åpen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przekazuje tylko repozytorium tego czatu przez logowanie gh na Macu (@{user} na {host}). Twój token zostaje na Macu i działa, gdy cmux jest otwarty."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faz proxy apenas do repositório deste chat pelo login gh do seu Mac (@{user} em {host}). Seu token fica no seu Mac e funciona enquanto o cmux estiver aberto."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проксирует только репозиторий этого чата через вход gh вашего Mac (@{user} на {host}). Токен остаётся на вашем Mac и работает, пока открыт cmux."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "พร็อกซีเฉพาะรีโปซิทอรีของแชตนี้ผ่านการเข้าสู่ระบบ gh บน Mac ของคุณ (@{user} บน {host}) โทเค็นจะอยู่บน Mac ของคุณและทำงานขณะที่เปิด cmux อยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yalnızca bu sohbetin deposunu Mac'inizin gh oturumu üzerinden yönlendirir ({host} üzerinde @{user}). Belirteciniz Mac'inizde kalır ve cmux açıkken çalışır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проксує лише репозиторій цього чату через вхід gh вашого Mac (@{user} на {host}). Токен залишається на вашому Mac і працює, доки відкрито cmux."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chỉ ủy quyền kho lưu trữ của cuộc trò chuyện này qua đăng nhập gh trên máy Mac (@{user} trên {host}). Token ở lại trên máy Mac và hoạt động khi cmux đang mở."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅通过你 Mac 的 gh 登录（{host} 上的 @{user}）代理当前聊天的仓库。令牌留在你的 Mac 上，在 cmux 打开时生效。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅透過你 Mac 的 gh 登入（{host} 上的 @{user}）代理此聊天的儲存庫。權杖留在你的 Mac 上，在 cmux 開啟時有效。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

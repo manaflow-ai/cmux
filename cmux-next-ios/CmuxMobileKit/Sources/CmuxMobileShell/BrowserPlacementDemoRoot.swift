@@ -163,10 +163,7 @@ private final class BrowserPlacementDemoFixture {
         // (the base drew the kit's Thumb Dock for them over the address).
         let transport = BrowserEventsDemoTransport(scene: kind == "loopback" ? "loopback" : "empty")
         directory.opener = { transport }
-        let suite = "browser-placement-demo"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-        let native = NativeBrowserTabs(defaults: defaults)
+        let native = NativeBrowserTabs.unsaved()
         native.preference = { preference }
         native.seedWindow = .zero
         // Linked: a page Automatic put on the phone that can't load there shows the Mac's page.

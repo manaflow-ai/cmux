@@ -7068,6 +7068,15 @@ splits beside a pane without room moves the tab to a new column instead). A daem
 capability ignores the field and focuses the new pane, so clients check
 the capability first.
 
+With `tab-split-client-pane-v1`, a client that shows the new pane before the
+reply (Move Tab to New Split) mints its id and sends it as `pane_id`, so the
+daemon's `pane-added` replaces the client's provisional pane by id. A malformed
+`pane_id` is a bad request. One that a live or deleted resource has is refused
+with `pane_id_exists` before anything changes: no pane is made, the tab stays
+in its pane, and with `respawn` no fresh tab is created. A daemon without the
+capability ignores the field and mints the id itself, so clients check the
+capability first.
+
 When the source pane survives on the destination screen, the drag records one
 layout-undo entry: `undo-layout` on that screen moves the tab back to its
 original pane and index and removes the created pane, without confirmation
@@ -7087,6 +7096,7 @@ Params:
 | `ratio` | float | default 0.5 | The new pane's share, 0.05 through 0.95 |
 | `respawn` | `SplitRespawn` | optional; `tab-split-respawn-v1` | `{kind:"terminal", cwd?, env?, terminal_id?, shell_args?}` or `{kind:"browser", url, engine, profile_id?}`; only for the pane's only tab |
 | `keep_focus` | bool | default false; `tab-split-keep-focus-v1` | The focused pane stays focused; the new pane does not take focus |
+| `pane_id` | `string` | default null; `tab-split-client-pane-v1` | Caller-minted id of the new pane, `pane_` and 32 lowercase hex digits, refused with `pane_id_exists` when a live or deleted resource has it; see "Client-minted pane ids" |
 | `transaction` | string | optional | Client id echoed in `tab-changed`; 1-128 printable ASCII |
 
 Result:
@@ -11504,7 +11514,8 @@ agent folder, its first terminal folder, else its agent-home folder, made
 home `agent_session.above_home`, and a missing one `agent_session.bad_request`,
 each with `data.cwd`. An untrusted folder is `agent_session.untrusted_folder`
 with `data.cwd` (the canonical folder): the caller asks the person, answers
-acpmux `acp.trust.set`, and starts again. A tab already bound (the app's own
+`agent-session-trust` with the same `app_host` (`agent-session-trust-app-tab-v1`,
+so the answer lands in the acpmux this start reads), and starts again. A tab already bound (the app's own
 send won) is `agent_session.bound` with `data.session`, the session to attach
 to. The answer is `{surface, session, harness, conversation, timings_ms}`.
 hostd fills `app_host` for its phone; a phone never names it.
@@ -11575,6 +11586,18 @@ without a gesture, as it can on acpmux's own socket (same uid); the app's
 chat on another machine reaches the verb that way, behind its relay's
 fresh-gesture rule. A WebSocket client of acpmux still cannot
 answer (`trust.remote`). At most 8 calls run at once (`agent_session.limit`).
+
+`agent-session-trust-app-tab-v1` (advertised beside `agent-session-trust-v1`):
+`app_host` (as on `agent-session-start`: `install:` and 1 to 128 of letters,
+digits or `_`, `.`, `:`, `-`, else `agent_session.bad_request`) names the Mac
+app whose own tab this is. The tab must then be an `agent_session` tab whose
+`host` is exactly `app_host`, bound or not, the tabs an `agent-session-start`
+with that `app_host` reaches (else `agent_session.unknown_tab`); a `registry:`
+tab is not one. Everything else is as above: the trusted local connection, the
+machine kind gate, the folder rule and this daemon's acpmux, the one that start
+reads trust from. hostd fills `app_host` for its phone, so the phone's Trust
+Folder and its start that follows share one acpmux. A page (the routed
+operations) names no `app_host` (`agent_session.bad_request`).
 
 ## Machine catalog publication
 

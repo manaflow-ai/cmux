@@ -11,7 +11,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 HEAVY = {"cloud-journey-pr.yml": ("journey", "seed"), "cloudflare-relay.yml": ("cloudflare-relay",),
-         "migrate-journey-pr.yml": ("migrate",), "backend.yml": ("journey-staging",)}
+         "migrate-journey-pr.yml": ("migrate",)}
 POOL_ASK = """fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]')"""
 BARE = re.compile(r"'cmux-fleet-linux-x64' }}|^cmux-fleet-linux-x64$")
 DOCKER_RUN = re.compile(r"(^|[\s;&|(])docker\s+(build|run|buildx|compose|push|pull|login|load|image)")

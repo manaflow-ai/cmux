@@ -279,6 +279,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             }
             if let jump { jumpHost?.rootView = jump }
             stopChase()
+            topIntent = false
             heldRoomRelease?.cancel()
             heldRoomRelease = nil
             slack = .zero
@@ -935,6 +936,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // because the window had started when the empty chat was placed, 0.45 s before).
         if contentHeight < 1, height >= 1 { landAtOnceForAWhile() }
         contentHeight = height
+        followTopIntent()
         // While a disclosure is held, the offset may glide into range on the disclosure's
         // spring (`holdFoldLine`), so that pass is not inside performWithoutAnimation.
         if foldHolding { updateInsets() } else { UIView.performWithoutAnimation { updateInsets() } }
@@ -1312,6 +1314,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // The person's own scroll ends a disclosure's hold and the follow's chase.
         endFoldHold(force: true)
         stopChase()
+        topIntent = false
         followDraggedKeyboard(true)
     }
 
@@ -1321,6 +1324,29 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if decelerate, Self.jumpsMidFling { jumpMidFling() }
         #endif
     }
+
+    /// A tap on the status bar is Jump to top, not UIKit's own scroll to the top. UIKit's scroll is
+    /// neither a drag nor a deceleration, so a chat on its newest row went on following: each layout
+    /// pass (a streamed token, an older page landing) started the follow's chase back down while
+    /// UIKit's scroll pulled up, and the page bounced between the two for seconds and ended where it
+    /// began (Aziz on a phone, 2026-12-05; the scroll bench's `toptap` pass: 23 turns back in 7 s,
+    /// never at the top). From the middle it ran through older pages as they went in above it. The
+    /// jump stops the follow, shows the chat's first page when it is on this phone's disk, and
+    /// otherwise lands once on the first row loaded (older pages then go in above it, held).
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        guard positionedInitially, !isEmpty else { return true }
+        #if DEBUG
+        if Self.benchUIKitTop { return true }
+        #endif
+        scrollTranscript(toTop: true, animated: true)
+        return false
+    }
+
+    #if DEBUG
+    /// `CMUX_MOBILE_CHAT_BENCH_UIKIT_TOP=1`: the status bar's tap is UIKit's own scroll again, as
+    /// before 2026-12-05 (the scroll bench's `toptap` pass, to show what it catches).
+    static let benchUIKitTop = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_UIKIT_TOP"] == "1"
+    #endif
 
     #if DEBUG
     /// `-cmux-mobile-jump-mid-fling` (AgentJumpDuringMomentumUITests): a fling's release taps Jump to
@@ -1404,10 +1430,52 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             if list.showOldest({ [weak self] in self?.landAtTop() }) { return }
             list.prepareTop()
             view.layoutIfNeeded()
-            scroll(to: CGPoint(x: 0, y: -pinnedTop), animated: animated)
+            // The top of the rows held: with room kept above them for turns not held
+            // (`ChatListLength`), the jump still goes to the oldest row there is, not into the room.
+            scroll(to: CGPoint(x: 0, y: list.layout.room.before - pinnedTop), animated: animated)
+            // Turns before the first one shown are still to come: the jump goes on to them.
+            topIntent = list.readOlderForTop()
+            topIntentOldest = list.oldestTurnShown
             return
         }
+        topIntent = false
         jumpToBottom(animated: animated)
+    }
+
+    /// Jump to top was asked while turns before the first one shown were still to come (on the
+    /// Mac, or on this phone's disk short of the chat's first turn). The jump landed on the first
+    /// row loaded and stopped there: the older page then went in above it, held, so the reader
+    /// asked for the top and was left a page (or many) short of it, to tap again for each. While
+    /// this is set, a page that lands above puts the reader on its first row in the same layout
+    /// pass and the page before it is asked for, until the chat's first turn is shown. The
+    /// reader's own drag, a jump to the newest row or another chat ends it.
+    private var topIntent = false
+    /// The oldest turn shown when the reader was last put at the top: an older page has landed
+    /// when it is another (a streamed line below changes the content's height too, and must not
+    /// cut the jump's own glide short).
+    private var topIntentOldest: String?
+
+    /// An older page went in above a reader who asked for the top (`topIntent`).
+    private func followTopIntent() {
+        guard topIntent else { return }
+        guard !scrollView.isTracking, !scrollView.isDragging else {
+            topIntent = false
+            return
+        }
+        let top = list.layout.room.before - pinnedTop
+        let oldest = list.oldestTurnShown
+        if oldest != topIntentOldest, scrollView.contentOffset.y > top + 0.5 {
+            // No animation: the rows that were at the top a moment ago are a page below now.
+            scrollView.layer.removeAllAnimations()
+            UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: top) }
+            lastOffsetY = scrollView.contentOffset.y
+            updateJump()
+            #if DEBUG
+            noteMotion("top", detail: String(format: "older page above: back to %.2f", top))
+            #endif
+        }
+        topIntentOldest = oldest
+        topIntent = list.readOlderForTop()
     }
 
     /// The list now holds the chat's first page (`ChatTranscriptList.showOldest`): the reader is
@@ -1415,7 +1483,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private func landAtTop() {
         view.setNeedsLayout()
         view.layoutIfNeeded()
-        UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: -pinnedTop) }
+        UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: list.layout.room.before - pinnedTop) }
         lastOffsetY = scrollView.contentOffset.y
         updateJump()
     }
@@ -1646,7 +1714,25 @@ extension ChatTranscriptController {
                 guard let self else { return }
                 if toTop { self.scrollTranscript(toTop: true, animated: true) } else { self.surface.scrollToBottom() }
             },
-            animateJumps: { [weak self] in self?.reducesMotion = { false } })
+            animateJumps: { [weak self] in self?.reducesMotion = { false } },
+            statusBarTap: { [weak self] in self?.benchStatusBarTap() ?? "gone" },
+            goesToTop: { [weak self] in self?.topIntent ?? false })
+    }
+
+    /// A tap on the status bar, through UIKit's own handler for one (`-[UIScrollView _scrollToTopIfPossible:]`,
+    /// which asks the delegate and scrolls): the bench's builds only, compiled out of Release.
+    private func benchStatusBarTap() -> String {
+        let selector = NSSelectorFromString("_scrollToTopIfPossible:")
+        let before = scrollView.contentOffset.y
+        if scrollView.responds(to: selector), let method = class_getInstanceMethod(UIScrollView.self, selector) {
+            typealias Tap = @convention(c) (AnyObject, Selector, Bool) -> Bool
+            let scrolls = unsafeBitCast(method_getImplementation(method), to: Tap.self)(scrollView, selector, true)
+            return scrolls ? "uikit" : (scrollView.contentOffset.y != before || !surface.following ? "list" : "refused")
+        }
+        // No such handler in this system: what it does, by hand.
+        guard scrollView.scrollsToTop, scrollView.delegate?.scrollViewShouldScrollToTop?(scrollView) ?? true else { return "list" }
+        scrollView.setContentOffset(CGPoint(x: 0, y: -scrollView.adjustedContentInset.top), animated: true)
+        return "offset"
     }
 }
 #endif

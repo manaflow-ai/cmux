@@ -57,11 +57,7 @@ pub(super) async fn check(
     let Some(paths) = hub.trust_gate() else { return Ok(()) };
     let web = for_web(origin, params);
     if m == method::SESSION_NEW {
-        if params
-            .pointer("/_meta/acpmux/peer")
-            .and_then(Value::as_str)
-            .is_some_and(|peer| !peer.is_empty())
-        {
+        if super::remote_guard::session_new_peer(params).is_some() {
             return Ok(());
         }
         return check_new(hub, &paths, params, origin.web_class(), web).await;

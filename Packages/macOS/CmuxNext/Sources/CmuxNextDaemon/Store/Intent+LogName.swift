@@ -26,6 +26,7 @@ extension Intent {
         case .createWorkspace: "create-workspace"
         case .closeTabs: "close-tabs"
         case .dockTab: "dock-tab"
+        case .splitTab: "split-tab"
         case .closeStandInPane: "close-stand-in-pane"
         case .zoomPane: "zoom-pane"
         case .swapPanes: "swap-panes"

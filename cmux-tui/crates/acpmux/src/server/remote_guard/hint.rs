@@ -64,14 +64,20 @@ pub(in crate::server) async fn new_on(
     peer: &crate::peer::Peer,
     params: &Value,
     p: Value,
+    link: Option<u64>,
 ) -> Result<Value, RpcError> {
-    let started = start_on(peer, params, p).await;
+    let started = start_on(peer, params, p, link).await;
     // A host that refuses starts leaves `machine pick` for a while (`placement/reach.rs`).
     crate::placement::reach::note_start_outcome(&peer.name, started.as_ref().err());
     started
 }
 
-async fn start_on(peer: &crate::peer::Peer, params: &Value, p: Value) -> Result<Value, RpcError> {
+async fn start_on(
+    peer: &crate::peer::Peer,
+    params: &Value,
+    p: Value,
+    link: Option<u64>,
+) -> Result<Value, RpcError> {
     let method = crate::rpc::method::SESSION_NEW;
     let web = via_web(&p);
     // Creation is interactive (New Tab and composer), unlike a prompt's unbounded turn, but
@@ -93,8 +99,9 @@ async fn start_on(peer: &crate::peer::Peer, params: &Value, p: Value) -> Result<
         ))
         .with_data(json!({"reason": "peer_start_timeout", "host": peer.name}))
     };
-    let result =
-        tokio::time::timeout(budget, peer.request(method, p)).await.map_err(|_| start_timeout())?;
+    let result = tokio::time::timeout(budget, peer.request_on(method, p, link))
+        .await
+        .map_err(|_| start_timeout())?;
     // `Peer::send_request` gives session/new this same budget, and a timeout polls its inner
     // future first, so the request's own deadline usually ends it first: that is the same
     // start timeout, said the same way.

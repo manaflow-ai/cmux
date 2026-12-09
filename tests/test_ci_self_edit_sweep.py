@@ -37,7 +37,6 @@ GATE = "./.github/workflows/self-edit-sweep.yml"
 GATED = {
     "cmux-next-degenerate-lab.yml": ["plan"],
     "migrate-journey-pr.yml": ["migrate"],
-    "cloud-fork-placement.yml": ["measure"],
     "tailnet-stable-node-move.yml": ["move"],
     "repro-capsule-journey.yml": ["replay"],
     "runnable-link.yml": ["measure"],

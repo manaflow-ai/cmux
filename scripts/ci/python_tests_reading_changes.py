@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -26,6 +27,16 @@ import focused_tests  # noqa: E402
 
 LANE = "linux-guard"
 INPUTS = "ci/test-reads.txt"  # the step's `inputs_from`: every path a linux-guard test reads, derived
+HEAD_OUT_ENV = "CMUX_NEW_RED_ONLY_HEAD_OUT"
+MAX_JOBS = 16
+_HEADER_RE = re.compile(r"^==> (\S+) (ok|FAILED \(exit -?\d+\)) in [0-9.]+s$")
+_SUMMARY_HEADER_RE = re.compile(r"^==> \d+ tests in [0-9.]+s ")
+_FAILED_SUMMARY_RE = re.compile(r"^FAILED: (\S+) \(exit -?\d+\)$")
+# Mirror new_red_only.sh's red_lines() if/elif branches (`^red: ` takes precedence over test-id lines,
+# splitting strictly on `\n` and using `[^ ]+::` to match grep -E) so base narrowing never omits a
+# passing test when new_red_only.sh falls back to free-text line diffing.
+_RED_LINE_RE = re.compile(r"^red: ")
+_TEST_ID_RE = re.compile(r"^(?:(FAIL|ERROR): |(FAILED|ERROR) [^ ]+::|not ok [0-9]+)")
 
 
 def derived_inputs(root: Path = ROOT) -> list[str]:
@@ -76,6 +87,81 @@ def base_push_files(event: str, files: list[str], tests: list[dict], own: list[s
     return own
 
 
+def worker_jobs(cpu_count: int | None = None) -> int:
+    return max(1, min(MAX_JOBS, cpu_count or 1))
+
+
+def head_failed_paths(head_out: Path) -> set[str] | None:
+    """Return test paths needed for new_red_only.sh's base comparison pass, or None to run all.
+
+    Fails closed (returns None) unless HEAD_OUT contains a complete run_python_test_lane.py run
+    (exactly one summary footer, no duplicate/nested headers, no unattributed structured lines),
+    at least one failing test, and at least one structured/test-id failure line matching
+    new_red_only.sh's red_lines() filter. Mirrors red_lines()'s `^red: ` precedence over test-id
+    lines and retains any passing test whose block emitted a matching line.
+    """
+    try:
+        # Read raw bytes so universal newlines do not turn bare `\r` into `\n`
+        # (grep -E in new_red_only.sh splits strictly on LF).
+        text = head_out.read_bytes().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    failed: set[str] = set()
+    seen_headers: set[str] = set()
+    red_paths: set[str] = set()
+    test_id_paths: set[str] = set()
+    current_path: str | None = None
+    in_summary = False
+    summary_count = 0
+    for line in text.split("\n"):
+        if _SUMMARY_HEADER_RE.match(line):
+            summary_count += 1
+            if summary_count > 1:
+                return None
+            current_path = None
+            in_summary = True
+            continue
+        header = _HEADER_RE.match(line)
+        if header:
+            path = header.group(1)
+            if path in seen_headers or in_summary:
+                return None
+            seen_headers.add(path)
+            current_path = path
+            if header.group(2) != "ok":
+                failed.add(path)
+            continue
+        if in_summary:
+            summary = _FAILED_SUMMARY_RE.match(line)
+            if summary:
+                failed.add(summary.group(1))
+                continue
+        if _RED_LINE_RE.match(line):
+            if current_path is None:
+                return None
+            red_paths.add(current_path)
+        elif _TEST_ID_RE.match(line):
+            if current_path is None:
+                return None
+            test_id_paths.add(current_path)
+    if summary_count != 1 or not failed:
+        return None
+    if red_paths:
+        return failed | red_paths
+    if test_id_paths:
+        return failed | test_id_paths
+    return None
+
+
+def narrow_base_tests(tests: list[dict], head_out: str | None) -> list[dict]:
+    if not head_out:
+        return tests
+    needed = head_failed_paths(Path(head_out))
+    if needed is None:
+        return tests
+    return [t for t in tests if t["path"] in needed]
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--paths-file", default=os.environ.get("CI_PATHS_FILE"))
@@ -87,6 +173,13 @@ def main(argv: list[str]) -> int:
         return 0
     files = changed(args.paths_file)
     tests = select(files)
+    head_out = os.environ.get(HEAD_OUT_ENV)
+    if head_out and not args.list:
+        narrowed = narrow_base_tests(tests, head_out)
+        if len(narrowed) < len(tests):
+            print(f"base comparison ({HEAD_OUT_ENV}): narrowing {len(tests)} selected {LANE} test(s) "
+                  f"to {len(narrowed)} test(s) failing on head")
+            tests = narrowed
     event = os.environ.get("GITHUB_EVENT_NAME", "pull_request")
     if event != "pull_request" and len(tests) > CAP:
         own = base_push_files(event, files, tests, focused_tests.changed_files(ROOT, "HEAD^1", "HEAD"))
@@ -100,10 +193,11 @@ def main(argv: list[str]) -> int:
     if args.list or not tests:
         return 0
     cmd = [sys.executable, str(ROOT / "scripts/ci/run_python_test_lane.py"), "--lane", LANE,
-           "--jobs", str(max(1, min(8, os.cpu_count() or 1)))]
+           "--jobs", str(worker_jobs(os.cpu_count()))]
     for t in tests:
         cmd += ["--path", t["path"]]
-    return subprocess.run(cmd, cwd=ROOT).returncode
+    child_env = {k: v for k, v in os.environ.items() if k != HEAD_OUT_ENV}
+    return subprocess.run(cmd, cwd=ROOT, env=child_env).returncode
 
 
 if __name__ == "__main__":

@@ -169,8 +169,8 @@ Worker was deployed before its database migration; the message names it), `membe
 | Method + path | Body / result |
 | --- | --- |
 | `POST /v1/devices` | `{deviceId, kind, name, teamId, wgPublicKey?, machineId?, siblingDeviceIds?}` → `{device:{deviceId,ownerUserId,teamId,kind,name,wgPublicKey,machineId?,createdAt,updatedAt,lastSeenAt}}` (upsert; caller must be a team member; a deviceId owned by another user is `403 not_owner`). `machineId` (added 2026-10-21, "Machine id" above; every Mac list, `hello` and `presence` carries it, and omits the key for a Mac that has none) is a Mac's only: 32 lowercase hex digits, else `400`; omitted keeps the stored one. `siblingDeviceIds` (with `machineId`, at most 16 UUIDs) are the device ids of other cmux builds found on the same Mac (their `device-id` files): each that is a Mac of the caller with no machine id yet gets this one, so a deleted build's record is listed as that computer's; another owner's device, a phone or a Mac that reported its own machine id is never changed |
-| `GET /v1/teams/:teamId/macs` | → `{macs:[{deviceId,name,online,lastSeenAt,ownerUserId,machineId,quietMs?,offlineReason?,offlineAt?}]}` (`quietMs` added 2026-11-21: "Mac freshness"; `offlineReason`, `offlineAt` 2026-12-04: "Why a Mac is offline"): the caller's own Macs registered in `teamId` (caller must be a member). Changed in 0.10.0: a teammate's Macs are never listed (before, every Mac of the team was), so `ownerUserId` is always the caller |
-| `GET /v1/me/macs` | → `{macs:[{deviceId,name,teamId,online,lastSeenAt,ownerUserId,machineId,quietMs?,offlineReason?,offlineAt?}]}` (`quietMs` added 2026-11-21: "Mac freshness"; `offlineReason`, `offlineAt` 2026-12-04: "Why a Mac is offline"): the caller's own Macs (registered by the caller, the only Macs v1 lets it dial) in every team the caller still belongs to and in its personal space, with presence from the caller's hub. Added in 0.5.0 so a phone finds its Mac whichever team either side has selected; the app polls it (every 30 s while its active team has an online Mac; while it has none, every 4 s for a minute, then doubling back to 30 s; a request that fails backs off 8, 16, 32, then 60 s and never counts as "no Mac online"; a presence frame or network change looks at once but keeps the backoff, wakes in a row spaced 4, 8, 16, then 30 s apart; `MacDiscoveryPoll`) and moves to the team of an online Mac. `502 membership_unavailable` when Stack cannot list the caller's teams |
+| `GET /v1/teams/:teamId/macs` | → `{macs:[{deviceId,name,online,lastSeenAt,ownerUserId,machineId,quietMs?,awake?,lastPingAgeMs?,offlineReason?,offlineAt?}]}` (`quietMs` added 2026-11-21: "Mac freshness"; `awake`, `lastPingAgeMs` added in 0.21.0: "Mac liveness"; `offlineReason`, `offlineAt` 2026-12-04: "Why a Mac is offline"): the caller's own Macs registered in `teamId` (caller must be a member). Changed in 0.10.0: a teammate's Macs are never listed (before, every Mac of the team was), so `ownerUserId` is always the caller |
+| `GET /v1/me/macs` | → `{macs:[{deviceId,name,teamId,online,lastSeenAt,ownerUserId,machineId,quietMs?,awake?,lastPingAgeMs?,offlineReason?,offlineAt?}]}` (`quietMs` added 2026-11-21: "Mac freshness"; `awake`, `lastPingAgeMs` added in 0.21.0: "Mac liveness"; `offlineReason`, `offlineAt` 2026-12-04: "Why a Mac is offline"): the caller's own Macs (registered by the caller, the only Macs v1 lets it dial) in every team the caller still belongs to and in its personal space, with presence from the caller's hub. Added in 0.5.0 so a phone finds its Mac whichever team either side has selected; the app polls it (every 30 s while its active team has an online Mac; while it has none, every 4 s for a minute, then doubling back to 30 s; a request that fails backs off 8, 16, 32, then 60 s and never counts as "no Mac online"; a presence frame or network change looks at once but keeps the backoff, wakes in a row spaced 4, 8, 16, then 30 s apart; `MacDiscoveryPoll`) and moves to the team of an online Mac. `502 membership_unavailable` when Stack cannot list the caller's teams |
 | `GET /v1/teams/:teamId/prefs` | → `{color, emoji, transparent}` for the caller (per user per team; `transparent` added in 0.12.0, always `false` without an icon) |
 | `PUT /v1/teams/:teamId/prefs` | `{color?: "#RRGGBB", emoji?: string\|null, transparent?: boolean}`. `emoji` is the avatar glyph: `null` = automatic (team initial), `""` = none (color only), otherwise exactly one grapheme (letter, digit, symbol or emoji; not whitespace). `transparent` (0.12.0) draws that grapheme with no background; `true` needs one (`400` otherwise; `false` is always accepted), `color` stays stored as the fallback for clients that predate it, an `emoji` change to `null` or `""` turns it off, and a PUT that sets `color` without `transparent` (any older build) turns it off. Answers the stored `{color, emoji, transparent}` |
 | `POST /v1/teams` | `{name}` (1 to 64 characters, trimmed, no control characters; 3 a minute per user) → `{team:{id,name}}`: creates a Stack team with the caller as creator and first member, using the project's server key (Stack refuses client-side team creation), then grants the caller `team_admin` so the web team settings treat them as its admin. If that grant fails, the team is deleted again and the route answers `502 team_create_failed`. `503 team_creation_unavailable` when the Worker has no server key for the caller's project; `403`/`502 team_create_failed` when Stack refuses. New clients list, create, rename and delete teams through the web team API (`/api/teams`, docs/team-settings-and-invites.md); this route stays for older builds. |
@@ -184,7 +184,8 @@ Worker was deployed before its database migration; the message names it), `membe
 | `DELETE /v1/me` | → `{deleted:{devices:n}}` (0.7.0): purges everything the Worker stores for the caller (devices with their push tokens, team prefs) and evicts the caller's sockets: the caller's hub closes every socket with 4002 `removed` and forgets its devices and sessions. The app calls it first when the user deletes their account, then deletes the Stack account through the account Worker (`AuthConfig.accountDeletionBaseURL`, chosen by the build's Stack project): `DELETE https://account-api.cmux.dev/api/account` for the production project (Release, Production, TestFlight, AppStore), `DELETE https://account-api-staging.cmux.dev/api/account` for the development project (Debug, Demo, TestFlightStaging). Delete Account asks the same Worker `GET /api/account/deletion-check` before it confirms. Both take the same headers (`Authorization: Bearer <access>`, `X-Stack-Refresh-Token`). The Worker's DELETE answers `202 {ok, deletionScheduled, jobId}` as soon as it has accepted the deletion (the account is blocked from then on, then deleted in the seconds after, the Stack user first); the app signs out on it. Its other answers are cmux.com's JSON. cmux.com's routes, which older builds call, stay in place: removing them is Lawrence's and Leo's call |
 | `POST /v1/me/bootstrap` | `{teamId, devices:[{deviceId,kind,name}]}` (at most 4) → `{devices:[{device}\|{error}], macs:{macs}\|{error}, myMacs:{macs}\|{error}, ice:{iceServers,ttl,turn}\|{error}}`: the phone's launch in one round trip (added in 0.8.0). Each part is the response of its own route (`POST /v1/devices` with `teamId`, `GET /v1/teams/:teamId/macs`, `GET /v1/me/macs`, `GET /v1/ice`), run at once; a part's error does not fail the others. A 404 means an older service: make the separate calls |
 | `POST /v1/diagnostics/connectivity-incidents` | One state of a major connectivity incident (0.15.0; "Connectivity incidents" below) → `202 {accepted:true, route:"team"\|"test", note?:"duplicate"\|"rate_limited"}`; `403 not_team` / `email_unverified` for anyone whose verified Stack email is not on a cmux team domain; `409 conflict` for an incident id another account used; `502 user_unavailable` when Stack cannot be asked (retry) |
-| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0 and `mailbox-withdraw-v1` from 0.20.0; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
+| `POST /v1/diagnostics/telemetry` | A batch of the phone's telemetry records (0.21.0; "Telemetry" below) → `202 {accepted, rejected:[{id,reason,index}], duplicates?, note?:"export_disabled"\|"telemetry_disabled"}`. Stack bearer optional: without one only a small anonymous batch (20 records, 8 KB) is taken; a bearer that does not verify is `401`. `400` for a bad envelope, `413` `payload_too_large` / `too_many_records`, `429` `rate_limited`, `502 user_unavailable` and `503 dedupe_unavailable` (both retried) |
+| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0, `mailbox-withdraw-v1` from 0.20.0, `telemetry-v1` and `mac-liveness-v1` from 0.21.0, and `telemetry:{enabled,sample_every}` (0.21.0) is the remote kill switch and sample dial; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
 | `GET /v1/teams/:teamId/hub` | → `{ingressColo, hubColo, locationHint}`: diagnostics added in 0.6.0. Where this request entered Cloudflare, where the caller's hub runs (since 0.10.0 the hub is the caller's, whatever `teamId` names; the caller must still be a member of it), and the region a hub created by this request would get (`null` when unknown) |
 
 Every response carries `Server-Timing` (0.8.0): the steps it waited on, for example
@@ -265,8 +266,8 @@ not heard past `GONE_MS` with 4005 `silent` (reconnect: it is not a removal;
 hubs before 2026-11-29 sent 4002 `silent`, which hostd reads as a lost
 connection too).
 
-- server → client on connect: `{"type":"hello","you":deviceId,"macs":[{deviceId,name,online,lastSeenAt,ownerUserId,quietMs?,offlineReason?,offlineAt?}]}` (the user's own Macs in the socket's team; `quietMs`: "Mac freshness" below; `offlineReason`, `offlineAt`: "Why a Mac is offline" below)
-- server → the user's sockets of the Mac's team: `{"type":"presence","mac":{deviceId,name,online,lastSeenAt,machineId,quietMs?}}` (`machineId` added 2026-10-21; `quietMs` added 2026-11-21, "Mac freshness" below; also in `hello.macs`, and sent again when a registration gives an older build its machine id); a deleted Mac's last presence adds `"removed":true` (0.7.0), and clients drop it from their lists
+- server → client on connect: `{"type":"hello","you":deviceId,"macs":[{deviceId,name,online,lastSeenAt,ownerUserId,quietMs?,awake?,lastPingAgeMs?,offlineReason?,offlineAt?}]}` (the user's own Macs in the socket's team; `quietMs`: "Mac freshness" below; `awake`, `lastPingAgeMs`: "Mac liveness" below; `offlineReason`, `offlineAt`: "Why a Mac is offline" below)
+- server → the user's sockets of the Mac's team: `{"type":"presence","mac":{deviceId,name,online,lastSeenAt,machineId,quietMs?,awake?,lastPingAgeMs?,offlineReason?,offlineAt?}}` (`machineId` added 2026-10-21; `quietMs` added 2026-11-21, "Mac freshness" below; `awake` and `lastPingAgeMs` added in 0.21.0, "Mac liveness" below; also in `hello.macs`, and sent again when a registration gives an older build its machine id); a deleted Mac's last presence adds `"removed":true` (0.7.0), and clients drop it from their lists
 - client → server → peer: `{"type":"signal","to":deviceId,"from":deviceId,"sessionId":uuid,"payload":P}`.
   A `from` other than the socket's own deviceId is refused with `bad_request`.
   On every forwarded signal the DO sets `"fromUserId": <sender's Stack userId>`,
@@ -482,6 +483,37 @@ without waking, so this costs nothing per ping.
   age at send time; it says nothing about later silence. The phone reads a
   fresh listing (the next `hello` or Mac route) to learn it again.
 - The hub's `online` and its rules for closing sockets do not change.
+
+### Mac liveness (API 0.21.0, `mac-liveness-v1`, backward compatible)
+
+The hub already judges whether a Mac was awake when a phone reports a connectivity incident ("Connectivity
+incidents" below). The phone's connection ledger (docs/OBSERVABILITY.md) needs the same verdict to excuse time
+the Mac spent asleep, so every Mac listing that carries `quietMs` (`hello`, `presence`, the two Mac routes and the
+bootstrap) now also carries, for an **online** Mac only:
+
+- `awake`: `true` when the Mac's open socket sent an application `ping` within 45 s (`ALIVE_WITHIN_MS`, three
+  15 s intervals); `false` when the socket pings but went quiet (a sleeping Mac keeps it half open); `null` when
+  it never pinged (a host that predates the pings, or a connect that has not pinged yet: a connect alone proves
+  nothing, a dark wake connects and goes back to sleep). Only the open socket speaks: an earlier socket's ping
+  says nothing about a reconnected Mac.
+- `lastPingAgeMs`: the hub's own age of that ping, at most 600000; absent when `awake` is `null`.
+
+It is the incident desk's rule, not a copy: both call `macVerdict` (`src/connectivity-alerts.ts`), with `since` =
+now minus 45 s here, and the incident's own window there. An offline Mac carries neither field (the phone reads
+`online:false`), and a hub that predates them sends neither: clients treat a missing field as no verdict. Old
+clients ignore both.
+
+**Pushed, not polled.** A `presence` frame is sent when the verdict flips awake to asleep, without waiting for the
+socket to close (the hub closes a pinging Mac's socket 90 s after its last ping, `GONE_MS`, and phones then hear
+it offline), and once more if the same socket pings again and the hub happens to look. Pings are answered by the
+runtime without waking the hub, so the hub cannot see the flip as it happens. It looks where it already wakes
+(an alarm for the reap, a request, a connect) and adds one alarm chain, only while a phone socket of the Mac's
+team is open: at the last ping plus 46 s, and again after each look that found the Mac awake. No phone
+listening, no extra alarm. **Staleness bound:** a flip is pushed at most about 1 s after the first look past the
+45 s mark, so within 46 s of the Mac's last ping when a phone is listening, and otherwise only on the next listing
+or at the 90 s reap. A frame says nothing about later silence or a later ping, so the phone treats `asleep` as
+holding for 120 s after the hub last said it (its Mac list refreshes at least every 30 s while a Mac is online),
+then as unknown.
 
 ### Why a Mac is offline (`going_offline`; added 2026-12-04, backward compatible)
 
@@ -1308,14 +1340,19 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   home_confirmed?}`, or any other field the daemon's `agent-session-start`
   takes from the Mac app (an older Mac refuses every other field); hostd adds
   `app_host`, this Mac's own agent tab host, and answers `unavailable` when the
-  Mac app has no such host.
+  Mac app has no such host. `agent-session-trust {surface, cwd, level?,
+  home_confirmed?}` gets the same `app_host` when the phone names none
+  (`agent-session-trust-app-tab-v1`), so the phone's Trust Folder for that tab
+  lands in the acpmux the start reads trust from.
   The daemon starts acpmux `session/new` with no policy (the person's default
   permission mode, as on the Mac), in `cwd` or else the store's start folder
   for the tab's workspace, binds the session to the tab and answers `{surface,
   session, harness, conversation, timings_ms}`. Refusals the phone acts on:
   `agent_session.bound` with `data.session` (the Mac started it first: attach
   to that session), `agent_session.untrusted_folder` with `data.cwd` (ask the
-  person, answer acpmux `acp.trust.set` from the phone, start again),
+  person, answer `agent-session-trust` with `level` on this line, or acpmux
+  `acp.trust.set` on a Mac without `agent-session-trust-app-tab-v1`, start
+  again),
   `agent_session.home_unconfirmed` with `data.cwd` (ask, then start again with
   `home_confirmed: true`), `agent_session.harness_missing`. Spec:
   cmux-tui/spec/commands.md, agent-session-start.
@@ -1548,6 +1585,18 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
     ("only http, https and about:blank load") and drops other `rb.navigate`
     without an answer. The phone's address bar sends `file:` URLs, Mac paths
     and the other schemes as typed.
+  **Page background** (2026-12-06, backward compatible): `rb.page` carries
+  `background`, the page's own background color as `#rrggbb` (lowercase,
+  opaque sRGB), read by the host from the page's properties at load and when
+  they change, never from video frames: `<html>`'s `background-color`, else
+  `<body>`'s when `<html>` has no background image (CSS Backgrounds 3
+  §2.11.2), else the page's `theme-color`, else its color scheme's canvas
+  color (white, or `#121212` dark); a translucent color is blended over that
+  last one. A host that reads it sends the key in every `rb.page`: `null`
+  means supported but not reported yet, and a navigation keeps the last value
+  until the new document reports its own. A host without it leaves the key
+  out, and the phone falls back to its own fill; an older phone ignores the
+  key. hostd forwards it unchanged (remote-tab-protocol.md, `rb.page`).
   **Keyboard** (2026-10-21): the phone types into the page with rb input events on
   the input lane: text as `ime_commit`, Return, Tab, Backspace, Escape and arrows
   as `key` down/up, and shortcuts as `key` with `modifiers` (Command = 8) and the
@@ -3507,7 +3556,8 @@ as `app_relaunched`, at the time it was last seen.
   whose Mac never pinged (a dark wake's connect, or a host that predates the pings:
   `mac_liveness_unknown`) are kept but never posted, start or end. A phone that could not reach the cmux
   service (`serviceReachable:false`) is always posted. Rollout: until a Mac runs a build with the pings,
-  its incidents are held.
+  its incidents are held. The same verdict reaches the phone in presence (`awake`, "Mac liveness" above), where
+  the connection ledger excuses the time a Mac was asleep (`excused_mac_asleep_ms`) by the same rule.
 - One Durable Object (`ConnectivityAlertDesk`) stores each incident under its own key for a week (at most 100
   per reporter) before answering, and keeps an ordered outbox of Slack calls sent after the answer. A start
   posts one message; its end edits that message and replies in its thread. A resend of a state already seen
@@ -3528,3 +3578,92 @@ as `app_relaunched`, at the time it was last seen.
   teammates hit within 10 minutes is flagged as likely service-side; a phone that could not reach the
   service is flagged as a likely service outage.
 - 10 reports a minute per user (`INCIDENT_LIMIT`).
+
+## Telemetry (API 0.21.0, `telemetry-v1`)
+
+The phone's connectivity, latency, usage and resource records go to Axiom through the Worker
+(docs/OBSERVABILITY.md; the phone side is `CmuxTelemetryUplink`). The field catalogs in
+`contract/telemetry/*.json` are the allowlist: the Worker imports them at build time (`src/telemetry.ts`) and
+`test/telemetry.test.ts` generates its fixtures from the files, so a catalog edit moves both.
+
+### Request
+
+`POST /v1/diagnostics/telemetry`, JSON, at most 64 KB and 100 records (docs/OBSERVABILITY.md "Wire"):
+`{version:1, client:{install_id, session_id, channel, app_version, build, config, simulator, model, os}, records:[{id, kind, at, window_ms?, fields}]}`.
+
+- **Envelope.** `version` must be 1 and `client` valid (UUID `install_id` and `session_id`, `channel` one of
+  `dev|nightly|production`, short words for the rest), else `400`. More than the record cap or more bytes than the
+  cap: `413`. An empty `records` is a `202` with nothing accepted.
+- **Records.** Each record is checked alone against its kind's catalog, and a bad one is refused with a coarse
+  reason while the rest of the batch is accepted: `unknown_kind`, `unknown_field`, `bad_field_type`, `bad_code`
+  (not one short `[a-z0-9_-]` word of at most 40 characters, or not in the catalog's `values`), `out_of_range`
+  (a number that is negative or above the catalog's `max`), `bad_histogram` (not version 1, not 15 counts, a negative or
+  fractional count, a bad `max`), `bad_id`, `bad_time`, `bad_window`, `bad_fields`, `bad_record`. A record the
+  service refuses is not retried by the phone; the answer never echoes a value. Every catalog field is optional.
+- **Response.** `202 {accepted, rejected:[{id,reason,index}], duplicates?, note?}`. `accepted` counts the valid
+  records, duplicates included (a retry is accepted, not exported again).
+
+### Who sends, and who is who
+
+- **Signed in** (a Stack bearer that verifies): the audience is derived from the account's *verified primary email*
+  in Stack, never from the body (`audienceFor`; cached ten minutes per isolate). A verified team-domain account
+  (`manaflow.ai`, `manaflow.com`, `cmux.com`, subdomains too; the connectivity alerts' rule) is `audience: "team"` and its
+  events carry `user_id`; a team-domain agent or service account (`cmux-agent-*`, `CONNECTIVITY_ALERT_EXCLUDED_EMAILS`),
+  a simulator or a Debug build of a team account is `audience: "test"` (with `user_id`), so team dashboards read
+  `audience == "team"` for real phones. Everyone else (an outside or unverified email, look-alike domains) gets
+  neither field and is anonymous by `install_id`. Stack unreachable: `502 user_unavailable`, retried, so no
+  attribution is guessed.
+- **No bearer** (a crash before sign-in): accepted at 20 records and 8 KB, rate limited per IP
+  (`TELEMETRY_IP_LIMIT`, 30 a minute) and per `install_id` (`TELEMETRY_LIMIT`, 30 a minute), events marked
+  `auth: "anonymous"` and never given an audience. Signed in batches are limited per `install_id` and per user
+  with `TELEMETRY_LIMIT`, and never per IP. A bearer that fails verification is a `401`: the phone refreshes its token
+  and resends, it is not downgraded to anonymous.
+- **The anonymous proof (App Attest), decided 2026-12-04: not required in 0.21.0.** `CmuxAppAttest` can prove a
+  request comes from a genuine install of the app, but only after the Worker keeps a verified public key per install
+  (the attestation's certificate chain, receipt and counter), which is a store, two more routes and a client round
+  trip, and App Attest is unavailable in simulators and VMs. The anonymous door's worst case is noise in the
+  `anonymous` slice of a dataset that no alert reads, bounded by the small caps, the per-IP and per-install limits, the
+  catalogs (no free text can pass) and the dedupe. Anonymous events are filtered with `auth == "anonymous"`. Revisit
+  App Attest if that slice shows abuse: the phone would send its key id and assertion in a header, and the Worker
+  would verify it before the anonymous caps apply.
+
+### Dedupe
+
+A record id is claimed in a Durable Object (`TelemetryDedupe`, one per `install_id`, SQLite, ids kept 3 days or
+10 000, whichever is smaller) before the export, so a batch retried after a lost answer is exported once
+(`duplicates` in the answer). If the object cannot answer the Worker returns `503 dedupe_unavailable` and exports
+nothing: the phone's backoff retries, so nothing is lost or counted twice.
+
+### Export
+
+After the answer (`ctx.waitUntil`), one `POST https://api.axiom.co/v1/datasets/<dataset>/ingest` per batch with
+`Authorization: Bearer $AXIOM_TOKEN`. `AXIOM_TOKEN` is a Worker secret, never a var. The dataset follows the
+**backend** environment (`AXIOM_DATASET`, `cmux-ios-telemetry-prod` for ENVIRONMENT=prod, else
+`cmux-ios-telemetry-preview`), not the app channel (`client_channel`). A failed export is logged (status only)
+and dropped: no retry, never a failed request. No `AXIOM_TOKEN`: the batch is validated and answered
+`202 {note:"export_disabled"}`, nothing is remembered, so dev stacks work unchanged.
+
+One event per record: `_time` and `received_at` (the server's clock, the timeline to trust), `at` (the phone's), `kind`,
+`record_id`, `window_ms`, the catalog fields flattened (a `code` is its string, a flag a boolean, a number a number;
+a histogram is its 15 counts as an array plus `<field>_count`, `<field>_max`, `<field>_p50`, `_p95`, `_p99`, the
+percentiles being `LogHistogram.quantile`'s upper bucket bounds, left out when empty), the client block
+(`install_id`, `session_id`, `client_channel`, `app_version`, `build`, `config`, `simulator`, `device_model`,
+`os_version`), and the server's own `colo`, `audience`, `user_id`, `auth` (`bearer|anonymous`), `api_version`,
+`environment`, `source: "client"`. A catalog field named like one of the exporter's keys is exported as
+`field_<name>` (today `app_exit.source` becomes `field_source`).
+
+### Kill switch
+
+`/v1/health` returns `telemetry:{enabled, sample_every}` from the vars `TELEMETRY_ENABLED` (default true) and
+`TELEMETRY_SAMPLE_EVERY` (default 1). The phone checks it and stops, or samples its successes one in `sample_every`; the Worker
+also drops every batch with `202 {accepted:0, note:"telemetry_disabled"}` while it is off, so an old client is
+quiet too. Turn it off with `wrangler deploy --env prod --var TELEMETRY_ENABLED:false` (or edit `wrangler.jsonc`).
+
+### Enabling (operator)
+
+1. Create the datasets `cmux-ios-telemetry-prod` and `cmux-ios-telemetry-preview` in Axiom.
+2. Create an Axiom API token with **ingest only** on exactly those two datasets.
+3. `wrangler secret put AXIOM_TOKEN --env prod` and `--env dev` (the dev Worker also serves production builds and
+   writes `-preview`). Never put the token in `wrangler.jsonc`, a var or a log.
+4. Deploy; the migration `v6` adds the `TelemetryDedupe` class and the two rate limit bindings are new
+   (`TELEMETRY_LIMIT`, `TELEMETRY_IP_LIMIT`: namespace ids 4108/4109 dev, 4208/4209 prod).
