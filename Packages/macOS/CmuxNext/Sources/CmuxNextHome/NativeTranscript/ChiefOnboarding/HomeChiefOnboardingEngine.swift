@@ -58,9 +58,12 @@ public struct HomeChiefOnboardingEngine: Sendable, Equatable {
     /// The harness the turns run on (one of ``harnesses``' ids), nil while it is none of them.
     public var harness: String?
     public var models: [Item]
-    /// The picked model, nil for Default.
+    /// The model the popup checks: the picked one, else the row of the model the harness's default runs.
+    /// Nil only when no row stands for it (a pinned FFI older than the standing rows: the Default item).
     public var model: String?
-    /// What the model popup shows: the picked model's title, or "Default (…)" naming what Default runs.
+    /// Whether ``model`` was chosen, not only the row that stands for the harness's default.
+    public var modelChosen: Bool
+    /// What the model popup shows: ``model``'s title ("Opus 5.5").
     public var modelTitle: String
     /// The efforts the model takes (value, title), and the one the turns run at.
     public var efforts: [Item]
@@ -73,11 +76,12 @@ public struct HomeChiefOnboardingEngine: Sendable, Equatable {
     public var busy: Bool
 
     public init(harnesses: [Harness], harness: String?, models: [Item], model: String?, modelTitle: String, efforts: [Item],
-                effort: String?, note: String? = nil, failed: Bool = false, busy: Bool = false) {
+                effort: String?, modelChosen: Bool = true, note: String? = nil, failed: Bool = false, busy: Bool = false) {
         self.harnesses = harnesses
         self.harness = harness
         self.models = models
         self.model = model
+        self.modelChosen = modelChosen
         self.modelTitle = modelTitle
         self.efforts = efforts
         self.effort = effort

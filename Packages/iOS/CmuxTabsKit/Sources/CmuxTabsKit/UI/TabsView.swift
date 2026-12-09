@@ -211,6 +211,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @Environment(\.tabsKitTheme) private var theme
 
     private var fullRect: CGRect { CGRect(origin: .zero, size: size) }
+    /// The page's leading points an opaque column covers (`TabsKitMetrics.leadingInsetCovered`, with
+    /// regular-width cards): the zoom and the dock's landing run from the page past them.
+    private var coveredLeading: CGFloat { wholePageCards && theme.metrics.leadingInsetCovered ? safeLeading : 0 }
     private var tabs: [TabsKitTab] { source.tabs }
     private var activeID: String? { source.activeTabID }
     private var activeTab: TabsKitTab? { activeID.flatMap { id in tabs.first { $0.id == id } } }
@@ -231,7 +234,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     private var overviewLayout: OverviewLayout {
         OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: newTabSlot?.cardCount(in: tabs.map(\.id)) ?? tabs.count,
-                       pinned: pinnedCount, safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards)
+                       pinned: pinnedCount, safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards,
+                       coveredLeading: coveredLeading)
     }
 
     private var toolbarLayout: ToolbarLayout {
@@ -719,9 +723,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                     gridOrigin: .zero, screenRadius: theme.metrics.screenRadius, cardRadius: overviewLayout.cardRadius,
                                     settledPageRadius: chrome.swiping && !showsStrip ? theme.metrics.screenRadius : 0, variant: zoomState.motion)
         let asCard = phase == .overview && staticCardID != nil && staticCardID == activeID
-        // The page's span this rect shows (`OverviewLayout.pageSpan`): the whole page full screen,
-        // the card's band on the card.
-        let span = overviewLayout.pageSpan(forWidth: g.rect.width)
+        // The page's span this rect shows (`OverviewLayout.pageSpan`): the whole page settled, what
+        // is seen of it as the zoom starts, the card's band on the card.
+        let span = phase == .page ? (minX: CGFloat(0), width: size.width) : overviewLayout.pageSpan(forWidth: g.rect.width)
         let scale = span.width > 0 ? max(0.01, g.rect.width / span.width) : 1
         // The card's content anchor, moving with the zoom's scale.
         let anchor = overviewLayout.cardAnchorFraction(g.rect.width)
@@ -767,7 +771,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .offset(x: -span.minX * scale)
         .frame(width: max(1, g.rect.width), height: max(1, g.rect.height), alignment: .topLeading)
         // Live pages beside the active one draw outside its rect (`livePageTabs`).
-        .clipShape(PageClip(radius: g.radius, spread: livePageTabs.count > 1 ? size.width * CGFloat(max(1, stripEntries.count)) : 0))
+        .clipShape(PageClip(radius: g.radius, leadingRadius: g.leadingRadius,
+                            spread: livePageTabs.count > 1 ? size.width * CGFloat(max(1, stripEntries.count)) : 0))
         // The grid cards' shadow, growing with the zoom: the card the page
         // lands on has it, so it no longer appears in one frame at the
         // hand-off (and vanishes in one when the page leaves the card).
@@ -873,16 +878,19 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     // MARK: Zoom geometry
 
-    /// The zooming tab's rect: full screen at progress 0, its card at 1,
-    /// plus the pinch's free offset. The card end is read every frame, so it
-    /// follows the grid's scroll offset and layout changes mid-flight.
+    /// The zooming tab's rect: full screen at progress 0 (what is seen of the page: past the column
+    /// over its leading inset, square there, `coveredLeading`), its card at 1, plus the pinch's free
+    /// offset. The card end is read every frame, so it follows the grid's scroll offset and layout
+    /// changes mid-flight.
     private func zoomGeometry() -> ZoomPresentation {
-        ZoomPresentation.make(phase: .animating, progress: zoomState.progress, offset: zoomState.offset, full: fullRect,
-                              card: zoomEndpoint(), gridOrigin: .zero, screenRadius: theme.metrics.screenRadius,
-                              cardRadius: overviewLayout.cardRadius, settledPageRadius: 0, variant: zoomState.motion)
+        let layout = overviewLayout
+        return ZoomPresentation.make(phase: .animating, progress: zoomState.progress, offset: zoomState.offset, full: layout.seenRect,
+                                     card: zoomEndpoint(), gridOrigin: .zero, screenRadius: theme.metrics.screenRadius,
+                                     cardRadius: layout.cardRadius, settledPageRadius: 0,
+                                     leadingScreenRadius: layout.coveredLeading > 0 ? 0 : nil, variant: zoomState.motion)
     }
 
-    private func zoomPath() -> ZoomRectPath { ZoomRectPath(full: fullRect, card: zoomEndpoint()) }
+    private func zoomPath() -> ZoomRectPath { ZoomRectPath(full: overviewLayout.seenRect, card: zoomEndpoint()) }
 
     /// The zoom's card end: the card's frame in the grid's content converted
     /// to the screen through the grid's reported content origin, or the
@@ -1308,12 +1316,22 @@ struct TabsScreen<Source: TabsDataSource>: View {
         guard showsStrip, mode != .off else { return nil }
         let layout = toolbarLayout
         let bottom = size.height - max(keyboard, safeBottom)
-        let geometry = QuickSlideGeometry(size: size, strip: layout.stripFrame(metrics: theme.metrics), count: stripEntries.count,
-                                          // The rail stops above the composer and the terminal's key row.
-                                          railBottom: bottom - 96, dropBottom: bottom - 12,
-                                          safeLeading: safeLeading, safeTrailing: safeTrailing)
+        var geometry = quickSlideBand
+        geometry.strip = layout.stripFrame(metrics: theme.metrics)
+        geometry.count = stripEntries.count
+        // The rail stops above the composer and the terminal's key row.
+        geometry.railBottom = bottom - 96
+        geometry.dropBottom = bottom - 12
         return QuickSlideContext(mode: mode, state: quickSlide, geometry: geometry, onJump: quickJump,
                                  landing: theme.metrics.quickSlideLanding, screenRadius: theme.metrics.screenRadius)
+    }
+
+    /// The quick slide's screen and its band (`QuickSlideGeometry.bandCards`: the dock's card and its
+    /// stills show the band as the grid's cards do); the strip's place is the context's.
+    private var quickSlideBand: QuickSlideGeometry {
+        QuickSlideGeometry(size: size, strip: .zero, count: 0, railBottom: 0, dropBottom: 0,
+                           safeLeading: safeLeading, safeTrailing: safeTrailing, bandCards: wholePageCards,
+                           coveredLeading: coveredLeading)
     }
 
     /// Whether the strip (in the toolbar, gone on the settled grid and under the address field)
@@ -1354,10 +1372,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private var quickPreviewPlan: QuickPreviewPlan {
         let on = showsStrip && theme.metrics.quickSlide == .dock
         let tabs: [TabsKitTab] = on ? stripEntries.compactMap { if case .tab(let tab) = $0 { tab } else { nil } } : []
-        let card = QuickSlideGeometry.dockCardSize(screen: size)
-        let scale = QuickSlidePreviewBudget.scale(count: tabs.count, card: card, display: displayScale)
+        let still = quickSlideBand.dockStillSize
+        let scale = QuickSlidePreviewBudget.scale(count: tabs.count, card: still, display: displayScale)
         return QuickPreviewPlan(tabs: tabs, active: activeID,
-                                layout: .init(page: size, card: card, scale: scale, dark: colorScheme == .dark,
+                                layout: .init(page: size, card: still, scale: scale, dark: colorScheme == .dark,
                                               typeSize: dynamicTypeSize))
     }
 
