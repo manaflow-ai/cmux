@@ -357,7 +357,7 @@ def cmd_pick(args) -> int:
 
 def cmd_setup(args) -> int:
     op = ["setup", "--slot", args.slot, "--cores", str(args.cores), "--ram-gb", str(args.ram_gb),
-          "--placement", args.placement, "--build", args.build]
+          "--placement", args.placement, "--build", args.build] + (["--track", args.track] if args.track else [])
     if args.branch:
         op += ["--branch", args.branch]
     remember_host(args.host)
@@ -574,6 +574,7 @@ def jobs(state) -> int:
 
 def build_env(p, state) -> dict:
     """The environment every build step runs in: the xcodebuild shim first on PATH, its -jobs from LOOP_JOBS."""
+    ensure_shim(p, state)
     env = dict(os.environ)
     env["PATH"] = f"{p['bin']}:{Path.home()}/.local/bin:{TOOLCHAIN_BIN}:/opt/homebrew/bin:{env.get('PATH', '')}"
     env["LOOP_JOBS"] = str(jobs(state))
@@ -603,24 +604,32 @@ def low_priority(argv: list[str], state: dict | None = None) -> list[str]:
 CAS_ROOT = Path(os.environ.get("LOOP_CAS_ROOT", "/Users/Shared/cmux-warm/cas"))
 
 
+def slot_cas(p) -> Path:
+    return CAS_ROOT / p["cache"].name  # slot-a, slot-b
+
+
 def write_shim(p, cores: int) -> None:
     """xcodebuild on the slot's PATH: the real one with -jobs capped to the slot's cores (RFD 0106) and,
-    unless LOOP_CAS=0, the compilation cache on with one CAS per Mac that every slot reads and fills
+    unless LOOP_CAS=0, the compilation cache on in the slot's own CAS (slot_cas)
     (hq docs/findings/2026-12-05-xcode-path-keyed-state.md): scripts/ci/fleet-compilation-cache.sh's
-    prefix maps, with this slot's DerivedData mapped too, so a job one slot compiled replays in every
-    other slot's build at once, whatever its seat path."""
+    prefix maps, with this slot's DerivedData mapped too, so a job the slot compiled replays in its next build."""
     p["bin"].mkdir(parents=True, exist_ok=True)
     real = run(["xcrun", "--find", "xcodebuild"]).stdout.strip() or "/usr/bin/xcodebuild"
-    cas = "" if os.environ.get("LOOP_CAS") == "0" else str(CAS_ROOT)
+    # One CAS per slot, not per Mac: a store another slot's checkout filled crashed Xcode's build service when it
+    # replayed that slot's cached diagnostics (SWBBuildService SIGABRT in swiftscan_cache_replay_compilation ->
+    # FileSpecificDiagnosticConsumer::subconsumerForLocation, bad_optional_access), twice on ultra2 slot a's setup
+    # after slot b filled the shared store (2026-12-09). Its own store still makes the slot's next build replay.
+    cas_dir = slot_cas(p)
+    cas = "" if os.environ.get("LOOP_CAS") == "0" else str(cas_dir)
     if cas:
-        CAS_ROOT.mkdir(parents=True, exist_ok=True)
+        cas_dir.mkdir(parents=True, exist_ok=True)
         try:
             CAS_ROOT.chmod(0o2775)
         except OSError:
             pass
     shim = p["bin"] / "xcodebuild"
     body = f"""#!/bin/bash
-# loop.py's xcodebuild for slot {p['cache'].name}: capped jobs, the Mac's shared compilation cache.
+# loop.py's xcodebuild for slot {p['cache'].name}: capped jobs, the slot's own compilation cache.
 real={shlex.quote(real)}
 case " $* " in
   *" -version "*|*" -showsdks "*|*" -list "*|*" -showBuildSettings "*|*" -find"*|*" -resolvePackageDependencies "*) exec "$real" "$@" ;;
@@ -642,8 +651,22 @@ fi
 exec "$real" "${{extra[@]}}" "$@" "${{tail[@]}}"
 """
     if not shim.is_file() or shim.read_text() != body:
-        shim.write_text(body)
-        shim.chmod(0o755)
+        # Replaced whole, never rewritten in place: a build still running the old shim keeps reading its own copy.
+        tmp = shim.with_suffix(".tmp")
+        tmp.write_text(body)
+        tmp.chmod(0o755)
+        tmp.replace(shim)
+
+
+def ensure_shim(p, state) -> None:
+    """The slot's shim as this loop.py writes it, before any build uses it. Only `setup` wrote it before, so a slot
+    set up before a shim change kept the old one: one slot's still pointed at the per-Mac shared CAS after
+    the move to one CAS per slot, and every push and lease there crashed SWBBuildService replaying another slot's
+    diagnostics (2026-12-09). Once per process: write_shim rewrites only when the contents differ."""
+    if state.get("_shim"):
+        return
+    write_shim(p, int(state.get("cores") or 6))
+    state["_shim"] = True
 
 
 def side(p, *args, check=True, timeout=600) -> subprocess.CompletedProcess:
@@ -1015,8 +1038,11 @@ class Busy:
             fcntl.flock(self.fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit(json.dumps({"ok": False, "error": f"slot busy ({load_state(self.p).get('owner')})"}))
+        # Only a group this process leads (keep-warm's setpgid): a verb started over Tailscale SSH sits in
+        # tailscaled's own process group, and a kill of that pgid would reach every ssh session on the Mac.
+        pgid = os.getpgid(0)
         self.state.update(busy=True, owner=self.owner, busy_since=time.time(), busy_pid=os.getpid(),
-                          busy_pgid=os.getpgid(0))
+                          busy_pgid=pgid if pgid == os.getpid() else None)
         save_state(self.p, self.state)
         return self
 
@@ -1137,7 +1163,8 @@ def remote_setup(args) -> int:
     p = slot_paths(args.slot)
     state = load_state(p)
     state.update(slot=args.slot, cores=args.cores, ram_gb=args.ram_gb, placement=args.placement,
-                 checkout=str(p["checkout"]), user=os.environ.get("USER"), build=args.build)
+                 checkout=str(p["checkout"]), user=os.environ.get("USER"), build=args.build,
+                 track=getattr(args, "track", None) or state.get("track") or "latest-ish")
     state["_idle"] = host_idle(state)
     install_keep_warm()
     phases = {}
@@ -1148,7 +1175,7 @@ def remote_setup(args) -> int:
         if f"{os.environ.get('USER')} " not in sessions or "console" not in sessions:
             raise SystemExit(f"loop setup: {os.environ.get('USER')} has no GUI login session here; a side instance needs one")
         state["console_user"] = console
-        write_shim(p, args.cores)
+        ensure_shim(p, state)
         # Fresh: no clone yet, or a first setup that died before its checkout finished (an ssh drop mid-clone left
         # a .git with no tree and no submodules, and every later setup then skipped the checkout and failed on
         # missing scripts, then on an empty ghostty-next, 2026-12-09). The tree's own copy of this
@@ -1482,7 +1509,10 @@ def drop(path: Path, why: str, report: list) -> None:
     except OSError as e:
         report.append({"path": str(path), "error": str(e)})
         return
-    shutil.rmtree(aside, ignore_errors=True)
+    if aside.is_dir() and not aside.is_symlink():
+        shutil.rmtree(aside, ignore_errors=True)
+    else:
+        aside.unlink(missing_ok=True)
     report.append({"path": str(path), "gb": round(size / GIB, 2), "why": why})
     log(f"trim: {path} ({size / GIB:.1f} GiB): {why}")
 
@@ -1547,19 +1577,25 @@ def trim_snapshots(p, report: list) -> None:
 
 
 def trim_cas(report: list) -> None:
-    """The per-Mac compilation CAS over LOOP_CAS_CAP_GB is dropped whole while no build runs (an llvmcas store is
-    one database; removing single files from it corrupts it). Every slot refills it on its next build."""
-    if not CAS_ROOT.is_dir() or tree_bytes(CAS_ROOT) <= CAS_CAP_GB * GIB:
+    """A slot's compilation CAS over LOOP_CAS_CAP_GB is dropped whole while no build runs (an llvmcas store is
+    one database; removing single files from it corrupts it). The slot refills it on its next build. The older
+    per-Mac store (its database files straight under CAS_ROOT) is treated the same way."""
+    if not CAS_ROOT.is_dir():
         return
-    if builds_running():
-        report.append({"path": str(CAS_ROOT), "skipped": "a build is running"})
-        return
-    drop(CAS_ROOT, f"CAS over {CAS_CAP_GB:g} GiB", report)
-    CAS_ROOT.mkdir(parents=True, exist_ok=True)
-    try:
-        CAS_ROOT.chmod(0o2775)
-    except OSError:
-        pass
+    stores = [d for d in CAS_ROOT.iterdir() if d.is_dir() and d.name.startswith("slot-")]
+    legacy = [f for f in CAS_ROOT.iterdir() if not (f.is_dir() and f.name.startswith("slot-"))]
+    for store in stores + ([CAS_ROOT] if legacy else []):
+        size = sum(tree_bytes(f) for f in legacy) if store == CAS_ROOT else tree_bytes(store)
+        if size <= CAS_CAP_GB * GIB:
+            continue
+        if builds_running():
+            report.append({"path": str(store), "skipped": "a build is running"})
+            return
+        if store == CAS_ROOT:
+            for f in legacy:
+                drop(f, f"shared CAS over {CAS_CAP_GB:g} GiB", report)
+        else:
+            drop(store, f"CAS over {CAS_CAP_GB:g} GiB", report)
 
 
 def trim_tries(slots: list, report: list) -> None:
@@ -1654,7 +1690,10 @@ def remote_keep_warm(args) -> int:
         if not forced and time.time() - last < args.idle_after:
             report.append({"slot": slot, "skipped": "in use"})
             continue
-        report.append(refresh_slot(p, state, exact_tip=False, owner=KEEP_WARM_OWNER))
+        # A slot set up with --track tip follows the feat-cmux-next tip itself (its daemons built here,
+        # incrementally on its own cargo target), so a PR branched from the tip leases with only its own diff to
+        # build; latest-ish (the default) stays on the newest commit with published daemons and never runs cargo.
+        report.append(refresh_slot(p, state, exact_tip=state.get("track") == "tip", owner=KEEP_WARM_OWNER))
     print(json.dumps({"ts": time.time(), "disk": disk, "slots": report}))
     return 0
 
@@ -1722,7 +1761,8 @@ def remote_refresh(args) -> int:
         # The released lane's dev server goes; the base's app serves its own bundled web UI again.
         web_off(p, state)
         save_state(p, state)
-    out = refresh_slot(p, state, exact_tip=args.exact_tip, owner=getattr(args, "owner", None) or "refresh")
+    out = refresh_slot(p, state, exact_tip=args.exact_tip or state.get("track") == "tip",
+                       owner=getattr(args, "owner", None) or "refresh")
     print(json.dumps(out))
     return 0 if out.get("exit", 0) == 0 else 1
 
@@ -1732,8 +1772,22 @@ def window_title(slot: str) -> str:
     return f"cmux warm {slot}"
 
 
+def capture_refusal() -> str | None:
+    """scripts/measure/unattended_capture.py's verdict: on an unattended Mac without the MDM screen-capture bypass,
+    a Computer Use capture leaves macOS's acknowledgement up with nobody to answer it."""
+    import importlib.util
+    gate = Path(__file__).resolve().parents[1] / "measure/unattended_capture.py"
+    spec = importlib.util.spec_from_file_location("unattended_capture", gate)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.capture_refusal()
+
+
 def shot(p, slot: str, out_png: str) -> dict:
     t = time.monotonic()
+    refused = capture_refusal()
+    if refused:
+        return {"ok": False, "path": out_png, "seconds": 0.0, "detail": refused, "skipped": True}
     res = side(p, "cli", side_name(slot), "--", "computer-use", "screenshot", "--out", out_png, "--window",
                window_title(slot), check=False, timeout=90)
     ok = res.returncode == 0 and Path(out_png).is_file() and Path(out_png).stat().st_size > 0
@@ -1996,6 +2050,8 @@ def main() -> int:
     s.add_argument("--placement", choices=["parked", "shown"], default="parked")
     s.add_argument("--build", choices=["debug", "live"], default="debug",
                    help="debug: the incremental Debug build (default); live: the live code build Swift patches go into")
+    s.add_argument("--track", choices=["latest-ish", "tip"], default=None,
+                   help="what keep-warm moves an idle slot to: latest-ish (default, published daemons) or the tip itself")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_setup)
 
@@ -2074,6 +2130,7 @@ def main() -> int:
     s.add_argument("--ram-gb", type=int, default=12)
     s.add_argument("--placement", default="parked")
     s.add_argument("--build", default="debug")
+    s.add_argument("--track", default=None)
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_setup)
     s = rsub.add_parser("keep-warm")
