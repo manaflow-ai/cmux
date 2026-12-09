@@ -61,15 +61,15 @@ class OwnedRunner(unittest.TestCase):
         for hosted in ("", "GitHub Actions 12", "blacksmith-6vcpu-macos-26-abc", "mini-cv2-x"):
             self.assertFalse(scratch.owned_runner(hosted), hosted)
 
-    def test_the_swift_link_steps_take_scheduler_runners(self):
+    def test_the_swift_seed_steps_take_scheduler_runners(self):
         lines = NEXT_WORKFLOW.read_text().splitlines()
-        link_ifs = []
+        seed_ifs = []
         for i, line in enumerate(lines):
-            if "owned_spm_scratch.py link " in line:
-                link_ifs.append(next(l for l in reversed(lines[max(0, i - 12):i]) if l.strip().startswith("if:")))
-        self.assertGreaterEqual(len(link_ifs), 2)
-        for cond in link_ifs:
-            self.assertIn("contains(runner.name, '-cv2-')", cond)
+            if "owned_spm_scratch.py seed-kept " in line:
+                seed_ifs.append(next(l for l in reversed(lines[max(0, i - 12):i]) if l.strip().startswith("if:")))
+        self.assertGreaterEqual(len(seed_ifs), 2)
+        for cond in seed_ifs:
+            self.assertIn("steps.spm-root.outputs.seed == '1'", cond)
 
 
 class Scratch(unittest.TestCase):
