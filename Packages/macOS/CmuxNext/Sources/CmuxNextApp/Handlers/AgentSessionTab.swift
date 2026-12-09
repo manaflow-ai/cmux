@@ -15,7 +15,7 @@ import Foundation
 /// person's, or `focus: true`) selects and shows the tab; a script's run adds it and leaves the
 /// person's view as it is. Arguments: `session` (required), `host` (`chief:<home id>`: the session
 /// runs in this app's Chief home's acpmux; an acpmux peer's name such as `huge-blue`: its chat as
-/// this Mac's acpmux mirrors it (`AgentPeerSession`); absent: this Mac's).
+/// this Mac's acpmux mirrors it (`AgentLaneStore.tabSession`); absent: this Mac's).
 enum AgentSessionTab {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         registry.bind("agent.openSessionTab", run: { try open($0, context: context) })
@@ -24,7 +24,7 @@ enum AgentSessionTab {
     private static func open(_ invocation: ActionInvocation, context: AppActionContext) throws {
         let services = context.services
         let (session, host): (String, String?)
-        do { (session, host) = try services.agentLanes.tabSession(for: invocation, localHost: services.agentTabs.localHost, sessionRequired: MiscHandlerStrings.sessionRequired) } catch { throw ActionFailure(message: error.description) }
+        do { (session, host) = try services.agentLanes.tabSession(for: invocation, localHost: services.agentTabs.localHost, chiefHost: services.agentTabs.chiefHost, sessionRequired: MiscHandlerStrings.sessionRequired) } catch { throw ActionFailure(message: error.description) }
         guard services.agentTabs.canHostChat else { throw ActionFailure(message: MiscHandlerStrings.quickChatUnavailable) }
         let shows = invocation.allowsViewChange
         if let shown = liveTab(showing: session, host: host, services: services) { // its ids, and a failed reveal throws (ask-a0466e9c05)

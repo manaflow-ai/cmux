@@ -19,6 +19,7 @@
 //! | `workspace_creation_created_objects` | `{command, askedWorkspace, reply}` | `{created}` |
 //! | `workspace_creation_session_tab_refusal` | [`SessionTabFacts`] | `{refusal?, message?}` |
 //! | `workspace_creation_session_tab_start` | `{connected, facts}` | [`SessionTabStart`] |
+//! | `workspace_creation_session_target` | [`SessionTargetFacts`] | [`SessionTarget`] |
 //! | `workspace_creation_tab_key` | `{tabResourceId?, surface}` | `{key}` |
 //! | `workspace_creation_failure_plan` | `{step, kind}` | [`FailurePlan`] |
 //! | `workspace_creation_failure_end` | `{plan, closeFailed}` | [`FailureEnd`] |
@@ -43,6 +44,7 @@ use crate::request::{
 use crate::session_tab::{
     SessionTabFacts, SessionTabStart, session_tab_refusal, session_tab_start, tab_key,
 };
+use crate::session_target::{SessionTarget, SessionTargetFacts, session_target};
 use crate::spawn::{AgentTabFacts, InvocationArgs, Spawn, TerminalStart, TerminalStartFacts};
 use crate::spawner::{
     CreateFacts, CreateRoutePlan, StartFacts, StartPlan, create_route, start_plan,
@@ -312,6 +314,11 @@ pub fn call(op: &str, request: Value) -> Result<Value, OpError> {
             let SessionTabStartRequest { connected, facts } = parse(request)?;
             let start: SessionTabStart = session_tab_start(connected, &facts);
             Ok(encode(&start))
+        }
+        "session_target" => {
+            let facts: SessionTargetFacts = parse(request)?;
+            let target: SessionTarget = session_target(&facts);
+            Ok(encode(&target))
         }
         "tab_key" => {
             let TabKeyRequest { tab_resource_id, surface } = parse(request)?;
