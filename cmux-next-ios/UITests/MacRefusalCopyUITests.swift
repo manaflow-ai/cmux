@@ -13,11 +13,13 @@ import XCTest
 ///   - `chief.separate_agent_service` (Chief there on a separate agent service): "Chief on <Mac>
 ///     runs on a separate agent service, so it takes this iPhone's chats only while Full access is
 ///     on."; `chief.owner_outdated` (an older cmux runs Chief there): "An older cmux runs Chief on
-///     <Mac>, so it takes this iPhone's chats only while Full access is on.";
+///     <Mac>, so it takes this iPhone's chats only while Full access is on."; `chief.access_unconfirmed`
+///     (cmux there could not confirm this iPhone's access): "cmux on <Mac> couldn't confirm this
+///     iPhone's access. Open cmux on the Mac, then try again.";
 /// - a message in a running chat on a Mac that names its reasons, which it refuses:
 ///   - `device.revoked`: "This iPhone was removed from <Mac>…", the draft back;
-///   - `chief.separate_agent_service`, `chief.owner_outdated`: the same sentences as the start's,
-///     the draft back;
+///   - `chief.separate_agent_service`, `chief.owner_outdated`, `chief.access_unconfirmed`: the same
+///     sentences as the start's, the draft back;
 ///   - `device.replaced` (its credential replaced by the Mac app), `device.full_access_changed`
 ///     (Full access changed since the channel opened): the message shows as the chat's turn,
 ///     "Reconnecting to <Mac>…", with no error and nothing back in the composer, and goes on the
@@ -29,6 +31,7 @@ final class MacRefusalCopyUITests: XCTestCase {
     static let message = "Ship it"
     static let chiefSeparate = "Chief on \(mac) runs on a separate agent service, so it takes this iPhone's chats only while Full access is on."
     static let chiefOwnerOutdated = "An older cmux runs Chief on \(mac), so it takes this iPhone's chats only while Full access is on."
+    static let chiefUnconfirmed = "cmux on \(mac) couldn't confirm this iPhone's access. Open cmux on the Mac, then try again."
 
     override func setUp() {
         continueAfterFailure = true
@@ -69,6 +72,10 @@ final class MacRefusalCopyUITests: XCTestCase {
         try refusedStart("chief.owner_outdated", look: "start-chief-owner-outdated", quiet: false, says: Self.chiefOwnerOutdated)
     }
 
+    @MainActor func testStartChiefsLaneCouldNotConfirmAccessSaysToOpenCmux() throws {
+        try refusedStart("chief.access_unconfirmed", look: "start-chief-unconfirmed", quiet: false, says: Self.chiefUnconfirmed)
+    }
+
     // MARK: A message in a chat
 
     @MainActor func testMessageOnAMacThisIPhoneWasRemovedFromSaysSo() throws {
@@ -81,6 +88,10 @@ final class MacRefusalCopyUITests: XCTestCase {
 
     @MainActor func testMessageAnOlderCmuxRunningChiefRefusesSaysSo() throws {
         try refusedMessage("chief.owner_outdated", look: "chat-chief-owner-outdated", says: Self.chiefOwnerOutdated)
+    }
+
+    @MainActor func testMessageChiefsLaneCouldNotConfirmAccessSaysToOpenCmux() throws {
+        try refusedMessage("chief.access_unconfirmed", look: "chat-chief-unconfirmed", says: Self.chiefUnconfirmed)
     }
 
     @MainActor func testMessageOnAReplacedCredentialWaitsReconnectingAndGoes() throws {
