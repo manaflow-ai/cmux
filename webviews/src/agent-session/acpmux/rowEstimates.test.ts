@@ -772,18 +772,22 @@ const questionAsk = (count: number, description?: string): AcpmuxRow =>
     },
   });
 
-test("permission estimates use the grid frame and reserve a command preview only when drawn", () => {
+test("permission estimates use the grid frame and reserve a command well only when drawn", () => {
   const plain = heightsOf([permissionAsk()])[0]!;
-  // The ask Surface (#51793, permissions/cardHeight.ts): 16px padding all round, the 18px title, then the 28px button
-  // row as a sibling 8px under it.
-  expect(plain).toBeCloseTo(16 + 18 + 8 + 28 + 16);
+  // The ask Surface (#51793, permissions/cardHeight.ts), Unified C2: 12px padding over and under, the 18px
+  // title, then the 28px button row as a sibling 8px under it.
+  expect(plain).toBeCloseTo(12 + 18 + 8 + 28 + 12);
   const command = heightsOf([permissionAsk({ command: "pwd" })])[0]!;
-  // The command, a sibling 8px apart: the preview's 8px insets around one 12px/1.5 line.
-  expect(command - plain).toBeCloseTo(8 + 8 + 12 * 1.5 + 8);
+  // The command's well, a sibling 8px apart: 8px insets around one 18px line.
+  expect(command - plain).toBeCloseTo(8 + 8 + 18 + 8);
+  // A long command fills the well's 136px and scrolls.
+  const long = heightsOf([permissionAsk({ command: Array(40).fill("echo step").join("\n") })])[0]!;
+  expect(long - plain).toBeCloseTo(8 + 136);
+  // No scope line: the target is the title's hover.
   const scope = heightsOf([permissionAsk({ scope: { kind: "directory", value: "/project" } })])[0]!;
-  expect(scope - plain).toBeCloseTo(8 + 11 * 1.3);
+  expect(scope).toBeCloseTo(plain);
   const both = heightsOf([permissionAsk({ command: "pwd", scope: { kind: "directory", value: "/project" } })])[0]!;
-  expect(both - plain).toBeCloseTo(8 + 8 + 12 * 1.5 + 8 + 8 + 11 * 1.3);
+  expect(both).toBeCloseTo(command);
 });
 
 test("the first layout reserves every question option before placing the reply below", () => {
@@ -846,27 +850,22 @@ test("a next-step answer whose label wraps reserves its lines", () => {
 
 // A tagged ask's card is the same in every pane (NextStepCard.tsx), so one estimate holds; its recap,
 // a cut question's Show more, the recap box alone and the answered card are each reserved as drawn.
-test("a next-step card reserves its recap, Show more, the recap box alone and its answered form", () => {
+test("a next-step card reserves Show more and its answered form, and a card with no question nothing", () => {
   const row = (ask: object, extra: object = {}) =>
     ({ id: "next", version: 1, at: 0, kind: "nextStep", nextStep: { ask, ...extra } }) as unknown as AcpmuxRow;
   const height = (r: AcpmuxRow, width = 480) => layoutConversation([r], width).heights[0]!;
   const base = { tag: "wrap_up", question: "Ship it?", options: [{ label: "Yes" }, { label: "Not now" }] };
-  const recap = "Moved the composer settings into one page and kept every key.";
-  // The recap: 2 px over it, its line, 8 px under it.
-  expect(height(row({ ...base, recap }))).toBeCloseTo(height(row(base)) + 2 + 18 + 8);
   // A question past 8 lines adds Show more: its 14 px caption line, 4 px tucked up, 8 px under.
   const long = "word ".repeat(400);
   const longer = "word ".repeat(800);
   expect(height(row({ ...base, question: longer }))).toBe(height(row({ ...base, question: long })));
   expect(height(row({ ...base, question: long })) - height(row(base))).toBeCloseTo(7 * 20 + -4 + 14 + 8);
-  // The recap alone: its box, 12 px over and under and the hairline, no card.
-  const alone = height(row({ tag: "wrap_up", recap, question: "", options: [] }));
-  expect(alone).toBeLessThan(height(row(base)));
+  // No question: the card draws nothing (NextStepCard.tsx), so it reserves less than a card.
+  expect(height(row({ tag: "wrap_up", question: "", options: [] }))).toBeLessThan(height(row(base)));
   // Answered: 12 px over and under, the question, 2 px, the answer, all on body lines.
   const answered = height(row(base, { answer: "Yes" }));
   const superseded = height(row(base, { superseded: true }));
   expect(answered - superseded).toBeCloseTo(2 + 18);
-  expect(height(row({ ...base, recap }, { answer: "Yes" })) - answered).toBeCloseTo(18 + 16);
 });
 
 test("narrow permission action rows and two-line commands reserve their extra height", () => {

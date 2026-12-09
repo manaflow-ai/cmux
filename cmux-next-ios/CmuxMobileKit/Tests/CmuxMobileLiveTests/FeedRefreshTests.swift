@@ -46,6 +46,7 @@ final class WatchReply: @unchecked Sendable {
         await hub.bind(try await Self.mac(watch).openChannel(service: "acpmux", args: [:]))
         let store = FeedStore(items: [])
         let feed = LiveFeed(store: store, hub: hub, place: { _ in nil })
+        feed.cardsOverride = true // turn cards are this test's subject; FeedGate hides them by default (#73886)
         store.actions = feed
 
         await store.refresh()
@@ -88,6 +89,7 @@ final class WatchReply: @unchecked Sendable {
 
         let store = FeedStore(items: [])
         let feed = LiveFeed(store: store, hub: hub, place: { _ in nil })
+        feed.cardsOverride = true // turn cards are this test's subject; FeedGate hides them by default (#73886)
         store.actions = feed
         await store.refresh()
         #expect(store.refreshError == nil)
@@ -102,6 +104,7 @@ final class WatchReply: @unchecked Sendable {
         let hub = AcpmuxHub()
         await hub.bind(try await Self.mac(watch).openChannel(service: "acpmux", args: [:]))
         let feed = LiveFeed(store: store, hub: hub, place: { _ in nil })
+        feed.cardsOverride = true // turn cards are this test's subject; FeedGate hides them by default (#73886)
         store.actions = feed
         var reconnects = 0
         await store.retry { reconnects += 1 }
@@ -114,6 +117,7 @@ final class WatchReply: @unchecked Sendable {
         let store = FeedStore(items: [])
         let hub = AcpmuxHub()
         let feed = LiveFeed(store: store, hub: hub, place: { _ in nil })
+        feed.cardsOverride = true // turn cards are this test's subject; FeedGate hides them by default (#73886)
         store.actions = feed
         await store.refresh()
         #expect(store.refreshError != nil)
@@ -142,7 +146,9 @@ final class WatchReply: @unchecked Sendable {
     @Test func refreshWithNoMacFailsVisibly() async {
         let store = FeedStore(items: [])
         await store.refresh()
-        #expect(store.refreshError == FeedStore.notConnectedMessage)
+        // A refresh sends nothing, so it never says "Nothing was sent" (I37).
+        #expect(store.refreshError == FeedStore.notConnectedRefreshMessage)
+        #expect(store.refreshError?.contains("Nothing was sent") == false)
         store.clearRefreshError()
         #expect(store.refreshError == nil)
     }

@@ -18,7 +18,7 @@
   "appearance.background": "none",
   "appearance.backgroundBlur": "none",
   "appearance.glassTransparency": 0,
-  "appearance.chromeStyle": "blocks",
+  "appearance.chromeStyle": "shell",
 
   // Gray chrome around the panes, with a thick edge.
   "appearance.sidebarSurface": "separate",

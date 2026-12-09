@@ -22,11 +22,12 @@ public struct CloudProxyLoopbackOpener: LoopbackTunnelOpening {
     /// - Parameters:
     ///   - proxyPort: The local proxy port returned by `cloud.browser.open`.
     ///   - credential: The per-route HMAC credential returned by `cloud.browser.open`.
-    ///   - handshakeTimeout: The maximum time to wait for the proxy's CONNECT response.
+    ///   - handshakeTimeout: The maximum time to wait for the proxy's CONNECT response. The proxy answers once the
+    ///     machine's port is open, and a paused machine wakes first (12 s measured), so this is not a local handshake.
     public init(
         proxyPort: UInt16,
         credential: ProxyCredential,
-        handshakeTimeout: Duration = .seconds(10)
+        handshakeTimeout: Duration = .seconds(60)
     ) {
         self.init(
             proxyPort: proxyPort,
@@ -55,7 +56,7 @@ public struct CloudProxyLoopbackOpener: LoopbackTunnelOpening {
 
     public func openTunnel(host: String, port: UInt16) async throws(LoopbackTunnelFailure) -> any LoopbackTunnel {
         guard let endpointPort = NWEndpoint.Port(rawValue: proxyPort) else {
-            throw .unavailable("Cloud browser proxy unavailable")
+            throw .linkDown
         }
         let tcp = NWProtocolTCP.Options()
         tcp.connectionTimeout = 15
@@ -64,22 +65,27 @@ public struct CloudProxyLoopbackOpener: LoopbackTunnelOpening {
         do {
             return try await withTaskCancellationHandler {
                 guard await connection.ready(on: queue) else {
-                    throw LoopbackTunnelFailure.unavailable("Cloud browser proxy unavailable")
+                    // Nothing listens on the proxy's port: the bridge's proxy process ended. The machine may be fine.
+                    throw LoopbackTunnelFailure.linkDown
                 }
-                let authority = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]:\(port)" : "\(host):\(port)"
+                let bracketed: Bool = host.contains(":") && !host.hasPrefix("[")
+                let authority: String = bracketed ? "[\(host)]:\(port)" : "\(host):\(port)"
                 let nonce = ProxyCredential.randomToken(bytes: 32)
                 let clientProof = Self.authenticationCode(
                     secret: credential.password,
                     message: "cmux-client-v1\n\(nonce)\n\(authority)"
                 )
-                let request = Data((
-                    "CONNECT \(authority) HTTP/1.1\r\n"
-                        + "Host: \(authority)\r\n"
-                        + "Proxy-Authorization: CMUX \(credential.username):\(nonce):\(clientProof)\r\n"
-                        + "Connection: close\r\n\r\n"
-                ).utf8)
+                var requestText: String = "CONNECT \(authority) HTTP/1.1\r\n"
+                requestText += "Host: \(authority)\r\n"
+                requestText += "Proxy-Authorization: CMUX \(credential.username):\(nonce):\(clientProof)\r\n"
+                requestText += "Connection: close\r\n\r\n"
+                let request = Data(requestText.utf8)
                 try await connection.sendAll(request)
                 let (head, rest) = try await handshakeResponse(from: connection)
+                if let failure = Self.refusal(head) {
+                    connection.cancel()
+                    throw failure
+                }
                 guard Self.isEstablished(head), Self.hasValidServerProof(
                     head,
                     secret: credential.password,
@@ -110,7 +116,7 @@ public struct CloudProxyLoopbackOpener: LoopbackTunnelOpening {
                     // wakeup-allow: this is the handshake's one-shot deadline, not polling or settling.
                     try await sleep(handshakeTimeout)
                     connection.cancel()
-                    throw LoopbackTunnelFailure.other("Cloud browser proxy handshake timed out")
+                    throw LoopbackTunnelFailure.unavailable("Cloud browser proxy did not answer in time")
                 }
                 defer { group.cancelAll() }
                 guard let response = try await group.next() else {
@@ -139,6 +145,27 @@ public struct CloudProxyLoopbackOpener: LoopbackTunnelOpening {
             if complete { break }
         }
         throw LoopbackTunnelFailure.other("Cloud browser proxy returned an invalid response")
+    }
+
+    /// Why the proxy says the tunnel did not open, from its `X-Cmux-Reason` on a `502` (cloud-ts
+    /// apps/cmux-bridge/src/browser.ts): `refused` is a port nothing listens on, `unreachable` a machine or control
+    /// plane that did not answer, `unsupported` a machine that carries only its own ports, `not-found` a name the
+    /// machine's resolver does not know, `forbidden` an address a tunnel may not end at. Nil for an established
+    /// tunnel and for an answer that names no reason.
+    static func refusal(_ head: Data) -> LoopbackTunnelFailure? {
+        guard !isEstablished(head), let text = String(data: head, encoding: .utf8) else { return nil }
+        let reason = text.components(separatedBy: "\r\n").dropFirst().lazy.compactMap { line -> String? in
+            guard let separator = line.firstIndex(of: ":"), line[..<separator].lowercased() == "x-cmux-reason" else { return nil }
+            return line[line.index(after: separator)...].trimmingCharacters(in: .whitespaces).lowercased()
+        }.first
+        switch reason {
+        case "refused": return .refused
+        case "unreachable": return .unavailable("Cloud machine did not answer")
+        case "unsupported": return .unsupported
+        case "not-found": return .other("The machine found no address for that name")
+        case "forbidden": return .portNotAllowed
+        default: return nil
+        }
     }
 
     private static func isEstablished(_ head: Data) -> Bool {

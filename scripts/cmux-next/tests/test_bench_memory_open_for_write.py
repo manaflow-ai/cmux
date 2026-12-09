@@ -8,7 +8,9 @@ and `/tmp/acpmux-<uid>`, and lists the regular files each process holds open for
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
+import io
 import os
 import sys
 import tempfile
@@ -70,6 +72,34 @@ class Roots(unittest.TestCase):
             # The scratch, or a root above it (a TMPDIR under /tmp/acpmux-<uid>), is walked: TMPDIR's files too.
             self.assertTrue(any(real == root or real.startswith(root + os.sep) for root in roots), roots)
             self.assertNotIn(os.path.realpath(home), roots)  # nested in the scratch: walked once
+
+
+class DaemonLogs(unittest.TestCase):
+    def test_archives_the_sampled_dev_daemon_logs_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scratch = root / "scratch" / "home"
+            saved = root / "real-home" / "Library" / "Application Support" / "cmux-next" / "tags" / "bench" / "tui"
+            scratch_log = scratch / ".acpmux" / "daemon.log"
+            app_log = root / "real-home" / ".acpmux" / "builds" / "bench" / "daemon.log"
+            chief_log = root / "real-home" / ".cmux" / "chief" / "isolated" / "bench" / "acpmux" / "daemon.log"
+            shared_log = root / "real-home" / ".acpmux" / "daemon.log"
+            for path in (scratch_log, app_log, chief_log, shared_log):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"{path.parent.name} woke cause=test\n")
+            sample = {"files_written": {"open_for_write": {
+                "acpmux-daemon": [str(p) for p in (scratch_log, app_log, chief_log, shared_log)],
+            }}}
+            out = root / "report.json"
+            printed = io.StringIO()
+            with mock.patch.object(bm, "STORE_HOME", str(scratch)), \
+                    mock.patch.object(bm, "saved_state_dir", return_value=str(saved)), \
+                    mock.patch("pwd.getpwuid", return_value=mock.Mock(pw_dir=str(root / "real-home"))), \
+                    contextlib.redirect_stdout(printed):
+                bm.keep_daemon_logs("unimportant.app", str(out), samples=[sample, sample])
+            archived = [p.read_text() for p in (root / "acpmux-logs").iterdir()]
+            self.assertCountEqual(archived, [p.read_text() for p in (scratch_log, app_log, chief_log)])
+            self.assertIn('"woke": 3', printed.getvalue())
 
 
 class RewrittenInPlace(unittest.TestCase):

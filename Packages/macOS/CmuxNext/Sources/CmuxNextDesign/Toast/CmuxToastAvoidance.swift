@@ -101,7 +101,7 @@ public final class CmuxToastAvoidance {
     ///
     /// Toasts are app-level: one toast, bottom-center of the window, at one height whatever the panes and the
     /// sidebar do (Leo 2026-11-21, on the selection hint over a terminal: "it's also affected by layout. which
-    /// makes it shift. which makes it shit"; 2026-12-01: "didnt we say we wanted it in teh center of the app at
+    /// makes it shift. which makes it stuff"; 2026-12-01: "didnt we say we wanted it in teh center of the app at
     /// the bottom? or did we want it specifically per pane?"). So the floor reads only how tall the views at the
     /// window's foot stand (a chat's composer at its pane's bottom), not where they sit across the window, and
     /// never a view that starts above the toast's band there (``footBand``): a New Tab composer card centered

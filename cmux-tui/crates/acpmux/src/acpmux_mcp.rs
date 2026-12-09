@@ -104,6 +104,8 @@ mod machine;
 mod machine_preview;
 #[path = "acpmux_mcp_machine_request.rs"]
 mod machine_request;
+#[path = "acpmux_mcp_machine_resize.rs"]
+mod machine_resize;
 #[path = "acpmux_mcp_race.rs"]
 mod race;
 #[path = "acpmux_mcp_send.rs"]
@@ -118,6 +120,8 @@ mod start;
 mod watch;
 #[path = "acpmux_mcp_who_else.rs"]
 mod who_else;
+#[path = "acpmux_mcp_worktree.rs"]
+mod worktree;
 #[path = "acpmux_mcp_wrap_up.rs"]
 mod wrap_up;
 /// The box a wrap-up call draws, built from the call's own input (`code_mode.rs` records it as a
@@ -145,8 +149,10 @@ pub(crate) fn tools() -> Value {
         list.extend(control::tools());
         list.extend(machine::tools());
         list.push(machine_request::tool());
+        list.push(machine_resize::tool());
         list.push(keep_warm::tool());
         list.push(machine_preview::tool());
+        list.push(worktree::tool());
         for tool in list.iter_mut() {
             let named = tool.get("name").and_then(Value::as_str);
             if named.is_some_and(|n| ALWAYS_LOADED.contains(&n)) {
@@ -461,6 +467,9 @@ fn served_with(
                 if name == pr::NAME {
                     return pr::call(&daemon, &session, &args).await;
                 }
+                if name == worktree::NAME {
+                    return worktree::call(&daemon, &session, &args).await;
+                }
                 if name == pr::WAIT_NAME {
                     return pr::wait(&daemon, &session, &args).await;
                 }
@@ -546,6 +555,7 @@ async fn call_as(daemon: &Arc<Client>, params: &Value, sub: Option<&Value>) -> V
         name if race::TOOLS.contains(&name) => race::call(daemon, name, &args).await,
         name if machine::TOOLS.contains(&name) => machine::call(daemon, name, &args).await,
         machine_request::NAME => machine_request::call(&args).await,
+        machine_resize::NAME => machine_resize::call(daemon, &args).await,
         keep_warm::NAME => keep_warm::call(&args).await,
         machine_preview::NAME => machine_preview::call(&args).await,
         "last" => {

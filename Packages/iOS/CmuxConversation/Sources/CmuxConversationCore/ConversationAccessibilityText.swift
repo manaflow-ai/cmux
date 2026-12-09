@@ -26,17 +26,33 @@ public enum ConversationAccessibilityText {
         } else if let senderName, !senderName.isEmpty {
             parts.append(senderName)
         }
-        let images = message.attachments.filter { $0.kind == .image }.count
-        if images == 1 {
-            parts.append(String(localized: "conversation.ax.photo", defaultValue: "Photo", bundle: .module))
-        } else if images > 1 {
-            parts.append(String(format: String(localized: "conversation.ax.photos", defaultValue: "%d photos", bundle: .module), images))
+        // In the bubble's order (``ConversationMessage/bubbleParts``): the words, then what they carry.
+        for part in message.bubbleParts {
+            switch part {
+            case .text:
+                let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { parts.append(text) }
+            case .media:
+                let images = message.attachments.filter { $0.kind == .image }.count
+                if images == 1 {
+                    parts.append(String(localized: "conversation.ax.photo", defaultValue: "Photo", bundle: .module))
+                } else if images > 1 {
+                    parts.append(String(format: String(localized: "conversation.ax.photos", defaultValue: "%d photos", bundle: .module), images))
+                }
+                let videos = message.videoAttachments
+                if videos.count == 1 {
+                    let clock = videos[0].video?.clock
+                    parts.append(clock.map { String(format: String(localized: "conversation.ax.videoLength", defaultValue: "Video, %@", bundle: .module), $0) }
+                        ?? String(localized: "conversation.ax.video", defaultValue: "Video", bundle: .module))
+                } else if videos.count > 1 {
+                    parts.append(String(format: String(localized: "conversation.ax.videos", defaultValue: "%d videos", bundle: .module), videos.count))
+                }
+            case .files:
+                for file in message.fileAttachments.compactMap(\.file) {
+                    parts.append(String(format: String(localized: "conversation.ax.file", defaultValue: "Attachment, %@, %@", bundle: .module), file.name, file.formattedSize))
+                }
+            }
         }
-        for file in message.fileAttachments.compactMap(\.file) {
-            parts.append(String(format: String(localized: "conversation.ax.file", defaultValue: "Attachment, %@, %@", bundle: .module), file.name, file.formattedSize))
-        }
-        let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty { parts.append(text) }
         for mark in message.reactions {
             parts.append(reactionPhrase(mark.reaction, by: reactorName(mark.participantID)))
         }
@@ -100,7 +116,6 @@ public enum ConversationAccessibilityText {
     public static var editAction: String { String(localized: "conversation.ax.action.edit", defaultValue: "Edit", bundle: .module) }
     public static var undoSendAction: String { String(localized: "conversation.ax.action.undoSend", defaultValue: "Undo Send", bundle: .module) }
     public static var deleteAction: String { String(localized: "conversation.ax.action.delete", defaultValue: "Delete", bundle: .module) }
-    // retry-prompt-ok: re-sends a failed message
     public static var tryAgainAction: String { String(localized: "conversation.ax.action.tryAgain", defaultValue: "Try Again", bundle: .module) }
     public static var copiedAnnouncement: String { String(localized: "conversation.ax.copied", defaultValue: "Message copied", bundle: .module) }
     public static var sendFailure: String { String(localized: "conversation.ax.sendFailure", defaultValue: "Send failure", bundle: .module) }

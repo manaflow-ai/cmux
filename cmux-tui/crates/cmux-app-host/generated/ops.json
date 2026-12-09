@@ -176,6 +176,8 @@
     "diffs.toggle_layout",
     "dm.open",
     "domain.list",
+    "effect.shake",
+    "effect.sparks",
     "feed.adopt",
     "feed.adopt.cancel",
     "feed.answer",

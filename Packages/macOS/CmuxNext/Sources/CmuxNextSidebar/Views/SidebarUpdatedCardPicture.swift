@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 
 /// The Updated card's last settled picture, kept for the next launch: the card draws it in its first frame
@@ -51,10 +52,15 @@ struct SidebarUpdatedCardPicture {
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
-    /// Keeps `image` as the picture of `key`.
+    /// Keeps `image` as the picture of `key`, encoded on the calling thread (tests; the card encodes off the main
+    /// thread and keeps the bytes with ``save(png:for:)``).
     func save(_ image: CGImage, for key: Key) {
-        // main-actor-ok(NSBitmapImageRep): one PNG of the card (tens of KB) once per settled look per run, from an AppKit image rep.
-        guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
+        guard let png = image.pngData() else { return }
+        save(png: png, for: key)
+    }
+
+    /// Keeps `png` (the card's picture, encoded with `CGImage.pngDataOffMain()`) as the picture of `key`.
+    func save(png: Data, for key: Key) {
         defaults.set(["key": key.text, "png": png], forKey: Self.defaultsKey)
     }
 }

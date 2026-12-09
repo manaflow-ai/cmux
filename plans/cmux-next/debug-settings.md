@@ -82,6 +82,53 @@ never calls it keeps the inert store (every read one atomic load). What a
   `LayoutTunables`, `TabTunables`, `SidebarTunables`, `DragTunables`.
   A new tunable is one declaration in its module plus its list.
 
+## Variants
+
+Aziz, 2026-12-02: parallel lanes ship into one combined DEV build, and where two
+lanes implement the same thing differently the person must switch between them
+at runtime, from the app and from the CLI, without relaunching where possible.
+
+- `VariantSwitch` (CmuxNextDesignTokens `Tunables/VariantSwitch.swift`): a
+  dotted name (`motion.splitInset`), two or more named variants with a title
+  each, a default, help, and a read cadence. It is a choice tunable keyed
+  `variants.<name>` in the Variants section, first in the sidebar, so it gets
+  the store, the file, the gate and the window above with no code of its own.
+  Release and RC always run the default.
+- Registry: `VariantSwitch+Registry.swift`. A lane adds one `public static let`
+  and one line in `all`, each on its own line in name order, so two lanes do not
+  touch the same line. `VariantSwitch.problems(in:)` (VariantSwitchTests) refuses
+  a duplicate or badly formed name, fewer than two variants, a repeated or
+  spaced variant, and a default that is not a variant. No placeholder switch
+  ships; remove a switch and the losing code once the person picks.
+
+  ```swift
+  public static let splitInset = VariantSwitch("motion.splitInset", default: "a",
+      ("a", "6 pt inset (lane split-inset)"), ("b", "Flush (lane split-flush)"),
+      help: "The gap around a new split pane while it animates in.")
+  // in `all`:  .splitInset,
+  // call site: let inset: CGFloat = VariantSwitch.splitInset.current == "b" ? 0 : 6
+  ```
+
+- Reads: `current` is the override, else the default, read where the call site
+  decides, so a change applies at the next read; in a tracked scope (a view, an
+  `ObservationStream`) the change is pushed. A switch read once while the app
+  starts declares `readCadence: .launch` and reads `settledCurrent`; Debug
+  Settings says "Needs a relaunch" on its row (the window, and the page through
+  the row's `relaunch_text`) and the CLI says so too (`applies: false`). A React
+  page has no direct read yet: its Swift host pushes the variant, as
+  `AgentPaneTunables` does for agent pages. The daemon cannot read switches
+  (the store is client-side only, above).
+- UI: Debug Settings > Variants, opened from Settings > Development (its Open
+  Debug Settings button, DEV and NIGHTLY), the palette's Debug: Open Debug
+  Settings, or `cmux debug variants open`.
+- CLI, DEV builds (the `debug.tunables` method; it refuses any other build
+  before sending anything): `cmux debug variants` lists every switch with the
+  variant in force, the default, each variant's title and a relaunch note;
+  `cmux debug variants set <name> <variant>` checks the switch and variant first
+  and writes nothing on a typo; `reset <name>`, `reset --all`, `open`;
+  `--json` prints the app's rows. `debug.tunables` rows of a choice now carry
+  `options` and `help` for this.
+
 ## Window
 
 `DebugSettingsWindowController` (CmuxNextSettingsWindow): the Settings

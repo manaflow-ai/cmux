@@ -59,7 +59,7 @@ rm -rf "$out" && mkdir -p "$out"
 sel="$suite"
 if [[ -n "$only" ]]; then
   sel=""
-  IFS=',' read -r -a methods <<< "$only"
+  IFS=',' read -r -a methods < <(printf '%s\n' "$only")
   for m in "${methods[@]}"; do sel="${sel:+$sel,}$suite/$m"; done
 fi
 

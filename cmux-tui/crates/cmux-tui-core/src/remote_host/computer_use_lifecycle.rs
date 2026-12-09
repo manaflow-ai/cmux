@@ -40,6 +40,25 @@ impl RemoteHostSupervisor {
     }
 }
 
+impl RemoteHostSupervisor {
+    /// Sends `method` (`session/idle` or `session/end`) for `session` to the
+    /// worker of a host that already runs, on a thread of its own: the
+    /// reaper's, for a session whose owner is gone (computer_use_reaper.rs).
+    /// Never starts cmux Remote.
+    pub(crate) fn tell_computer_use(&self, method: &'static str, session: String) {
+        let inner = Arc::clone(&self.inner);
+        let _ = std::thread::Builder::new().name("cu-reap".into()).spawn(move || {
+            let Some(endpoint) = running_endpoint(&inner) else { return };
+            let request = json!({"id": 1, "method": method, "session": session});
+            if let Err(error) =
+                cmux_computer_use::client::request(&endpoint.0, &endpoint.1, &request)
+            {
+                eprintln!("cmux-tui: Computer Use: {method} {session}: {error}");
+            }
+        });
+    }
+}
+
 /// The worker's socket and secret, from a host that already runs (never
 /// starts one). Never call it on the host's reader thread.
 fn running_endpoint(inner: &Inner) -> Option<(String, String)> {

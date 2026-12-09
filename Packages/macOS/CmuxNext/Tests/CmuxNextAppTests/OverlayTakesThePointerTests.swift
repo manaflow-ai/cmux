@@ -13,7 +13,7 @@ import Testing
 /// Two holes, both seen live on cmux-lawrence-2 at b74f460:
 /// - over a page, the divider's mouse-catcher panel was ordered above the overlay panel, so it took the pointer;
 /// - with no page, the pane under the toast still followed the pointer (its cursor, its moves).
-@MainActor @Suite(.serialized, .closesItsWindows) struct OverlayTakesThePointerTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct OverlayTakesThePointerTests {
     /// Pane content that records what the screen's pointer tracking tells it.
     final class FollowingPane: NSView, PanePointerFollowing {
         var heard: [String] = []

@@ -11,12 +11,16 @@
 #![cfg(unix)]
 
 pub mod client;
+pub mod error_code;
 pub mod holder;
 pub mod link;
 pub mod pty;
 pub mod ring;
 pub mod suspend;
 pub mod wire;
+
+pub use link::spawn_found_no_free_pty;
+pub use pty::TEST_OPENPTY_FAILURES_ENV;
 
 use std::io::{self, BufRead, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -192,13 +196,11 @@ pub const TOKEN_FILE_ENV: &str = "CMUX_HOLDER_TOKEN_FILE";
 pub const UNADOPTABLE_GRACE_ENV: &str = "CMUX_HOLDER_UNADOPTABLE_GRACE_MS";
 
 /// How long a holder or terminal host goes with no daemon before it ends its
-/// terminals in every build, normal installs included: no cmux has shown
-/// them for a week, so no daemon will adopt them again (a renamed tag's or
-/// a deleted build's). A running daemon stays linked, so this never ends a
-/// terminal of a running cmux, and quitting or updating for less than a
-/// week keeps every terminal. Leo, 2026-11-09, on 35 terminal processes,
-/// some weeks old: "well those need to get auto cleaned up...".
-pub const ABANDONED_GRACE: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+/// terminals in every build, normal installs included. A replacement daemon
+/// has this bounded window to adopt them after their owner dies. A running
+/// daemon stays linked, so active terminals are unaffected. Leo, 2026-11-21:
+/// dead owners must not leave terminal hosts behind for days.
+pub const ABANDONED_GRACE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// The orphan grace of a holder: [`ORPHAN_GRACE_ENV`] when set, at most
 /// [`ABANDONED_GRACE`].

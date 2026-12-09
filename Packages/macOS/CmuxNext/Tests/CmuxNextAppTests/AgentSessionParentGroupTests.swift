@@ -9,7 +9,7 @@ import Testing
 /// An agent that opens a session's workspace without `group` (`cmux agent open SESSION`,
 /// `cmux agents chat new`, the MCP `app_agent_open`) puts it in its own chat's sidebar group,
 /// right below its own row, instead of wherever the window happens to show (Leo, 2026-10-30:
-/// "there are still hundreds of random ass sessions that i have 0 clue what are for plus you
+/// "there are still hundreds of random bad sessions that i have 0 clue what are for plus you
 /// didnt do these groups well"). A `group`, a person's open, or a loose parent keeps Cmd-N's placement.
 @MainActor @Suite(.serialized)
 struct AgentSessionParentGroupTests {

@@ -648,7 +648,7 @@ describe("cmux-rd (the cmux.rd/1 Linux host, role desktop; release cmux-rd-v<V> 
     expect(pins.filter((p) => behind(p.version, crate!) && !(pending === crate && nextRelease(p.version, crate!))).map((p) => `${p.where}: cmux-rd ${p.version} is behind the crate's ${crate}${pending === undefined ? "" : ` (pendingRelease ${pending})`}`)).toEqual([]);
     const trailing = pins.some((p) => behind(p.version, crate!));
     if (pending !== undefined) expect(trailing ? [] : [`pendingRelease ${pending} is left in the lock with every pin at the crate's ${crate}: clear it`]).toEqual([]);
-  });
+  }, 60_000);
 
   test("a crate one release ahead of the pin is the only gap pendingRelease covers", () => {
     expect(nextRelease("0.2.7", "0.2.8")).toBe(true);

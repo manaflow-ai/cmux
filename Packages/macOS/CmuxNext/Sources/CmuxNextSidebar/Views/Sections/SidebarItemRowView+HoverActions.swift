@@ -11,7 +11,7 @@ import CmuxNextIcons
 extension SidebarItemRowView {
     /// Whether the controls show now.
     var showsHoverActions: Bool {
-        info.workspace != nil && (isHovered || showsMenu) && !isEditing && !style.isIconOnly && style != .favorite && style != .chip
+        info.workspace != nil && (isHovered || showsMenu) && !isEditing && !isRenaming && !style.isIconOnly && style != .favorite && style != .chip
     }
 
     /// Places the controls on hover and keeps the title and the trailing marks clear of them.
@@ -28,7 +28,7 @@ extension SidebarItemRowView {
         }
         let closes = shown && closable && hoverClose != nil
         hoverClose?.isHidden = !closes
-        // Last, shown or not: no two icons share a box (Leo 2026-11-22: "fucking overlapping icons"), whatever the
+        // Last, shown or not: no two icons share a box (Leo 2026-11-22: "overlapping icons"), whatever the
         // alphas below say.
         defer { clearMarksMeetingIcons(keep: [hoverClose, hoverMore, hoverUnpin], marks: [rowBadge, badge, activity], fades: false) }
         if shown, hoverMore == nil, onMore != nil {
@@ -42,15 +42,17 @@ extension SidebarItemRowView {
         hoverMore?.showsMenu = shown && showsMenu
         // The hovered controls replace every trailing mark, in every case (Leo 2026-11-22: "in all cases, the
         // hovered buttons should just replace the other ones"): the dot, the spinner and the status mark
-        // all hide while the controls show, and none of them moves (no layout shift).
+        // all hide while the controls show, and none of them moves (no layout shift). An inline rename clears
+        // them too: its editor runs to the trailing column (`titleEditMaxX`).
+        let clears = shown || isRenaming
         if !isEditing {
-            rowBadge.alphaValue = shown ? 0 : 1
-            badge.alphaValue = shown ? 0 : 1
+            rowBadge.alphaValue = clears ? 0 : 1
+            badge.alphaValue = clears ? 0 : 1
         }
-        activity.alphaValue = shown ? 0 : 1
-        // Unpin shows beside the more button, read only while the controls show (a tile at rest asks nothing). A row
-        // drawn with its pin is pinned, whatever the pin predicate answers (Leo 2026-11-29: "you cant unpin right now").
-        let unpins = shown && hoverMore != nil && onUnpin != nil && (info.leadingPin || isPinned?() == true)
+        activity.alphaValue = clears ? 0 : 1
+        // Unpin shows beside the more button while the controls show, unless the leading pin is its own Unpin (one pin per
+        // row, Lucas 2026-12-01; `layoutPinToggle` runs first). A row drawn with its pin is pinned, whatever the predicate.
+        let unpins = shown && hoverMore != nil && onUnpin != nil && pinToggle?.button.isHidden != false && (info.leadingPin || isPinned?() == true)
         if unpins, hoverUnpin == nil {
             // Unpin is an action, so it draws the struck-through pin, never the filled pinned mark (`applyPin`).
             let button = SidebarIconButton.rowControl(icon: .browserToolbarUnpin, label: Strings.unpinWorkspace)

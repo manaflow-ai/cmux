@@ -37,9 +37,9 @@ use crate::cursor::CursorEvent;
 use crate::desktop::{Point, Rect};
 use crate::engine::set_key;
 
-/// The stream's long side in pixels: sharp in the expanded card, scaled
-/// down by the surface in the small one.
-pub const LONG_SIDE: u32 = 960;
+/// The stream's long side in pixels: sharp in the enlarged card on a Retina
+/// screen (up to 60% of the pane), scaled down by the surface in the small one.
+pub const LONG_SIDE: u32 = 1600;
 /// Frames per second at most; a still window sends none.
 pub const FPS: u32 = 12;
 /// The most cards kept; the oldest done ones go first.

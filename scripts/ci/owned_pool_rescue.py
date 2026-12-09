@@ -314,12 +314,6 @@ _POOL_READ_WHY = ("its secretless Linux jobs read vars.RUNNER_POOLS.linux (cmux#
                   "on a live Linux member; the queue janitor re-runs a job queued on a dead one, and no owned Mac is "
                   "involved for the rescue to move")
 UNRESCUED_WORKFLOW_PATHS = {
-    ".github/workflows/cloud-composer-journey.yml":
-        "takes no owned pool while Blacksmith macOS is on: pick-runner runs e2e_runner_pool.py with --owned 0 and "
-        "keeps only a Blacksmith macOS 26 label, because the journey job holds a Stack account pair; a re-run takes "
-        "the declared macos_26 pool, and the scheduled dispatcher on main starts the next run. With "
-        "CI_BLACKSMITH_MACOS off (note-350) the journey takes the owned side label, and its timeout clears a "
-        "stuck job for that next run",
     ".github/workflows/punch-pair-staging.yml":
         "a manual feat-cmux-next measurement (RFD 0223 rows 5 and 8, workflow_dispatch only, nothing gates on it): "
         "its one pair job takes the owned side label only while CI_BLACKSMITH_MACOS is off (note-350) and the "
@@ -330,14 +324,17 @@ UNRESCUED_WORKFLOW_PATHS = {
         "declared macos_26 pool, or the owned side label only while CI_BLACKSMITH_MACOS is off (note-350), so a "
         "stuck or refused job ends at its 90-minute timeout and the dispatcher re-dispatches it",
     ".github/workflows/first-user-journey-ios.yml":
-        "feat-cmux-next only (main's copy only dispatches it), nightly and manual, no pull request: the walk takes "
-        "the screenshots lane's pick (an owned simulator mini when CI_IOS_OWNED allows) on attempt 1 and "
-        "retry_runs_on (Blacksmith macOS) from attempt 2, so a stuck or refused job ends at its 75-minute timeout "
-        "and the next night's run or a person's re-run takes Blacksmith",
+        "feat-cmux-next only (main's copy only dispatches it), nightly and manual, no pull request: the walk asks "
+        "the CI controller for its own per-run grant label (cmux-<run>-<attempt>-mac with one simulator), which no "
+        "standing runner carries, so the controller's label bound (hq sched labels.go) re-runs a walk no Mac took",
     ".github/workflows/ios-reliability-matrix.yml":
         "feat-cmux-next only, with no copy on main to list in SIDE_WORKFLOW_PATHS yet: its phone cells take the kit "
         "lane's pick (an owned simulator mini) on attempt 1 and Blacksmith macOS 26 from attempt 2, so a stuck or "
         "refused job ends at its 60-minute timeout and a person's re-run lands on Blacksmith",
+    ".github/workflows/ios-beta-testflight.yml":
+        "dispatch only, by a person cutting a cmux β release candidate (rc/cnx-ios-builder, no copy on main): its "
+        "archive takes the picker's fleet Xcode 27 label or the signer's ephemeral Mac, so a stuck or refused "
+        "archive ends at its 90-minute timeout and the person re-runs the failed jobs or cuts the RC again",
     ".github/workflows/ios-review-gate.yml":
         "feat-cmux-next only: its reviewer-path legs take the review-gate lane's pick in plan (an owned simulator mini) on "
         "attempt 1 and Blacksmith macOS 26 from attempt 2, so a stuck or refused leg ends at its 120-minute timeout "
@@ -433,7 +430,7 @@ SIDE_WORKFLOW_PATHS = frozenset({
     ".github/workflows/terminal-hang-diagnostics.yml",
     ".github/workflows/test-feed-reply-providers.yml",  # feat-cmux-next only
     # feat-cmux-next's manual Cloud chat proof: both proof jobs take the owned gui pool on attempt 1 while
-    # CI_PR_POOL_OWNED is 1, and a re-run takes pick-proof-runner's Blacksmith label or the macos_26 pool.
+    # CI_PR_POOL_OWNED is 1, and a re-run takes the macos_26 pool.
     ".github/workflows/cloud-chat-proof.yml",
 })
 # Side workflows whose Mac jobs take an owned label on every attempt (feat-cmux-next only), so no

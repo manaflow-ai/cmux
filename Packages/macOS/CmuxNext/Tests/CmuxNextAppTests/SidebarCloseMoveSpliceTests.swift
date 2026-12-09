@@ -10,7 +10,7 @@ import Testing
 @MainActor @Suite(.serialized, .closesItsWindows) struct SidebarCloseMoveSpliceTests {
     typealias Insert = SidebarCreateInsertScalingTests
 
-    /// 10 loose rows, a group (node 10), a loose row (11), a done row (12).
+    /// 10 loose rows, a group (node 10), a loose row (11), a done row (12). Callers turn the Done fold on.
     static func extra() -> [SidebarNode] {
         let group = SidebarGroup(id: GroupID("ci-g"), name: "group", workspaces: [
             SidebarWorkspace(id: WorkspaceID("ci-g0"), title: "member 0"), SidebarWorkspace(id: WorkspaceID("ci-g1"), title: "member 1"),
@@ -69,7 +69,7 @@ import Testing
     @Test(arguments: [0, 1, 5, 9, 11])
     func aCloseShowsTheFullLayout(at index: Int) {
         for byComputer in [false, true] {
-            let h = Insert.make(10, extra: Self.extra(), groupsByComputer: byComputer)
+            let h = Insert.make(10, extra: Self.extra(), groupsByComputer: byComputer, foldsDone: true)
             defer { h.window.close() }
             var nodes = h.rows
             nodes.remove(at: index)
@@ -88,7 +88,7 @@ import Testing
     @Test(arguments: [(9, 0), (0, 9), (2, 10), (11, 3), (4, 10)])
     func aMoveShowsTheFullLayout(from: Int, to: Int) {
         for byComputer in [false, true] {
-            let h = Insert.make(10, extra: Self.extra(), groupsByComputer: byComputer)
+            let h = Insert.make(10, extra: Self.extra(), groupsByComputer: byComputer, foldsDone: true)
             defer { h.window.close() }
             var nodes = h.rows
             nodes.insert(nodes.remove(at: from), at: to)
@@ -143,7 +143,7 @@ import Testing
             WorkspaceID("ci-3"): WorkspaceID("ci-2"), WorkspaceID("ci-6"): WorkspaceID("ci-2"), WorkspaceID("ci-8"): WorkspaceID("ci-3"),
         ])
         for selects in [true, false] {
-            let h = Insert.make(10, extra: Self.extra())
+            let h = Insert.make(10, extra: Self.extra(), foldsDone: true)
             defer { h.window.close() }
             let counts = Insert.insert(h, at: index, selects: selects)
             let list = h.sidebar.list
@@ -170,11 +170,11 @@ import Testing
         let b = SidebarNode.workspace(SidebarWorkspace(id: WorkspaceID("b"), title: "b"))
         let c = SidebarNode.workspace(SidebarWorkspace(id: WorkspaceID("c"), title: "c"))
         let s = { (nodes: [SidebarNode]) in Insert.sections(nodes) }
-        #expect(SidebarSection.looseRemoval(from: s([a, b, c]), to: s([a, c]))?.node == 1)
-        #expect(SidebarSection.looseRemoval(from: s([a, b, c]), to: s([c])) == nil)
-        #expect(SidebarSection.looseMove(from: s([a, b, c]), to: s([c, a, b]))?.insertion.node == 0)
-        #expect(SidebarSection.looseMove(from: s([a, b, c]), to: s([b, c, a]))?.removal.node == 0)
-        #expect(SidebarSection.looseMove(from: s([a, b, c]), to: s([c, b, a])) == nil)
-        #expect(SidebarSection.looseMove(from: s([a, b, c]), to: s([a, b, c])) == nil)
+        #expect(SidebarSection.looseRemoval(.init(from: s([a, b, c]), to: s([a, c])))?.node == 1)
+        #expect(SidebarSection.looseRemoval(.init(from: s([a, b, c]), to: s([c]))) == nil)
+        #expect(SidebarSection.looseMove(.init(from: s([a, b, c]), to: s([c, a, b])))?.insertion.node == 0)
+        #expect(SidebarSection.looseMove(.init(from: s([a, b, c]), to: s([b, c, a])))?.removal.node == 0)
+        #expect(SidebarSection.looseMove(.init(from: s([a, b, c]), to: s([c, b, a]))) == nil)
+        #expect(SidebarSection.looseMove(.init(from: s([a, b, c]), to: s([a, b, c]))) == nil)
     }
 }

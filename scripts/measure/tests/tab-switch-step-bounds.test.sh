@@ -40,8 +40,8 @@ rc=$?
 set -e
 echo "$out" | sed 's/^/  | /'
 check "a step past its bound exits 3" test "$rc" = 3
-check "the line names the step and its bound" grep -q "^TSW step app-build ran past 3 s" <<<"$out"
-check "the line shows the step's log" grep -q "building the app" <<<"$out"
+check "the line names the step and its bound" grep -q "^TSW step app-build ran past 3 s" < <(printf '%s\n' "$out")
+check "the line shows the step's log" grep -q "building the app" < <(printf '%s\n' "$out")
 sleep_pid="$(cat "$tmp/hang.pid" 2>/dev/null || echo 0)"
 gone() { ! kill -0 "$sleep_pid" 2>/dev/null; }
 check "a process the step started is stopped too" gone
@@ -54,7 +54,7 @@ rc=$?
 set -e
 echo "$out" | sed 's/^/  | /'
 check "a quiet step that ends exits 0" test "$rc" = 0
-check "a quiet step prints its elapsed time and last log line" grep -Eq "^TSW step seeder: [0-9]+ s, last: compiling scale_home" <<<"$out"
+check "a quiet step prints its elapsed time and last log line" grep -Eq "^TSW step seeder: [0-9]+ s, last: compiling scale_home" < <(printf '%s\n' "$out")
 
 # 3. A step that fails keeps its own status, and --stream shows its output as it comes.
 set +e
@@ -63,7 +63,7 @@ rc=$?
 set -e
 echo "$out" | sed 's/^/  | /'
 check "a failed step keeps its status" test "$rc" = 1
-check "--stream shows the step's output" grep -q "^TSW-TABLE row" <<<"$out"
+check "--stream shows the step's output" grep -q "^TSW-TABLE row" < <(printf '%s\n' "$out")
 check "the log keeps the step's output" grep -q "TSW-TABLE row" "$tmp/bench.log"
 
 # 4. No long step writes only to a file of its own: each goes through tsw_step.

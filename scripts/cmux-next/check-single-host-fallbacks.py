@@ -249,9 +249,19 @@ SETTLED_READS = {"vars": 2, "inputs": 2, "needs": 4}
 # and attempt, which nothing but the one-job JIT runner the scheduler starts for that run carries (hq
 # tools/fleet-reconcilers/runner_pool.py scheduler_plan). It is never a single host, and its fallback is the
 # one owned label the same runs-on falls back to (cmux-linux; overflow is the scheduler relabeling, not a variable). Only this exact
-# form is settled; any other format() stays a finding.
+# form is settled; any other format() stays a finding. RFD 0106 steps 8/9: a job may also ask for its size beside it,
+# `fromJSON(format('["cmux-{0}-{1}-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g"]', github.run_id,
+# github.run_attempt))`; the size labels (cmux-size-<N>c, cmux-mem-<N>g, cmux-sim-<N>, cmux-disk-<N>g) are units the
+# controller's grant reads (hq build-fleet/internal/sched grant.go SizeOf), never a host.
+# A job may also name the warm family it keeps a tree for, "cmux-warm-<family>" (hq build-fleet/internal/sched
+# warm.go WarmLabelPrefix, family [a-z0-9][a-z0-9-]{0,39}): a preference for the Mac whose kept tree is nearest
+# the job's commit, never a host, and allowed only inside the grant label's array.
+GRANT_SIZE_LABEL = (r'"cmux-(?:size-[0-9]{1,2}c|mem-[0-9]{1,3}g|sim-[0-9]{1,2}|disk-[0-9]{1,4}g'
+                    r'|warm-[a-z0-9][a-z0-9-]{0,39})"')
 SCHEDULER_GRANT = re.compile(
-    r"format\(\s*'cmux-\{0\}-\{1\}-(?:linux|mac)'\s*,\s*github\.run_id\s*,\s*github\.run_attempt\s*\)")
+    r"format\(\s*'cmux-\{0\}-\{1\}-(?:linux|mac)'\s*,\s*github\.run_id\s*,\s*github\.run_attempt\s*\)"
+    r"|fromJSON\(\s*format\(\s*'\[\s*\"cmux-\{0\}-\{1\}-(?:linux|mac)\"(?:\s*,\s*" + GRANT_SIZE_LABEL + r")*\s*\]'"
+    r"\s*,\s*github\.run_id\s*,\s*github\.run_attempt\s*\)\s*\)")
 
 
 def _split_top(text: str, operator: str) -> list[str]:

@@ -1,8 +1,8 @@
 #if os(iOS)
-import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxSpinner
 import SwiftUI
+import UIKit
 
 /// Owns one `AgentChatStore` per agent tab so the chat, Home and Feed share
 /// session state (answering in the Feed updates the open chat). Live data
@@ -23,13 +23,7 @@ public final class AgentSessionDirectory {
         #if DEBUG
         if DeveloperOptions.mockContentEnabled {
             // Tabs made on the phone ("New session") start empty.
-            let mock = MockAgentSession(summary: summary, richFirstTurn: summary.harness == "claude", history: summary.name != "New session")
-            // `CMUX_MOBILE_MOCK_LINK`: the history comes as late as over that link.
-            if let link = MockLinkProfile.current {
-                var random = SystemRandomNumberGenerator()
-                return DelayedHistorySource(inner: mock, delay: link.historyDelay(using: &random))
-            }
-            return mock
+            return MockAgentSession(summary: summary, richFirstTurn: summary.harness == "claude", history: summary.name != "New session")
         }
         #endif
         return DisconnectedAgentSource(summary: summary)
@@ -53,6 +47,11 @@ public final class AgentSessionDirectory {
 
     @ObservationIgnored public var newChatDraft: NewChatDraft?
 
+    /// The composer's picker for a chat this phone opens before its Mac made it, with the Mac's
+    /// choices for `harness` (nil: the Mac's default agent) on Mac `macID`; nil when the app can't
+    /// read them (live data sets it).
+    @ObservationIgnored public var newChatPicker: (@MainActor (_ macID: String, _ harness: String?) -> NewChatPicker?)?
+
     /// The draft for the chat of workspace `id` (`resolve` maps a placeholder's id to the Mac's),
     /// taken once; nil when there is none for it, or it is too old.
     public func takeNewChatDraft(for id: String, now: Date = Date(), resolve: (String) -> String) -> String? {
@@ -74,11 +73,27 @@ public final class AgentSessionDirectory {
         macID.isEmpty ? id : "\(macID)\u{1}\(id)"
     }
 
+    /// Redials a Mac by id (the shell sets it to the live link's retry while signed in): a chat of a
+    /// known Mac takes it as its toast's Retry (``AgentChatStore/reconnect``), so its connection
+    /// line may show after the link's grace. Nil: no Retry, and the line waits the shared bound.
+    @ObservationIgnored public var reconnect: (@MainActor (String) -> Void)? {
+        didSet { for store in stores.values { wireReconnect(store, macID: store.summary.macID) } }
+    }
+
+    private func wireReconnect(_ store: AgentChatStore, macID: String) {
+        guard let reconnect, !macID.isEmpty else {
+            store.reconnect = nil
+            return
+        }
+        store.reconnect = { reconnect(macID) }
+    }
+
     public func store(for summary: AgentSessionSummary) -> AgentChatStore {
         _ = generation
         let key = Self.key(id: summary.id, macID: summary.macID)
         if let store = stores[key] { return store }
         let store = AgentChatStore(source: makeSource(summary))
+        wireReconnect(store, macID: summary.macID)
         // Kept for the tab while the person is elsewhere: it spills and answers memory warnings
         // on its own, as the chat on screen does.
         store.boundsMemoryOffScreen()
@@ -94,6 +109,13 @@ public final class AgentSessionDirectory {
         return stores[Self.key(id: id, macID: macID)]
     }
 
+    /// `store` is the tab's chat from now on (a tab this phone opened before its Mac made it).
+    public func adopt(_ store: AgentChatStore, id: String, macID: String = "") {
+        wireReconnect(store, macID: macID)
+        stores[Self.key(id: id, macID: macID)] = store
+        generation += 1
+    }
+
     /// Forgets the tab's store; the next `store(for:)` builds one from
     /// `makeSource` again (the tab's session changed on the Mac).
     public func invalidate(id: String, macID: String = "") {
@@ -104,7 +126,6 @@ public final class AgentSessionDirectory {
     /// Sign-out: no account's chats stay in memory (notification previews save `loadedStores`, and a
     /// later sign-in must not meet a store bound to the old account's link).
     public func removeAll() {
-        ChatReplayPlayer.forgetKept()
         guard !stores.isEmpty else { return }
         stores.removeAll()
         generation += 1
@@ -150,11 +171,11 @@ public struct AgentChatDestinationView: View {
         }
     }
     @State private var remembered = Remembered()
+    /// The chat's composer, held here so a close can keep what was typed (`closed`).
+    @State private var surface = AgentChatSurface()
+    @Environment(\.dismiss) private var dismiss
     /// The tab stayed missing on a connected Mac past the grace: it closed.
     @State private var confirmedClosed = false
-    /// The loading state's words wait out ``QuietStatusGate/threshold``: a cold open usually
-    /// lands first, with only the spinner shown (iOS release bar read-back, 2026-11-22, shot 14).
-    @State private var loadingWords = QuietStatusGate()
 
     private var current: (workspace: Workspace, tab: WorkspaceTab)? {
         guard let workspace = appStore.workspaces.first(where: { $0.id == destination.workspaceID }),
@@ -162,61 +183,48 @@ public struct AgentChatDestinationView: View {
         return (workspace, tab)
     }
 
-    /// The tab as this phone last saved it, while the live list does not hold it yet (a cold open
-    /// from a notification, a workspace past the first screen of cached rows): the chat draws its
-    /// kept turns at once instead of "Loading chat…". Leo, 2026-11-24: "holy shit this is a huge
-    /// problem in ios... wer need to chase all these placeholders doen and prevent them".
-    private var saved: (workspace: Workspace, tab: WorkspaceTab)? {
-        Self.savedTab(destination, in: appStore, loading: isLoading)
-    }
-
-    /// The saved copy of `destination`'s tab, read only while the list is still loading: once a
-    /// live list lacks the tab, the closed grace decides.
-    static func savedTab(_ destination: AgentChatDestination, in appStore: AppStore,
-                         loading: Bool) -> (workspace: Workspace, tab: WorkspaceTab)? {
-        guard loading, let workspace = appStore.savedWorkspace(appStore.resolvedWorkspaceID(destination.workspaceID)),
-              let tab = workspace.tabs.first(where: { $0.id == destination.tabID }) else { return nil }
-        return (workspace, tab)
-    }
-
     public var body: some View {
         let found = current
-        if let shown = remembered.shown(found ?? (remembered.found == nil ? saved : nil), closed: confirmedClosed) {
+        if let shown = remembered.shown(found, closed: confirmedClosed) {
             let mac = appStore.teams.flatMap(\.macs).first { $0.id == shown.workspace.macID }?.name ?? "Mac"
-            AgentChatScreen(store: AgentSessionDirectory.shared.store(workspace: shown.workspace, tab: shown.tab, macName: mac))
+            AgentChatScreen(store: AgentSessionDirectory.shared.store(workspace: shown.workspace, tab: shown.tab, macName: mac),
+                            surface: surface)
                 .onAppear { appStore.noteOpened(tabID: shown.tab.id, in: shown.workspace.id) }
                 .task(id: found == nil ? (linkUp(shown.workspace.macID) ? 2 : 1) : 0) {
+                    guard found == nil else { return }
+                    // The Mac said it closed the tab (`AppStore.noteClosed`): back at once, and say so.
+                    if let cause = appStore.closedTab(shown.tab.id, macID: shown.workspace.macID) {
+                        return closed(shown, mac: mac, reason: .closed(cause))
+                    }
                     // A reconnect can list the workspace without the tab for a few seconds: the chat
-                    // stays, and "Tab closed" shows only once the tab stays missing on a connected Mac.
-                    guard found == nil, linkUp(shown.workspace.macID) else { return }
+                    // stays, and goes back only once the tab stays missing on a connected Mac.
+                    guard linkUp(shown.workspace.macID) else { return }
                     try? await Task.sleep(for: .seconds(10))
-                    if !Task.isCancelled, current == nil, linkUp(shown.workspace.macID) { confirmedClosed = true }
+                    if !Task.isCancelled, current == nil, linkUp(shown.workspace.macID) { closed(shown, mac: mac, reason: .gone) }
                 }
         } else if isLoading {
-            // The workspaces are still on their way (a cold open from a notification) and this
-            // phone never saved this tab: the chat loads, it is not "closed".
-            VStack(spacing: 12) {
-                // placeholder-ok: the phone never saved this workspace or tab, so no turns can stand in
-                CmuxSpinner()
-                // Keeps its room while hidden, so the spinner never moves when it shows.
-                // placeholder-ok: never-saved tab only; a saved one draws its kept turns above
-                Text("Loading chat…")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .opacity(loadingWords.isShown ? 1 : 0)
-                    .animation(.cmuxMobileSmooth.unlessReduceMotion, value: loadingWords.isShown)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityElement(children: .ignore)
-            // placeholder-ok: the never-saved tab's spinner above, read aloud
-            .accessibilityLabel(Text("Loading chat…"))
-            .accessibilityIdentifier("agentChat.destination.loading")
-            .placeholderBound("chat.destination.loading", .milliseconds(2000))
-            .onAppear { loadingWords.update(down: true) }
-            .onDisappear { loadingWords.update(down: false) }
+            // The workspaces are still on their way (a cold open from a notification): the
+            // chat loads, it is not "closed".
+            CmuxSpinner(label: Text("Loading chat…"))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("agentChat.destination.loading")
         } else {
-            ContentUnavailableView("Tab closed", systemImage: "sparkle", description: Text("This agent tab is no longer open."))
+            // The tab closed on the Mac: its chat goes, as the Mac's tab does. No "closed" card in its
+            // place (Aziz, 2026-12-03: "I never want to see it or anything that looks similar to it").
+            Color.clear
+                .accessibilityIdentifier("agentChat.destination.closed")
+                .onAppear { dismiss() }
         }
+    }
+
+    /// The chat's tab closed: the screen goes back, and the screen it goes back to says what
+    /// closed, keeping what was typed (Copy Text).
+    private func closed(_ shown: (workspace: Workspace, tab: WorkspaceTab), mac: String, reason: CloseNotice.Reason) {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        // One slot: an older close's unsent text comes along (`replacing`).
+        appStore.closeNotice = CloseNotice(subject: .tab, title: shown.tab.title, macName: mac, reason: reason, draft: surface.text,
+                                           macID: shown.workspace.macID, subjectID: shown.tab.id).replacing(appStore.closeNotice)
+        confirmedClosed = true
     }
 
     private func linkUp(_ macID: String) -> Bool {
@@ -242,20 +250,7 @@ public struct AgentChatDestinationView: View {
 extension View {
     /// Registers `AgentChatDestination` on the enclosing NavigationStack.
     public func agentChatDestinations() -> some View {
-        navigationDestination(for: AgentChatDestination.self) {
-            AgentChatDestinationView(destination: $0).modifier(TurnsWithPhone())
-        }
-    }
-}
-
-/// A pushed chat turns with the phone while on screen (`AgentChatPageOrientation`).
-private struct TurnsWithPhone: ViewModifier {
-    @State private var id = UUID()
-
-    func body(content: Content) -> some View {
-        content
-            .onAppear { AgentChatPageOrientation.shared.page(id, shows: true) }
-            .onDisappear { AgentChatPageOrientation.shared.page(id, shows: false) }
+        navigationDestination(for: AgentChatDestination.self) { AgentChatDestinationView(destination: $0) }
     }
 }
 #endif

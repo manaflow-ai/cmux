@@ -10,6 +10,12 @@ cancelled before it installed anything, and libclang-dev alone is 28.8 MB on a l
 
 So every `run:` that installs libclang-dev with apt first asks dpkg (`dpkg -s PKG...`, which exits
 non-zero when any is missing) and runs apt only then.
+
+When dpkg says a package is missing, the install runs on an image that did not bake it, and such an
+image can have no package lists at all. An install with no `apt-get update` between the dpkg check
+and it then fails with "has no installation candidate": Machine vault E2E (development) was red from
+2026-12-04 07:23Z (runs 47288859503, 47335514573, 47398822410) when its job landed on a runner with
+no xvfb, dbus-user-session or x11-apps. So the apt branch of every dpkg-guarded install updates first.
 """
 
 from __future__ import annotations
@@ -39,7 +45,37 @@ def unguarded(text: str) -> list[str]:
     return found
 
 
+ANY_INSTALL = re.compile(r"\bapt(?:-get)?\s+install\b")
+UPDATE = re.compile(r"\bapt(?:-get)?\s+update\b")
+
+
+def install_without_update(text: str) -> list[str]:
+    """Where a `run:` installs with apt after a dpkg -s check but runs no apt update between the two."""
+    doc = yaml.safe_load(text) or {}
+    found = []
+    for job_name, job in (doc.get("jobs") or {}).items():
+        for step in (job or {}).get("steps") or []:
+            run = (step or {}).get("run") or ""
+            for match in ANY_INSTALL.finditer(run):
+                check = run.rfind("dpkg -s ", 0, match.start())
+                if check >= 0 and not UPDATE.search(run, check, match.start()):
+                    found.append(f"{job_name}: {step.get('name') or run.splitlines()[0]}")
+    return found
+
+
 class AptSkipsBakedPackagesTest(unittest.TestCase):
+    def test_every_guarded_install_updates_first(self) -> None:
+        offenders = []
+        for path in sorted(WORKFLOWS.glob("*.y*ml")):
+            offenders += [f"{path.name}: {where}" for where in install_without_update(path.read_text())]
+        self.assertEqual(offenders, [], "in the apt branch: `sudo apt-get update && sudo apt-get install -y ...`")
+
+    def test_the_update_check_catches_an_install_with_no_lists(self) -> None:
+        bare = "jobs:\n  j:\n    steps:\n      - name: x\n        run: if dpkg -s xvfb >/dev/null 2>&1; then :; else sudo apt-get install -y xvfb; fi\n"
+        fixed = bare.replace("else sudo apt-get install", "else sudo apt-get update && sudo apt-get install")
+        self.assertEqual(install_without_update(bare), ["j: x"])
+        self.assertEqual(install_without_update(fixed), [])
+
     def test_every_libclang_install_asks_dpkg_first(self) -> None:
         offenders = []
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
