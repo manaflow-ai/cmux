@@ -41,8 +41,11 @@ extension TabStripView: TitlebarPressDeciding {
     /// A lower strip keeps only its end gap. After a field in the row (the compact address bar layout) the page's
     /// buttons follow the strip, and 41 pt of nothing between + and them read as a hole (Lucas 2026-12-04: "make this
     /// space a bit less empty"): the room is 16 pt there, 30 pt from the chevron to the first button at Default.
+    /// Only the pane that touches the window's trailing edge keeps it (Leo 2026-12-09: "i think we can just only do that
+    /// for the rightmost pane"): another pane's top right buttons sit beside the next pane, not the window's edge, so its
+    /// tabs take that room before they shrink or scroll. Its empty strip space past + still drags the window.
     var titlebarTrailingRoom: CGFloat {
-        guard actsAsTitlebar else { return 0 }
+        guard actsAsTitlebar, touchesWindowTrailingEdge else { return 0 }
         return Metrics.scale(PaneTabRowFieldRow.followsField(self) ? 16 : 41).rounded()
     }
 
