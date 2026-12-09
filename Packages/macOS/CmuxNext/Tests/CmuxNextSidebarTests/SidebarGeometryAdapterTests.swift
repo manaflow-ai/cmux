@@ -94,7 +94,8 @@ import Testing
         let seededWS = Self.makeWS("ws-seed", title: "Seeded")
         nodes.insert(.workspace(seededWS), at: 3)
         let seedInsertion = SidebarRowInsertion(from: 0, to: 1, content: 0, section: SidebarSection(kind: .machine(machine), nodes: nodes), node: 3)
-        #expect(layout.insertLoose(seedInsertion, metrics: Self.compact, options: opts))
+        let didSeed = layout.insertLoose(seedInsertion, metrics: Self.compact, options: opts)
+        #expect(didSeed)
         #expect(layout.token != 0)
 
         let adapter = SidebarGeometryAdapter()
@@ -105,7 +106,8 @@ import Testing
         let insertedWS = Self.makeWS("ws-after-density", title: "After Density")
         nodes.insert(.workspace(insertedWS), at: 25)
         let postInsert = SidebarRowInsertion(from: 1, to: 2, content: 0, section: SidebarSection(kind: .machine(machine), nodes: nodes), node: 25)
-        #expect(layout.insertLoose(postInsert, metrics: Self.spacious, options: opts))
+        let didPostInsert = layout.insertLoose(postInsert, metrics: Self.spacious, options: opts)
+        #expect(didPostInsert)
         #expect(layout.projectedGeometry == nil && layout.token != 0)
         #expect(layout == SidebarLayout.make(sections: [SidebarSection(kind: .machine(machine), nodes: nodes)], metrics: Self.spacious, options: opts))
 
@@ -114,13 +116,15 @@ import Testing
         guard case let .workspace(removedWS) = nodes[25] else { Issue.record("missing workspace"); return }
         nodes.remove(at: 25)
         let removal = SidebarRowRemoval(from: 2, to: 3, content: 0, section: SidebarSection(kind: .machine(machine), nodes: nodes), node: 25, workspace: removedWS, insertion: nil)
-        #expect(layout.removeLoose(removal, metrics: Self.compact, options: opts))
+        let didRemove = layout.removeLoose(removal, metrics: Self.compact, options: opts)
+        #expect(didRemove)
         #expect(layout == SidebarLayout.make(sections: [SidebarSection(kind: .machine(machine), nodes: nodes)], metrics: Self.compact, options: opts))
 
         adapter.sync(layout: layout, metrics: Self.compact, options: opts)
         #expect(adapter.applyMetrics(Self.spacious, options: opts, to: &layout))
         let sectionBeforeFold = SidebarSection(kind: .machine(machine), nodes: nodes)
-        #expect(layout.fold(group, collapsed: true, in: sectionBeforeFold, metrics: Self.spacious, options: opts))
+        let didFold = layout.fold(group, collapsed: true, in: sectionBeforeFold, metrics: Self.spacious, options: opts)
+        #expect(didFold)
         var foldedGroup = group
         foldedGroup.isCollapsed = true
         nodes[11] = .group(foldedGroup)
@@ -150,7 +154,8 @@ import Testing
         var layout = SidebarLayout.make(sections: makeSections(), metrics: Self.compact, options: opts)
 
         // 1. Expand collapsed group at the very end of section A (empty-range splice before section B).
-        #expect(layout.fold(collapsedGroup, collapsed: false, in: SidebarSection(kind: .machine(machineA), nodes: secANodes), metrics: Self.compact, options: opts))
+        let didExpand = layout.fold(collapsedGroup, collapsed: false, in: SidebarSection(kind: .machine(machineA), nodes: secANodes), metrics: Self.compact, options: opts)
+        #expect(didExpand)
         collapsedGroup.isCollapsed = false
         secANodes[1] = .group(collapsedGroup)
         let adapter = SidebarGeometryAdapter()
@@ -170,7 +175,8 @@ import Testing
         let tailWS = Self.makeWS("la-tail")
         looseA.append(.workspace(tailWS))
         let tailInsert = SidebarRowInsertion(from: 0, to: 1, content: 0, section: SidebarSection(kind: .machine(machineA), nodes: looseA), node: looseA.count - 1)
-        #expect(looseLayout.insertLoose(tailInsert, metrics: Self.compact, options: opts))
+        let didTailInsert = looseLayout.insertLoose(tailInsert, metrics: Self.compact, options: opts)
+        #expect(didTailInsert)
         let looseAdapter = SidebarGeometryAdapter()
         looseAdapter.sync(layout: looseLayout, metrics: Self.compact, options: opts)
         #expect(looseAdapter.applyMetrics(Self.spacious, options: opts, to: &looseLayout))
@@ -180,7 +186,8 @@ import Testing
         let headB = SidebarWorkspace(id: WorkspaceID("b-head"), machineID: machineB.id, title: "B Head")
         secBNodes.insert(.workspace(headB), at: 0)
         let headInsert = SidebarRowInsertion(from: 1, to: 2, content: 0, section: SidebarSection(kind: .machine(machineB), nodes: secBNodes), node: 0)
-        #expect(looseLayout.insertLoose(headInsert, metrics: Self.spacious, options: opts))
+        let didHeadInsert = looseLayout.insertLoose(headInsert, metrics: Self.spacious, options: opts)
+        #expect(didHeadInsert)
         looseAdapter.sync(layout: looseLayout, metrics: Self.spacious, options: opts)
         #expect(looseAdapter.applyMetrics(Self.compact, options: opts, to: &looseLayout))
         #expect(looseLayout == SidebarLayout.make(sections: makeLooseSections(), metrics: Self.compact, options: opts))
