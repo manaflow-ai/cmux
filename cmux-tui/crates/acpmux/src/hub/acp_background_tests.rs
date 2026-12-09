@@ -123,7 +123,7 @@ fn only_an_execute_call_that_declares_its_wait_is_followed() {
 #[tokio::test]
 async fn the_registry_lists_the_command_from_its_wait_to_its_end() {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",

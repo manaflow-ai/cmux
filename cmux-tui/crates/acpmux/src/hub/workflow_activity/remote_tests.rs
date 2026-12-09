@@ -1,7 +1,7 @@
 use super::*;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_workflow_agent_journals_guarded_dispatch_and_reuses_the_reply() {
-    let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_workflow_agent.py");
+    let fixture = crate::manifest_path("/tests/fake_workflow_agent.py");
     let cwd = std::env::temp_dir()
         .join(format!("acpmux-remote-workflow-{}", uuid::Uuid::now_v7().simple()));
     std::fs::create_dir_all(&cwd).unwrap();
@@ -196,7 +196,7 @@ async fn remote_workflow_terminal_cancel_reaches_pending_child_and_preserves_sib
     let config = || {
         let mut config: crate::config::Config = serde_json::from_value(json!({
             "defaultHarness":"fake", "harnesses":{"fake":{"argv":["python3",
-                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")] }},
+                crate::manifest_path("/tests/fake_agent.py")] }},
             "webRoots":[std::env::temp_dir()], "webAskingModes":{"fake":["normal","strict"]}
         }))
         .unwrap();

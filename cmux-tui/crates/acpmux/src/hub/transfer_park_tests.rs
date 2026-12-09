@@ -5,12 +5,14 @@ use super::*;
 use crate::config::{Config, StoreMode};
 use std::time::Duration;
 
-const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+fn fake() -> &'static str {
+    crate::manifest_path("/tests/fake_agent.py")
+}
 const PEER: &str = "peer-daemon";
 
 fn hub() -> Arc<Hub> {
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", FAKE]}},
+        "harnesses": {"fake": {"argv": ["python3", fake()]}},
         "defaultHarness": "fake",
     }))
     .unwrap();

@@ -15,7 +15,7 @@ const WAIT: Duration = Duration::from_secs(20);
 /// (`FAKE_FALLBACK=1`) when `fails_over`.
 async fn chat(fails_over: bool) -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg =
         json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     if fails_over {

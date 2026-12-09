@@ -19,7 +19,7 @@ fn a_workflow_child_keeps_its_owners_answer() {
 use super::*;
 
 fn activity_chat() -> (Arc<Hub>, RunRecord, ActivityRecord) {
-    let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_workflow_agent.py");
+    let fixture = crate::manifest_path("/tests/fake_workflow_agent.py");
     let mut config: crate::config::Config =
         serde_json::from_value(json!({"defaultHarness":"fake","autoResumeDelaysMs":[1000],
         "harnesses":{"fake":{"argv":["python3",fixture]},"fake-alternate":{"argv":["python3",fixture,"alternate"]}}}))

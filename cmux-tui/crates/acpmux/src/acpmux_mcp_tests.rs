@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 mod budget;
 
 pub(super) async fn daemon() -> (Arc<crate::hub::Hub>, Arc<Client>, cmux_unix_socket::TestDir) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut harnesses = BTreeMap::new();
     harnesses.insert(
         "fake".to_owned(),

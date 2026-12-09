@@ -193,7 +193,7 @@ fn every_verb_built_for_the_beside_cmux_tui_is_called_verbs() {
     // workflow script's own words. A list of names that only recognizes acpmux's own process
     // (`sender_program.rs` SELF) resolves nothing and is not matched.
     let not_callers = ["agent/foreign_login.rs", "hub/workflow_runs.rs", "agent_tools.rs"];
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root = Path::new(crate::manifest_dir()).join("src");
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir).unwrap().flatten() {

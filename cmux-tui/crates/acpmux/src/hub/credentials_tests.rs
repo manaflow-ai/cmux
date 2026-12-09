@@ -7,10 +7,12 @@ use std::sync::Arc;
 
 const FIRST: &str = "sk-ant-oat01-first-token-value";
 const SECOND: &str = "sk-ant-oat01-second-token-value";
-const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+fn fake() -> &'static str {
+    crate::manifest_path("/tests/fake_agent.py")
+}
 
 fn hub() -> Arc<Hub> {
-    hub_for("claude", &["python3", FAKE])
+    hub_for("claude", &["python3", fake()])
 }
 
 fn hub_for(family: &str, argv: &[&str]) -> Arc<Hub> {
@@ -32,7 +34,7 @@ async fn recovery_hub() -> (tempfile::TempDir, Arc<Hub>) {
 
     let root = tempfile::tempdir().unwrap();
     let launcher = root.path().join("claude");
-    std::fs::copy(FAKE, &launcher).unwrap();
+    std::fs::copy(fake(), &launcher).unwrap();
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
     let hub = hub();
     {
@@ -90,7 +92,7 @@ async fn the_credential_reaches_only_its_agent_and_is_never_written_down() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cloud_gemini_fork_refuses_to_replay_on_the_machine_account() {
-    let hub = hub_for("gemini", &["python3", FAKE]);
+    let hub = hub_for("gemini", &["python3", fake()]);
     hub.config.write().await.cloud_host = true;
     hub.config.write().await.harnesses.get_mut("gemini-fake").unwrap().env.extend([
         ("FAKE_NO_FORK".into(), "1".into()),
@@ -769,7 +771,7 @@ async fn resending_a_bound_chats_credential_keeps_its_agent() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn legacy_refresh_cannot_replace_a_bound_chatgpt_credential() {
-    let hub = hub_for("codex", &["python3", FAKE, "app-server"]);
+    let hub = hub_for("codex", &["python3", fake(), "app-server"]);
     let credential =
         AgentCredential::parse(&json!({"env": {CHATGPT_TOKEN: "old-fixture-token"}})).unwrap();
     let fresh =
@@ -834,7 +836,7 @@ async fn a_chat_asleep_through_a_daemon_crash_wakes_on_its_sent_login() {
     assert!(!written(&hub, &session.id).contains(FIRST), "the credential was written down");
     hub.shutdown_all().await;
 
-    let restarted = hub_for("claude", &["python3", FAKE]);
+    let restarted = hub_for("claude", &["python3", fake()]);
     let woken = restarted.make_session(meta);
     if crate::kept_credential::read(&woken.id).is_none()
         && woken.credential.lock().unwrap().is_none()
@@ -885,7 +887,7 @@ async fn a_chat_whose_daemon_ends_before_it_ever_slept_starts_on_its_sent_login(
     assert!(!written(&hub, &session.id).contains(FIRST), "the credential was written down");
     hub.shutdown_all().await;
 
-    let restarted = hub_for("claude", &["python3", FAKE]);
+    let restarted = hub_for("claude", &["python3", fake()]);
     let loaded = restarted.make_session(meta);
     if crate::kept_credential::read(&loaded.id).is_none() {
         eprintln!("no user keyring in this sandbox: nothing was kept across the restart");
@@ -922,7 +924,7 @@ async fn only_a_chat_sent_a_login_takes_the_kept_one_and_a_refresh_replaces_it()
     }
     let meta = plain.meta();
     assert!(!meta.owner_credential);
-    let restarted = hub_for("claude", &["python3", FAKE]);
+    let restarted = hub_for("claude", &["python3", fake()]);
     assert!(restarted.make_session(meta).credential.lock().unwrap().is_none());
     hub.update_credential(&plain.id, credential(SECOND), false).await.unwrap_or_default();
     assert_eq!(crate::kept_credential::read(&plain.id), Some(credential(SECOND)));
@@ -948,7 +950,7 @@ async fn a_withdrawn_credential_is_not_kept_while_the_chat_sleeps() {
     assert!(crate::kept_credential::read(&session.id).is_none());
     let mut meta = session.meta();
     meta.hibernated_ms = 1;
-    let restarted = hub_for("claude", &["python3", FAKE]);
+    let restarted = hub_for("claude", &["python3", fake()]);
     assert!(restarted.make_session(meta).credential.lock().unwrap().is_none());
     hub.shutdown_all().await;
     restarted.shutdown_all().await;

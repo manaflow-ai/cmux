@@ -331,7 +331,7 @@ async fn every_approve_all_with_no_source_asks_on_a_machine_that_could_have_had_
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn any_start_turns_a_cleared_host_chat_cleared_first() {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"f": {"argv": ["python3", fake]}}, "defaultHarness": "f"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;

@@ -11,8 +11,7 @@ use super::*;
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 
-const FIXTURES: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../../persisted-formats/agent-host-record");
+const FIXTURES: &str = crate::manifest_path("/../../persisted-formats/agent-host-record");
 
 /// `(version, revision, path)` of each fixture, oldest first: `v1.json` is `(1, 1)`, `v1-2.json`
 /// is `(1, 2)`.

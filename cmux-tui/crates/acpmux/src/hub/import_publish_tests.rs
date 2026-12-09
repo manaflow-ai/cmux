@@ -47,7 +47,7 @@ async fn an_imported_chat_takes_no_prompt_before_its_receipt_is_logged() {
     let dir = std::env::temp_dir().join(format!("acpmux-import-publish-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let config = || {
         let mut config: Config = serde_json::from_value(json!({
             "harnesses": {"fake": {"argv": ["python3", fake]}},
@@ -102,7 +102,7 @@ async fn an_imported_chat_takes_no_prompt_before_its_receipt_is_logged() {
 async fn an_imported_chat_never_keeps_a_bundles_wait_on_its_harness() {
     let dir = std::env::temp_dir().join(format!("acpmux-import-wait-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let config = || {
         let mut config: Config = serde_json::from_value(json!({
             "harnesses": {"fake": {"argv": ["python3", fake]}},

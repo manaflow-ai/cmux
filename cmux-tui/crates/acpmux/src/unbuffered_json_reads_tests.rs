@@ -55,7 +55,7 @@ fn sources(root: &Path) -> Vec<(String, String)> {
 
 #[test]
 fn every_json_file_read_is_buffered() {
-    let tree = sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+    let tree = sources(&Path::new(crate::manifest_dir()).join("src"));
     assert!(tree.len() > 100, "read acpmux's sources ({} files)", tree.len());
     let stray = unbuffered(&tree);
     assert!(

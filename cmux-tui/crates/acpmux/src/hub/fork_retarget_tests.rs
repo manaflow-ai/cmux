@@ -9,7 +9,7 @@ use crate::hub::NewRequest;
 
 fn hub() -> Arc<Hub> {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {
                         "fake": {"argv": ["python3", fake]},
                         "other": {"argv": ["python3", fake], "family": "other",
@@ -284,7 +284,7 @@ async fn a_fork_carries_the_chats_cloud_credential_only_to_its_own_family() {
 /// do) and takes any `set_model`, as Claude Code does; each model set is logged to `calls`.
 fn lister_hub(calls: &std::path::Path) -> Arc<Hub> {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let lister = json!({"argv": ["python3", fake], "family": "lister",
                         "env": {"FAKE_PICKER": "1", "FAKE_PICKER_MODES": "claude",
                                 "FAKE_PICKER_INITIAL_MODE": "acceptEdits",
@@ -299,7 +299,7 @@ fn lister_hub(calls: &std::path::Path) -> Arc<Hub> {
     refuses_asking["env"]["FAKE_PICKER_INITIAL_MODE"] = json!("bypassPermissions");
     refuses_asking["env"]["FAKE_REFUSE_MODES"] = json!("default,acceptEdits,plan");
     let native = json!({"kind": "claude-stdio", "family": "claude",
-        "argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py")]});
+        "argv": ["python3", crate::manifest_path("/tests/fake_claude.py")]});
     // Another family whose modes (`normal`, `strict`) no list names: a chat in one asks.
     let moded = json!({"argv": ["python3", fake], "family": "moded",
                        "env": {"FAKE_PICKER": "1", "FAKE_PICKER_MODES": "1"}});

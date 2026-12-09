@@ -74,7 +74,7 @@ async fn settle(tasks: usize, children: usize) -> (usize, usize) {
 async fn open_and_close_50_chats_then_the_hub_leaves_no_task_or_process() {
     use crate::config::{Config, StoreMode};
     let (tasks_before, children_before) = (live_tasks(), descendants());
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;

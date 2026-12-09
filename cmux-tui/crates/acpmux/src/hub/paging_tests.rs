@@ -9,7 +9,7 @@ const OPEN_LIMIT: usize = 400;
 const OPEN_BYTES: usize = 128 * 1024;
 
 fn hub(store: Box<dyn Store>) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -350,7 +350,7 @@ fn a_page_of_prompts_reads_the_copies_not_the_log() {
 /// A hub started as a daemon starts (`Hub::new_deferred`): no chat's log is read yet, so no log
 /// load has made copies of its prompts.
 fn deferred_hub(sessions: &std::path::Path, segment_bytes: u64) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -530,7 +530,7 @@ fn cold_opens(turns: usize, runs: usize, print: bool) -> (u64, Vec<u64>) {
     // ones read the copies (`store/kind_index.rs`).
     let mut reads = Vec::new();
     for _ in 0..runs {
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+        let fake = crate::manifest_path("/tests/fake_agent.py");
         let mut cfg: crate::config::Config = serde_json::from_value(json!({
             "harnesses": {"fake": {"argv": ["python3", fake]}},
             "defaultHarness": "fake",

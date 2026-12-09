@@ -17,6 +17,40 @@
 // helpers the other shards use are unused there.
 #![cfg_attr(acpmux_test_shard, allow(dead_code, unused_imports, unused_variables, unused_mut))]
 
+/// This crate's directory, read when the code runs rather than when it compiles.
+///
+/// Cargo and nextest set `CARGO_MANIFEST_DIR` for every test, bench and `cargo run`
+/// process. Read with `env!` it was baked into the test binary: the build cache
+/// (kache) keys `CARGO_MANIFEST_DIR` by its absolute path, by design, because an
+/// artifact that embeds it is only right in that one checkout. So the acpmux test
+/// binary was never reused from another checkout, and rebuilding it took ~500 s of
+/// a ~520 s warm build. Outside Cargo it falls back to the current directory.
+#[doc(hidden)]
+pub fn manifest_dir() -> &'static str {
+    static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| match std::env::var("CARGO_MANIFEST_DIR") {
+        Ok(dir) if !dir.is_empty() => dir,
+        _ => std::env::current_dir()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| ".".to_owned()),
+    })
+}
+
+/// `manifest_dir()` joined with `suffix` (which starts with `/`), as the
+/// `concat!(env!("CARGO_MANIFEST_DIR"), suffix)` it replaces: one leaked string
+/// per distinct suffix.
+#[doc(hidden)]
+pub fn manifest_path(suffix: &'static str) -> &'static str {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static PATHS: OnceLock<Mutex<HashMap<&'static str, &'static str>>> = OnceLock::new();
+    let mut paths =
+        PATHS.get_or_init(Default::default).lock().unwrap_or_else(|poison| poison.into_inner());
+    paths
+        .entry(suffix)
+        .or_insert_with(|| Box::leak(format!("{}{suffix}", manifest_dir()).into_boxed_str()))
+}
+
 pub mod abi_compat;
 pub mod abi_hello;
 pub use acpmux_sandbox::accept_errors;
@@ -216,13 +250,13 @@ pub mod heap_sample;
 pub mod heavy_precheck;
 pub(crate) mod heavy_tool_env;
 pub(crate) mod home_fs;
+#[cfg(all(test, acpmux_tests_rest))]
+mod home_writers_by_path_tests;
 /// The lane-gh broker carried from another machine (`cli/host_broker_forward.rs`). Base layer (RFD 0280):
 /// the hub's machine join and an agent's command env use it, and it uses only base modules.
 #[cfg(unix)]
 #[path = "cli/host_broker_forward.rs"]
 pub mod host_broker_forward;
-#[cfg(all(test, acpmux_tests_rest))]
-mod home_writers_by_path_tests;
 pub(crate) mod host_fingerprint;
 pub mod host_load;
 pub mod host_load_watch;

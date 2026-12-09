@@ -4,7 +4,7 @@ use super::*;
 use crate::store::{EventRecord, HEADS_READ, LocalStore, PARSED_LINES, SessionMeta, Store};
 
 fn hub(store: Box<dyn Store>) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",

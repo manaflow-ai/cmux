@@ -5,7 +5,7 @@ use crate::config::{Config, StoreMode};
 use std::path::Path;
 
 async fn chat() -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -28,7 +28,7 @@ async fn automatic_restart_after_harness_update_waits_for_unreported_work() {
     let home = &root.path().canonicalize().unwrap();
     let version = home.join("version");
     let program = home.join(".local/share/claude/versions/fake-harness");
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     fs::create_dir_all(program.parent().unwrap()).unwrap();
     fs::write(&version, "2.0.5\n").unwrap();
     fs::write(
@@ -388,7 +388,7 @@ async fn an_unstored_chat_claude_stored_after_all_may_sleep() {
     let _ = std::fs::remove_dir_all(&root);
     let cwd = root.join("work");
     std::fs::create_dir_all(&cwd).unwrap();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake], "env": {"CLAUDE_CONFIG_DIR": root}}},
         "defaultHarness": "fake",
