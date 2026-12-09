@@ -73,15 +73,6 @@ struct Inner {
 }
 const REMOTE_WORKERS: usize = 8;
 
-/// Run `f`, a wait on the disk, with this worker's other tasks handed to another worker
-/// (`block_in_place`): an accept or a hello queued behind a save does not wait out its fsyncs.
-/// A current-thread runtime (a test) or no runtime runs it in place.
-fn off_worker<T>(f: impl FnOnce() -> T) -> T {
-    match tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor()) {
-        Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(f),
-        _ => f(),
-    }
-}
 #[cfg(test)]
 type ReadHook = Arc<
     dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<bool, RpcError>> + Send>> + Send + Sync,
@@ -210,7 +201,9 @@ impl Watches {
         };
         let result = f(&mut next);
         if let Some(path) = path {
-            off_worker(|| {
+            // Off this worker (`qos::off_worker`): an accept or a hello queued behind a save
+            // does not wait out its fsyncs.
+            crate::qos::off_worker(|| {
                 let bytes =
                     serde_json::to_vec(&next).map_err(|e| RpcError::internal(e.to_string()))?;
                 crate::config::write_atomic(&path, &bytes)
