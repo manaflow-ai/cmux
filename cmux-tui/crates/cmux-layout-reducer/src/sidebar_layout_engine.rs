@@ -208,6 +208,9 @@ pub struct Workspace {
     /// `agentChip == .needsYou`.
     #[serde(default)]
     pub needs_you: bool,
+    /// `isPinnedInGroup`: pinned inside its group; no fold and no "Show N more" hides it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
     #[serde(default)]
     pub last_activity: Option<f64>,
     #[serde(default)]
@@ -869,13 +872,15 @@ fn folding_done<'a>(
     let (mut shown, mut done, mut settled, mut automatic, mut archived) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for run in runs(drawn) {
-        let holds_active = run.iter().any(|e| workspace(e.0).is_some_and(|w| o.is_active(&w.id)));
+        // The active row and a pin inside the group stay in their run's place.
+        let stays =
+            run.iter().any(|e| workspace(e.0).is_some_and(|w| o.is_active(&w.id) || w.pinned));
         let ws = run.first().and_then(|e| workspace(e.0));
         match ws {
-            Some(ws) if o.folds_archived && ws.archived && !holds_active => archived.push(run),
-            Some(ws) if o.folds_done && ws.done && !holds_active => done.push(run),
-            Some(ws) if o.settles(ws) && !holds_active => settled.push(run),
-            Some(ws) if o.automates(ws) && !holds_active => automatic.push(run),
+            Some(ws) if o.folds_archived && ws.archived && !stays => archived.push(run),
+            Some(ws) if o.folds_done && ws.done && !stays => done.push(run),
+            Some(ws) if o.settles(ws) && !stays => settled.push(run),
+            Some(ws) if o.automates(ws) && !stays => automatic.push(run),
             _ => shown.push(run),
         }
     }
@@ -921,8 +926,9 @@ fn limiting<'a>(
             kept.extend_from_slice(run);
             continue;
         }
-        let stays =
-            run.iter().any(|e| workspace(e.0).is_some_and(|w| o.is_active(&w.id) || w.needs_you));
+        let stays = run
+            .iter()
+            .any(|e| workspace(e.0).is_some_and(|w| o.is_active(&w.id) || w.needs_you || w.pinned));
         if n < o.row_limit || stays {
             kept.extend_from_slice(run);
         } else {
