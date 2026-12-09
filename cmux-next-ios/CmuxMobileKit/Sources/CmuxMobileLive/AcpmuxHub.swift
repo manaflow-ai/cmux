@@ -162,6 +162,10 @@ public final class AcpmuxHub {
     /// names `device.replaced` says `device.revoked` only for a phone the person removed
     /// (``mayBeRefusedChannel(_:)``). Empty until this connection initializes, and from an older Mac.
     @ObservationIgnored private(set) var reasons: Set<String> = []
+    /// The Mac's refusal of the last channel bound (its `initialize` or first page refused with a
+    /// reason), nil once a bind starts: an older Mac's `device.revoked` read again on a fresh
+    /// channel the Mac refused the same way is the removal, not offline (``steady(_:stallWatch:_:)``).
+    @ObservationIgnored var refusedBind: AcpmuxConnection.RPCError?
 
     /// The phone's approval signer for the linked Mac.
     public struct Approver: Sendable {
@@ -245,6 +249,7 @@ public final class AcpmuxHub {
         connection = nil
         isReady = false
         lastError = nil
+        refusedBind = nil
         for source in liveSources { source.linkDown() }
         guard let channel else { return }
         let connection = AcpmuxConnection(channel: channel, held: gate != nil)
@@ -333,7 +338,8 @@ public final class AcpmuxHub {
             lastError = LinkController.reason(error)
             // The Mac refused the fresh channel as a removal too: the messages held for an older
             // Mac's `device.revoked` come back with it (``AcpmuxSessionSource/reopenRefused(_:)``).
-            if let refused = error as? AcpmuxConnection.RPCError, refused.reason == AgentStartCopy.removedReason {
+            refusedBind = error as? AcpmuxConnection.RPCError
+            if let refused = refusedBind, refused.reason == AgentStartCopy.removedReason {
                 for source in liveSources { source.reopenRefused(refused) }
             }
             for source in liveSources { source.linkDown() }
