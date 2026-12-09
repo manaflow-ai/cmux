@@ -21,11 +21,6 @@ The state, for a head:
   success  the title says it is a fix (`fix:`, `fix(area):`, "Fix ...") and it adds no new view: no look needed
            (Leo, 2026-11-28: "you dont need to be waiting for screenshots in these cases if logically it shoul go as
            you expect"). A failed record at the head still fails
-  success  every visual path it changes is the committed output of a checked generator (CHECKED_OUTPUTS) and it
-           changes not that generator: a regeneration. CI holds those bytes to the generator's own output, and its
-           inputs are judged as themselves. No look can run on such a file anyway: cmux#78596 (2026-12-09) regenerated
-           the Chief memory inspector page alone, hot-verify planned a build for it and refused --record, and the
-           nightly's publish waited on a look that could not happen
   success  the body says `Visual: none (WHY)`: a refactor or logging change under a visual path with no output
            change. Counted as a bypass by `report`
   pending  visual, and no passing record of an accepted suite at this head whose screens were diffed against
@@ -155,36 +150,8 @@ STALE_HOURS = 6
 # "Visual change, no look" from 16:01Z on 2026-11-28 though FIX_NO_LOOK (18:26Z) passes it, and the sweep would only
 # have turned it a look failure at 6 h. The sweep reruns such a gate once (rerun_gate_rest's AFTER skips a gate job
 # that completed after RULES_AT), REJUDGE_MAX per pass, newest-updated PRs first.
-RULES_AT = "2026-12-09T18:00:00Z"  # a regenerated output a CI check verifies needs no look (CHECKED_OUTPUTS)
+RULES_AT = "2026-12-01T03:00:00Z"  # our modules count only for what in them can draw (SwiftModules)
 REJUDGE_MAX = 25
-
-
-# Committed files a generator writes whose bytes CI holds equal to a fresh run of it. A pull request that changes such
-# an output and not its generator is a regeneration: what it shows is what the generator makes from inputs that are
-# judged on their own (a webviews source is visual itself), so it needs no look. A changed generator keeps the output
-# visual: new generator code can change pixels and nothing else would look at them.
-# Each entry: outputs (globs), generator, check (the command that exits non-zero when the committed output differs
-# from a fresh run), ci (the file under scripts/ci or .github/workflows that runs that check on every base push).
-# tests/test_ci_ui_proof_verdict.py CheckedOutputsTest holds every entry to its check and its CI.
-CHECKED_OUTPUTS = (
-    {"outputs": ("Native/OptChat/optchat-chief/inspector/index.html",),
-     "generator": "scripts/cmux-next/build-optchat-inspector-web.sh",
-     "check": "scripts/cmux-next/build-optchat-inspector-web.sh --check",
-     # web-bundle-matrix.yml runs it on every feat-cmux-next push; build-web-bundles.sh in every nightly build.
-     "ci": "scripts/ci/web-bundle-matrix.sh"},
-)
-REGENERATED = "Regenerated output a CI check holds to its generator, no look needed"
-
-
-def regenerated(paths) -> list[str]:
-    """The PATHS that are checked generator outputs (CHECKED_OUTPUTS) whose generator is not among PATHS."""
-    paths = list(paths)
-    out = []
-    for p in paths:
-        entry = next((e for e in CHECKED_OUTPUTS if any(fnmatch.fnmatchcase(p, g) for g in e["outputs"])), None)
-        if entry is not None and entry["generator"] not in paths:
-            out.append(p)
-    return out
 
 
 def _match(path: str, patterns) -> bool:
@@ -612,14 +579,9 @@ def tree_modules(rev: str = "HEAD") -> SwiftModules | None:
 def affects(paths, read=None, modules: SwiftModules | None = None) -> str:
     """'' when PATHS change nothing a user sees; 'web' when only webviews; 'app' when any Swift that can draw, resource
     or asset. READ(path) gives a Swift file's texts (head and base, whichever exist) or raises OSError (unread = draws);
-    without READ every Swift file under a visual root counts. MODULES: the tree's SwiftModules (swift_draws). A
-    regenerated checked output (regenerated()) counts as nothing a user sees."""
-    paths = list(paths)
-    regen = set(regenerated(paths))
+    without READ every Swift file under a visual root counts. MODULES: the tree's SwiftModules (swift_draws)."""
     kinds = set()
     for p in paths:
-        if p in regen:
-            continue
         k = kind(p)
         if k == "app" and read is not None and p.endswith(".swift"):
             try:
@@ -1452,9 +1414,6 @@ def gate_now(repo: str, pr: str, sha: str, token: str, bots: list[str]) -> tuple
     files = changed_files()
     need = "app" if files is None else affects(files, read=show_both, modules=_modules_for(files))
     if not need:
-        regen = regenerated(files or [])
-        if regen and any(kind(p) for p in regen):
-            return "success", f"{REGENERATED}: {', '.join(regen)}"[:140]
         return verdict(need, "", {}, [], pr)
     pull = api(f"repos/{repo}/pulls/{pr}", token) or {}
     body, title = pull.get("body") or "", pull.get("title") or ""

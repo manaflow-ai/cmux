@@ -54,11 +54,6 @@ def runs_on_text(job: dict, where: str) -> str:
     return cells[0]
 
 
-# The owned labels a light secret-holding router may name as a literal: the persistent pool, or its light slice
-# (cmux#78407, the slice every pool runner carries). Both stay ours; neither is read from a variable.
-OWNED_LIGHT_TAILS = ("|| 'cmux-linux' }}", "|| 'cmux-fleet-linux-x64-light' }}")
-
-
 class RunnerSetTests(unittest.TestCase):
     def test_changes_router_takes_the_persistent_linux_pool(self) -> None:
         # Its App-token body (GitHub API reads, no signing or release secret) takes the persistent
@@ -70,8 +65,7 @@ class RunnerSetTests(unittest.TestCase):
         self.assertNotIn("needs.", runs_on)
         self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runs_on)
         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
-        # cmux#78407 moves it to the owned pool's light slice, a literal label (no variable: it holds a secret).
-        self.assertTrue(runs_on.rstrip().endswith(OWNED_LIGHT_TAILS), runs_on)
+        self.assertTrue(runs_on.rstrip().endswith("|| 'cmux-linux' }}"), runs_on)
         self.assertNotIn("needs", job)
         self.assertNotIn("portable-placement", jobs)
 
@@ -87,7 +81,7 @@ class RunnerSetTests(unittest.TestCase):
         # scripts, retries only on ephemeral Blacksmith; the rest may take the reconciled pool.
         ephemeral = "|| vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_16 || fromJSON(vars.RUNNER_POOLS).linux_8 }}"
         cases = {
-            ("cmux-next.yml", "path_route"): OWNED_LIGHT_TAILS,
+            ("cmux-next.yml", "path_route"): "|| 'cmux-linux' }}",
             # #70563 moved this Python-only rollup to the owned lane-host pool (a pool runner takes the label
             # once it has queued a while): docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md.
             ("ci-guards.yml", "guard-status"): "|| 'cmux-lane-host-linux' }}",
@@ -101,8 +95,7 @@ class RunnerSetTests(unittest.TestCase):
                                  r" != github\.repository && 'blacksmith-\d+vcpu-ubuntu-2404' \|\| (fromJSON\(vars\.RUNNER_POOLS\)\.[a-z0-9_]+)\)", r"\1", runs_on)
                 self.assertNotIn(hosted, runs_on)
                 self.assertTrue(runs_on.rstrip().endswith(tail), runs_on)
-                # The plain fleet label is not this route; its owned light slice (cmux-fleet-linux-x64-light) is.
-                self.assertNotIn("'cmux-fleet-linux-x64'", runs_on)
+                self.assertNotIn("cmux-fleet-linux-x64", runs_on)
 
     def test_no_light_job_takes_hosted_ubuntu_on_attempt_one(self) -> None:
         # On 2026-11-18 jobs that finished on GitHub-hosted had waited a median 10,768 s, so every pull request's

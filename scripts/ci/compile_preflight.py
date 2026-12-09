@@ -291,15 +291,11 @@ def git_run(root: Path, *args: str, check: bool = True) -> subprocess.CompletedP
     # A fetch that stalls (under 1 KB/s for 60 s) aborts, and none runs past FETCH_DEADLINE_S, so a stuck link fails
     # this step with its cause instead of holding the job until its timeout cancels it with no reason given.
     cmd += ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"]
-    # A busy runner gets one retry at twice the limit before the step fails (tests/test_ci_timeout_handlers.py).
-    for deadline in (FETCH_DEADLINE_S, 2 * FETCH_DEADLINE_S):
-        try:
-            return subprocess.run(cmd + list(args), check=check, capture_output=True, text=True, timeout=deadline)
-        except subprocess.TimeoutExpired:
-            print(f"::warning::git fetch ran past its {deadline} s deadline: {' '.join(args)}", file=sys.stderr)
-    print(f"::error::git fetch ran past {FETCH_DEADLINE_S} s and then {2 * FETCH_DEADLINE_S} s: {' '.join(args)}",
-          file=sys.stderr)
-    raise SystemExit(1)
+    try:
+        return subprocess.run(cmd + list(args), check=check, capture_output=True, text=True, timeout=FETCH_DEADLINE_S)
+    except subprocess.TimeoutExpired:
+        print(f"::error::git fetch ran past its {FETCH_DEADLINE_S} s deadline: {' '.join(args)}", file=sys.stderr)
+        raise SystemExit(1)
 
 
 def cmd_merge_live_base(root: Path, base_ref: str, pr: str) -> int:
