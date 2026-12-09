@@ -1344,8 +1344,8 @@ pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
     }
     if waits_on_harness(spec) {
         meta["waitStart"] = json!(true);
-        // A Chief turn is the person's own reply, so a saturated host's hold must not refuse it: 2026-12-08 22:30 PT
-        // to 12-09 07:40 PT every Chief turn failed "new session refused: cosmic-gray ... past its cap of 16, and is
+        // A Chief turn is the person's own reply, so a saturated host's hold must not refuse it: from 2026-12-08
+        // 22:30 PT to 12-09 07:40 PT every Chief turn failed "new session refused: ... past its cap of 16, and is
         // saturated" (38 in a row). Subagents and peers stay subject to the hold.
         meta[FORCE_ADMIT] = json!(true);
     }
@@ -2164,9 +2164,8 @@ mod wait_start_tests {
 
     /// A Chief's own session (its turn, its compactor) is the person's chat and is never held by
     /// acpmux's saturated over-cap hold (hub/admission.rs `holds_saturated`): it asks with
-    /// `forceAdmit`. From 2026-12-08 ~22:30 PT to 12-09 07:40 PT every Chief turn on cosmic-gray
-    /// failed "session/new: new session refused: cosmic-gray has 26 live sessions, past its cap of
-    /// 16, and is saturated". Its subagents, a Cloud peer's sessions and any other create stay
+    /// `forceAdmit`. From 2026-12-08 ~22:30 PT to 12-09 07:40 PT every Chief turn
+    /// failed "session/new: new session refused: ... past its cap of 16, and is saturated". Its subagents, a Cloud peer's sessions and any other create stay
     /// under the hold.
     #[test]
     fn a_chiefs_own_session_is_admitted_past_a_saturated_cap_and_no_other_is() {
