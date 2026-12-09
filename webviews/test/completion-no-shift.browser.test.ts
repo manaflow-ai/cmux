@@ -389,7 +389,8 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
               const box = node.getBoundingClientRect();
               if (inView(box)) boxes[key] = { top: box.top - view.top, left: box.left - view.left, height: box.height };
             };
-            for (const node of scroller.querySelectorAll<HTMLElement>(rowSelector)) put(`row:${node.dataset.rowId}`, node);
+            for (const node of scroller.querySelectorAll<HTMLElement>(rowSelector))
+              put(`row:${node.dataset.rowId}`, node);
             // The ending turn: everything drawn below its prompt (all of the view, once the prompt is
             // no longer mounted), and not the prompt's own footer.
             const promptRow = scroller.querySelector(`[data-row-id="${promptId}"]`);
@@ -425,8 +426,9 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
     );
   const stop = (page: Page) =>
     page.evaluate(() => {
-      const rec = (window as unknown as { __rec: { on: boolean; frames: unknown[]; cls: number | null; sources: string[] } })
-        .__rec;
+      const rec = (
+        window as unknown as { __rec: { on: boolean; frames: unknown[]; cls: number | null; sources: string[] } }
+      ).__rec;
       rec.on = false;
       return { frames: rec.frames, cls: rec.cls, sources: rec.sources } as unknown;
     }) as Promise<Recording>;

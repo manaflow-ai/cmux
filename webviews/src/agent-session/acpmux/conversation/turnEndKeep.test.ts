@@ -73,7 +73,10 @@ test("the kept thought goes once it is off screen, and only then", () => {
   pass(keep, [prompt, thinking(true), reply], true);
   pass(keep, [prompt, thinking(false), reply, summary], false);
   expect(keep.release(null)).toBe(false);
-  expect(keep.release(["a1", "s1"])).toBe(true);
+  // The kept footer on screen holds it too: it keeps the live line's slot.
+  expect(keep.release(["a1", "s1"])).toBe(false);
+  // The next turn scrolled the ended one off screen.
+  expect(keep.release(["p2", "b1"])).toBe(true);
   expect(keep.holding).toBe(false);
   expect(thoughtsIn(pass(keep, [prompt, thinking(false), reply, summary], false))).toEqual([]);
 });
@@ -87,7 +90,7 @@ test("a fold the end held open for the followed reader goes with its rows off sc
   keep.hold(["worked-t1"], ["call-1"]);
   expect(keep.release(["call-1", "a1"])).toBe(false);
   expect([...keep.folds]).toEqual(["worked-t1"]);
-  expect(keep.release(["a1", "s1"])).toBe(true);
+  expect(keep.release(["p2", "b1"])).toBe(true);
   expect([...keep.folds]).toEqual([]);
 });
 
