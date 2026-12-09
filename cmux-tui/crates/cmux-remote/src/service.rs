@@ -955,8 +955,9 @@ impl ServiceStream {
             }
             self.require_active()?;
             tokio::select! {
-                _ = &mut changed => {}
+                biased;
                 error = self.wait_for_failure() => return Err(error),
+                _ = &mut changed => {}
             }
         }
     }
