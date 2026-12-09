@@ -276,6 +276,8 @@ jobs:
           CI_NIGHTLY_PR_BUILD_AT_LAND: ${{ vars.CI_NIGHTLY_PR_BUILD_AT_LAND || '1' }}
           # nightly-pr-build.yml runs on the tip (pr_router.py per_pr_on); 1 starts it on pull requests too.
           CI_NIGHTLY_PR_BUILD_PER_PR: ${{ vars.CI_NIGHTLY_PR_BUILD_PER_PR || '0' }}
+          # A post_merge_only callee (pr_router.json; .github/pr-slow-checks.json) runs on the push after the merge; 0 starts it on pull requests.
+          CI_PR_POST_MERGE_ONLY: ${{ vars.CI_PR_POST_MERGE_ONLY || '1' }}
           # A ready-to-land head that only merges the base onto a head whose full tier passed runs the cheap tier and
           # carries cmux/land-tier success (head_tier.py's land carry rule); 0 turns that off.
           CI_LAND_CARRY: ${{ vars.CI_LAND_CARRY || '1' }}
@@ -396,6 +398,8 @@ jobs:
           DESC: ${{ steps.route.outputs.land_status_description }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           LAND_STATUS_RETRY_S: '20'
+          # Keep one transient retry; land-tier-status owns the reset wait and its two-round retry.
+          LAND_STATUS_ROUNDS: '2'
         run: &land-tier-post |
           if [ -n "${DESC:-}" ]; then
             # The router's own reason (a head with nothing to compile carries success at once, saying so).
@@ -625,7 +629,7 @@ jobs:
     name: land tier status post
     needs: [route]
     if: ${{ needs.route.outputs.land_status_unposted == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-4x16' }}  # the route's gate label: land waits on it
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-4x16' }}  # the route's gate label for same-repo PRs
     timeout-minutes: 14
     permissions:
       statuses: write
@@ -669,7 +673,7 @@ jobs:
 
   machine-channel-pr-head:
     # PR_HEAD_FAST_LANE: the merge points the Cloud machine channel at this head's thin build. Started only on a
-    # land's own heads (pr_router.json land_handoff_only), not on every full-tier push.
+    # land's own same-repository heads (pr_router.json land_handoff_only), never a fork's merge checkout.
     name: machine channel PR head build
     # Cheap gate: starts after fast gates and not when they failed (fast-gates-fail-fast never cancels this run).
     # Why: docs/ci/cmux-next-workflow-notes.md#note-cheap-gate
@@ -678,7 +682,7 @@ jobs:
     # machine channel only once it is handed to land (`ready-to-land` or `full-ci`), not on every push or base merge.
     # Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time, period." The merge train's tip
     # (lane/merge-train, never labeled) builds too: its last member squashes to the tip's tree.
-    if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-machine-channel.yml') && (github.event_name != 'pull_request' || (github.event.pull_request.head.ref == 'lane/merge-train' && github.event.pull_request.head.repo.full_name == github.repository) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && (contains(github.event.pull_request.labels.*.name, 'ready-to-land') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) }}
+    if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-machine-channel.yml') && github.event.pull_request.head.repo.full_name == github.repository && (github.event_name != 'pull_request' || (github.event.pull_request.head.ref == 'lane/merge-train' && github.event.pull_request.head.repo.full_name == github.repository) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && (contains(github.event.pull_request.labels.*.name, 'ready-to-land') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) }}
     uses: ./.github/workflows/cmux-machine-channel.yml
     concurrency:
       group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-machine-channel-pr-head-${{ needs.route.outputs.qkey || github.run_id }}

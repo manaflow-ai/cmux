@@ -618,9 +618,8 @@ def simulator_p90(read=None, environ=os.environ) -> float | None:
     url = f"{controller_url(environ)}/v1/status"
     try:
         if read is None:
-            import urllib.request
-            with urllib.request.urlopen(url, timeout=10) as response:
-                body = response.read()
+            import deadline_http  # HERE is on sys.path
+            body = deadline_http.request(url, 10, raise_errors=True)[1]
         else:
             body = read(url)
         value = float(json.loads(body)["step_queue_wait_p90_seconds"]["simulator"])

@@ -527,6 +527,10 @@ KEY_HANDOFF_JOBS: dict[tuple[str, str], str] = {
         "cmux#74735: copies the NIGHTLY Developer ID identity and the ASC key into the signer drop once; "
         "delete with its workflow after its run",
 }
+# A one-shot handoff whose workflow file is gone needs no entry edit here (a deleted workflow never runs, so it holds no
+# keys): the cmux PR that deletes it would otherwise need this copy edited and synced first, and that edit fails cmux's
+# base until the PR merges (the same order test_ci_workflows_registered.py names for cmux#76002). Drop the entry at
+# the next edit.
 
 
 def key_handoff_failures(document: dict, job: dict) -> list[str]:
@@ -660,7 +664,8 @@ def classification_failures(documents: dict[str, dict]) -> tuple[list[str], int,
                 failures.append(f"{label}: reads {OWNED_PICKER}'s owned pick ({', '.join(reads)}) but is not in "
                                 "signing_runner.SIGNING_JOBS, so MAX_OWNED_SIGNING never counts the mini it holds; "
                                 "add it there or to OWNED_PICK_EXEMPT with a reason")
-    for key in sorted((set(EXCLUSIVE_EXEMPT) | set(OWNED_PICK_EXEMPT) | set(KEY_HANDOFF_JOBS)) - seen):
+    handoffs = {key for key in KEY_HANDOFF_JOBS if key[0] in documents}
+    for key in sorted((set(EXCLUSIVE_EXEMPT) | set(OWNED_PICK_EXEMPT) | handoffs) - seen):
         failures.append(f"{key[0]} {key[1]}: exempt, but no such job")
     return failures, exclusive, picked
 
@@ -1360,6 +1365,8 @@ class ClassificationTests(unittest.TestCase):
 
     def test_a_key_handoff_that_leaves_its_safe_shape_is_named(self) -> None:
         documents = workflows()
+        if "signer-key-handoff.yml" not in documents:
+            self.skipTest("signer-key-handoff.yml is deleted (its one run is done); drop KEY_HANDOFF_JOBS at the next edit")
         handoff = documents["signer-key-handoff.yml"]
         self.assertEqual(key_handoff_failures(handoff, handoff["jobs"]["handoff"]), [])
         job = dict(handoff["jobs"]["handoff"])
@@ -1892,12 +1899,19 @@ class ClaimScriptTests(unittest.TestCase):
             # nightly-next-one's reserved class (glaeda#3258) holds its own units and passes too.
             reserved = self.run_claim(tmp, RUNNER_NAME="cmux12-glaeda-3", GLAEDA_JOB_CLAIM="reserved")
             self.assertEqual(reserved.returncode, 0, reserved.stdout + reserved.stderr)
-            (tmp / "keychains" / "build.keychain-db").write_text("left by a killed job")
+            legacy = tmp / "keychains" / "build.keychain-db"
+            legacy.write_text("another job may still use this keychain")
             claimed = self.run_claim(tmp, RUNNER_NAME="cmux12-glaeda-3", GLAEDA_JOB_CLAIM="exclusive")
             self.assertEqual(claimed.returncode, 0, claimed.stdout + claimed.stderr)
             self.assertIn("holds the whole mini", claimed.stdout)
-            self.assertIn("removed the signing keychain build.keychain", claimed.stdout)
-            self.assertFalse((tmp / "keychains" / "build.keychain-db").exists())
+            self.assertIn("kept build.keychain: it is recent", claimed.stdout)
+            self.assertTrue(legacy.exists())
+            # The shared legacy name is safe to clean only after every signing job using it has ended.
+            os.utime(legacy, (1, 1))
+            stale = self.run_claim(tmp, RUNNER_NAME=f"cmux12-{SIDE.split('-', 1)[0]}-3", GLAEDA_JOB_CLAIM="exclusive")
+            self.assertEqual(stale.returncode, 0, stale.stdout + stale.stderr)
+            self.assertIn("removed the signing keychain build.keychain", stale.stdout)
+            self.assertFalse(legacy.exists())
 
 
 class SearchListTests(unittest.TestCase):

@@ -197,8 +197,9 @@ seed_build_root_package_cache() {
   local seed="$build_root/scripts/ci/swiftpm_prefetch_binary_artifacts.py"
   [[ "$(uname -s)" == Darwin && -f "$seed" && -d "$build_root/Packages/macOS/CmuxNext" ]] || return 0
   echo "==> Seeding the build root's SwiftPM cache ($build_root/.spm-cache/.package-cache/artifacts)"
-  python3 "$seed" --package-path "$build_root/Packages/macOS/CmuxNext" \
-    --cache "$build_root/.spm-cache/.package-cache/artifacts" || true
+  CMUX_SWIFTPM_PIN_CHECKOUTS="$build_root/.spm-cache/checkouts" \
+    python3 "$seed" --package-path "$build_root/Packages/macOS/CmuxNext" \
+      --cache "$build_root/.spm-cache/.package-cache/artifacts" || true
 }
 seed_build_root_package_cache >&2
 spm_preflight_log="$(mktemp "${RUNNER_TEMP:-/tmp}/spm-preflight.XXXXXX")"
