@@ -152,7 +152,7 @@ fn disconnect_client_with_notice(
     // the idle-stop fence that handoff raised (server/stop_if_idle.rs);
     // otherwise every new terminal stays refused.
     if released_handoff {
-        super::listener_handover_cancelled(mux);
+        super::listener_handed::listener_handover_cancelled(mux);
         mux.settle_idle_stop_fence();
     }
     mux.activity.disconnect(client);
