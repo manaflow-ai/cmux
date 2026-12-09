@@ -26,7 +26,10 @@ run() {
     | sed -n "s/^FORK-LOCK /FORK-LOCK $1 /p"
 }
 if [[ -z "$base" ]]; then run after; exit 0; fi
-git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --quiet --depth=1 origin "$base"
+# --depth only in an already-shallow checkout; it would make a full clone shallow.
+depth=()
+[[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=1)
+git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --quiet ${depth[@]+"${depth[@]}"} origin "$base"
 patch="$(mktemp)"
 git diff "$base" HEAD -- "${files[@]}" >"$patch"
 trap 'git checkout HEAD -- "${files[@]}"' EXIT

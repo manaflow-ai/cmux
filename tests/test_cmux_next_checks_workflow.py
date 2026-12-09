@@ -4639,7 +4639,11 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                 "test", "shift", "break", "continue", ":", "case"}
 
     # No picker (2026-12-05-fast-tier-grant-label.md): the frozen mac-gateway label, which the controller places.
-    CLIENT_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }}"
+    # A fork pull request leads with a GitHub-hosted label: it never reaches a host we own (fork-reach guard).
+    CLIENT_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'"
+                      " || github.event_name == 'pull_request'"
+                      " && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'"
+                      " || 'mac-gateway' }}")
     # The steps a client job may take before its client: a credential-less sparse checkout of the fleet-client
     # action, the stale-submodule reset and the action itself (it exports CMUX_CI_CLIENT).
     SETUP_USES = ("actions/checkout", "./.github/actions/fleet-client")
