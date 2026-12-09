@@ -379,25 +379,40 @@ jobs:
         env:
           FAT_LEG_MIN_GIB: "24"
           FAT_LEG_TARGET: ${{ matrix.target }}
+          # An owned elastic unit started from the warm pool has a small memory.max until its controller reads the job
+          # from the runner's Worker log and resizes the unit, one pass later (2026-12-08 20:48Z: an owned unit
+          # started with 8 GiB at 20:48:16 and this check failed at 20:48:27, before the resize; its aarch64 sibling
+          # was resized to 56 GiB 22 s after its start and built). While the smallest cap is such a unit's own
+          # (cmux-el-*.service), measure again for up to FAT_LEG_RESIZE_WAIT_S; any other small runner fails at once.
+          FAT_LEG_RESIZE_WAIT_S: "120"
           CGROUP_ROOT: /sys/fs/cgroup
           PROC_ROOT: /proc
         run: |
           set -euo pipefail
           # The least of MemTotal and every memory.max from this job's cgroup up to the root: what it can use.
-          limit=$(( $(awk '/^MemTotal:/ {print $2}' "$PROC_ROOT/meminfo") * 1024 ))
-          where="MemTotal"
-          rel="$(sed -n 's/^0::\(.*\)$/\1/p' "$PROC_ROOT/self/cgroup" | head -n 1)"
-          dir="$CGROUP_ROOT${rel%/}"
-          while :; do
-            if [[ -r "$dir/memory.max" ]]; then
-              value="$(<"$dir/memory.max")"
-              if [[ "$value" =~ ^[0-9]+$ ]] && (( value < limit )); then
-                limit=$value
-                where="memory.max of ${dir#"$CGROUP_ROOT"}"
+          measure() {
+            limit=$(( $(awk '/^MemTotal:/ {print $2}' "$PROC_ROOT/meminfo") * 1024 ))
+            where="MemTotal"
+            rel="$(sed -n 's/^0::\(.*\)$/\1/p' "$PROC_ROOT/self/cgroup" | head -n 1)"
+            dir="$CGROUP_ROOT${rel%/}"
+            while :; do
+              if [[ -r "$dir/memory.max" ]]; then
+                value="$(<"$dir/memory.max")"
+                if [[ "$value" =~ ^[0-9]+$ ]] && (( value < limit )); then
+                  limit=$value
+                  where="memory.max of ${dir#"$CGROUP_ROOT"}"
+                fi
               fi
-            fi
-            [[ "$dir" == "$CGROUP_ROOT" || "$dir" != "$CGROUP_ROOT"/* ]] && break
-            dir="${dir%/*}"
+              [[ "$dir" == "$CGROUP_ROOT" || "$dir" != "$CGROUP_ROOT"/* ]] && break
+              dir="${dir%/*}"
+            done
+          }
+          measure
+          deadline=$(( SECONDS + ${FAT_LEG_RESIZE_WAIT_S:-0} ))
+          while (( limit < FAT_LEG_MIN_GIB * 1073741824 )) && [[ "$where" == "memory.max of "*/cmux-el-*.service ]] \
+              && (( SECONDS < deadline )); do
+            sleep 5
+            measure
           done
           gib="$(awk -v b="$limit" 'BEGIN { printf "%.1f", b / 1073741824 }')"
           if (( limit < FAT_LEG_MIN_GIB * 1073741824 )); then

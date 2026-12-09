@@ -193,6 +193,40 @@ fn default_names_the_model_and_effort_it_runs() {
     assert_eq!(efforts("opusplan"), ["minimal", "low", "medium", "high", "xhigh", "max"]);
 }
 
+/// Claude Code's live list has no "default" row: Default on it showed every level acpmux maps,
+/// Minimal too, which no Claude model takes. It shows the efforts of the menu's first model.
+#[test]
+fn default_on_a_list_with_no_default_row_takes_the_first_models_efforts() {
+    let models: Vec<Value> = claude_models()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|model| model["id"] != "default")
+        .cloned()
+        .collect();
+    let snapshot = json!({
+        "models": models,
+        "efforts": ["minimal", "low", "medium", "high", "xhigh", "max"],
+        "speeds": ["default"],
+        "effective": { "harness": "claude", "effort": "medium" }
+    });
+    let titles = op("engineTitles", json!({ "snapshot": snapshot }));
+    let efforts: Vec<&str> = titles["efforts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pick| pick["value"].as_str().unwrap())
+        .collect();
+    assert_eq!(efforts, ["low", "medium", "high", "xhigh", "max"]);
+    assert_eq!(titles["defaultModel"], json!("Default"));
+    assert_eq!(titles["defaultEffort"], json!("Default (Medium)"));
+    // A model the brain runs but the list lacks keeps the brain's list.
+    let mut unknown = snapshot.clone();
+    unknown["effective"]["model"] = json!("x-unknown");
+    let titles = op("engineTitles", json!({ "snapshot": unknown }));
+    assert_eq!(titles["efforts"].as_array().unwrap().len(), 6);
+}
+
 // MARK: engine
 
 #[test]
