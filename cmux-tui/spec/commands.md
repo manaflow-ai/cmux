@@ -12279,6 +12279,17 @@ This command never starts guest Chrome, creates a resource, or writes a journal
 entry. The guest OS opener prints the URL and exits successfully on false.
 Several frontend subscriptions for the same terminal also return false: the
 guest request cannot identify a physical Mac, so the daemon never guesses.
+Each terminal sends at most 6 requests to the frontend in 60 seconds; past
+that a request returns false at once and the frontend gets no event.
+
+A daemon that `cmux-tui remote-link` starts on an SSH host (Remote Spaces)
+gives its terminals a `BROWSER` of its own when the daemon's environment has
+none: a launcher of this build that sends `url-open` for the terminal's
+`CMUX_TUI_TERMINAL_ID` and, when the answer is false, prints the address on
+stderr and exits 0. It refuses an argument that is not an http(s) URL (exit
+2) and opens nothing on the host. No `open` or `xdg-open` is replaced. The
+frontend decides: the request never names a computer, so the page opens for
+the sender's computer, and the frontend may hold or refuse it.
 
 ### url-open-subscribe
 
