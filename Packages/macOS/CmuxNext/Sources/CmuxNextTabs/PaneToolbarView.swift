@@ -676,7 +676,7 @@ public final class PaneToolbarView: NSView {
     }
 
     /// Lit: the lit glyph (the accent, never fainter than at rest) and selection plate in the focused pane; else secondary text.
-    private func applyTint() {
+    func applyTint() { // +PagePopup lights a tool while its page popup is open
         zoomButton.contentTintColor = performWithTheme { Palette.litGlyph }
         let fade = shrinkLeft
         func ink(_ color: NSColor, _ index: Int) -> NSColor {
