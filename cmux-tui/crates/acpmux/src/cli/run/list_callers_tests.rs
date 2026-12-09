@@ -409,6 +409,26 @@ async fn ls_says_on_stderr_when_its_rows_span_machines_and_stdout_is_unchanged()
     );
 }
 
+/// The command path supplies a total listing budget. Its compact text view still uses the v2
+/// live list, rather than falling back to v1's unfiltered session pages when the cheap status
+/// counts are available.
+#[tokio::test]
+async fn budgeted_compact_listing_keeps_the_live_view() {
+    let daemon = serve(Serves::List, fixture).await;
+    let (out, _) = super::ls::scoped_output_with_test_budget(
+        ls_args(&[]),
+        false,
+        &daemon.client,
+        Via::List(daemon.path.clone()),
+        crate::store::now_ms(),
+    )
+    .await
+    .unwrap();
+    assert!(out.contains("chat-0"), "{out}");
+    assert!(!out.contains("closed-parent"), "closed rows leaked into compact output: {out}");
+    assert!(out.contains("closed"), "the compact view names its hidden closed rows: {out}");
+}
+
 #[tokio::test]
 async fn a_limit_then_its_cursor_read_every_row_once() {
     let daemon = serve(Serves::List, fixture).await;
