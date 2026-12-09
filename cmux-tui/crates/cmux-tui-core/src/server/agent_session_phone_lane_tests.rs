@@ -641,8 +641,9 @@ fn a_removed_phones_mobile_chat_send_says_it_was_removed() {
 /// The daemon says which acpmux it runs the agent verbs on (`data.acpmux_socket`) to the Mac's
 /// mobile host's bare probe, before it marks a phone's Chief lane: it marks that lane only when the
 /// owner dials the app's acpmux, which holds the phone's record (cmux-mobile-host `lane_mark.rs`
-/// `Lane::Chief`). A path in the person's home, it is never said on a lane already marked a
-/// phone's or a remote device's, nor by a daemon without an acpmux.
+/// `Lane::Chief`), and `null` without one (a daemon that says nothing is older than the lane). A
+/// path in the person's home, it is never said on a lane already marked a phone's or a remote
+/// device's.
 #[test]
 fn the_daemon_says_the_acpmux_it_runs_the_agent_verbs_on() {
     let mut mac = mac("lane-socket", Served::On);
@@ -661,7 +662,7 @@ fn the_daemon_says_the_acpmux_it_runs_the_agent_verbs_on() {
     mac.mux.set_acpmux_socket(None);
     let none =
         Client::connect(&mac.mux, "lane-socket-none").request(json!({"cmd": "set-client-info"}));
-    assert!(none["data"].get("acpmux_socket").is_none(), "{none}");
+    assert_eq!(none["data"], json!({"acpmux_socket": null}), "{none}");
 }
 
 /// A Drive invite lets its guest prompt with no owner approval, on the daemon's own link (the Mac

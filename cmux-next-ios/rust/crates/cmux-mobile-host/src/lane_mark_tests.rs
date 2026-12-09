@@ -58,8 +58,9 @@ async fn the_remote_mark_waits_for_its_answer_and_a_refusal_refuses_the_channel(
 /// owner names the phone on each acpmux link for its agent verbs; it is not marked a remote
 /// device's (the Chief's owner keeps no incognito workspace). hostd first asks the owner which
 /// acpmux it dials, and marks the lane only when that is the app's (the same socket through a
-/// link to its folder too); an owner on another acpmux, or one that says none, gets no mark
-/// ([`Marked::Own`]), and a relative path is no one's.
+/// link to its folder too); an owner on another acpmux or none (`null`) gets no mark
+/// ([`Marked::Own`]), and a relative path is no one's. An owner that says nothing is older than
+/// the check, and so than the lane: no mark, and its agent verbs are refused ([`Marked::Outdated`]).
 #[tokio::test]
 async fn a_phones_chief_lane_is_marked_its_lane_only_on_the_apps_acpmux() {
     let home = tempfile::tempdir().unwrap();
@@ -93,9 +94,16 @@ async fn a_phones_chief_lane_is_marked_its_lane_only_on_the_apps_acpmux() {
         assert_eq!((marked, sent), (Marked::Served, vec![probe.clone(), mark.clone()]), "{owner:?}");
     }
     let other = acpmux.join("builds/other/acpmux.sock");
-    for data in [json!({"acpmux_socket": other}), json!({}), json!({"acpmux_socket": ".acpmux/acpmux.sock"})]
-    {
+    for data in [
+        json!({"acpmux_socket": other}),
+        json!({"acpmux_socket": null}),
+        json!({"acpmux_socket": ".acpmux/acpmux.sock"}),
+        json!({"acpmux_socket": 7}),
+    ] {
         assert_eq!(chief(data.clone()).await, (Marked::Own, vec![probe.clone()]), "{data}");
+    }
+    for data in [json!({}), json!(null)] {
+        assert_eq!(chief(data.clone()).await, (Marked::Outdated, vec![probe.clone()]), "{data}");
     }
     assert!(!same_socket(Path::new("acpmux.sock"), Path::new("acpmux.sock")));
     // An owner that refuses or never answers the probe refuses the channel, as the mark does.
