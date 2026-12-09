@@ -4,8 +4,7 @@
 The default label is the shared fleet pool.  The lane-gh broker re-dispatches
 after its three-minute no-start window with a measured Blacksmith Linux size,
 so a missing fleet runner does not leave a run queued forever.  The workflow
-does not read mutable repository runner variables or trust an arbitrary input
-label.  Cache paths use RUNNER_TEMP because fast checks can run on GCP fleet
+does not trust an arbitrary input label. Cache paths use RUNNER_TEMP because fast checks can run on GCP fleet
 workers, owned minis, or Blacksmith.
 """
 
@@ -24,8 +23,7 @@ from pathlib import Path
 
 import yaml
 
-from test_ci_fork_runner_routing import (FAST_CHECKS_ADMISSION_EXPRESSION, evaluate_runs_on, parse_expression,
-                                         runner_label_errors)
+from test_ci_fork_runner_routing import evaluate_runs_on, parse_expression
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "fast-checks.yml"
 POOL = "cmux-fleet-linux-x64"
@@ -40,12 +38,6 @@ def runs_on_lines() -> list[str]:
     return [line for line in text.splitlines() if re.match(r"^\s*runs-on\s*:", line)]
 
 
-def checks_runs_on() -> str:
-    text = WORKFLOW.read_text(encoding="utf-8")
-    section = text.split("\n  checks:\n", 1)[1]
-    return next(line for line in section.splitlines() if re.match(r"^\s*runs-on\s*:", line))
-
-
 class FastChecksFailoverTests(unittest.TestCase):
     def test_checks_route_without_a_secret_bearing_picker(self) -> None:
         jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
@@ -54,6 +46,8 @@ class FastChecksFailoverTests(unittest.TestCase):
         self.assertNotIn("needs", checks)
         self.assertNotIn("GLAEDA_ROUTE_APP_KEY", WORKFLOW.read_text(encoding="utf-8"))
         self.assertNotIn("CMUX_BOT_APP_KEY", WORKFLOW.read_text(encoding="utf-8"))
+        dispatch = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["on"]["workflow_dispatch"]
+        self.assertEqual(dispatch["inputs"]["runner"]["default"], "")
 
         selector = checks["runs-on"]
         expression = parse_expression(selector[3:-2])
@@ -63,6 +57,7 @@ class FastChecksFailoverTests(unittest.TestCase):
             ("blacksmith-8vcpu-ubuntu-2404", "", "blacksmith-8vcpu-ubuntu-2404"),
             ("blacksmith-16vcpu-ubuntu-2404", "", "blacksmith-16vcpu-ubuntu-2404"),
             ("blacksmith-32vcpu-ubuntu-2404", "", "blacksmith-32vcpu-ubuntu-2404"),
+            ("cmux-linux", "", "cmux-linux"),
             (POOL, "", POOL),
             ("self-hosted", "", "cmux-linux"),
             ("ubuntu-latest", "", "cmux-linux"),
@@ -73,41 +68,16 @@ class FastChecksFailoverTests(unittest.TestCase):
                     "inputs.runner": requested, "vars.CI_OVERFLOW_LINUX": overflow,
                 }), expected)
 
-    def test_broker_overflow_also_moves_queued_admission(self) -> None:
-        selector = yaml.safe_load(WORKFLOW.read_text())["jobs"]["admit"]["runs-on"]
-        for requested in (
-            "blacksmith-8vcpu-ubuntu-2404",
-            "blacksmith-16vcpu-ubuntu-2404",
-            "blacksmith-32vcpu-ubuntu-2404",
-            "", POOL, "self-hosted", "macos-26", "ubuntu-latest",
-            "blacksmith-8vcpu-ubuntu-2404-arm",
-            "blacksmith-8vcpu-ubuntu-2404,self-hosted",
-            '["blacksmith-8vcpu-ubuntu-2404","self-hosted"]',
-        ):
-            with self.subTest(requested=requested):
-                actual = (evaluate_runs_on(parse_expression(selector[3:-2]), {"inputs.runner": requested})
-                          if selector.startswith("${{") else selector)
-                # Only the smallest measured Blacksmith size: a picker's re-run
-                # route is never 16 or 32 vCPU.
-                expected = requested if requested == "blacksmith-8vcpu-ubuntu-2404" else "blacksmith-2vcpu-ubuntu-2404"
-                self.assertEqual(actual, expected)
-
-    def test_admission_guard_keeps_the_overflow_set_exact(self) -> None:
-        selector = yaml.safe_load(WORKFLOW.read_text())["jobs"]["admit"]["runs-on"]
-        self.assertEqual(runner_label_errors(selector), [])
-        # Swapping the 8 vCPU arm for POOL (`inputs.runner == POOL && POOL || ...`) is a well-formed literal the label
-        # check accepts; the exact-expression pin below refuses it.
-        for unsafe in (
-            selector.replace("'blacksmith-2vcpu-ubuntu-2404'", "'self-hosted'"),
-            selector.replace("'blacksmith-2vcpu-ubuntu-2404'", "'ubuntu-24.04'"),
-            selector.replace("&& 'blacksmith-8vcpu-ubuntu-2404'", "&& inputs.runner"),
-            selector.replace("&& 'blacksmith-8vcpu-ubuntu-2404'", "&& inputs.other_runner"),
-        ):
-            with self.subTest(selector=unsafe):
-                self.assertNotEqual(runner_label_errors(unsafe), [])
-        # A picker's re-run route is the smallest measured size only. With a Blacksmith default the structural check
-        # accepts any Blacksmith list, so the size set is pinned by the exact expression.
-        self.assertEqual(selector, FAST_CHECKS_ADMISSION_EXPRESSION)
+    def test_cache_strategy_tracks_the_runner_that_actually_started(self) -> None:
+        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["checks"]["steps"]
+        conditions = {step["name"]: step["if"] for step in steps if "name" in step and "if" in step}
+        sticky = parse_expression(conditions["Mount warm checkout"])
+        dependencies = parse_expression(conditions["Restore fast-check dependencies on fleet runners"][3:-2])
+        for name, sticky_expected in (("blacksmith-8vcpu-ubuntu-2404-abc", True),
+                                      ("cmux-runner-pool-123", False)):
+            with self.subTest(name=name):
+                self.assertEqual(evaluate_runs_on(sticky, {"runner.name": name}), sticky_expected)
+                self.assertEqual(evaluate_runs_on(dependencies, {"runner.name": name}), not sticky_expected)
 
     def run_fast_checks_script(self, command: str, source: str | None = None) -> tuple[subprocess.CompletedProcess[str], dict | None]:
         workflow = WORKFLOW.read_text(encoding="utf-8")
@@ -136,7 +106,7 @@ class FastChecksFailoverTests(unittest.TestCase):
             receipt = json.loads(receipt_path.read_text()) if receipt_path.exists() else None
         return result, receipt
 
-    def run_hosted_guard(self, extra_job: str = "", admission_change: tuple[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    def run_hosted_guard(self, extra_job: str = "", route_change: tuple[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         root = WORKFLOW.parents[2]
         guard = (root / "tests/test_ci_self_hosted_guard.sh").read_text()
         function = guard.split("check_no_github_hosted_runners() {", 1)[1].split(
@@ -147,8 +117,8 @@ class FastChecksFailoverTests(unittest.TestCase):
             shutil.copy(root / ".github/runners.json", target / ".github/runners.json")
             workflow = target / ".github/workflows/fast-checks.yml"
             text = workflow.read_text()
-            if admission_change:
-                before, after = admission_change
+            if route_change:
+                before, after = route_change
                 text = text.replace(before, after, 1)
             workflow.write_text(text + extra_job)
             env = os.environ.copy()
@@ -157,54 +127,23 @@ class FastChecksFailoverTests(unittest.TestCase):
                                    + function + "\ncheck_no_github_hosted_runners"],
                                   env=env, capture_output=True, text=True)
 
-    def test_main_hosted_guard_accepts_admission(self) -> None:
+    def test_main_hosted_guard_accepts_fast_checks(self) -> None:
         result = self.run_hosted_guard()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_main_hosted_guard_rejects_hosted_admission(self) -> None:
-        # Leo, 2026-11-19: "Fuck GitHub." No admission route, and no copy of the old one, is GitHub-hosted.
+    def test_main_hosted_guard_rejects_hosted_checks(self) -> None:
+        # A checks route, and no copy of the old one, may take GitHub-hosted runners.
         old = ("\n  unrelated:\n    runs-on: ubuntu-24.04 # github-hosted-required: light read-only runner"
                " admission\n    steps: []\n")
         for extra, change in (
             (old, None),
-            ("", (" || 'blacksmith-2vcpu-ubuntu-2404' }}", " || 'ubuntu-24.04' }}")),
-            ("", (" || 'blacksmith-2vcpu-ubuntu-2404' }}", " || 'macos-26' }}")),
+            ("", (" || 'cmux-linux' }}", " || 'ubuntu-24.04' }}")),
+            ("", (" || 'cmux-linux' }}", " || 'macos-26' }}")),
         ):
             with self.subTest(change=change or extra):
-                result = self.run_hosted_guard(extra_job=extra, admission_change=change)
+                result = self.run_hosted_guard(extra_job=extra, route_change=change)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn("FAIL:", result.stdout)
-
-    def test_the_label_comes_from_the_linux_pool(self) -> None:
-        line = checks_runs_on().rstrip()
-        self.assertIn("needs.admit.outputs.runner", line, line.strip())
-        self.assertNotIn("CI_CONTROL_RUNNER", line, line.strip())
-        self.assertNotIn("RUNNER_POOLS", line, line.strip())
-        # An empty admit output falls back to the owned fleet through the overflow switch (Blacksmith retired, Leo
-        # 2026-11-29).
-        self.assertIn("vars.CI_OVERFLOW_LINUX || 'cmux-linux'", line, line.strip())
-
-    def test_the_linux_pool_is_selected_from_the_live_pool_variable(self) -> None:
-        line = checks_runs_on()
-        self.assertIn("needs.admit.outputs.runner", line)
-        self.assertNotIn("CI_CONTROL_RUNNER", line)
-        self.assertNotIn("RUNNER_POOLS", line)
-
-    def test_failover_never_reaches_github_hosted_linux(self) -> None:
-        line = checks_runs_on()
-        self.assertNotIn("LINUX_RUNNER", line, line.strip())
-        self.assertNotRegex(line.replace("blacksmith-8vcpu-ubuntu-2404", ""), HOSTED, line.strip())
-
-    def test_a_broker_redispatch_may_name_only_a_listed_blacksmith_linux_label(self) -> None:
-        # HQ's lane-gh broker dispatches a run again with `runner` when the first waited on a label that started
-        # nothing (Leo, 2026-10-28: "just pin the set of the shit that isn't hilariously slow").
-        text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertRegex(text, r"\n      runner:\n(?:        .*\n)*?        default: ''\n")
-        self.assertIn("REQUESTED_RUNNER", text)
-        # The runtime allowlist is reviewed on feat-cmux-next and checked out
-        # by the admission job; the main wiring must carry both files.
-        self.assertIn("scripts/ci/fast_checks_runner.py", text)
-        self.assertIn("scripts/ci/pr_runner_pool.py", text)
 
     def test_cache_paths_are_portable_across_runner_families(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
@@ -214,7 +153,7 @@ class FastChecksFailoverTests(unittest.TestCase):
     def test_owned_dependency_cache_uses_the_setup_download_directories(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         cache = workflow.split("      - name: Restore fast-check dependencies on fleet runners\n", 1)[1].split("\n      - name:", 1)[0]
-        self.assertIn("!startsWith(needs.admit.outputs.runner, 'blacksmith-')", cache)
+        self.assertIn("!startsWith(runner.name, 'blacksmith-')", cache)
         for path in ("cargo/registry/cache", "bun"):
             self.assertIn("${{ runner.temp }}/fast-checks-cache/" + path + "\n", cache)
         for lockfile in ("Cargo.lock", "bun.lock", "bun.lockb"):
@@ -228,22 +167,6 @@ class FastChecksFailoverTests(unittest.TestCase):
                     "runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'ubuntu-22.04' }}"):
             rest = BLACKSMITH_LINUX.sub("", FORK_BRANCH.sub("", bad, count=1))
             self.assertRegex(rest, HOSTED, bad)
-
-    def test_admission_job_is_a_read_only_live_picker(self) -> None:
-        text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("permission-organization-self-hosted-runners: read", text)
-        admission = text.split("\n  admit:\n", 1)[1].split("\n  checks:\n", 1)[0]
-        self.assertRegex(admission, r"(?m)^          ref: [0-9a-f]{40}$")
-        self.assertIn("python3 .fast-checks-tools/scripts/ci/fast_checks_runner.py", text)
-        self.assertRegex(text, r"sparse-checkout: \|\n\s+scripts/ci/fast_checks_runner\.py\n\s+scripts/ci/pr_runner_pool\.py")
-        # pr_runner_pool imports github_spend at load (#34270): without it every admit step failed.
-        self.assertRegex(admission, r"\n\s+scripts/ci/github_spend\.py\n")
-        # The #52730 pin imports deadline_http at load, and reads the published census (its fleet tallies) first:
-        # #34270's live read saw 500 of the fleet group's ~3,700 registrations, none online (run 46049698131).
-        self.assertRegex(admission, r"\n\s+scripts/ci/deadline_http\.py\n")
-        self.assertIn("CI_RUNNER_STATE: ${{ vars.FAST_CHECKS_LIVE_CENSUS != '1' && vars.CI_RUNNER_STATE || '' }}", admission)
-        self.assertIn("needs: admit", text)
-        self.assertIn("if: startsWith(needs.admit.outputs.runner, 'blacksmith-')", text)
 
     def test_display_commands_skip_with_a_success_receipt(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")

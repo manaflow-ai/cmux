@@ -79,7 +79,7 @@ OWNER_ONLY_JOB_IFS = frozenset({OWNER_ONLY_JOB_IF, "if: github.repository == 'ma
 
 def owner_only_if(line: str) -> bool:
     """LINE is an owner-only job `if:`, alone or `&&`-joined with more terms (no `||`, which could run it elsewhere):
-    fast-checks.yml's `admit` and `checks` add `&& inputs.setup != 'kernel-free'` (cmux#56909)."""
+    fast-checks.yml's `checks` adds `&& inputs.setup != 'kernel-free'` (cmux#56909)."""
     return any(line == guard or (line.startswith(guard + " && ") and "||" not in line) for guard in OWNER_ONLY_JOB_IFS)
 
 
@@ -178,13 +178,6 @@ TRUSTED_RUNNER_EXPRESSIONS = (TRUSTED_RUNNER_EXPRESSION, CLA_TRUSTED_RUNNER_EXPR
                               GATE_TRUSTED_RUNNER_EXPRESSION, GATE_CLA_TRUSTED_RUNNER_EXPRESSION,
                               GATE_SMALL_TRUSTED_RUNNER_EXPRESSION,
                               *JIT_FIRST_TRUSTED_RUNNER_EXPRESSIONS)
-# Fast checks admission accepts only the smallest measured Blacksmith size (a
-# picker's one re-run route, never 16 or 32 vCPU), else Blacksmith 2 vCPU, never
-# GitHub-hosted. No input can select a persistent runner: the input is compared with
-# the one size, and the label it yields is that literal, not the input.
-FAST_CHECKS_ADMISSION_EXPRESSION = (
-    "${{ inputs.runner == 'blacksmith-8vcpu-ubuntu-2404' && 'blacksmith-8vcpu-ubuntu-2404' || 'blacksmith-2vcpu-ubuntu-2404' }}"
-)
 TRUSTED_RUNNER_LINE = re.compile(
     r"^\s*runs-on:\s*(?:" + "|".join(map(re.escape, TRUSTED_RUNNER_EXPRESSIONS)) + r")\s*(?:#.*)?$"
 )
@@ -427,7 +420,7 @@ def runner_label_errors(runs_on: str) -> list[str]:
     ephemeral too, and check_no_github_hosted_runners rules on its cost (the queue janitor's
     sweep runs there, off the pools it judges).
     """
-    if runs_on in (*TRUSTED_RUNNER_EXPRESSIONS, FAST_CHECKS_ADMISSION_EXPRESSION):
+    if runs_on in TRUSTED_RUNNER_EXPRESSIONS:
         return []
     if without_fleet_first(runs_on) in TRUSTED_RUNNER_EXPRESSIONS:
         return []
@@ -2218,7 +2211,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             "    runs-on: blacksmith-32vcpu-ubuntu-2404\n"
             "  d:\n"
             "    if: github.repository == 'manaflow-ai/cmux'\n"
-            "    runs-on: ${{ needs.admit.outputs.runner || 'blacksmith-8vcpu-ubuntu-2404' }}\n"
+            "    runs-on: ${{ needs.pick.outputs.runner || 'blacksmith-8vcpu-ubuntu-2404' }}\n"
             "  e:\n"
             "    if: github.repository == 'manaflow-ai/cmux' && inputs.setup != 'kernel-free'\n"
             "    runs-on: blacksmith-2vcpu-ubuntu-2404\n"

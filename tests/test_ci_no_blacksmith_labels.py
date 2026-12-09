@@ -38,13 +38,15 @@ TESTBOX = {"cmux-tui-testbox-warmup.yml"}
 # HEALTH_LABELS); it retires with the pools' Blacksmith members, not by a label swap here.
 OVERFLOW_PROBE = {"ci-cloud-overflow-probe.yml"}
 
-# The PR gates every same-repo pull request waits on, and fast-checks admission, keep their warm Blacksmith Linux
+# The PR gates every same-repo pull request waits on keep their warm Blacksmith Linux
 # literal: they hold App keys, so they may not take the persistent cmux-linux fleet
 # (tests/test_ci_fork_runner_routing.py), a one-job JIT VM's boot would delay every PR or outlast the broker's 180 s
 # re-dispatch window (tests/test_ci_secret_jobs_secret_jit.py PR_GATE_JOBS), and GitHub-hosted Linux is banned
 # (tests/test_ci_self_hosted_guard.sh). They move when an owned warm ephemeral Linux label exists. (file, job)
-PR_GATES = {("ci.yml", "changes"), ("ci-macos.yml", "admission-placement"), ("ci-macos.yml", "late-placement"),
-            ("fast-checks.yml", "admit")}
+PR_GATES = {("ci.yml", "changes"), ("ci-macos.yml", "admission-placement"), ("ci-macos.yml", "late-placement")}
+# Fast checks starts on cmux-linux without an App key, then the lane-gh broker
+# re-dispatches a stalled checks job on one of these bounded overflow labels.
+FAST_CHECKS_BROKER_OVERFLOW = {("fast-checks.yml", "checks")}
 # The nightly's advancer: the tick, the feed watch and main's promote keep the owned JIT VM on attempt 1 and re-run on
 # Blacksmith Linux, since the secret JIT VM starves with the nightly one (2026-12-08: no tick or promote started for
 # 20+ min and the feed stood 2 hours behind). Leo, 2026-12-08: "why cant we just use more blacksmith and namepsace to
@@ -128,7 +130,7 @@ def literal_lines() -> list[tuple[str, str]]:
                 code = line.split(" #", 1)[0]
                 if code.lstrip().startswith("#"):
                     continue
-                if (path.name, job) in PR_GATES | NIGHTLY_ADVANCER and code.lstrip().startswith("runs-on:"):
+                if (path.name, job) in PR_GATES | FAST_CHECKS_BROKER_OVERFLOW | NIGHTLY_ADVANCER and code.lstrip().startswith("runs-on:"):
                     continue
                 for label in LABEL.findall(code):
                     found.append((path.name, label))
