@@ -10,6 +10,7 @@
 // read, so the thought and calls vanished mid-turn and came back only when it ended.
 import { afterEach, expect, test } from "bun:test";
 import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { EventRecord } from "../src/agent-session/acpmux/direct";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { FakeDaemon, VirtualClock, connectClient } from "../bench/stateGrowth";
 
@@ -21,8 +22,6 @@ afterEach(() => {
   clock = undefined;
   globalThis.cmuxExperiments = undefined;
 });
-
-type EventRecord = { sessionId: string; seq: number; at: number; dir: string; kind: string; msg: unknown };
 
 async function liveTurn() {
   clock = new VirtualClock().install();
