@@ -46,7 +46,7 @@ extension WindowManager {
         return true
     }
 
-    func forgetCreate(_ id: String) { pendingPlacements[id] = nil; pendingPlacementOrder.removeAll { $0 == id }; PendingWorkspaceRows.shared.remove(id) } // a create ended without its workspace
+    func forgetCreate(_ id: String) { pendingPlacements[id] = nil; pendingPlacementOrder.removeAll { $0 == id }; PendingWorkspaceRows.shared.remove(id); if ClosingWorkspaces.shared.ids.contains(id) { ClosingWorkspaces.shared.end(id, refused: false, in: nil) } } // a create ended without its workspace; one that a close took (`WorkspaceLanes.closeNewestCreate`) was hidden as a closing one, and nothing of it stays hidden
     /// Retries the placements a cold or updated layout deferred (`awaitsCurrentAnchor`), once a
     /// sidebar rows pass has realized the fresh rows; nothing to do while none waits.
     func retryDeferredPlacements() {

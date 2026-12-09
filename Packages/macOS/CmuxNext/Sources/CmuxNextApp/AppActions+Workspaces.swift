@@ -219,19 +219,19 @@ extension AppActions {
         if let quiet { ActionRunScope.carrying(quiet, run) } else { run() } // a script's tasks keep its quiet scope
     }
 
-    /// Close Workspace. With no target, a close pressed while the window's
-    /// creates are outstanding takes the newest of them (the workspace the
-    /// person just asked for, not yet shown), never the one the window still
-    /// shows (cx-7cit9). Otherwise it closes the scoped workspace after the
-    /// window's earlier creates and closes (`WorkspaceLanes`). The workspace
-    /// is resolved at the press. A person's run that may ask about running
-    /// programs keeps its row until the answer; otherwise the row leaves at the
-    /// press (`WorkspaceCloseFlow`).
+    /// Close Workspace. With no target, a close pressed while the window's creates are outstanding takes the newest of them (the workspace
+    /// the person just asked for), never the one the window still shows (cx-7cit9). The taken one leaves its window at the press as any
+    /// closed workspace does: hidden as a closing one until its close, which waits behind the earlier creates, has ended
+    /// (`WorkspaceClose.takenCreateClosed`) or its create has, cancelled or failed (`WindowManager.forgetCreate`). Otherwise it closes the
+    /// scoped workspace after the window's earlier creates and closes (`WorkspaceLanes`). The workspace is resolved at the press. A person's
+    /// run that may ask about running programs keeps its row until the answer; otherwise the row leaves at the press (`WorkspaceCloseFlow`).
     private static func closeWorkspace(_ services: AppServices, _ invocation: ActionInvocation) -> ActionEffect {
         let window = services.windows.active?.state.id
         let lanes = WorkspaceLanes.shared
-        if invocation.target == nil, invocation["workspace"] == nil, let window,
-           lanes.closeNewestCreate(in: window, listed: { services.workspace(id: $0) != nil }, taken: PendingWorkspaceRows.shared.remove) { return .done }
+        if invocation.target == nil, invocation["workspace"] == nil, let window, lanes.closeNewestCreate(in: window, listed: { services.workspace(id: $0) != nil }, taken: { id in
+            PendingWorkspaceRows.shared.remove(id); services.keyRouter.creationInputCoordinator.drop(closing: services.workspace(id: id)?.screens.flatMap(\.panes) ?? []) // as `hide` below
+            _ = InstantClose.begin([id], in: window, windows: services.windows) // nothing hidden for its window's last row: it stays shown until the daemon has closed it
+        }, closed: { id in Task { await WorkspaceClose.takenCreateClosed(id, on: services.machines.daemon(forWorkspace: id) ?? services.activeDaemon) } }) { return .done }
         guard let workspace = scope(services, invocation).workspace, let key = workspace.key, services.selectionCloses.canStart(workspace.id)
         else { return .done } // a second press during the close sends nothing
         // A person's close of one of several selected rows closes them all, as the sidebar's Delete does.
