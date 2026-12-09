@@ -182,6 +182,7 @@ test("a reply to a live chat another app runs is sent at once and then answered"
         ),
       ),
     );
+    await settle(() => methods.includes("session/prompt"));
     expect(methods).toContain("session/prompt");
     expect(methods).not.toContain("_acpmux/watch_take_over");
     expect(takeOvers).toEqual([]);
