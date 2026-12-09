@@ -270,20 +270,77 @@ async function* chunks(path: string): AsyncGenerator<Uint8Array> {
   }
 }
 
-/** Upload a file as chunks, sending only the ones the store lacks. */
-export async function uploadFile(io: BlobIO, path: string): Promise<BlobRef> {
-  const size = statSync(path).size;
-  if (size > MOVE_MAX_BYTES) throw new MoveError("too_big", `${basename(path)} is ${Math.round(size / 1e6)} MB; a move carries at most ${MOVE_MAX_BYTES / 1024 / 1024} MiB`);
+/** Chunk requests in flight at once: enough to hide each round trip, few enough not to starve the move's other calls. */
+export const MOVE_PARALLEL = 6;
+
+/** `fn` over `items`, at most `limit` at a time; the results in order. The first failure stops starting new ones and is thrown. */
+export async function pool<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  let failed = false;
+  const worker = async () => {
+    while (!failed && next < items.length) {
+      const i = next++;
+      try {
+        out[i] = await fn(items[i]!, i);
+      } catch (e) {
+        failed = true;
+        throw e;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+/** The sha-256 of each chunk of a file, in order. */
+async function chunkShas(path: string): Promise<string[]> {
   const shas: string[] = [];
   for await (const c of chunks(path)) shas.push(sha256(c));
-  const need = new Set(await io.missing([...new Set(shas)]));
-  if (need.size)
-    for await (const c of chunks(path)) {
-      const sha = sha256(c);
-      if (!need.delete(sha)) continue;
-      await io.put(sha, c);
-    }
-  return { size, chunks: shas };
+  return shas;
+}
+
+/**
+ * Upload files as chunks, sending only the ones the store lacks. One `missing` question covers
+ * every file, and the chunks go several at a time, so a move with a transcript and its side files
+ * costs a few round trips, not a few per file and chunk.
+ */
+export async function uploadFiles(io: BlobIO, paths: string[]): Promise<BlobRef[]> {
+  const sizes = paths.map((p) => {
+    const size = statSync(p).size;
+    if (size > MOVE_MAX_BYTES) throw new MoveError("too_big", `${basename(p)} is ${Math.round(size / 1e6)} MB; a move carries at most ${MOVE_MAX_BYTES / 1024 / 1024} MiB`);
+    return size;
+  });
+  const shas = await pool(paths, MOVE_PARALLEL, (p) => chunkShas(p));
+  const need = new Set(await io.missing([...new Set(shas.flat())]));
+  // Where to read each missing chunk: the first place it occurs.
+  const jobs: { path: string; index: number; sha: string }[] = [];
+  shas.forEach((list, f) =>
+    list.forEach((sha, index) => {
+      if (need.delete(sha)) jobs.push({ path: paths[f]!, index, sha });
+    }),
+  );
+  const open_ = new Map<string, Promise<Awaited<ReturnType<typeof open>>>>();
+  try {
+    await pool(jobs, MOVE_PARALLEL, async (j) => {
+      if (!open_.has(j.path)) open_.set(j.path, open(j.path, "r"));
+      const f = await open_.get(j.path)!;
+      const buf = new Uint8Array(MOVE_CHUNK_BYTES);
+      const { bytesRead } = await f.read(buf, 0, MOVE_CHUNK_BYTES, j.index * MOVE_CHUNK_BYTES);
+      const data = buf.subarray(0, bytesRead);
+      // The file changed since it was hashed: a chunk stored under the wrong name would corrupt the copy.
+      if (sha256(data) !== j.sha) throw new MoveError("git_failed", `${basename(j.path)} changed while it was being copied`);
+      await io.put(j.sha, data);
+    });
+  } finally {
+    for (const p of open_.values()) await p.then((f) => f.close(), () => {});
+  }
+  return paths.map((_, i) => ({ size: sizes[i]!, chunks: shas[i]! }));
+}
+
+/** Upload a file as chunks, sending only the ones the store lacks. */
+export async function uploadFile(io: BlobIO, path: string): Promise<BlobRef> {
+  return (await uploadFiles(io, [path]))[0]!;
 }
 
 export async function downloadFile(io: BlobIO, ref: BlobRef, dest: string): Promise<void> {
@@ -353,9 +410,8 @@ export function transcriptDest(agent: AgentKind, home: string, cwd: string, rel:
 }
 
 export async function uploadTranscript(io: BlobIO, files: LocalTranscriptFile[]): Promise<MoveTranscriptFile[]> {
-  const out: MoveTranscriptFile[] = [];
-  for (const f of files) out.push({ kind: f.kind, rel: f.rel, blob: await uploadFile(io, f.abs) });
-  return out;
+  const blobs = await uploadFiles(io, files.map((f) => f.abs));
+  return files.map((f, i) => ({ kind: f.kind, rel: f.rel, blob: blobs[i]! }));
 }
 
 /** Write the transcript where the harness will look. A different file already there is kept as `.before-cloud-copy`. */
