@@ -555,6 +555,20 @@ public final class LinkController {
         }
     }
 
+    /// Sends what `link` measured since it was last asked (``MacLink/takeLinkProof()``) with the
+    /// link's latency records, keyed by how it travels now. Called on the heartbeat's own wake and
+    /// when the link drops, so nothing runs on a timer for it.
+    private func noteLinkProof(of link: any MacLink) {
+        guard let proof = link.takeLinkProof() else { return }
+        var transport: TransportKind? = machine.transport
+        var path: LinkPathKind?
+        if case .connected(let connectedTransport, let connectedPath, _) = phase {
+            transport = connectedTransport
+            path = connectedPath
+        }
+        events.measured(proof, transport: transport, path: path)
+    }
+
     private func adopt(_ link: any MacLink, generation: Int) {
         ConnectTimeline.shared.mark("link_adopted")
         self.link = link
@@ -585,6 +599,8 @@ public final class LinkController {
                     self.send(.mediaUpdated(generation: generation, state))
                 case .disconnected(let reason):
                     log.info("link dropped: \(reason, privacy: .public)")
+                    // Before the phase leaves connected: the drop is keyed by how the link travelled.
+                    self.noteLinkProof(of: link)
                     self.events.dropped(reason: reason)
                     self.send(.linkDropped(generation: generation, reason: reason))
                 case .idle, .connecting:
@@ -631,6 +647,8 @@ public final class LinkController {
                 self?.lastHeartbeatWait = wait
                 do { try await clock.sleep(for: wait) } catch { return }
                 guard !Task.isCancelled, let self, generation == self.machine.generation, self.phase.isConnected else { return }
+                // The beat this loop already wakes on carries what the link measured: no timer of its own.
+                if let link = self.link { self.noteLinkProof(of: link) }
                 if let toBeat = beat.delay(toNextBeatOf: interval) {
                     wait = self.alignedHeartbeat(generation: generation, interval: interval, toBeat: toBeat)
                     continue
