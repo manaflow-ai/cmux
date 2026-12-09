@@ -23,4 +23,31 @@ extension TerminalFramePresenter {
     static func ridesCommitMotion(_ view: TerminalSurfaceView) -> Bool {
         (view.superview as? TerminalHostView)?.ridesCommitMotion == true
     }
+
+    /// A layout change that shows in one frame placed its panes in this step (a held snap's present:
+    /// `PaneCommitSurface.commitDidShow()`). Each terminal whose frame of its new size is drawn shows it with its
+    /// bounds now, in the step that placed its pane; every other request waits for the turn's pass, as before.
+    ///
+    /// Why not the turn's pass alone: in a film of a column's splits on a loaded Mac, read frame by frame (2026-12-08),
+    /// two splits of seven showed the new layout one refresh before their terminals' pictures of the new sizes. The
+    /// app's own record of those two counted no wait and no late frame: each terminal's frame was presented within
+    /// the refresh that placed its pane, and the main thread was busy long in both. That fits a commit that went out
+    /// between the placing step and the pass at the turn's end. What made it is not known (a commit from another
+    /// thread and a flush on the main thread both fit; neither is proven), and no build had held this change when it
+    /// was written. With the present in the placing step, the pane's new frame and the terminal's picture are set
+    /// together and nothing runs between them.
+    ///
+    /// It is ``pass()`` with these differences. It shows only what is drawn: a request whose frame is not drawn, or
+    /// whose group still waits, is left to the turn's pass and counted there. The sizes drawn ahead go after the
+    /// turn's pass, as always. A frame that lands here is not in a commit yet, so Ghostty hears of its commit only
+    /// after the turn's pass came (``pass()`` runs just before that commit): told at the next refresh, which can come
+    /// in this same turn, it could present its next frame off the main thread ahead of the bounds set here.
+    ///
+    /// One pass for the surfaces of one change: a second call without a request since does nothing. O(requests).
+    func passWithChange() {
+        guard requestedSincePass, !passesWithChange else { return }
+        passesWithChange = true
+        defer { passesWithChange = false }
+        pass()
+    }
 }

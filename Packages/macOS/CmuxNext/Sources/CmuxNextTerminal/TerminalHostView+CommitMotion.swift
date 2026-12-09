@@ -63,6 +63,13 @@ extension TerminalHostView: PaneCommitSurface {
         commitWait.report = report
         commitWait.waits += 1
     }
+
+    /// The change shows in this step, its panes placed: each terminal of this window whose frame of its new size is
+    /// drawn shows it now, with its bounds (``TerminalFramePresenter/passWithChange()``).
+    public func commitDidShow() {
+        guard let window else { return }
+        TerminalFramePresenter.forWindow(window).passWithChange()
+    }
 }
 
 /// A layout change's wait for one terminal's frame of its new size (``TerminalHostView/commitWillResize(by:ready:)``).

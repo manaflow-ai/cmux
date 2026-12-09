@@ -13,7 +13,8 @@ import QuartzCore
 /// (`ghostty_surface_host_frame`): a drawn one becomes the layer's contents and the view takes the new bounds in that
 /// same commit; one not drawn yet keeps both (counted in ``Stats/keeps``, and past ``longKeepTicks`` refreshes in
 /// ``Stats/longKeeps``, as data: a late frame stays late and is never a main-thread wait, and the bounds never go without
-/// their frame, which would stretch or crop it). The pass never draws and never waits.
+/// their frame, which would stretch or crop it). The pass never draws and never waits. A layout change that shows in
+/// one frame also runs it in the step that placed its panes, for the frames already drawn (``passWithChange()``).
 ///
 /// In a spring the next refresh's size is known: after the pass, each terminal its pane's spring asked to
 /// (``TerminalSurfaceView/drawAhead(_:)``) gives Ghostty that size (a key resize's with its grid to the PTY), so the renderer draws it during the
@@ -70,6 +71,8 @@ final class TerminalFramePresenter {
         var drawnAhead = 0
         /// Passes that kept a size drawn ahead back because its terminal showed no frame yet (``firstFramePasses``).
         var firstFrameWaits = 0
+        /// Passes run in the step that placed a layout change's panes (``passWithChange()``); not in ``passes``.
+        var changePasses = 0
         var longestPass: Duration = .zero
     }
 
@@ -87,6 +90,8 @@ final class TerminalFramePresenter {
     private struct Watch {
         weak var view: TerminalSurfaceView?
         var ticks = 0
+        /// It landed in ``passWithChange()``: its commit is still to come, and is reported after its turn's pass.
+        var beforeItsCommit = false
     }
 
     private struct GridReports {
@@ -109,6 +114,10 @@ final class TerminalFramePresenter {
     private var gridReports: [ObjectIdentifier: GridReports] = [:]
     /// The pass before each commit, installed while a request waits.
     private var passObserver: MainRunLoopObserver?
+    /// A request came since the last pass.
+    var requestedSincePass = false
+    /// The pass runs in the step that placed a layout change's panes, not before the commit (``passWithChange()``).
+    var passesWithChange = false
     private lazy var client = FrameClient(owner: "Terminal.framePresenter", isAnimation: false, scheduler: { [weak self] in
         self?.window.map(FrameScheduler.forWindow) ?? .app
     }) { [weak self] _ in
@@ -138,6 +147,7 @@ final class TerminalFramePresenter {
         let id = ObjectIdentifier(view)
         requests[id] = Request(view: view, epoch: epoch)
         watched[id] = nil
+        requestedSincePass = true
         armPass()
         client.activate()
     }
@@ -193,12 +203,13 @@ final class TerminalFramePresenter {
 
     // MARK: Frames
 
-    /// One refresh: the commits of earlier passes are done (``commits``), and watched terminals are read.
+    /// One refresh: the commits of earlier passes are done (``commits``; one that landed before its commit, in
+    /// ``passWithChange()``, once that commit's pass came), and watched terminals are read.
     private func tick() -> Bool {
         epoch &+= 1
-        if !commits.isEmpty {
-            for (_, done) in commits { done.view?.hostFrameCommitted() }
-            commits.removeAll(keepingCapacity: true)
+        for (id, done) in commits where !done.beforeItsCommit {
+            done.view?.hostFrameCommitted()
+            commits[id] = nil
         }
         // A grid-report window ends at this refresh: its newest grid goes (its timer is the backstop).
         for (id, reports) in gridReports where reports.coalescer?.frameTicked() != true {
@@ -244,13 +255,17 @@ final class TerminalFramePresenter {
     /// Before this turn's commit: each waiting terminal shows its frame at the new size with its new bounds, or keeps
     /// both. It never waits; a terminal that lands short asks for its newest size here (a grid report, as any size).
     func pass() { // perf-hot: 1ms motion-frame
+        let early = passesWithChange
+        requestedSincePass = false
+        // This turn's commit follows this pass: the frames that landed in its placing step are in it.
+        if !early { for (id, done) in commits where done.beforeItsCommit { commits[id]?.beforeItsCommit = false } }
         guard !requests.isEmpty || !aheads.isEmpty else {
-            passObserver = nil
+            if !early { passObserver = nil }
             return
         }
-        defer { applyAheads() }
+        defer { if !early { applyAheads() } }
         let started = ContinuousClock.now
-        stats.passes += 1
+        if early { stats.changePasses += 1 } else { stats.passes += 1 }
         // A group (the requests of one refresh) waits for its slowest member while it is younger than `groupTicks`.
         var waitingGroups: [UInt64] = []
         for (_, request) in requests where !waitingGroups.contains(request.epoch) {
@@ -265,6 +280,8 @@ final class TerminalFramePresenter {
             }
             let age = epoch &- request.epoch
             let state = view.hostFrame(present: false)
+            // The placing step's pass shows what is drawn and leaves the rest, uncounted, to the turn's pass.
+            if early, !Self.isReady(state) || (waitingGroups.contains(request.epoch) && age < Self.groupTicks) { continue }
             if waitingGroups.contains(request.epoch), age < Self.groupTicks {
                 if Self.isReady(state) { stats.groupWaits += 1 }
                 continue
@@ -302,7 +319,7 @@ final class TerminalFramePresenter {
                 if age > Self.longKeepTicks { stats.longKeeps += 1 }
             }
         }
-        if requests.isEmpty, aheads.isEmpty { passObserver = nil }
+        if !early, requests.isEmpty, aheads.isEmpty { passObserver = nil }
         stats.longestPass = max(stats.longestPass, started.duration(to: .now))
     }
 
@@ -341,7 +358,9 @@ final class TerminalFramePresenter {
 
     private func landed(_ view: TerminalSurfaceView, id: ObjectIdentifier, watch: Bool, followUp: Bool) {
         // A request the landing made for this view owns it; it is not watched beside it.
-        if watch, requests[id] == nil { watched[id] = Watch(view: view) } else if !watch { commits[id] = Watch(view: view) }
+        if watch, requests[id] == nil { watched[id] = Watch(view: view) } else if !watch {
+            commits[id] = Watch(view: view, beforeItsCommit: passesWithChange)
+        }
         // Outside the lock span: what follows the new size and reads Ghostty under the terminal's lock.
         view.frameDidLand()
         // A frame that landed late in a spring: the size drawn ahead for the next refresh goes after this pass
