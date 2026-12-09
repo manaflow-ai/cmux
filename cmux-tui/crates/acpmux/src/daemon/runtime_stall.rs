@@ -377,7 +377,7 @@ pub(crate) fn page_ins() -> Option<u64> {
     ok.then(|| u64::try_from(unsafe { usage.assume_init() }.ru_majflt).unwrap_or(0))
 }
 
-/// Windows has no getrusage: its page-ins are unknown, so a stall line names none.
+/// Windows has no getrusage: page-ins are unknown there.
 #[cfg(not(unix))]
 pub(crate) fn page_ins() -> Option<u64> {
     None
