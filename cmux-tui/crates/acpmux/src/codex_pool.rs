@@ -731,6 +731,7 @@ mod exec;
 #[cfg(unix)]
 use exec::exec_own;
 
+#[cfg(unix)]
 type Ws = tokio_tungstenite::WebSocketStream<tokio::net::UnixStream>;
 
 #[cfg(unix)]

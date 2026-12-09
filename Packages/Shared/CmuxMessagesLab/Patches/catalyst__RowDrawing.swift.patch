@@ -53,6 +53,18 @@
      }
      /// Whether row `b` draws exactly the pixels of row `a`'s bitmap, counted from each one's span start
      /// (`drawSpan`), with nothing but transparent columns past the narrower span's end: a live resize keeps
+@@ -82,9 +88,9 @@
+             }
+             return uncut(a, p.size.width) && uncut(b, q.size.width)
+         case let (.replies(n, root, o), .replies(m, root2, o2)):
+-            return !o && !o2 && n == m && root == root2
++            return !o && !o2 && n == m && root == root2 && a.cmuxIndent == b.cmuxIndent
+         case let (.label(t, o, c), .label(t2, o2, c2)):
+-            return !o && !o2 && t == t2 && c == c2
++            return !o && !o2 && t == t2 && c == c2 && a.cmuxIndent == b.cmuxIndent
+         case let (.threadPreview(x), .threadPreview(y)):
+             return !x.outgoing && x == y
+         default:
 @@ -100,7 +106,7 @@
      /// Body rect of a part row in row coordinates (window width, margin above).
      static func bodyRect(_ spec: RowSpec) -> CGRect {
@@ -200,9 +212,12 @@
              }
              ctx.restoreGState()
              if a.kind == "video" {
-@@ -430,11 +457,11 @@
+@@ -429,12 +456,14 @@
+                 tri.close()
                  UIColor(white: 1, alpha: 0.85).setFill()
                  tri.fill()
++                // cmux: a web video's length (HomeWebVideos), as the agent pane shows it.
++                if HomeWebVideos.source(a.id) != nil, let seconds = a.durationSeconds { HomeWebVideos.drawLength(seconds, ctx, body: body) }
              }
 -            // An undelivered photo shows only the red badge (Messages); the button sat under it.
 -            if !p.failed { drawSaveButton(ctx, body: body, outgoing: p.outgoing) }
@@ -215,7 +230,7 @@
              fg.setFill()
              UIBezierPath(ovalIn: CGRect(x: body.minX + 8, y: body.midY - 11, width: 22, height: 22)).fill()
              let tri = UIBezierPath()
-@@ -455,8 +482,10 @@
+@@ -455,8 +484,10 @@
              TextDraw.line(d, font: HomeFonts.monospacedDigit(ofSize: 11, weight: .regular), color: fg, x: body.maxX - 36, // HomeFonts (cx-qpqs)
                            baseline: body.midY + 4, in: ctx)
          default:
@@ -227,7 +242,7 @@
              let icon = CGRect(x: body.minX + 10, y: body.minY + 10, width: 28, height: 36)
              if a.kind == "contact" {
                  UIColor(white: 0.55, alpha: 1).setFill()
-@@ -547,137 +576,141 @@
+@@ -547,137 +578,144 @@
          TextDraw.line(sub, font: HomeFonts.system(ofSize: 11), color: fg.withAlphaComponent(0.6), x: x, baseline: body.minY + 58.5, in: ctx) // HomeFonts (cx-qpqs)
      }
  
@@ -301,7 +316,7 @@
 +                Fixture.connector.setFill()
 +                UIBezierPath(roundedRect: CGRect(x: disc.midX - w / 2, y: lineTop, width: w, height: lineEnd - lineTop), cornerRadius: w / 2).fill()
              }
-         } else {
+-        } else {
 -            let path = BubblePath.make(body: box.insetBy(dx: 0.5, dy: 0.75), outgoing: false, tail: true)
 -            path.lineWidth = 1
 -            PreviewStyle.stroke.setStroke()
@@ -320,6 +335,7 @@
 -            let (title, sub) = pv.lines
 -            TextDraw.line(title, font: ThreadPreview.titleFont, color: PreviewStyle.title, x: box.minX + 39, baseline: box.minY + 21, in: ctx)
 -            TextDraw.line(sub, font: ThreadPreview.subFont, color: PreviewStyle.subtitle, x: box.minX + 39, baseline: box.minY + 34, in: ctx)
++        } else if !pv.cmuxSkipStub {
 +            UIBezierPath(roundedRect: CGRect(x: 32.5, y: box.maxY + pv.stubGap, width: 2.5, height: pv.stubHeight), cornerRadius: 1.25).fill()
          }
 -        let stubTop = box.maxY + pv.stubGap
@@ -366,16 +382,19 @@
 +    static func drawQuoteBubble(_ ctx: CGContext, _ pv: ThreadPreview, box: CGRect) {
 +        var out = pv.outgoing
 +        // cmux: a quoted file card keeps the card's neutral fill on either side (HomeFileCard, #26395).
-+        if case let .attachment(a) = pv.part, HomeFileCard.isCard(a) { out = false }
-+        // cmux (2026-10-29, Messages group reference): a group's quote of another person is outlined too, in grey.
-+        let outlined = out || pv.cmuxGroup
-+        let fill = out ? Fixture.quoteOutline : pv.cmuxGroup ? Fixture.groupQuoteOutline : Fixture.incoming
-+        // cmux (2026-10-27, Lawrence's 5:54 PM reference; 2026-10-28, macOS 27 Messages at 2x): my root is outlined
-+        // 1 pt in Messages' dim quote blue with its blue text, a small tail on its side; the Chief's root keeps its gray fill.
++        let isCard: Bool = {
++            if case let .attachment(a) = pv.part, HomeFileCard.isCard(a) { return true }
++            return false
++        }()
++        if isCard { out = false }
++        // cmux (2026-10-29, Messages group reference; 2026-12-08, Lawrence's iMessage reply screenshots):
++        // text quotes on either side are outlined 1 pt with their small tail (blue for mine, muted gray for others).
++        let outlined = out || pv.cmuxGroup || (pv.isText && !isCard)
++        let fill = out ? Fixture.quoteOutline : outlined ? Fixture.groupQuoteOutline : Fixture.incoming
 +        let ink = out ? Fixture.quoteText : Fixture.incomingText
 +        let shape = pv.outline(in: outlined ? box.insetBy(dx: 0.5, dy: 0.5) : box)
 +        ctx.saveGState()
-+        ctx.setAlpha(out ? 1 : pv.cmuxGroup ? ThreadPreview.cmuxGroupOpacity : ThreadPreview.quoteOpacity)
++        ctx.setAlpha(out ? 1 : outlined ? ThreadPreview.cmuxGroupOpacity : ThreadPreview.quoteOpacity)
 +        // The tail hangs 4 pt under the quote.
 +        ctx.beginTransparencyLayer(in: box.insetBy(dx: -2, dy: -2).union(box.offsetBy(dx: 0, dy: 6)), auxiliaryInfo: nil)
 +        if outlined {
@@ -474,7 +493,7 @@
      }
  
      private static func fillBubble(_ ctx: CGContext, _ shape: UIBezierPath, outgoing: Bool, windowY: CGFloat) {
-@@ -889,7 +922,12 @@
+@@ -889,7 +927,12 @@
      static let shared = RowBitmaps()
      /// `space`: the colour space the bitmap is drawn in (WideBitmap.drawSpace; AppKit: the window's display space,
      /// process-wide). Bitmaps of another display stay cached for a move back (cx-3cb scale-redraw).
@@ -488,7 +507,7 @@
      private var cache: [Key: CGImage] = [:]
      private var order: [Key] = []
      private var waiters: [Key: [(CGImage) -> Void]] = [:]
-@@ -908,11 +946,12 @@
+@@ -908,11 +951,12 @@
      /// (RowDraw.widthInvariant), so a divider drag or live resize shows the bitmap drawn at the
      /// previous width instead of drawing the same pixels again (the visible rows' bitmaps were
      /// about 6 % of main in a divider drag).
@@ -504,7 +523,7 @@
      }
      func image(for spec: RowSpec, scale: CGFloat = Fixture.renderScale) -> CGImage? { cache.value(for: RowBitmaps.key(spec, scale: scale)) } // dictionary read
      func has(_ spec: RowSpec, scale: CGFloat = Fixture.renderScale) -> Bool {
-@@ -929,16 +968,18 @@
+@@ -929,16 +973,18 @@
          if waiters[w] != nil { if let done { waiters[w]?.append(done) }; return } // no force unwrap
          waiters[w] = done.map { [$0] } ?? []
          let gen = Fixture.paletteGeneration
@@ -525,7 +544,7 @@
          let asked = CACurrentMediaTime()
          let spec = w.spec
          let op = BlockOperation {
-@@ -948,18 +989,18 @@
+@@ -948,18 +994,18 @@
                  DispatchQueue.main.async {
                      RowBitmaps.skipped += 1
                      // A cell may have asked again meanwhile: render for it, else forget the waiters.
@@ -547,7 +566,7 @@
          }
          op.queuePriority = .veryHigh
          queue.addOperation(op)
-@@ -980,11 +1021,11 @@
+@@ -980,11 +1026,11 @@
      /// Finished bitmaps reach the main thread in batches: one main-queue
      /// block applies everything rendered since the last one.
      private let pendingLock = NSLock()
@@ -562,7 +581,7 @@
          pendingLock.unlock()
          guard first else { return }
          DispatchQueue.main.async {
-@@ -1002,7 +1043,8 @@
+@@ -1002,7 +1048,8 @@
      /// holds them during each page slide, so rows slide in without text and the bench's empty-row
      /// check must find them.
      static var testHold = false
@@ -572,7 +591,7 @@
      func releaseHeld() {
          guard !held.isEmpty else { return }
          let batch = held
-@@ -1010,24 +1052,26 @@
+@@ -1010,24 +1057,26 @@
          apply(batch)
      }
  
@@ -608,7 +627,7 @@
          if let old = cache[spec] { bytes -= old.bytesPerRow * old.height } else { order.append(spec) }
          cache.updateValue(img, forKey: spec) // dictionary write
          bytes += img.bytesPerRow * img.height
-@@ -1065,8 +1109,8 @@
+@@ -1065,8 +1114,8 @@
      /// drawn at (off main, before this call); a palette or colour space change since drops them (they are drawn again
      /// when asked).
      func insert(_ items: [(RowSpec, CGImage)], scale: CGFloat = Fixture.renderScale, generation: Int = Fixture.paletteGeneration) {
@@ -619,7 +638,7 @@
      }
  
      /// Test hook (`--scroller-control`): no bitmaps rendered ahead (pager prerender, scroll
-@@ -1146,7 +1190,11 @@
+@@ -1146,7 +1195,11 @@
  enum BubbleView {
      static func drawBubble(_ ctx: CGContext, body: CGRect, lines: [String], outgoing: Bool, tail: Bool, windowY: CGFloat = 0,
                             cornersOf frame: CGSize? = nil, circularEnds: Bool = false) {
@@ -632,7 +651,7 @@
          if outgoing {
              if windowY.isNaN { return }     // filled by the row's gradient layer
              ctx.saveGState()
-@@ -1161,18 +1209,9 @@
+@@ -1161,18 +1214,9 @@
      }
  }
  
