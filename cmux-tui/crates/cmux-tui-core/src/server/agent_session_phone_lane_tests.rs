@@ -138,6 +138,8 @@ impl LaneDoor {
         ));
         std::fs::create_dir_all(&directory).unwrap();
         let socket = directory.join("l.sock");
+        // An earlier run of the same pid (a builder's container) may have left one.
+        let _ = std::fs::remove_file(&socket);
         let listener = UnixListener::bind(&socket).unwrap();
         let (frames_tx, frames) = channel();
         let upstream = fake.socket.clone();
@@ -636,26 +638,30 @@ fn a_removed_phones_mobile_chat_send_says_it_was_removed() {
     assert!(named(&mac.sent(), "session/prompt").is_empty());
 }
 
-/// A Chief on an acpmux of its own, not the app's, finds no record of the phone there
-/// (`device.pending`): the mobile host leaves that Chief lane unmarked, and the phone's start and
-/// mobile chat send run on the owner's own links, at once, never held as pending.
+/// The daemon says which acpmux it runs the agent verbs on (`data.acpmux_socket`) to the Mac's
+/// mobile host's bare probe, before it marks a phone's Chief lane: it marks that lane only when the
+/// owner dials the app's acpmux, which holds the phone's record (cmux-mobile-host `lane_mark.rs`
+/// `Lane::Chief`). A path in the person's home, it is never said on a lane already marked a
+/// phone's or a remote device's, nor by a daemon without an acpmux.
 #[test]
-fn an_unmarked_chief_lane_never_waits_on_an_acpmux_without_the_phones_record() {
-    let mut mac = mac("lane-chief-own", Served::Pending);
-    let surface = mac.tab();
-    let started = mac.answered_promptly(json!({"cmd": "agent-session-start", "app_host": APP,
-        "surface": surface, "cwd": folder("chief-own")}));
-    assert_eq!(started["ok"], json!(true), "{started}");
-    let sent = mac.answered_promptly(json!({"cmd": "mobile-chat-send", "session_id": SESSION,
-        "text": "from the phone", "prompt_id": "chief-own-1"}));
-    assert_eq!(sent["ok"], json!(true), "{sent}");
-    let frames = mac.sent();
-    assert!(lanes(&frames).is_empty(), "{frames:?}");
-    for method in ["session/new", "session/prompt"] {
-        let calls = named(&frames, method);
-        assert_eq!(calls.len(), 1, "{method}: {frames:?}");
-        assert!(calls[0].get("_lane").is_none(), "{method}: {calls:?}");
+fn the_daemon_says_the_acpmux_it_runs_the_agent_verbs_on() {
+    let mut mac = mac("lane-socket", Served::On);
+    let probe = mac.client.request(json!({"cmd": "set-client-info"}));
+    assert_eq!(probe["data"], json!({"acpmux_socket": mac.door.socket}), "{probe}");
+    mac.mark_chief_lane(PHONE);
+    let again = mac.client.request(json!({"cmd": "set-client-info"}));
+    assert_eq!(again["data"], json!({"phone_lane": PHONE}), "{again}");
+    let mut remote = Client::connect(&mac.mux, "lane-socket-remote");
+    let marked =
+        remote.request(json!({"cmd": "set-client-info", "remote": true, "device_id": "m-1"}));
+    let later = remote.request(json!({"cmd": "set-client-info"}));
+    for answer in [marked, later] {
+        assert!(answer["data"].get("acpmux_socket").is_none(), "{answer}");
     }
+    mac.mux.set_acpmux_socket(None);
+    let none =
+        Client::connect(&mac.mux, "lane-socket-none").request(json!({"cmd": "set-client-info"}));
+    assert!(none["data"].get("acpmux_socket").is_none(), "{none}");
 }
 
 /// A Drive invite lets its guest prompt with no owner approval, on the daemon's own link (the Mac

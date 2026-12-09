@@ -201,7 +201,10 @@ async fn fixture_trust(fake: FakeOptions, pairing: bool, loaded: bool) -> Fixtur
     let browser_launches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let surface_inputs = fake_surface_source::Inputs::default();
     let services = ServiceConfig {
-        chief_socket: Some(ChiefSocket { path: sockets.path().join("chief.sock"), phone_lane: true }),
+        chief_socket: Some(ChiefSocket {
+            path: sockets.path().join("chief.sock"),
+            app_acpmux: Some(sockets.path().join("acpmux.sock")),
+        }),
         tui_socket_dir: sockets.path().to_path_buf(),
         default_session: "main".into(),
         default_socket: None,

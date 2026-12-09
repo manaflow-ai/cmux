@@ -566,9 +566,9 @@ enum LinePolicy {
     Daemon(DaemonPolicy),
     /// A machine peer's daemon lane.
     Machine(crate::machine_policy::MachinePolicy),
-    /// The Chief lane, and the phone hostd marks it as before its first line ([`Lane::Chief`]):
-    /// `None` for a machine peer, or a Chief on its own acpmux (`ChiefSocket::phone_lane`).
-    Chief(ChiefPolicy, Option<String>),
+    /// The Chief lane, and the phone hostd marks it as before its first line if the owner dials the
+    /// app's acpmux ([`Lane::Chief`]): `None` for a machine peer, or without the app's acpmux.
+    Chief(ChiefPolicy, Option<(String, Lane)>),
 }
 
 impl LinePolicy {
@@ -696,10 +696,10 @@ async fn chief(
         None => ChiefPolicy::new(),
     };
     let policy = if machine { policy.for_machine() } else { policy };
-    // A phone's Chief lane names the phone to the Chief's owner (T45) only where that owner runs
-    // on the app's acpmux, which holds the phone records (`ChiefSocket::phone_lane`).
-    let phone = (!machine && owner.phone_lane).then(|| peer.device_id.clone());
-    splice(&owner.path, "chief", LinePolicy::Chief(policy, phone), None, sender, receiver, None).await
+    // A phone's Chief lane names the phone to the Chief's owner (T45) where it dials the app's acpmux.
+    let lane =
+        owner.app_acpmux.clone().filter(|_| !machine).map(|app| (peer.device_id.clone(), Lane::Chief(app)));
+    splice(&owner.path, "chief", LinePolicy::Chief(policy, lane), None, sender, receiver, None).await
 }
 
 /// Bound an unanswered ordered command; its splice closes on expiry. Terminal
@@ -725,7 +725,7 @@ async fn splice(
     let reply_phone = match &policy {
         LinePolicy::Daemon(daemon) => Some((daemon.device_id().to_owned(), Lane::Phone)),
         LinePolicy::Machine(machine) => Some((machine.device_id().to_owned(), Lane::Machine)),
-        LinePolicy::Chief(_, phone) => phone.clone().map(|phone| (phone, Lane::Chief)),
+        LinePolicy::Chief(_, lane) => lane.clone(),
     };
     let socket = UnixStream::connect(path)
         .await
@@ -739,7 +739,7 @@ async fn splice(
     // A daemon older than a phone's lane leaves it to hostd to refuse the lane's agent verbs.
     let mut marked = Marked::Served;
     if let Some((device, lane)) = &reply_phone {
-        marked = mark_remote(&mut daemon_reader, &mut daemon_write, device, *lane, label).await?;
+        marked = mark_remote(&mut daemon_reader, &mut daemon_write, device, lane, label).await?;
     }
     let (lines_tx, mut lines_rx) = mpsc::channel::<Vec<u8>>(256);
     // The daemon lane: the phone's terminal size claims, released when it
