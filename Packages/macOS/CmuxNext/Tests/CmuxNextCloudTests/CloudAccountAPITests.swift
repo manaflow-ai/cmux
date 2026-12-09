@@ -102,6 +102,15 @@ import Testing
         let signedOut = api(seen: none, bearer: { throw SignedOut() })
         await #expect(throws: CloudAPIError.notSignedIn) { _ = try await signedOut.send("GET", "v1/account/usage") }
         #expect(none.all.isEmpty)
+
+        // A team that cannot be used (a managed-team restriction) throws before the daemon is asked.
+        let blocked = CloudAccountAPI(baseURL: Self.origin, buildSpace: .nightly, bearer: { "access-1" },
+                                      team: { throw CloudAccessToken.Failure.managed }, run: { input, _ in
+            none.add((try JSONSerialization.jsonObject(with: input) as? [String: Any]) ?? [:])
+            return Data()
+        })
+        await #expect(throws: CloudAccessToken.Failure.managed) { _ = try await blocked.send("GET", "v1/model-route/inference") }
+        #expect(none.all.isEmpty)
     }
 
     @Test func noAnswerThrowsTheDaemonsFailureAndNoCmuxRunsNothing() async {

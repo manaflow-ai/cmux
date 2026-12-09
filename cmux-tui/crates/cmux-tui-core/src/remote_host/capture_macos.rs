@@ -55,9 +55,7 @@ pub(super) fn record_exited(record: &super::HostRecord) -> bool {
     if let Some(stamp) = platform::process_start(record.pid) {
         return stamp != (record.start_sec, record.start_usec);
     }
-    // SAFETY: signal zero observes the recorded PID without signalling it.
-    (unsafe { libc::kill(record.pid as i32, 0) }) != 0
-        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    cmux_process::pid::gone(record.pid)
 }
 
 pub(super) fn drain_and_verify(connection: &Connection) -> Result<(), String> {

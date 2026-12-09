@@ -366,7 +366,7 @@ mod resume_cut_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 mod steer_now_tests;
 // A "success" result after Claude Code's own API error line is the turn's failure.
-mod api_error;
+pub(crate) mod api_error;
 #[cfg(all(test, acpmux_tests_rest))]
 mod api_error_tests;
 // Claude's background shells, a workflow agent's under its agent (`background_shells.rs`).
@@ -680,6 +680,9 @@ pub struct Translator {
     dir_rules: Arc<dir_rules::DirRules>,
     /// RFD 0179 build 10: the bytes hooks added to this turn's context (hook_bytes.rs).
     hook_bytes: hook_bytes::HookBytes,
+    /// The partial folders (RFD 0206) this session was told of, once each (`hook_callback.rs`).
+    #[cfg(unix)]
+    partial_said: Arc<std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>>,
     next_control: AtomicI64,
     pub session_id: Mutex<Option<String>>,
     pub acp_session_id: String,
@@ -907,6 +910,8 @@ impl Translator {
             path_rules: Default::default(),
             dir_rules: Default::default(),
             hook_bytes: Default::default(),
+            #[cfg(unix)]
+            partial_said: Default::default(),
             next_control: AtomicI64::new(1),
             session_id: Mutex::new(None),
             acp_session_id,

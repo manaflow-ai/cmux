@@ -44,8 +44,6 @@ export function newTabScreenActions(deps: {
   /// Captures the page/selection owning this attempt, before any asynchronous work.
   startScope?(allowReconnect: boolean): () => boolean;
   peerCloudRegistry?(peer: string): string | undefined;
-  clearError?(): void;
-  showError?(error: unknown): void;
 }): NewTabScreenActions {
   const { callNative, cwd } = deps;
   const ignore = (result: Promise<unknown>) => void result.catch(() => undefined);
@@ -161,29 +159,6 @@ export function newTabScreenActions(deps: {
         } else start(deps.chatCwd);
       });
     },
-    onFixFromLink: (url, selectedCwd, harness, model) => {
-      const current = deps.startScope?.(false) ?? (() => true);
-      deps.clearError?.();
-      return callNative("chat.fix_from_link", {
-        url,
-        ...(selectedCwd ? { cwd: selectedCwd } : {}),
-        ...(harness ? { harness } : {}),
-        ...(model ? { model } : {}),
-      })
-        .then((result) => {
-          if (!current()) throw startCancelled();
-          const sessionId =
-            result && typeof result === "object" && typeof (result as { sessionId?: unknown }).sessionId === "string"
-              ? (result as { sessionId: string }).sessionId
-              : undefined;
-          // l10n-allow: internal transport shape failure; the user sees the host error surface.
-          if (!sessionId) throw new Error("fix-from-link did not return a session");
-          deps.selectSession(sessionId);
-        })
-        .catch((error) => {
-          if (!isStartCancelled(error)) deps.showError?.(error);
-        });
-    },
     savedEnvironments: savedEnvironmentHost(callNative),
     onOpen: (url, how) => {
       if (url.startsWith("file://"))
@@ -251,15 +226,6 @@ export function newTabScreenActions(deps: {
             ? { kind, text: "", run: false, inPlace: true, pick: true, ...(cwd ? { cwd } : {}) }
             : { kind, text: "", inPlace: true, pick: true },
         ),
-      ),
-    onOpenSurface: (surface) =>
-      ignore(
-        callNative("tab.open", {
-          kind: "browser",
-          surface,
-          text: "",
-          inPlace: true,
-        }),
       ),
     onInputReady: (token) => ignore(callNative("newTab.inputReady", { token })),
   };

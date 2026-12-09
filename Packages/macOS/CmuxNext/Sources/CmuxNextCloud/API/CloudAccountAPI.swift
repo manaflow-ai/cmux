@@ -17,8 +17,9 @@ public import Foundation
 public struct CloudAccountAPI: Sendable {
     /// The person's cmux access token, or a throw when signed out.
     public typealias Bearer = @Sendable () async throws -> String
-    /// The team the calls are for; nil sends none (the backend then uses the account's own).
-    public typealias Team = @Sendable () async -> String?
+    /// The team the calls are for; nil sends none (the backend then uses the account's own). Throws when the active
+    /// team cannot be used (for example a managed-team restriction).
+    public typealias Team = @Sendable () async throws -> String?
     /// The `cmux cloud api` child's run: the request on its stdin, its answer line back (a fake in tests).
     public typealias Run = @Sendable (_ input: Data, _ timeout: Duration) async throws -> Data
 
@@ -71,15 +72,16 @@ public struct CloudAccountAPI: Sendable {
 
     /// One call, `method` on `path` (`v1/account/usage`) with `body` as JSON: the HTTP status and the body as the
     /// backend sent it. Throws when signed out, when the build has no usable data space, for a route Rust does not
-    /// send, on a transport failure and past the deadline (``CloudAPIError``); an HTTP refusal is an answer, not a throw.
+    /// send, on a transport failure and past the deadline (``CloudAPIError``), and when ``Team`` throws (before
+    /// anything is sent); an HTTP refusal is an answer, not a throw.
     public func send(_ method: String, _ path: String, body: Data? = nil) async throws -> (status: Int, body: Data) {
         try buildSpace.check()
         var args: [String: any Sendable] = ["method": method, "path": path, "timeout_ms": Int(timeout / .milliseconds(1))]
         if let body { args["body_json"] = String(decoding: body, as: UTF8.self) }
-        let team = team
-        var daemon = CloudDaemon.workerMachines(baseURL: baseURL, accessToken: bearer, teamID: {
-            await team()?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty // a blank team names none
-        }, machineIO: machineIO, buildSpace: buildSpace)
+        // The team is read once, before the daemon: a team that cannot be used throws here and nothing is sent.
+        let named = try await team()?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty // a blank team names none
+        var daemon = CloudDaemon.workerMachines(baseURL: baseURL, accessToken: bearer, teamID: { named },
+                                                machineIO: machineIO, buildSpace: buildSpace)
         daemon.daemonCall = run
         struct Reply: Decodable { var status: Int; var body: String }
         let data = try await daemon.daemon("owner.account", args, timeout: CloudOwnerAPIClient.bound(timeout))

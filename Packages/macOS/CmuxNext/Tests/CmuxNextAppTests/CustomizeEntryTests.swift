@@ -53,13 +53,13 @@ struct CustomizeEntryTests {
         #expect(CmuxConfigSnapshot.empty.customizeFromTheApp == false)
     }
 
-    @Test func rightClickCustomizeIsHiddenUntilTheSettingIsOn() {
+    @Test func rightClickCustomizeIsRemovedFromRightClickMenus() {
         var on = false
         let registry = ActionRegistry(catalog: ActionCatalog.all)
         #expect(registry.bindAgentPane(customizeRows: { on }) { _ in })
         #expect(ActionRegistry.locate(.customizeOpen, in: registry.makeContextMenu(for: .tabStrip)) == nil)
         on = true
-        #expect(ActionRegistry.locate(.customizeOpen, in: registry.makeContextMenu(for: .tabStrip)) != nil)
+        #expect(ActionRegistry.locate(.customizeOpen, in: registry.makeContextMenu(for: .tabStrip)) == nil)
         #expect(registry.descriptor(for: .customizeOpen)?.surfaces.contains(.palette) == true, "the palette row stays")
     }
 }

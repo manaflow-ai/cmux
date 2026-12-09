@@ -82,6 +82,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var chrome = ChromeState()
     /// Bumped when the strip must go back to the active chip by itself (a New Tab that failed).
     @State private var stripRestToken = 0
+    /// Bumped to open the active chip's drawer as a tap on it does: the page menu's ≡ when the
+    /// source makes it a second way into the drawer (`TabsDataSource.pageMenuOpensTabDrawer`).
+    @State private var stripDrawerToken = 0
     /// A tapped chip the page is sliding to.
     @State private var stripTapTarget: Int?
     /// The strip's finger is moving the page (`stripMoved`), until the release it ends with
@@ -324,7 +327,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                                          newTabIsPage: newTabIsPage,
                                                          newTabMenu: newTabMenuOpen ? source.newTabOptions : nil,
                                                          onNewTabPick: pickFromNewTabMenu, onNewTabMenuDismiss: dismissNewTabMenu,
-                                                         restToken: stripRestToken,
+                                                         restToken: stripRestToken, drawerToken: stripDrawerToken,
                                                          onMove: stripMoved, onRelease: { stripReleased($0) }, quick: quickSlideContext,
                                                          follow: stripFollow) : nil)
                 .opacity((1 - overviewShown) * chrome.drawerChrome)
@@ -536,9 +539,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
             zoomDriver.onHeadingToPage = nil
         }
         #if DEBUG
-        // Screenshot harness: use the same action and menu as a toolbar tap.
-        // The single delay is bounded and cancelled when this screen disappears.
-        .task {
+        // Screenshot harness: use the same action and menu as a toolbar tap, once the page has
+        // settled and again each time another tab becomes the active one (a UI test pages the
+        // strip to a tab, then reads that tab's page menu). The single delay is bounded and
+        // cancelled when this screen disappears or the tab changes again.
+        .task(id: activeID) {
             guard ProcessInfo.processInfo.arguments.contains("-tabs-kit-demo-page-menu") else { return }
             do { try await Task.sleep(for: .milliseconds(1_500)) } catch { return }
             guard !Task.isCancelled, activeTab?.features.contains(.pageMenu) == true else { return }
@@ -918,8 +923,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     /// `anchor`: the capsule a page's own row opened it from (nil: the bar's capsule).
     private func openPageMenu(from anchor: CGRect?) {
+        // Beside the drawer the source may make the menu a second way into it.
+        if showsStrip, !chrome.menuOpen, let tab = activeTab, source.pageMenuOpensTabDrawer(for: tab) {
+            stripDrawerToken += 1
+            return
+        }
         menuAnchor = anchor
-        menuGroups = activeTab.map { source.pageMenu(for: $0) } ?? []
+        menuGroups = activeTab.map { source.pageMenu(for: $0, from: .pageMenu(besideDrawer: showsStrip)) } ?? []
         chrome.menuOpen = true
         menuExpanded = false
         menuContent = false
@@ -939,7 +949,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// The active chip's tap: the tab's menu opens out of the chip's capsule.
     private func openDrawer(from chip: CGRect) {
         guard !chrome.menuOpen, activeTab != nil else { return }
-        menuGroups = activeTab.map { source.pageMenu(for: $0) } ?? []
+        // The drawer lists a submenu's rows inline.
+        menuGroups = activeTab.map { TabsKitMenuItem.flattened(source.pageMenu(for: $0, from: .tabDrawer)) } ?? []
         guard !menuGroups.isEmpty else { return }
         menuExpanded = false
         menuContent = false
