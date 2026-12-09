@@ -102,7 +102,7 @@ struct NewTabSuccession {
     /// Whether its stand-in still waits for the daemon's tab. Such an open keeps its tab's slot past its deadline, and its limit
     /// counts from the swap (`found`): a create answered later than the limit (the daemon's p95 on a busy Mac is over
     /// `answerLimit`) sent its stand-in to the pane's end, and `NewTabSlot.place` moved its tab back: one cell across the strip twice.
-    private var createIsUnderway: Bool { pane.flatMap { pane in claimed.flatMap { services?.daemon(for: pane).store.creations.awaitsItsTab(standIn: $0.rawValue) } } ?? false }
+    private var createIsUnderway: Bool { pane.flatMap { pane in claimed.flatMap { id in services?.daemon(for: pane).store.creations.awaitsItsTab(standIn: id.rawValue) == true || (ProvisionalTab.isProvisional(id.rawValue) && pane.tabs.contains { $0.id == id.rawValue }) } } ?? false } // answered but listed still (a reply before the records, past its limit): it left its slot for the end until they came (Leo 2026-12-09's new-tab clip)
 
     private func expire(after limit: Duration) {
         guard let pane else { return }

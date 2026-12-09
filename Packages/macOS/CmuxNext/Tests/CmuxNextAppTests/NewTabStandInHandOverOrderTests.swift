@@ -29,8 +29,11 @@ import Testing
         case recordsFirstLate
         /// The reply after the open's answer limit, then the records.
         case replyFirstLate
+        /// The reply after the open's keep limit (`NewTabSuccession.orderLimit`, a slow daemon), then the records.
+        case replyFirstAfterTheKeepLimit
         var testDescription: String { rawValue }
         var late: Bool { self == .recordsFirstLate || self == .replyFirstLate }
+        var slow: Bool { self == .replyFirstAfterTheKeepLimit }
     }
 
     private static func tree(_ surfaces: [UInt64]) -> DaemonTree {
@@ -92,8 +95,9 @@ import Testing
         func reply() { ProvisionalTab.created(transaction, surface: SurfaceID(rawValue: 7), in: store) }
         func records() { store.apply(snapshot: Self.tree([1, 2, 4, 7, 5, 6])) }
         if order.late { try await Task.sleep(for: .milliseconds(650)); try await apply() }
+        if order.slow { try await Task.sleep(for: .milliseconds(2300)); try await apply() }
         switch order {
-        case .replyFirst, .replyFirstLate: reply(); try await apply(); records(); try await apply()
+        case .replyFirst, .replyFirstLate, .replyFirstAfterTheKeepLimit: reply(); try await apply(); records(); try await apply()
         case .recordsFirst, .recordsFirstLate: records(); try await apply(); reply(); try await apply()
         case .together: reply(); records(); try await apply()
         }
@@ -101,6 +105,8 @@ import Testing
         let trace = steps.map { $0.map { $0 == standIn ? "S" : $0 == made.id ? "T" : "." }.joined() }.joined(separator: " → ")
         #expect(steps.allSatisfy { !($0.contains(standIn) && $0.contains(made.id)) }, "the stand-in and the daemon's tab showed together: \(trace)")
         #expect(pane.view.stripView.cells[StripTabID(made.id)] === cell, "the daemon's tab did not take the stand-in's cell: \(trace)")
+        // At every apply the new tab (its stand-in, then the daemon's) is in the slot after the third tab: never at the end first.
+        #expect(steps.allSatisfy { $0.firstIndex { $0 == standIn || $0 == made.id } == 3 }, "the new tab left its slot at an apply: \(trace)")
         let end = pane.orderedIDs.map(\.rawValue)
         #expect(end == [start[0], start[1], start[2], made.id, start[3], start[4]], "the new tab is not in the stand-in's slot: \(trace)")
         print("ORDER \(order.rawValue): \(trace)")
