@@ -3133,7 +3133,14 @@ target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import j
 export ACPMUX_BIN="$target_dir/debug/acpmux"
 cd "$root/webviews"
 "$root/scripts/ci/apt-no-service-restarts.sh"
-./node_modules/.bin/playwright install --with-deps webkit
+# --with-deps only when WebKit's libraries are missing: it runs apt under sudo, which some fleet runners refuse
+# without a password ("sudo: a terminal is required", run 48195422107), though their image holds
+# the libraries. cmux-next-perf-budgets.yml's Install Playwright browsers asks the same probe.
+if [ -n "$("$root/scripts/ci/playwright-apt-deps.sh" missing webkit)" ]; then
+  ./node_modules/.bin/playwright install --with-deps webkit
+else
+  ./node_modules/.bin/playwright install webkit
+fi
 log="$(mktemp)"
 bash "$root/scripts/ci/ensure-system-chrome.sh" | tee "$log"
 chrome="$(tail -n 1 "$log")"
@@ -3208,7 +3215,12 @@ python3 -I scripts/ci/web_subareas.py has chat_flow || exit 0
 root="$PWD"
 cd webviews
 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
-./node_modules/.bin/playwright install --with-deps webkit
+# --with-deps only when WebKit's libraries are missing (sudo-less elastic runners; agent-pane-real-acpmux above).
+if [ -n "$("$root/scripts/ci/playwright-apt-deps.sh" missing webkit)" ]; then
+  ./node_modules/.bin/playwright install --with-deps webkit
+else
+  ./node_modules/.bin/playwright install webkit
+fi
 log="$(mktemp)"
 bash "$root/scripts/ci/ensure-system-chrome.sh" | tee "$log"
 chrome="$(tail -n 1 "$log")"
