@@ -1,6 +1,7 @@
 # Live runs-on label set (tests/test_ci_runs_on_live_set.py). A workflow runs-on may name only these.
 # Adding a label here needs a live runner behind it.
 cmux-fleet-linux-x64
+cmux-fleet-linux-x64-light
 cmux-need-build-l
 cmux-need-secret-deploy
 cmux-need-gate
