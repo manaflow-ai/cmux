@@ -26,6 +26,16 @@ stall over 50 ms with a stack sample and logs it under the `hangs` category. The
 control socket exposes the ring buffer as `debug.hangs` and the main-actor work
 queue as `debug.queue`; `scripts/cmux-next/bench_cli_storm.py` is a client.
 
+## Pages a remote program asks for
+
+A program on a remote computer opens a page through its terminal's `BROWSER`
+(`url-open`, `HostURLOpens`, category `host-url-open`). Two DEV-only verbs
+(`HostURLOpens+Debug.swift`, registered in `AppControl.swift`) let a proof drive it without a person's key:
+`debug.host_open.attend {machine, terminal | tab}` marks that tab as typed in now,
+and `debug.host_open.state {limit}` reads the computers followed and the last
+requests with the rule's action, reason and outcome. It reports a page's host and
+port only, never its URL.
+
 ## Profiling
 
 Profile a tagged build by attaching to its pid (`xctrace record --attach <pid>`, `sample <pid>`). Never use `xctrace --launch` or Instruments' launch mode on any cmux bundle, and never quit, kill or relaunch the user's running cmux (`com.cmuxterm.app`): it holds their live agent sessions, and on 2026-09-26 a suspected profiler relaunch took five of them down.

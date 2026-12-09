@@ -517,7 +517,6 @@ final class AppServices {
     private(set) lazy var themes: ThemeCoordinator = ThemeCoordinator(services: self)  // first read in init (no IUO)
     /// Browser tabs of remote machines reach that machine's localhost.
     private(set) lazy var remoteLocalhost = machines.makeRemoteLocalhost()  // first read in init (no IUO)
-    private(set) lazy var hostURLOpens = HostURLOpens(localhost: remoteLocalhost) // a host program's BROWSER (S10)
     private(set) lazy var remoteSpaces = RemoteSpaceWiring(services: self)
     private(set) lazy var chatSignIn = ChatMachineSignInTab(
         localhost: remoteLocalhost, chromiumAvailable: { [weak self] in self.map { $0.cache.browserTabs.cefUnavailable() == nil } ?? false },
