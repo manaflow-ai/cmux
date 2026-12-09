@@ -65,7 +65,7 @@ extension TabCell {
             case .audio: end = layoutAudioBadge(titleX: titleX, titleEnd: end, midY: midY)
             case .loading: if !spinnerInSlot { end = layoutTrailingSpinner(end: end, midY: midY) }
             case .theme: end = layoutThemeBadge(titleX: titleX, titleEnd: end, midY: midY)
-            case .port: end = layoutPortMark(titleX: titleX, titleEnd: end, midY: midY)
+            case .port: end = portMark.layout(titleX: titleX, titleEnd: end, midY: midY, pixel: pixel)
             case .machine: end = layoutMachineBadge(titleX: titleX, titleEnd: end, midY: midY)
             case .profile: end = layoutProfileBadge(titleX: titleX, titleEnd: end, midY: midY)
             case .presence: end = layoutPresenceDot(titleX: titleX, titleEnd: end, midY: midY)
@@ -78,6 +78,15 @@ extension TabCell {
             setStatusMark(layer, shown: shown, was: before[ObjectIdentifier(layer)] ?? (shown ? 1 : 0), animated: animated)
         }
         return end
+    }
+
+    /// Hides the badges a titled tab draws beside its title (they have no place on the icon).
+    func hideTrailingBadges() {
+        for badge in [machineLayer, machineIconLayer, profileLayer, presenceLayer, audioLayer, audioBackgroundLayer, portMark.box] { badge?.opacity = 0 }
+        if let countPillLayer {
+            countPillLayer.removeAnimation(forKey: "opacity")
+            countPillLayer.opacity = 0
+        }
     }
 
     /// Where the count pill's slot ends: left of the x's slot even while that slot is empty, so neither the hovered

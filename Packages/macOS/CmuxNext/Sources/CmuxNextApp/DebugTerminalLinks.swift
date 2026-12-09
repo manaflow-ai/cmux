@@ -67,6 +67,7 @@ extension DebugTerminalLinks {
             result["route"] = .string(LinkRouter.shared.target(for: url, otherTarget: params["other"]?.boolValue == true).rawValue)
         }
         if let url = params["agentLink"]?.stringValue.flatMap(URL.init(string:)) { result["agentOpened"] = .bool(AgentPaneView.debugOpenClickedLink(url)) }
+        result.merge(services.machineLinks.debug(params, focused: services.windows.active?.focusedPane.map { ($0.daemon, $0.currentTabKey) }, shownURL: { services.cache.existingBrowser($0)?.tab.state.url })) { $1 } // linkRoute, portMark, useLocalhostOf
         result["opened"] = .array(LinkRouter.shared.recorded.map(JSONValue.string))
         if params["clear"]?.boolValue == true { LinkRouter.shared.recorded.removeAll() }
         return .object(result)

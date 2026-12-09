@@ -40,6 +40,18 @@ extension MachineLinks {
         return items
     }
 
+    /// The omnibar computer chip's menu of browser tab `key` showing `url`: ``menuItems(forTab:url:)``, then `then`
+    /// (Open on <machine>) after a separator; nil when it would be empty.
+    package func badgeMenu(forTab key: String, url: URL?, then item: NSMenuItem?) -> NSMenu? {
+        let menu = NSMenu()
+        menuItems(forTab: key, url: url).forEach(menu.addItem)
+        if let item {
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            menu.addItem(item)
+        }
+        return menu.items.isEmpty ? nil : menu
+    }
+
     /// Tab `key` reaches daemon machine `machine`'s localhost from now on (kept across relaunches); its page is made
     /// again in that machine's store at `url`, so no cookie or storage of one machine's pages reaches another's.
     package func switchTab(_ key: String, to machine: String, url: URL?) {

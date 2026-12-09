@@ -1,3 +1,4 @@
+package import CmuxNextActions
 package import CmuxNextBrowser
 package import CmuxNextDaemon
 package import CmuxNextDaemonService
@@ -13,14 +14,19 @@ package import Foundation
 /// The one entry point for every opener (a click, a port mark, a host-side open): ``open(_:machine:from:background:)``.
 @MainActor
 package final class MachineLinks {
-    /// Places `page` (made for `url`) beside `host` as a link opens, adopting it; false when nothing took it.
-    package typealias Place = @MainActor (_ url: URL, _ page: any BrowserTab, _ host: any ChatMachineSignInHost,
-                                          _ background: Bool, _ profile: String?) -> Bool
+    /// Opens `url` beside `host` as a link of tab `sourceTab` (nil: the pane's shown tab) opens (the App's link opener),
+    /// adopting `page` when one was made for it; false when nothing took it.
+    package typealias Open = @MainActor (_ url: URL, _ host: any ChatMachineSignInHost, _ sourceTab: String?, _ page: (any BrowserTab)?,
+                                         _ background: Bool, _ profile: String?) -> Bool
 
     let localhost: RemoteLocalhostService
+    /// The ports terminals' programs listen on, the tabs' port marks.
+    package let ports: TerminalPortMarks
     private let chromiumUnavailable: @MainActor () -> String?
+    /// The person's New Tab page in Chromium, for a new tab made with no address.
+    private let newTabPage: @MainActor () -> URL?
     private let newPage: @MainActor (BrowserTabConfiguration) async throws -> any BrowserTab
-    private let place: Place
+    private let openLink: Open
     let refuse: @MainActor (String) -> Void
     /// Re-makes tab `key`'s Chromium page in the store its route names now and loads the URL there.
     let reroute: @MainActor (_ key: String, _ url: URL?) -> Void
@@ -28,13 +34,14 @@ package final class MachineLinks {
     var menuTarget: AnyObject?
 
     package init(localhost: RemoteLocalhostService, chromiumUnavailable: @escaping @MainActor () -> String?,
-                 makePage: @escaping @MainActor (BrowserTabConfiguration) async throws -> any BrowserTab,
-                 place: @escaping Place, refuse: @escaping @MainActor (String) -> Void,
-                 reroute: @escaping @MainActor (String, URL?) -> Void) {
+                 newTabPage: @escaping @MainActor () -> URL?, signIn: ChatMachineSignInTab, open: @escaping Open,
+                 refuse: @escaping @MainActor (String) -> Void, reroute: @escaping @MainActor (String, URL?) -> Void) {
         self.localhost = localhost
+        self.ports = TerminalPortMarks(machines: localhost.machines)
         self.chromiumUnavailable = chromiumUnavailable
-        self.newPage = makePage
-        self.place = place
+        self.newTabPage = newTabPage
+        self.newPage = signIn.makePage
+        self.openLink = open
         self.refuse = refuse
         self.reroute = reroute
     }
@@ -55,21 +62,13 @@ package final class MachineLinks {
         return localhost.machines.daemon(forTab: tab).machineID
     }
 
-    /// Whether the workspace of `holder`'s tree that holds tab `source` shows programs or pages of a computer other
-    /// than `holder`'s: a remote terminal of another session, or a browser tab bound elsewhere.
-    func isMixed(holder: DaemonService, source: TabModel?) -> Bool {
-        guard let source, let tabs = holder.store.tabs(inWorkspaceHolding: source.id) else { return false }
-        let own = holder.identity?.sessionID?.lowercased()
-        return tabs.contains { tab in
-            if tab.kind == .remoteTerminal { return tab.remote?.sessionID != own }
-            return tab.kind == .browser && localhost.boundTabs[tab.id]?.machine.map { $0 != holder.machineID } == true
-        }
-    }
-
     /// Where web link `url`, printed by tab `source` (nil: unknown, the holder's) and opened beside a pane of daemon
-    /// `holder`'s tree, opens. A loopback page of a remote program opens in Chromium (WebKit cannot forward), else is
-    /// refused: it never falls back to this Mac's localhost. A plain tab of the holder's tree is kept where it is the
-    /// right computer and the workspace has no other: there the pane behaves as before.
+    /// `holder`'s tree, opens. A link of a program of the holder's computer is a plain tab of that tree in the
+    /// person's engine, which keeps that computer (``RemoteLocalhostService/expectTab(_:machine:)``). A link of another
+    /// computer's program is a tab bound to that computer, in Chromium from its first page: a WebKit tab has no
+    /// loopback guard and cannot be re-made in Chromium when it later navigates to localhost. A loopback page that
+    /// computer cannot serve here is refused with the cause; it never falls back to this Mac's localhost. Any web link
+    /// selects a tab beside the pane that already shows it for the same computer.
     package func route(_ url: URL, source: TabModel?, holder: DaemonService) -> LinkRoute {
         let printer: DaemonService? = source.map(daemon(ofProgramIn:)) ?? holder
         let remote = printer.map { !$0.isLocal } ?? true
@@ -78,37 +77,39 @@ package final class MachineLinks {
         let web = ["http", "https"].contains(url.scheme?.lowercased() ?? "")
         guard let printer else {
             let name = source?.remote?.sessionName ?? ""
-            return loopback ? .refuse(url, LinkMachineStrings.notConnected(name)) : LinkRoute(url: url, plan: .holder, machine: holder.machineID)
+            return loopback ? .refuse(url, LinkMachineStrings.notConnected(name)) : LinkRoute(url: url, plan: .holder(record: nil), machine: nil, reuses: web)
         }
         let unavailable = chromiumUnavailable()
         if remote, loopback, let unavailable { return .refuse(url, unavailable) }
+        let program = source.map { $0.kind != .browser } ?? false
         let cef = remote && loopback ? CmuxNextDaemon.BrowserEngine.cef.rawValue : nil
-        let mixed = loopback && isMixed(holder: holder, source: source)
-        let here = LinkRoute(url: url, engine: cef, plan: .holder, machine: printer.machineID, reuses: loopback && (remote || mixed))
-        guard web, printer.machineID != holder.machineID || mixed else { return here }
-        if let unavailable { return printer.machineID == holder.machineID || !loopback ? here : .refuse(url, unavailable) }
-        if remote, loopback {
-            let workspace = source.flatMap { holder.store.workspace(holdingTab: $0.id)?.id }
-            switch localhost.route(daemon: printer, workspace: workspace, engine: .cef) {
-            case .thisMacInstead(let name, .updateMachine):
-                return .refuse(url, RemoteLocalhostStrings.helpUpdate(name))
-            case .thisMacInstead(_, .turnedOff):
-                // The person turned that computer's localhost off for this workspace: this Mac's, said by its chip.
-                let local = localhost.machines.local.machineID
-                return LinkRoute(url: url, plan: holder.isLocal ? .holder : .bind(local), machine: local, reuses: true)
-            default:
-                break
-            }
+        guard web, printer.machineID != holder.machineID else {
+            return LinkRoute(url: url, engine: cef, plan: .holder(record: program && web ? printer.machineID : nil), machine: printer.machineID, reuses: web)
+        }
+        // Chromium cannot open a page: a page off loopback opens in the holder's tree as before, unbound.
+        if unavailable != nil { return LinkRoute(url: url, plan: .holder(record: nil), machine: holder.machineID, reuses: true) }
+        if remote, loopback, let refusal = refusal(printer, workspace: source.flatMap { holder.store.workspace(holdingTab: $0.id)?.id }) {
+            return .refuse(url, refusal)
         }
         return LinkRoute(url: url, engine: CmuxNextDaemon.BrowserEngine.cef.rawValue, plan: .bind(printer.machineID),
-                         machine: printer.machineID, reuses: loopback)
+                         machine: printer.machineID, reuses: true)
+    }
+
+    /// Why a Chromium tab cannot reach connected daemon `daemon`'s localhost for workspace `workspace` (nil: the
+    /// default), or nil when it can: that computer needs an update, or the person turned its localhost off.
+    func refusal(_ daemon: DaemonService, workspace: String?) -> String? {
+        switch localhost.route(daemon: daemon, workspace: workspace, engine: .cef) {
+        case .thisMacInstead(let name, .updateMachine): LinkMachineStrings.needsUpdate(name)
+        case .thisMacInstead(let name, .turnedOff): LinkMachineStrings.turnedOff(name)
+        case .thisMac, .machine, .thisMacInstead(_, .webKit): nil
+        }
     }
 
     /// ``route(_:source:holder:)`` for a link opened beside a pane of `holder`'s tree from tab `sourceTab` (a tab id,
     /// nil: unknown). A page already made for the tab (`adopting`: a sign-in page, a bound child page) keeps its own
     /// route: it opens as given.
     package func route(_ url: URL, sourceTab: String?, holder: DaemonService, adopting: Bool) -> LinkRoute {
-        guard !adopting else { return LinkRoute(url: url, plan: .holder, machine: nil) }
+        guard !adopting else { return LinkRoute(url: url, plan: .holder(record: nil), machine: nil) }
         return route(url, source: sourceTab.flatMap(localhost.tab(id:)), holder: holder)
     }
 
@@ -128,7 +129,8 @@ package final class MachineLinks {
     /// whether the open started (a refusal is shown and answers false).
     package func open(_ route: LinkRoute, from host: any ChatMachineSignInHost, background: Bool) -> Bool? {
         switch route.plan {
-        case .holder:
+        case .holder(let record):
+            if let record { localhost.expectTab(route.url, machine: record) }
             return nil
         case .refuse(let text):
             refuse(text)
@@ -146,13 +148,13 @@ package final class MachineLinks {
         let profile = host.signInProfile()
         return makePage(url, machine: machine, profile: profile.engine) { [weak self, weak host] page in
             guard let self, let host else { return false }
-            return place(url, page, host, background, profile.wire)
+            return openLink(url, host, nil, page, background, profile.wire)
         }
     }
 
-    /// Makes a Chromium page for `url` in machine `machine`'s store and hands it to `adopt`, which places it; the tab
-    /// that adopts it is bound to `machine` (``RemoteLocalhostService/adoptPage(_:key:)``). False when the machine is
-    /// gone or Chromium cannot open a page; a page nothing adopted closes.
+    /// Makes a Chromium page for `url` (nil: the person's New Tab page) in machine `machine`'s store and hands it to
+    /// `adopt`, which places it; the tab that adopts it is bound to `machine` (``RemoteLocalhostService/adoptPage(_:key:)``).
+    /// False when the machine is gone or Chromium cannot open a page, with the cause shown; a page nothing adopted closes.
     @discardableResult
     package func makePage(_ url: URL?, machine: String, profile: BrowserProfileID,
                           adopt: @escaping @MainActor (any BrowserTab) -> Bool) -> Bool {
@@ -164,12 +166,13 @@ package final class MachineLinks {
             refuse(LinkMachineStrings.notConnected(localhost.machines.machineBadge(machine) ?? machine))
             return false
         }
-        let base = BrowserTabConfiguration(profile: profile, navigationGuard: .exceptCloudDesktop)
+        let base = BrowserTabConfiguration(profile: profile, navigationGuard: .exceptCloudDesktop), url = url ?? newTabPage()
         // task-owner: one machine-bound page made and handed to `adopt`; ends once handed over or closed.
         Task { [weak self] in
             guard let self else { return }
             guard let configuration = await configuration(url, daemon: daemon, base: base) else {
-                return refuse(LinkMachineStrings.notConnected(localhost.machineName(of: daemon)))
+                let name = localhost.machineName(of: daemon)
+                return refuse(refusal(daemon, workspace: nil) ?? (daemon.connection == nil ? LinkMachineStrings.notConnected(name) : LinkMachineStrings.unreachable(name)))
             }
             let page: any BrowserTab
             do {
@@ -194,7 +197,41 @@ package final class MachineLinks {
         return configuration
     }
 
+    /// Opens tab `tab`'s port (its port mark's address) beside `host` as a Cmd-click on its printed address does, the
+    /// tab as the link's source; refused when its terminal shows no listening port. The port mark's click and Open Port
+    /// in Browser (`terminal.openPort`: palette, CLI, MCP) both come here.
+    @discardableResult
+    package func openPort(of tab: TabModel, from host: any ChatMachineSignInHost) -> Bool {
+        guard let mark = ports.mark(for: tab) else {
+            refuse(LinkMachineStrings.noPort)
+            return false
+        }
+        return openLink(mark.url, host, tab.id, nil, false, nil)
+    }
+
+    /// Binds Open Port in Browser (`terminal.openPort`) to the tab `target` names (the targeted or focused tab and the
+    /// pane that shows it). Until the app's action catalog has the row (the app FFI re-pin after its step A) the bind
+    /// does nothing and the port mark's click is the only way in.
+    package func bindOpenPort(into registry: ActionRegistry, target: @escaping @MainActor (ActionInvocation) -> (host: any ChatMachineSignInHost, tab: TabModel)?) {
+        registry.bindEffect("terminal.openPort", effect: { [weak self] invocation in
+            guard let self, let (host, tab) = target(invocation) else { return .done }
+            openPort(of: tab, from: host)
+            return .done
+        })
+    }
+
     // MARK: New tab
+
+    /// A new browser tab beside `host` (of `holder`'s tree) made from tab `source` (the focused pane's selected tab) of
+    /// another computer's terminal or chat: it takes that computer, its page made in that computer's store (the
+    /// person's New Tab page when `url` is nil) before `adopt` places it. False when the tab is its tree's (the caller
+    /// opens it as before), also for a WebKit tab, which cannot reach another computer's localhost.
+    package func newTab(_ url: URL?, engine: String?, source: TabModel?, holder: DaemonService, profile: BrowserProfileID,
+                        adopt: @escaping @MainActor (any BrowserTab) -> Bool) -> Bool {
+        guard engine != CmuxNextDaemon.BrowserEngine.webkit.rawValue, let machine = newTabMachine(source: source, holder: holder) else { return false }
+        makePage(url, machine: machine, profile: profile, adopt: adopt)
+        return true
+    }
 
     /// The computer a new browser tab made from tab `source` (the focused pane's) of `holder`'s tree takes: a
     /// terminal's or chat's computer, or the machine a bound browser tab reaches; nil keeps the tab its tree's (the
@@ -209,7 +246,7 @@ package final class MachineLinks {
         }
         // A Cloud browser's machine (`cloud-v2:`) has its own opener; its new tabs stay as they are.
         guard let machine, !machine.hasPrefix(RemoteLocalhostService.proxyMachinePrefix),
-              machine != holder.machineID || isMixed(holder: holder, source: source) else { return nil }
+              machine != holder.machineID else { return nil }
         return machine
     }
 }

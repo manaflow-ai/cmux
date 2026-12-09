@@ -521,20 +521,12 @@ final class AppServices {
     private(set) lazy var chatSignIn = ChatMachineSignInTab(
         localhost: remoteLocalhost, chromiumAvailable: { [weak self] in self.map { $0.cache.browserTabs.cefUnavailable() == nil } ?? false },
         approvalProfile: { [weak self] in self?.cache.browserRouting.callbackProfile },
-        makePage: { [weak self] configuration in
-            guard let self else { throw CancellationError() }
-            return try await cache.makeCEFTab(configuration)
-        },
-        requestClose: { [weak self] in self?.cache.pageRequests.browserTab($0, didRequest: .close) },
-        closeTab: { [weak self] in self?.cache.pageRequests.closeTab($0) }
-    )
-    /// Web links open on the computer of the program that printed them; terminals show the ports their programs listen on.
-    private(set) lazy var machineLinks = MachineLinks(
-        localhost: remoteLocalhost, chromiumUnavailable: { [weak self] in self?.cache.browserTabs.cefUnavailableReason() },
-        makePage: chatSignIn.makePage,
-        place: { [weak self] url, page, host, background, profile in (host as? PaneController).map { self?.linkOpener.openWeb(url, from: $0, background: background, adopting: page, profile: profile) == true } ?? false },
-        refuse: { [weak self] in self?.registry.refuse($0) }, reroute: { [weak self] in self?.cache.reroute($0, to: $1) })
-    private(set) lazy var terminalPorts = TerminalPortMarks(machines: machines)
+        makePage: { [weak self] in guard let self else { throw CancellationError() }; return try await cache.makeCEFTab($0) },
+        requestClose: { [weak self] in self?.cache.pageRequests.browserTab($0, didRequest: .close) }, closeTab: { [weak self] in self?.cache.pageRequests.closeTab($0) })
+    /// Web links open on the computer of the program that printed them, and terminals show the ports their programs listen on (MachineLinks).
+    private(set) lazy var machineLinks = MachineLinks(localhost: remoteLocalhost, chromiumUnavailable: { [weak self] in self?.cache.browserTabs.cefUnavailableReason() },
+        newTabPage: { [weak self] in self.flatMap { URL(string: $0.newTabAddress(for: .init(engine: .cef))) } }, signIn: chatSignIn,
+        open: { [weak self] url, host, source, page, background, profile in (host as? PaneController).map { self?.linkOpener.openWeb(url, from: $0, sourceTab: source, background: background, adopting: page, profile: profile) == true } ?? false }, refuse: { [weak self] in self?.registry.refuse($0) }, reroute: { [weak self] in self?.cache.reroute($0, to: $1) })
     /// Which machines run browser tabs there, and their runtimes (cx-2cob slice 2).
     private(set) lazy var machineBrowserHosts = MachineBrowserHosts(machines: machines, localhost: remoteLocalhost)
     var chromiumLikelyObservations: [Task<Void, Never>] = []

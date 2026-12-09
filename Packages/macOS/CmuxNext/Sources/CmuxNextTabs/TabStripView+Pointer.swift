@@ -24,8 +24,7 @@ extension TabStripView {
     func isInCloseButton(_ id: TabID, _ point: CGPoint) -> Bool {
         guard let cell = cells[id], let rect = cell.closeButtonRect else { return false }
         let local = convert(point, to: tabsClip)
-        let inCell = CGPoint(x: local.x - cell.frame.minX, y: local.y - cell.frame.minY)
-        return cell.metrics.closeHitRect(rect).contains(inCell)
+        return cell.metrics.closeHitRect(rect).contains(CGPoint(x: local.x - cell.frame.minX, y: local.y - cell.frame.minY))
     }
 
     /// Whether `point` (strip coordinates) is on tab `id`'s speaker, with a
@@ -34,15 +33,7 @@ extension TabStripView {
         // The close button wins where the slack reaches it.
         guard let cell = cells[id], let rect = cell.audioButtonRect, !isInCloseButton(id, point) else { return false }
         let local = convert(point, to: tabsClip)
-        let inCell = CGPoint(x: local.x - cell.frame.minX, y: local.y - cell.frame.minY)
-        return rect.insetBy(dx: -3, dy: -4).contains(inCell)
-    }
-
-    /// Whether `point` (strip coordinates) is on tab `id`'s port mark (TabCell+PortMark).
-    func isInPortMark(_ id: TabID, _ point: CGPoint) -> Bool {
-        guard let cell = cells[id], let rect = cell.portMarkRect, !isInCloseButton(id, point) else { return false }
-        let local = convert(point, to: tabsClip)
-        return rect.insetBy(dx: -2, dy: -3).contains(CGPoint(x: local.x - cell.frame.minX, y: local.y - cell.frame.minY))
+        return rect.insetBy(dx: -3, dy: -4).contains(CGPoint(x: local.x - cell.frame.minX, y: local.y - cell.frame.minY))
     }
 
     func isInNewTabButton(_ point: CGPoint) -> Bool {
@@ -80,7 +71,7 @@ extension TabStripView {
             if let closeID { cells[closeID]?.isCloseHovered = true }
         }
         setAudioHovered(id.flatMap { isInAudioButton($0, point) ? $0 : nil })
-        if let id, isInPortMark(id, point), let help = cells[id]?.item.portMark?.help { toolTip = help }
+        if let id, TabPortMarkHit.contains(self, id, point), let help = cells[id]?.item.portMark?.help { toolTip = help }
         newTabButton.isHovered = !dragging && isInNewTabButton(point)
 
         // The coordinator hit-tests the pointer itself (`TabHoverCardController.target`).
@@ -183,8 +174,7 @@ extension TabStripView {
                 cells[id]?.isAudioPressed = true
                 return
             }
-            // The port mark is a button: the press opens the port's page and neither selects nor drags the tab.
-            if isInPortMark(id, point) { return model.send(.openPort(id)) }
+            if TabPortMarkHit.contains(self, id, point) { return model.send(.openPort(id)) } // a button: opens the port's page, neither selects nor drags
             // The first click selected the tab; the second renames it (the screen bar) or zooms its pane.
             if event.clickCount == 2, Self.selectionClick(event.modifierFlags) == .plain {
                 if renamesOnDoubleClick { beginInlineRename(id) } else { model.send(.toggleZoom(id)) }

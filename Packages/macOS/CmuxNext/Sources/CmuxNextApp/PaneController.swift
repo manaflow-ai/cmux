@@ -305,8 +305,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         item.groupID = tab.tabGroup.map { TabGroupID($0.rawValue) }
         if !DesignSettings.shared.attention.showsOnTab { item.isUnread = false }
         if services.agentTabs.terminalChat.freezes(tab, machine: daemon.machineID) { item = TerminalChatTabs.unmarked(item) } // a terminal its chat takes over changes nothing until it closes
-        item.isDormant = services.cache.dormantTabs.contains(tab.id)
-        item.portMark = tab.kind == .pty ? services.terminalPorts.mark(forTab: tab.id).map { TabPortMark(text: String($0.port), help: $0.help) } : nil
+        (item.isDormant, item.portMark) = (services.cache.dormantTabs.contains(tab.id), services.machineLinks.ports.mark(for: tab).map { TabPortMark(text: String($0.port), help: $0.help) }) // a terminal's port mark: its program's listening port
         if tab.kind == .remoteTerminal {
             let (badge, name) = services.remoteTerminals.badge(for: tab)
             item.setMachineBadge(badge, name: name, cloud: false)

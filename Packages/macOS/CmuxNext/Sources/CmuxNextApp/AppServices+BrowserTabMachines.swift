@@ -31,16 +31,11 @@ extension AppServices {
         return nil
     }
 
-    /// The omnibar computer chip's menu: the workspace's computers and This Mac, a pick re-making the tab in that
-    /// computer's store (``MachineLinks/menuItems(forTab:url:)``), then Open on <machine> (`browser.openOnMachine`).
+    /// The omnibar computer chip's menu (``MachineLinks/badgeMenu(forTab:url:then:)``), then Open on <machine> (`browser.openOnMachine`).
     func machineBadgeMenu(key: String) -> NSMenu? {
-        let menu = NSMenu()
-        machineLinks.menuItems(forTab: key, url: cache.existingBrowser(key)?.tab.state.url).forEach(menu.addItem)
-        guard let daemon = daemon(ofBrowserTab: key), !daemon.isLocal, let item = registry.makeMenuItem(for: "browser.openOnMachine") else { return menu.items.isEmpty ? nil : menu }
-        if !menu.items.isEmpty { menu.addItem(.separator()) }
-        item.title = MachineBrowserStrings.openOn(machines.machineName(daemon.machineID) ?? daemon.machineID)
-        menu.addItem(item)
-        return menu
+        let daemon = daemon(ofBrowserTab: key).flatMap { $0.isLocal ? nil : $0 }, item = daemon.flatMap { _ in registry.makeMenuItem(for: "browser.openOnMachine") }
+        item?.title = daemon.map { MachineBrowserStrings.openOn(machines.machineName($0.machineID) ?? $0.machineID) } ?? ""
+        return machineLinks.badgeMenu(forTab: key, url: cache.existingBrowser(key)?.tab.state.url, then: item)
     }
 
     /// `browser.openOnMachine`: the tab's page moves to its machine (the

@@ -7,127 +7,127 @@
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost هو جهاز Mac هذا: الطرفية التي فتحت علامة التبويب هذه تعمل هنا."
+            "value": "localhost هو جهاز Mac هذا. تعرض مساحة العمل هذه أجهزة كمبيوتر أخرى أيضًا."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost je ovaj Mac: terminal koji je otvorio ovu karticu radi ovdje."
+            "value": "localhost je ovaj Mac. Ovaj radni prostor prikazuje i druge računare."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost er denne Mac: terminalen, der åbnede denne fane, kører her."
+            "value": "localhost er denne Mac. Dette arbejdsområde viser også andre computere."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost ist dieser Mac: Das Terminal, das diesen Tab geöffnet hat, läuft hier."
+            "value": "localhost ist dieser Mac. Dieser Arbeitsbereich zeigt auch andere Computer."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "localhost is this Mac: the terminal that opened this tab runs here."
+            "value": "localhost is this Mac. This workspace also shows other computers."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost es este Mac: la terminal que abrió esta pestaña se ejecuta aquí."
+            "value": "localhost es este Mac. Este espacio de trabajo también muestra otros ordenadores."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost est ce Mac : le terminal qui a ouvert cet onglet s’exécute ici."
+            "value": "localhost est ce Mac. Cet espace de travail affiche aussi d’autres ordinateurs."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost è questo Mac: il terminale che ha aperto questa scheda è in esecuzione qui."
+            "value": "localhost è questo Mac. Questo spazio di lavoro mostra anche altri computer."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost はこの Mac です。このタブを開いたターミナルはここで動作しています。"
+            "value": "localhost はこの Mac です。このワークスペースには他のコンピュータも表示されています。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost គឺ Mac នេះ៖ ទែមីណាល់ដែលបានបើកផ្ទាំងនេះដំណើរការនៅទីនេះ។"
+            "value": "localhost គឺ Mac នេះ។ កន្លែងធ្វើការនេះក៏បង្ហាញកុំព្យូទ័រផ្សេងទៀតដែរ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost는 이 Mac입니다. 이 탭을 연 터미널이 여기에서 실행됩니다."
+            "value": "localhost는 이 Mac입니다. 이 작업 공간에는 다른 컴퓨터도 표시됩니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost er denne Mac-en: terminalen som åpnet denne fanen, kjører her."
+            "value": "localhost er denne Macen. Dette arbeidsområdet viser også andre datamaskiner."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost to ten Mac: terminal, który otworzył tę kartę, działa tutaj."
+            "value": "localhost to ten Mac. Ta przestrzeń robocza pokazuje też inne komputery."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost é este Mac: o terminal que abriu esta aba roda aqui."
+            "value": "localhost é este Mac. Este espaço de trabalho também mostra outros computadores."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost — это этот Mac: терминал, открывший эту вкладку, работает здесь."
+            "value": "localhost — этот Mac. В этом рабочем пространстве есть и другие компьютеры."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost คือ Mac เครื่องนี้: เทอร์มินัลที่เปิดแท็บนี้ทำงานอยู่ที่นี่"
+            "value": "localhost คือ Mac เครื่องนี้ พื้นที่ทำงานนี้ยังแสดงคอมพิวเตอร์เครื่องอื่นด้วย"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost bu Mac: bu sekmeyi açan terminal burada çalışıyor."
+            "value": "localhost bu Mac. Bu çalışma alanı başka bilgisayarları da gösteriyor."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost — це цей Mac: термінал, що відкрив цю вкладку, працює тут."
+            "value": "localhost — цей Mac. У цьому робочому просторі є й інші комп’ютери."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost là máy Mac này: terminal đã mở tab này chạy ở đây."
+            "value": "localhost là máy Mac này. Không gian làm việc này cũng hiển thị các máy tính khác."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost 是这台 Mac：打开此标签页的终端在这里运行。"
+            "value": "localhost 是这台 Mac。此工作区还显示其他电脑。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "localhost 是這台 Mac：開啟此分頁的終端機在這裡執行。"
+            "value": "localhost 是這台 Mac。此工作區也顯示其他電腦。"
           }
         }
       }
@@ -394,6 +394,137 @@
         }
       }
     },
+    "linkMachine.needsUpdate": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "حدّث cmux على %@ لفتح localhost الخاص به هنا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ažurirajte cmux na %@ da biste ovdje otvorili njegov localhost."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Opdater cmux på %@ for at åbne dens localhost her."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aktualisiere cmux auf %@, um seinen localhost hier zu öffnen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update cmux on %@ to open its localhost here."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Actualiza cmux en %@ para abrir su localhost aquí."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mettez à jour cmux sur %@ pour ouvrir son localhost ici."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aggiorna cmux su %@ per aprire qui il suo localhost."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "この Mac で localhost を開くには、%@ の cmux をアップデートしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ធ្វើបច្ចុប្បន្នភាព cmux នៅលើ %@ ដើម្បីបើក localhost របស់វានៅទីនេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "여기에서 localhost를 열려면 %@의 cmux를 업데이트하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Oppdater cmux på %@ for å åpne dens localhost her."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zaktualizuj cmux na %@, aby otworzyć tutaj jego localhost."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Atualize o cmux em %@ para abrir o localhost dele aqui."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Обновите cmux на %@, чтобы открыть здесь его localhost."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อัปเดต cmux บน %@ เพื่อเปิด localhost ของเครื่องนั้นที่นี่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Localhost'unu burada açmak için %@ üzerindeki cmux'u güncelleyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Оновіть cmux на %@, щоб відкрити тут його localhost."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cập nhật cmux trên %@ để mở localhost của máy đó tại đây."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "请更新 %@ 上的 cmux，以便在此打开它的 localhost。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "請更新 %@ 上的 cmux，以便在此開啟它的 localhost。"
+          }
+        }
+      }
+    },
     "linkMachine.notConnected": {
       "extractionState": "manual",
       "localizations": {
@@ -652,6 +783,399 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "在瀏覽器中開啟 %@"
+          }
+        }
+      }
+    },
+    "linkMachine.port.none": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا تعرض هذه الطرفية أي منفذ قيد الاستماع."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ovaj terminal ne prikazuje nijedan port koji sluša."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Denne terminal viser ingen port, der lytter."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dieses Terminal zeigt keinen Port, der lauscht."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This terminal shows no port that listens."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Esta terminal no muestra ningún puerto que escuche."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ce terminal n’affiche aucun port à l’écoute."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Questo terminale non mostra alcuna porta in ascolto."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このターミナルには待ち受け中のポートがありません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ទែមីណាល់នេះមិនបង្ហាញច្រកដែលកំពុងស្តាប់ទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 터미널에는 수신 대기 중인 포트가 없습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Denne terminalen viser ingen port som lytter."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ten terminal nie pokazuje żadnego nasłuchującego portu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Este terminal não mostra nenhuma porta escutando."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Этот терминал не показывает прослушиваемых портов."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เทอร์มินัลนี้ไม่แสดงพอร์ตที่กำลังรอรับการเชื่อมต่อ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu terminal dinleyen bir port göstermiyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Цей термінал не показує жодного порту, що прослуховується."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Terminal này không hiển thị cổng nào đang lắng nghe."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "此终端未显示正在监听的端口。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "此終端機未顯示正在監聽的連接埠。"
+          }
+        }
+      }
+    },
+    "linkMachine.turnedOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost الخاص بـ %@ متوقف في الإعدادات (browser.remoteLocalhost)."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Localhost od %@ je isključen u postavkama (browser.remoteLocalhost)."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Localhost for %@ er slået fra i indstillingerne (browser.remoteLocalhost)."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Der localhost von %@ ist in den Einstellungen ausgeschaltet (browser.remoteLocalhost)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The localhost of %@ is turned off in settings (browser.remoteLocalhost)."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "El localhost de %@ está desactivado en los ajustes (browser.remoteLocalhost)."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Le localhost de %@ est désactivé dans les réglages (browser.remoteLocalhost)."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Il localhost di %@ è disattivato nelle impostazioni (browser.remoteLocalhost)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ の localhost は設定でオフになっています (browser.remoteLocalhost)。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost របស់ %@ ត្រូវបានបិទនៅក្នុងការកំណត់ (browser.remoteLocalhost)។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@의 localhost가 설정에서 꺼져 있습니다(browser.remoteLocalhost)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Localhost for %@ er slått av i innstillingene (browser.remoteLocalhost)."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Localhost komputera %@ jest wyłączony w ustawieniach (browser.remoteLocalhost)."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O localhost de %@ está desativado nas configurações (browser.remoteLocalhost)."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost компьютера %@ выключен в настройках (browser.remoteLocalhost)."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost ของ %@ ถูกปิดในการตั้งค่า (browser.remoteLocalhost)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ localhost'u ayarlarda kapalı (browser.remoteLocalhost)."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost комп’ютера %@ вимкнено в налаштуваннях (browser.remoteLocalhost)."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "localhost của %@ đã bị tắt trong cài đặt (browser.remoteLocalhost)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 的 localhost 已在设置中关闭（browser.remoteLocalhost）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 的 localhost 已在設定中關閉（browser.remoteLocalhost）。"
+          }
+        }
+      }
+    },
+    "linkMachine.unreachable": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تعذّر على cmux الوصول إلى localhost الخاص بـ %@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nije mogao doći do localhosta od %@."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kunne ikke nå localhost for %@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux konnte den localhost von %@ nicht erreichen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux could not reach the localhost of %@."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux no pudo acceder al localhost de %@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux n’a pas pu joindre le localhost de %@."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux non è riuscito a raggiungere il localhost di %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux は %@ の localhost に接続できませんでした。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux មិនអាចទៅដល់ localhost របស់ %@ បានទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux가 %@의 localhost에 연결할 수 없습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kunne ikke nå localhost for %@."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nie mógł połączyć się z localhost komputera %@."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O cmux não conseguiu acessar o localhost de %@."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не удалось связаться с localhost компьютера %@."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ไม่สามารถเข้าถึง localhost ของ %@ ได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux, %@ localhost'una ulaşamadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не вдалося дістатися localhost комп’ютера %@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux không thể truy cập localhost của %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 无法访问 %@ 的 localhost。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 無法連線到 %@ 的 localhost。"
           }
         }
       }

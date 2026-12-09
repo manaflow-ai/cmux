@@ -8,7 +8,10 @@ import Observation
 /// (`terminal-ports`, `terminal-ports-v1`). Nothing polls: each machine's daemon rewrites its workspace's `ports`
 /// status entry when a terminal's output names a port that accepts, or when a port it knew stops accepting (it
 /// checks again at the terminal's next output). A change of that entry asks the daemon again for the terminals of
-/// that workspace only (``ObservedItemsFeed``: one observation per workspace). A daemon without the capability shows no mark.
+/// that workspace only (``ObservedItemsFeed``: one observation per workspace), each of its live terminals once. A
+/// remote-terminal tab shows the mark its terminal has on its own machine (the session's daemon, by terminal id); a
+/// terminal that no tab of its machine shows has no surface to ask there and shows none. A daemon without the
+/// capability shows no mark.
 @MainActor
 @Observable
 package final class TerminalPortMarks {
@@ -22,15 +25,13 @@ package final class TerminalPortMarks {
     static let capability = "terminal-ports-v1"
     /// The status entry each daemon keeps for its workspace's accepting ports (`ports`, ":3000, :5173").
     static let portsKey = "ports"
-    /// At most this many terminals of one workspace are asked per change.
-    static let askLimit = 32
-
     /// One workspace's `ports` entry as the watch sees it.
     nonisolated struct Ports: Equatable, Sendable {
         var workspace: String
         var text: String
     }
 
+    /// Marks by tab id of the daemon that holds the terminal, and by `<session id>/<terminal id>` for remote-terminal tabs.
     private(set) var marks: [String: Mark] = [:]
     @ObservationIgnored private let machines: any RemoteLocalhostMachines
     /// One observation per workspace of a machine that serves `terminal-ports`: a change of one workspace's entry
@@ -45,10 +46,23 @@ package final class TerminalPortMarks {
         self.machines = machines
     }
 
-    /// Tab `id`'s mark, nil when its program listens on nothing the daemon found. The first read starts the watch.
-    package func mark(forTab id: String) -> Mark? {
+    /// Tab `tab`'s mark (a terminal, or a remote terminal of another session), nil when its program listens on nothing
+    /// its machine's daemon found. The first read starts the watch.
+    package func mark(for tab: TabModel) -> Mark? {
         if feed == nil { start() }
-        return marks[id]
+        switch tab.kind {
+        case .pty: return marks[tab.id]
+        case .remoteTerminal: return tab.remote.flatMap { marks[Self.terminalKey(session: $0.sessionID, terminal: $0.terminalID.rawValue)] }
+        default: return nil
+        }
+    }
+
+    static func terminalKey(session: String, terminal: String) -> String { "\(session.lowercased())/\(terminal)" }
+
+    /// The keys of terminal tab `tab` of `daemon`'s tree: its tab id, and its terminal's for remote-terminal tabs.
+    private static func keys(_ tab: TabModel, of daemon: DaemonService) -> [String] {
+        guard let session = daemon.identity?.sessionID, let terminal = tab.terminalID?.rawValue else { return [tab.id] }
+        return [tab.id, terminalKey(session: session, terminal: terminal)]
     }
 
     private func start() {
@@ -78,15 +92,15 @@ package final class TerminalPortMarks {
                   let workspace = daemon.store.workspace(id: item.workspace) else { continue }
             let terminals = workspace.allTabs.filter(\.isLiveTerminal)
             guard !item.text.isEmpty else {
-                for tab in terminals where marks[tab.id] != nil { marks[tab.id] = nil }
+                for key in terminals.flatMap({ Self.keys($0, of: daemon) }) where marks[key] != nil { marks[key] = nil }
                 continue
             }
-            asks[item.workspace] = ask(daemon, terminals: Array(terminals.prefix(Self.askLimit)))
+            asks[item.workspace] = ask(daemon, terminals: terminals)
         }
     }
 
     private func ask(_ daemon: DaemonService, terminals: [TabModel]) -> Task<Void, Never> {
-        let surfaces = terminals.map { (id: $0.id, surface: $0.surface) }
+        let surfaces = terminals.map { (keys: Self.keys($0, of: daemon), surface: $0.surface) }
         // task-owner: one round of `terminal-ports` for one workspace's terminals; a newer change cancels it.
         return Task { [weak self, weak daemon] in
             for terminal in surfaces {
@@ -96,7 +110,7 @@ package final class TerminalPortMarks {
                 }
                 guard !Task.isCancelled, let self else { return }
                 let mark = answer?.listeners.first.map(Self.mark(of:))
-                if marks[terminal.id] != mark { marks[terminal.id] = mark }
+                for key in terminal.keys where marks[key] != mark { marks[key] = mark }
             }
         }
     }

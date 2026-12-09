@@ -32,7 +32,7 @@ extension TabStripView: TitlebarPressDeciding {
             return x >= chip.frame.minX + pill.minX && x < chip.frame.minX + pill.maxX ? .strip : .empty
         }
         guard let id = tabID(at: point), let cell = cells[id] else { return .empty }
-        guard actsAsTitlebar, !isInCloseButton(id, point), !isInAudioButton(id, point), !isInPortMark(id, point) else { return .strip }
+        guard actsAsTitlebar, !isInCloseButton(id, point), !isInAudioButton(id, point), !TabPortMarkHit.contains(self, id, point) else { return .strip }
         return x - cell.frame.minX < metrics.pillFrame(slotWidth: cell.frame.width, height: cell.frame.height).width ? .strip : .empty
     }
 

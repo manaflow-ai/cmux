@@ -232,10 +232,9 @@ final class LinkOpener {
     /// link (Leo 2026-10-21). In the source's own pane the clicked tab is its opener: the new tab
     /// goes right after it and its close selects it again (``BrowserTabOpeners``). A focused tab
     /// anywhere else gives the focus back to the source when its close empties its pane (``returnPane(closing:in:emptiesPane:)``).
-    /// `reusesTab` (an agent chat's links and cards): a page the pane on the right already shows is
-    /// selected there instead of opened again; a terminal's Cmd-click stays a new, fresh tab.
+    /// `reusesTab` (an agent chat's links and cards), and any web link a terminal or chat printed (`sourceTab`, nil: the pane's shown tab): a page
+    /// the pane on the right already shows for the same computer is selected there instead of opened again; else it opens on that program's computer (``MachineLinks``).
     /// `revealing` (a terminal program's link, ``LinkRouter/openProgramLink``): a `background` tab still shows where it lands, selected in the pane on the right or made in its new split, and the keyboard stays in `source`. `shownHere` (a sign-in page, ``openSignInPage(_:beside:)``): a tab that lands in `source`'s own pane is selected and focused there, never hidden, and `shownHere` hears its surface.
-    /// `sourceTab`: the tab whose program printed the link (nil: the pane's shown tab). The page opens on that program's computer (``MachineLinks``).
     @discardableResult
     func openWeb(_ url: URL, from source: PaneController?, sourceTab: String? = nil, background: Bool, reusesTab: Bool = false, revealing: Bool = false,
                  adopting page: (any BrowserTab)? = nil, profile: String? = nil, prepare: (@MainActor () -> Bool)? = nil, shownHere: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
@@ -249,15 +248,14 @@ final class LinkOpener {
         if reusesTab || link?.reuses == true, !background, let from, let content = from.workspace,
            let found = LinkOpenPlacement<LayoutPaneID>.reusePanes(target: target(from: from, kind: .browser), column: Self.rightPanes(beside: from.layoutPaneID, in: content),
                                                                   source: from.layoutPaneID)
-               .lazy.compactMap({ id in content.panes[id].flatMap { pane in self.browserTab(showing: url, in: pane, machine: link?.reuses == true ? link?.machine : nil).map { (pane: pane, tab: $0) } } }).first {
+               .lazy.compactMap({ id in content.panes[id].flatMap { pane in self.browserTab(showing: url, in: pane, machine: link?.machine).map { (pane: pane, tab: $0) } } }).first {
             let (pane, shown) = (found.pane, found.tab)
             // As for a new tab clicked open there: its close, emptying that pane, gives the focus back.
             returnFocus(of: shown.surface, to: from.layoutPaneID, in: content)
             pane.select(StripTabID(shown.id)); pane.focusContent()
             return true
         }
-        if CloudChatFocus.openWebLinkIfCloud(url, from: from, background: background, revealing: revealing, adopting: page, prepare: prepare, profile: profile, shownHere: shownHere, services: services) { return true }
-        if let from, let link, let opened = services?.machineLinks.open(link, from: from, background: background) { return opened }
+        if CloudChatFocus.openWebLinkIfCloud(url, from: from, background: background, revealing: revealing, adopting: page, prepare: prepare, profile: profile, shownHere: shownHere, services: services) { return true } else if let from, let link, let opened = services?.machineLinks.open(link, from: from, background: background) { return opened }
         let split = page == nil && (!background || revealing) ? browserSplit(url, engine: forcedEngine, returningTo: from, keepsFocus: background) : nil
         return open(from: from, background: background, kind: .browser, split: split) { [weak self, weak from] pane, placed in
             guard prepare?() != false else { page?.close(); return false }
