@@ -21,6 +21,10 @@ import Testing
 /// daemon's with its page. Should the page ask after all (it comes forward, as Chromium's does) or say nothing for
 /// `PageClosingTabs.limit`, its tab is back at its place, the same page.
 ///
+/// A pane such a tab empties still shows the tab's page while it leaves (its neighbours move into its room over it), so
+/// that page is asked to close once the pane is gone, not in the key's turn: asked then, it closed a few frames before
+/// its pane left, and one frame showed the pane whole with its page area emptied (film of 2026-12-08).
+///
 /// The page that decides is the injected `pageDecidesClose`, the page that cannot ask the injected
 /// `pageClosing.canAsk`; the page's own close is the `.close` request BrowserPageRequests gets (as
 /// `CEFTab.browserDidClose` sends it), its question the `.activate` one (as `CEFTab.beforeUnloadAsked` sends it for a
@@ -168,14 +172,18 @@ struct UnusedPageTabClosesAtOnceTests {
 
     /// A pane whose last tab is a page that cannot ask leaves its window in the press's turn, its tab still the
     /// daemon's; the page's close then closes the pane for the daemon, and the pane never shows again on the way.
+    ///
+    /// The count: the page is asked to close 0 times in the press's turn, while the pane still shows it under the
+    /// neighbours that move into its room, and once when the pane is gone (2026-12-08: asked in the press's turn, the
+    /// page closed a few frames before its pane left, which showed its page area emptied for a frame).
     @Test func aPaneWhoseLastTabIsSuchAPageLeavesInThePresssTurn() async throws {
         try await PinnedPageTests.withApp { services, connection in
             let (controller, id, page, screenPanes) = try await Self.splitPaneWithOnePage(services, connection)
             let store = services.daemon.store
             let layout = try #require(controller.workspace?.layoutModel)
             let undo = try #require(services.closedTabs?.undoToasts)
-            var deciding: Set<String> = [id]
-            undo.pageDecidesClose = { _, tab in deciding.contains(tab.rawValue) }
+            var deciding: Set<String> = [id], asked = 0
+            undo.pageDecidesClose = { _, tab in asked += 1; return deciding.contains(tab.rawValue) }
             undo.pageClosing.canAsk = { _ in false }
 
             #expect(services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: id), origin: .user)))
@@ -183,6 +191,15 @@ struct UnusedPageTabClosesAtOnceTests {
             #expect(controller.orderedIDs.isEmpty, "the tab stayed in its strip: \(controller.orderedIDs)")
             #expect(store.liveTreeLists(tab: id) == true, "the tab was closed before its page closed")
             #expect(screenPanes().count == 2, "the pane was closed for the daemon before its page closed")
+            #expect(asked == 0, "the page was asked to close in the press's turn, while its pane still showed it")
+            #expect(undo.pageClosing.waitsForPane(id), "the page does not wait for its pane to go")
+            #expect(services.cache.browsers[id]?.tab === page, "the page was let go before its pane left")
+
+            try await PinnedPageTests.until({ asked == 1 }, within: .seconds(10), report: { "asked \(asked) times once the pane was gone" })
+            #expect(undo.pageClosing.hides(id))
+            #expect(!undo.pageClosing.waitsForPane(id))
+            #expect(store.liveTreeLists(tab: id) == true, "the tab was closed before its page closed")
+            #expect(layout.isClosing(controller.layoutPaneID), "asking the page showed its pane again")
 
             deciding.remove(id)
             services.cache.pageRequests.browserTab(page, didRequest: .close)
@@ -190,6 +207,34 @@ struct UnusedPageTabClosesAtOnceTests {
             try await PinnedPageTests.until({ screenPanes().count == 1 }, within: .seconds(10),
                                             report: { "the page's close left \(screenPanes().count) panes" })
             #expect(store.liveTreeLists(tab: id) == false)
+            #expect(asked == 1, "the page was asked \(asked) times")
+        }
+    }
+
+    /// A page with nothing to decide (no document yet: a blank New Tab; a renderer that ended) as its pane's last tab:
+    /// the pane leaves in the press's turn, and the tab's close, which lets the page go, follows once the pane is gone,
+    /// never while the pane still shows the page.
+    @Test func aPaneWhoseLastTabsPageDecidesNothingClosesOnceThePaneIsGone() async throws {
+        try await PinnedPageTests.withApp { services, connection in
+            let (controller, id, page, screenPanes) = try await Self.splitPaneWithOnePage(services, connection)
+            let store = services.daemon.store
+            let layout = try #require(controller.workspace?.layoutModel)
+            let undo = try #require(services.closedTabs?.undoToasts)
+            var asked = 0
+            undo.pageDecidesClose = { _, _ in asked += 1; return false }
+            undo.pageClosing.canAsk = { _ in false }
+
+            #expect(services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: id), origin: .user)))
+            #expect(layout.isClosing(controller.layoutPaneID), "the pane stayed on screen")
+            #expect(asked == 0, "the tab's close began in the press's turn, while its pane still showed its page")
+            #expect(store.liveTreeLists(tab: id) == true)
+            #expect(services.cache.browsers[id]?.tab === page, "the page was let go before its pane left")
+
+            try await PinnedPageTests.until({ screenPanes().count == 1 }, within: .seconds(10),
+                                            report: { "\(screenPanes().count) panes, asked \(asked) times" })
+            #expect(asked == 1, "the page was asked \(asked) times")
+            #expect(store.liveTreeLists(tab: id) == false)
+            #expect(!undo.pageClosing.hides(id) && !undo.pageClosing.waitsForPane(id))
         }
     }
 
@@ -205,11 +250,15 @@ struct UnusedPageTabClosesAtOnceTests {
 
             #expect(services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: id), origin: .user)))
             #expect(layout.isClosing(controller.layoutPaneID), "the pane stayed on screen for its page's round trip")
+            // The page is asked once its pane is gone (`askOncePaneIsGone`), and can ask its question only after that.
+            try await PinnedPageTests.until({ undo.pageClosing.hides(id) }, within: .seconds(10), report: { "the page was never asked to close" })
 
             services.cache.pageRequests.browserTab(page, didRequest: .activate)
             #expect(!layout.isClosing(controller.layoutPaneID), "the asking page's pane is not back on screen")
-            #expect(controller.orderedIDs.map(\.rawValue) == [id], "the asking tab is not back in its strip: \(controller.orderedIDs)")
-            #expect(controller.stripModel.selectedID?.rawValue == id)
+            // The pane that shows the tab now: the one that left when its close was committed is not shown again.
+            let shown = try #require(services.paneController(for: controller.pane), "no pane shows the asking tab")
+            #expect(shown.orderedIDs.map(\.rawValue) == [id], "the asking tab is not back in its strip: \(shown.orderedIDs)")
+            #expect(shown.stripModel.selectedID?.rawValue == id)
             #expect(services.cache.browsers[id]?.tab === page, "the tab got a new page (reloaded)")
             #expect(store.liveTreeLists(tab: id) == true)
             #expect(screenPanes().count == 2)
