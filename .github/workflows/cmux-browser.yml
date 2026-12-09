@@ -14,7 +14,10 @@ permissions:
 concurrency:
   # Reusable calls inherit the caller's `github.workflow` value. Keep this
   # explicit so a CI call cannot collide with and cancel its own caller.
-  group: cmux-browser-${{ github.ref }}
+  # On main the group is per run: every main full suite (ci.yml calls this
+  # workflow) and every browser push shared cmux-browser-refs/heads/main and
+  # cancelled each other's browser job, turning main's verdict red.
+  group: cmux-browser-${{ github.ref }}${{ github.ref == 'refs/heads/main' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:
