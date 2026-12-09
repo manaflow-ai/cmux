@@ -68,12 +68,15 @@ impl ServiceConfig {
 #[derive(Debug, Clone)]
 pub struct ChiefSocket {
     pub path: PathBuf,
-    /// `CMUX_MOBILE_CHIEF_PHONE_LANE=1`: the app says its Chief runs on the app's own acpmux,
-    /// which holds the phone records, so hostd marks a phone's Chief lane the phone's (T45) and
-    /// acpmux serves its agent verbs by that phone's Full access. Unset, the Chief runs on an
-    /// acpmux of its own, which holds no phone records and would hold the phone as pending: the
-    /// lane is not marked, and the owner serves it on its own links, as before the lane.
-    pub phone_lane: bool,
+    /// `CMUX_MOBILE_APP_ACPMUX_SOCKET`: the socket of the app's acpmux, which holds the phone
+    /// records. The owner runs a phone's Chief agent verbs on the acpmux it dials itself (its
+    /// build's, cmux-tui `acp::daemon_socket_path`), whatever acpmux the Chief's brain uses, and
+    /// says which (`data.acpmux_socket`): hostd marks a phone's Chief lane the phone's (T45) only
+    /// when that is this socket, so acpmux serves the verbs by the phone's Full access
+    /// ([`crate::lane_mark::Lane::Chief`]). Another acpmux has no record of the phone and would
+    /// hold it as pending; there, or unset, or with an owner that says none, the lane is not
+    /// marked and the owner serves it on its own links, as before the lane.
+    pub app_acpmux: Option<PathBuf>,
 }
 
 /// `ChiefHome.sessionName`: `cmux-chief-` and the FNV-1a 32 hash of the
@@ -501,7 +504,7 @@ impl HostConfig {
                             .map(PathBuf::from)
                             .unwrap_or_else(default_tui_socket_dir),
                     ),
-                    phone_lane: env("CMUX_MOBILE_CHIEF_PHONE_LANE").is_some_and(|v| v == "1"),
+                    app_acpmux: env("CMUX_MOBILE_APP_ACPMUX_SOCKET").map(PathBuf::from),
                 }),
                 tui_socket_dir: env("CMUX_MOBILE_TUI_SOCKET_DIR")
                     .map(PathBuf::from)

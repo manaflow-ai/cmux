@@ -16,7 +16,7 @@ async fn the_remote_mark_waits_for_its_answer_and_a_refusal_refuses_the_channel(
         async move {
             let mut read = std::io::Cursor::new(reply.into_bytes());
             let mut write = Vec::new();
-            let result = mark_remote(&mut read, &mut write, "phone-7", Lane::Phone, "main").await;
+            let result = mark_remote(&mut read, &mut write, "phone-7", &Lane::Phone, "main").await;
             let sent: Vec<Value> = String::from_utf8(write)
                 .unwrap()
                 .lines()
@@ -48,37 +48,71 @@ async fn the_remote_mark_waits_for_its_answer_and_a_refusal_refuses_the_channel(
     let (read, mut write) = tokio::io::split(hostd);
     let mut read = BufReader::new(read);
     let waited =
-        mark_remote_within(&mut read, &mut write, "phone-7", Lane::Phone, "main", Duration::from_millis(50))
+        mark_remote_within(&mut read, &mut write, "phone-7", &Lane::Phone, "main", Duration::from_millis(50))
             .await;
     assert_eq!(waited.unwrap_err().code, "unavailable");
     drop(daemon);
 }
 
-/// T45: a machine peer's lane is marked remote with its device id, never as a phone's lane:
-/// acpmux has no phone record for it, and the daemon names no phone on its links.
-/// T45: a phone's Chief lane is marked that phone's lane before its first line, so the
-/// Chief's owner names the phone on each acpmux link for its agent verbs; it is not marked a
-/// remote device's (the Chief's owner keeps no incognito workspace).
+/// T45: a phone's Chief lane is marked that phone's lane before its first line, so the Chief's
+/// owner names the phone on each acpmux link for its agent verbs; it is not marked a remote
+/// device's (the Chief's owner keeps no incognito workspace). hostd first asks the owner which
+/// acpmux it dials, and marks the lane only when that is the app's (the same socket through a
+/// link to its folder too); an owner on another acpmux, or one that says none, gets no mark
+/// ([`Marked::Own`]), and a relative path is no one's.
 #[tokio::test]
-async fn a_phones_chief_lane_is_marked_its_lane_but_not_remote() {
-    let answered = format!("{}\n", serde_json::json!({"id":REMOTE_MARK_ID,"ok":true,"data":{}}));
-    let mut read = std::io::Cursor::new(answered.into_bytes());
-    let mut write = Vec::new();
-    mark_remote(&mut read, &mut write, "phone-7", Lane::Chief, "chief").await.unwrap();
-    let sent: Value = serde_json::from_str(String::from_utf8(write).unwrap().trim()).unwrap();
-    assert_eq!(
-        sent,
-        serde_json::json!({"cmd":"set-client-info","id":REMOTE_MARK_ID,"device_id":"phone-7",
-            "capabilities":["phone-lane-v1"]})
-    );
+async fn a_phones_chief_lane_is_marked_its_lane_only_on_the_apps_acpmux() {
+    let home = tempfile::tempdir().unwrap();
+    let acpmux = home.path().join(".acpmux");
+    std::fs::create_dir_all(&acpmux).unwrap();
+    std::os::unix::fs::symlink(home.path(), home.path().join("linked")).unwrap();
+    let app = acpmux.join("acpmux.sock");
+    let lane = Lane::Chief(app.clone());
+    let chief = |data: Value| {
+        let lane = lane.clone();
+        async move {
+            let answers = format!(
+                "{}\n{}\n",
+                json!({"id": ACPMUX_PROBE_ID, "ok": true, "data": data}),
+                json!({"id": REMOTE_MARK_ID, "ok": true, "data": {"phone_lane": "phone-7"}})
+            );
+            let mut read = std::io::Cursor::new(answers.into_bytes());
+            let mut write = Vec::new();
+            let marked = mark_remote(&mut read, &mut write, "phone-7", &lane, "chief").await.unwrap();
+            let sent: Vec<Value> =
+                String::from_utf8(write).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+            (marked, sent)
+        }
+    };
+    let probe = json!({"cmd": "set-client-info", "id": ACPMUX_PROBE_ID});
+    let mark = json!({"cmd": "set-client-info", "id": REMOTE_MARK_ID, "device_id": "phone-7",
+        "capabilities": ["phone-lane-v1"]});
+    let linked = home.path().join("linked/.acpmux/acpmux.sock");
+    for owner in [&app, &linked] {
+        let (marked, sent) = chief(json!({"acpmux_socket": owner})).await;
+        assert_eq!((marked, sent), (Marked::Served, vec![probe.clone(), mark.clone()]), "{owner:?}");
+    }
+    let other = acpmux.join("builds/other/acpmux.sock");
+    for data in [json!({"acpmux_socket": other}), json!({}), json!({"acpmux_socket": ".acpmux/acpmux.sock"})]
+    {
+        assert_eq!(chief(data.clone()).await, (Marked::Own, vec![probe.clone()]), "{data}");
+    }
+    assert!(!same_socket(Path::new("acpmux.sock"), Path::new("acpmux.sock")));
+    // An owner that refuses or never answers the probe refuses the channel, as the mark does.
+    let refused = format!("{}\n", json!({"id": ACPMUX_PROBE_ID, "ok": false}));
+    let mut read = std::io::Cursor::new(refused.into_bytes());
+    let refused = mark_remote(&mut read, &mut Vec::new(), "phone-7", &lane, "chief").await;
+    assert_eq!(refused.unwrap_err().code, "unavailable");
 }
 
+/// T45: a machine peer's lane is marked remote with its device id, never as a phone's lane:
+/// acpmux has no phone record for it, and the daemon names no phone on its links.
 #[tokio::test]
 async fn a_machine_lanes_mark_declares_no_phone_lane() {
     let answered = format!("{}\n", serde_json::json!({"id":REMOTE_MARK_ID,"ok":true,"data":{}}));
     let mut read = std::io::Cursor::new(answered.into_bytes());
     let mut write = Vec::new();
-    mark_remote(&mut read, &mut write, "machine-3", Lane::Machine, "main").await.unwrap();
+    mark_remote(&mut read, &mut write, "machine-3", &Lane::Machine, "main").await.unwrap();
     let sent: Value = serde_json::from_str(String::from_utf8(write).unwrap().trim()).unwrap();
     assert_eq!(
         sent,
@@ -92,15 +126,23 @@ async fn a_machine_lanes_mark_declares_no_phone_lane() {
 #[tokio::test]
 async fn a_daemon_that_says_the_phone_back_serves_its_lane() {
     let marked = |lane: Lane, data: Value| async move {
-        let answered = format!("{}\n", json!({"id": REMOTE_MARK_ID, "ok": true, "data": data}));
+        let answered = format!(
+            "{}\n{}\n",
+            json!({"id": ACPMUX_PROBE_ID, "ok": true, "data": {"acpmux_socket": "/acpmux.sock"}}),
+            json!({"id": REMOTE_MARK_ID, "ok": true, "data": data})
+        );
         let mut read = std::io::Cursor::new(answered.into_bytes());
-        mark_remote(&mut read, &mut Vec::new(), "phone-7", lane, "main").await.unwrap()
+        mark_remote(&mut read, &mut Vec::new(), "phone-7", &lane, "main").await.unwrap()
     };
-    for lane in [Lane::Phone, Lane::Chief] {
-        assert_eq!(marked(lane, json!({"phone_lane": "phone-7"})).await, Marked::Served, "{lane:?}");
-        assert_eq!(marked(lane, json!({})).await, Marked::Outdated, "{lane:?}");
-        assert_eq!(marked(lane, json!({"phone_lane": "phone-8"})).await, Marked::Outdated, "{lane:?}");
-        assert_eq!(marked(lane, json!({"phone_lane": true})).await, Marked::Outdated, "{lane:?}");
+    for lane in [Lane::Phone, Lane::Chief("/acpmux.sock".into())] {
+        for (data, answer) in [
+            (json!({"phone_lane": "phone-7"}), Marked::Served),
+            (json!({}), Marked::Outdated),
+            (json!({"phone_lane": "phone-8"}), Marked::Outdated),
+            (json!({"phone_lane": true}), Marked::Outdated),
+        ] {
+            assert_eq!(marked(lane.clone(), data).await, answer, "{lane:?}");
+        }
     }
     assert_eq!(marked(Lane::Machine, json!({})).await, Marked::Served);
 }
@@ -128,6 +170,7 @@ fn on_a_daemon_older_than_the_lane_only_the_agent_verbs_are_refused() {
     for request in &agent {
         let line = request.to_string();
         assert_eq!(Marked::Served.refusal(line.as_bytes()), None, "{request}");
+        assert_eq!(Marked::Own.refusal(line.as_bytes()), None, "{request}");
         let answer = Marked::Outdated.refusal(line.as_bytes()).expect("refused");
         assert_eq!(answer.last(), Some(&b'\n'));
         let answer: Value = serde_json::from_slice(&answer).unwrap();

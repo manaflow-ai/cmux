@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use cmux_mobile_host::config::{AcpmuxTarget, ChiefSocket, ServiceConfig};
+use cmux_mobile_host::lane_mark::ACPMUX_PROBE_ID;
 use cmux_mobile_host::pairing::LinkAuth;
 use cmux_mobile_host::services::{Peer, REMOTE_MARK_ID, serve};
 use cmux_mobile_link::{Channel, ChannelEvent, Link, LinkConfig, Role};
@@ -21,11 +22,12 @@ use tokio::time::Instant;
 
 const MARK_HELD: Duration = Duration::from_millis(300);
 
-/// One accepted connection's lines, in order, each with when it arrived, and when the mark's
-/// answer went out.
+/// One accepted connection's lines, in order, each with when it arrived, and when the answers to
+/// hostd's acpmux probe and mark went out.
 #[derive(Default)]
 struct Connection {
     lines: Vec<(Value, Instant)>,
+    probe_answered: Option<Instant>,
     mark_answered: Option<Instant>,
 }
 
@@ -35,17 +37,28 @@ type Seen = Arc<Mutex<Vec<Arc<Mutex<Connection>>>>>;
 /// phone, so nothing hostd's reader buffered past the answer is lost.
 const AFTER_MARK_EVENT: &str = "t45-after-mark";
 
-/// A daemon that answers every request, holds the mark's answer for [`MARK_HELD`], and answers
-/// the mark with `ok: mark_ok`, saying the phone back (`data.phone_lane`) when it `serves_lane`
-/// (one older than the lane does not). One whose acpmux has no record of the phone (`pending`)
-/// refuses an agent start on a lane marked the phone's as that acpmux does (`device.pending`).
-/// Its reader records each line as it arrives, apart from the task that answers, so a line hostd
-/// sends before the mark's answer is seen before it.
+/// The acpmux a fake daemon dials: what it says hostd's probe (`data.acpmux_socket`, none from an
+/// owner older than the check) and, on a lane marked the phone's, the reason that acpmux refuses
+/// the phone's agent start with (`device.pending` where it has no record of the phone, Full
+/// access off or a removed phone where it has), or none: it serves the phone.
+#[derive(Clone, Default)]
+struct Dials {
+    socket: Option<std::path::PathBuf>,
+    refuses: Option<&'static str>,
+}
+
+/// A daemon that answers every request, holds the answers to hostd's acpmux probe and mark for
+/// [`MARK_HELD`] each, says `dials` to the probe, and answers the mark with `ok: mark_ok`, saying
+/// the phone back (`data.phone_lane`) when it `serves_lane` (one older than the lane does not).
+/// An agent start on a lane marked the phone's is answered as its acpmux answers that phone
+/// ([`Dials::refuses`]); on any other connection it starts. Its reader records each line as it
+/// arrives, apart from the task that answers, so a line hostd sends before an answer is seen
+/// before it.
 fn fake_daemon(
     listener: tokio::net::UnixListener,
     mark_ok: bool,
     serves_lane: bool,
-    pending: bool,
+    dials: Dials,
 ) -> (Seen, tokio::task::JoinHandle<()>) {
     let seen: Seen = Arc::default();
     let recorded = Arc::clone(&seen);
@@ -70,11 +83,20 @@ fn fake_daemon(
                             }
                         }
                     });
+                    let dials = dials.clone();
                     clients.spawn(async move {
                         let mut marked = false;
                         while let Some(request) = requests_rx.recv().await {
                             let mut answer = json!({"id": request["id"], "ok": true, "data": request});
                             let mut out = String::new();
+                            if request["id"] == ACPMUX_PROBE_ID {
+                                tokio::time::sleep(MARK_HELD).await;
+                                answer["data"] = json!({});
+                                if let Some(socket) = &dials.socket {
+                                    answer["data"]["acpmux_socket"] = json!(socket);
+                                }
+                                connection.lock().unwrap().probe_answered = Some(Instant::now());
+                            }
                             if request["id"] == REMOTE_MARK_ID {
                                 tokio::time::sleep(MARK_HELD).await;
                                 marked = request["device_id"].is_string();
@@ -87,10 +109,11 @@ fn fake_daemon(
                                 out = format!("{answer}\n{}\n", json!({"event": AFTER_MARK_EVENT}));
                             }
                             match request["cmd"].as_str() {
-                                Some("agent-session-start") if pending && marked => {
-                                    answer = json!({"id": request["id"], "ok": false,
-                                        "error_code": "agent_session.unavailable",
-                                        "data": {"reason": "device.pending", "retryable": true}});
+                                Some("agent-session-start" | "mobile-chat-send") if marked => {
+                                    if let Some(reason) = dials.refuses {
+                                        answer = json!({"id": request["id"], "ok": false,
+                                            "error_code": "not_trusted", "data": {"reason": reason}});
+                                    }
                                 }
                                 Some("list-workspaces") => answer["data"] = json!({"registry_id": "t45", "workspaces": []}),
                                 Some("list-personal") => answer["data"] = json!({"groups": [], "workspaces": []}),
@@ -123,29 +146,55 @@ struct Host {
     _sockets: tempfile::TempDir,
 }
 
-/// Where the Mac app's Chief runs its agents: on the app's own acpmux, which holds the phone
-/// records, or on one of its own, which holds none (a lane named as the phone is pending there).
-#[derive(Clone, Copy, PartialEq)]
+/// The acpmux the Chief's owner dials for a phone's agent verbs, the app's own one being
+/// `<home>/.acpmux/acpmux.sock` (NIGHTLY's) or `<home>/.acpmux/builds/<key>/acpmux.sock` (any
+/// other build's, [`ChiefAcpmux::BuildHome`]).
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum ChiefAcpmux {
-    App,
-    Own,
+    /// The app's, NIGHTLY's shared home, which the owner names through a link to the home.
+    Shared,
+    /// The app's, a STABLE or DEV build's own home.
+    BuildHome,
+    /// Another acpmux than the app's (an `ACPMUX_HOME` the app runs with): no phone records.
+    Other,
+    /// An owner older than the check, which says no acpmux.
+    Unreported,
+    /// An app that names no acpmux: hostd never marks the Chief lane, as before T45.
+    Unnamed,
 }
 
 async fn host(mark_ok: bool) -> Host {
-    host_with(mark_ok, true, ChiefAcpmux::App).await
+    host_with(mark_ok, true, ChiefAcpmux::Shared, None).await
 }
 
-/// [`host`], its daemons serving a phone's lane or older than it (`serves_lane`), its Chief on
-/// the app's acpmux or its own.
-async fn host_with(mark_ok: bool, serves_lane: bool, acpmux: ChiefAcpmux) -> Host {
+/// [`host`], its daemons serving a phone's lane or older than it (`serves_lane`), the Chief's
+/// owner dialing `acpmux` with `refuses` its answer to the phone there ([`Dials::refuses`]).
+async fn host_with(
+    mark_ok: bool,
+    serves_lane: bool,
+    acpmux: ChiefAcpmux,
+    refuses: Option<&'static str>,
+) -> Host {
     let sockets = tempfile::tempdir().unwrap();
     let listener = tokio::net::UnixListener::bind(sockets.path().join("main.sock")).unwrap();
-    let (seen, daemon) = fake_daemon(listener, mark_ok, serves_lane, false);
+    let (seen, daemon) = fake_daemon(listener, mark_ok, serves_lane, Dials::default());
     // The Chief's owner is a daemon of its own, on its own socket (`daemon` refuses that path).
     let chief_socket = sockets.path().join("chief").join("owner.sock");
     std::fs::create_dir_all(chief_socket.parent().unwrap()).unwrap();
     let chief_listener = tokio::net::UnixListener::bind(&chief_socket).unwrap();
-    let (chief_seen, chief) = fake_daemon(chief_listener, mark_ok, serves_lane, acpmux == ChiefAcpmux::Own);
+    let home = sockets.path().join("home");
+    std::fs::create_dir_all(home.join(".acpmux/builds/key")).unwrap();
+    std::os::unix::fs::symlink(&home, sockets.path().join("linked-home")).unwrap();
+    let (shared, own) = (home.join(".acpmux/acpmux.sock"), home.join(".acpmux/builds/key/acpmux.sock"));
+    let (app, owner) = match acpmux {
+        ChiefAcpmux::Shared => (Some(shared), Some(sockets.path().join("linked-home/.acpmux/acpmux.sock"))),
+        ChiefAcpmux::BuildHome => (Some(own.clone()), Some(own)),
+        ChiefAcpmux::Other => (Some(shared), Some(own)),
+        ChiefAcpmux::Unreported => (Some(shared), None),
+        ChiefAcpmux::Unnamed => (None, Some(shared)),
+    };
+    let dials = Dials { socket: owner, refuses };
+    let (chief_seen, chief) = fake_daemon(chief_listener, mark_ok, serves_lane, dials);
     let config = Arc::new(ServiceConfig {
         tui_socket_dir: sockets.path().to_owned(),
         default_session: "main".into(),
@@ -155,7 +204,7 @@ async fn host_with(mark_ok: bool, serves_lane: bool, acpmux: ChiefAcpmux) -> Hos
         pairing: None,
         agent_tab_host: None,
         uploads_dir: sockets.path().join("uploads"),
-        chief_socket: Some(ChiefSocket { path: chief_socket, phone_lane: acpmux == ChiefAcpmux::App }),
+        chief_socket: Some(ChiefSocket { path: chief_socket, app_acpmux: app }),
         browser: cmux_mobile_host::browser::BrowserConfig::new(None, 1),
         surface: cmux_mobile_host::surface::SurfaceConfig::new(None, 1),
     });
@@ -285,39 +334,34 @@ async fn a_refused_mark_closes_the_channel_before_any_phone_line() {
 
 /// T45: a phone's Chief lane is marked that phone's lane (its device id and `phone-lane-v1`,
 /// without `remote`) before the phone's first line, so the Chief's owner names the phone on each
-/// link it opens to acpmux for the lane's agent verbs, as the daemon lane does.
+/// link it opens to acpmux for the lane's agent verbs, as the daemon lane does. hostd first asks
+/// the owner which acpmux it dials: the phone's line, sent while that probe waits, waits too, for
+/// the probe's answer and then the mark's, and never reaches the owner unmarked.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_chief_lane_is_marked_the_phones_lane_before_its_first_line() {
+async fn the_chief_lanes_probe_and_mark_both_come_before_its_first_line() {
     let host = host(true).await;
     let mut channel = host.phone.open("chief", json!({})).await.unwrap();
     channel.send(Bytes::from_static(b"{\"id\":\"c1\",\"cmd\":\"conversation-list\"}\n")).await.unwrap();
-    let mut buffer = Vec::new();
-    let mut received = Vec::new();
-    while !received.iter().any(|line: &Value| line["id"] == "c1") {
-        if let Some(end) = buffer.iter().position(|&b| b == b'\n') {
-            let line: Vec<u8> = buffer.drain(..=end).collect();
-            received.push(serde_json::from_slice::<Value>(&line).unwrap());
-            continue;
-        }
-        match next_event(&mut channel).await {
-            Some(ChannelEvent::Data(data)) => buffer.extend_from_slice(&data),
-            other => panic!("the chief channel ended before the phone's answer: {other:?} {received:?}"),
-        }
-    }
-    assert!(received.iter().all(|line| line["id"] != REMOTE_MARK_ID), "{received:?}");
+    let received = answers(&mut channel, &["c1"]).await;
+    assert!(received.keys().all(|id| id == "c1"), "{received:?}");
     let connection = host.chief_connection_with("c1").expect("the phone's line reached the Chief's owner");
-    let (lines, answered) = {
+    let (timed, probed, marked) = {
         let connection = connection.lock().unwrap();
-        (connection.lines.clone(), connection.mark_answered)
+        (connection.lines.clone(), connection.probe_answered, connection.mark_answered)
     };
+    let lines: Vec<&Value> = timed.iter().map(|(line, _)| line).collect();
     assert_eq!(
-        lines[0].0,
-        json!({"cmd": "set-client-info", "id": REMOTE_MARK_ID, "device_id": "t45-phone",
-            "capabilities": ["phone-lane-v1"]}),
-        "the connection's first line is hostd's mark of the phone's lane"
+        lines[..2],
+        [
+            &json!({"cmd": "set-client-info", "id": ACPMUX_PROBE_ID}),
+            &json!({"cmd": "set-client-info", "id": REMOTE_MARK_ID, "device_id": "t45-phone",
+                "capabilities": ["phone-lane-v1"]}),
+        ],
+        "the connection's first lines are hostd's probe and its mark of the phone's lane"
     );
-    let (_, phone_arrived) = lines.iter().find(|(line, _)| line["id"] == "c1").unwrap();
-    assert!(*phone_arrived >= answered.expect("the mark was answered"));
+    let (_, phone_arrived) = timed.iter().find(|(line, _)| line["id"] == "c1").unwrap();
+    let (probed, marked) = (probed.expect("the probe was answered"), marked.expect("the mark was answered"));
+    assert!(probed <= marked && marked <= *phone_arrived, "the phone's line came before the mark's answer");
     channel.close("eof", "").await;
     host.stop().await;
 }
@@ -353,7 +397,7 @@ async fn answers(channel: &mut Channel, ids: &[&str]) -> std::collections::HashM
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_daemon_older_than_the_lane_gets_none_of_its_agent_verbs() {
     for (serves_lane, service) in [(false, "daemon"), (false, "chief"), (true, "daemon"), (true, "chief")] {
-        let host = host_with(true, serves_lane, ChiefAcpmux::App).await;
+        let host = host_with(true, serves_lane, ChiefAcpmux::Shared, None).await;
         let mut channel = host.phone.open(service, json!({})).await.unwrap();
         let lines = b"{\"id\":\"a1\",\"cmd\":\"agent-session-start\",\"surface\":3}\n{\"id\":\"p1\",\"cmd\":\"conversation-list\"}\n";
         channel.send(Bytes::from_static(lines)).await.unwrap();
@@ -379,23 +423,72 @@ async fn a_daemon_older_than_the_lane_gets_none_of_its_agent_verbs() {
     }
 }
 
-/// T45: a Chief on an acpmux of its own (every build but NIGHTLY, an isolated Chief, or
-/// `CMUX_CHIEF_OWN_ACPMUX=1`) has none of the phone records the Mac app keeps in the app's acpmux:
-/// a lane named as the phone would be `device.pending` there for good, and the phone's chats would
-/// never start. hostd names the phone on the Chief lane only when the app says its Chief runs on
-/// the app's acpmux; here the lane is not marked, and the owner serves the phone's start as it did
-/// before the lane.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_chief_on_its_own_acpmux_serves_the_phone_on_an_unmarked_lane() {
-    let host = host_with(true, true, ChiefAcpmux::Own).await;
+/// The phone's agent start, mobile chat send and conversation list on its Chief lane.
+const CHIEF_LINES: &[u8] = b"{\"id\":\"a1\",\"cmd\":\"agent-session-start\",\"surface\":3}\n\
+{\"id\":\"m1\",\"cmd\":\"mobile-chat-send\",\"session_id\":\"s\",\"text\":\"hi\"}\n\
+{\"id\":\"p1\",\"cmd\":\"conversation-list\"}\n";
+
+/// The Chief owner's answers to [`CHIEF_LINES`] on a host whose owner dials `acpmux`, with
+/// `refuses` that acpmux's answer to the phone, and the owner's lines in order; fails after 5 s.
+async fn chief_answers(
+    serves_lane: bool,
+    acpmux: ChiefAcpmux,
+    refuses: Option<&'static str>,
+) -> (std::collections::HashMap<String, Value>, Vec<Value>) {
+    let host = host_with(true, serves_lane, acpmux, refuses).await;
     let mut channel = host.phone.open("chief", json!({})).await.unwrap();
-    let lines = b"{\"id\":\"a1\",\"cmd\":\"agent-session-start\",\"surface\":3}\n{\"id\":\"p1\",\"cmd\":\"conversation-list\"}\n";
-    channel.send(Bytes::from_static(lines)).await.unwrap();
-    let answered = answers(&mut channel, &["a1", "p1"]).await;
-    assert_eq!(answered["a1"]["ok"], json!(true), "the phone's start: {}", answered["a1"]);
+    channel.send(Bytes::from_static(CHIEF_LINES)).await.unwrap();
+    let answered = tokio::time::timeout(Duration::from_secs(5), answers(&mut channel, &["a1", "m1", "p1"]))
+        .await
+        .unwrap_or_else(|_| panic!("{acpmux:?}: the phone's lines waited past 5 s"));
     let connection = host.chief_connection_with("a1").expect("the start reached the Chief's owner");
-    let lines = connection.lock().unwrap().lines.clone();
-    assert_eq!(lines[0].0["id"], json!("a1"), "the lane was marked the phone's: {lines:?}");
+    let lines = connection.lock().unwrap().lines.iter().map(|(line, _)| line.clone()).collect();
     channel.close("eof", "").await;
     host.stop().await;
+    (answered, lines)
+}
+
+/// T45: the Chief's owner runs a phone's agent verbs on the acpmux it dials itself, its build's
+/// (`~/.acpmux` for NIGHTLY, `~/.acpmux/builds/<key>` for STABLE and DEV), which is the app's,
+/// where the phone's record is, whatever acpmux the Chief's brain uses. hostd marks the lane the
+/// phone's there for every build, so that acpmux's answer to the phone (Full access off, the
+/// phone removed) reaches it; before, only NIGHTLY's Chief lane was marked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn on_the_apps_acpmux_the_chief_lane_is_the_phones_for_every_build() {
+    for acpmux in [ChiefAcpmux::Shared, ChiefAcpmux::BuildHome] {
+        for reason in ["remote.cwd_outside_roots", "device.revoked"] {
+            let (answered, lines) = chief_answers(true, acpmux, Some(reason)).await;
+            let hostd: Vec<&Value> = lines[..2].iter().map(|line| &line["id"]).collect();
+            assert_eq!(hostd, [ACPMUX_PROBE_ID, REMOTE_MARK_ID], "{acpmux:?}: {lines:?}");
+            for id in ["a1", "m1"] {
+                assert_eq!(answered[id]["data"]["reason"], json!(reason), "{acpmux:?}: {}", answered[id]);
+            }
+            assert_eq!(answered["p1"]["ok"], json!(true), "{acpmux:?}: {}", answered["p1"]);
+        }
+    }
+}
+
+/// T45: an owner that dials another acpmux than the app's (an `ACPMUX_HOME` the app runs with)
+/// has no record of the phone there, and a lane named as the phone would be `device.pending` for
+/// good; one older than the check says no acpmux. Either way hostd asks, gets no match, and does
+/// not mark the lane: the phone's lines get, at once, exactly the answers of a Chief lane hostd
+/// never marks (an app that names no acpmux, as before T45), and reach the owner unchanged.
+async fn unmarked_as_before(acpmux: ChiefAcpmux, serves_lane: bool) {
+    let (before, before_lines) =
+        chief_answers(serves_lane, ChiefAcpmux::Unnamed, Some("device.pending")).await;
+    let (answered, lines) = chief_answers(serves_lane, acpmux, Some("device.pending")).await;
+    assert_eq!(answered, before, "{acpmux:?}");
+    assert_eq!(answered["a1"]["ok"], json!(true), "{acpmux:?}: {}", answered["a1"]);
+    assert_eq!(lines[0], json!({"cmd": "set-client-info", "id": ACPMUX_PROBE_ID}), "{acpmux:?}");
+    assert_eq!(lines[1..], before_lines[..], "{acpmux:?}: the owner got other lines than before");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_owner_on_another_acpmux_leaves_the_chief_lane_unmarked_as_before() {
+    unmarked_as_before(ChiefAcpmux::Other, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_owner_that_says_no_acpmux_leaves_the_chief_lane_unmarked_as_before() {
+    unmarked_as_before(ChiefAcpmux::Unreported, false).await;
 }
