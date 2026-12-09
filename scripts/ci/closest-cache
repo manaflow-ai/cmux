@@ -11,7 +11,7 @@ build, keyed by the commit it built. `pick` puts the snapshot whose commit is th
 (fewest commits between, `git rev-list --count SNAP..HEAD`) into DEST; when no snapshot is an ancestor it takes
 the one with the fewest commits on either side. The clone is APFS clonefile(2) on macOS and `cp --reflink=always`
 on Linux (btrfs, xfs), so it is near-instant and costs no bytes until the build rewrites a file. Filesystems
-without copy-on-write are skipped (a full copy of a DerivedData is slower than the build it saves).
+without copy-on-write are skipped (a full copy of a DerivedData is slower than the build it saves). CLOSEST_CACHE_ALLOW_COPY=1 allows a plain copy (tests on ext4, small trees).
 
 Absolute paths inside a build directory must match, so a snapshot records the directory it was built in and the
 source checkout; `pick` only uses snapshots built at the same DEST and the same checkout path (callers build at a
@@ -223,6 +223,10 @@ def cow_clone(src: Path, dst: Path) -> str:
     if done.returncode == 0:
         return "reflink"
     shutil.rmtree(dst, ignore_errors=True)
+    if os.environ.get("CLOSEST_CACHE_ALLOW_COPY") == "1":
+        # Opt-in only (tests on ext4, small trees): a full copy of a real DerivedData costs more than it saves.
+        shutil.copytree(src, dst, symlinks=True)
+        return "copy"
     raise OSError(errno.EOPNOTSUPP, f"no reflink here ({done.stderr.strip()[-200:]}); a full copy is not worth it")
 
 
