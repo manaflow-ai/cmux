@@ -85,7 +85,7 @@ async function liveTurn() {
     const text = drawn();
     for (const title of titles) expect(text).toContain(title);
   };
-  return { client, daemon, clock, record, call, running, summary, drawn, expectWorkDrawn };
+  return { client, daemon, clock, record, call, say, running, summary, drawn, expectWorkDrawn };
 }
 
 test("a watched turn keeps its thought and calls in sight", async () => {
@@ -105,6 +105,23 @@ test("acpmux listing the chat idle for a moment mid-turn keeps the drawn thought
   run.daemon.push([run.call("c3", "probe-three")]);
   await run.clock.advance(50);
   run.expectWorkDrawn("weighing-the-lanes", "probe-one", "probe-two", "probe-three");
+  run.client.close();
+});
+
+test("a call drawn while acpmux lists the chat idle mid-turn stays in sight when the turn runs again", async () => {
+  const run = await liveTurn();
+  run.daemon.changed(run.summary({ turn: null }));
+  await run.clock.advance(50);
+  // Drawn while the pane reads the turn as ended: the pane shows it in full. The message first, so the call opens a
+  // work row of its own, one the pane never drew while it read the turn as running.
+  run.daemon.push([run.say("Checking the lanes."), run.call("c3", "probe-during-idle")]);
+  await run.clock.advance(50);
+  run.expectWorkDrawn("probe-during-idle");
+  run.daemon.changed(run.running());
+  await run.clock.advance(50);
+  run.daemon.push([run.call("c4", "probe-after")]);
+  await run.clock.advance(50);
+  run.expectWorkDrawn("weighing-the-lanes", "probe-one", "probe-two", "probe-during-idle", "probe-after");
   run.client.close();
 });
 
