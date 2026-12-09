@@ -178,10 +178,18 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
     method::MUX_COMPUTER_USE_MACHINES,
     method::MUX_COMPUTER_USE_STATE,
     method::MUX_MACHINE_FILES_CALL,
-    // Remote hands (`fleet-hands`, `hands/link.rs` METHOD): names a machine, never a chat.
-    "_acpmux/hands_call",
     method::MUX_MACHINE_PORTS_CALL,
 ];
+
+/// [`SESSION_SCOPED_EXCLUDED`], and in an internal fleet build remote hands' call
+/// (`fleet-hands`, `hands/link.rs`), which names a machine, never a chat.
+fn session_scoped_excluded(m: &str) -> bool {
+    #[cfg(feature = "fleet-hands")]
+    if m == crate::hands::link::METHOD {
+        return true;
+    }
+    SESSION_SCOPED_EXCLUDED.contains(&m)
+}
 
 /// The requests a chat that moved to a peer still takes here, forwarded to its copy there
 /// (`hub/moved_forward.rs`): what a client attached to the chat sends it. A move's own steps
@@ -250,7 +258,7 @@ fn moved_hops(params: &Value) -> u64 {
 /// Whether `m` names a session that a peer's session forwards for: not one this daemon answers
 /// itself (`SESSION_SCOPED_EXCLUDED`).
 pub(super) fn names_a_session(m: &str) -> bool {
-    !SESSION_SCOPED_EXCLUDED.contains(&m)
+    !session_scoped_excluded(m)
 }
 
 /// The reply when `m` is for a peer's session (forwarded there), else None
@@ -640,7 +648,7 @@ async fn forward_inner(
         return Err(trust_route_changed());
     }
     // A session that lives on a peer: forward the whole request there.
-    if !SESSION_SCOPED_EXCLUDED.contains(&m)
+    if !session_scoped_excluded(m)
         && let Ok(key) = session_key(params)
         && let Some((peer, id, row, moved)) = target(hub, m, key)
     {
@@ -1312,7 +1320,7 @@ async fn forward_inner(
     // say the peer is unreachable, not that the session does not exist. A peer daemon's
     // connection never learns this host's peers or their state (`redact::hide_peers_from_peer`):
     // it gets the answer a name no peer has gets.
-    if !SESSION_SCOPED_EXCLUDED.contains(&m)
+    if !session_scoped_excluded(m)
         && conn.origin != Origin::Peer
         && let Ok(key) = session_key(params)
         && hub.resolve(key).is_err()
