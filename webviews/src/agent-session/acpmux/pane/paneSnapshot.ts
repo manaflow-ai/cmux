@@ -239,6 +239,7 @@ import { readWake } from "./wake";
 import { CLOUD_V2_TOOL_COMMANDS, cloudV2ToolCommand } from "../cloudV2";
 import { togglePlace, togglePromptRow } from "../conversation/togglePlace";
 import { putToggleDraft, takeToggleDraft, toggleDraft } from "../conversation/toggleDraft";
+import { pickOffers } from "../pickRule";
 
 /// What the chat-list stores read of a snapshot (newtab/chatStore.ts `publishSessions`,
 /// newtab/warmSnapshot.ts `publishWarmNewTab`, newtab/recentProject.ts `rememberRecentFolders`),
@@ -3208,6 +3209,8 @@ export function paneSnapshotEffect({
       switchPort = {
         turnRunning: () => client.turnRunning(),
         shown: () => client.shownSession(),
+        // The picker's rule is acpmux's, over its own catalog (pickRule.ts).
+        nextPick: (current, change) => client.nextPick(current, change, pickOffers(snapshotRef.current?.catalog ?? [])),
         create: async (harness, cwd, model, noProject) => {
           // After a Trust answer, the waiting switch runs again with its prompts (trust route,
           // direct.ts; harnessSwitch.resumeAfterTrust).

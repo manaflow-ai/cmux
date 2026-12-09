@@ -24,6 +24,7 @@ import type { ExtraFolderControl } from "./extraFolders";
 import { createPortal, flushSync } from "react-dom";
 // iMessage colors (--cmux-messages-blue); build-agent-pane-web.sh inlines the sheet.
 import "../../theme/messages.css";
+import "../../theme/askCards.css";
 import type { ConnectKind, OffloadKind, OffloadReasons } from "./environments";
 import type { RunModeRows } from "./sandboxRun";
 import { ComposerListLayer } from "./backdropLayer";

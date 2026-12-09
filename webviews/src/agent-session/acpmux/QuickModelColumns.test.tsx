@@ -337,6 +337,12 @@ const levels = () =>
     name: node.querySelector(".acpmux-cols-name")?.textContent,
     checked: node.getAttribute("aria-checked") === "true",
   }));
+/// The levels shown but not the shown model's own: the tab's other models have them (disabled, so the
+/// column keeps its rows as the highlight moves).
+const offLevels = () =>
+  [...tune().querySelectorAll<HTMLElement>("[role=radio][aria-disabled=true]")].map(
+    (node) => node.querySelector(".acpmux-cols-name")?.textContent,
+  );
 const fastSwitch = () => tune().querySelector<HTMLElement>("[role=switch]")!;
 const press = async (key: string) => {
   await act(async () => {
@@ -936,12 +942,14 @@ test("the running model clicked after another pick in the same opening lands it 
 test("a picked model keeps the chat's level when it has it, else takes its recommended one", async () => {
   const calls = await openMenu();
   await click(tab("Codex"));
-  // The chat is on Medium: Sol has no Medium, so it takes its recommended Low.
+  // The chat is on Medium: Sol has no Medium (Astra's, shown disabled), so it takes its recommended Low.
   await click(row("Sol"));
   expect(levels()).toEqual([
     { name: "Low", checked: true },
+    { name: "Medium", checked: false },
     { name: "High", checked: false },
   ]);
+  expect(offLevels()).toEqual(["Medium"]);
   expect(calls.picks[0]).toMatchObject({ id: "codex-Sol", effort: "low" });
   // Astra has Medium: it keeps it.
   await click(row("Astra"));
@@ -1046,7 +1054,9 @@ test("a Claude Code model shown but not picked lists Ultracode, and its pick lan
   await press("ArrowDown");
   expect(row("Sonnet").hasAttribute("data-hl")).toBe(true);
   expect(calls.picks).toEqual([]);
-  expect(levels().map((level) => level.name)).toEqual(["Low", "High", "Extra High", "Ultracode"]);
+  // Medium is Opus's (the running model's session levels), disabled for Sonnet.
+  expect(levels().map((level) => level.name)).toEqual(["Low", "Medium", "High", "Extra High", "Ultracode"]);
+  expect(offLevels()).toEqual(["Medium"]);
   const ultracode = [...tune().querySelectorAll<HTMLElement>("[role=radio]")].find(
     (node) => node.textContent === "Ultracode",
   )!;
@@ -1069,6 +1079,7 @@ test("another model, then a level, then Fast each land at once, the level kept w
   await click(fastSwitch());
   expect(levels()).toEqual([
     { name: "Low", checked: false },
+    { name: "Medium", checked: false },
     { name: "High", checked: true },
   ]);
   expect(calls.picks.map((pick) => [pick.id, pick.effort, !!pick.fast])).toEqual([
@@ -1087,7 +1098,8 @@ test("a tab without the running model shows its first model's catalog levels", a
   await openMenu();
   await click(tab("Codex"));
   expect(row("Sol").hasAttribute("data-hl")).toBe(true);
-  expect(levels().map((level) => level.name)).toEqual(["Low", "High"]);
+  expect(levels().map((level) => level.name)).toEqual(["Low", "Medium", "High"]);
+  expect(offLevels()).toEqual(["Medium"]);
 });
 
 test("a level on the running model goes through the session's effort", async () => {
@@ -2014,4 +2026,134 @@ test("roomAround: a flex-growing row note (.acpmux-cols-tag) never inflates meas
   const plain = makeRow(false);
   const tagged = makeRow(true);
   expect(roomAround(tagged.nameEl, 268)).toBe(roomAround(plain.nameEl, 268));
+});
+
+// Leo 2026-12-08, on the Codex tab of a NIGHTLY: "does this also fix the ... weird shuffle aniation
+// behaviour?" A pick re-sorted the tab (an older running model keeps its place among the top models,
+// relevantModels.ts), and data landing after the menu opened re-sorted it too: the rows slid under the
+// pointer, two drawn in one slot, so the next click hit another model.
+const gpt = (name: string, efforts: string[] = ["low", "medium", "high", "xhigh"]) => model("codex", name, { efforts });
+const codexRunningOlder: QuickFamily = {
+  ...codex,
+  models: [gpt("6.2 Sol"), gpt("6.2 Astra"), gpt("6.1 Terra"), gpt("6.1 Sol"), gpt("6 Luna"), gpt("6 Sol")],
+};
+// After a pick of 6.2 Astra the older 6.1 Sol folds below 6 Luna: the tab's fresh order.
+const codexAfterPick: QuickFamily = {
+  ...codex,
+  models: [gpt("6.2 Sol"), gpt("6.2 Astra"), gpt("6.1 Terra"), gpt("6 Luna"), gpt("6.1 Sol"), gpt("6 Sol")],
+};
+const shownNames = () => rows().map((node) => node.querySelector(".acpmux-cols-name")?.textContent);
+const rerender = async (calls: Calls, list: QuickFamily[], session: Session = {}) => {
+  await act(async () => root!.render(<Harness calls={calls} list={list} startEffort="medium" session={session} />));
+  await settle();
+};
+/// Rows laid out one under another, 28px each, in DOM order, as a browser draws the plain list; a gliding
+/// row draws `--flip-dy` off its slot at the animation's start and reaches it at the end.
+const stackedRows = (window: JSDOM["window"]) => {
+  const proto = window.HTMLElement.prototype;
+  const box = (top: number, height: number) =>
+    ({ top, bottom: top + height, height, left: 0, right: 200, width: 200, x: 0, y: top, toJSON() {} }) as DOMRect;
+  proto.getBoundingClientRect = function (this: HTMLElement) {
+    if (!this.matches("[data-flip]")) return box(0, 0);
+    const list = this.closest(".acpmux-cols-list");
+    const index = list ? [...list.querySelectorAll("[data-flip]")].indexOf(this) : 0;
+    return box(index * 28, 28);
+  };
+};
+/// Every frame of the glides now running: no two rows ever share a pixel row.
+const expectNoOverlapInAnyFrame = () => {
+  const drawn = [...popup().querySelectorAll<HTMLElement>(".acpmux-cols-list [data-flip]")];
+  for (let frame = 0; frame <= 10; frame++) {
+    const progress = frame / 10;
+    const tops = drawn.map((node) => {
+      const slot = node.getBoundingClientRect().top;
+      const dy = node.hasAttribute("data-flipping")
+        ? Number.parseFloat(node.style.getPropertyValue("--flip-dy")) || 0
+        : 0;
+      return { name: node.textContent, top: slot + dy * (1 - progress) };
+    });
+    for (let a = 0; a < tops.length; a++)
+      for (let b = a + 1; b < tops.length; b++)
+        if (Math.abs(tops[a]!.top - tops[b]!.top) < 28)
+          throw new Error(`frame ${frame}/10: "${tops[a]!.name}" and "${tops[b]!.name}" draw in one slot`);
+  }
+};
+
+test("a pick that re-sorts the tab never moves a row while the menu is open; the next opening sorts afresh", async () => {
+  const session: Session = { family: "codex", current: "codex-6.1 Sol" };
+  const calls = await openMenu([claude, codexRunningOlder, gemini], "medium", undefined, session);
+  const opened = shownNames();
+  expect(opened).toEqual(["6.2 Sol", "6.2 Astra", "6.1 Terra", "6.1 Sol", "6 Luna", "6 Sol"]);
+  await click(row("6.2 Astra"));
+  await rerender(calls, [claude, codexAfterPick, gemini], { ...session, current: "codex-6.2 Astra" });
+  expect(calls.open).toBe(true);
+  expect(shownNames()).toEqual(opened);
+  // The row under the pointer is still the one clicked, and the next click lands the row it names.
+  await click(row("6 Luna"));
+  expect(calls.picks.map((pick) => pick.id)).toEqual(["codex-6.2 Astra", "codex-6 Luna"]);
+  expect(shownNames()).toEqual(opened);
+  // Closed and opened again, the tab shows its fresh order.
+  await click(chip());
+  await click(chip());
+  expect(shownNames()).toEqual(["6.2 Sol", "6.2 Astra", "6.1 Terra", "6 Luna", "6.1 Sol", "6 Sol"]);
+});
+
+test("data landing after the menu opened keeps the drawn order; a new model joins after its neighbour", async () => {
+  const session: Session = { family: "codex", current: "codex-6.1 Sol" };
+  const calls = await openMenu([claude, codexRunningOlder, gemini], "medium", undefined, session);
+  const late: QuickFamily = {
+    ...codexAfterPick,
+    models: [...codexAfterPick.models.slice(0, 2), gpt("6.2 Nova"), ...codexAfterPick.models.slice(2)],
+  };
+  await rerender(calls, [claude, late, gemini], session);
+  expect(shownNames()).toEqual(["6.2 Sol", "6.2 Astra", "6.2 Nova", "6.1 Terra", "6.1 Sol", "6 Luna", "6 Sol"]);
+});
+
+test("frames: no two model rows ever draw in one slot when a pick or late data re-sorts the tab", async () => {
+  fakeLayout = stackedRows;
+  const session: Session = { family: "codex", current: "codex-6.1 Sol" };
+  const calls = await openMenu([claude, codexRunningOlder, gemini], "medium", undefined, session);
+  expectNoOverlapInAnyFrame();
+  await click(row("6.2 Astra"));
+  await rerender(calls, [claude, codexAfterPick, gemini], { ...session, current: "codex-6.2 Astra" });
+  expectNoOverlapInAnyFrame();
+  expect(popup().querySelector("[data-flipping]")).toBeNull();
+  await rerender(calls, [claude, codexRunningOlder, gemini], { ...session, current: "codex-6.2 Astra" });
+  expectNoOverlapInAnyFrame();
+});
+
+test("the Reasoning column keeps every level of the tab, a level the shown model lacks disabled", async () => {
+  const wide: QuickFamily = {
+    ...codex,
+    models: [gpt("6.2 Sol"), gpt("6.1 Sol", ["low", "medium", "high", "xhigh", "max", "ultra"]), gpt("6 Luna")],
+  };
+  await openMenu([claude, wide, gemini], "medium", undefined, { family: "codex", current: "codex-6.2 Sol" });
+  const shownLevels = () =>
+    [...tune().querySelectorAll<HTMLElement>("[role=radio]")].map((node) => [
+      node.querySelector(".acpmux-cols-name")?.textContent,
+      node.getAttribute("aria-disabled") === "true",
+    ]);
+  // The running 6.2 Sol shows the session's levels; Extra High, Max and Ultra are the tab's, disabled for it.
+  const onRunning = shownLevels();
+  expect(onRunning.map(([name]) => name)).toEqual(["Low", "Medium", "High", "Extra High", "Max", "Ultra"]);
+  expect(onRunning.filter(([, off]) => off).map(([name]) => name)).toEqual(["Extra High", "Max", "Ultra"]);
+  await press("ArrowDown");
+  expect(row("6.1 Sol").hasAttribute("data-hl")).toBe(true);
+  expect(shownLevels().map(([name]) => name)).toEqual(onRunning.map(([name]) => name));
+  expect(shownLevels().every(([, off]) => !off)).toBe(true);
+  await press("ArrowDown");
+  expect(shownLevels().map(([name]) => name)).toEqual(onRunning.map(([name]) => name));
+});
+
+test("a disabled level lands nothing, by click or by key", async () => {
+  const calls = await openMenu();
+  await click(tab("Codex"));
+  await click(row("Sol"));
+  const medium = [...tune().querySelectorAll<HTMLElement>("[role=radio]")].find(
+    (node) => node.textContent === "Medium",
+  )!;
+  expect(medium.getAttribute("aria-disabled")).toBe("true");
+  await click(medium);
+  expect(calls.picks.map((pick) => [pick.id, pick.effort])).toEqual([["codex-Sol", "low"]]);
+  expect(calls.efforts).toEqual([]);
 });

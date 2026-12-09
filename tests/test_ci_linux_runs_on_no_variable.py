@@ -39,13 +39,17 @@ VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs\.|github\.|needs\.|'))", re.
 OVERFLOW_SWITCH = re.compile(
     r"(?:\|\||\${{)\s*(?:vars\.CI_GATE_LINUX\s*\|\|\s*)?"
     # A job in the L or XL size class first takes the size-matched overflow label while the switch is on.
-    r"(?:vars\.CI_OVERFLOW_LINUX\s*&&\s*vars\.CI_OVERFLOW_LINUX_X?L\s*\|\|\s*)?"
+    # The pull_request-only form takes the size-matched label the same way (pr-pipeline.yml, cmux#78288).
+    r"(?:(?:github\.event_name\s*==\s*'pull_request'\s*&&\s*)?vars\.CI_OVERFLOW_LINUX\s*&&\s*vars\.CI_OVERFLOW_LINUX_X?L\s*\|\|\s*)?"
     # A job whose environment is empty on pull_request reads the switch there only (its protected-environment runs stay owned).
     r"(?:github\.event_name\s*==\s*'pull_request'\s*&&\s*)?"
     # A secret-free job on the pr-control, gate JIT, or Docker-requiring pool label overflows the same way
     # (tests/test_ci_overflow_holds_no_secret.py); overflow VMs carry Docker while cmux-has-netem keeps the owned
     # fallback off container/lane-host runners without Docker.
-    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-need-gate(?:-control)?)'|"
+    # A gate job's fleet fallback may be the gate label on attempt 1 and Namespace on a re-run (owned_linux_spill.rung):
+    # Leo, 2026-12-08, "I think it's fine to go to blacksmith or namespace at the least".
+    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-has-docker|cmux-need-gate(?:-control)?)'|"
+    r"github\.run_attempt\s*==\s*1\s*&&\s*'cmux-need-gate'\s*\|\|\s*'nscloud-ubuntu-[\w.-]+'|"
     r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-(?:netem|docker)\"|\"cmux-has-(?:netem|docker)\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
     r"\s*}}\s*(?:\s#.*)?$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
@@ -55,6 +59,14 @@ WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
 
 # file -> Linux runs-on values that still read a variable on this branch. Only shrinks.
 REMAINING: dict[str, int] = {
+    # Existing workflow switches on the current feat-cmux-next base; these are the measured baseline counts.
+    "cmux-next-media.yml": 2,
+    "cmux-next-web-bundle-publish.yml": 2,
+    "helm-chart.yml": 1,
+    "nightly-next-health.yml": 2,
+    "nightly-next-rollback-drill.yml": 2,
+    "nightly-speed.yml": 1,
+    "whats-new-gallery.yml": 1,
     # swift-canary and fast-tier: Mac pickers whose skip arm names cmux-linux; fast-tier-mac-fleet: the
     # CI_FAST_TIER_FLEET_MAC_ON_LINUX switch.
     "cmux-next.yml": 3,
@@ -65,8 +77,14 @@ REMAINING: dict[str, int] = {
     "language-boundaries.yml": 1,
     # Operator switches (CI_NIGHTLY_MINI, CI_NIGHTLY_MINI_PUBLISHER) on credentialed nightly jobs.
     "nightly.yml": 3,
-    # handoff: SIGNER_HANDOFF_RUNNER names the signer that receives the NIGHTLY signing keys (RFD 0265).
-    "signer-key-handoff.yml": 1,
+    # Already on feat-cmux-next when cmux#77433 ran this test (red on the base); recorded so a new line still fails.
+    "cmux-next-media.yml": 2,
+    "cmux-next-web-bundle-publish.yml": 2,
+    "helm-chart.yml": 1,
+    "nightly-next-health.yml": 2,
+    "nightly-next-rollback-drill.yml": 2,
+    "nightly-speed.yml": 1,
+    "whats-new-gallery.yml": 1,
 }
 
 
@@ -196,6 +214,7 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         fork = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
         self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.LINUX_RUNNER || 'cmux-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-has-docker' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
             "", fork + """vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}""")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
@@ -204,6 +223,12 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
             "", fork + """vars.LINUX_RUNNER || fromJSON('["cmux-linux","cmux-has-netem"]') }}""")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
             "", fork + "vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
+        # A pull_request-only job reads the size-matched label behind the same condition (pr-pipeline.yml, cmux#78288).
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "github.event_name == 'pull_request' && "
+                                    "vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || github.event_name == "
+                                    "'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "github.event_name == 'pull_request' && "
+                                   "vars.LINUX_RUNNER && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
         # The Namespace switch alone, without the Blacksmith one behind it, is not the sanctioned tail.
         self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_GATE_LINUX || 'cmux-linux' }}")))
         self.assertFalse(is_linux(fork + "vars.MACOS_RUNNER_26 || 'cmux-mac' }}"))

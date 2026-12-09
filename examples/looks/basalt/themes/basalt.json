@@ -52,7 +52,7 @@
 
   // Layout: flat panes, a 1 pt line between the sidebar and the content, the title bar in the
   // content's own color, the focused pane marked by its tab, not a ring.
-  "appearance.chromeStyle": "flat-sidebar-line",
+  "appearance.chromeStyle": "flat",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "oneColor",
   "appearance.focusIndicator": "tabs",

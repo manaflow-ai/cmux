@@ -10,7 +10,8 @@
 # CMUX_LIVE_CODE_KEEP_APP=PATH (live mode, scripts/live-code/live-mode.py) builds with
 # `--build-only --keep-app PATH`: the running app of TAG keeps running and the live code build waits
 # at PATH for the swap. CMUX_LIVE_CODE_DERIVED_DATA=DIR builds in its own derived data, so the
-# normal build's stays as it is and the patches' intermediates stay the live build's.
+# normal build's stays as it is and the patches' intermediates stay the live build's. A DerivedData with no
+# build starts from the commit's seed (seed.sh), CMUX_LIVE_CODE_SEED=0 skips it.
 set -euo pipefail
 out="$(mkdir -p "${1:?usage: build.sh OUT [TAG [CONFIG]] [ENV=VALUE...]}" && cd "$1" && pwd)"; shift
 tag="live-code"; config="debug"
@@ -33,6 +34,15 @@ fail_build() {
   [[ -n "$build_log" && -f "$build_log" ]] && grep -E "\.swift:[0-9]+:[0-9]+: error|error: " "$build_log" | head -n 40 >&2
   exit 1
 }
+# 0. A DerivedData with no build yet starts from the seed of this commit (scripts/live-code/seed.sh): the
+# build a fleet Mac made of it, so the first build compiles what differs, not the whole app.
+# CMUX_LIVE_CODE_SEED=0 builds cold; a miss leaves everything as it was.
+if [[ "${CMUX_LIVE_CODE_SEED:-1}" != 0 ]]; then
+  seed_dd="${CMUX_LIVE_CODE_DERIVED_DATA:-}"
+  if [[ -n "$seed_dd" && ! -d "$seed_dd/Build" ]]; then
+    bash scripts/live-code/seed.sh restore "$seed_dd" "${CMUX_LIVE_CODE_SEED_REVISION:-HEAD}" "$tag" "$config" >&2 || true
+  fi
+fi
 # 1. Build and link, nothing interposable yet.
 app="$(reload "$out/reload.log" "$@")"
 [[ -n "$app" && -d "$app" ]] || fail_build "$out/reload.log"
@@ -48,6 +58,15 @@ bin="$app/Contents/MacOS/cmux"
 source scripts/live-code/lib/two-pass.sh
 # shellcheck source=scripts/live-code/lib/xcodebuild-args.sh
 source scripts/live-code/lib/xcodebuild-args.sh
+# Every module's commands, not only this pass's: an incremental build logs the modules it compiled and no
+# other, so a patch of a module it skipped found no command (live-probe.py's CmuxNextControl after a
+# CmuxNextDesign edit: "no frontend compile"). The DerivedData keeps each module's last commands
+# (live-code-commands.log, kept by the seed's prune); the modules this pass did not compile get theirs appended.
+dd="$(cd "$(dirname "$app")/../../.." && pwd)"
+if [[ -d "$dd/Build" ]]; then
+  python3 -I scripts/live-code/lib/carry_commands.py "$log" "$dd/live-code-commands.log" \
+    "-module-name (CmuxNext[A-Za-z0-9_]*|$(live_code_shared_modules | paste -sd '|' -)) " >&2 || true
+fi
 live_code_list "$bin" "$out"
 app="$(reload "$out/reload-2.log" "$@" CMUX_LIVE_CODE_INTERPOSABLE_LIST="$out/interposable.txt")"
 [[ -n "$app" && -d "$app" ]] || fail_build "$out/reload-2.log"
