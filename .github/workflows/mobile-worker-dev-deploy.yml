@@ -64,7 +64,7 @@ jobs:
   # vitess-development job, which runs its suites on the same branch.
   dev-db:
     environment: cmux-next-development
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && 'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404') || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
     concurrency:
       group: cmux-next-vitess-development
       cancel-in-progress: false
@@ -106,7 +106,7 @@ jobs:
   deploy-dev:
     needs: [dev-db]
     environment: cmux-next-development
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && 'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404') || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 20
     defaults:
       run:
@@ -204,7 +204,7 @@ jobs:
   dev-db-after:
     needs: [deploy-dev]
     environment: cmux-next-development
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && 'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404') || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
     concurrency:
       group: cmux-next-vitess-development
       cancel-in-progress: false

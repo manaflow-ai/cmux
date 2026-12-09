@@ -55,8 +55,12 @@ LITERAL_LEAD = re.compile(r"(?:vars\.CI_OVERFLOW_LINUX \|\| (?='cmux-need-gate))
                           r"'(cmux-need-(?:secret|gate-control|gate-queue|gate))' }}")
 QUEUE_LABEL = "cmux-need-gate-queue"
 QUEUE_WORKFLOWS = frozenset({"ci-owned-pool-rescue.yml"})
-FORK_HOSTED = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
-               "github.repository && 'ubuntu-24.04' || ")
+FORK_HOSTED_LITERAL = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
+                       "github.repository && 'ubuntu-24.04' || ")
+# The fork pull request branch names GitHub's image, or (RFD 0272) the CI_FORK_POOL pick of sponsored labels.
+FORK_HOSTED = re.compile(r"github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name != "
+                         r"github\.repository && (?:'ubuntu-24\.04'|\((?:vars\.CI_FORK_POOL == '[a-z]+' && '[a-z0-9.-]+' \|\| )+"
+                         r"'[a-z0-9.-]+'\)) \|\| ")
 LEAD = re.compile(r"(?:\([^()]*\) && )?vars\.(CI_[A-Z_]+_SKIP_FLEET) != '1' && '(cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*)' \|\| ")
 # workflow -> (marked lines that do not lead with a JIT label yet, why). A count, so a new unmoved job still fails.
 EXCEPTIONS = {
@@ -78,7 +82,9 @@ EXCEPTIONS = {
 def after_fork_branches(runs_on: str) -> str | None:
     if not runs_on.startswith(FORK_BRANCH):
         return None
-    rest = runs_on[len(FORK_BRANCH):].removeprefix(FORK_HOSTED)
+    rest = runs_on[len(FORK_BRANCH):]
+    hosted = FORK_HOSTED.match(rest)
+    rest = rest[hosted.end():] if hosted else rest
     fork = FORK_PR.match(rest)
     return rest[fork.end():] if fork else rest
 
@@ -137,7 +143,7 @@ class WriteTokenJitLabelTests(unittest.TestCase):
 
     def test_a_literal_lead_is_never_a_persistent_pool_label(self) -> None:
         self.assertIsNone(LITERAL_LEAD.fullmatch("'cmux-linux' }}"))
-        self.assertIsNotNone(LITERAL_LEAD.fullmatch(after_fork_branches(FORK_BRANCH + FORK_HOSTED + "'cmux-need-secret' }}") or ""))
+        self.assertIsNotNone(LITERAL_LEAD.fullmatch(after_fork_branches(FORK_BRANCH + FORK_HOSTED_LITERAL + "'cmux-need-secret' }}") or ""))
         self.assertIsNotNone(LITERAL_LEAD.fullmatch("vars.CI_OVERFLOW_LINUX || 'cmux-need-gate-control' }}"))
         # The secret label never takes the overflow switch.
         self.assertIsNone(LITERAL_LEAD.fullmatch("vars.CI_OVERFLOW_LINUX || 'cmux-need-secret' }}"))
