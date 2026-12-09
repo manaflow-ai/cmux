@@ -283,9 +283,133 @@ fn host_ls_labels_old_and_new_daemons() {
     assert_eq!(ago(3 * 3_600_000), "3h");
 }
 
-/// Timings with a 6 s start (a ping each 2 s, 3 misses): the budget tests' arithmetic.
+/// Timings with a 6 s start (a ping each 2 s, 3 misses) and no hold: the budget tests' arithmetic.
 fn six_s() -> LinkTimings {
-    LinkTimings { ping_every: Duration::from_secs(2), ping_misses: 3, ..LinkTimings::default() }
+    LinkTimings {
+        ping_every: Duration::from_secs(2),
+        ping_misses: 3,
+        slow_hold: Duration::ZERO,
+        ..LinkTimings::default()
+    }
+}
+
+/// How many links a peer loses in `hours` when it pauses `stall` once each `every`: each drop
+/// opens straight back 3 s later, and the link settles each 20 s as its ping ticks do.
+fn drops_of_a_pausing_peer(t: &LinkTimings, stall: Duration, every: Duration, hours: u64) -> u32 {
+    let secs = Duration::from_secs;
+    let mut budget = SilenceBudget::new(t);
+    let mut now = tokio::time::Instant::now();
+    let end = now + secs(hours * 3600);
+    let mut drops = 0;
+    while now < end {
+        if stall >= budget.current() {
+            drops += 1;
+            now += budget.current();
+            budget.dropped(now, 0);
+            // Other links heard frames meanwhile: the network was up.
+            budget.dial_struggled(1);
+            now += secs(3);
+            budget.opened(now);
+        } else {
+            now += stall;
+            budget.answered_after(stall, now);
+        }
+        let next = now + every;
+        while now < next {
+            now += secs(20);
+            budget.settle(now);
+        }
+    }
+    drops
+}
+
+/// Leo's Mac, 2026-12-01: about 100 peers lost 6,244 links to silence in 12.5 h, 6,283 opened
+/// straight back, and one peer's drops came 6 minutes apart at the median. The budget went
+/// 2 s -> 12 s at each drop and was back at 2 s four minutes later, in time for the next pause.
+#[tokio::test(start_paused = true)]
+async fn a_peer_that_pauses_each_few_minutes_drops_once_not_each_time() {
+    let secs = Duration::from_secs;
+    let held = LinkTimings::default();
+    let unheld = LinkTimings { slow_hold: Duration::ZERO, ..LinkTimings::default() };
+    // A 3 s pause each 6 minutes, for 12 hours: 120 pauses.
+    assert_eq!(drops_of_a_pausing_peer(&unheld, secs(3), secs(360), 12), 119, "each pause");
+    assert_eq!(drops_of_a_pausing_peer(&held, secs(3), secs(360), 12), 1, "the first only");
+    // Pauses an hour and a half apart each come after the hold ended: such a peer drops at
+    // each, and is found dead within the start budget in between, as before.
+    assert_eq!(drops_of_a_pausing_peer(&held, secs(3), secs(5400), 12), 8);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_peers_budget_is_kept_for_the_hold_and_a_drop_inside_it_doubles_both() {
+    let t = LinkTimings::default();
+    let secs = Duration::from_secs;
+    let mut budget = SilenceBudget::new(&t);
+    let start = tokio::time::Instant::now();
+    assert_eq!(budget.held(start), None);
+    budget.dropped(start, 0);
+    budget.opened(start + secs(1));
+    assert_eq!(budget.current(), SilenceBudget::SLOW_PEER);
+    assert_eq!(budget.held(start + secs(1)), Some((SilenceBudget::SLOW_PEER, SilenceBudget::HOLD)));
+    // Calm for most of the hold: the steps down stop at what the drop taught.
+    let mut at = start + secs(1);
+    for _ in 0..50 {
+        at += t.stable_after;
+        budget.settle(at);
+        assert_eq!(budget.current(), SilenceBudget::SLOW_PEER);
+    }
+    // A late answer still raises it, and it comes back down to the kept budget, not the start.
+    // The pause it answered was one the hold covered, so the hold starts over.
+    budget.answered_after(secs(10), at);
+    assert_eq!(budget.current(), secs(20));
+    assert_eq!(budget.held(at), Some((SilenceBudget::SLOW_PEER, SilenceBudget::HOLD)));
+    budget.settle(at + t.stable_after);
+    budget.settle(at + t.stable_after * 2);
+    assert_eq!(budget.current(), SilenceBudget::SLOW_PEER);
+    // The hold over, the budget steps back to the start as before the hold.
+    let over = at + SilenceBudget::HOLD;
+    assert_eq!(budget.held(over), None);
+    for step in 1..=3 {
+        budget.settle(over + t.stable_after * step);
+    }
+    assert_eq!(budget.current(), t.silence_budget());
+    // A drop inside a hold: twice the budget, kept twice as long.
+    let over = over + t.stable_after * 3;
+    budget.dropped(over, 0);
+    budget.opened(over + secs(1));
+    budget.dropped(over + secs(600), 0);
+    budget.opened(over + secs(601));
+    assert_eq!(
+        budget.held(over + secs(601)),
+        Some((SilenceBudget::SLOW_PEER * 2, SilenceBudget::HOLD * 2))
+    );
+    // A network loss inside it puts the budget back, but not under what the hold keeps.
+    budget.dropped(over + secs(700), 0);
+    budget.dial_struggled(0);
+    budget.opened(over + secs(760));
+    assert_eq!(budget.current(), SilenceBudget::SLOW_PEER * 2);
+    // Never past the day, nor the 80 s.
+    let mut at = over + secs(800);
+    for _ in 0..12 {
+        budget.dropped(at, 0);
+        budget.opened(at + secs(1));
+        at += secs(60);
+    }
+    assert_eq!(budget.held(at).map(|(kept, _)| kept), Some(SilenceBudget::CAP));
+    assert!(budget.held(at).is_some_and(|(_, left)| left <= SilenceBudget::HOLD_CAP));
+}
+
+#[test]
+fn the_hold_setting_turns_the_hold_off_and_a_fixed_ping_never_holds() {
+    let secs = Duration::from_secs;
+    let fixed = LinkTimings { fixed_silence: true, ..LinkTimings::default() };
+    let off = LinkTimings { slow_hold: Duration::ZERO, ..LinkTimings::default() };
+    for t in [fixed, off] {
+        let mut budget = SilenceBudget::new(&t);
+        let start = tokio::time::Instant::now();
+        budget.dropped(start, 0);
+        budget.opened(start + secs(1));
+        assert_eq!(budget.held(start + secs(1)), None);
+    }
 }
 
 #[tokio::test(start_paused = true)]
