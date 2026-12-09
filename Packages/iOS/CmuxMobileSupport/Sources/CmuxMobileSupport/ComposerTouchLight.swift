@@ -35,6 +35,7 @@ public struct ComposerTouchLight: View {
                 }
             }
             .opacity(down ? 1 : 0)
+            // motion: allow an opacity fade: nothing moves, so it stays with Reduce Motion, as the glass's own light does.
             .animation(down ? nil : .easeOut(duration: ComposerFieldLook.touchFade), value: down)
             .clipShape(shape.inset(by: ComposerFieldLook.rimWidth))
             .allowsHitTesting(false)
