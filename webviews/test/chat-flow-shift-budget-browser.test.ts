@@ -560,6 +560,23 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
 
   const measure = async (page: Page, step: string, play: () => Promise<void>, seeded: boolean) => {
     const composerBefore = await composerBottom(page);
+    // DIAG (removed before landing): the rows before and after a step named in CMUX_FLOW_SHIFT_ROWS.
+    const rowsDiag = (process.env.CMUX_FLOW_SHIFT_ROWS ?? "").split(",").includes(step);
+    const rowDump = () =>
+      page.evaluate(() => {
+        const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
+        const top = scroller?.getBoundingClientRect().top ?? 0;
+        return `scrollTop ${Math.round(scroller?.scrollTop ?? 0)} | ${[
+          ...document.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]"),
+        ]
+          .slice(-8)
+          .map((row) => {
+            const box = row.getBoundingClientRect();
+            return `${row.dataset.rowId}@${Math.round(box.top - top)}+${Math.round(box.height)}`;
+          })
+          .join(" ")}`;
+      });
+    if (rowsDiag) console.log(`flow-rows before ${step}: ${await rowDump()}`);
     await takeCls(page);
     await page.evaluate(() => window.cmuxBoxTracker!.start());
     if (seeded) await page.evaluate(SEED, seedArgs);
@@ -567,6 +584,10 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
     await settle(page);
     const shift: BoxShift = await page.evaluate(() => window.cmuxBoxTracker!.stop());
     const follow = shift.follow!;
+    if (rowsDiag) {
+      console.log(`flow-rows after ${step}: ${await rowDump()}`);
+      console.log(`flow-strays ${step}: ${JSON.stringify(follow.stray.slice(0, 12)).slice(0, 1500)}`);
+    }
     return {
       step,
       stray: follow.worst,
