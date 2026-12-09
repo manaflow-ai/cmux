@@ -59,7 +59,7 @@ extension PaneContentView {
             holdKeepsStrip = false
             paintHold.retireOrphans(in: contentHost, keeping: content, eligible: { $0 is PaneParkableContent }) { retire($0) }; refreshContentFrame()
             refreshNativeToolOwner()
-            syncStripSiteChrome(); contentHost.shownAtPass = nil; stripView.releaseRow() // a row held for a drop follows its model with the swap
+            syncStripSiteChrome(); contentHost.shownAtPass = nil; stripView.syncHold.releaseRow(of: stripView) // a row held for a drop follows its model with the swap
             guard keptStrip || OmnibarPlacement.current != .separate else { return } // a field in the tab row stayed the kept view's until now (`OmnibarPlacement`): the incoming view's takes it
             needsLayout = true
             layoutSubtreeIfNeeded()
