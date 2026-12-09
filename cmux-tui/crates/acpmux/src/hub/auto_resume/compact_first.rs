@@ -142,8 +142,9 @@ impl Hub {
     ) {
         if self.take_pending(session, cut.turn_id) {
             let id = format!("{}{}{attempt}", cut.prompt_id, super::SUFFIX);
-            let msg =
-                json!({"promptId": id, "client": "acpmux", "error": e.message, "data": e.data});
+            let cut_turn = super::super::rate_hold::CUT_TURN;
+            let msg = json!({"promptId": id, "client": "acpmux", "error": e.message, "data": e.data,
+                (cut_turn): cut.turn_id});
             self.append(session, "mux", "prompt_refused", msg);
             let msg = json!({"promptId": cut.prompt_id, "attempt": attempt, "turnId": cut.turn_id, "skipped": "refused", "error": e.message});
             self.append_retry(session, "auto_resume_skipped", msg);

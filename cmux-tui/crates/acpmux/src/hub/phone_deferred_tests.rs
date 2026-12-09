@@ -374,3 +374,82 @@ async fn a_prompt_the_mac_edited_as_the_sweep_ran_stays_queued() {
     let events = hub.events(&s.id, 0, 10_000).unwrap();
     assert!(!events.iter().any(|e| e.kind == "queue_removed"), "it was taken out");
 }
+
+/// The first record of `kind` in `s`'s log that `pick` takes, within 10 s.
+async fn logged(hub: &Hub, s: &Session, kind: &str, pick: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..500 {
+        let events = hub.events(&s.id, 0, 10_000).unwrap();
+        if let Some(e) = events.iter().find(|e| e.kind == kind && pick(&e.msg)) {
+            return e.msg.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("no {kind} in {} within 10 s", s.id);
+}
+
+/// Review of #77642 at bd3939bf, 1: the phone's continuation refused in a chat the person's Stop
+/// parked on the rate limit stays refused across a restart. Its refusal names the cut turn
+/// (`rate_hold.rs` `CUT_TURN`) and the restart reads it back with the park
+/// (`rate_hold_restore.rs`): the person's prompt that takes the chat back runs alone, without
+/// the continuation's "HTTP 429" words. A hub over a store on disk, opened twice: the stand-in's
+/// (`owner_phone_deferred.rs`) keeps its log in memory and cannot restart.
+#[tokio::test]
+async fn the_phones_refused_continuation_stays_refused_across_a_restart() {
+    use crate::config::{Config, ProfileSources, StoreMode};
+    const LIMIT: &str =
+        "API Error: Request rejected (429) · This request would exceed your account's rate limit";
+    let root = tempfile::tempdir().unwrap();
+    let open = || {
+        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+        let cfg =
+            json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
+        let mut cfg: Config = serde_json::from_value(cfg).unwrap();
+        cfg.store.mode = StoreMode::Local;
+        cfg.profile_sources = ProfileSources::none();
+        let store = crate::store::open(&cfg.store, root.path()).unwrap();
+        Hub::new(cfg, store)
+    };
+    let hub = open();
+    let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+    let s = hub.new_session(req).await.unwrap();
+    hub.config.write().await.auto_resume_delays_ms = Some(vec![25; 4]);
+    let (phone, _) = hub.pairing.issue_phone("phone").unwrap();
+    let opts = PromptOptions {
+        control: Control::Local,
+        full_access_device: Some(phone.id.clone()),
+        prompt_id: Some("p-cut".into()),
+        ..PromptOptions::default()
+    };
+    let text = format!("recover-once: {LIMIT}; Retry-After: 600");
+    let cut = hub.prompt_with(&s, vec![json!({"type": "text", "text": text})], "test", false, opts);
+    assert!(cut.await.is_err(), "the 429 cuts the phone's turn");
+    logged(&hub, &s, "auto_resume_scheduled", |_| true).await;
+    hub.person_stop(&s).await.unwrap();
+    let parked = logged(&hub, &s, "rate_limit_parked", |_| true).await;
+    assert_eq!(parked["why"], "stopped", "{parked}");
+    drop(hub.pairing.set_full_access(&phone.id, false).unwrap());
+    hub.sweep_phone_work();
+    let resumed = |m: &Value| m["promptId"].as_str().is_some_and(|p| p.starts_with("p-cut~"));
+    let refused = logged(&hub, &s, "prompt_refused", resumed).await;
+    assert_eq!(refused["data"]["reason"], "remote.full_access_ended", "{refused}");
+    hub.store.flush_session(&s.id).unwrap();
+    hub.shutdown_all().await;
+    let id = s.id.clone();
+    drop((hub, s));
+
+    // The daemon restarts: the chat comes back parked, and the person's prompt takes it back.
+    let hub = open();
+    let s = hub.resolve(&id).unwrap();
+    hub.load_session_log(&s);
+    hub.resume_queues();
+    assert!(s.rate_hold.parked().is_some(), "the restart lost the park");
+    let mac = vec![json!({"type": "text", "text": "from-the-mac"})];
+    hub.prompt_with(&s, mac, "test", false, PromptOptions::default()).await.unwrap();
+    let log = hub.events(&id, 0, 10_000).unwrap();
+    let unparked = log.iter().find(|e| e.kind == "rate_limit_unparked").expect("taken back");
+    assert_eq!(unparked.msg["continues"], false, "{}", unparked.msg);
+    let macs = |e: &&crate::store::EventRecord| e.msg.to_string().contains("from-the-mac");
+    let said = log.iter().filter(|e| e.kind == "user_message").find(macs).expect("its words");
+    assert!(!said.msg.to_string().contains("HTTP 429"), "it took the refused words: {}", said.msg);
+    hub.shutdown_all().await;
+}

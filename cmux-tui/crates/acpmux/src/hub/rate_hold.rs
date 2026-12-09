@@ -141,16 +141,14 @@ pub(super) const PARK_AFTER: u32 = 6;
 /// A parked chat tells the session it reports to at most this often.
 pub(super) const NOTICE_EVERY_MS: u64 = 30 * 60_000;
 
+/// The key of a `prompt_refused` record of a continuation refused unsent that names the cut turn
+/// it continued (`compact_first.rs` `phone_continuation_ended`), read back by a restart.
+pub(super) const CUT_TURN: &str = "cutTurnId";
+
 /// The machine a `rate_limit_held` or `rate_limit_parked` record was written on: the limit is
 /// the login's on that machine (`restore_rate_hold`).
 fn hold_host() -> String {
     crate::hand::pair::hostname()
-}
-
-/// Whether a hold record names a machine other than this one. A record from before hosts were
-/// written names none and holds as before.
-fn held_elsewhere(msg: &Value) -> bool {
-    msg.get("host").and_then(Value::as_str).is_some_and(|host| host != hold_host())
 }
 
 /// The least a chat with `strikes` turns in a row failed on the limit waits: `base` (the
@@ -182,9 +180,9 @@ pub(crate) struct RateHold {
 pub(super) enum Unparked {
     /// The continuation of this cut turn that waited goes on now, with what queued.
     Continues(String),
-    /// None waited: the hold ended, and the queue's next turn carries the continuation's words
-    /// and what queued.
-    Queue,
+    /// None waited: the hold ended, and the queue's next turn carries what queued, with the
+    /// continuation's words unless that continuation was refused (`words`).
+    Queue { words: bool },
     /// None waited and nothing queued: the hold ended.
     Released,
 }
@@ -557,6 +555,8 @@ impl Hub {
             s.lifts_itself = true;
             s.until = Some(u64::MAX);
             s.turn = Some(turn.to_owned());
+            // A new turn's: its continuation, not yet known, and its words are its own.
+            (s.continuation, s.refused) = (false, false);
             let due = s.noticed_at.is_none_or(|at| now.saturating_sub(at) >= NOTICE_EVERY_MS);
             if due {
                 s.noticed_at = Some(now);
@@ -684,7 +684,7 @@ impl Hub {
             session.rate_note.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(note);
         }
         self.lift_rate_hold(session, why);
-        Some(if queued { Unparked::Queue } else { Unparked::Released })
+        Some(if queued { Unparked::Queue { words: !refused } } else { Unparked::Released })
     }
 
     /// The person's own prompt (`inbox::persons_prompt`), queued in a parked chat, takes it
@@ -697,107 +697,6 @@ impl Hub {
     ) {
         if session.rate_hold.parked().is_some() && super::inbox::persons_prompt(agent, provenance) {
             let _ = self.unpark_rate_hold(session, "prompt");
-        }
-    }
-
-    /// After a restart or a takeover: the hold, the park and the strikes `session`'s log says it
-    /// had, before its queue and its continuation go on (`queue.rs` `resume_restored_as`). A
-    /// NIGHTLY update's restart came back with no hold on 2026-11-18, and the chat failed 5 more
-    /// turns on the 429. The last of its `rate_limit_*` records says it, read back no further
-    /// than a turn that ended well, which cleared them all:
-    ///
-    /// - `rate_limit_held` before its `until`: held until then, with its own timer; the
-    ///   continuation the restore arms takes the hold over. Past it, nothing holds.
-    /// - `rate_limit_parked`: parked, no timer and no turn, until a retry or the person's own
-    ///   prompt; its notice counts as sent then.
-    /// - `rate_limit_lifted`, `rate_limit_unparked`: nothing holds.
-    ///
-    /// Each carries the strikes, which carry over.
-    pub(super) fn restore_rate_hold(self: &Arc<Self>, session: &Arc<Session>) {
-        let hold = &session.rate_hold;
-        if hold.restored.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            return;
-        }
-        let kinds: [&[u8]; 5] = [
-            b"rate_limit_held",
-            b"rate_limit_parked",
-            b"rate_limit_lifted",
-            b"rate_limit_unparked",
-            b"turn_result",
-        ];
-        let mut last = None;
-        // Every kind it reads is in the log's kind copies (`store/kind_index.rs`): a chat with no
-        // completed turn near its end reads its copies, not its whole log back from the end, at
-        // every start (ask-5136ca7948).
-        let scanned = self.store.scan_back_indexed(
-            &session.id,
-            0,
-            u64::MAX,
-            &|_, kind| !kinds.contains(&kind),
-            &mut |e: EventRecord| {
-                if e.kind == "turn_result" {
-                    return e.msg.get("status").and_then(Value::as_str) != Some("completed");
-                }
-                last = Some(e);
-                false
-            },
-        );
-        let (Ok(()), Some(last)) = (scanned, last) else { return };
-        // A hold another machine wrote is its login's limit, not this machine's: a chat moved
-        // to a Cloud machine answers on the team's gateway there, so it starts unheld.
-        if held_elsewhere(&last.msg) {
-            tracing::info!(session = %session.id, kind = %last.kind, "rate hold of another machine not restored");
-            return;
-        }
-        let strikes = |default: u32| {
-            last.msg
-                .get("strikes")
-                .and_then(Value::as_u64)
-                .map_or(default, |n| u32::try_from(n).unwrap_or(u32::MAX))
-        };
-        let turn = last.msg.get("turnId").and_then(Value::as_str).map(str::to_owned);
-        let mut lift = None;
-        let spawn = {
-            let mut s = hold.lock();
-            // Live since: a hold this daemon set already is newer than its log.
-            if s.until.is_some() || s.parked.is_some() || s.strikes > 0 {
-                return;
-            }
-            match last.kind.as_str() {
-                "rate_limit_parked" => {
-                    s.strikes = strikes(PARK_AFTER);
-                    s.parked = Some(last.at);
-                    s.noticed_at = Some(last.at);
-                    s.until = Some(u64::MAX);
-                    s.turn = turn;
-                    // Its strikes parked it, not a person's Stop: it lifts itself as before.
-                    s.lifts_itself = last.msg.get("why").and_then(Value::as_str) != Some("stopped");
-                    lift = s.lifts_itself.then_some(last.at);
-                    false
-                }
-                "rate_limit_held" => {
-                    s.strikes = strikes(0);
-                    let until = last.msg.get("until").and_then(Value::as_u64);
-                    match until.filter(|u| *u > now_ms()) {
-                        Some(until) => {
-                            s.until = Some(until);
-                            s.turn = turn;
-                            !std::mem::replace(&mut s.timer, true)
-                        }
-                        None => false,
-                    }
-                }
-                _ => {
-                    s.strikes = strikes(0);
-                    false
-                }
-            }
-        };
-        if spawn {
-            self.spawn_rate_hold_timer(session);
-        }
-        if let Some(parked_at) = lift {
-            self.spawn_park_lift(session, parked_at);
         }
     }
 
@@ -985,6 +884,10 @@ pub(crate) fn until_line(until: u64) -> String {
         None => "rate-limited".into(),
     }
 }
+
+// A restart's read of the hold from the log (`restore_rate_hold`).
+#[path = "rate_hold_restore.rs"]
+mod restore;
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "rate_hold_sleep_tests.rs"]

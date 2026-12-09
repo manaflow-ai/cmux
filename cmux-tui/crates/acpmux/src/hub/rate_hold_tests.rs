@@ -1,4 +1,28 @@
 use super::*;
+use crate::config::{Config, StoreMode};
+use std::path::Path;
+
+async fn chat() -> (Arc<Hub>, Arc<Session>) {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
+    let mut cfg: Config = serde_json::from_value(cfg).unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+    let session = hub.new_session(req).await.unwrap();
+    (hub, session)
+}
+
+/// A prompt queued in `session` while it waits, as a restart reads it back.
+fn queue_one(hub: &Hub, session: &Arc<Session>) {
+    let record = json!({"text": "queued", "client": "test", "promptId": "p-queued",
+        "turnId": "t-queued", "prompt": [{"type": "text", "text": "queued"}], "control": "local",
+        "trustGate": false});
+    hub.append(session, "mux", "queued", record);
+    hub.restore_queue(session);
+    assert_eq!(session.queue().len(), 1, "queued");
+}
 
 #[test]
 fn the_backoff_doubles_from_its_base_up_to_half_an_hour() {
@@ -26,4 +50,50 @@ fn the_park_line_says_how_to_go_on() {
              again by itself every half hour (compacted first); `acpmux retry claude-sr2-coord` \
              or the person's own prompt sends it on now."
     );
+}
+
+/// Review of #77642 at bd3939bf, 2: the strikes that park the chat on a new cut turn start that
+/// turn's hold afresh, as a hold does (`hold_for_rate_limit`). Of the old turn's continuation,
+/// waiting or refused unsent ([`RateHold::alone`]), nothing goes on at the retry, and the queue
+/// that goes on then carries the new turn's words.
+#[tokio::test]
+async fn a_park_for_a_new_cut_turn_keeps_nothing_of_the_old_turns_continuation() {
+    for refused in [false, true] {
+        let (hub, session) = chat().await;
+        hub.hold_for_rate_limit(&session, "old", now_ms() + 600_000, true);
+        if refused {
+            assert!(!session.rate_hold.alone("old"), "before its reset");
+        }
+        session.rate_hold.lock().strikes = PARK_AFTER - 1;
+        assert!(hub.hold_at_failure(&session, "new", "HTTP 429", None), "{refused}: not parked");
+        if refused {
+            queue_one(&hub, &session);
+        }
+        let unparked = hub.unpark_rate_hold(&session, "retry");
+        let goes_on = matches!(unparked, Some(Unparked::Continues(_)));
+        assert!(!goes_on, "{refused}: the old turn's continuation went on");
+        assert!(!Hub::rate_held(&session), "{refused}: the hold outlived the retry");
+        let words = session.rate_note.lock().unwrap().is_some();
+        assert_eq!(words, refused, "{refused}: what queued carries the new turn's words");
+        hub.shutdown_all().await;
+    }
+}
+
+/// Review of #77642 at bd3939bf, 3: a retry that takes back a parked chat whose continuation was
+/// refused unsent answers "the queue": no turn carries that continuation's words.
+#[tokio::test]
+async fn a_retry_after_a_refused_continuation_answers_the_queue_alone() {
+    for refused in [false, true] {
+        let (hub, session) = chat().await;
+        hub.hold_for_rate_limit(&session, "cut", now_ms() + 600_000, true);
+        hub.park_at_stop(&session, refused);
+        if refused {
+            assert!(!session.rate_hold.alone("cut"), "parked: no reset");
+        }
+        queue_one(&hub, &session);
+        let answered = hub.retry_rate_gate(&session, true).unwrap().expect("taken back");
+        let want = if refused { "the queue" } else { "the queue (rate-limit continuation)" };
+        assert_eq!(answered["promptId"], want, "refused: {refused}");
+        hub.shutdown_all().await;
+    }
 }

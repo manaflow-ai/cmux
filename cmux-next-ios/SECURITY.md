@@ -104,7 +104,7 @@ where a section below says otherwise, this section wins.
   chat's rate-limit hold keeps, the continuation of its cut turn (also one that starts to wait as
   the sweep runs, or that a compaction sends; only that continuation ends: the chat's rate-limit
   hold stays, held to its reset or parked until a retry or the person's own prompt, and no turn
-  carries the continuation's words). A queued prompt is read again under the lock that takes it out: one the Mac app edited
+  carries the continuation's words, also after a restart). A queued prompt is read again under the lock that takes it out: one the Mac app edited
   meanwhile is the Mac's and stays. The phone sends it again under the rules it has now. Each is
   checked again as it runs, also when it runs later: a carried turn at every carry, a first send
   or model retry, a handoff the phone started, a prompt the phone edited or sent now (the
