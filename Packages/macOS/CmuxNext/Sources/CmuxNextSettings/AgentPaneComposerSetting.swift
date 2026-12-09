@@ -80,6 +80,7 @@ public nonisolated struct AgentPaneComposerSetting: Sendable, Hashable {
     public var emptyChatComposerPosition = Self.emptyChatComposerPositionDefault
     public var composerPlaceholder = Self.composerPlaceholderDefault
     public var followUpMode = Self.followUpModeDefault
+    public var reroutePromptsToAgyTerminal = Self.reroutePromptsToAgyTerminalDefault
     /// `agentPane.savedPrompts`, checked here only: acpmux reads it from cmux.json at each list
     /// (crates/acpmux/src/prompts.rs) and serves it to the page, so it is not in `pageValue`.
     public var savedPrompts = Self.savedPromptsDefault
@@ -92,7 +93,7 @@ public nonisolated struct AgentPaneComposerSetting: Sendable, Hashable {
 
     public static let fallback = AgentPaneComposerSetting()
 
-    /// The page's value (the `composer` host event): `{showContextUsage, composerRing, showDictation, dictationSource, dictationShortcut, spellChecking, composerVimKeys, attachmentView, scrollToBottomOnSend, showMachineLoadWarnings, newChatsIn, composerLook, emptyChatComposerPosition, composerPlaceholder, followUpMode, reasoningSlider, reasoningSliderStyle}`.
+    /// The page's value (the `composer` host event): `{showContextUsage, composerRing, showDictation, dictationSource, dictationShortcut, spellChecking, composerVimKeys, attachmentView, scrollToBottomOnSend, showMachineLoadWarnings, newChatsIn, composerLook, emptyChatComposerPosition, composerPlaceholder, followUpMode, reasoningSlider, reasoningSliderStyle, reroutePromptsToAgyTerminal}`.
     public var pageValue: JSONValue {
         [
             "showContextUsage": .bool(showContextUsage),
@@ -111,6 +112,7 @@ public nonisolated struct AgentPaneComposerSetting: Sendable, Hashable {
             "emptyChatComposerPosition": .string(emptyChatComposerPosition.rawValue),
             "composerPlaceholder": .string(composerPlaceholder),
             "followUpMode": .string(followUpMode.rawValue),
+            "reroutePromptsToAgyTerminal": .bool(reroutePromptsToAgyTerminal),
             "reasoningSlider": .bool(reasoningSlider),
             "reasoningSliderStyle": .string(reasoningSliderStyle)
         ]
@@ -224,6 +226,7 @@ public nonisolated struct AgentPaneComposerSetting: Sendable, Hashable {
             if descriptor.path == composerVimKeysPath { setting.composerVimKeys = flag }
             if descriptor.path == scrollToBottomOnSendPath { setting.scrollToBottomOnSend = flag }
             if descriptor.path == showMachineLoadWarningsPath { setting.showMachineLoadWarnings = flag }
+            if descriptor.path == reroutePromptsToAgyTerminalPath { setting.reroutePromptsToAgyTerminal = flag }
         }
         return setting
     }

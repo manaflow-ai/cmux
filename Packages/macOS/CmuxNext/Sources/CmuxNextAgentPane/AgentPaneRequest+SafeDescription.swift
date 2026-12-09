@@ -81,7 +81,7 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .readAloud(.stop): "readAloudStop"
         case .openChat: "openChat"
         case .resumeChat: "resumeChat"
-        case .openChatInTerminal: "openChatInTerminal"
+        case .openChatInTerminal: "openChatInTerminal"; case .rerouteToAgyTerminal: "rerouteToAgyTerminal"
         case .watchChat: "watchChat"
         case .chatsPage: "chatsPage"
         case .environment: "environment"

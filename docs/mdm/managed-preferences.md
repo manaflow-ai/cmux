@@ -947,6 +947,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `agentPane.composerPlaceholder` | string | `""` |  | Message Box Placeholder. The text shown in an empty message box. Empty uses cmux's own. |
 | `agentPane.followUpMode` | string | `"steer"` | `steer`, `queue` | Follow-Up Messages. What Return does with a message sent while the agent is working. Command-Return does the other. |
 | `agentPane.savedPrompts` | dictionary | `{}` |  | Saved Prompts. Prompts every chat's / menu offers: a name and its text. Typing /name writes the text into the composer, with {{date}}, {{time}}, {{folder}} and {{branch}} filled in. |
+| `agentPane.reroutePromptsToAgyTerminal` | boolean | `false` |  | Send GUI Prompts to agy Terminal. Open a terminal tab running agy with your prompt and attachments instead of sending in GUI agent chats, and rename the old chat tab. |
 | `agentPane.zoom` | real | `1` | 0.5 to 2 | Agent Chat Zoom. The display size for agent chat. Cmd-0 resets it. |
 | `agents.defaultPermissionMode` | string | `"fullAccess"` | `fullAccess`, `standard`, `ask` | Permission Mode for New Chats. What a new chat may do without asking. A mode you pick in a chat applies to that chat only. |
 | `agents.promptCache` | string | `"1h"` | `1h`, `5m` | Prompt Cache. One hour keeps replies after a pause cheap; its cache writes cost a little more. |

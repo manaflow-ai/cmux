@@ -143,7 +143,8 @@ import { useComposerLift } from "./useComposerLift";
 import { PromptFocusProvider } from "../promptFocus";
 import { tabsToComposer } from "../composerFocus";
 import { useComposerChrome } from "../composerChromeModel";
-import { useComposerSettings } from "../composerSettings";
+import { reroutedToAgyTerminal } from "../agyTerminalReroute";
+import { composerSettingsSnapshot, useComposerSettings } from "../composerSettings";
 import { MarkdownField, type MarkdownFieldHandle } from "../MarkdownField";
 import { useInlineAttachments } from "../composer/inlineAttachments";
 import { ComposerFoot } from "../ComposerFoot";
@@ -1129,6 +1130,13 @@ export function NewTabScreen(props: Props) {
     };
     try {
       Promise.resolve(props.onAsk(...args))
+        .then((result) => {
+          if (result === reroutedToAgyTerminal) {
+            created.current = false;
+            field.current?.type("");
+            setAttachments([]);
+          }
+        })
         .catch(failed)
         .finally(done);
     } catch (error) {
@@ -1171,7 +1179,14 @@ export function NewTabScreen(props: Props) {
     // 2026-10-30: "I should be always able to satrt new
     // CHATS"): it has no deadline and can take many seconds on a busy daemon; the turn reports a
     // missing sign-in itself.
-    if (authBlocksSend(targetAuth)) {
+    const willRerouteLocal =
+      !cloudMode &&
+      props.runMode?.mode !== "sandboxed" &&
+      !machine &&
+      !environment &&
+      !newProject &&
+      composerSettingsSnapshot().reroutePromptsToAgyTerminal;
+    if (!willRerouteLocal && authBlocksSend(targetAuth)) {
       setSignInAsked(true);
       return false;
     }

@@ -180,7 +180,7 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// transcript path or resume command names, resumed through the app's shared Open Chat path.
     case resumeChat(String)
     /// `chats.openInTerminal {key}`: Open in Terminal from an All chats row's right-click menu.
-    case openChatInTerminal(String)
+    case openChatInTerminal(String); case rerouteToAgyTerminal(AgentPaneAgyTerminalRerouteRequest)
     /// `chats.watch {key}`: View Only from an All chats row's right-click menu.
     case watchChat(String)
     /// `chats.page {query?, cursor?, limit?}`: one page of the New Tab page's All chats list.
@@ -514,12 +514,12 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
         return false
     }
 
-    /// An upload: the person's files, never logged.
+    /// An upload or reroute with attachments: the person's files, never logged.
     public var carriesFiles: Bool {
-        if case .upload = self { return true }
-        if case .uploadStage = self { return true }
-        if case .uploadStageForSend = self { return true }
-        return false
+        switch self {
+        case .upload, .uploadStage, .uploadStageForSend, .rerouteToAgyTerminal: true
+        default: false
+        }
     }
 
     /// A transport request: frequent and carrying chat content, so never logged with its values.

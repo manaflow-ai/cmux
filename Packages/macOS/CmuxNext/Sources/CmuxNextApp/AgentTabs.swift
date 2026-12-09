@@ -273,7 +273,7 @@ final class AgentTabStore {
     /// (``TerminalChatHandler/offersToggle(on:services:)``, as the tab's right-click).
     var offersTerminalSwitch: ((AgentTabKey) -> Bool)?
     /// Whether a terminal of this app runs agent tab `key`'s conversation now (``TerminalChatHandler/runsInTerminal(_:services:)``).
-    var terminalRunsChat: ((AgentTabKey) -> Bool)?
+    var terminalRunsChat: ((AgentTabKey) -> Bool)?; var rerouteToAgyTerminal: (@MainActor (AgentTabKey, AgentPaneAgyTerminalRerouteRequest) async -> Bool)?
     /// Each agent session's own avatar (Set Avatar… in the chat's ⋯ menu).
     var agentAvatars: AgentAvatars?
     /// A Chief's name and avatar as the sidebar shows them, by participant id (`chief.face`).
@@ -714,7 +714,7 @@ final class AgentTabStore {
             let page = resolve(provisional, machine: scoped.machine)
             if isNewTabPage(page), let openHere = pageChats.openHere { openHere(key, page) } else { pageChats.open?(key) }
         }
-        model.onOpenChatInTerminal = { [weak self] key in self?.pageChats.openInTerminal?(key) }
+        model.onOpenChatInTerminal = { [weak self] key in self?.pageChats.openInTerminal?(key) }; model.onRerouteToAgyTerminal = { [weak self] request in guard let self, let reroute = self.rerouteToAgyTerminal else { return false }; return await reroute(self.resolvedKey(scoped), request) }
         model.onWatchChat = { [weak self] key in self?.pageChats.watch?(key) }
         model.onChatsPage = { [weak self] query in
             let answer = await self?.pageChats.page?(query)

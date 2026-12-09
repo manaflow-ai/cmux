@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.agentPane.reroutePromptsToAgyTerminal.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "افتح علامة تبويب طرفية تشغّل agy مع مطالبتك ومرفقاتك بدلاً من الإرسال في محادثات الوكيل الرسومية، وأعد تسمية علامة التبويب القديمة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otvori karticu terminala sa agy, vašim upitom i prilozima umjesto slanja u GUI chat agenta, i preimenuj staru karticu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åbn en terminalfane med agy, din prompt og vedhæftninger i stedet for at sende i GUI-agentchats, og omdøb den gamle fane."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffnet einen Terminal-Tab mit agy, deinem Prompt und Anhängen statt im GUI-Agentenchat zu senden, und benennt den alten Chat-Tab um."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open a terminal tab running agy with your prompt and attachments instead of sending in GUI agent chats, and rename the old chat tab."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre una pestaña de terminal ejecutando agy con tu prompt y archivos adjuntos en lugar de enviarlo en chats gráficos de agentes, y renombra la pestaña anterior."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvre un onglet de terminal exécutant agy avec votre prompt et vos pièces jointes au lieu d'envoyer dans le chat graphique, et renomme l'ancien onglet."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apre una scheda terminale con agy, il tuo prompt e gli allegati invece di inviare nelle chat grafiche degli agenti, e rinomina la vecchia scheda."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GUIエージェントチャットで送信する代わりに、プロンプトと添付ファイル付きでagyを実行するターミナルタブを開き、古いチャットタブの名前を変更します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បើកផ្ទាំងស្ថានីយដែលដំណើរការ agy ជាមួយសារ និងឯកសារភ្ជាប់របស់អ្នកជំនួសការផ្ញើក្នុងជជែក GUI ហើយប្តូរឈ្មោះផ្ទាំងជជែកចាស់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GUI 에이전트 채팅에서 보내는 대신 프롬프트와 첨부 파일로 agy를 실행하는 터미널 탭을 열고 이전 채팅 탭의 이름을 바꿉니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åpne en terminalfane som kjører agy med prompten og vedleggene dine i stedet for å sende i GUI-agentchatter, og gi den gamle fanen nytt navn."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwórz kartę terminala uruchamiającą agy z Twoim promptem i załącznikami zamiast wysyłać w czatach GUI agenta, i zmień nazwę starej karty."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abra uma aba de terminal executando agy com seu prompt e anexos em vez de enviar em chats gráficos de agente, e renomeie a aba antiga."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открывает вкладку терминала с agy, вашим запросом и вложениями вместо отправки в GUI-чате агента и переименовывает старую вкладку."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เปิดแท็บเทอร์มินัลที่รัน agy พร้อมพรอมต์และไฟล์แนบแทนการส่งในแชตเอเจนต์แบบ GUI และเปลี่ยนชื่อแท็บแชตเดิม"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GUI ajan sohbetlerinde göndermek yerine isteminiz ve eklerinizle agy çalıştıran bir terminal sekmesi açar ve eski sohbet sekmesini yeniden adlandırır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкриває вкладку термінала з agy, вашим запитом і вкладеннями замість надсилання в GUI-чаті агента та перейменовує стару вкладку."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mở tab terminal chạy agy kèm prompt và tệp đính kèm thay vì gửi trong chat GUI, đồng thời đổi tên tab chat cũ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开一个运行 agy 并带上提示词和附件的终端标签页，而不是在 GUI 代理聊天中发送，并重命名旧的聊天标签页。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟執行 agy 並帶入提示詞與附件的終端機分頁，而非在 GUI 代理聊天中傳送，並重新命名舊的聊天分頁。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

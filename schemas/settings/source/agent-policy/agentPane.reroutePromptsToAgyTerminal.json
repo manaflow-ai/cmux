@@ -1,0 +1,4 @@
+{
+  "agent": "userOnly",
+  "why": "Sending GUI prompts to an `agy --dangerously-skip-permissions` terminal auto-approves permissions: only the person may turn it on or off."
+}

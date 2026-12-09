@@ -34,6 +34,7 @@
     "chat.offer.open": "chat.offer.open",
     "chat.openTab": "chat.openTab",
     "chat.processTerminal": "chat.processTerminal",
+    "chat.rerouteToTerminal": "chat.rerouteToTerminal",
     "chat.rows.blob": "chat.rows.blob",
     "chat.rows.close": "chat.rows.close",
     "chat.rows.open": "chat.rows.open",

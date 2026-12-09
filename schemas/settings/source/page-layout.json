@@ -366,7 +366,7 @@
               "agentPane.showContextUsage", "agentPane.composerRing", "agentPane.showDictation", "agentPane.dictationSource", "agentPane.dictationShortcut", "agentPane.spellChecking",
               "agentPane.composerVimKeys",
               "agentPane.composerLook", "agentPane.emptyChatComposerPosition", "agentPane.composerPlaceholder",
-              "agentPane.attachmentView", "agentPane.scrollToBottomOnSend", "agentPane.followUpMode", "agentPane.display.ownHarnessUpdatesOnly", "agentPane.display.queueing"
+              "agentPane.attachmentView", "agentPane.scrollToBottomOnSend", "agentPane.followUpMode", "agentPane.display.ownHarnessUpdatesOnly", "agentPane.display.queueing", "agentPane.reroutePromptsToAgyTerminal"
             ]},
             {"title": {"key": "settings.pageGroup.modelPicker", "text": "Model Picker"}, "note": "Out of Message Box so it stays under max_rows_per_card.", "keys": [
               "agentPane.display.harnessPlacement", "agentPane.display.modelChipIcon", "agentPane.display.modelPickerStyle", "agentPane.display.modelMenu.searchField", "agentPane.display.modelMenu.accountRow"

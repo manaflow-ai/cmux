@@ -180,10 +180,8 @@ extension AgentTabStore {
             guard let services, let (tab, _) = services.locateTab(key.key, onMachine: key.machine) else { return false }
             return TerminalChatHandler.offersToggle(on: tab, services: services)
         }
-        tabs.terminalRunsChat = { [weak services] key in
-            guard let services, let (tab, _) = services.locateTab(key.key, onMachine: key.machine) else { return false }
-            return TerminalChatHandler.runsInTerminal(tab, services: services)
-        }
+        tabs.terminalRunsChat = { [weak services] key in guard let services, let (tab, _) = services.locateTab(key.key, onMachine: key.machine) else { return false }; return TerminalChatHandler.runsInTerminal(tab, services: services) }
+        tabs.rerouteToAgyTerminal = { [weak services] key, request in guard let services else { return false }; return await AgyTerminalRerouteCoordinator.reroute(request, from: key, services: services) }
         // This Mac's stable install id (the Cloud device id): only this host attaches to its acpmux.
         tabs.blankChatHandler = { [weak services, weak tabs] key in
             guard let services, let (tab, pane) = services.locateTab(key.key, onMachine: key.machine), let controller = services.paneController(for: pane) else { return nil }

@@ -8,6 +8,8 @@ import { rememberStartedProject } from "./startedProject";
 import { rememberPick } from "../lastPick";
 import { translate } from "../i18n";
 import { isStartCancelled, startCancelled } from "../transportErrors";
+import { buildAgyTerminalReroutePayload, reroutedToAgyTerminal } from "../agyTerminalReroute";
+import { composerSettingsSnapshot } from "../composerSettings";
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
@@ -54,6 +56,16 @@ export function newTabScreenActions(deps: {
   return {
     async onAsk(harness, text, picked, model, noProject, attachments, saved) {
       const peer = saved?.peer;
+      if (!peer && deps.startsHere?.() !== false && composerSettingsSnapshot().reroutePromptsToAgyTerminal) {
+        const reroutePayload = buildAgyTerminalReroutePayload(text, attachments ?? [], {
+          cwd: noProject ? undefined : picked ?? deps.chatCwd ?? cwd,
+          harness,
+        });
+        if (reroutePayload) {
+          await callNative("chat.rerouteToTerminal", reroutePayload);
+          return reroutedToAgyTerminal;
+        }
+      }
       // A newer folder pick made while this chat starts stays the next New Tab's default.
       const sentAt = Date.now();
       // Held for Computer Use (decided at once): the page keeps the prompt, nothing starts.

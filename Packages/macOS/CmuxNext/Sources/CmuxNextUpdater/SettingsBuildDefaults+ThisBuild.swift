@@ -8,6 +8,7 @@ extension SettingsBuildDefaults {
     public static var thisBuild: SettingsBuildDefaults {
         let track = UpdateBuildIdentity.main().track
         return .channel(downloadsAutomatically: track.downloadsAutomaticallyByDefault,
-                        devBuild: BuildStatePaths.current.isolatesSharedState, installsWhenIdle: track.installsWhenIdleByDefault)
+                        devBuild: BuildStatePaths.current.isolatesSharedState, installsWhenIdle: track.installsWhenIdleByDefault,
+                        rerouteGuiPromptsToAgyTerminal: defaultsToAgyTerminalPrompts(prereleaseBuild: track.allowsTestFeed))
     }
 }
