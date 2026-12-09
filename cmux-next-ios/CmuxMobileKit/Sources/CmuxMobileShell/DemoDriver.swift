@@ -350,7 +350,7 @@ struct DemoDriver {
         case "offline-send":
             AgentSessionDirectory.shared.makeSource = { summary in
                 var summary = summary
-                summary.name = "Offline draft"
+                summary.name = "Queued draft"
                 summary.macName = "Mac"
                 summary.cwd = "~/project"
                 return DisconnectedAgentSource(summary: summary)

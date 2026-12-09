@@ -12,7 +12,8 @@ private let theme = CmuxMobileTheme.standard
 /// Closed it is a glass circle with a plus. A tap morphs it in place, as Slack's does: the circle
 /// stretches into the panel's primary pill (New Workspace, the old toolbar button's plain tap), and a
 /// glass panel grows up and to the left out of it with every other way to start (the old toolbar
-/// button's long-press menu). A tap outside, an option, or VoiceOver's escape morphs it back.
+/// button's long-press menu). A row with choices (folders, agents, Macs) opens in place inside the
+/// panel. A tap outside, an option, or VoiceOver's escape morphs it back.
 ///
 /// It replaces the top-right New Workspace toolbar button and the New Task button that opened the
 /// task composer; the composer is gone.
@@ -52,6 +53,8 @@ struct WorkspaceComposeButton: View, Equatable {
     }
 
     @State private var isOpen = false
+    /// The row open in place to its choices (a folder, an agent, a Mac), if any.
+    @State private var expanded: ComposeSection?
     /// The options' natural height at the panel's width, measured: the panel grows to it.
     @State private var optionsHeight: CGFloat = 0
     @State private var openingFolder = false
@@ -66,16 +69,17 @@ struct WorkspaceComposeButton: View, Equatable {
     /// What a list under it leaves free below its last row, so that row scrolls clear of it.
     static let room: CGFloat = size + gap
     /// The open panel's primary pill and its inset from the panel's edges; the panel's corners are
-    /// concentric with the pill's.
-    static let pillHeight: CGFloat = 50
+    /// concentric with the pill's. Slack's pill measured about 44 pt (the recording at 1 pt per pixel).
+    static let pillHeight: CGFloat = 46
     static let pillInset: CGFloat = 8
     static let panelRadius: CGFloat = pillHeight / 2 + pillInset
     /// The panel's widest, on an iPad or an unfolded phone (Slack's is a phone's width there too).
     static let panelMaxWidth: CGFloat = 400
 
-    /// The morph. Measured from Slack's (Aziz's recording, 2026-12-07, at 60 fps): it opens in about
-    /// 250 ms with a short settle after, and closes in about 200 ms with none.
-    static let openAnimation = Animation.spring(response: 0.42, dampingFraction: 0.84)
+    /// The morph. Measured from Slack's (Aziz's recording, 2026-12-07, at 60 fps, each frame's distance
+    /// to the settled one): it opens 96% of the way in about 200 ms, overshoots a little and settles by
+    /// about 370 ms; it closes 96% of the way in about 135 ms, settled by about 270 ms.
+    static let openAnimation = Animation.spring(response: 0.32, dampingFraction: 0.8)
     static let closeAnimation = Animation.spring(response: 0.3, dampingFraction: 1)
 
     func displayName(_ mac: MacDevice) -> String { sameNames.displayName(mac) }
@@ -196,7 +200,7 @@ struct WorkspaceComposeButton: View, Equatable {
                     Text("New Workspace")
                         .font(.body.weight(.semibold))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.5)
                         .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
                 }
             }
@@ -231,7 +235,14 @@ struct WorkspaceComposeButton: View, Equatable {
     @ViewBuilder private func optionsList(scrolls: Bool, height: CGFloat) -> some View {
         let options = optionsStack
             .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { optionsHeight = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                // A row opening in place grows the panel with it; the first measure (closed) lands at once.
+                if isOpen {
+                    withAnimation(Self.openAnimation.unlessReduceMotion) { optionsHeight = height }
+                } else {
+                    optionsHeight = height
+                }
+            }
         if scrolls {
             ScrollView { options }
                 .scrollBounceBehavior(.basedOnSize)
@@ -296,58 +307,44 @@ struct WorkspaceComposeButton: View, Equatable {
         .padding(.top, Self.pillInset)
     }
 
-    /// New Agent Chat ▸: a workspace whose only tab is the agent chat, in one of the Mac's workspace
-    /// folders; acpmux on that Mac starts the chat there (`session/new {cwd}`). One Mac lists its
-    /// folders; several list each Mac (the target first), then its folders.
+    /// New Agent Chat: a workspace whose only tab is the agent chat, in one of the Mac's workspace
+    /// folders; acpmux on that Mac starts the chat there (`session/new {cwd}`). The row opens in place
+    /// to the folders: one Mac's, or each Mac's under its name (the target first).
     @ViewBuilder private var newAgentChat: some View {
         let destinations = Self.ordered(agentDestinations, first: target?.id)
-        if destinations.count == 1, let only = destinations.first {
-            Menu {
-                agentFolders(only, idPrefix: "workspaces.newAgentChat")
-            } label: {
-                ComposeOptionLabel(symbol: "bubble.left.and.bubble.right", title: "New Agent Chat",
-                                   detail: "In a folder on \(displayName(only.mac))", opensMenu: true)
-            }
-            .menuStyle(.button)
-            .buttonStyle(ComposeOptionStyle())
-            .accessibilityIdentifier("workspaces.newAgentChatOn")
-        } else if destinations.count > 1 {
-            Menu {
-                ForEach(destinations) { destination in
-                    Menu {
-                        agentFolders(destination, idPrefix: "workspaces.newAgentChatOn.\(destination.mac.id)")
-                    } label: {
-                        Label(displayName(destination.mac), systemImage: "desktopcomputer")
+        if !destinations.isEmpty {
+            ComposeDisclosureRow(symbol: "bubble.left.and.bubble.right", title: "New Agent Chat",
+                                 detail: destinations.count == 1 ? "In a folder on \(displayName(destinations[0].mac))"
+                                     : "In a folder on one of your Macs",
+                                 isExpanded: expanded == .agentChat) { toggle(.agentChat) }
+                .accessibilityIdentifier("workspaces.newAgentChatOn")
+            if expanded == .agentChat {
+                VStack(spacing: 0) {
+                    if destinations.count == 1, let only = destinations.first {
+                        agentFolders(only, idPrefix: "workspaces.newAgentChat")
+                    } else {
+                        ForEach(destinations) { destination in
+                            ComposeChildHeader(title: displayName(destination.mac))
+                                .accessibilityIdentifier("workspaces.newAgentChatOn.\(destination.mac.id)")
+                            agentFolders(destination, idPrefix: "workspaces.newAgentChatOn.\(destination.mac.id)")
+                        }
                     }
-                    .accessibilityIdentifier("workspaces.newAgentChatOn.\(destination.mac.id)")
                 }
-            } label: {
-                ComposeOptionLabel(symbol: "bubble.left.and.bubble.right", title: "New Agent Chat",
-                                   detail: "In a folder on one of your Macs", opensMenu: true)
+                .transition(Self.expandTransition)
             }
-            .menuStyle(.button)
-            .buttonStyle(ComposeOptionStyle())
-            .accessibilityIdentifier("workspaces.newAgentChatOn")
         }
     }
 
     @ViewBuilder private func agentFolders(_ destination: NewAgentChatDestination, idPrefix: String) -> some View {
         ForEach(destination.folders, id: \.self) { directory in
-            Button {
+            ComposeChildButton(symbol: "folder", title: Self.folderName(directory), detail: directory) {
                 run { createOn(.agent(""), directory, destination.mac.id) }
-            } label: {
-                Label {
-                    Text(Self.folderName(directory))
-                    Text(directory)
-                } icon: {
-                    Image(systemName: "folder")
-                }
             }
             .accessibilityIdentifier("\(idPrefix).\(Self.folderName(directory))")
         }
     }
 
-    /// New Claude Workspace, or New Agent Workspace ▸ each agent the Mac has.
+    /// New Claude Workspace, or New Agent Workspace opening in place to each agent the Mac has.
     @ViewBuilder private func newAgentWorkspace(_ options: WorkspaceCreationOptions) -> some View {
         let harnesses = options.agents.filter { !$0.isEmpty }
         if harnesses.count == 1, let harness = harnesses.first {
@@ -355,69 +352,82 @@ struct WorkspaceComposeButton: View, Equatable {
                                 detail: "\(Self.agentName(harness)) in a terminal") { run { create(.agent(harness), nil) } }
                 .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
         } else if harnesses.count > 1 {
-            Menu {
-                ForEach(harnesses, id: \.self) { harness in
-                    Button(Self.agentName(harness), systemImage: "sparkle") { run { create(.agent(harness), nil) } }
+            ComposeDisclosureRow(symbol: "sparkle", title: "New Agent Workspace",
+                                 detail: harnesses.map(Self.agentName).formatted(.list(type: .or)),
+                                 isExpanded: expanded == .agentWorkspace) { toggle(.agentWorkspace) }
+                .accessibilityIdentifier("workspaces.newAgentWorkspace")
+            if expanded == .agentWorkspace {
+                VStack(spacing: 0) {
+                    ForEach(harnesses, id: \.self) { harness in
+                        ComposeChildButton(symbol: "sparkle", title: Self.agentName(harness), detail: "In a terminal") {
+                            run { create(.agent(harness), nil) }
+                        }
                         .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
-                }
-            } label: {
-                ComposeOptionLabel(symbol: "sparkle", title: "New Agent Workspace",
-                                   detail: harnesses.map(Self.agentName).formatted(.list(type: .or)), opensMenu: true)
-            }
-            .menuStyle(.button)
-            .buttonStyle(ComposeOptionStyle())
-            .accessibilityIdentifier("workspaces.newAgentWorkspace")
-        }
-    }
-
-    /// Open Recent ▸: the target Mac's workspace folders, each opened as a terminal workspace there
-    /// (`cd`), as the Mac's File ▸ Open Recent.
-    private var openRecent: some View {
-        Menu {
-            ForEach(recents, id: \.self) { directory in
-                Button {
-                    run { create(.terminal, directory) }
-                } label: {
-                    Label {
-                        Text(Self.folderName(directory))
-                        Text(directory)
-                    } icon: {
-                        Image(systemName: "folder")
                     }
                 }
-                .accessibilityIdentifier("workspaces.recent.\(Self.folderName(directory))")
+                .transition(Self.expandTransition)
             }
-        } label: {
-            ComposeOptionLabel(symbol: "clock.arrow.circlepath", title: "Open Recent",
-                               detail: recents.prefix(3).map(Self.folderName).joined(separator: ", "), opensMenu: true)
         }
-        .menuStyle(.button)
-        .buttonStyle(ComposeOptionStyle())
-        .accessibilityIdentifier("workspaces.openRecent")
     }
 
-    /// Where New Workspace creates, under All Macs with several Macs.
-    private func macPicker(_ mac: MacDevice) -> some View {
-        Menu {
-            Picker(selection: Binding(get: { mac.id }, set: { creator.prefer(macID: $0) })) {
-                ForEach(macs) { Text(displayName($0)).tag($0.id) }
-            } label: {
-                Label("Mac", systemImage: "desktopcomputer")
+    /// Open Recent: the target Mac's workspace folders, opening in place; each opens as a terminal
+    /// workspace there (`cd`), as the Mac's File ▸ Open Recent.
+    @ViewBuilder private var openRecent: some View {
+        ComposeDisclosureRow(symbol: "clock.arrow.circlepath", title: "Open Recent",
+                             detail: recents.prefix(3).map(Self.folderName).joined(separator: ", "),
+                             isExpanded: expanded == .recent) { toggle(.recent) }
+            .accessibilityIdentifier("workspaces.openRecent")
+        if expanded == .recent {
+            VStack(spacing: 0) {
+                ForEach(recents, id: \.self) { directory in
+                    ComposeChildButton(symbol: "folder", title: Self.folderName(directory), detail: directory) {
+                        run { create(.terminal, directory) }
+                    }
+                    .accessibilityIdentifier("workspaces.recent.\(Self.folderName(directory))")
+                }
             }
-            .pickerStyle(.inline)
-        } label: {
-            ComposeOptionLabel(symbol: "desktopcomputer", title: "Mac", detail: displayName(mac), opensMenu: true)
+            .transition(Self.expandTransition)
         }
-        .menuStyle(.button)
-        .buttonStyle(ComposeOptionStyle())
-        .accessibilityIdentifier("workspaces.compose.mac")
+    }
+
+    /// Where New Workspace creates, under All Macs with several Macs: the row opens in place to the
+    /// Macs, the chosen one checked. A pick closes the row, not the panel.
+    @ViewBuilder private func macPicker(_ mac: MacDevice) -> some View {
+        ComposeDisclosureRow(symbol: "desktopcomputer", title: "Mac", detail: displayName(mac),
+                             isExpanded: expanded == .mac) { toggle(.mac) }
+            .accessibilityIdentifier("workspaces.compose.mac")
+        if expanded == .mac {
+            VStack(spacing: 0) {
+                ForEach(macs) { candidate in
+                    ComposeChildButton(symbol: "desktopcomputer", title: displayName(candidate), detail: "",
+                                       checked: candidate.id == mac.id) {
+                        theme.haptics.selection()
+                        creator.prefer(macID: candidate.id)
+                        toggle(.mac)
+                    }
+                    .accessibilityAddTraits(candidate.id == mac.id ? .isSelected : [])
+                    .accessibilityIdentifier("workspaces.compose.mac.\(candidate.id)")
+                }
+            }
+            .transition(Self.expandTransition)
+        }
+    }
+
+    /// A row's choices come in under it: they fade and drop from the row as the panel grows to them.
+    private static let expandTransition = AnyTransition.opacity.combined(with: .offset(y: -8))
+
+    private func toggle(_ section: ComposeSection) {
+        withAnimation(Self.openAnimation.unlessReduceMotion) { expanded = expanded == section ? nil : section }
     }
 
     // MARK: Actions
 
     private func setOpen(_ open: Bool) {
         guard isOpen != open else { return }
-        withAnimation((open ? Self.openAnimation : Self.closeAnimation).unlessReduceMotion) { isOpen = open }
+        withAnimation((open ? Self.openAnimation : Self.closeAnimation).unlessReduceMotion) {
+            isOpen = open
+            if !open { expanded = nil }
+        }
     }
 
     /// An option: the panel morphs back into the button as the option runs.
@@ -465,6 +475,11 @@ private struct ComposePressStyle: ButtonStyle {
     }
 }
 
+/// The panel's rows that open in place.
+private enum ComposeSection: Hashable {
+    case agentChat, agentWorkspace, recent, mac
+}
+
 /// One of the panel's options: Slack's row, an icon tile, a title and a line on what it does.
 private struct ComposeOptionButton: View {
     let symbol: String
@@ -474,9 +489,28 @@ private struct ComposeOptionButton: View {
 
     var body: some View {
         Button(action: action) {
-            ComposeOptionLabel(symbol: symbol, title: title, detail: detail, opensMenu: false)
+            ComposeOptionLabel(symbol: symbol, title: title, detail: detail, disclosure: nil)
         }
         .buttonStyle(ComposeOptionStyle())
+    }
+}
+
+/// A row with choices under it (folders, agents, Macs): a tap opens it in place, inside the panel,
+/// instead of a system menu (which on iOS 26 morphs the whole glass panel into the menu).
+private struct ComposeDisclosureRow: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    let isExpanded: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            ComposeOptionLabel(symbol: symbol, title: title, detail: detail, disclosure: isExpanded)
+        }
+        .buttonStyle(ComposeOptionStyle())
+        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+        .accessibilityHint(isExpanded ? "Hides the choices" : "Shows the choices")
     }
 }
 
@@ -484,44 +518,138 @@ private struct ComposeOptionLabel: View {
     let symbol: String
     let title: String
     let detail: String
-    /// The row opens a menu of choices (folders, agents, Macs).
-    let opensMenu: Bool
-    @ScaledMetric(relativeTo: .body) private var tile: CGFloat = 32
+    /// Nil: a plain option. False or true: the row opens in place, and is open.
+    let disclosure: Bool?
+    /// Slack's rows measured at 1 pt per pixel: a 56 pt pitch, a 30 pt icon tile, a 16 pt semibold title.
+    @ScaledMetric(relativeTo: .callout) private var tile: CGFloat = 30
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(theme.colors.label.color)
-                .frame(width: tile, height: tile)
-                .background(theme.colors.fill.color, in: .rect(cornerRadius: 9, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(theme.colors.separator.color.opacity(0.6), lineWidth: 0.5)
+        Group {
+            // At Accessibility sizes the tile sits on its own line above the words, so the title gets the
+            // row's whole width and wraps instead of being squeezed to a word a line.
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        tileView
+                        Spacer(minLength: 0)
+                        chevron
+                    }
+                    words.lineLimit(4)
                 }
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(theme.colors.label.color)
-                if !detail.isEmpty {
-                    Text(detail)
-                        .font(.footnote)
-                        .foregroundStyle(theme.colors.label2.color)
+            } else {
+                HStack(spacing: 14) {
+                    tileView
+                    words.lineLimit(1)
+                    chevron
                 }
-            }
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if opensMenu {
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(theme.colors.label3.color)
-                    .accessibilityHidden(true)
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.vertical, 8)
         .contentShape(.rect)
+    }
+
+    private var tileView: some View {
+        Image(systemName: symbol)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(theme.colors.label.color)
+            .frame(width: tile, height: tile)
+            .background(theme.colors.fill.color, in: .rect(cornerRadius: 9, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(theme.colors.separator.color.opacity(0.6), lineWidth: 0.5)
+            }
+            .accessibilityHidden(true)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(theme.colors.label.color)
+            if !detail.isEmpty {
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(theme.colors.label2.color)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var chevron: some View {
+        if let open = disclosure {
+            Image(systemName: "chevron.down")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(theme.colors.label3.color)
+                .rotationEffect(.degrees(open ? 180 : 0))
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// A choice under an open row: indented to the titles above, no tile, a check on the chosen one.
+private struct ComposeChildButton: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    var checked = false
+    let action: () -> Void
+    @ScaledMetric(relativeTo: .callout) private var tile: CGFloat = 30
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                // The icon only decorates; at Accessibility sizes its column goes to the words.
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: symbol)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(theme.colors.label2.color)
+                        .frame(width: tile)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.colors.label.color)
+                    if !detail.isEmpty {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(theme.colors.label3.color)
+                            .truncationMode(.middle)
+                    }
+                }
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if checked {
+                    Image(systemName: "checkmark")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(theme.colors.label.color)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .contentShape(.rect)
+        }
+        .buttonStyle(ComposeOptionStyle())
+    }
+}
+
+/// A Mac's name over its folders, under New Agent Chat with several Macs.
+private struct ComposeChildHeader: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(theme.colors.label2.color)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 58)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
