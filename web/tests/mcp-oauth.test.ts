@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   authorizationServerMetadata,
@@ -325,10 +325,10 @@ describe("MCP bearer authentication", () => {
 
   test("a cached caller never outlives its token, and a local revocation evicts it at once", async () => {
     const { store } = memoryStore();
-    const { code, verifier } = await authorize(store);
+    const { code, verifier } = await authorize(store, ["machines:read"], null);
     const tokens = await exchangeToken(store, codeForm(code, verifier), ORIGIN);
     const request = () => new Request(RESOURCE, { method: "POST", headers: { authorization: `Bearer ${tokens.access_token}` } });
-    const resolveUser = async () => authedUser(["team-a"]);
+    const resolveUser = async () => authedUser([]);
     const expiry = (await liveAccessToken(store, String(tokens.access_token)))!.expiresAt;
     expect((await authenticateMcpBearer(request(), store, { resolveUser, now: new Date(expiry.getTime() - 1_000) })).kind).toBe("oauth");
     expect(await authenticateMcpBearer(request(), store, { resolveUser, now: new Date(expiry.getTime() + 1) })).toEqual({ kind: "invalid" });
@@ -336,6 +336,21 @@ describe("MCP bearer authentication", () => {
     expect((await authenticateMcpBearer(request(), store, { resolveUser })).kind).toBe("oauth");
     await revokeToken(withCallerCacheEviction(store), new URLSearchParams({ token: String(tokens.refresh_token) }));
     expect(await authenticateMcpBearer(request(), store, { resolveUser })).toEqual({ kind: "invalid" });
+  });
+
+  test("team grants verify membership on each request", async () => {
+    const { store } = memoryStore();
+    const { code, verifier } = await authorize(store);
+    const tokens = await exchangeToken(store, codeForm(code, verifier), ORIGIN);
+    const resolveUser = mock(async () => authedUser(["team-a"]));
+    const request = new Request(RESOURCE, {
+      method: "POST",
+      headers: { authorization: `Bearer ${tokens.access_token}` },
+    });
+
+    expect((await authenticateMcpBearer(request, store, { resolveUser })).kind).toBe("oauth");
+    expect((await authenticateMcpBearer(request, store, { resolveUser })).kind).toBe("oauth");
+    expect(resolveUser).toHaveBeenCalledTimes(2);
   });
 
   test("a user who left the grant's team loses access", async () => {

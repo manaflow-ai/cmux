@@ -121,7 +121,7 @@ type VerifyRequestOptions = {
    * partial one would later deny a team the user really belongs to.
    */
   readonly forceCompleteTeamList?: boolean;
-  /** Publication management must recheck every membership and ignore stale team selection. */
+  /** Recheck every membership and ignore stale team selection. */
   readonly requireFreshTeamMembership?: boolean;
 };
 
@@ -751,30 +751,6 @@ async function isAccountDeletionTombstoned(userId: string): Promise<boolean> {
     isBlockingAccountDeletionTombstone(deletion);
 }
 
-/**
- * The caller's complete team membership, freshly listed from Stack for this
- * request, or null when it cannot be established (Stack error, throttle, or no
- * session). Never answered from a cache or an identity snapshot.
- *
- * Tunnel enrollment uses this to decide which team networks to keep: the
- * route's normal verification resolves only the selected team, and treating
- * that one team as the whole membership would detach every other team.
- */
-export async function verifyCompleteTeamMembership(
-  request: Request,
-  expectedUserId: string,
-): Promise<readonly string[] | null> {
-  try {
-    const user = await verifyRequest(request, {
-      requireFreshTeamMembership: true,
-      forceCompleteTeamList: true,
-    });
-    return user?.id === expectedUserId ? user.teamIds : null;
-  } catch {
-    return null;
-  }
-}
-
 export type VerifiedIdentity = {
   readonly id: string;
   /** How the identity was established; surfaced for logs and tests. */
@@ -852,7 +828,7 @@ export async function verifyStackUserById(
   if (!user) return null;
   const resolved = await authedUserFromStackUser(user as unknown as StackUserLike, {
     requestedTeamId: options.requestedTeamId,
-    forceCompleteTeamList: true,
+    requireFreshTeamMembership: true,
   });
   return resolved?.user ?? null;
 }

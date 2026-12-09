@@ -13,7 +13,6 @@ import {
   vmErrorResponse,
   withAuthedVmApiRoute,
   resolveVmProvisioningAccountScope,
-  reverifyVmRequestForTeam,
 } from "../../../../services/vms/routeHelpers";
 import { runVmRoute } from "../../../../services/vms/routeWorkflow";
 import { setSpanAttributes } from "../../../../services/telemetry";
@@ -70,14 +69,7 @@ export async function POST(request: Request): Promise<Response> {
       const providerResult = providerField(body);
       if (!providerResult.ok) return providerResult.response;
       const requestedBillingTeamId = stringField(body, "billingTeamId") ?? stringField(body, "teamId") ?? requestedVmTeamIdFromRequest(request);
-      const reverified = await reverifyVmRequestForTeam({
-        request,
-        user: initialUser,
-        requestedBillingTeamId,
-        authErrorLabel: "/api/vm.restore.team-auth",
-      });
-      if (!reverified.ok) return reverified.response;
-      const user = reverified.user;
+      const user = initialUser;
       const account = await resolveVmProvisioningAccountScope(user, request, { requestedBillingTeamId });
       if (!account.ok) return account.response;
       const entitlements = account.entitlements;
