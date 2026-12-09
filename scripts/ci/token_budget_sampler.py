@@ -16,7 +16,8 @@ With GITHUB_STEP_SUMMARY set it also writes those rows as a Markdown table.
 
 `consumers` names who spent it. It lists the Actions runs active in the
 sampled window (GET /actions/runs?created>=..., at most CONSUMER_PAGES
-pages: the only reads that cost budget here) and splits each read-to-read
+pages of runs created from 10 minutes before the window to its end, in
+5-minute created ranges: the only reads that cost budget here) and splits each read-to-read
 rise of `used` evenly across the runs in progress over that gap. It prints
 one `token-budget-consumer:` line per workflow, most spend first (estimated
 units, run count, top run), and `token-budget-top-run:` lines for the
@@ -34,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import http.client
 import datetime as dt
 import json
 import os
@@ -137,7 +139,9 @@ def hours(paths: list[str]) -> list[dict[str, object]]:
     return out
 
 
-CONSUMER_PAGES = 5
+CONSUMER_PAGES = 50
+SLICE = 300
+SLICE_LEAD = 600
 TOP = 10
 
 
@@ -165,22 +169,36 @@ def series(paths: list[str]) -> list[tuple[float, int, int]]:
     return sorted(reads)
 
 
-def list_runs(token: str, repository: str, since: float) -> list[dict[str, object]]:
-    created = dt.datetime.fromtimestamp(since - 3600, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def list_runs(token: str, repository: str, since: float, until: float | None = None) -> list[dict[str, object]]:
+    """Runs created from SLICE_LEAD before the window to its end, newest first, in SLICE-long created ranges.
+
+    The listing answers at most 1000 runs per query, and this repository starts
+    about 120 runs a minute (2026-12-09 17:00-17:25Z: 2960 runs), so one open
+    range covered only the last 7 minutes and none of the spend.
+    """
+    stamp = lambda value: dt.datetime.fromtimestamp(value, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    end = until if until is not None else time.time()
     runs: list[dict[str, object]] = []
-    for page in range(1, CONSUMER_PAGES + 1):
-        request = urllib.request.Request(
-            f"{API}/repos/{repository}/actions/runs?per_page=100&page={page}&created=%3E%3D{created}", headers={
-                "Accept": "application/vnd.github+json",
-                "Authorization": f"Bearer {token}",
-                "X-GitHub-Api-Version": "2022-11-28",
-                "User-Agent": "cmux-token-budget-sampler",
-            })
-        with urllib.request.urlopen(request, timeout=20) as response:
-            batch = json.load(response).get("workflow_runs") or []
-        runs.extend(batch)
-        if len(batch) < 100:
-            break
+    pages = 0
+    start = since - SLICE_LEAD
+    while start < end and pages < CONSUMER_PAGES:
+        created = f"{stamp(start)}..{stamp(min(start + SLICE, end) - 1)}"
+        for page in range(1, 11):
+            pages += 1
+            request = urllib.request.Request(
+                f"{API}/repos/{repository}/actions/runs?per_page=100&page={page}&exclude_pull_requests=true&created={created}",
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "Authorization": f"Bearer {token}",
+                    "X-GitHub-Api-Version": "2022-11-28",
+                    "User-Agent": "cmux-token-budget-sampler",
+                })
+            with urllib.request.urlopen(request, timeout=30) as response:
+                batch = json.load(response).get("workflow_runs") or []
+            runs.extend(batch)
+            if len(batch) < 100 or pages >= CONSUMER_PAGES:
+                break
+        start += SLICE
     return runs
 
 
@@ -221,15 +239,15 @@ def attribute(reads: list[tuple[float, int, int]], runs: list[dict[str, object]]
 
 
 def consumers(paths: list[str], token: str, repository: str, step_summary: str | None, *,
-              runs: Callable[[str, str, float], list[dict[str, object]]] = list_runs,
+              runs: Callable[..., list[dict[str, object]]] = list_runs,
               now: Callable[[], float] = time.time) -> int:
     reads = series(paths)
     if len(reads) < 2:
         print("token-budget-consumer: fewer than two reads; nothing to attribute")
         return 0
     try:
-        listed = runs(token, repository, reads[0][0])
-    except (urllib.error.URLError, OSError, KeyError, ValueError) as error:
+        listed = runs(token, repository, reads[0][0], reads[-1][0])
+    except (urllib.error.URLError, OSError, KeyError, ValueError, http.client.HTTPException) as error:
         print(f"::warning title=GITHUB_TOKEN consumers unread::the Actions run listing failed ({error}); "
               "no consumers this window (the gh-call lines in each run's log still count its calls)")
         return 0

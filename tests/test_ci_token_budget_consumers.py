@@ -78,6 +78,26 @@ class ConsumersTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("::warning title=GITHUB_TOKEN consumers unread::", out)
 
+    def test_listing_slices_the_window_past_the_1000_run_cap(self):
+        calls = []
+
+        class Body(io.StringIO):
+            def __enter__(self):
+                return self
+
+        def fake(request, timeout=0):
+            calls.append(request.full_url)
+            return Body('{"workflow_runs": [' + ",".join(["{}"] * (100 if len(calls) % 3 else 5)) + "]}")
+
+        original = sampler.urllib.request.urlopen
+        sampler.urllib.request.urlopen = fake
+        self.addCleanup(setattr, sampler.urllib.request, "urlopen", original)
+        runs = sampler.list_runs("t", "o/r", sampler._epoch("2026-12-09T17:17:22Z"), sampler._epoch("2026-12-09T17:37:17Z"))
+        self.assertIn("created=2026-12-09T17:07:22Z..2026-12-09T17:12:21Z", calls[0])
+        self.assertIn("..2026-12-09T17:37:16Z", calls[-1])
+        self.assertEqual(len(calls), 18)
+        self.assertEqual(len(runs), 1230)
+
     def test_workflow_runs_the_step_with_actions_read(self):
         text = WORKFLOW.read_text()
         self.assertIn("token_budget_sampler.py consumers", text)
