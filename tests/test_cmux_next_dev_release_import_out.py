@@ -41,7 +41,8 @@ def steps():
 class DevReleaseImportOut(unittest.TestCase):
     def dev_steps(self):
         # The DEV run's (cmux-scheme-compile) and the landing compile's, which records the same app.
-        found = {name: step for name, step in steps() if step.get("name") == DEV_STEP}
+        # The cmux-scheme-compile step's name ends with the compile-cache receipt: `(warm|seeded|cold compile cache)`.
+        found = {name: step for name, step in steps() if str(step.get("name")).startswith(DEV_STEP)}
         self.assertEqual(sorted(found), ["cmux-scheme-compile", "dev-landing-compile"])
         return list(found.values())
 
@@ -59,7 +60,7 @@ class DevReleaseImportOut(unittest.TestCase):
 
     def test_only_the_dev_release_step_sets_the_import(self):
         others = [step.get("name") for _, step in steps()
-                  if step.get("name") != DEV_STEP
+                  if not str(step.get("name")).startswith(DEV_STEP)
                   and "CMUX_NEXT_BROWSER_DATA_IMPORT" in (step.get("env") or {})]
         self.assertEqual(others, [], "another step compiles the import out")
         jobs = [name for name, job in WORKFLOW["jobs"].items()
