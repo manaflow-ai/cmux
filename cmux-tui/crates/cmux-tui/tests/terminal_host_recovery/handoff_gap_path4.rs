@@ -119,8 +119,11 @@ struct Seen {
     failed: u64,
     /// Failed requests by `identify`/`read` and kind (refused, closed, error reply, timed out).
     failed_by_kind: std::collections::BTreeMap<String, u64>,
-    /// Why each failed request failed (the first few).
+    /// Why each failed request failed (the first few), with the take-over it fell in and how
+    /// long after that take-over began.
     failures: Vec<String>,
+    /// When each take-over began.
+    take_over_started: Vec<Instant>,
     /// How many times each printed line number was read.
     lines: HashMap<u64, u32>,
     /// Text after the last newline of the previous contiguous window.
@@ -197,8 +200,16 @@ fn reader(socket: PathBuf, terminal: String, stop: Arc<AtomicBool>, seen: Arc<Mu
                 seen.failed += 1;
                 *seen.failed_by_kind.entry(format!("{what}: {kind}")).or_default() += 1;
                 if seen.failures.len() < 8 {
+                    let at = match seen.take_over_started.last() {
+                        Some(started) => format!(
+                            "take-over {} +{} ms",
+                            seen.take_over_started.len() - 1,
+                            started.elapsed().as_millis()
+                        ),
+                        None => "before the first take-over".into(),
+                    };
                     seen.failures.push(format!(
-                        "{what}: {kind}: {}",
+                        "{at}: {what}: {kind}: {}",
                         detail.chars().take(300).collect::<String>()
                     ));
                 }
@@ -311,6 +322,7 @@ fn handoff_gap_path4_across_owner_replacements_under_load() {
     let mut unrecovered = 0usize;
     for n in 0..take_overs {
         let started = Instant::now();
+        seen.lock().unwrap().take_over_started.push(started);
         let (old, new) = replace_owner(&mut harness, n);
         let running = wait_running(&harness.socket, &terminals, n);
         ready_ms.push(started.elapsed().as_millis());
