@@ -3549,54 +3549,65 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Builds de prévia do próximo app cmux",
-    "metaTitle": "cmux NEXT — terminais, navegador e agentes em um só app para Mac",
-    "metaDescription": "O cmux NEXT reúne terminais Ghostty, um navegador Chromium com suas extensões do Chrome e seus agentes de código em um app nativo para Mac, organizado com abas verticais, abas horizontais, colunas com rolagem, telas e Espaços. Código aberto, escrito em Rust e Swift.",
+    "metaTitle": "cmux NEXT — o multiplexador open source para agentes",
+    "metaDescription": "cmux NEXT: O multiplexador open source para trabalhar com agentes. Terminais Ghostty, chats de agentes e navegadores Chromium em um só app, com o Chief coordenando tudo.",
     "description": "O cmux NEXT NIGHTLY é uma prévia da próxima versão do cmux, compilada automaticamente a partir do último commit. Ele é instalado como cmux NIGHTLY (bundle ID com.cmuxterm.app.nightly), então substitui o cmux NIGHTLY e roda ao lado do cmux. Requer um Mac com Apple silicon.",
     "download": "Baixar NEXT NIGHTLY para Mac",
     "warning": "Builds NEXT NIGHTLY podem conter bugs ou recursos incompletos. Se algo quebrar, relate no <githubLink>GitHub</githubLink> ou em <discordLink>#nightly-bugs no Discord</discordLink> e volte para a versão estável.",
     "landing": {
-      "tagline": "Seus terminais, seu navegador e seus agentes. Um só app.",
-      "subtitle": "Terminais Ghostty, um navegador Chromium com suas extensões do Chrome e chats de agentes, organizados com abas verticais, abas horizontais, painéis e telas.",
-      "proof": "Código aberto · Rust + Swift · Sem Electron",
+      "tagline": "O multiplexador open source para trabalhar com agentes.",
+      "subtitle": "Terminais Ghostty, chats de agentes e navegadores Chromium em um só app, com o Chief coordenando tudo. Abas verticais, anéis de notificação quando agentes precisam de atenção, painéis divididos e uma CLI para programabilidade.",
       "requirements": "Apple silicon · macOS 14 ou posterior · Roda junto com o cmux",
       "heroAlt": "cmux NEXT: Colunas de terminal do Ghostty em uma faixa com rolagem lateral, com grupos de workspaces coloridos na barra lateral",
       "docsLink": "Leia a documentação",
       "oneApp": {
-        "title": "Um só app",
+        "title": "Recursos",
         "items": {
-          "ghostty": {
-            "title": "Terminais Ghostty",
-            "body": "Todo terminal é Ghostty, desenhado na GPU pelo libghostty. Sua configuração, temas, fontes e atalhos do Ghostty vêm junto."
+          "chief": {
+            "title": "Chief",
+            "body": ": diga o que você quer fazer; ele inicia agentes e retorna com o resultado"
+          },
+          "agents": {
+            "title": "Chats de agentes",
+            "body": ": Claude Code, Codex, OpenCode e Pi como abas com chamadas de ferramentas e diffs"
           },
           "chromium": {
             "title": "Navegador Chromium",
-            "body": "As abas do navegador rodam Chromium, o motor sobre o qual o Chrome é feito, com DevTools (⌥⌘I) e perfis. Qualquer aba ou site pode usar WebKit no lugar."
+            "body": ": abas de navegador de verdade com suas extensões do Chrome"
           },
-          "extensions": {
-            "title": "Extensões do Chrome",
-            "body": "Instale pela Chrome Web Store: gerenciadores de senhas, bloqueadores de anúncios e ferramentas de desenvolvedor funcionam. Importe cookies do Chrome para que as abas já abram com login."
+          "browserUse": {
+            "title": "Uso do navegador",
+            "body": ": agentes controlam abas do navegador para conferir o próprio trabalho"
           },
-          "sidebar": {
-            "title": "Barra lateral e Espaços",
-            "body": "Os espaços de trabalho ficam empilhados na barra lateral, como abas de navegador. Os Espaços separam conjuntos deles, como Trabalho e Pessoal, cada um com sua cor e tema."
+          "computerUse": {
+            "title": "Uso do computador",
+            "body": ": agentes usam os outros apps do seu Mac em segundo plano"
           },
-          "layout": {
-            "title": "Layout do seu jeito",
-            "body": "Abas verticais, abas horizontais em cada painel, divisões e telas. As colunas rolam para o lado, como em um gerenciador de janelas em mosaico."
+          "columns": {
+            "title": "Colunas com rolagem",
+            "body": ": colunas no estilo Niri, telas e espaços (Spaces)"
           },
-          "agents": {
-            "title": "Chats de agentes com interface gráfica de verdade",
-            "body": "Claude Code, Codex, OpenCode e Pi rodam como abas de chat que mostram suas chamadas de ferramentas e diffs. Qualquer outro agente roda em um terminal."
+          "machines": {
+            "title": "Remoto e Cloud",
+            "body": ": workspaces nas suas próprias máquinas via SSH ou no cmux Cloud"
+          },
+          "sessions": {
+            "title": "Sempre rodando",
+            "body": ": terminais e agentes sobrevivem a saídas, atualizações e falhas"
           },
           "phone": {
-            "title": "App para iPhone (beta)",
-            "body": "Responda ao pedido de permissão de um agente pelo celular."
+            "title": "App para iPhone",
+            "body": ": responda pelo celular ao pedido de permissão de um agente"
           },
           "open": {
             "title": "Código aberto",
-            "body": "O código-fonte está no GitHub. Um app nativo escrito em Rust e Swift: sem Electron, sem Tauri."
+            "body": ": nativo em Rust + Swift, sem Electron"
           }
         }
+      },
+      "notAnOs": {
+        "title": "Um multiplexador, não um sistema operacional",
+        "body": "O cmux não substitui seu editor, seus agentes nem suas máquinas. Ele os reúne: Claude Code, Codex e os demais continuam funcionando como já funcionam, e o cmux dá a cada um um lugar, mantém tudo rodando e mostra qual precisa de você."
       },
       "layout": {
         "title": "Layout",
@@ -3724,10 +3735,6 @@
       },
       "featuresTitle": "Também no cmux NEXT",
       "features": {
-        "chief": {
-          "title": "Chief",
-          "body": "Diga o que você quer fazer. Ele inicia agentes, passa tarefas grandes para subagentes e avisa o resultado."
-        },
         "home": {
           "title": "Home",
           "body": "Uma só lista de chats para o Chief e todos os agentes, com indicadores de não lido quando algum precisa de você."
@@ -3739,10 +3746,6 @@
         "search": {
           "title": "Busque em tudo",
           "body": "⌘⇧A encontra espaços de trabalho, abas, chats de agentes, histórico do navegador e comandos anteriores."
-        },
-        "machines": {
-          "title": "Suas máquinas",
-          "body": "Rode espaços de trabalho por SSH ou em máquinas do cmux Cloud que pausam quando ociosas (cmux Pro)."
         },
         "history": {
           "title": "Leve seu histórico",
@@ -3757,7 +3760,11 @@
       "faq": {
         "whatIs": {
           "q": "O que é o cmux NEXT?",
-          "a": "A próxima versão do cmux, refeita do zero: um app nativo em Swift sobre um núcleo em Rust, com Ghostty para os terminais e Chromium para as abas do navegador. Está em prévia como NEXT NIGHTLY, se atualiza sozinho e vai se tornar o app principal do cmux."
+          "a": "O multiplexador open source para trabalhar com agentes, e a próxima versão do cmux. Um app nativo para Mac, escrito em Swift sobre um núcleo em Rust, reúne seus agentes, terminais Ghostty e abas do navegador Chromium, neste Mac, nas suas máquinas ou no cmux Cloud, com o Chief para coordená-los. Está em prévia como NEXT NIGHTLY, se atualiza sozinho e vai se tornar o app principal do cmux."
+        },
+        "os": {
+          "q": "O cmux é um sistema operacional?",
+          "a": "Não. O cmux é um app que você usa no Mac ao lado do seu editor e de todo o resto. Ele reúne o que você já usa, seus agentes, terminais, abas do navegador e máquinas, em uma só janela, e os mantém rodando em segundo plano quando a janela é fechada."
         },
         "ghostty": {
           "q": "Qual a relação entre o cmux e o Ghostty?",
@@ -3809,7 +3816,7 @@
         },
         "tmux": {
           "q": "Como ele se compara ao tmux?",
-          "a": "O cmux também é um multiplexador de terminal, com um app nativo para Mac por cima: a mesma sessão aparece no app, em uma interface de terminal (rode <code>cmux</code>) e nas suas outras máquinas. Ele mantém atalhos no estilo do tmux, como <code>splitw</code> e <code>send-keys</code> (<code>cmux help shorthands</code>). Muita gente ainda roda tmux dentro dos terminais do cmux, e isso funciona normalmente."
+          "a": "O tmux multiplexa terminais; o cmux multiplexa o trabalho com agentes: terminais, chats de agentes, abas do navegador e máquinas, com um app nativo para Mac por cima. A mesma sessão aparece no app, em uma interface de terminal (rode <code>cmux</code>) e nas suas outras máquinas. Ele mantém atalhos no estilo do tmux, como <code>splitw</code> e <code>send-keys</code> (<code>cmux help shorthands</code>). Muita gente ainda roda tmux dentro dos terminais do cmux, e isso funciona normalmente."
         },
         "skills": {
           "q": "O cmux tem skills para agentes?",

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { getTranslations } from "next-intl/server";
 import { CMUX_NEXT_DOWNLOAD_PATH } from "@/app/lib/nightly-downloads";
 import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
@@ -26,6 +26,7 @@ import { DemoSlides } from "./demo-slides";
 import { FeatureShowcases } from "./feature-showcases";
 import { UseCasesBand } from "./use-cases-band";
 import "./next-landing.css";
+import { CyclingTagline } from "./cycling-tagline";
 
 export async function generateMetadata({
   params,
@@ -62,13 +63,21 @@ export async function generateMetadata({
   };
 }
 
+// The order follows the pitch, "the open-source multiplexer for agentic
+// work": a short list of what is new in cmux NEXT (Chief, agent chats, the
+// browser and computer use, columns, machines, sessions, the iPhone app, open
+// source), why it is a multiplexer and not an OS, then the layout details,
+// notification rings and programmability; everything else is one line near
+// the bottom.
 const ONE_APP = [
-  "ghostty",
-  "chromium",
-  "extensions",
-  "sidebar",
-  "layout",
+  "chief",
   "agents",
+  "chromium",
+  "browserUse",
+  "computerUse",
+  "columns",
+  "machines",
+  "sessions",
   "phone",
   "open",
 ] as const;
@@ -88,11 +97,9 @@ const LAYOUT = [
 const RINGS = ["jump", "any", "clear"] as const;
 const PROGRAMMABLE = ["cli", "socket", "mcp", "scripts", "config"] as const;
 const MORE = [
-  "chief",
   "home",
   "floating",
   "search",
-  "machines",
   "history",
   "sidebar",
 ] as const;
@@ -112,6 +119,7 @@ const DEMOS = [
 
 const FAQ = [
   "whatIs",
+  "os",
   "ghostty",
   "browser",
   "layout",
@@ -212,9 +220,15 @@ function BrowserChipIcon() {
   );
 }
 
-function HeroSubtitle({ isEnglish, fallback }: { isEnglish: boolean; fallback: string }) {
-  if (!isEnglish) {
-    return <p className="next-subtitle text-pretty">{fallback}</p>;
+// The English subtitle as written in en.json, drawn with app-icon chips
+// beside "Ghostty", "agent chats" and "Chromium". Any other text (another
+// locale, or edited English copy) renders as plain text.
+const ENGLISH_SUBTITLE =
+  "Ghostty terminals, agent chats, and Chromium browsers in one app with Chief coordinating it all. Vertical tabs, notification rings when agents need attention, split panes, and a CLI for programmability.";
+
+function HeroSubtitle({ subtitle }: { subtitle: string }) {
+  if (subtitle !== ENGLISH_SUBTITLE) {
+    return <p className="next-subtitle text-pretty">{subtitle}</p>;
   }
   return (
     <p className="next-subtitle">
@@ -229,12 +243,7 @@ function HeroSubtitle({ isEnglish, fallback }: { isEnglish: boolean; fallback: s
           draggable={false}
         />
       </span>{" "}
-      terminals, a Chromium{" "}
-      <span className="next-chip next-chip-chromium next-chip-tilt-r" aria-hidden="true">
-        <BrowserChipIcon />
-      </span>{" "}
-      browser,
-      <br className="hidden sm:inline" /> and the agents{" "}
+      terminals, agent chats{" "}
       <span className="next-chip-stack" aria-hidden="true">
         <span className="next-chip next-chip-tilt-l">
           <ClaudeMark size={14} />
@@ -248,8 +257,13 @@ function HeroSubtitle({ isEnglish, fallback }: { isEnglish: boolean; fallback: s
         <span className="next-chip next-chip-tilt-s">
           <OpenCodeMark size={12} className="text-foreground" />
         </span>
+      </span>
+      , and Chromium{" "}
+      <span className="next-chip next-chip-chromium next-chip-tilt-r" aria-hidden="true">
+        <BrowserChipIcon />
       </span>{" "}
-      you already use, side by side.
+      browsers in one app with Chief coordinating it all. Vertical tabs, notification rings
+      when agents need attention, split panes, and a CLI for programmability.
     </p>
   );
 }
@@ -290,10 +304,17 @@ function EditorialGrid({
   );
 }
 
+/**
+ * cmux NEXT landing page, the home page of the cmux NEXT copy of the site
+ * (app/lib/next-edition.ts): the #78178 editorial layout (hero with the
+ * interactive window, feature showcases with real recordings, section bands)
+ * carrying the "open-source multiplexer for agentic work" copy.
+ */
 export default function NextLandingPage() {
   const t = useTranslations("next");
+  const locale = useLocale();
   const tagline = t("landing.tagline");
-  const isEnglish = tagline === "The workspace for coding with agents.";
+  const subtitle = t("landing.subtitle");
 
   const downloadCta = (
     <a href={CMUX_NEXT_DOWNLOAD_PATH} className="next-cta-primary">
@@ -330,14 +351,29 @@ export default function NextLandingPage() {
         {/* Editorial centered hero matched to Radius's restraint & breathing room */}
         <section className="next-hero">
           <div className="next-hero-copy">
-            <h1 className="next-h1">{tagline}</h1>
+            {/* English cycles the blank in "The open-source ___ multiplexer
+                for agentic work." through the c-words; other locales keep
+                the static tagline until they have their own word list. */}
+            <h1 className="next-h1">
+              {locale === "en" ? (
+                <CyclingTagline
+                  as="span"
+                  label={tagline}
+                  before={t("landing.taglineCycle.before")}
+                  after={t("landing.taglineCycle.after")}
+                  words={t.raw("landing.taglineCycle.words") as string[]}
+                />
+              ) : (
+                tagline
+              )}
+            </h1>
 
-            <HeroSubtitle isEnglish={isEnglish} fallback={t("landing.subtitle")} />
+            <HeroSubtitle subtitle={subtitle} />
 
             <div className="next-hero-actions">{downloadCta}</div>
 
             <p className="next-hero-meta">
-              <span className="text-foreground/85 font-medium">{t("landing.proof")}</span>
+              <span className="text-foreground/85 font-medium">{t("landing.requirements")}</span>
               {" · "}
               <Link href={nextEditionHref("/docs")} className={linkClass}>
                 {t("landing.docsLink")}
@@ -364,14 +400,25 @@ export default function NextLandingPage() {
 
         <UseCasesBand />
 
+        {/* Features: one line each. Each body carries its locale's separator
+            (": " in English), so title and body run together. */}
         <SectionBand title={t("landing.oneApp.title")}>
-          <EditorialGrid
-            items={ONE_APP.map((key) => ({
-              key,
-              title: t(`landing.oneApp.items.${key}.title`),
-              body: t(`landing.oneApp.items.${key}.body`),
-            }))}
-          />
+          <ul className="space-y-3 text-[15px]" style={{ lineHeight: 1.4 }}>
+            {ONE_APP.map((key) => (
+              <li key={key}>
+                <strong className="font-medium text-foreground">
+                  {t(`landing.oneApp.items.${key}.title`)}
+                </strong>
+                <span className="text-muted">{t(`landing.oneApp.items.${key}.body`)}</span>
+              </li>
+            ))}
+          </ul>
+        </SectionBand>
+
+        <SectionBand title={t("landing.notAnOs.title")}>
+          <p className="next-editorial-body text-[15px]" style={{ lineHeight: 1.5 }}>
+            {t("landing.notAnOs.body")}
+          </p>
         </SectionBand>
 
         <SectionBand title={t("landing.layout.title")}>
@@ -455,7 +502,7 @@ export default function NextLandingPage() {
         >
           <div className="mx-auto flex max-w-[640px] flex-col items-center text-center">
             <img
-              src="/next/icon-96.webp"
+              src="/logo.png"
               alt=""
               width={52}
               height={52}

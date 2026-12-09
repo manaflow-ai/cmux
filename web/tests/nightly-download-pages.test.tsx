@@ -14,6 +14,7 @@ for (const locale of locales) {
 let currentLocale: Locale = "en";
 
 mock.module("next-intl", () => ({
+  useLocale: () => currentLocale,
   useTranslations: (namespace: string) =>
     createTranslator({
       locale: currentLocale,
@@ -34,8 +35,10 @@ mock.module("../app/[locale]/components/site-header", () => ({
 }));
 
 // The page links into the cmux NEXT docs; next-intl's navigation needs the
-// request context, so a plain anchor stands in.
+// request context, so a plain anchor stands in (and the download button reads
+// the path).
 mock.module("../i18n/navigation", () => ({
+  usePathname: () => "/next",
   Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
     <a href={href} {...rest}>{children}</a>
   ),
@@ -60,7 +63,9 @@ describe("nightly download pages", () => {
     // never the build before the one the app offers as an update.
     expect(html).toContain('href="/api/download/next"');
     expect(html).not.toContain("releases/download/nightly-next/");
-    expect(html).toContain('src="/next/icon-96.webp"');
+    // The hero shows the normal cmux icon, not the NIGHTLY one.
+    expect(html).toContain('src="/logo.png"');
+    expect(html).not.toContain('src="/next/icon-96.webp"');
     expect(html).toContain("cmux NEXT NIGHTLY");
     expect(html).not.toContain("cmux-nightly-macos.dmg");
   });
@@ -134,8 +139,9 @@ describe("nightly download pages", () => {
     ].map((title) => html.indexOf(`>${title}<`));
     expect(order.every((index) => index > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    // The hero names the one-app pitch and its proof line before the first section.
-    for (const text of [landing.tagline, landing.proof]) {
+    // The hero names the pitch and its subhead before the first section. The
+    // English subhead is drawn with app-icon chips, so check its sentences' ends.
+    for (const text of [landing.tagline, "with Chief coordinating it all.", "a CLI for programmability."]) {
       const index = html.indexOf(text);
       expect(index).toBeGreaterThan(-1);
       expect(index).toBeLessThan(order[0]);
