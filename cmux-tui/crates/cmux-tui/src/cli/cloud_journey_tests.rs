@@ -1,3 +1,7 @@
+use std::io::{Read, Write as _};
+use std::net::TcpListener;
+use std::sync::mpsc;
+
 use super::*;
 
 fn step(name: &str, status: Status, ms: u64, detail: &str) -> Step {
@@ -314,6 +318,141 @@ fn seeded_secrets_ride_only_in_authorization_the_team_header_and_the_write_body(
     let places = cmux_egress::capture::leaks(data);
     assert_eq!(places.len(), 1, "{places:?}");
     assert!(places[0].contains("/fs/write") && places[0].ends_with(": body"), "{places:?}");
+}
+
+fn fake_client_session_server(mints: Vec<(u16, Value)>) -> (String, mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let base = origin.clone();
+    let (sender, requests) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut mint = 0;
+        for stream in listener.incoming().take(mints.len() + 1) {
+            let mut stream = stream.unwrap();
+            let mut buffer = Vec::new();
+            let mut chunk = [0_u8; 4096];
+            let request = loop {
+                let n = stream.read(&mut chunk).unwrap();
+                buffer.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&buffer).to_string();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let length = text[..end]
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length: ")
+                                .and_then(|value| value.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if buffer.len() >= end + 4 + length || n == 0 {
+                        break text;
+                    }
+                }
+            };
+            let (status, mut body) = if request.contains("/client-session ") {
+                let response = mints.get(mint).unwrap();
+                mint += 1;
+                (response.0, response.1.clone())
+            } else {
+                (200, json!({ "statusCode": 0, "stdout": "journey-ok\n", "stderr": "" }))
+            };
+            if body.pointer("/value/api_base_url") == Some(&Value::String("__ORIGIN__".into())) {
+                body["value"]["api_base_url"] = Value::String(base.clone());
+            }
+            let body = body.to_string();
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+            let _ = sender.send(request);
+        }
+    });
+    (origin, requests)
+}
+
+#[test]
+fn a_rate_limited_client_session_mint_is_retried_before_first_exec() {
+    let vm = "vm_abcdefghij0123456789";
+    let (origin, requests) = fake_client_session_server(vec![
+        (
+            429,
+            json!({ "ok": false, "error": { "code": "cloud.rate_limited", "retryable": true, "retryAfterSeconds": 0 } }),
+        ),
+        (
+            200,
+            json!({ "ok": true, "value": { "machine": vm, "vm_id": "fsvm-1", "linux_user": "cmux", "token": "session-token", "expires_at": 1_800_000_000_000_u64, "api_base_url": "__ORIGIN__", "ssh": null } }),
+        ),
+    ]);
+    let scope = Scope::new(&origin, None).unwrap();
+    let client = reqwest::Client::new();
+    let mut exec = Exec {
+        client: &client,
+        scope: &scope,
+        credential: "credential",
+        machine: scope.machine(vm).unwrap(),
+        session: None,
+        direct: false,
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let answer = runtime.block_on(exec.run("true", 1_000)).unwrap();
+    assert_eq!(answer.exit_code, 0);
+    assert_eq!(answer.stdout, "journey-ok\n");
+    let sent: Vec<_> = requests.try_iter().collect();
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    assert!(sent[0].contains("/client-session "), "{sent:?}");
+    assert!(sent[1].contains("/client-session "), "{sent:?}");
+    assert!(sent[2].contains("/exec-await "), "{sent:?}");
+}
+
+#[test]
+fn a_permanent_client_session_refusal_is_not_retried() {
+    let vm = "vm_abcdefghij0123456789";
+    let (origin, requests) = fake_client_session_server(vec![(
+        403,
+        json!({ "ok": false, "error": { "code": "auth.forbidden", "retryable": false } }),
+    )]);
+    let scope = Scope::new(&origin, None).unwrap();
+    let client = reqwest::Client::new();
+    let mut exec = Exec {
+        client: &client,
+        scope: &scope,
+        credential: "credential",
+        machine: scope.machine(vm).unwrap(),
+        session: None,
+        direct: false,
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let error = runtime.block_on(exec.run("true", 1_000)).unwrap_err();
+    assert!(error.contains("auth.forbidden"), "{error}");
+    assert_eq!(requests.try_iter().count(), 1);
+}
+
+#[test]
+fn client_session_rate_limit_retries_are_bounded() {
+    let vm = "vm_abcdefghij0123456789";
+    let refusal = json!({ "ok": false, "error": { "code": "cloud.rate_limited", "retryable": true, "retryAfterSeconds": 0 } });
+    let (origin, requests) = fake_client_session_server(vec![
+        (429, refusal.clone()),
+        (429, refusal.clone()),
+        (429, refusal),
+    ]);
+    let scope = Scope::new(&origin, None).unwrap();
+    let client = reqwest::Client::new();
+    let mut exec = Exec {
+        client: &client,
+        scope: &scope,
+        credential: "credential",
+        machine: scope.machine(vm).unwrap(),
+        session: None,
+        direct: false,
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let error = runtime.block_on(exec.run("true", 1_000)).unwrap_err();
+    assert!(error.contains("cloud.rate_limited"), "{error}");
+    assert_eq!(requests.try_iter().count(), SESSION_MINT_ATTEMPTS);
 }
 
 #[test]

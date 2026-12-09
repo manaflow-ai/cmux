@@ -94,6 +94,10 @@ pub struct MintRefusal {
     pub status: u16,
     pub code: &'static str,
     pub message: String,
+    /// Whether the API says the mint may succeed if sent again.
+    pub retryable: bool,
+    /// The API's rate-limit window, when it supplied one.
+    pub retry_after: Option<Duration>,
 }
 
 /// `POST {api}/v1/cloud/machines/{machine}/client-session` as `credential` on `machine`'s own
@@ -106,11 +110,20 @@ pub async fn mint_session(
     machine: &Machine,
     ttl: Option<u64>,
 ) -> Result<Session, MintRefusal> {
-    let refused =
-        |status: u16, code: &'static str, message: String| MintRefusal { status, code, message };
+    let refused = |status: u16,
+                   code: &'static str,
+                   message: String,
+                   retryable: bool,
+                   retry_after: Option<Duration>| MintRefusal {
+        status,
+        code,
+        message,
+        retryable,
+        retry_after,
+    };
     let url = scope
         .route(machine, "/client-session")
-        .map_err(|foreign| refused(0, "", foreign.to_string()))?;
+        .map_err(|foreign| refused(0, "", foreign.to_string(), false, None))?;
     let mut request = client
         .post(url)
         .bearer_auth(credential)
@@ -119,11 +132,12 @@ pub async fn mint_session(
     if let Some(team) = scope.team() {
         request = request.header(TEAM_HEADER, team);
     }
-    let response = request
-        .send()
-        .await
-        .map_err(|e| refused(0, "", format!("the cmux API did not answer: {}", e.without_url())))?;
+    let response = request.send().await.map_err(|e| {
+        refused(0, "", format!("the cmux API did not answer: {}", e.without_url()), true, None)
+    })?;
     let status = response.status();
+    let retry_after_header =
+        response.headers().get(reqwest::header::RETRY_AFTER).and_then(|value| value.to_str().ok());
     /// A session grant is a few hundred bytes; more is not one.
     const MINT_ANSWER_BYTES: usize = 1024 * 1024;
     let body = crate::http::bounded_json(response, MINT_ANSWER_BYTES).await.ok_or_else(|| {
@@ -131,6 +145,10 @@ pub async fn mint_session(
             status.as_u16(),
             "",
             format!("the cmux API answered {status} with no readable body"),
+            status.as_u16() == 429,
+            retry_after_header
+                .and_then(|value| value.trim().parse::<u64>().ok())
+                .map(Duration::from_secs),
         )
     })?;
     if !status.is_success() || body.get("ok") != Some(&Value::Bool(true)) {
@@ -141,14 +159,23 @@ pub async fn mint_session(
         // A credential that happens to spell a known code is still never printed.
         let code = if code.contains(credential) { "" } else { code };
         let message = format!("the cmux API refused the client session: {status} {code}");
-        return Err(refused(status.as_u16(), code, message));
+        let facts = cmux_cloud_machine::refusals::Facts::read(Some(&body), retry_after_header);
+        let handling = cmux_cloud_machine::refusals::handling(
+            status.as_u16(),
+            (!code.is_empty()).then_some(code),
+            facts.retryable,
+        );
+        let retryable = handling != cmux_cloud_machine::refusals::Handling::Final;
+        let retry_after = (handling == cmux_cloud_machine::refusals::Handling::RetryAfter)
+            .then(|| Duration::from_secs(facts.wait_s()));
+        return Err(refused(status.as_u16(), code, message, retryable, retry_after));
     }
     let session: Session = serde_json::from_value(body.get("value").cloned().unwrap_or_default())
         .map_err(|_| {
-        refused(0, "", "the cmux API's answer is not a client session".to_owned())
+        refused(0, "", "the cmux API's answer is not a client session".to_owned(), false, None)
     })?;
     checked_session(session, machine.id(), credential, scope.origin())
-        .map_err(|message| refused(0, "", message))
+        .map_err(|message| refused(0, "", message, false, None))
 }
 
 /// The session when it is for `machine`, every field this command prints is plain (no secret can
