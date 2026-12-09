@@ -35,6 +35,9 @@ struct BoundActionCatalogTests {
         // Set My Picture…, Make This Agent a Chief and Show Last Line in Sidebar (step B) bind before
         // the re-pin carries their step A rows (#50757): until then they do nothing.
         "home.setMyAvatar", "agentPane.adoptAsChief", "terminal.pinTail",
+        // Create Team… in the palette (the first-time user walkthrough, 2026-12-01) binds with its Rust row
+        // (catalog/account.rs) in the same pull request; the re-pin carries it.
+        "accounts.createTeam",
     ]
 
     @Test func everyBoundActionIsInTheCatalog() {

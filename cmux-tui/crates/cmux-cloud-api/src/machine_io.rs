@@ -156,15 +156,133 @@ pub struct Answer {
 
 #[derive(Debug)]
 pub enum Spool {
-    Bytes(std::fs::File),
-    Json(std::fs::File),
+    Bytes(SpoolFile),
+    Json(SpoolFile),
 }
 
-fn private_spool() -> std::io::Result<std::fs::File> {
-    use std::os::unix::fs::PermissionsExt as _;
-    let file = tempfile::tempfile()?;
-    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    Ok(file)
+/// Bytes a spool keeps in memory before it moves to an unnamed temporary file (mode 0600).
+/// Most reads and listings are small, so they never touch the disk: on macOS every temporary
+/// file is a create and an unlink in `$TMPDIR` that fseventsd has to process, and agents make
+/// many of these calls a second. At most 32 calls run at once (the daemon's limit), so this
+/// holds at most 256 MiB. `CMUX_CLOUD_IO_SPOOL_MEMORY_MIB` overrides it; 0 always spools to disk.
+const SPOOL_IN_MEMORY: usize = 8 * 1024 * 1024;
+
+fn spool_in_memory() -> usize {
+    static LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        std::env::var("CMUX_CLOUD_IO_SPOOL_MEMORY_MIB")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .map_or(SPOOL_IN_MEMORY, |mib| mib.saturating_mul(1024 * 1024))
+    })
+}
+
+fn private_spool() -> std::io::Result<SpoolFile> {
+    SpoolFile::new(spool_in_memory())
+}
+
+/// A read, write and seek buffer: in memory up to `max` bytes, then an unnamed private file.
+#[derive(Debug)]
+pub struct SpoolFile {
+    max: usize,
+    inner: SpoolInner,
+}
+
+#[derive(Debug)]
+enum SpoolInner {
+    Memory(std::io::Cursor<Vec<u8>>),
+    Disk(std::fs::File),
+}
+
+impl SpoolFile {
+    fn new(max: usize) -> std::io::Result<Self> {
+        let mut spool =
+            SpoolFile { max, inner: SpoolInner::Memory(std::io::Cursor::new(Vec::new())) };
+        if max == 0 {
+            spool.roll()?;
+        }
+        Ok(spool)
+    }
+
+    /// Whether the bytes moved to a temporary file.
+    pub fn is_rolled(&self) -> bool {
+        matches!(self.inner, SpoolInner::Disk(_))
+    }
+
+    fn roll(&mut self) -> std::io::Result<()> {
+        use std::io::{Seek as _, SeekFrom, Write as _};
+        use std::os::unix::fs::PermissionsExt as _;
+        let SpoolInner::Memory(cursor) = &self.inner else { return Ok(()) };
+        let mut file = tempfile::tempfile()?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        file.write_all(cursor.get_ref())?;
+        file.seek(SeekFrom::Start(cursor.position()))?;
+        self.inner = SpoolInner::Disk(file);
+        Ok(())
+    }
+
+    pub fn set_len(&mut self, len: u64) -> std::io::Result<()> {
+        match &mut self.inner {
+            SpoolInner::Memory(cursor) if len <= self.max as u64 => {
+                cursor.get_mut().resize(len as usize, 0);
+                Ok(())
+            }
+            SpoolInner::Memory(_) => {
+                self.roll()?;
+                self.set_len(len)
+            }
+            SpoolInner::Disk(file) => file.set_len(len),
+        }
+    }
+
+    /// The temporary file, once rolled (tests check its links and mode).
+    #[cfg(test)]
+    pub(crate) fn disk_file(&self) -> Option<&std::fs::File> {
+        match &self.inner {
+            SpoolInner::Disk(file) => Some(file),
+            SpoolInner::Memory(_) => None,
+        }
+    }
+}
+
+impl std::io::Read for SpoolFile {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match &mut self.inner {
+            SpoolInner::Memory(cursor) => cursor.read(buf),
+            SpoolInner::Disk(file) => file.read(buf),
+        }
+    }
+}
+
+impl std::io::Write for SpoolFile {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if let SpoolInner::Memory(cursor) = &self.inner {
+            let end = cursor.position().saturating_add(buf.len() as u64);
+            if end > self.max as u64 {
+                self.roll()?;
+            }
+        }
+        match &mut self.inner {
+            SpoolInner::Memory(cursor) => cursor.write(buf),
+            SpoolInner::Disk(file) => file.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match &mut self.inner {
+            SpoolInner::Memory(_) => Ok(()),
+            SpoolInner::Disk(file) => file.flush(),
+        }
+    }
+}
+
+impl std::io::Seek for SpoolFile {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        match &mut self.inner {
+            SpoolInner::Memory(cursor) => cursor.seek(pos),
+            SpoolInner::Disk(file) => file.seek(pos),
+        }
+    }
 }
 
 fn storage_error(error: std::io::Error) -> Direct {

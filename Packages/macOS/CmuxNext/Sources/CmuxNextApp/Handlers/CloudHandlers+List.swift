@@ -66,7 +66,7 @@ extension CloudHandlers {
         let machines: [[String: Any]] = context.services.machines.cloud.map { session in
             let machine = session.machine
             return ["machineId": session.machineID, "title": machine.title, "status": session.effectiveStatus.rawValue,
-                    "linked": session.linkHeld(), "createdBy": machine.createdBy as Any, "createdAt": machine.createdAt?.timeIntervalSince1970 as Any, "diskAllocatedMb": machine.size?.storageMb as Any,
+                    "linked": session.linkHeld(), "createdBy": machine.createdBy as Any, "createdAt": machine.createdAt?.timeIntervalSince1970 as Any, "providerRunningSince": machine.runningSince?.timeIntervalSince1970 as Any, "diskAllocatedMb": machine.size?.storageMb as Any,
                     "failure": machine.lastChangeFailure.map { ["code": $0.code, "message": $0.message] } as Any,
                     "pendingError": machine.pendingError.map { ["code": $0.code, "message": $0.text] } as Any, "disk": machine.diskFacts as Any].compacted
         }

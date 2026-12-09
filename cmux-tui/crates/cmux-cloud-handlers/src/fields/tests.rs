@@ -365,6 +365,24 @@ fn a_list_not_loaded_has_no_machines_but_keeps_creations() {
     assert_eq!(fields["account"], json!({"signed_in": true, "user": null}));
 }
 
+/// A record that exists is not a machine that runs: the row says when the provider reported it running, so a
+/// start's stages keep the two apart. A row with no such time (not running yet, paused) has no such key.
+#[test]
+fn a_listed_machine_says_when_the_provider_reported_it_running() {
+    let list: MachineList = serde_json::from_value(json!({
+        "loaded": true, "team": false, "signedIn": true,
+        "machines": [{"machineId": "vm-1", "title": "up", "status": "running", "createdAt": 1_790_000_000.0,
+                      "providerRunningSince": 1_790_000_097.7},
+                     {"machineId": "vm-2", "title": "booting", "status": "provisioning", "createdAt": 1_790_000_000.0}],
+    }))
+    .unwrap();
+    let fields = machine_list(&list);
+    assert_eq!(fields["machines"][0]["running_since_ms"], json!(1_790_000_097_700_u64));
+    assert_eq!(fields["machines"][1].get("running_since_ms"), None);
+    // It is that key's alone: when a machine was last used is read from what it was before.
+    assert_eq!(fields["machines"][0]["last_active_at"], Value::Null);
+}
+
 #[test]
 fn a_loaded_list_names_each_machine_its_target_and_owner() {
     let list: MachineList = serde_json::from_value(json!({

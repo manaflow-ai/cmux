@@ -695,7 +695,11 @@ test("when no other harness can take the chat, the composer offers no Fork to an
   const snapshot = chat(catalog, 1, { canFork: true, canHandoff: true } as Partial<Snapshot>);
   const calls = await mountChat(snapshot);
   await open();
-  expect(railTabs().map((tab) => tab.getAttribute("aria-label"))).toEqual([STARRED, "Claude Code"]);
+  // Only the chat's own harness is active; every failed-probe or uninstalled harness stays on the rail grayed out.
+  const active = railTabs()
+    .filter((tab) => tab.getAttribute("aria-label") !== STARRED && !tab.hasAttribute("data-off"))
+    .map((tab) => tab.getAttribute("aria-label"));
+  expect(active).toEqual(["Claude Code"]);
   expect(forkRows()).toEqual([]);
   expect(calls.filter((call) => call.method.startsWith("chat."))).toEqual([]);
 });
@@ -972,4 +976,37 @@ test.todo("Return on a launch-only tab reached with the arrow keys starts its ha
   expect(selectedTab()).toBe("Goose (work)");
   await press("Enter");
   expect(switched).toEqual(["goose-work"]);
+});
+
+test("a started chat still lists uninstalled and probe-failed harnesses grayed out on the rail", async () => {
+  const catalog = [
+    { id: "claude", name: "Claude Code", family: "claude", models: [{ id: "claude-opus-5-5", name: "Opus 5.5" }] },
+    { id: "codex", name: "Codex", family: "codex", models: [{ id: "gpt-6.2-sol", name: "GPT-6.2 Sol" }] },
+    {
+      id: "openclaw",
+      name: "OpenClaw",
+      family: "openclaw",
+      unavailable: "probe failed",
+      probeFailed: true,
+      models: [],
+    },
+  ] as Snapshot["catalog"];
+  await mount(2, undefined, "claude", catalog);
+  await open();
+  const names = tabNames();
+  expect(names).toContain("Claude Code");
+  expect(names).toContain("Codex");
+  expect(names).toContain("OpenClaw");
+  expect(names).toContain("OpenCode");
+  expect(names).toContain("Antigravity");
+  const tabFor = (label: string) => railTabs().find((tab) => tab.getAttribute("aria-label") === label);
+  expect(tabFor("Claude Code")?.hasAttribute("data-off")).toBe(false);
+  expect(tabFor("Codex")?.hasAttribute("data-off")).toBe(false);
+  expect(tabFor("OpenClaw")?.hasAttribute("data-off")).toBe(true);
+  expect(tabFor("OpenCode")?.hasAttribute("data-off")).toBe(true);
+  expect(tabFor("Antigravity")?.hasAttribute("data-off")).toBe(true);
+  // Clicking the probe-failed OpenClaw tab does not list stale models or hold a fork.
+  await showTab("OpenClaw");
+  expect(models()).toEqual([]);
+  expect(await heldHarness()).toBeUndefined();
 });

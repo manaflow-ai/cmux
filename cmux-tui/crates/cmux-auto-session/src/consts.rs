@@ -35,6 +35,11 @@ pub const SELF_STOP_MS: u64 = 35_000;
 /// store drops the wish and the chat stays where it is.
 pub const MOVE_MS: u64 = 120_000;
 
+/// A Cloud machine given a chat has this long to be heard from (a renewal, or an ack of the chat
+/// or of a message). After it the store gives the chat back to the laptop that stands by, or parks
+/// it, blocked `no_machine`: a machine that never came up does not keep a chat "resuming" for good.
+pub const ASSIGN_ACK_MS: u64 = 180_000;
+
 /// While a turn streams, a copy goes to the Cloud at most this often.
 pub const STREAM_COPY_MS: u64 = 5_000;
 

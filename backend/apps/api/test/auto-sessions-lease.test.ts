@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { ackAssignment, ackedInbox, close, deliver, edit, fence, keep, machineSet, openRecord, release, renew, tick, type Step } from "../src/auto-sessions/lease.ts"
-import { isDevice, isVm, LEASE_MS, MOVE_MS, PARKED, stateOf, type AutoCaller, type AutoMachine, type AutoRecord } from "../src/auto-sessions/model.ts"
+import { ASSIGN_ACK_MS, isDevice, isVm, LEASE_MS, MOVE_MS, PARKED, stateOf, type AutoCaller, type AutoMachine, type AutoRecord } from "../src/auto-sessions/model.ts"
 import { give, move as moveNow } from "../src/auto-sessions/move.ts"
 
 /** The pure rules of an Auto chat's lease (src/auto-sessions/lease.ts): no storage, no clock but the one passed in. */
@@ -44,7 +44,7 @@ describe("auto sessions: the lease rules", () => {
       else if (move === 7) r = next(r, keep(r, rand(2) === 0))
       else if (move === 8) r = rand(6) === 0 ? next(r, close(r)) : r
       else if (move === 9) r = next(r, edit(r, { title: "t", harness: "claude", device: pick(["a", "b"]) }, now))
-      else if (move === 10) r = machineSet(r, rand(4) === 0 ? OTHER : MACHINE) ?? r
+      else if (move === 10) r = machineSet(r, rand(4) === 0 ? OTHER : MACHINE, now) ?? r
       // The person moves the chat by hand, and its holder gives it.
       else if (move === 12) r = next(r, moveNow(r, pick(["cloud", "local"] as const), rand(3) === 0 ? pick([A, B]) : null, has, now))
       else if (move === 13) r = next(r, give(r, r.holder === VM ? machine : owner, r.holder === PARKED ? A : r.holder, epoch, has, now))
@@ -83,32 +83,35 @@ describe("auto sessions: the lease rules", () => {
     const early = tick({ ...fresh(), inbox: 1 }, MACHINE, LEASE_MS)!
     expect([early.holder, early.epoch, early.blocked, early.needsRun, early.parkedFrom]).toEqual([PARKED, 2, null, false, A])
     expect(deliver({ ...early, inbox: 2 }, MACHINE, LEASE_MS)).toMatchObject({ state: "queued", rec: { holder: PARKED, epoch: 2 } })
-    expect(machineSet(early, MACHINE)).toBeNull()
+    expect(machineSet(early, MACHINE, 0)).toBeNull()
     expect(renew(early, owner, { holder: A, epoch: 1, needsRun: false, standby: false }, LEASE_MS + 1)).toMatchObject({ out: { role: "holder" }, rec: { holder: A, epoch: 3, inbox: 1, inboxAcked: 0 } })
     expect(release({ ...fresh(), inbox: 1 }, owner, A, 1, MACHINE, 1)).toMatchObject({ rec: { holder: PARKED, epoch: 2, blocked: null, parkedFrom: A } })
     expect(release({ ...fresh(), inbox: 1, snapshot: 1 }, owner, A, 1, MACHINE, 1)).toMatchObject({ rec: { holder: VM, epoch: 2, assignment: "takeover" } })
     const blocked = tick({ ...fresh(), needsRun: true }, null, LEASE_MS)!
     expect([blocked.holder, blocked.epoch, blocked.blocked, blocked.needsRun]).toEqual([PARKED, 2, "no_machine", true])
-    expect(machineSet(blocked, MACHINE)).toMatchObject({ holder: VM, epoch: 3, assignment: "takeover", blocked: null })
-    expect(machineSet(idle, MACHINE)).toBeNull()
+    expect(machineSet(blocked, MACHINE, 0)).toMatchObject({ holder: VM, epoch: 3, assignment: "takeover", blocked: null })
+    expect(machineSet(idle, MACHINE, 0)).toBeNull()
     expect(tick(fresh(), MACHINE, LEASE_MS - 1)).toBeNull()
-    expect(tick(busy, MACHINE, 10 * LEASE_MS)).toBeNull()
+    // A machine given the chat has ASSIGN_ACK_MS to be heard from. Past it the chat goes back: to a laptop that stands
+    // by, else parked, as here, saying why and no longer kept in the Cloud, so no lease sends it straight back.
+    expect(tick(busy, MACHINE, busy.assignedAt + ASSIGN_ACK_MS - 1)).toBeNull()
+    expect(tick(busy, MACHINE, busy.assignedAt + ASSIGN_ACK_MS)).toMatchObject({ holder: PARKED, epoch: 3, blocked: "no_machine", keepInCloud: false, needsRun: true, assignment: null })
     // A chat given to a machine that never picked it up goes to the machine the owner sets next; one a machine
     // picked up stays with it.
-    expect(machineSet(busy, OTHER)).toMatchObject({ holder: "vm:vm_2", epoch: 3, assignment: "takeover", machine: "vm_2", needsRun: true })
-    expect(machineSet({ ...busy, assignment: "create" }, OTHER)).toMatchObject({ holder: "vm:vm_2", epoch: 3, assignment: "create" })
+    expect(machineSet(busy, OTHER, 0)).toMatchObject({ holder: "vm:vm_2", epoch: 3, assignment: "takeover", machine: "vm_2", needsRun: true })
+    expect(machineSet({ ...busy, assignment: "create" }, OTHER, 0)).toMatchObject({ holder: "vm:vm_2", epoch: 3, assignment: "create" })
     // A machine that was heard from since (a renewal, or a message it acked into its own log) keeps the chat:
     // moving it would give the next machine an inbox without that message.
-    expect(machineSet({ ...busy, leaseExpiresAt: LEASE_MS }, OTHER)).toBeNull()
+    expect(machineSet({ ...busy, leaseExpiresAt: LEASE_MS }, OTHER, 0)).toBeNull()
     const took = ackedInbox({ ...busy, inbox: 1 }, 1, 7)!
     expect([took.inboxAcked, took.leaseExpiresAt]).toEqual([1, 7 + LEASE_MS])
-    expect(machineSet(took, OTHER)).toBeNull()
+    expect(machineSet(took, OTHER, 0)).toBeNull()
     expect(ackedInbox(took, 1, 9)).toBeNull()
     // A laptop's ack moves no lease, and an ack past the newest message is one of the newest.
     expect(ackedInbox({ ...fresh(), inbox: 2 }, 9, 7)).toMatchObject({ inboxAcked: 2, leaseExpiresAt: LEASE_MS })
-    expect(machineSet(busy, MACHINE)).toBeNull()
-    expect(machineSet({ ...busy, assignment: null }, OTHER)).toBeNull()
-    expect(machineSet({ ...busy, assignment: "deliver" }, OTHER)).toBeNull()
+    expect(machineSet(busy, MACHINE, 0)).toBeNull()
+    expect(machineSet({ ...busy, assignment: null }, OTHER, 0)).toBeNull()
+    expect(machineSet({ ...busy, assignment: "deliver" }, OTHER, 0)).toBeNull()
   })
 
   it("a laptop given the chat owes an import until its own snapshot; Auto off waits, and its lapsed lease parks the chat as the Cloud's", () => {

@@ -53,8 +53,8 @@ extension AgentPaneCloudMachines {
         open = { [weak services] id in wake.input(machine: id); return services.map { Self.perform("cloudOpenMachine", on: id, services: $0) { _ in true } } ?? false }
         resume = { [weak services] id in services.map { Self.perform("cloudResumeMachine", on: id, services: $0) { $0.effectiveStatus == .paused } } ?? false }
         pause = { [weak services] id in services.map { Self.perform("cloudPauseMachine", on: id, services: $0) { $0.effectiveStatus == .running } } ?? false }
-        // Kill Machine is destructive: as the person's own run, the registry shows its confirmation sheet first.
-        delete = { [weak services] id in services.map { Self.perform("cloudKillMachine", on: id, services: $0) { $0.effectiveStatus != .deleting } } ?? false }
+        // Kill Machine is destructive: the registry confirms it first. Any state, `deleting` too (a stalled delete's retry).
+        delete = { [weak services] id in services.map { Self.perform("cloudKillMachine", on: id, services: $0) { _ in true } } ?? false }
         // The rule (which machine a typing hint resumes, and the pause after a failed resume) is Rust's:
         // `cloud_handler_prewarm` (cmux-cloud-handlers `decide::prewarm`). This keeps the clock of each failure.
         let failures = AgentPaneCloudPrewarmFailures()

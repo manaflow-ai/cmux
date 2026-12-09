@@ -293,3 +293,16 @@ fn another_agents_message_steps_as_its_sender_and_first_line_never_its_envelope(
         TurnInfo::prompted("acpmux-cli#7", "Run the guard\n  tests", "t5", "p5", Control::Local);
     assert_eq!(step(&t), "Run the guard tests");
 }
+
+/// Leo, 2026-11-30, on "Paused after an error: the agent showed no sign of work for 10m": a turn
+/// acpmux ended as stalled (`stalled_turn.rs`) goes on by itself, so its tab shows no failure.
+#[test]
+fn a_stalled_end_marks_no_failure_on_the_tab() {
+    use super::status_indicator;
+    let mut s = json!({"status": "ready", "turnCount": 1, "updatedAt": 9,
+                       "lastTurn": {"status": "failed", "endedAt": 6, "errorText": "boom"}});
+    assert_eq!(status_indicator(&s), Some("failed"));
+    s["lastTurn"]["detail"] = json!("stalled");
+    assert_ne!(status_indicator(&s), Some("failed"));
+    assert_ne!(lane(&s)["state"], "failed");
+}

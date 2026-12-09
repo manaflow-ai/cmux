@@ -440,6 +440,7 @@ cloud.agentMemory.follow
 cloud.agentsStartWithoutAsking
 cloud.autoCloud
 cloud.defaultImage
+cloud.defaultMachineSize
 cloud.newWorkspaceFolder
 cloud.newWorkspacesInCloud
 cloud.turnCheckpoints

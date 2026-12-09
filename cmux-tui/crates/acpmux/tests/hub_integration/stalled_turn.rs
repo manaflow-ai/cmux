@@ -396,3 +396,34 @@ async fn a_sleep_while_idle_is_no_notice_in_the_next_turn() {
     assert!(notices.is_empty(), "the sleep before the turn was told in the turn: {notices:?}");
     assert_eq!(hub.resume_count(), 1, "the sleep was not seen at all");
 }
+
+/// Leo, 2026-11-30, on "Paused after an error: the agent showed no sign of work for 10m": "I don't
+/// think we should do this, or at least we don't need to show this message". A turn whose agent
+/// went quiet for good ends `stalled`, but nothing waits for the person: no paused queue (the
+/// banner's source), and the turn goes on by itself once, as after an agent that died.
+#[tokio::test]
+async fn a_stalled_turn_goes_on_by_itself_once_and_pauses_nothing() {
+    let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
+    let clock = acpmux::clock::ManualClock::new();
+    hub.set_clock(clock.clone());
+    hub.set_idle_child(None);
+    hub.config.write().await.stalled_turn_end_ms = Some(60_000);
+    // A long first wait: the test reads the scheduled continuation, not its turn.
+    hub.config.write().await.auto_resume_delays_ms = Some(vec![600_000, 600_000]);
+    let id = new_session(&mut c, "stall-recovers").await;
+    start(&mut c, &id, "hang", "working").await;
+    c.request(method::MUX_DETACH, json!({"sessionId": id})).await.unwrap();
+
+    clock.advance(Duration::from_secs(61));
+    let ended = until_results(&hub, &id, 1).await;
+    assert_eq!(ended[0]["detail"], "stalled", "{ended:?}");
+    until_event(&hub, &id, |e| e.kind == "auto_resume_scheduled").await;
+    let events = hub.events(&id, 0, 10_000).unwrap();
+    let scheduled = find(&events, "auto_resume_scheduled");
+    assert_eq!(scheduled[0].msg["reason"], "agent_exited", "{:?}", scheduled[0].msg);
+    // Once, whatever the configured attempts.
+    assert_eq!(scheduled[0].msg["of"], 1, "{:?}", scheduled[0].msg);
+    assert!(find(&events, "queue_paused").is_empty(), "a stalled end paused the queue");
+    let summary = hub.session_summary(&hub.resolve("stall-recovers").unwrap());
+    assert_ne!(summary["queuePaused"], true, "{summary}");
+}

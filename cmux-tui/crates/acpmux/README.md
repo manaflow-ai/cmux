@@ -565,8 +565,14 @@ turn's count and start come from its log) ends as failed, `turn_result` `detail`
 with `stalledMs` and `errorSource` `acpmux`. The agent gets the cancel and the turn ends even
 if it never answers. Only a turn nobody holds: no client that shows the chat, no permission or
 secret waiting, and its recorded owner (a sub-session's parent, the session a `spawnedBy` tag
-names) not running or waiting. The chat stays open and its idle agent exits as any unused one
-does; the next prompt resumes it.
+names) not running or waiting. A turn whose model never answered its prompt is cut sooner: after
+10 min when its harness never began the model request, after 40 min of total silence when it did
+(Claude's `requesting` status; every retry of the request, Claude's or Codex's, starts the count
+again, so a harness waiting on a slow or retrying provider is never cut). The chat stays open, its
+queue is not paused, its agent restarts at its next quiet gap, and the turn goes on by itself once
+(the `autoResumeDelaysMs` loop's first wait, reason `agent_exited`; a chat whose goal is open keeps
+the whole loop). Clients draw a stalled end as a stop, with no error card, paused queue or failed
+tab mark.
 Files dropped into a chat (`_acpmux/file_put`, under `<home>/uploads/<session>/`) are
 deleted with the chat (`_acpmux/kill` with purge) and once older than `uploadsMaxAgeDays`
 (default 30; 0 keeps them), checked at the daemon's start and daily.

@@ -63,6 +63,7 @@ import {
   type AccountsRun,
   type AllotmentSet,
   type AllotmentView,
+  type BillingSummary,
   type AccountsState,
   type AgentsRun,
   type AgentsState,
@@ -70,7 +71,6 @@ import {
   type ChannelsState,
   type CloudEnvironmentsRun,
   type CloudEnvironmentsState,
-  type CloudPlanLimits,
   type LibraryListing,
   type LibraryRun,
   type SharesState,
@@ -137,6 +137,7 @@ import {
   type CreatedToken,
   type DeveloperTokensRun,
   type DeveloperTokensState,
+  type CloudPlanLimits,
 } from "./ops";
 
 /** One Settings > Agents > Worktree Setup project: folder, name, saved recipe. */
@@ -1213,6 +1214,12 @@ export class SettingsStore {
     if (verb !== "status") await this.request("cmux.settings.customize.run", { verb });
     const reply = await this.request("cmux.settings.customize.run", { verb: "status" });
     return reply.ok ? (reply.value?.try_on ?? null) : null;
+  }
+
+  /** Settings > Accounts > Billing: the plan and this period's meters; the refusal when the host
+   * has no Billing part, the switch is off or the read failed. */
+  async billingSummary(): Promise<Reply<BillingSummary>> {
+    return this.request("cmux.settings.billing.summary", {});
   }
 
   /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits; null when unavailable. */
