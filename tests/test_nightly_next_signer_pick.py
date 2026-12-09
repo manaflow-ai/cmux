@@ -323,6 +323,28 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(len(api.paths), 4, api.paths)
         self.assertFalse(any("/runs/500/" in p or "/runs/4/" in p for p in api.paths), api.paths)
 
+    def test_live_sibling_job_overrides_an_idle_census(self):
+        """cmux#77194: a sign variant that started after the census on a sibling runner holds the Mac."""
+        runners = [runner("cmux32-glaeda"), runner("cmux32-glaeda-1"), runner("cmux15-glaeda")]
+        retry = loop_run(1, event="workflow_dispatch", title="Retry nightly-next (2 of 2)")
+        variant = {"name": "sign-live-code-variant", "runner_name": "cmux32-glaeda-1"}
+        with mock.patch.object(pick_mod, "HOSTS", ("cmux32", "cmux15")):
+            for status, primary, hedge_host in (("in_progress", "cmux15", ""),
+                                                ("completed", "cmux32", "cmux15"),
+                                                ("queued", "cmux32", "cmux15")):
+                with self.subTest(status=status):
+                    api = Api([retry], {1: [dict(variant, status=status)]})
+                    chosen, hedge = pick_mod.evaluate_all(env(runners), api, now=NOW)
+                    self.assertEqual(chosen[0], primary, chosen[2])
+                    self.assertEqual(hedge[0], hedge_host, hedge[2])
+                    self.assertEqual(len(api.paths), 2, api.paths)
+
+    def test_active_unlisted_sibling_is_not_a_free_hedge(self):
+        job = {"name": "sign-live-code-variant", "status": "in_progress",
+               "runner_name": "ultra1-glaeda-new"}
+        host, pin, why = pick_mod.hedge(fleet(), [job], "cmux15")
+        self.assertEqual((host, pin), ("", ""), why)
+
     def test_a_pick_whose_build_job_is_not_listed_yet_claims_its_host(self):
         """2026-11-29: the picks of runs 46240410133 and 46240936075 ran 6 s apart; both saw no nightly-next-one,
         both took cmux15, and the second build waited 32 min in nightly-next-one-push-cmux15 while ultra1 was

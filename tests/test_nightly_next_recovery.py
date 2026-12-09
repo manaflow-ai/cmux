@@ -477,16 +477,18 @@ class FailureIssueTests(unittest.TestCase):
     # a run-scoped run of the rest of the tail (nightly_next_post_publish), which reads the published build from
     # published-build (cross_run, run_tail). Each run has its own report and close jobs: the issue opens if either
     # reports and closes if either closes.
-    PUSH_JOBS = ("decide", "build-nightly-ghostty-cli-helper", "build-nightly-app", "build-nightly-remote-daemon",
+    PUSH_JOBS = ("runner-preflight", "decide", "build-nightly-ghostty-cli-helper", "build-nightly-app", "build-nightly-remote-daemon",
                  "resolve-nightly-cmux-tui-client", "prepare-nightly-variant", "build-sign-notarize-nightly",
                  "verify-signed-nightly", "verify-final-dmg-nightly", "verify-recovered-nightly-next",
-                 "republish-nightly-next", "publish-nightly", "publish-nightly-next-github", "dispatch-published-in")
+                 "republish-nightly-next", "publish-nightly", "publish-nightly-next-github", "dispatch-published-in",
+                 "nightly-next-variant-from-r2")
     TAIL_JOBS = ("published-build", "generate-nightly-deltas", "republish-nightly-deltas", "sign-release-notes",
                  "publish-release-notes")
 
     def publication(self, source, **results):
         outcome = dict.fromkeys(self.PUSH_JOBS + self.TAIL_JOBS, "success")
         outcome["republish-nightly-next"] = "skipped"
+        outcome["nightly-next-variant-from-r2"] = "skipped"
         if source == "own":
             outcome["verify-recovered-nightly-next"] = "skipped"
         if source == "recovered":
@@ -523,6 +525,20 @@ class FailureIssueTests(unittest.TestCase):
             reports |= job_runs("report-nightly-failure", tail, {"published-build": record})
             closes |= job_runs("close-nightly-failure-issue", tail, {"published-build": record})
         return reports, closes
+
+    def test_preflight_failure_owns_its_incident(self):
+        if "runner-preflight" not in workflow()["jobs"]["report-nightly-failure"]["needs"]:
+            self.assertEqual(workflow()["jobs"]["decide"]["needs"], "runner-preflight")
+            return
+        self.assertEqual(self.publication("own", **{"runner-preflight": "failure", "publish-nightly": "skipped"}),
+                         (False, False))
+
+    def test_compatibility_artifact_failure_reaches_the_incident(self):
+        jobs = workflow()["jobs"]
+        if "nightly-next-variant-from-r2" in jobs["published-build"]["needs"]:
+            self.assertNotIn("nightly-next-one", jobs["publish-nightly-next-github"]["needs"])
+            return
+        self.assertEqual(self.publication("own", **{"nightly-next-variant-from-r2": "failure"}), (True, False))
 
     def test_a_loop_run_dispatches_its_tail_and_closes_only_there(self):
         # The loop run never closes the issue itself: its notes and deltas run in the dispatched run.

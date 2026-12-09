@@ -129,11 +129,45 @@ exit 0
             write_stub(stubs, "sudo", 'shift; exec "$@"\n')
             write_stub(stubs, "id", 'echo 0\n')
             write_stub(stubs, "sleep", "exit 0\n")
+            write_stub(stubs, "dpkg-query", "exit 1\n")  # nothing installed: never the host's own packages
             write_stub(stubs, "dpkg", "exit 0\n")  # never the host's own dpkg
             env = {**os.environ, "PATH": f"{stubs}:/usr/bin:/bin", "APT_RETRY_PAUSE_S": "0"}
             result = subprocess.run(["bash", str(SCRIPT), "-y", "python3"], env=env, text=True,
                                     capture_output=True, check=False, stdin=subprocess.DEVNULL)
             return result.returncode, int(state.read_text()), installs.read_text()
+
+    def run_rootless(self, installed: bool, *args: str) -> tuple[int, str, str]:
+        """2026-12-09: the owned elastic runners have no passwordless sudo. Returns (exit, apt-get calls, stderr)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stubs = Path(tmp) / "bin"
+            stubs.mkdir()
+            calls = Path(tmp) / "calls"
+            calls.write_text("", encoding="utf-8")
+            write_stub(stubs, "apt-get", f'echo "$*" >> {calls}\n')
+            write_stub(stubs, "sudo", 'echo "sudo: a password is required" >&2; exit 1\n')
+            write_stub(stubs, "id", '[ "$1" = -u ] && echo 1000 || echo runner\n')
+            write_stub(stubs, "sleep", "exit 0\n")
+            write_stub(stubs, "dpkg", "exit 0\n")
+            write_stub(stubs, "dpkg-query", 'printf "ii "\n' if installed else "exit 1\n")
+            env = {**os.environ, "PATH": f"{stubs}:/usr/bin:/bin", "APT_RETRY_PAUSE_S": "0"}
+            result = subprocess.run(["bash", str(SCRIPT), *args], env=env, text=True, capture_output=True,
+                                    check=False, stdin=subprocess.DEVNULL)
+            return result.returncode, calls.read_text(), result.stderr
+
+    def test_installed_packages_need_no_root(self) -> None:
+        code, calls, err = self.run_rootless(True, "-y", "-qq", "--no-install-recommends", "python3", "zlib1g-dev")
+        self.assertEqual((code, calls), (0, ""), err)
+        self.assertNotIn("password", err)
+
+    def test_a_missing_package_without_root_fails_once_naming_the_runner(self) -> None:
+        code, calls, err = self.run_rootless(False, "-y", "python3")
+        self.assertEqual((code, calls), (1, ""), err)
+        self.assertIn("no passwordless sudo", err)
+        self.assertEqual(err.count("password is required"), 0, err)
+
+    def test_a_version_pin_is_never_taken_as_installed(self) -> None:
+        code, _, err = self.run_rootless(True, "-y", "python3=3.12.3-0ubuntu1")
+        self.assertEqual(code, 1, err)
 
     def test_clean_run_updates_and_installs_once(self) -> None:
         rc, updates, installs = self.run_script([])
@@ -180,6 +214,7 @@ exit 0
 """)
             write_stub(stubs, "id", "echo 0\n")
             write_stub(stubs, "sleep", "exit 0\n")
+            write_stub(stubs, "dpkg-query", "exit 1\n")  # nothing installed: never the host's own packages
             write_stub(stubs, "dpkg", "exit 0\n")
             env = {**os.environ, "PATH": f"{stubs}:/usr/bin:/bin", "APT_RETRY_PAUSE_S": "0", "APT_RETRY_UPDATE_S": "2",
                    "APT_RETRY_SOURCES_DIR": str(apt), "APT_RETRY_MIRRORS": mirrors}
@@ -251,6 +286,7 @@ fi
 exit 0
 """)
             # dpkg --configure -a finishes the pending run, except the first FAILURES times (cut by its own deadline).
+            write_stub(stubs, "dpkg-query", "exit 1\n")  # nothing installed: never the host's own packages
             write_stub(stubs, "dpkg", f"""
 echo "$*" >> {configures}
 (( $(wc -l < {configures}) <= {configure_failures} )) && exit 124
