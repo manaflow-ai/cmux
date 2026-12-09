@@ -399,3 +399,58 @@ fn list_snapshot_memory() {
     }
     mux.shutdown();
 }
+
+/// A whole-tree reply to a connection that reads snapshot pages stays under the frame cap: past
+/// it, `too_large` with no rows; under it, the tree as before. A connection that did not declare
+/// the capability (the Mac app, the CLI, an older phone) is never capped.
+#[test]
+fn a_whole_tree_reply_past_the_cap_is_too_large_only_for_a_client_that_pages() {
+    let (mux, _) = session("snapshot-whole-cap", 40);
+    let whole = run(&mux, json!({"cmd": "list-workspaces"}));
+    let bytes = whole.to_string().len();
+    let capped = crate::server::cmd_workspaces::cap_whole_list_reply_at(whole.clone(), bytes / 2);
+    assert_eq!(capped["too_large"], json!(true), "{capped}");
+    assert_eq!(capped["total"], json!(40));
+    assert_eq!(capped["workspaces"], json!([]), "{capped}");
+    assert!(capped.to_string().len() < 256);
+    let fits = crate::server::cmd_workspaces::cap_whole_list_reply_at(whole.clone(), bytes + 1);
+    assert_eq!(fits, whole);
+    assert!(
+        crate::server::cmd_workspaces::LIST_WORKSPACES_WHOLE_REPLY_BYTES < 4 * 1024 * 1024,
+        "under the frame cap"
+    );
+
+    // Dispatch: a capped connection's small whole tree, `known` and `since` forms pass as they are.
+    let (writer, _) = captured_writer();
+    writer.set_whole_list_capped(true);
+    let listed = run_on(&mux, &writer, json!({"cmd": "list-workspaces"}));
+    assert_eq!(rows(&listed).len(), 40);
+    let since =
+        run_on(&mux, &writer, json!({"cmd": "list-workspaces", "since": {"epoch": "", "seq": 0}}));
+    assert_eq!(rows(&since).len(), 40);
+    mux.shutdown();
+}
+
+/// `set-client-info` with `list-workspaces-snapshot-v1` caps the connection's whole-tree replies;
+/// without it they are not capped.
+#[test]
+fn declaring_the_snapshot_capability_caps_the_connections_whole_tree() {
+    let mux = Mux::new_for_test("snapshot-cap-declared", SurfaceOptions::default());
+    for (capabilities, capped) in [
+        (json!(["list-workspaces-slim-v1", LIST_WORKSPACES_SNAPSHOT_CAPABILITY]), true),
+        (json!(["list-workspaces-slim-v1"]), false),
+    ] {
+        let (writer, _) = captured_writer();
+        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+        let command: Command = serde_json::from_value(json!({
+            "cmd": "set-client-info", "name": "iPhone", "kind": "ios", "capabilities": capabilities,
+        }))
+        .unwrap();
+        handle_command(&mux, client, command, &writer).unwrap();
+        assert_eq!(writer.whole_list_capped(), capped, "{capabilities}");
+    }
+    mux.shutdown();
+}
+
+#[path = "list_workspaces_snapshot_matrix_tests.rs"]
+mod list_workspaces_snapshot_matrix_tests;

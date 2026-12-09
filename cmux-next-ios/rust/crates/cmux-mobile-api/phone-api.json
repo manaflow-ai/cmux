@@ -23390,6 +23390,11 @@
           "type": "integer",
           "x-since": 9
         },
+        "too_large": {
+          "description": "True when a request without limit, from a connection that declared list-workspaces-snapshot-v1, would answer a whole tree past the frame cap: workspaces is empty; read the list as snapshot pages.",
+          "type": "boolean",
+          "x-capability": "list-workspaces-snapshot-v1"
+        },
         "total": {
           "description": "With limit: the number of workspaces in the session.",
           "format": "uint64",

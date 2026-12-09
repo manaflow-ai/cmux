@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "4108f0e67cd99b72a3cfb0438a52910b363ac47f8003c73d846ebc5a162fd17b";
+inline constexpr std::string_view kProtocolIrSha256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -6829,6 +6829,7 @@ struct Tree {
     std::optional<std::string> snapshot{};
     std::optional<bool> snapshot_expired{};
     std::optional<std::uint64_t> terminal_revision{};
+    std::optional<bool> too_large{};
     std::optional<std::uint64_t> total{};
     std::optional<std::string> tree_revision{};
     std::optional<bool> unchanged{};

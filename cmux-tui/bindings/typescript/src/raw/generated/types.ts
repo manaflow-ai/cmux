@@ -2086,6 +2086,7 @@ export type Tree = {
   "snapshot"?: string;
   "snapshot_expired"?: boolean;
   "terminal_revision"?: bigint;
+  "too_large"?: boolean;
   "total"?: bigint;
   "tree_revision"?: string;
   "unchanged"?: boolean;

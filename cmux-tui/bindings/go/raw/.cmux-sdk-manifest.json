@@ -12,22 +12,22 @@
     },
     {
       "path": "generated_metadata.go",
-      "sha256": "1260dbc21a457dfb726fd6622e4691224b4740c46bca498173d1157d0fd07100",
+      "sha256": "9e5ddd71d74a1622bff16a70c007eef669396a3e686d460bfb61f73c1d7c31ee",
       "size": 142047
     },
     {
       "path": "generated_presence_test.go",
-      "sha256": "9335e4d3d385fa85335f46d75473c8195aa60390a750b8d3e653b94ee7391e1a",
-      "size": 3255803
+      "sha256": "b91bab7346bb4737675f3f3865a709bab1237795e21a68db82dcd851ae3c2871",
+      "size": 3256603
     },
     {
       "path": "generated_types.go",
-      "sha256": "ab828dcccb39c292a73d0f5e77849e8cf2f77f36ab9b8ca44a9f73ea57970391",
-      "size": 700977
+      "sha256": "e6904d30f66c21ff7d8316c01c52c448f3c91d2c51b7da29e87cd2a34f795ab2",
+      "size": 701300
     }
   ],
   "format": 1,
-  "ir_sha256": "4108f0e67cd99b72a3cfb0438a52910b363ac47f8003c73d846ebc5a162fd17b",
+  "ir_sha256": "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b",
   "language": "go",
   "mux_protocol": 12,
   "schema_version": 2

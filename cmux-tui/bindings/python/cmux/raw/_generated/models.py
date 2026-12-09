@@ -2672,6 +2672,7 @@ class Tree:
     snapshot: Union[str, MissingType] = field(default=MISSING)
     snapshot_expired: Union[bool, MissingType] = field(default=MISSING)
     terminal_revision: Union[int, MissingType] = field(default=MISSING)
+    too_large: Union[bool, MissingType] = field(default=MISSING)
     total: Union[int, MissingType] = field(default=MISSING)
     tree_revision: Union[str, MissingType] = field(default=MISSING)
     unchanged: Union[bool, MissingType] = field(default=MISSING)

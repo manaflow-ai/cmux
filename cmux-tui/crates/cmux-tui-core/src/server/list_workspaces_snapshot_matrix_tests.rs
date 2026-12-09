@@ -1,0 +1,435 @@
+//! The volatility matrix of `list-workspaces-snapshot-v1`: a batch of changes lands exactly
+//! between page k and page k+1 of a whole-list read (after the first page, in the middle, before
+//! the last), for each kind of change the Mac makes while a phone reads its list. Each read is
+//! done twice: as live-cursor pages (`after` over the tree as it is now, the read before snapshots:
+//! the control), and as snapshot pages plus the `since` catch-up the phone sends after them.
+//!
+//! Every cell counts, against the Mac's list after the read: rows missing that existed before the
+//! read and still exist (gaps), rows read twice (duplicates), rows out of the Mac's order (the rows
+//! off its longest in-order run), rows closed or holding older values (stale), and whether the list
+//! is the Mac's, row for row (mismatch). The snapshot path must be zero in every cell; the control
+//! shows what the snapshot removes (the phone's old path also replays the events it received while
+//! it read, which this daemon-side control does not; the phone's own matrix covers that).
+//!
+//! `CMUX_LIST_MATRIX_WORKSPACES` sets the list size (default 600; Aziz's Mac holds about 3,500).
+//! The table prints as `LIST-MATRIX` lines.
+
+use super::*;
+use crate::workspace_registry::WorkspaceMutation;
+
+/// When the batch lands: after which page (0-based) of `pages`.
+#[derive(Clone, Copy, Debug)]
+enum Point {
+    AfterFirst,
+    Middle,
+    BeforeLast,
+}
+
+impl Point {
+    const ALL: [Point; 3] = [Point::AfterFirst, Point::Middle, Point::BeforeLast];
+
+    fn page(self, pages: usize) -> usize {
+        match self {
+            Point::AfterFirst => 0,
+            Point::Middle => pages / 2 - 1,
+            Point::BeforeLast => pages - 2,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Point::AfterFirst => "after page 1",
+            Point::Middle => "middle",
+            Point::BeforeLast => "before last",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Change {
+    FarReorder,
+    CloseDelivered,
+    CloseUndelivered,
+    BulkCreate,
+    ResizingRenames,
+    TabPinsAndAttention,
+    GroupMoves,
+    Mixed,
+}
+
+impl Change {
+    const ALL: [Change; 8] = [
+        Change::FarReorder,
+        Change::CloseDelivered,
+        Change::CloseUndelivered,
+        Change::BulkCreate,
+        Change::ResizingRenames,
+        Change::TabPinsAndAttention,
+        Change::GroupMoves,
+        Change::Mixed,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Change::FarReorder => "far reorders",
+            Change::CloseDelivered => "close 500 delivered",
+            Change::CloseUndelivered => "close 500 undelivered",
+            Change::BulkCreate => "create 200",
+            Change::ResizingRenames => "500 resizing renames",
+            Change::TabPinsAndAttention => "tab pins + Needs You",
+            Change::GroupMoves => "group moves",
+            Change::Mixed => "mixed",
+        }
+    }
+}
+
+/// The Mac the matrix reads: `count` workspaces, every `TABBED`-th with a terminal tab (for pins
+/// and attention marks), two groups holding some of them.
+struct Mac {
+    mux: Arc<Mux>,
+    tabs: Vec<SurfaceId>,
+}
+
+const TABBED: usize = 50;
+
+fn mac(name: &str, count: usize) -> Mac {
+    let mux = Mux::new_for_test(name, SurfaceOptions::default());
+    let mut tabs = Vec::new();
+    for index in 0..count {
+        if index % TABBED == 0 {
+            let surface = mux.new_workspace(Some(format!("w{index}")), Some((80, 24))).unwrap();
+            tabs.push(surface.id);
+        } else {
+            mux.create_empty_workspace(Some(format!("w{index}")), None, None).unwrap();
+        }
+    }
+    for group in ["build", "review"] {
+        mux.create_workspace_group(Some(group.into()), group.into(), None, false, None).unwrap();
+    }
+    let keys = keys(&mux);
+    for (index, key) in keys.iter().enumerate() {
+        let group = match index % 10 {
+            3 => "build",
+            7 => "review",
+            _ => continue,
+        };
+        move_to_group(&mux, key, Some(group));
+    }
+    // Half of the tabs start marked: the batch clears some and marks others.
+    for (index, tab) in tabs.iter().enumerate() {
+        if index % 2 == 0 {
+            set_attention(&mux, *tab, true);
+        }
+    }
+    Mac { mux, tabs }
+}
+
+fn keys(mux: &Mux) -> Vec<String> {
+    mux.with_state(|state| state.workspaces.iter().map(|ws| ws.key.clone()).collect())
+}
+
+fn ids_now(mux: &Mux) -> Vec<WorkspaceId> {
+    mux.with_state(|state| state.workspaces.iter().map(|ws| ws.id).collect())
+}
+
+fn move_to_group(mux: &Mux, key: &str, group: Option<&str>) {
+    mux.move_workspace_to_group(
+        None,
+        Some(key),
+        group.map(str::to_string),
+        None,
+        None,
+        None,
+        &WorkspaceMutation::daemon_local("list-matrix"),
+    )
+    .unwrap();
+}
+
+fn set_attention(mux: &Arc<Mux>, surface: SurfaceId, on: bool) {
+    let tab = mux.with_state(|state| state.resource_indexes.tab_ids[&surface].to_string());
+    let request = json!({
+        "protocol": "cmux.protocol/2",
+        "type": "request",
+        "id": format!("attention-{tab}-{on}"),
+        "operation": "tab.update",
+        "params": {"machine": "current", "session": "current", "tab": tab,
+                   "attention": if on { json!("Approve the plan") } else { Value::Null }},
+        "idempotency_key": crate::workspace_registry::new_uuid_v4(),
+    });
+    let reply = crate::resource_router::handle_resource_message(mux, &request.to_string()).unwrap();
+    assert_eq!(reply["ok"], json!(true), "{reply}");
+}
+
+/// The batch of `change`, made with the rows the phone holds so far (`delivered`, by id).
+fn apply(mac: &Mac, change: Change, delivered: &HashSet<u64>, round: usize) {
+    let mux = &mac.mux;
+    let ids = ids_now(mux);
+    let n = ids.len();
+    match change {
+        Change::FarReorder => {
+            // The last 100 to the top, then the (new) first 100 to the bottom.
+            for id in ids[n - 100..].iter().rev() {
+                assert!(mux.move_workspace(*id, 0));
+            }
+            for id in ids_now(mux)[..100].to_vec() {
+                assert!(mux.move_workspace(id, n - 1));
+            }
+        }
+        Change::CloseDelivered | Change::CloseUndelivered => {
+            let want = matches!(change, Change::CloseDelivered);
+            let closing = ids
+                .iter()
+                .filter(|id| delivered.contains(*id) == want)
+                .take(500)
+                .copied()
+                .collect::<Vec<_>>();
+            assert!(!closing.is_empty(), "{change:?}: nothing to close");
+            for id in closing {
+                assert!(mux.close_workspace(id));
+            }
+        }
+        Change::BulkCreate => {
+            for index in 0..200 {
+                mux.create_empty_workspace(Some(format!("new {round}.{index}")), None, None)
+                    .unwrap();
+            }
+        }
+        Change::ResizingRenames => {
+            // Every few rows across the whole list: long names push later rows to the next page,
+            // short ones pull them back.
+            let step = (n / 500).max(1);
+            for (index, id) in ids.iter().step_by(step).take(500).enumerate() {
+                let name = if index % 2 == 0 {
+                    format!("{index} {}", "a much longer task name ".repeat(12))
+                } else {
+                    format!("{index}")
+                };
+                assert!(mux.rename_workspace(*id, name));
+            }
+        }
+        Change::TabPinsAndAttention => {
+            for (index, tab) in mac.tabs.iter().enumerate() {
+                if mux.with_state(|state| state.resource_indexes.tab_ids.contains_key(tab)) {
+                    set_attention(mux, *tab, index % 2 == 1);
+                    mux.set_tab_pinned_as(&crate::Actor::Daemon, *tab, index % 3 == 0).unwrap();
+                }
+            }
+        }
+        Change::GroupMoves => {
+            // 300 rows change group (into one, out of one, between them), and the groups swap.
+            let keys = keys(mux);
+            let step = (keys.len() / 300).max(1);
+            for (index, key) in keys.iter().step_by(step).take(300).enumerate() {
+                let group = [Some("build"), Some("review"), None][index % 3];
+                move_to_group(mux, key, group);
+            }
+            mux.move_workspace_group("review", 0).unwrap();
+        }
+        Change::Mixed => {
+            for (index, part) in [
+                Change::ResizingRenames,
+                Change::CloseDelivered,
+                Change::FarReorder,
+                Change::BulkCreate,
+                Change::CloseUndelivered,
+                Change::TabPinsAndAttention,
+                Change::GroupMoves,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                apply(mac, part, delivered, round * 10 + index);
+            }
+        }
+    }
+}
+
+/// One cell of the table.
+#[derive(Default, Debug, PartialEq, Eq)]
+struct Cell {
+    gaps: usize,
+    duplicates: usize,
+    order_errors: usize,
+    stale: usize,
+    mismatch: usize,
+}
+
+impl Cell {
+    fn clean(&self) -> bool {
+        *self == Cell::default()
+    }
+}
+
+/// `held` (what the phone ends with) against `now` (the Mac's list): `before` holds the ids that
+/// existed before the read.
+fn score(held: &[Value], now: &[Value], before: &HashSet<u64>) -> Cell {
+    let now_by_id = by_id(now);
+    let held_ids = held.iter().map(row_id).collect::<Vec<_>>();
+    let held_set = held_ids.iter().copied().collect::<HashSet<_>>();
+    let duplicates = held_ids.len() - held_set.len();
+    let gaps = now_by_id.keys().filter(|id| before.contains(id) && !held_set.contains(id)).count();
+    let mut stale = 0;
+    let mut seen = HashSet::new();
+    for row in held {
+        let id = row_id(row);
+        if !seen.insert(id) {
+            continue;
+        }
+        match now_by_id.get(&id) {
+            Some(current) if current == row => {}
+            _ => stale += 1,
+        }
+    }
+    // Rows off the longest run in the Mac's order (patience sorting on the Mac's ranks).
+    let rank =
+        now.iter().enumerate().map(|(rank, row)| (row_id(row), rank)).collect::<HashMap<_, _>>();
+    let mut tails: Vec<usize> = Vec::new();
+    let mut common = 0;
+    let mut first = HashSet::new();
+    for id in &held_ids {
+        let Some(&r) = rank.get(id) else { continue };
+        if !first.insert(*id) {
+            continue;
+        }
+        common += 1;
+        match tails.binary_search(&r) {
+            Ok(_) => {}
+            Err(at) if at == tails.len() => tails.push(r),
+            Err(at) => tails[at] = r,
+        }
+    }
+    let order_errors = common - tails.len();
+    let mismatch = usize::from(held != now);
+    Cell { gaps, duplicates, order_errors, stale, mismatch }
+}
+
+const LIMIT: usize = 100_000;
+
+/// The control: live-cursor pages, the batch between page `at` and the next.
+fn read_live(mac: &Mac, change: Change, at: usize, round: usize) -> Vec<Value> {
+    let mut page = run(&mac.mux, json!({"cmd": "list-workspaces", "limit": LIMIT}));
+    let mut joined = rows(&page);
+    let mut index = 0;
+    while let Some(next) = page.get("next").and_then(Value::as_u64) {
+        if index == at {
+            let delivered = joined.iter().map(row_id).collect();
+            apply(mac, change, &delivered, round);
+        }
+        index += 1;
+        page = run(&mac.mux, json!({"cmd": "list-workspaces", "limit": LIMIT, "after": next}));
+        joined.extend(rows(&page));
+    }
+    joined
+}
+
+/// Snapshot pages, the batch between page `at` and the next, then the catch-up merged as the
+/// phone merges it. Also checks that the pages alone are the Mac at the first page.
+fn read_snapshot_and_catch_up(mac: &Mac, change: Change, at: usize, round: usize) -> Vec<Value> {
+    let (writer, _) = captured_writer();
+    let at_start = mac_in_sidebar_order(&mac.mux);
+    let (first, joined) = {
+        let first = run_on(
+            &mac.mux,
+            &writer,
+            json!({"cmd": "list-workspaces", "limit": LIMIT, "snapshot": true}),
+        );
+        let id = first["snapshot"].as_str().unwrap().to_string();
+        let mut joined = rows(&first);
+        let mut last = first.clone();
+        let mut index = 0;
+        while let Some(next) = last.get("next").and_then(Value::as_u64) {
+            if index == at {
+                let delivered = joined.iter().map(row_id).collect();
+                apply(mac, change, &delivered, round);
+            }
+            index += 1;
+            last = run_on(
+                &mac.mux,
+                &writer,
+                json!({"cmd": "list-workspaces", "limit": LIMIT, "after": next, "snapshot": id}),
+            );
+            assert_ne!(last["snapshot_expired"], json!(true), "{last}");
+            joined.extend(rows(&last));
+        }
+        (first, joined)
+    };
+    assert_eq!(
+        joined, at_start,
+        "{change:?} at page {at}: the pages are the Mac at the first page"
+    );
+    assert!(!writer.list_snapshots.holds(), "the snapshot went with its last page");
+    let catch_up = run_on(
+        &mac.mux,
+        &writer,
+        json!({"cmd": "list-workspaces", "limit": LIMIT,
+               "since": {"epoch": first["epoch"], "seq": first["seq"]}}),
+    );
+    assert_ne!(catch_up["since_stale"], json!(true), "{change:?}: {catch_up}");
+    let mut held = joined;
+    merge(&mut held, &catch_up);
+    held
+}
+
+fn pages_of(mux: &Arc<Mux>) -> usize {
+    let mut page = run(mux, json!({"cmd": "list-workspaces", "limit": LIMIT}));
+    let mut pages = 1;
+    while let Some(next) = page.get("next").and_then(Value::as_u64) {
+        page = run(mux, json!({"cmd": "list-workspaces", "limit": LIMIT, "after": next}));
+        pages += 1;
+    }
+    pages
+}
+
+#[test]
+fn the_volatility_matrix_is_zero_on_the_snapshot_path() {
+    let count: usize = std::env::var("CMUX_LIST_MATRIX_WORKSPACES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(600);
+    let mut failures = Vec::new();
+    let mut control_hits = 0;
+    eprintln!(
+        "LIST-MATRIX | change | point | path | pages | gaps | duplicates | order errors | stale | mismatch |"
+    );
+    for (round, change) in Change::ALL.into_iter().enumerate() {
+        for point in Point::ALL {
+            for snapshot in [false, true] {
+                // A fresh Mac for every cell: each starts from the same list.
+                let mac = mac(&format!("list-matrix-{round}-{point:?}-{snapshot}"), count);
+                let pages = pages_of(&mac.mux);
+                assert!(pages >= 4, "{count} workspaces take only {pages} pages");
+                let at = point.page(pages);
+                let before = ids_now(&mac.mux).into_iter().collect::<HashSet<_>>();
+                let held = if snapshot {
+                    read_snapshot_and_catch_up(&mac, change, at, round)
+                } else {
+                    read_live(&mac, change, at, round)
+                };
+                let now = rows(&run(&mac.mux, json!({"cmd": "list-workspaces"})));
+                let cell = score(&held, &now, &before);
+                let path = if snapshot { "snapshot + catch-up" } else { "live pages (control)" };
+                eprintln!(
+                    "LIST-MATRIX | {} | {} | {path} | {pages} | {} | {} | {} | {} | {} |",
+                    change.name(),
+                    point.name(),
+                    cell.gaps,
+                    cell.duplicates,
+                    cell.order_errors,
+                    cell.stale,
+                    cell.mismatch
+                );
+                if snapshot && !cell.clean() {
+                    failures.push(format!("{change:?} {point:?}: {cell:?}"));
+                }
+                if !snapshot && !cell.clean() {
+                    control_hits += 1;
+                }
+                mac.mux.shutdown();
+            }
+        }
+    }
+    eprintln!("LIST-MATRIX control cells with an error: {control_hits} of 24");
+    assert!(failures.is_empty(), "snapshot cells not zero: {failures:#?}");
+    // The control is a real control: live pages break under these changes.
+    assert!(control_hits > 0, "no change broke the live pages: the matrix tests nothing");
+}

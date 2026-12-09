@@ -97,6 +97,40 @@ pub(super) fn list_workspaces(
     Ok(reply)
 }
 
+/// The largest whole-tree `list-workspaces` reply a connection that reads snapshot pages
+/// (`list-workspaces-snapshot-v1`) is sent: under the 4 MiB frame cap with room for the response
+/// envelope (handbook: whole-list-reply-near-frame-cap).
+pub(super) const LIST_WORKSPACES_WHOLE_REPLY_BYTES: usize = 4 * 1024 * 1024 - 64 * 1024;
+
+/// A whole-tree reply (`list-workspaces` without `limit`) for a connection that reads snapshot
+/// pages: as it is when it fits [`LIST_WORKSPACES_WHOLE_REPLY_BYTES`], else
+/// `{"too_large": true, "workspaces": [], "total"}` (as `snapshot_expired` and `since_stale` answer),
+/// and the client reads the list as snapshot pages. A client that did not declare the capability (the Mac app, the CLI, an older
+/// phone) is never capped: it has no other way to read the tree.
+pub(super) fn cap_whole_list_reply(reply: Value) -> Value {
+    cap_whole_list_reply_at(reply, LIST_WORKSPACES_WHOLE_REPLY_BYTES)
+}
+
+/// [`cap_whole_list_reply`] at `maximum` bytes.
+pub(super) fn cap_whole_list_reply_at(reply: Value, maximum: usize) -> Value {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    if serde_json::to_writer(&mut count, &reply).is_err() || count.0 <= maximum {
+        return reply;
+    }
+    let total = reply.get("workspaces").and_then(Value::as_array).map_or(0, Vec::len);
+    json!({"too_large": true, "workspaces": [], "total": total})
+}
+
 /// `list-workspaces {since}` (`workspace-list-delta-v1`, list_workspaces_delta.rs): the
 /// entries that changed past the client's cursor, or the whole tree with a fresh cursor. A
 /// remote device that must not see some workspaces gets its whole pruned tree with no cursor

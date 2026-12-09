@@ -163,6 +163,7 @@ impl ClientRegistry {
                     || capability == super::super::phone_link::CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_SLIM_CAPABILITY
+                    || capability == super::super::LIST_WORKSPACES_SNAPSHOT_CAPABILITY
             }));
             record.writer.negotiate_conversation_tabs(record.capabilities.iter());
             let declared =
@@ -176,6 +177,9 @@ impl ClientRegistry {
                     super::super::tree_json::RowShape::Full
                 },
             );
+            record
+                .writer
+                .set_whole_list_capped(declared(super::super::LIST_WORKSPACES_SNAPSHOT_CAPABILITY));
         }
         Ok((record.name.clone(), record.kind.clone()))
     }

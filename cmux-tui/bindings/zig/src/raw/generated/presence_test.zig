@@ -376,6 +376,7 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.Tree, "snapshot");
     try expectExplicitNullRejected(protocol.Tree, "snapshot_expired");
     try expectExplicitNullRejected(protocol.Tree, "terminal_revision");
+    try expectExplicitNullRejected(protocol.Tree, "too_large");
     try expectExplicitNullRejected(protocol.Tree, "total");
     try expectExplicitNullRejected(protocol.Tree, "tree_revision");
     try expectExplicitNullRejected(protocol.Tree, "unchanged");

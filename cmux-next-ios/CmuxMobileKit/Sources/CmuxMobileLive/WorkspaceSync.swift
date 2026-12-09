@@ -432,7 +432,10 @@ public final class WorkspaceSync {
                     // reads (every tab stays). A daemon that knows only the first sends that shape; an older
                     // one drops both names and sends the whole shape.
                     "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1",
-                                     Self.omitEmptyCapability, Self.slimRowsCapability],
+                                     Self.omitEmptyCapability, Self.slimRowsCapability,
+                                     // Reads a long list as snapshot pages: a whole-tree reply past the
+                                     // frame cap comes as `too_large` (`WholeListPages.isTooLarge`).
+                                     Self.snapshotCapability],
                 ]),
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
@@ -556,7 +559,9 @@ public final class WorkspaceSync {
                 }
             }
             // A setup that asked for the first page reads the rest now, showing the rows as they come.
-            let snapshot = prepared.paged ? try await firstList(listed, pages: setup.pages, from: client) : listed
+            // A whole tree past the frame cap came as `too_large` (a Mac that makes snapshots): read as pages.
+            let tooLarge: Bool = !prepared.paged && Self.isTooLarge(listed)
+            let snapshot = prepared.paged || tooLarge ? try await firstList(listed, pages: setup.pages || tooLarge, from: client) : listed
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
                 return

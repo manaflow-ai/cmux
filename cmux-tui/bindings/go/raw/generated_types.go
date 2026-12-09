@@ -19356,6 +19356,7 @@ type Tree struct {
 	Snapshot               *string     `json:"snapshot,omitempty"`
 	SnapshotExpired        *bool       `json:"snapshot_expired,omitempty"`
 	TerminalRevision       *uint64     `json:"terminal_revision,omitempty"`
+	TooLarge               *bool       `json:"too_large,omitempty"`
 	Total                  *uint64     `json:"total,omitempty"`
 	TreeRevision           *string     `json:"tree_revision,omitempty"`
 	Unchanged              *bool       `json:"unchanged,omitempty"`
@@ -19385,6 +19386,7 @@ func (value *Tree) UnmarshalJSON(data []byte) error {
 		Snapshot               optionalNonNullJSON[string]           `json:"snapshot"`
 		SnapshotExpired        optionalNonNullJSON[bool]             `json:"snapshot_expired"`
 		TerminalRevision       optionalNonNullJSON[uint64]           `json:"terminal_revision"`
+		TooLarge               optionalNonNullJSON[bool]             `json:"too_large"`
 		Total                  optionalNonNullJSON[uint64]           `json:"total"`
 		TreeRevision           optionalNonNullJSON[string]           `json:"tree_revision"`
 		Unchanged              optionalNonNullJSON[bool]             `json:"unchanged"`
@@ -19497,6 +19499,12 @@ func (value *Tree) UnmarshalJSON(data []byte) error {
 	}
 	if fields.TerminalRevision.set {
 		decoded.TerminalRevision = &fields.TerminalRevision.value
+	}
+	if fields.TooLarge.null {
+		return fmt.Errorf("decode Tree: non-nullable field too_large is null")
+	}
+	if fields.TooLarge.set {
+		decoded.TooLarge = &fields.TooLarge.value
 	}
 	if fields.Total.null {
 		return fmt.Errorf("decode Tree: non-nullable field total is null")

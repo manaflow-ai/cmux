@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "4108f0e67cd99b72a3cfb0438a52910b363ac47f8003c73d846ebc5a162fd17b";
+pub const ir_sha256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -3914,6 +3914,7 @@ pub const Tree = struct {
     snapshot: ?[]const u8 = null,
     snapshot_expired: ?bool = null,
     terminal_revision: ?u64 = null,
+    too_large: ?bool = null,
     total: ?u64 = null,
     tree_revision: ?[]const u8 = null,
     unchanged: ?bool = null,
@@ -3938,6 +3939,7 @@ pub const Tree = struct {
         "snapshot",
         "snapshot_expired",
         "terminal_revision",
+        "too_large",
         "total",
         "tree_revision",
         "unchanged",

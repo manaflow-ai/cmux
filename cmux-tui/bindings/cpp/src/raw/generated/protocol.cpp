@@ -18431,6 +18431,11 @@ Result<Json> Codec<Tree>::encode(const Tree& value) {
         if (!encoded) return std::move(encoded).error();
         object.emplace("terminal_revision", std::move(encoded).value());
     }
+    if (value.too_large) {
+        auto encoded = encode_value(*value.too_large);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("too_large", std::move(encoded).value());
+    }
     if (value.total) {
         auto encoded = encode_value(*value.total);
         if (!encoded) return std::move(encoded).error();
@@ -18562,6 +18567,12 @@ Result<Tree> Codec<Tree>::decode(const Json& value) {
         auto decoded = decode_value<std::uint64_t>(*field_terminal_revision);
         if (!decoded) return std::move(decoded).error();
         result.terminal_revision = std::move(decoded).value();
+    }
+    const Json* field_too_large = value.find("too_large");
+    if (field_too_large) {
+        auto decoded = decode_value<bool>(*field_too_large);
+        if (!decoded) return std::move(decoded).error();
+        result.too_large = std::move(decoded).value();
     }
     const Json* field_total = value.find("total");
     if (field_total) {

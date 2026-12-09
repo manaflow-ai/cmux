@@ -88,7 +88,13 @@ extension WorkspaceSync {
                                       saved: (@Sendable (WholeListResume?) async -> Void)? = nil,
                                       firstRows: (@Sendable (Data) async -> Void)? = nil,
                                       request: @Sendable (Data) async throws -> Data) async throws -> Data {
-        guard pages else { return try await request(params) }
+        guard pages else {
+            // A Mac that makes snapshots answers a whole tree past the frame cap `too_large`
+            // (`cap_whole_list_reply`, only to a phone that declared the capability): read it as pages.
+            let reply = try await request(params)
+            guard snapshots, isTooLarge(reply) else { return reply }
+            return try await snapshotList(params: params, first: nil, saved: saved, firstRows: firstRows, request: request)
+        }
         if snapshots {
             return try await snapshotList(params: params, first: held, saved: saved, firstRows: firstRows, request: request)
         }
@@ -203,6 +209,7 @@ extension WorkspaceSync {
         await saved?(nil)
         var usable: Data? = held
         if let held, let heldPage = Page(held), heldPage.next != nil, heldPage.snapshot == nil { usable = nil }
+        if let held, isTooLarge(held) { usable = nil }
         var shown = 0
         var fields = (try? JSONSerialization.jsonObject(with: params)) as? [String: Any] ?? [:]
         fields["limit"] = wholeListPageLimit
@@ -358,6 +365,14 @@ extension WorkspaceSync {
     }
 
     /// One `list-workspaces` page's reply.
+    /// Whether `reply` is a Mac's `too_large` answer to a whole-tree list (`list-workspaces-snapshot-v1`):
+    /// its tree is past the frame cap, and the list is read as snapshot pages instead.
+    nonisolated static func isTooLarge(_ reply: Data) -> Bool {
+        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else { return false }
+        let fields = object["data"] as? [String: Any] ?? object
+        return fields["too_large"] as? Bool == true
+    }
+
     struct Page {
         var object: [String: Any]
         var data: [String: Any]

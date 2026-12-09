@@ -10859,6 +10859,28 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "terminal_revision", true, "1")
 	})
+	t.Run("Tree.TooLarge", func(t *testing.T) {
+		var missing Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.TooLarge != nil {
+			t.Fatal("TooLarge did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "too_large", false, "")
+		var nullValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"too_large\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field too_large accepted null")
+		}
+		var presentValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"too_large\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.TooLarge == nil {
+			t.Fatal("TooLarge lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "too_large", true, "true")
+	})
 	t.Run("Tree.Total", func(t *testing.T) {
 		var missing Tree
 		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
@@ -71733,10 +71755,10 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2024
+	generatedFieldShapeCount               = 2025
 	generatedOptionalNullableFieldCount    = 1402
 	generatedRequiredNullableFieldCount    = 181
-	generatedOptionalNonnullableFieldCount = 441
+	generatedOptionalNonnullableFieldCount = 442
 	generatedRequiredFieldCount            = 1685
 	generatedRequiredNonnullableFieldCount = 1504
 	generatedConstrainedFieldCount         = 149

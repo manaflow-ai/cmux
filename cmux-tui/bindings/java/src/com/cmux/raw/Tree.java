@@ -30,6 +30,7 @@ public final class Tree implements WireValue {
     private final Field<String> snapshot;
     private final Field<Boolean> snapshotExpired;
     private final Field<UInt64> terminalRevision;
+    private final Field<Boolean> tooLarge;
     private final Field<UInt64> total;
     private final Field<String> treeRevision;
     private final Field<Boolean> unchanged;
@@ -54,6 +55,7 @@ public final class Tree implements WireValue {
         this.snapshot = builder.snapshot;
         this.snapshotExpired = builder.snapshotExpired;
         this.terminalRevision = builder.terminalRevision;
+        this.tooLarge = builder.tooLarge;
         this.total = builder.total;
         this.treeRevision = builder.treeRevision;
         this.unchanged = builder.unchanged;
@@ -81,6 +83,7 @@ public final class Tree implements WireValue {
     public Field<String> snapshot() { return snapshot; }
     public Field<Boolean> snapshotExpired() { return snapshotExpired; }
     public Field<UInt64> terminalRevision() { return terminalRevision; }
+    public Field<Boolean> tooLarge() { return tooLarge; }
     public Field<UInt64> total() { return total; }
     public Field<String> treeRevision() { return treeRevision; }
     public Field<Boolean> unchanged() { return unchanged; }
@@ -158,6 +161,10 @@ public final class Tree implements WireValue {
         if (!Wire.isMissing(rawTerminalRevision)) {
             builder.terminalRevision(Wire.uint64(rawTerminalRevision, "Tree.terminal_revision"));
         }
+        Object rawTooLarge = Wire.optional(object, "too_large");
+        if (!Wire.isMissing(rawTooLarge)) {
+            builder.tooLarge(Wire.bool(rawTooLarge, "Tree.too_large"));
+        }
         Object rawTotal = Wire.optional(object, "total");
         if (!Wire.isMissing(rawTotal)) {
             builder.total(Wire.uint64(rawTotal, "Tree.total"));
@@ -199,6 +206,7 @@ public final class Tree implements WireValue {
         Wire.put(object, "snapshot", snapshot);
         Wire.put(object, "snapshot_expired", snapshotExpired);
         Wire.put(object, "terminal_revision", terminalRevision);
+        Wire.put(object, "too_large", tooLarge);
         Wire.put(object, "total", total);
         Wire.put(object, "tree_revision", treeRevision);
         Wire.put(object, "unchanged", unchanged);
@@ -210,11 +218,11 @@ public final class Tree implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof Tree that)) return false;
-        return Objects.equals(changed, that.changed) && Objects.equals(delta, that.delta) && Objects.equals(epoch, that.epoch) && Objects.equals(generation, that.generation) && Objects.equals(groups, that.groups) && Objects.equals(linesWrittenBeforeRead, that.linesWrittenBeforeRead) && Objects.equals(next, that.next) && Objects.equals(order, that.order) && Objects.equals(pageTreeRevision, that.pageTreeRevision) && Objects.equals(paneRevision, that.paneRevision) && Objects.equals(registryId, that.registryId) && Objects.equals(removed, that.removed) && Objects.equals(seq, that.seq) && Objects.equals(sinceStale, that.sinceStale) && Objects.equals(snapshot, that.snapshot) && Objects.equals(snapshotExpired, that.snapshotExpired) && Objects.equals(terminalRevision, that.terminalRevision) && Objects.equals(total, that.total) && Objects.equals(treeRevision, that.treeRevision) && Objects.equals(unchanged, that.unchanged) && Objects.equals(workspaceRevision, that.workspaceRevision) && Objects.equals(workspaces, that.workspaces);
+        return Objects.equals(changed, that.changed) && Objects.equals(delta, that.delta) && Objects.equals(epoch, that.epoch) && Objects.equals(generation, that.generation) && Objects.equals(groups, that.groups) && Objects.equals(linesWrittenBeforeRead, that.linesWrittenBeforeRead) && Objects.equals(next, that.next) && Objects.equals(order, that.order) && Objects.equals(pageTreeRevision, that.pageTreeRevision) && Objects.equals(paneRevision, that.paneRevision) && Objects.equals(registryId, that.registryId) && Objects.equals(removed, that.removed) && Objects.equals(seq, that.seq) && Objects.equals(sinceStale, that.sinceStale) && Objects.equals(snapshot, that.snapshot) && Objects.equals(snapshotExpired, that.snapshotExpired) && Objects.equals(terminalRevision, that.terminalRevision) && Objects.equals(tooLarge, that.tooLarge) && Objects.equals(total, that.total) && Objects.equals(treeRevision, that.treeRevision) && Objects.equals(unchanged, that.unchanged) && Objects.equals(workspaceRevision, that.workspaceRevision) && Objects.equals(workspaces, that.workspaces);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(changed, delta, epoch, generation, groups, linesWrittenBeforeRead, next, order, pageTreeRevision, paneRevision, registryId, removed, seq, sinceStale, snapshot, snapshotExpired, terminalRevision, total, treeRevision, unchanged, workspaceRevision, workspaces); }
+    public int hashCode() { return Objects.hash(changed, delta, epoch, generation, groups, linesWrittenBeforeRead, next, order, pageTreeRevision, paneRevision, registryId, removed, seq, sinceStale, snapshot, snapshotExpired, terminalRevision, tooLarge, total, treeRevision, unchanged, workspaceRevision, workspaces); }
 
     @Override
     public String toString() { return "Tree" + toWire(); }
@@ -237,6 +245,7 @@ public final class Tree implements WireValue {
         private Field<String> snapshot = Field.omitted();
         private Field<Boolean> snapshotExpired = Field.omitted();
         private Field<UInt64> terminalRevision = Field.omitted();
+        private Field<Boolean> tooLarge = Field.omitted();
         private Field<UInt64> total = Field.omitted();
         private Field<String> treeRevision = Field.omitted();
         private Field<Boolean> unchanged = Field.omitted();
@@ -310,6 +319,10 @@ public final class Tree implements WireValue {
         }
         public Builder terminalRevision(UInt64 value) {
             this.terminalRevision = Field.of(value);
+            return this;
+        }
+        public Builder tooLarge(Boolean value) {
+            this.tooLarge = Field.of(value);
             return this;
         }
         public Builder total(UInt64 value) {

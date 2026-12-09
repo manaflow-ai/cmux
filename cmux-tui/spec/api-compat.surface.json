@@ -25749,6 +25749,9 @@
       "/data/terminal_revision": {
         "ty": "uint64"
       },
+      "/data/too_large": {
+        "ty": "boolean"
+      },
       "/data/total": {
         "ty": "uint64"
       },

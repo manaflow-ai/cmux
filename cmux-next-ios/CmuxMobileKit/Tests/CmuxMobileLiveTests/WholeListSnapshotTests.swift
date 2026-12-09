@@ -25,6 +25,8 @@ import Testing
         var catchUp: [String: Any]?
         /// Whether the first page says a snapshot (a daemon that listed the capability but made none says none).
         var makesSnapshots = true
+        /// A request without `limit` answers `too_large` (a whole tree past the frame cap).
+        var wholeTooLarge = false
 
         init(count: Int, perPage: Int) {
             order = Array(0..<count)
@@ -51,6 +53,9 @@ import Testing
                 data["removed"] = [] as [Any]
                 data["workspaces"] = [] as [Any]
                 return FakeDaemonLine.line(data)
+            }
+            if wholeTooLarge, params["limit"] == nil {
+                return FakeDaemonLine.line(["too_large": true, "workspaces": [] as [Any], "total": order.count])
             }
             let after = params["after"] as? Int ?? 0
             if after > 0 { beforePage?(self, after) }
@@ -309,6 +314,30 @@ import Testing
         #expect(Self.ids(reply) == Array(0..<30))
         #expect(daemon.requests.count == 3)
         #expect(daemon.requests.dropFirst().allSatisfy { $0["snapshot"] == nil && $0["since"] == nil })
+    }
+
+    /// A whole-tree request (the `workspaces.firstList` switch) that a Mac answers `too_large` is read
+    /// as snapshot pages, and so is a setup whose whole tree came `too_large` (held as its first reply):
+    /// never shown as an empty list.
+    @Test func aTooLargeWholeTreeIsReadAsSnapshotPages() async throws {
+        let daemon = SnapshotDaemon(count: 30, perPage: 10)
+        daemon.wholeTooLarge = true
+        let reply = try await WorkspaceSync.wholeList(params: Self.json(["known": [String: Any]()]), pages: false,
+                                                      snapshots: true) { daemon.answer($0) }
+        #expect(Self.ids(reply) == Array(0..<30))
+        #expect(daemon.requests.first?["limit"] == nil)
+        #expect(daemon.requests[1]["snapshot"] as? Bool == true)
+        #expect(Self.data(reply)["too_large"] == nil)
+
+        let setup = SnapshotDaemon(count: 30, perPage: 10)
+        setup.wholeTooLarge = true
+        let held = setup.answer(Self.json([:]))
+        #expect(WorkspaceSync.isTooLarge(held))
+        let read = try await WorkspaceSync.wholeList(params: Self.json([:]), pages: true, snapshots: true, first: held) {
+            setup.answer($0)
+        }
+        #expect(Self.ids(read) == Array(0..<30))
+        #expect(setup.requests[1]["snapshot"] as? Bool == true)
     }
 
     /// An older daemon (no snapshot capability) gets the same requests as before: never `snapshot`

@@ -1704,7 +1704,12 @@ request. A page that names a snapshot the connection does not hold is
 first page. After the last page, `since` from the first page's cursor with
 `limit` set catches up with what changed after the copy; with `limit`, a
 cursor the ring cannot answer is `{since_stale: true, workspaces: [], epoch,
-seq}`, never the whole tree. A remote device that must not see some
+seq}`, never the whole tree. A connection that declared
+`list-workspaces-snapshot-v1` in `set-client-info` is never sent a whole tree
+past the frame cap: a request without `limit` whose reply would pass 4 MiB
+less 64 KiB is `{too_large: true, workspaces: [], total}`; read the list as
+snapshot pages. Other connections get the whole tree as before. A remote
+device that must not see some
 workspaces reads live pages with no `snapshot`. A request without `snapshot`
 (or with `snapshot: false` or null) gets the result above, byte for byte.
 

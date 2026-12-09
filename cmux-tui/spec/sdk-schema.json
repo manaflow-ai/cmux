@@ -2760,6 +2760,18 @@
      "constraints": [
       "True when since came with limit and the daemon cannot answer its cursor: workspaces is empty; keep what you hold with no tree_revision."
      ]
+    },
+    "too_large": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "capability": "list-workspaces-snapshot-v1",
+     "constraints": [
+      "True when a request without limit, from a connection that declared list-workspaces-snapshot-v1, would answer a whole tree past the frame cap: workspaces is empty; read the list as snapshot pages."
+     ]
     }
    },
    "additional_properties": false
