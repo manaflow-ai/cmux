@@ -178,9 +178,9 @@ pub(super) fn refuse_remote_cwd_executable(program: &str, cwd: &Path) -> Result<
 }
 
 /// A remote start whose program lies in the chat's folder: the same refusal and reason as
-/// [`remote_executable_refused`], naming the folder and the way out. cmux16, 2026-12-09: a lane
-/// in `/Users/cmux` whose Codex wrapper lives under the home folder was admitted, then refused at
-/// every start, and read as an agent that "died" twice after its restart.
+/// [`remote_executable_refused`], naming the folder and the way out. 2026-12-09: a lane in a home
+/// folder whose Codex wrapper lives under it was admitted, then refused at every start, and read
+/// as an agent that "died" twice after its restart.
 fn remote_cwd_executable_refused(program: &str, cwd: &Path) -> RpcError {
     RpcError::invalid_params(format!(
         "this harness's program {program:?} cannot start for a remote connection: it lies in the chat's folder {cwd:?}; start the chat in a project folder that does not hold its program (not the home folder)"
@@ -519,6 +519,35 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
     }
 }
 
+impl Hub {
+    /// `acpmux session restart --cwd PATH`: moves chat `id` to the folder `cwd` before its restart.
+    /// The folder must exist here. A remote-origin chat's folder passes the remote-start checks
+    /// first (`admit_remote_profile` with the new folder, the spawn's own `remote.executable_refused`
+    /// refusal): a folder that holds its program is refused and the chat keeps its folder. Every
+    /// later spawn checks again (`spawn.rs`), so this check adds a refusal and never replaces one.
+    /// 2026-12-09: a lane started in its home folder was refused at every start, and a restart
+    /// could not move it out.
+    pub(crate) async fn set_restart_cwd(&self, id: &str, cwd: &str) -> Result<PathBuf, RpcError> {
+        let session = self
+            .session_by_id(id)
+            .ok_or_else(|| RpcError::invalid_params(format!("no session {id:?} on this machine")))?;
+        let folder = std::fs::canonicalize(cwd).ok().filter(|p| p.is_dir()).ok_or_else(|| {
+            RpcError::invalid_params(format!("--cwd {cwd:?} is not a folder on this machine"))
+                .with_data(json!({"reason": "restart.cwd_missing", "cwd": cwd}))
+        })?;
+        let (harness, remote) = session.read_meta(|m| (m.harness.clone(), m.remote_origin));
+        if remote {
+            let cfg = self.config.read().await;
+            let mut profile = session_profile_checked(&cfg, &harness, &folder, false)?;
+            let defaults_env = cfg.defaults_for(&harness).env;
+            admit_remote_profile(&cfg, &harness, &mut profile, &defaults_env, Some(&folder))?;
+        }
+        session.meta.lock_or_recover().cwd = folder.clone();
+        self.save_meta_answered(&session)?;
+        Ok(folder)
+    }
+}
+
 #[cfg(all(test, acpmux_tests_hub, unix))]
 mod tests {
     use super::*;
@@ -584,13 +613,13 @@ mod tests {
         }
     }
 
-    /// Admission and spawn agree: a program in the chat's folder (cmux16, 2026-12-09: a lane in
-    /// the home folder whose wrapper lives under it) is refused when the chat is asked for, with
+    /// Admission and spawn agree: a program in the chat's folder (2026-12-09: a lane in the home
+    /// folder whose wrapper lives under it) is refused when the chat is asked for, with
     /// the spawn's reason and the way out, and one outside the folder passes both.
     #[test]
     fn admission_refuses_what_the_spawn_refuses() {
         let home = tempfile::tempdir().unwrap();
-        let program = home.path().join(".local/share/ws-sync/releases/r1/tools/codex-coord-cap");
+        let program = home.path().join(".local/share/tools/r1/codex-wrapper");
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(&program, "").unwrap();
         let cfg = crate::config::Config::default();
@@ -635,5 +664,57 @@ mod tests {
         let mut ok = acp_profile(&program);
         let _ = admit_remote_profile(&cfg, "codex", &mut ok, &Default::default(), Some(&project))
             .map_err(|e| assert!(!e.message.contains("chat's folder"), "{}", e.message));
+    }
+
+    /// `session restart --cwd`: a remote chat is never moved into a folder that holds its program
+    /// (the spawn's refusal, word for word, and its folder unchanged), and is moved to a project
+    /// folder that does not.
+    #[tokio::test]
+    async fn restart_cwd_refuses_what_the_spawn_refuses() {
+        let home = tempfile::tempdir().unwrap();
+        let program = home.path().join(".local/share/tools/r1/codex-wrapper");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, "").unwrap();
+        let project = home.path().join("Projects/repo");
+        std::fs::create_dir_all(&project).unwrap();
+        let first = home.path().join("Projects/first");
+        std::fs::create_dir_all(&first).unwrap();
+        let mut cfg = crate::config::Config::default();
+        cfg.store.mode = crate::config::StoreMode::Memory;
+        cfg.harnesses.insert("codex".into(), acp_profile(&program));
+        let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+        let hub = Hub::new(cfg, store);
+        let meta: SessionMeta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "lane", "name": "lane", "harness": "codex",
+            "cwd": first, "status": "closed", "createdAt": 1, "updatedAt": 2,
+            "remoteOrigin": true,
+        }))
+        .unwrap();
+        hub.store.save(&meta).unwrap();
+        let session = hub.insert_test_session(meta);
+        let canonical = |p: &Path| std::fs::canonicalize(p).unwrap();
+
+        let spawn = refuse_remote_cwd_executable(
+            &remote_executable(program.to_str().unwrap()).unwrap(),
+            home.path(),
+        )
+        .unwrap_err();
+        let refused = hub.set_restart_cwd("lane", home.path().to_str().unwrap()).await.unwrap_err();
+        assert_eq!(refused.message, spawn.message);
+        assert_eq!(refused.data.as_ref().unwrap()["reason"], "remote.executable_refused");
+        assert_eq!(session.read_meta(|m| m.cwd.clone()), first, "a refused folder is never kept");
+
+        let missing = hub.set_restart_cwd("lane", "/no/such/folder").await.unwrap_err();
+        assert_eq!(missing.data.as_ref().unwrap()["reason"], "restart.cwd_missing");
+
+        // A project folder that does not hold the program: moved there, unless this machine's
+        // config has no reviewed asking mode for the harness (a refusal that names no folder).
+        match hub.set_restart_cwd("lane", project.to_str().unwrap()).await {
+            Ok(moved) => {
+                assert_eq!(moved, canonical(&project));
+                assert_eq!(session.read_meta(|m| m.cwd.clone()), canonical(&project));
+            }
+            Err(e) => assert!(!e.message.contains("chat's folder"), "{}", e.message),
+        }
     }
 }

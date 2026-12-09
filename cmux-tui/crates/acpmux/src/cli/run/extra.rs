@@ -375,12 +375,15 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::RouteDeath { session, facts, show_facts } => {
             super::route_death::run(session, facts, show_facts).await
         }
-        Command::RestartAgent { session } => {
+        Command::RestartAgent { session, cwd } => {
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
-            let v = client
-                .request(method::MUX_SESSIONS_RESTART_HARNESS, json!({"sessions": [id]}))
-                .await?;
+            let mut params = json!({"sessions": [id]});
+            if let Some(cwd) = cwd {
+                let cwd = std::path::absolute(&cwd).unwrap_or(cwd);
+                params["cwd"] = json!(cwd.to_string_lossy());
+            }
+            let v = client.request(method::MUX_SESSIONS_RESTART_HARNESS, params).await?;
             if json_out {
                 print_json(&v);
             } else if let Some(error) = v.pointer("/errors/0/error").and_then(Value::as_str) {
