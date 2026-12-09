@@ -31,12 +31,17 @@ final class ChiefComposerCaretUITests: XCTestCase {
     /// defers, and setUp also undoes what an earlier run that ended early left behind.
     override func setUp() {
         continueAfterFailure = true
-        keyboardsAtSetUp = MainActor.assumeIsolated { () -> [String] in
+        let (now, stock, steps) = MainActor.assumeIsolated { () -> ([String], Bool, String) in
             let keyboards = SystemKeyboardSettings()
             let now = keyboards.resetToStock()
-            print("T58 NOTE setUp keyboards: \(keyboards.log.joined(separator: "; "))")
-            return now
+            let steps = keyboards.log.joined(separator: "; ")
+            print("T58 NOTE setUp keyboards: \(steps)")
+            return (now, SystemKeyboardSettings.isStock(now), steps)
         }
+        keyboardsAtSetUp = now
+        // A leftover the reset could not take out (another run's keyboard) fails here, before any test
+        // runs on it, rather than being read as the "before" that tearDown compares with.
+        XCTAssertTrue(stock, "setUp put the simulator's keyboards back to stock (QuickType on, English and Emoji): read \(now); \(steps)")
     }
 
     override func tearDown() {
@@ -1214,8 +1219,9 @@ private final class SystemKeyboardSettings {
     func addKeyboard(searching language: String) -> Bool {
         guard openKeyboardPage() else { return false }
         guard showKeyboardsList(), let add = addNewKeyboardRow(waiting: 2) else { settings.terminate(); return false }
-        if settings.cells.containing(NSPredicate(format: "label BEGINSWITH %@", language)).firstMatch.exists {
-            log.append("\(language) keyboard already there"); settings.terminate(); return true
+        let present = keyboardRows()
+        if Self.hasOwn(language, in: present) {
+            log.append("\(language) keyboard already there: \(present)"); settings.terminate(); return true
         }
         add.tap()
         let search = settings.searchFields.firstMatch
@@ -1232,8 +1238,12 @@ private final class SystemKeyboardSettings {
         // here instead; the first is taken.
         let done = settings.buttons["Done"]
         if done.waitForExistence(timeout: 3) {
-            let own = settings.cells.matching(NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")).firstMatch
-            if own.exists {
+            // The page's own row, by its label or its text; the hittable one, should the list's row of
+            // the same name show under the sheet.
+            let ownChoice = NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")
+            let choices = settings.cells.matching(ownChoice).allElementsBoundByIndex
+                + settings.cells.containing(ownChoice).allElementsBoundByIndex
+            if let own = choices.last(where: { $0.isHittable }) {
                 own.tap()
             } else if settings.cells.count > 0 {
                 settings.cells.element(boundBy: 0).tap()
@@ -1241,12 +1251,14 @@ private final class SystemKeyboardSettings {
             // A choice that adds at once goes back to the list itself.
             if done.exists { done.tap() }
         }
-        // Back on the Keyboards list (its title and its "Add New Keyboard" row), not on the search
-        // results or the language's page, which list the language too.
-        let backOnList = addNewKeyboardRow(waiting: 5) != nil && settings.navigationBars["Keyboards"].exists
+        // Back on the Keyboards list: the add sheet gone (its search page and the language's page, which
+        // list the language too), then the list's title and its "Add New Keyboard" row.
+        let sheetGone = settings.navigationBars[language].waitForNonExistence(timeout: 5)
+            && settings.navigationBars["Add New Keyboard"].waitForNonExistence(timeout: 5)
+            && settings.searchFields.firstMatch.waitForNonExistence(timeout: 5)
+        let backOnList = sheetGone && addNewKeyboardRow(waiting: 5) != nil && settings.navigationBars["Keyboards"].exists
         let rows = backOnList ? keyboardRows() : []
-        let added = rows.contains { $0.hasPrefix(language) && !$0.contains("&") }
-            && rows.contains { $0.hasPrefix("English") }
+        let added = Self.hasOwn(language, in: rows)
         log.append("added \(language): \(added), keyboards \(rows)")
         settings.terminate()
         return added
@@ -1255,6 +1267,22 @@ private final class SystemKeyboardSettings {
     /// The keyboards a stock simulator lists. Any other one was added, by this suite or by a run
     /// that ended before it could take it out, and `resetToStock()` removes it.
     static let stockKeyboards = ["English", "Emoji"]
+
+    /// Whether a `resetToStock()` reading is the stock set: QuickType on, English and Emoji only (no
+    /// bilingual "X & English" keyboard in English's place).
+    static func isStock(_ reading: [String]) -> Bool {
+        guard reading.first == "Predictive on" else { return false }
+        let rows = reading.dropFirst()
+        return rows.count == stockKeyboards.count && !rows.contains { $0.contains("&") }
+            && stockKeyboards.allSatisfy { stock in rows.contains { $0.hasPrefix(stock) } }
+    }
+
+    /// Whether the list's rows hold `language` as a keyboard of its own beside English (his phone's
+    /// globe key), not one bilingual keyboard holding both.
+    private static func hasOwn(_ language: String, in rows: [String]) -> Bool {
+        rows.contains { $0.hasPrefix(language) && !$0.contains("&") }
+            && rows.contains { $0.hasPrefix("English") && !$0.contains("&") }
+    }
 
     /// The rows of General > Keyboard > Keyboards, in order, without "Add New Keyboard…". The list
     /// page must be open.
@@ -1266,8 +1294,8 @@ private final class SystemKeyboardSettings {
         }
     }
 
-    /// Removes one keyboard row from the open list: a swipe to its Delete button, or Edit and its
-    /// delete control when the swipe shows none.
+    /// Removes one keyboard row from the open list: a swipe to its Delete button, or else Edit and the
+    /// row's delete control.
     private func remove(_ name: String) {
         let named = NSPredicate(format: "label BEGINSWITH %@", name)
         func row() -> XCUIElement {
@@ -1276,15 +1304,26 @@ private final class SystemKeyboardSettings {
         }
         let cell = row()
         guard cell.exists else { log.append("no \(name) row to remove"); return }
-        cell.swipeLeft()
         let delete = settings.buttons["Delete"]
+        cell.swipeLeft()
         if delete.waitForExistence(timeout: 3) {
             delete.tap()
         } else {
+            // No Delete from the swipe. A bilingual keyboard's row opens a page of its own (its two
+            // languages) instead: back to the list first, then Edit there.
+            if addNewKeyboardRow(waiting: 2) == nil {
+                let back = settings.navigationBars.buttons["BackButton"]
+                if back.exists { back.tap() }
+                log.append("\(name) opened a page of its own; back on the list: \(addNewKeyboardRow(waiting: 3) != nil)")
+            }
             let edit = settings.navigationBars.buttons["Edit"]
-            if edit.waitForExistence(timeout: 3) {
+            if !row().exists {
+                log.append("\(name): the swipe deleted it")
+            } else if edit.waitForExistence(timeout: 3) {
                 edit.tap()
-                let control = settings.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete' AND label CONTAINS %@", name)).firstMatch
+                let short = name.components(separatedBy: ",").first ?? name
+                let control = settings.buttons.matching(NSPredicate(
+                    format: "(label BEGINSWITH 'Delete' OR label BEGINSWITH 'Remove') AND label CONTAINS %@", short)).firstMatch
                 if control.waitForExistence(timeout: 3) { control.tap() }
                 if delete.waitForExistence(timeout: 3) { delete.tap() }
                 let done = settings.navigationBars.buttons["Done"]
@@ -1292,13 +1331,6 @@ private final class SystemKeyboardSettings {
             } else {
                 log.append("no Delete or Edit for \(name)")
             }
-        }
-        // A row that opens a page of its own instead (a bilingual keyboard lists its two languages
-        // there) leaves the list: back to it, so what is read after is the list.
-        if addNewKeyboardRow(waiting: 2) == nil {
-            let back = settings.navigationBars.buttons["BackButton"]
-            if back.exists { back.tap() }
-            log.append("removing \(name) opened another page; back on the list: \(addNewKeyboardRow(waiting: 3) != nil)")
         }
         let gone = row().waitForNonExistence(timeout: 8)
         log.append("removed \(name): \(gone)")
