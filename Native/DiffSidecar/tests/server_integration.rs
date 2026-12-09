@@ -180,10 +180,7 @@ fn write_cancellation_test_authorization(root: &Path, repo: &Path, token: &str) 
 }
 
 #[cfg(unix)]
-fn wait_for_git_in_group(
-    parent_pid: u32,
-    group: rustix::process::Pid,
-) -> rustix::process::Pid {
+fn wait_for_git_in_group(parent_pid: u32, group: rustix::process::Pid) -> rustix::process::Pid {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         // Only the long-running git: the sidecar's short-lived cmux host call is a child too, and
