@@ -98,5 +98,65 @@ class Snapshot(unittest.TestCase):
             self.assertEqual(self.git(repo, "show", f"{snap}:in/a.txt"), "edited")
 
 
+class ProfileBudget(unittest.TestCase):
+    """The try profile under a byte budget, oldest entries first, its binaries kept (a try/ profile grew under
+    the whole-target cap until its Mac ran out of disk)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.target = loop.Path(self.tmp.name) / "cargo-target"
+        self.prof = self.target / "try"
+        self.p = {"cargo": self.target}
+        os.environ.pop("LOOP_CARGO_PROFILE", None)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def put(self, rel, mib, age_h):
+        f = self.prof / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with open(f, "wb") as fh:
+            fh.write(os.urandom(mib << 20))
+        t = loop.time.time() - age_h * 3600
+        os.utime(f, (t, t))
+        if f.parent != self.prof:
+            os.utime(f.parent, (t, t))
+        return f
+
+    def test_over_budget_drops_oldest_keeps_binaries(self):
+        old = self.put("deps/libold-aaa.rlib", 4, 3)
+        mid = self.put("incremental/cmux_tui-bbb/s-1", 4, 2)
+        new = self.put("deps/libnew-ccc.rlib", 4, 0.1)
+        binary = self.put("cmux-tui", 4, 5)
+        report = []
+        freed = loop.budget_profile(self.p, report, cap_gb=12 / 1024)  # 12 MiB budget, 16 MiB present
+        self.assertFalse(old.exists())
+        self.assertFalse(mid.exists())
+        self.assertTrue(new.exists())
+        self.assertTrue(binary.exists())
+        self.assertGreaterEqual(freed, 8 << 20)
+        self.assertEqual(len(report), 1)
+        self.assertEqual([e.name for e in self.target.iterdir()], ["try"])
+
+    def test_under_budget_touches_nothing(self):
+        f = self.put("deps/liba-aaa.rlib", 2, 30)
+        self.assertEqual(loop.budget_profile(self.p, [], cap_gb=1), 0)
+        self.assertTrue(f.exists())
+
+    def test_cargo_build_budgets_first(self):
+        calls = []
+        orig = (loop.budget_profile, loop.run, loop.git, loop.build_env, loop.jobs)
+        loop.budget_profile = lambda p, report: calls.append("budget")
+        loop.run = lambda *a, **k: calls.append("cargo")
+        loop.git = lambda *a, **k: "sha"
+        loop.build_env = lambda p, s: {}
+        loop.jobs = lambda s: 1
+        try:
+            loop.cargo_build({"checkout": loop.Path(self.tmp.name), "cargo": self.target}, {}, force=True)
+        finally:
+            loop.budget_profile, loop.run, loop.git, loop.build_env, loop.jobs = orig
+        self.assertEqual(calls, ["budget", "cargo"])
+
+
 if __name__ == "__main__":
     unittest.main()
