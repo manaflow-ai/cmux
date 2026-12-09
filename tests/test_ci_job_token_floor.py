@@ -198,7 +198,7 @@ class Floor(unittest.TestCase):
         self.assertIn("held=true", written)
         self.assertTrue(any(line.startswith("job-token-floor: wf/job held remaining=200 floor=300 until=")
                             for line in lines))
-        self.assertTrue(any(line.startswith("::notice title=GITHUB_TOKEN floor::") for line in lines))
+        self.assertTrue(any(line.startswith("::warning title=GITHUB_TOKEN floor::") for line in lines))
 
     def test_above_the_floor_sends_as_before(self):
         _code, lines, written = self.run_check({"limit": 1000, "used": 100, "remaining": 900, "reset": 1})

@@ -60,6 +60,7 @@ jobs:
             /.gitmodules
             scripts/ci/job_token_floor.py
             scripts/ci/app_spend_mark.py
+            scripts/ci/held_channel_alarm.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -72,6 +73,20 @@ jobs:
         env:
           JOB_TOKEN: ${{ github.token }}
         run: python3 -I .job-floor/scripts/ci/job_token_floor.py cmux-tui-channel-heal/heal
+
+      # A held tick skips both steps below, and their lag alarms with them: 2026-12-09 the pool sat at 0 from about
+      # 17:27Z and the Cloud machine channel stalled about 2 h behind green, silent ticks. Held, this reads the three
+      # channel files (files.cmux.com) and the local history (no GitHub API call), warns, and goes red past a
+      # channel's alarm bound (scripts/ci/held_channel_alarm.py; tests/test_ci_held_channel_alarm.py).
+      - name: Alarm on a stalled channel while the floor holds
+        if: steps.job-floor.outputs.held == 'true'
+        timeout-minutes: 2
+        env:
+          BRANCH: feat-cmux-next
+        run: |
+          set -euo pipefail
+          git update-ref refs/remotes/origin/feat-cmux-next HEAD
+          python3 -I .job-floor/scripts/ci/held_channel_alarm.py | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Read the channel and act once
         if: steps.job-floor.outputs.held != 'true'
