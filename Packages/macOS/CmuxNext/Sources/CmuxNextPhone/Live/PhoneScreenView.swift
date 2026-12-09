@@ -32,6 +32,8 @@ public final class PhoneScreenView: NSView, NSMenuItemValidation {
     /// Where a trackpad scroll's touch is now (0...1), while one is down, and where it began.
     private var scrollTouch: CGPoint?
     private var scrollStart: CGPoint?
+    /// Smooth phase-less scrolling (a mouse with precise deltas) not yet sent.
+    private var wheelCarry = PhoneWheelCarry()
     /// The modifier keys held down on the phone (Mac key codes), released when focus leaves.
     private var heldModifiers: Set<UInt16> = []
 
@@ -220,9 +222,11 @@ public final class PhoneScreenView: NSView, NSMenuItemValidation {
         if event.phase.isEmpty, event.momentumPhase.isEmpty {
             let local = convert(event.locationInWindow, from: nil)
             guard let start = mapping.normalized(viewPoint: local) else { return }
-            // A notch is a line, not points: about one list row per notch.
+            // A notch is a line, not points: about one list row per notch. Smooth deltas add up until they
+            // make a swipe the phone reads as one, never a tap (3 pt steps opened rows).
             let scale = event.hasPreciseScrollingDeltas ? 1.0 : 40.0
-            onSwipe?(start, Self.clamped(CGPoint(x: start.x + delta.x * scale, y: start.y + delta.y * scale)))
+            guard let step = wheelCarry.add(CGPoint(x: delta.x * scale, y: delta.y * scale)) else { return }
+            onSwipe?(start, Self.clamped(CGPoint(x: start.x + step.x, y: start.y + step.y)))
             return
         }
         guard event.momentumPhase.isEmpty else { return }
@@ -304,6 +308,6 @@ extension PhoneScreenView {
     /// Paste is on while the phone takes it and the clipboard has text.
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard item.action == #selector(paste(_:)) else { return true }
-        return canPaste() && NSPasteboard.general.string(forType: .string) != nil
+        return canPaste() && NSPasteboard.general.string(forType: .string)?.isEmpty == false
     }
 }

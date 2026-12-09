@@ -151,6 +151,18 @@ final class FakeSimulatorHID: SimulatorHIDSending {
         #expect(keys == ["56v", "60v", "60^", "56^"])
     }
 
+    /// A smooth mouse's 3 pt steps add up to one real swipe; alone, each was a tap that opened a Settings row.
+    @Test func smoothWheelStepsMakeSwipesNotTaps() {
+        var carry = PhoneWheelCarry()
+        let step = CGPoint(x: 0, y: 3.0 / 600) // 3 pt on a 600 pt screen
+        var sent: [CGPoint] = []
+        for _ in 0..<10 { if let swipe = carry.add(step) { sent.append(swipe) } }
+        #expect(sent.count == 1)
+        #expect(sent.allSatisfy { $0.y >= PhoneWheelCarry.shortest })
+        // A mouse-wheel notch (one line, about a list row) is a swipe at once.
+        #expect(carry.add(CGPoint(x: 0, y: 40.0 / 600)) != nil)
+    }
+
     /// A modifier still held when the screen loses focus is released on the phone, never left stuck.
     @MainActor @Test func aHeldShiftIsReleasedWhenTheScreenLosesFocus() throws {
         let view = PhoneScreenView(frame: NSRect(x: 0, y: 0, width: 300, height: 600))

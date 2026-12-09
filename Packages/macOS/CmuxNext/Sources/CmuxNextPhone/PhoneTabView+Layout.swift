@@ -6,8 +6,8 @@ extension PhoneTabView {
         picker.target = self
         picker.action = #selector(pickDevice)
         configure(bootButton, PhoneStrings.boot, "power", #selector(boot))
-        configure(homeButton, PhoneStrings.home, "house", #selector(pressHome))
-        configure(lockButton, PhoneStrings.lock, "lock", #selector(pressLock))
+        configure(homeButton, PhoneStrings.home, "house", #selector(pressHome), iconOnly: true)
+        configure(lockButton, PhoneStrings.lock, "lock", #selector(pressLock), iconOnly: true)
         configure(shotButton, PhoneStrings.screenshot, "camera", #selector(screenshot))
         configure(recordButton, PhoneStrings.record, "record.circle", #selector(toggleRecording))
         configure(sendButton, PhoneStrings.sendToChief, "paperplane", #selector(sendToChief))
@@ -17,6 +17,12 @@ extension PhoneTabView {
         bar.orientation = .horizontal
         bar.spacing = 8
         bar.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+        // A narrow pane drops the least needed buttons instead of drawing them over each other:
+        // Send first, then the notes, Record, Screenshot, then Home and Lock; the picker and Boot stay.
+        let drop: [(NSView, Float)] = [(sendButton, 100), (notesField, 150), (recordButton, 200),
+                                       (shotButton, 300), (lockButton, 400), (homeButton, 410)]
+        for (view, priority) in drop { bar.setVisibilityPriority(NSStackView.VisibilityPriority(rawValue: priority), for: view) }
+        picker.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         screen.setAccessibilityLabel(PhoneStrings.screenLabel)
         connectScreen()
         status.textColor = .secondaryLabelColor
@@ -41,10 +47,12 @@ extension PhoneTabView {
         ])
     }
 
-    private func configure(_ button: NSButton, _ title: String, _ symbol: String, _ action: Selector) {
-        button.title = title
+    private func configure(_ button: NSButton, _ title: String, _ symbol: String, _ action: Selector, iconOnly: Bool = false) {
+        button.title = iconOnly ? "" : title
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
-        button.imagePosition = .imageLeading
+        button.imagePosition = iconOnly ? .imageOnly : .imageLeading
+        button.toolTip = title
+        button.setAccessibilityLabel(title)
         button.bezelStyle = .rounded
         button.target = self
         button.action = action

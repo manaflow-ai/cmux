@@ -24,14 +24,19 @@ import Testing
     @Test func commandLineToolsSelectedStillFindsXcode() {
         let xcode = "/Applications/Xcode.app/Contents/Developer"
         let tools = "/Library/Developer/CommandLineTools"
-        let installed: Set = [xcode, "\(xcode)/../SharedFrameworks/SimulatorKit.framework"]
-        #expect(SimulatorKitHID.selectedDeveloperDirectory(environment: [:], selectLink: { tools },
-                                                           exists: installed.contains) == xcode)
-        // A selected Xcode with SimulatorKit is kept, and so is the selection when no App Store Xcode exists.
+        func pick(_ env: [String: String] = [:], apps: [String] = ["Xcode.app"], kits: [String]) -> String {
+            let have = Set(kits.map { "\($0)/../SharedFrameworks/SimulatorKit.framework" })
+            return SimulatorKitHID.developerDirectory(environment: env, selectLink: { tools }, applications: { apps },
+                                                      exists: have.contains)
+        }
+        #expect(pick(kits: [xcode]) == xcode)
+        // Only a versioned Xcode installed (fleet Macs: Xcode_27.2.app): that one.
+        let versioned = "/Applications/Xcode_27.2.app/Contents/Developer"
+        #expect(pick(apps: ["Safari.app", "Xcode_27.2.app"], kits: [versioned]) == versioned)
+        // A selected Xcode with SimulatorKit is kept; with no Xcode at all, the selection stands.
         let beta = "/Applications/Xcode-beta.app/Contents/Developer"
-        #expect(SimulatorKitHID.selectedDeveloperDirectory(environment: ["DEVELOPER_DIR": beta], selectLink: { tools },
-                                                           exists: [xcode, "\(beta)/../SharedFrameworks/SimulatorKit.framework"].contains) == beta)
-        #expect(SimulatorKitHID.selectedDeveloperDirectory(environment: [:], selectLink: { tools }, exists: { _ in false }) == tools)
+        #expect(pick(["DEVELOPER_DIR": beta], kits: [xcode, beta]) == beta)
+        #expect(pick(apps: [], kits: []) == tools)
     }
 
     /// The bytes cmux-mobile-host writes and reads (`SourceFrame::encode`, `SourceDeframer`).

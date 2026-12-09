@@ -31,19 +31,28 @@ public final class SimulatorKitHID: SimulatorHIDSending {
 
     /// The selected Xcode's Developer folder without running a process: `DEVELOPER_DIR`, else the
     /// link `xcode-select -s` writes, else the App Store Xcode. A selected folder with no SimulatorKit
-    /// (`xcode-select` names the Command Line Tools on many Macs) gives way to the App Store Xcode, so
-    /// an installed Xcode still shows live simulator screens.
-    public nonisolated static func selectedDeveloperDirectory(
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        selectLink: () -> String? = { try? FileManager.default.destinationOfSymbolicLink(atPath: "/var/db/xcode_select_link") },
-        exists: (String) -> Bool = { FileManager.checked.fileExists(atPath: $0) }
-    ) -> String {
+    /// (`xcode-select` names the Command Line Tools on many Macs) gives way to an installed Xcode
+    /// (`/Applications/Xcode.app` first, then any other `/Applications/Xcode*.app`), so live simulator
+    /// screens still work.
+    public nonisolated static func selectedDeveloperDirectory(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+        developerDirectory(
+            environment: environment,
+            selectLink: { try? FileManager.checked.destinationOfSymbolicLink(atPath: "/var/db/xcode_select_link") },
+            applications: { (try? FileManager.checked.contentsOfDirectory(atPath: "/Applications")) ?? [] },
+            exists: { FileManager.checked.fileExists(atPath: $0) })
+    }
+
+    nonisolated static func developerDirectory(environment: [String: String], selectLink: () -> String?,
+                                               applications: () -> [String], exists: (String) -> Bool) -> String {
         let appStore = "/Applications/Xcode.app/Contents/Developer"
+        func hasKit(_ dir: String) -> Bool {
+            exists("\(dir)/../SharedFrameworks/SimulatorKit.framework") || exists("\(dir)/Library/PrivateFrameworks/SimulatorKit.framework")
+        }
         let chosen = environment["DEVELOPER_DIR"].flatMap { $0.isEmpty ? nil : $0 } ?? selectLink().flatMap { $0.isEmpty ? nil : $0 }
-        guard let chosen else { return appStore }
-        let hasKit = exists("\(chosen)/../SharedFrameworks/SimulatorKit.framework")
-            || exists("\(chosen)/Library/PrivateFrameworks/SimulatorKit.framework")
-        return hasKit || !exists(appStore) ? chosen : appStore
+        if let chosen, hasKit(chosen) { return chosen }
+        let others = applications().filter { $0.hasPrefix("Xcode") && $0.hasSuffix(".app") && $0 != "Xcode.app" }.sorted()
+            .map { "/Applications/\($0)/Contents/Developer" }
+        return ([appStore] + others).first(where: hasKit) ?? chosen ?? appStore
     }
 
     /// Whether this Xcode's SimulatorKit loads (live screens and input work).
