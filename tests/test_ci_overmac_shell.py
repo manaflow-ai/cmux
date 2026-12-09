@@ -63,7 +63,11 @@ class OvermacShell(unittest.TestCase):
                 runs_on.index("overmac_jobs"),
                 runs_on.index("vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26"),
             )
-            self.assertIn("shell: python3 scripts/ci/overmac-shell.py {0}", block)
+            # The job's own path, not the step's working directory: a step under `working-directory:
+            # Packages/macOS/CmuxNext` looked for Packages/macOS/CmuxNext/scripts/ci/overmac-shell.py and
+            # exited 2 (feat-cmux-next run 48395332285, cmux-next daemon tests).
+            self.assertIn('shell: python3 "${{ github.workspace }}/scripts/ci/overmac-shell.py" {0}', block)
+            self.assertNotIn("shell: python3 scripts/ci/overmac-shell.py", block)
             self.assertIn(f"contains(needs.macos-placement.outputs.overmac_jobs, ' {job} ')", block)
 
 
