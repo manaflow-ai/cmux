@@ -18,7 +18,7 @@ import { continuesTurn, opensTurn } from "../turnStart";
 import { RowMemo } from "../../shared/rowMemo";
 import { AFTER_SEND, findRowIndex } from "./chatFind";
 import { cutLongRuns } from "./runParts";
-import { keptPrefix, PrefixFilter, noteKeptPrefix } from "./prefixFlatMap";
+import { keptPrefix, noteKeptPrefix, PrefixFilter } from "./prefixFlatMap";
 import { renderCall } from "./renderCall";
 import { compactShortTurnsOn } from "./compactShortTurns";
 import { hasTimestamp, showsTimestamp, type TurnTimes } from "./timestamps";
@@ -30,17 +30,17 @@ import { QUESTION_RECORD } from "../question/record";
 import {
   answerOf,
   chosenAnswer,
+  decisionIds,
+  decisionOf,
   nextStepAsk,
   pickedAnswer,
   type NextStepAsk,
-  decisionIds,
-  decisionOf,
 } from "./nextStepAsk";
 import { lastWrapUp, withoutWrapUp, execWrapUp, isWrapUp, wrapUpAsk } from "./wrapUp";
 import { lastWalkthrough } from "./walkthroughModel";
 import type { Translate } from "../i18n";
 import { editedPaths, isBareShellName, toolLabel } from "../toolPaths";
-import { commandLine, commandSaid, scriptNoun } from "./commandActions";
+import { scriptNoun, commandLine, commandSaid } from "./commandActions";
 import { awaitsPermission, isDraftCall, isRunning, toolGroups, countsFailed } from "./toolGroups";
 import { toolRunPhrases } from "./toolRunSummary";
 import { acpmuxMcpSends } from "./acpmuxMcpSends";
@@ -90,8 +90,8 @@ import {
   backgroundRunFoldFor,
   backgroundRunRowId,
   foldBackgroundRuns,
-  openBackgroundRuns,
   harnessWork,
+  openBackgroundRuns,
 } from "./backgroundRuns";
 import { turnFoldStyle, type TurnFoldStyle, CLAUDE_IN_PLACE } from "./turnFoldStyle";
 import { resendsAttachments } from "../inlinePrompt";
@@ -161,9 +161,12 @@ export function spanDuration(t: Translate, ms: number): string | undefined {
 export const toolCalls = (t: Translate, count = 0) => t("turn.toolCalls", { n: count });
 
 /// How a turn's time reads by how it ended: a turn killed by an API error (429, capacity refusal) says so, never "Worked for" (a coordinator looped on 429s for hours and every dead turn read as work). `turnTimeKey` is the same choice for labels that draw the time themselves (TurnRows.tsx WorkedLabel's TimedLabel).
-export function turnTimeKey(row: AcpmuxRow): "turn.failedAfter" | "turn.stopped" | "turn.worked" {
+/// A stop says "You stopped" only for the person's own Stop (`stoppedBy`); acpmux, another agent or a
+/// capacity wait ending it reads "Stopped after" (Leo: "this wasn't an i stopped case though").
+export function turnTimeKey(row: AcpmuxRow): "turn.failedAfter" | "turn.stopped" | "turn.stoppedAfter" | "turn.worked" {
   if (row.status === "failed" || row.status === "error") return "turn.failedAfter";
-  if (row.status === "cancelled" || row.status === "interrupted") return "turn.stopped";
+  if (row.status === "cancelled" || row.status === "interrupted")
+    return row.stoppedBy === "person" ? "turn.stopped" : "turn.stoppedAfter";
   return "turn.worked";
 }
 

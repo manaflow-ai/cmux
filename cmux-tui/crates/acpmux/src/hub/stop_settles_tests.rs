@@ -105,6 +105,41 @@ async fn a_stop_while_the_agent_starts_is_taken_and_ends_the_turn_cancelled() {
     assert_eq!(written(&hub, &s, "hello while starting"), 0);
     let result = record(&hub, &s, "mux", "turn_result", |_| true).await;
     assert_eq!(result.msg["status"], "cancelled", "{:?}", result.msg);
+    // Not the person's Stop (acpmux's own cancel): it does not read "You stopped".
+    assert!(result.msg.get("stoppedBy").is_none(), "{:?}", result.msg);
+    assert_ne!(state(&hub, &s), "stopping");
+    assert_ne!(state(&hub, &s), "running");
+}
+
+/// The person's own Stop (`person_stop`) of a turn whose agent is starting: the turn ends
+/// cancelled and says the person stopped it (`stoppedBy: "person"`), so it reads "You stopped".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_persons_stop_ends_its_turn_stopped_by_the_person() {
+    let (hub, s) = chat(false).await;
+    hub.kill(&s, false).await.unwrap();
+    // Held here, the agent start the prompt makes waits: the chat has no agent meanwhile.
+    let spawning = s.spawn_lock.lock().await;
+    let run = prompt(&hub, &s, "hello while starting");
+    let opened = async {
+        while s.turn().is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(WAIT, opened).await.expect("the turn opens");
+    assert!(s.child.lock().await.is_none(), "the chat has an agent already");
+    hub.person_stop(&s).await.expect("a Stop of a turn whose agent is starting is refused");
+    assert_eq!(state(&hub, &s), "stopping", "the Stop does not show");
+    drop(spawning);
+    let answer = tokio::time::timeout(WAIT, run).await.expect("the prompt answers").unwrap();
+    let e = answer.expect_err("the prompt ran after the Stop");
+    assert_eq!(e.data.as_ref().map(|d| d["reason"].clone()), Some(json!("stopped")), "{e:?}");
+    assert_eq!(written(&hub, &s, "hello while starting"), 0);
+    let result = record(&hub, &s, "mux", "turn_result", |_| true).await;
+    assert_eq!(result.msg["status"], "cancelled", "{:?}", result.msg);
+    // Only the person's own Stop reads "You stopped" (Leo: "this wasn't an i stopped case though").
+    assert_eq!(result.msg["stoppedBy"], "person", "{:?}", result.msg);
+    let end = record(&hub, &s, "mux", "turn_end", |_| true).await;
+    assert_eq!(end.msg["stoppedBy"], "person", "{:?}", end.msg);
     assert_ne!(state(&hub, &s), "stopping");
     assert_ne!(state(&hub, &s), "running");
 }

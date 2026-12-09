@@ -492,7 +492,7 @@ final class ChatTranscriptBuilder {
         }
         // The turn's footer, as the Mac's (turns.ts `isEmptyFooter`): a turn that said nothing and ran
         // nothing draws none, nor does a stopped turn that said nothing (it resumes from the composer);
-        // "You stopped after" on its fold says it stopped. A failed turn's card goes once a later turn
+        // "Stopped after" on its fold says it stopped. A failed turn's card goes once a later turn
         // completed (`markRecovered`).
         let said = turn.lastAnswerMarkdown != nil
         let ran = turn.items.contains { if case .tool = $0 { true } else { false } }

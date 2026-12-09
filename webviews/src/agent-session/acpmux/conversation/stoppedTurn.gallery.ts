@@ -53,7 +53,14 @@ export default agentPaneEntry({
     },
     "person-stop": {
       note: "The person's Stop the agent answered: the same footer.",
-      snapshot: chat(stoppedTurn()),
+      snapshot: chat(stoppedTurn({ stoppedBy: "person" })),
+    },
+    "capacity-stop": {
+      note: 'A turn acpmux ended while it waited for capacity, not the person: it reads "Stopped after", never "You stopped after" (Leo: "this wasn\'t an i stopped case though").',
+      snapshot: chat([
+        ...stoppedTurn(),
+        row("notice", 5.3, { text: "Waiting for capacity: the model is overloaded right now." }),
+      ]),
     },
     "forced-stop-message-after": {
       note: "Another agent's message steered in after the Stop never reached the agent: it draws below the stop, and a prompt after the stop takes Resume away.",
@@ -73,17 +80,17 @@ export default agentPaneEntry({
     },
     "footer-before": {
       note: "The stopped turn uses its empty composer's play Resume control. The historical footer URL remains available.",
-      snapshot: chat(stoppedTurn()),
+      snapshot: chat(stoppedTurn({ stoppedBy: "person" })),
       play: resumeReady,
     },
     "footer-chosen": {
       note: "Resume lives in the primary composer slot; the footer keeps its normal message actions.",
-      snapshot: chat(stoppedTurn()),
+      snapshot: chat(stoppedTurn({ stoppedBy: "person" })),
       play: resumeReady,
     },
     "footer-roomy": {
       note: "The stopped turn retains its usual footer spacing with Resume in the composer.",
-      snapshot: chat(stoppedTurn()),
+      snapshot: chat(stoppedTurn({ stoppedBy: "person" })),
       play: resumeReady,
     },
     before: {

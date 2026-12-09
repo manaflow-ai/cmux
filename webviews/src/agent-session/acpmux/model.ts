@@ -736,6 +736,10 @@ export type AcpmuxRow = {
   superseded?: boolean;
   retryAttachments?: ComposerAttachment[];
   status?: string;
+  /// A stopped turn's `stoppedBy` (acpmux `turns/finish.rs`): "person" when the person's own Stop
+  /// ended it, so it reads "You stopped after"; any other stop (acpmux, another agent, a capacity
+  /// wait) reads "Stopped after" (Leo: "this wasn't an i stopped case though").
+  stoppedBy?: "person";
   error?: string;
   /// acpmux's typed reason for a failed turn (`errorCode`), for its card (failureCopy.ts).
   errorCode?: string;

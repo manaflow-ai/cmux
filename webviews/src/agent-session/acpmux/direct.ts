@@ -11264,6 +11264,7 @@ export class AcpmuxDirectClient {
             turnId: endTurnId,
             ...this.turnTotals(event.at, endedTurnStartedAt),
             status: msg.stopReason === "cancelled" ? "cancelled" : "completed",
+            ...(msg.stoppedBy === "person" && { stoppedBy: "person" as const }),
           });
         }
         // The summary the turn's end drew, if any: the result takes its place and start.
@@ -11289,6 +11290,7 @@ export class AcpmuxDirectClient {
             ...this.turnTotals(event.at, endedTurnStartedAt),
             ...(event.kind === "turn_result" && resultTokens ? { tokens: resultTokens } : {}),
             status,
+            ...(msg.stoppedBy === "person" && { stoppedBy: "person" as const }),
             ...(continued ? { continued } : {}),
             // An agent that could not start ends its turn with `error` and no `errorText` (acpmux
             // fail_unstarted_turn): the row still names it, as the paused queue's note does.

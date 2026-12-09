@@ -1,7 +1,7 @@
 import Foundation
 
 /// A finished turn's body as the Mac's agent pane draws it at Normal detail: its work folded under
-/// "Worked for 5s" ("Failed after", "You stopped after"), the turn's answer, the person's steers and
+/// "Worked for 5s" ("Failed after", "Stopped after"), the turn's answer, the person's steers and
 /// what must stay in sight beside the fold (Aziz, 2026-12-03: what the iPhone chat shows "must be in
 /// full parity with mac").
 ///
@@ -138,8 +138,10 @@ enum MacTurnFold {
         return out
     }
 
-    /// The fold label: "Worked for 1m 16s", "Failed after 40s", "You stopped after 40s"; with no
-    /// time, the calls it counted ("3 tool calls"), else nothing.
+    /// The fold label: "Worked for 1m 16s", "Failed after 40s", "Stopped after 40s"; with no
+    /// time, the calls it counted ("3 tool calls"), else nothing. A stop reads "Stopped": the phone's
+    /// turn result does not say who stopped it, and acpmux or a capacity wait ends turns too (Leo:
+    /// "this wasn't an i stopped case though").
     static func isCompaction(_ row: TurnRow) -> Bool {
         if case .notice(let notice) = row, case .compaction = notice.kind { true } else { false }
     }
@@ -149,7 +151,7 @@ enum MacTurnFold {
         let time = formatDuration(ms)
         switch status {
         case .failed: return "Failed after \(time)"
-        case .cancelled: return "You stopped after \(time)"
+        case .cancelled: return "Stopped after \(time)"
         case .completed, .running: return "Worked for \(time)"
         }
     }

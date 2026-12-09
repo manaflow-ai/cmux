@@ -51,6 +51,9 @@ impl Hub {
         // The turn a Stop was stopping has ended (`cancel.rs`): it no longer reads `stopping`,
         // unless its agent runs on in the turn that takes its place (`carried_turn.rs`).
         let was_stopping = take_if_turn(&session.stopping, turn_id);
+        // The person's own Stop stopped it (`cancel.rs` `person_stop`), not acpmux, another agent
+        // or a quit: only then does its end read "You stopped".
+        let person_stopped = take_if_turn(&session.person_stopped_turn, turn_id);
         if was_stopping && let Some(n) = carried_next {
             *session.stopping.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(n.next.turn_id.clone());
@@ -427,19 +430,22 @@ impl Hub {
                     let stop = v.get("stopReason").cloned().unwrap_or(Value::Null);
                     // Its last reply's claims, checked against its own runs (`claim_check.rs`).
                     self.append_claim_checks(session, turn_id);
-                    self.append(
-                        session,
-                        "mux",
-                        "turn_end",
-                        json!({"stopReason": stop, "turnId": turn_id, "turnSeq": turn_seq}),
-                    );
                     // A turn a Stop was stopping ended as the Stop's, whatever stop reason its agent
                     // gave: an adapter that answers the cancel `end_turn` still stopped, so clients
                     // offer Continue on it. Not one whose agent runs on into the next turn.
                     let stopped =
                         stop.as_str() == Some("cancelled") || (was_stopping && !carries_on);
+                    let mut end =
+                        json!({"stopReason": stop, "turnId": turn_id, "turnSeq": turn_seq});
+                    if stopped && person_stopped {
+                        end["stoppedBy"] = json!("person");
+                    }
+                    self.append(session, "mux", "turn_end", end);
                     let status = if stopped { "cancelled" } else { "completed" };
                     let mut msg = json!({"status": status, "stopReason": stop, "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
+                    if stopped && person_stopped {
+                        msg["stoppedBy"] = json!("person");
+                    }
                     // What the turn spent, where its harness says, for a goal's token budget:
                     // its input as reported (the cache's reads in it, for an ACP harness that
                     // counts them there) and its output (`turn_usage::as_reported`).
@@ -727,6 +733,9 @@ impl Hub {
         // It no longer reads `stopping`: a Stop that came while its agent started (`cancel.rs`)
         // ends it as stopped, also when the start then failed.
         let was_stopping = take_if_turn(&session.stopping, turn_id);
+        // The person's own Stop stopped it (`cancel.rs` `person_stop`), not acpmux, another agent
+        // or a quit: only then does its end read "You stopped".
+        let person_stopped = take_if_turn(&session.person_stopped_turn, turn_id);
         // The prompt behind it waits for no turn now (`queue_turn`).
         session.queue_moved.notify_waiters();
         // The agent messages that joined it never reached the agent either: back unheld, unless
@@ -735,13 +744,15 @@ impl Hub {
         let stopped_early = is_stopped_before_prompt(e);
         if stopped_early || was_stopping {
             let stop = stopped_answer().get("stopReason").cloned().unwrap_or_default();
-            self.append(
-                session,
-                "mux",
-                "turn_end",
-                json!({"stopReason": stop, "turnId": turn_id, "turnSeq": 0}),
-            );
+            let mut end = json!({"stopReason": stop, "turnId": turn_id, "turnSeq": 0});
+            if person_stopped {
+                end["stoppedBy"] = json!("person");
+            }
+            self.append(session, "mux", "turn_end", end);
             let mut msg = json!({"status": "cancelled", "stopReason": stop, "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
+            if person_stopped {
+                msg["stoppedBy"] = json!("person");
+            }
             Self::stamp_turn_harness(session, &mut msg);
             self.record_last_turn(session, &msg);
             self.append(session, "mux", "turn_result", msg);

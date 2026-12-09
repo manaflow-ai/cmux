@@ -39,8 +39,17 @@ test("a failed turn's line says it failed, not that it worked", () => {
 
 test("every turn end reads as what it was", () => {
   expect(workedLabel(t, row({ status: "completed" }))).toContain("Worked for 15s");
-  expect(workedLabel(t, row({ status: "cancelled" }))).toContain("You stopped after 15s");
+  expect(workedLabel(t, row({ status: "cancelled", stoppedBy: "person" }))).toContain("You stopped after 15s");
   expect(workedLabel(t, row({ status: "error" }))).not.toContain("Worked for");
+});
+
+// Leo: "this wasn't an i stopped case though": a turn acpmux, another agent or a capacity wait
+// ended reads "Stopped after", not "You stopped after"; only the person's Stop says "You".
+test("a stop the person did not make does not say they stopped", () => {
+  expect(turnTimeKey(row({ status: "cancelled" }))).toBe("turn.stoppedAfter");
+  expect(turnTimeKey(row({ status: "cancelled", stoppedBy: "person" }))).toBe("turn.stopped");
+  expect(workedLabel(t, row({ status: "cancelled" }))).toContain("Stopped after 15s");
+  expect(workedLabel(t, row({ status: "cancelled" }))).not.toContain("You stopped");
 });
 
 test("the disclosure a reader sees over a failed turn does not say Worked for", () => {

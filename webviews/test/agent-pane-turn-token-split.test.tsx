@@ -90,7 +90,7 @@ test("a finished turn's Worked for includes its duration in the same label", () 
   expect(text(workedMarkup({ ...worked, tokens: zero }))).toBe("Worked for 1m 16s");
   expect(workedMarkup({ ...worked, tokens: zero })).not.toContain("cv-worked__sep");
   // A stopped turn keeps its own words.
-  expect(text(workedMarkup({ ...worked, status: "cancelled" }))).toBe("You stopped after 1m 16s");
+  expect(text(workedMarkup({ ...worked, status: "cancelled", stoppedBy: "person" }))).toBe("You stopped after 1m 16s");
 });
 
 test("inline durations inherit their label colour while separate elapsed times remain secondary", () => {

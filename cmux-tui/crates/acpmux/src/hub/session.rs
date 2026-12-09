@@ -378,6 +378,10 @@ pub struct Session {
     /// The turn id whose forced cancellation was already published. A second
     /// Stop for the same turn must not publish another forced answer.
     pub(super) cancel_forced_turn: StdMutex<Option<String>>,
+    /// The turn the person's own Stop stopped (`cancel.rs` `person_stop`): its end says
+    /// `stoppedBy: "person"`, so only that one reads "You stopped". A turn acpmux, another agent
+    /// or a capacity wait ended reads "Stopped" (Leo: "this wasn't an i stopped case though").
+    pub(super) person_stopped_turn: StdMutex<Option<String>>,
     /// The turn whose own prompt is not handed to its agent yet, and whether a Stop fenced it
     /// meanwhile (`cancel.rs`). A fenced prompt is never written (`steer_end.rs`), so its Stop
     /// sends the agent no `session/cancel`: with no prompt of the turn to stop, a harness could
