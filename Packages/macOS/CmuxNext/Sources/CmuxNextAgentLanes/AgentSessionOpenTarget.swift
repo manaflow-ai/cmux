@@ -80,7 +80,7 @@ extension AgentLaneStore {
     /// open`) bind, decided by Rust (cmux-app-workspace-creation `session_target`, op `workspace_creation_session_target`)
     /// before anything is made, so a refusal makes no workspace. Leo, 2026-12-08: "have me be able to see whichever
     /// sessions are runnign what, evne if they're remote. our app should bea ble to handle the views". A peer's name in
-    /// `host` (`--host cmux34`) or a `host/id` id opens that machine's chat as a remote chat (the session this Mac's
+    /// `host` (`--host <machine>`) or a `host/id` id opens that machine's chat as a remote chat (the session this Mac's
     /// acpmux mirrors; RFD 0074, one session, many views); a chat that moved opens its live copy; an id live on more than
     /// one machine is refused with the machines; a host that is no peer is refused naming the peers. With no answer from
     /// the library, ``swiftTabSession(_:host:localHost:)`` decides as before.

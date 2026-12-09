@@ -9,8 +9,8 @@ import Testing
 @MainActor
 struct AgentSessionTargetTests {
     static let lanes = [
-        AgentActivityLane(id: "01a16a4d", name: "cmux34/cx3-s10-dots", title: "Dots", peer: "cmux34", parent: nil, state: .idle, since: nil, error: nil),
-        AgentActivityLane(id: "01a256a9", name: "cmux21/feed-codex", title: "Feed", peer: "cmux21", parent: nil, state: .idle, since: nil, error: nil),
+        AgentActivityLane(id: "01a16a4d", name: "peer-b/cx3-s10-dots", title: "Dots", peer: "peer-b", parent: nil, state: .idle, since: nil, error: nil),
+        AgentActivityLane(id: "01a256a9", name: "peer-c/feed-codex", title: "Feed", peer: "peer-c", parent: nil, state: .idle, since: nil, error: nil),
         AgentActivityLane(id: "local-1", name: "claude/cloud-demo", title: "Local", peer: nil, parent: nil, state: .idle, since: nil, error: nil,
                           agentSession: "harness-1", shortName: "cloud-demo"),
     ]
@@ -39,46 +39,46 @@ struct AgentSessionTargetTests {
     }
 
     @Test func aPeerNameInHostOpensThatPeersChatAsARemoteChat() throws {
-        for session in ["01a16a4d", "cmux34/01a16a4d", "cx3-s10-dots"] {
-            let target = try Self.store().tabSession(session, host: "cmux34", localHost: "this-mac")
+        for session in ["01a16a4d", "peer-b/01a16a4d", "cx3-s10-dots"] {
+            let target = try Self.store().tabSession(session, host: "peer-b", localHost: "this-mac")
             #expect(target.session == "01a16a4d" && target.host == nil, "\(session)")
         }
     }
 
     @Test func aHostQualifiedIdOpensThatHostsChat() throws {
-        let target = try Self.store().tabSession("cmux34/01a16a4d", host: nil, localHost: "this-mac")
+        let target = try Self.store().tabSession("peer-b/01a16a4d", host: nil, localHost: "this-mac")
         #expect(target.session == "01a16a4d" && target.host == nil)
     }
 
     @Test func anIdAskedOnTheMachineItMovedFromOpensItsLiveCopy() throws {
-        let target = try Self.store().tabSession("01a256a9", host: "cmux34", localHost: "this-mac")
+        let target = try Self.store().tabSession("01a256a9", host: "peer-b", localHost: "this-mac")
         #expect(target.session == "01a256a9" && target.host == nil)
     }
 
     @Test func aHostThatIsNoPeerIsRefusedNamingThePeers() {
         let refusal = Self.refusal("anything", host: "big-red")
-        #expect(refusal?.contains("big-red") == true && refusal?.contains("cmux21, cmux34") == true, "\(refusal ?? "nil")")
+        #expect(refusal?.contains("big-red") == true && refusal?.contains("peer-b, peer-c") == true, "\(refusal ?? "nil")")
     }
 
     @Test func anIdLiveOnTwoMachinesIsRefusedWithTheMachines() throws {
         let lanes = Self.lanes.map { SessionTargetFacts.Lane(id: $0.id, name: $0.name, peer: $0.peer) }
-            + [SessionTargetFacts.Lane(id: "01a16a4d", name: "cmux16/other", peer: "cmux16")]
+            + [SessionTargetFacts.Lane(id: "01a16a4d", name: "peer-a/other", peer: "peer-a")]
         func facts(host: String?) -> SessionTargetFacts {
             SessionTargetFacts(session: "01a16a4d", host: host, localHost: "this-mac", chiefHost: nil, lanesLive: true, lanes: lanes, peers: [])
         }
         let refused = try #require(AgentLaneStore.sessionTarget(facts(host: nil)), "the Rust library did not answer")
-        #expect(refused.refusal?.kind == "ambiguousHosts" && refused.refusal?.hosts == ["cmux16", "cmux34"])
+        #expect(refused.refusal?.kind == "ambiguousHosts" && refused.refusal?.hosts == ["peer-a", "peer-b"])
         do {
             _ = try refused.binding()
             Issue.record("not refused")
         } catch let refusal as AgentSessionOpenRefusal {
-            #expect(refusal.description.contains("cmux16, cmux34"), "\(refusal.description)")
+            #expect(refusal.description.contains("peer-a, peer-b"), "\(refusal.description)")
         } catch {
             Issue.record("not a refusal: \(error)")
         }
         // Choosing a machine binds its copy by the qualified id, which this Mac's acpmux routes.
-        let bound = try #require(AgentLaneStore.sessionTarget(facts(host: "cmux34"))).binding()
-        #expect(bound.session == "cmux34/01a16a4d" && bound.host == nil)
+        let bound = try #require(AgentLaneStore.sessionTarget(facts(host: "peer-b"))).binding()
+        #expect(bound.session == "peer-b/01a16a4d" && bound.host == nil)
     }
 
     @Test func thisMacsChatOpensByItsHarnessIdAndAChiefHostStays() throws {
@@ -91,7 +91,7 @@ struct AgentSessionTargetTests {
     }
 
     @Test func beforeTheWatchIsLiveAPeerChatBindsByItsQualifiedId() throws {
-        let target = try AgentLaneStore().tabSession("01a99999", host: "cmux35", localHost: "this-mac")
-        #expect(target.session == "cmux35/01a99999" && target.host == nil)
+        let target = try AgentLaneStore().tabSession("01a99999", host: "peer-d", localHost: "this-mac")
+        #expect(target.session == "peer-d/01a99999" && target.host == nil)
     }
 }

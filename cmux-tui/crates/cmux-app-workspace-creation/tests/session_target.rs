@@ -17,8 +17,8 @@ fn lane(id: &str, name: &str, peer: Option<&str>) -> TargetLane {
     }
 }
 
-/// This Mac (`this-mac`) runs `local-1`; cmux34 runs `01a16a4d`; cmux21 runs `01a256a9`, which
-/// moved there from cmux34 (cmux34's copy is closed, so it has no lane).
+/// This Mac (`this-mac`) runs `local-1`; peer-b runs `01a16a4d`; peer-c runs `01a256a9`, which
+/// moved there from peer-b (peer-b's copy is closed, so it has no lane).
 fn lanes() -> Vec<TargetLane> {
     vec![
         TargetLane {
@@ -26,8 +26,8 @@ fn lanes() -> Vec<TargetLane> {
             short_name: Some("cloud-demo".into()),
             ..lane("local-1", "claude/cloud-demo", None)
         },
-        lane("01a16a4d", "cmux34/cx3-s10-dots", Some("cmux34")),
-        lane("01a256a9", "cmux21/feed-codex", Some("cmux21")),
+        lane("01a16a4d", "peer-b/cx3-s10-dots", Some("peer-b")),
+        lane("01a256a9", "peer-c/feed-codex", Some("peer-c")),
     ]
 }
 
@@ -59,10 +59,10 @@ fn refusal(target: SessionTarget) -> SessionTargetRefusal {
 
 #[test]
 fn a_peer_name_in_host_opens_that_peers_chat_as_a_remote_chat() {
-    // The bug: `cmux agent open 01a16a4d --host cmux34` was refused ("runs on cmux34").
-    for session in ["01a16a4d", "cmux34/01a16a4d", "cx3-s10-dots", "cmux34/cx3-s10-dots"] {
+    // The bug: `cmux agent open 01a16a4d --host peer-b` was refused ("runs on peer-b").
+    for session in ["01a16a4d", "peer-b/01a16a4d", "cx3-s10-dots", "peer-b/cx3-s10-dots"] {
         assert_eq!(
-            session_target(&facts(session, Some("cmux34"))),
+            session_target(&facts(session, Some("peer-b"))),
             open("01a16a4d", None),
             "{session}"
         );
@@ -71,8 +71,8 @@ fn a_peer_name_in_host_opens_that_peers_chat_as_a_remote_chat() {
 
 #[test]
 fn a_host_qualified_id_opens_that_hosts_chat() {
-    assert_eq!(session_target(&facts("cmux34/01a16a4d", None)), open("01a16a4d", None));
-    assert_eq!(session_target(&facts("cmux34/cx3-s10-dots", None)), open("01a16a4d", None));
+    assert_eq!(session_target(&facts("peer-b/01a16a4d", None)), open("01a16a4d", None));
+    assert_eq!(session_target(&facts("peer-b/cx3-s10-dots", None)), open("01a16a4d", None));
     assert_eq!(session_target(&facts("this-mac/local-1", None)), open("local-1", Some("this-mac")));
 }
 
@@ -83,37 +83,37 @@ fn a_plain_peer_id_opens_its_one_live_copy() {
 
 #[test]
 fn an_id_asked_on_the_machine_it_moved_from_opens_its_live_copy() {
-    // 01a256a9-c14e: closed on cmux34, live on cmux21.
-    assert_eq!(session_target(&facts("01a256a9", Some("cmux34"))), open("01a256a9", None));
-    assert_eq!(session_target(&facts("cmux34/01a256a9", None)), open("01a256a9", None));
+    // 01a256a9-c14e: closed on peer-b, live on peer-c.
+    assert_eq!(session_target(&facts("01a256a9", Some("peer-b"))), open("01a256a9", None));
+    assert_eq!(session_target(&facts("peer-b/01a256a9", None)), open("01a256a9", None));
 }
 
 #[test]
 fn an_id_live_on_two_machines_is_refused_with_the_machines() {
     let mut twice = facts("01a25656", None);
-    twice.lanes.push(lane("01a25656", "cmux16/a", Some("cmux16")));
-    twice.lanes.push(lane("01a25656", "cmux34/b", Some("cmux34")));
+    twice.lanes.push(lane("01a25656", "peer-a/a", Some("peer-a")));
+    twice.lanes.push(lane("01a25656", "peer-b/b", Some("peer-b")));
     assert_eq!(
         refusal(session_target(&twice)),
         SessionTargetRefusal::AmbiguousHosts {
             session: "01a25656".into(),
-            hosts: vec!["cmux16".into(), "cmux34".into()],
+            hosts: vec!["peer-a".into(), "peer-b".into()],
         }
     );
     let message = refusal(session_target(&twice)).message();
-    assert!(message.contains("cmux16, cmux34") && message.contains("--host"), "{message}");
+    assert!(message.contains("peer-a, peer-b") && message.contains("--host"), "{message}");
     // Choosing a machine binds its copy by the qualified id, which this Mac's acpmux routes.
-    twice.host = Some("cmux34".into());
-    assert_eq!(session_target(&twice), open("cmux34/01a25656", None));
+    twice.host = Some("peer-b".into());
+    assert_eq!(session_target(&twice), open("peer-b/01a25656", None));
     twice.host = None;
-    twice.session = "cmux16/01a25656".into();
-    assert_eq!(session_target(&twice), open("cmux16/01a25656", None));
+    twice.session = "peer-a/01a25656".into();
+    assert_eq!(session_target(&twice), open("peer-a/01a25656", None));
 }
 
 #[test]
 fn an_id_this_mac_runs_opens_here_even_when_a_peer_has_it_too() {
     let mut both = facts("local-1", None);
-    both.lanes.push(lane("local-1", "cmux16/local-1", Some("cmux16")));
+    both.lanes.push(lane("local-1", "peer-a/local-1", Some("peer-a")));
     assert_eq!(session_target(&both), open("local-1", None));
 }
 
@@ -126,28 +126,28 @@ fn a_host_that_is_no_peer_is_refused_naming_the_peers() {
         refused,
         SessionTargetRefusal::UnknownHost {
             host: "big-red".into(),
-            peers: vec!["cmux21".into(), "cmux34".into(), "huge-blue".into()],
+            peers: vec!["huge-blue".into(), "peer-b".into(), "peer-c".into()],
         }
     );
-    assert!(refused.message().contains("cmux21, cmux34, huge-blue"));
+    assert!(refused.message().contains("huge-blue, peer-b, peer-c"));
 }
 
 #[test]
 fn a_peer_with_no_chat_or_two_of_that_name_is_refused() {
     assert_eq!(
-        refusal(session_target(&facts("no-such-chat", Some("cmux34")))),
+        refusal(session_target(&facts("no-such-chat", Some("peer-b")))),
         SessionTargetRefusal::NoPeerSession {
             session: "no-such-chat".into(),
-            peer: "cmux34".into()
+            peer: "peer-b".into()
         }
     );
-    let mut twin = facts("cx3-s10-dots", Some("cmux34"));
-    twin.lanes.push(lane("01a16a4e", "cmux34/cx3-s10-dots", Some("cmux34")));
+    let mut twin = facts("cx3-s10-dots", Some("peer-b"));
+    twin.lanes.push(lane("01a16a4e", "peer-b/cx3-s10-dots", Some("peer-b")));
     assert_eq!(
         refusal(session_target(&twin)),
         SessionTargetRefusal::AmbiguousPeerSession {
             session: "cx3-s10-dots".into(),
-            peer: "cmux34".into()
+            peer: "peer-b".into()
         }
     );
     twin.session = "01a16a4e".into();
@@ -191,9 +191,9 @@ fn a_chief_host_stays_as_given() {
 
 #[test]
 fn before_the_watch_lists_every_session_a_peer_chat_binds_by_its_qualified_id() {
-    let mut down = facts("01a99999", Some("cmux35"));
+    let mut down = facts("01a99999", Some("peer-d"));
     (down.lanes_live, down.lanes) = (false, vec![]);
-    assert_eq!(session_target(&down), open("cmux35/01a99999", None));
+    assert_eq!(session_target(&down), open("peer-d/01a99999", None));
     down.host = None;
     down.session = "cloud-demo".into();
     assert_eq!(session_target(&down), open("cloud-demo", None));
@@ -207,8 +207,8 @@ fn no_session_is_refused() {
 #[test]
 fn the_op_answers_in_the_apps_wire_shape() {
     let request = json!({
-        "session": "01a16a4d", "host": "cmux34", "localHost": "this-mac", "lanesLive": true,
-        "lanes": [{"id": "01a16a4d", "name": "cmux34/cx3-s10-dots", "peer": "cmux34"}],
+        "session": "01a16a4d", "host": "peer-b", "localHost": "this-mac", "lanesLive": true,
+        "lanes": [{"id": "01a16a4d", "name": "peer-b/cx3-s10-dots", "peer": "peer-b"}],
     });
     let reply = call(&format!("{PREFIX}session_target"), request)
         .unwrap_or_else(|_| panic!("session_target op"));
