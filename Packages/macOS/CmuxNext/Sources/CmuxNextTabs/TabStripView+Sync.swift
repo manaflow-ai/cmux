@@ -209,7 +209,10 @@ extension TabStripView {
         relayout(animated: animated || (styleChanged && !reduceMotion), added: added, growsAdded: cellsAnimate && adding,
                  token: cellsAnimate && closing && !adding ? .tabClose : nil,
                  keepsSelectedInView: revealsSelection)
-        if let selected, selected != lastSelectedID, !revealsSelection { reveal(selected, animated: animated) }
+        if let selected, selected != lastSelectedID, !revealsSelection {
+            // Closing mode holds the scroll under the pointer: the tab a close selected comes into view when it ends.
+            if closingModeWidth != nil, closing { closingWatch.revealsSelectionOnExit = true } else { reveal(selected, animated: animated) }
+        }
         lastSelectedID = selected
         refreshHoverCard()
         hasSynced = true
