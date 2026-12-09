@@ -22,7 +22,7 @@ because of that tradeoff. [Swift compiler performance guide](https://github.com/
 
 ## Before and after
 
-Because this checkout is a Linux environment and cannot run Xcode, the project
+Because this checkout cannot run Xcode, the project
 itself was not timed here. Two measurements make the size and direction of the
 change explicit:
 
@@ -32,7 +32,7 @@ change explicit:
 | Debug app settings that enable batch mode | 0 | 1 |
 | Eligible frontend jobs for a full 2,780-file app-target compile | up to 2,780 | grouped into batches |
 
-As a compiler-level check, Swift 6.2.4 on this 3-vCPU Linux host compiled a
+As a compiler-level check, Swift 6.2.4 on a 3-vCPU host compiled a
 generated 300-file module three times in each mode (`swiftc -j 3`, clean output
 each run). Disabling batch mode took **6.584, 6.518, and 6.455 seconds** (median
 **6.518 s**); enabling it took **0.521, 0.515, and 0.549 seconds** (median

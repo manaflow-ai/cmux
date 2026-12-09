@@ -12,4 +12,4 @@ Each note below came out of one Codex Cloud research task. A note gives the prim
 | [Swift–Rust FFI boundary](swift-rust-ffi-boundary.md) | `scripts/check-ffi-interface-stability.py`: a snapshot of the C headers' public bytes | In this PR as a tool. Not yet wired into CI. |
 | [Prism content-addressed caching](prism-content-addressed-build-caching.md) | `scripts/cargo-target-cache-key.py` | Separate PR, routed to the warm-build (Prism DerivedData) helper. |
 | [Rust daemon runtime](rust-daemon-runtime-fundamentals.md) | Classify control frames without building a `serde_json::Value` | Dropped as written. The diff also deleted `zeroize_json_strings` on responses, which weakens secret hygiene. Redo it keeping the zeroize. |
-| Swift main-thread stalls, Swift on Linux | still running | |
+| Swift main-thread stalls | still running | |
