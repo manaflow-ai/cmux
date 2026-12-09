@@ -28,9 +28,9 @@
 //! - `project`: a view request's rows on the shown document as the sections
 //!   the app's list draws (`sidebar_doc::project`); its rows become the last
 //!   view's, as `view`'s do.
-//! - `plan`: the ops of New Subgroup or of a remote group on the shown
-//!   document (`sidebar_doc::plan`): `{"ok":true,"ops":[...]}` or
-//!   `{"refusal":"<code>"}`.
+//! - `plan`: the ops of New Subgroup, of a remote group or of a drag's drop
+//!   on the shown document (`sidebar_doc::plan`): `{"ok":true,"ops":[...]}`
+//!   or `{"refusal":"<code>"}`.
 //!
 //! One engine for every client: the Mac app reads it through
 //! cmux-layout-reducer-ffi (`sidebar_mirror.rs`, the C ABI and its typed
