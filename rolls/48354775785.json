@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48354775785",
+  "recorded_at": "2026-12-09T17:05:46Z",
+  "reason": "cmux-tui eda97604fa83 changes the image's cmux-tui (pinned 16b0053009e2)",
+  "dry_run": false,
+  "cmux_tui": "eda97604fa83266dd5a2d83fa1dd02f086b2aee3",
+  "fixes": [
+    {
+      "sha": "273a35b75f449cfc2e57846cb721c778b565f1df",
+      "mergedAt": "2026-12-09T15:38:57Z",
+      "subject": "acpmux gh-read: run the stalled-child test on Unix only (#78583)"
+    },
+    {
+      "sha": "b0dc8018a86daeadc02dedcec6a731f459579e96",
+      "mergedAt": "2026-12-09T15:28:16Z",
+      "subject": "acpmux: a blocker's unread steer never cuts a running tool call (#78475)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-09T17:05:46Z",
+    "snapshot_id": "sh-d610d3410f924fa69b683b26744523c7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48354775785): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b8a65d93a83625bc890b5f1f07ed02133e98fdc8",
+    "image": "cloud-native-auto-eda97604-48354775785-1",
+    "revision": "ci-48354775785-1",
+    "at": "2026-12-09T17:05:46Z"
+  },
+  "rolled_back": false
+}
