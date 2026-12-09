@@ -664,7 +664,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
             // asks as the Mac's pane does (``WorkspaceCreator/askingTrust(_:)``). `trust.untrusted` is
             // also the agent's own level (Codex's `trust_level`), so "You marked … Don't Trust" only
             // for the person's own decision on the Mac (`acp.trust.get`), as an app tab's start reads it.
-            let marked = error.reason == "trust.untrusted" && (try? await acpmux.isMarkedUntrusted(cwd)) == true
+            var marked = false
+            if error.reason == "trust.untrusted" { marked = (try? await acpmux.isMarkedUntrusted(cwd)) == true }
             let ask = FolderTrustAsk(macID: macID, folder: cwd, agent: choice.name, marked: marked)
             // These words show only after Not Now.
             throw WorkspaceCreationError(ask.marked ? Self.markedUntrusted(folder: ask.folderName)
