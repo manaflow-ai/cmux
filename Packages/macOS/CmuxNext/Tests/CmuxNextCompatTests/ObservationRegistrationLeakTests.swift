@@ -121,4 +121,31 @@ struct ObservationRegistrationLeakTests {
         print("observation stream: \(Self.repetitions) streams ended (half by break, half cancelled), \(count.live) registrations still live")
         #expect(count.live == 0, "\(count.live) registrations of ended streams are still live")
     }
+
+    /// One write can call a plain tracking's `onChange` twice: the tracking read a setting and a memo's signal, and the
+    /// memo's own tracking of that setting bumps the signal inside the setting's will-set (`TokenMemo.drop`). The
+    /// registrar collected the callbacks of the setting before it called the first, so the tracking the signal's write
+    /// already called (and removed) is called again. An owner that re-arms from `onChange` then armed two trackings for
+    /// one, four at the next such write: the trackings of the sidebar look settings doubled per change until a bench app
+    /// died growing a registrar (9.3 GB resident after seven changes). A ``CancellableTracking`` calls back once.
+    ///
+    /// Which callback the will-set calls first depends on the run's hash seed: three memo trackings a write and ten
+    /// writes make a run with no double call unlikely (about 1 in a million), so the plain count is printed, not asserted.
+    @Test func aWriteThatReachesATrackingTwiceCallsACancellableOneOnce() {
+        let setting = Model(), signal = Model()
+        let plain = Calls(), cancellable = Calls()
+        let writes = 10
+        for write in 1...writes {
+            for _ in 0..<3 {
+                // observation-allow: the memo's tracking of the test, written as `TokenMemo` arms its own.
+                withObservationTracking { _ = setting.value } onChange: { MainActor.assumeIsolated { signal.value += 1 } }
+            }
+            // observation-allow: the plain tracking the test compares with.
+            withObservationTracking { _ = (setting.value, signal.value) } onChange: { plain.add() }
+            _ = CancellableTracking.track({ (setting.value, signal.value) }) { cancellable.add() }
+            setting.value = write
+        }
+        print("double call: \(writes) writes called a plain tracking \(plain.count) times, a cancellable one \(cancellable.count) times")
+        #expect(cancellable.count == writes, "a registration called back more than once for one arming")
+    }
 }

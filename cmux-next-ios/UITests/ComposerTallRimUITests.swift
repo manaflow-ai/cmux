@@ -49,6 +49,9 @@ final class ComposerTallRimUITests: XCTestCase {
     /// at one line and moves by up to 6 as it grows (fill 248, rims 245-249 at four to six lines,
     /// iOS 26.5): a change of 2% on a near-white field, the glass's own.
     static let lightGlassDrift: Double = 8
+    /// How far the drawn field's fill may sit from the glass circle's beside it, per channel (0-255):
+    /// over the bundled dark themes the look is within 3.2 of the one-line glass (iOS 26.5).
+    static let glassMatch: Double = 5
 
     @MainActor func testTerminalComposerDark() throws { try terminal(look: "dark", appearance: .dark) }
     @MainActor func testTerminalComposerLight() throws { try terminal(look: "light", appearance: .light) }
@@ -68,6 +71,19 @@ final class ComposerTallRimUITests: XCTestCase {
                      extra: ["-cmux-mobile-mock-mac-terminals", "pane", "-cmux-mobile-mock-mac-pane", "36x14",
                              "-cmux-mobile-mock-mac-theme", "light"])
     }
+    /// Dark Mac terminal themes whose background has a channel above 64: 37 of the 484 dark themes
+    /// bundled with the Mac app (`Resources/ghostty/themes`), past the grays the drawn look was first
+    /// measured over. On iOS 26.5 the field kept the system's glass over them, and with it the
+    /// glass's height change: over Catppuccin Frappé fill 36 and rim 68-69 at one line, 40 and 73-79
+    /// at three, 35 and 80 from nine on; over Tomorrow Night Blue 28 and 58, 35 and 67-71, then 28 and
+    /// 69-71; over Selenized Dark 36 and 68-69, 41 and 72-78, then 35 and 79-80. Read at 1, 3, 9 and
+    /// 16 lines, each edge within `steadyDrift` of the one-line field, and the field's fill within
+    /// `glassMatch` of the glass circle's beside it on every channel (the drawn look matched the
+    /// glass in luma only: over Solarized Dark it drew 19, 32, 36 where the glass reads 6, 35, 42).
+    @MainActor func testTerminalComposerCatppuccinFrappe() throws { try darkTheme("catppuccin-frappe", background: "#303446") }
+    @MainActor func testTerminalComposerTomorrowNightBlue() throws { try darkTheme("tomorrow-night-blue", background: "#002451") }
+    @MainActor func testTerminalComposerSelenizedDark() throws { try darkTheme("selenized-dark", background: "#103c48") }
+
     @MainActor func testChiefComposerDark() throws { try conversation(surface: "chief", look: "dark", appearance: .dark) }
     /// Light appearance: Chief's background is white, where iOS 26's glass turns light and keeps
     /// one look at every height, so the field stays the system's glass (the light-theme case).
@@ -85,8 +101,20 @@ final class ComposerTallRimUITests: XCTestCase {
 
     // MARK: Terminal
 
+    /// The terminal field over a Mac terminal theme's `background` (the in-process Mac sends it), the
+    /// phone in dark appearance, read at 1, 3, 9 and 16 lines.
     @MainActor
-    private func terminal(look: String, appearance: XCUIDevice.Appearance, extra: [String] = []) throws {
+    private func darkTheme(_ look: String, background: String, extra: [String] = []) throws {
+        try terminal(look: look, appearance: .dark,
+                     extra: ["-cmux-mobile-mock-mac-terminals", "pane", "-cmux-mobile-mock-mac-pane", "36x14",
+                             "-cmux-mobile-mock-mac-theme", background] + extra,
+                     lines: [3, 9, 16])
+    }
+
+    /// `lines`: the line counts read after one line (every count from 2 to 16, then scrolled and
+    /// with the keyboard down, when nil).
+    @MainActor
+    private func terminal(look: String, appearance: XCUIDevice.Appearance, extra: [String] = [], lines: [Int]? = nil) throws {
         XCUIDevice.shared.appearance = appearance
         defer { XCUIDevice.shared.appearance = .dark }
         let app = XCUIApplication()
@@ -126,23 +154,33 @@ final class ComposerTallRimUITests: XCTestCase {
         field.typeText("line 1")
         Thread.sleep(forTimeInterval: 1.2)
         read("1-line")
-        // Every line: the glass changed at 3 lines (84 pt) and again from 8 (196 pt on), and the
-        // first test read only 2, 3, 6, 10 and 16 (Aziz, 2026-12-06: "after 7 lines").
-        for count in 2...16 {
-            field.typeText("\nline \(count)")
-            Thread.sleep(forTimeInterval: 1.0)
-            read(count == 16 ? "16-lines-max" : String(format: "%02d-lines", count))
+        if let lines {
+            var typed = 1
+            for count in lines {
+                field.typeText((typed + 1...count).map { "\nline \($0)" }.joined())
+                typed = count
+                Thread.sleep(forTimeInterval: 1.2)
+                read(count == 16 ? "16-lines-max" : String(format: "%02d-lines", count))
+            }
+        } else {
+            // Every line: the glass changed at 3 lines (84 pt) and again from 8 (196 pt on), and the
+            // first test read only 2, 3, 6, 10 and 16 (Aziz, 2026-12-06: "after 7 lines").
+            for count in 2...16 {
+                field.typeText("\nline \(count)")
+                Thread.sleep(forTimeInterval: 1.0)
+                read(count == 16 ? "16-lines-max" : String(format: "%02d-lines", count))
+            }
+            // Scrolled inside the full field.
+            field.swipeDown(velocity: .slow)
+            Thread.sleep(forTimeInterval: 2)
+            read("17-max-scrolled")
+            for _ in 0..<3 where app.keyboards.firstMatch.exists {
+                app.descendants(matching: .any)["terminal.key.keyboard"].firstMatch.tap()
+                _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
+            }
+            Thread.sleep(forTimeInterval: 1.5)
+            read("18-max-kbd-down")
         }
-        // Scrolled inside the full field.
-        field.swipeDown(velocity: .slow)
-        Thread.sleep(forTimeInterval: 2)
-        read("17-max-scrolled")
-        for _ in 0..<3 where app.keyboards.firstMatch.exists {
-            app.descendants(matching: .any)["terminal.key.keyboard"].firstMatch.tap()
-            _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
-        }
-        Thread.sleep(forTimeInterval: 1.5)
-        read("18-max-kbd-down")
         // Leave no draft for the next launch.
         send.tap()
         Thread.sleep(forTimeInterval: 1)
@@ -158,6 +196,17 @@ final class ComposerTallRimUITests: XCTestCase {
         } else {
             judgeSteady(readings, surface: "terminal", look: look,
                         drift: look == "light-theme" ? Self.lightGlassDrift : Self.steadyDrift)
+            // Over a colored dark theme the drawn field has the glass's colors: the circle beside it
+            // is the system's glass at one size.
+            if lines != nil {
+                for reading in readings {
+                    guard let circle = reading.circleFillRGB, reading.fillRGB.count == 3 else { continue }
+                    for channel in 0..<3 {
+                        XCTAssertLessThanOrEqual(abs(reading.fillRGB[channel] - circle[channel]), Self.glassMatch,
+                                                 "\(look) \(reading.state): the field's fill \(reading.fillRGB) against the glass circle's \(circle)")
+                    }
+                }
+            }
             // Over a light theme the field is the light glass at every height, never the dark look
             // drawn for dark themes (a dark slab between light circles).
             if look == "light-theme" {
@@ -290,11 +339,14 @@ final class ComposerTallRimUITests: XCTestCase {
         let rims: [String: Double]
         let circleFill: Double?
         let circleRim: Double?
+        /// The field's and the circle's fill, red, green and blue (0-255).
+        var fillRGB: [Double] = []
+        var circleFillRGB: [Double]?
 
         /// This reading without its top edge (under the page's top bar).
         func withoutTopRim() -> Reading {
             Reading(state: state, height: height, fill: fill, rims: rims.filter { $0.key != "top" },
-                    circleFill: circleFill, circleRim: circleRim)
+                    circleFill: circleFill, circleRim: circleRim, fillRGB: fillRGB, circleFillRGB: circleFillRGB)
         }
     }
 
@@ -385,11 +437,15 @@ final class ComposerTallRimUITests: XCTestCase {
             circleFill = luma(circle.minX + 6, circle.midY)
             circleRim = rim(from: circle.minX, circle.midY, dx: 1, dy: 0)
         }
+        func rgb(_ x: CGFloat, _ y: CGFloat) -> String {
+            pixels.rgb(Int(Double(x) * scale), Int(Double(y) * scale)).map(String.init).joined(separator: "/")
+        }
         let note = XCTAttachment(string: String(
-            format: "%@ %@ %@ glass=%@ height=%.0f fill=%.0f rims=%@ circle=%@ fill=%@ rim=%@",
+            format: "%@ %@ %@ glass=%@ height=%.0f fill=%.0f rims=%@ circle=%@ fill=%@ rim=%@ fillRGB=%@ circleRGB=%@",
             surface, look, state, "\(glass)", glass.height, fill,
             rims.sorted { $0.key < $1.key }.map { "\($0.key):\(Int($0.value))" }.joined(separator: ","),
-            "\(circle ?? .zero)", circleFill.map { "\(Int($0))" } ?? "-", circleRim.map { "\(Int($0))" } ?? "-"))
+            "\(circle ?? .zero)", circleFill.map { "\(Int($0))" } ?? "-", circleRim.map { "\(Int($0))" } ?? "-",
+            rgb(glass.minX + 8, midY), circle.map { rgb($0.minX + 6, $0.midY) } ?? "-"))
         note.name = "\(surface)-\(look)-\(state)-numbers"
         note.lifetime = .keepAlways
         add(note)
@@ -400,7 +456,9 @@ final class ComposerTallRimUITests: XCTestCase {
             edges.lifetime = .keepAlways
             add(edges)
         }
-        return Reading(state: state, height: glass.height, fill: fill, rims: rims, circleFill: circleFill, circleRim: circleRim)
+        let rgbAt = { (x: CGFloat, y: CGFloat) in pixels.rgb(Int(Double(x) * scale), Int(Double(y) * scale)).map(Double.init) }
+        return Reading(state: state, height: glass.height, fill: fill, rims: rims, circleFill: circleFill, circleRim: circleRim,
+                       fillRGB: rgbAt(glass.minX + 8, midY), circleFillRGB: circle.map { rgbAt($0.minX + 6, $0.midY) })
     }
 }
 
@@ -430,5 +488,12 @@ private struct Pixels {
         let x = min(max(x, 0), width - 1), y = min(max(y, 0), height - 1)
         let i = (y * width + x) * 4
         return 0.2126 * Double(data[i]) + 0.7152 * Double(data[i + 1]) + 0.0722 * Double(data[i + 2])
+    }
+
+    /// The pixel's red, green and blue (0-255).
+    func rgb(_ x: Int, _ y: Int) -> [UInt8] {
+        let x = min(max(x, 0), width - 1), y = min(max(y, 0), height - 1)
+        let i = (y * width + x) * 4
+        return [data[i], data[i + 1], data[i + 2]]
     }
 }
