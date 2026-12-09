@@ -105,3 +105,31 @@ async fn an_unmeasured_relay_is_measured_behind_the_dial() {
     }
     assert_eq!(nearest.now(&list), Some(relay));
 }
+
+#[test]
+fn a_relay_on_this_machines_own_address_does_not_count() {
+    let at = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();
+    // The connect landed on this host's own public address: it proves nothing about outsiders.
+    assert!(own_host(at("203.0.113.7:51000"), at("203.0.113.7:443")));
+    assert!(own_host(at("[2001:db8::7]:51000"), at("[2001:db8::7]:443")));
+    // Another machine's relay, and a relay named as loopback on purpose, still count.
+    assert!(!own_host(at("203.0.113.7:51000"), at("198.51.100.9:443")));
+    assert!(!own_host(at("127.0.0.1:51000"), at("127.0.0.1:8787")));
+    assert!(!own_host(at("[::1]:51000"), at("[::1]:8787")));
+}
+
+#[tokio::test]
+async fn a_probe_of_this_hosts_own_non_loopback_address_is_unreachable() {
+    // This machine's outward address (a UDP connect sends nothing); none: no network to test on.
+    let Ok(udp) = std::net::UdpSocket::bind("0.0.0.0:0") else { return };
+    if udp.connect("192.0.2.1:9").is_err() {
+        return;
+    }
+    let Ok(me) = udp.local_addr() else { return };
+    if me.ip().is_unspecified() || me.ip().is_loopback() {
+        return;
+    }
+    let Ok(listener) = tokio::net::TcpListener::bind((me.ip(), 0)).await else { return };
+    let port = listener.local_addr().unwrap().port();
+    assert_eq!(probe(&format!("relay+ws://{}:{port}", me.ip()), PROBE_WAIT).await, None);
+}
