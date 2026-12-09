@@ -177,17 +177,23 @@ fn handler_time_is_summed_per_method_with_its_longest_and_sorts_by_busy() {
 
 #[tokio::test]
 async fn polled_counts_time_inside_polls_not_waits() {
-    let busy = std::sync::atomic::AtomicU64::new(0);
+    let time = HandlerTime::default();
     polled(
         async {
             std::thread::sleep(Duration::from_millis(20));
             tokio::time::sleep(Duration::from_millis(50)).await;
         },
-        &busy,
+        &time,
     )
     .await;
-    let us = busy.load(std::sync::atomic::Ordering::Relaxed);
+    let relaxed = std::sync::atomic::Ordering::Relaxed;
+    let us = time.busy_us.load(relaxed);
     assert!((20_000..45_000).contains(&us), "{us}");
+    if THREAD_USAGE {
+        // A sync sleep inside a poll is a block: off a CPU by the thread's own choice.
+        assert!(time.blocked.load(relaxed) >= 1);
+        assert!(time.cpu_us.load(relaxed) < 15_000, "{}", time.cpu_us.load(relaxed));
+    }
 }
 
 #[tokio::test]
