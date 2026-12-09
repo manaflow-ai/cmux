@@ -30,7 +30,7 @@ impl Store for Behind {
     fn append(&self, id: &str, record: &EventRecord) -> anyhow::Result<()> {
         // Every eighth record finds the writer behind, once.
         let seq = record.seq;
-        if seq % 8 == 0 && self.refused_at.swap(seq, Ordering::SeqCst) != seq {
+        if seq.is_multiple_of(8) && self.refused_at.swap(seq, Ordering::SeqCst) != seq {
             self.behind.store(true, Ordering::SeqCst);
             self.refused.fetch_add(1, Ordering::SeqCst);
         }
