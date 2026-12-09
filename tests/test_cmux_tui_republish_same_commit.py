@@ -202,6 +202,8 @@ class Sandbox:
             "FAKE_SLEEP_LOG": str(self.root / "sleep.log"),
             # Each run is its own job, as on a runner: a fresh RUNNER_TEMP.
             "RUNNER_TEMP": tempfile.mkdtemp(prefix="runner-temp-", dir=self.root),
+            # The publish step writes its outputs (#76940), as every step may on a runner.
+            "GITHUB_OUTPUT": tempfile.mkstemp(prefix="github-output-", dir=self.root)[1],
             **env,
         }
         return subprocess.run(["bash", "-e", "-c", script], cwd=self.repo, env=full, text=True, capture_output=True)
