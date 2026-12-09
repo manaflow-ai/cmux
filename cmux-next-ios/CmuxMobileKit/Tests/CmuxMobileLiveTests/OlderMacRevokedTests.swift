@@ -113,6 +113,30 @@ import Testing
         #expect(recovered == 1)
     }
 
+    /// The fresh channel is refused too, the read again or the channel itself (its `initialize`):
+    /// the read fails with the removal after one fresh channel, never "not connected".
+    @Test(.timeLimit(.minutes(1))) func anOlderMacsRevokedReadRefusedOnTheFreshChannelTooIsTheRemoval() async throws {
+        for refused in ["_acpmux/sessions", "initialize"] {
+            let hub = AcpmuxHub()
+            hub.steadyReads = true
+            hub.readyGrace = .seconds(1)
+            await hub.bind(PhoneCredentialReplacedOrPendingTests.ReplacedMac(reason: "device.revoked"))
+            let fresh = Self.mac(namesReasons: false, refusing: [refused, "_acpmux/sessions"])
+            var recovered = 0
+            hub.onStall = { recovered += 1; await hub.bind(try? await fresh.openChannel(service: "acpmux", args: [:])) }
+            do {
+                _ = try await hub.request("_acpmux/sessions", .object([:]), timeout: .seconds(5))
+                Issue.record("\(refused): a removed phone's read answered")
+            } catch let error as AcpmuxConnection.RPCError {
+                #expect(error.reason == AgentStartCopy.removedReason, "\(refused)")
+                #expect(AcpmuxSessionSource.message(error, macName: "mini") == AgentStartCopy.removed("mini"), "\(refused)")
+            } catch {
+                Issue.record("\(refused): \(error), not the removal")
+            }
+            #expect(recovered == 1, "\(refused): one fresh channel")
+        }
+    }
+
     /// The fresh channel is refused too: the message the older Mac's `device.revoked` held comes
     /// back with the removal, after one fresh channel, whether that channel refuses the message
     /// again or refuses the channel itself (its `initialize`).

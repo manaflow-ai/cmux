@@ -124,6 +124,10 @@ extension AcpmuxHub {
             // Not replaced (its link is down and comes back on its own, or nothing recovers this
             // hub): asking the same channel again would only wait again.
             if connection === first { throw error }
+            // An older Mac refused the fresh channel itself with `device.revoked`: the removal.
+            if mayBeRefusedChannel(error), let refused = refusedBind, refused.reason == AgentStartCopy.removedReason {
+                throw refused
+            }
             let next = try await liveConnection()
             let answer = try await body(next)
             ConnectivityTelemetry.shared.record(.hub, "read_recovered", outcome: .success,
