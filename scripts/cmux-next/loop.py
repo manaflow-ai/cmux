@@ -574,6 +574,7 @@ def jobs(state) -> int:
 
 def build_env(p, state) -> dict:
     """The environment every build step runs in: the xcodebuild shim first on PATH, its -jobs from LOOP_JOBS."""
+    ensure_shim(p, state)
     env = dict(os.environ)
     env["PATH"] = f"{p['bin']}:{Path.home()}/.local/bin:{TOOLCHAIN_BIN}:/opt/homebrew/bin:{env.get('PATH', '')}"
     env["LOOP_JOBS"] = str(jobs(state))
@@ -609,10 +610,9 @@ def slot_cas(p) -> Path:
 
 def write_shim(p, cores: int) -> None:
     """xcodebuild on the slot's PATH: the real one with -jobs capped to the slot's cores (RFD 0106) and,
-    unless LOOP_CAS=0, the compilation cache on with one CAS per Mac that every slot reads and fills
+    unless LOOP_CAS=0, the compilation cache on in the slot's own CAS (slot_cas)
     (hq docs/findings/2026-12-05-xcode-path-keyed-state.md): scripts/ci/fleet-compilation-cache.sh's
-    prefix maps, with this slot's DerivedData mapped too, so a job one slot compiled replays in every
-    other slot's build at once, whatever its seat path."""
+    prefix maps, with this slot's DerivedData mapped too, so a job the slot compiled replays in its next build."""
     p["bin"].mkdir(parents=True, exist_ok=True)
     real = run(["xcrun", "--find", "xcodebuild"]).stdout.strip() or "/usr/bin/xcodebuild"
     # One CAS per slot, not per Mac: a store another slot's checkout filled crashed Xcode's build service when it
@@ -629,7 +629,7 @@ def write_shim(p, cores: int) -> None:
             pass
     shim = p["bin"] / "xcodebuild"
     body = f"""#!/bin/bash
-# loop.py's xcodebuild for slot {p['cache'].name}: capped jobs, the Mac's shared compilation cache.
+# loop.py's xcodebuild for slot {p['cache'].name}: capped jobs, the slot's own compilation cache.
 real={shlex.quote(real)}
 case " $* " in
   *" -version "*|*" -showsdks "*|*" -list "*|*" -showBuildSettings "*|*" -find"*|*" -resolvePackageDependencies "*) exec "$real" "$@" ;;
@@ -641,6 +641,10 @@ if [[ -n "$cas" && -x "$script" ]]; then
   extra+=(COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=$cas")
   while IFS= read -r s; do [[ -n "$s" ]] && extra+=("$s"); done < <(
     CMUX_CI_FLEET_CACHE_OFF=1 CMUX_FLEET_CAS_DERIVED_DATA={shlex.quote(str(p['dd']))} "$script" 2>/dev/null)
+  # One Swift file per job wherever the cache is on: Xcode 27.2 crashes replaying a cached batch job's diagnostics
+  # (cmux#77461). Here, not only from the checkout's fleet-compilation-cache.sh, which may predate the macros.
+  extra+=('SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))'
+          CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO CMUX_CI_SWIFT_BATCH_WHEN_CACHE_NO=YES)
 fi
 tail=()
 # A live code build links CmuxNextApp statically, so there is no framework to embed; Xcode 27.2 names the
@@ -651,8 +655,22 @@ fi
 exec "$real" "${{extra[@]}}" "$@" "${{tail[@]}}"
 """
     if not shim.is_file() or shim.read_text() != body:
-        shim.write_text(body)
-        shim.chmod(0o755)
+        # Replaced whole, never rewritten in place: a build still running the old shim keeps reading its own copy.
+        tmp = shim.with_suffix(".tmp")
+        tmp.write_text(body)
+        tmp.chmod(0o755)
+        tmp.replace(shim)
+
+
+def ensure_shim(p, state) -> None:
+    """The slot's shim as this loop.py writes it, before any build uses it. Only `setup` wrote it before, so a slot
+    set up before a shim change kept the old one: one slot's still pointed at the per-Mac shared CAS after
+    the move to one CAS per slot, and every push and lease there crashed SWBBuildService replaying another slot's
+    diagnostics (2026-12-09). Once per process: write_shim rewrites only when the contents differ."""
+    if state.get("_shim"):
+        return
+    write_shim(p, int(state.get("cores") or 6))
+    state["_shim"] = True
 
 
 def side(p, *args, check=True, timeout=600) -> subprocess.CompletedProcess:
@@ -792,6 +810,7 @@ def cargo_build(p, state, force: bool = False) -> float | None:
     sha = git(p, "rev-parse", "HEAD")
     if not force and not rust_changed(p, state, sha):
         return None
+    budget_profile(p, [])
     t = time.monotonic()
     env = build_env(p, state)
     run(low_priority(["cargo", "build", "-j", str(jobs(state)), "--message-format=short", "--profile",
@@ -1161,7 +1180,7 @@ def remote_setup(args) -> int:
         if f"{os.environ.get('USER')} " not in sessions or "console" not in sessions:
             raise SystemExit(f"loop setup: {os.environ.get('USER')} has no GUI login session here; a side instance needs one")
         state["console_user"] = console
-        write_shim(p, args.cores)
+        ensure_shim(p, state)
         # Fresh: no clone yet, or a first setup that died before its checkout finished (an ssh drop mid-clone left
         # a .git with no tree and no submodules, and every later setup then skipped the checkout and failed on
         # missing scripts, then on an empty ghostty-next, 2026-12-09). The tree's own copy of this
@@ -1445,6 +1464,7 @@ CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
 SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
 INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
 TRY_KEEP_H = float(os.environ.get("LOOP_TRY_KEEP_H", "24"))
+PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
 SIDE_ROOT = Path.home() / "Library/Application Support/cmux-side"
 ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/disk-alarm.jsonl"
 
@@ -1551,6 +1571,80 @@ def trim_stale_deps(deps: Path, report: list) -> None:
         aside.rmdir()
 
 
+PROFILE_CACHES = ("deps", "incremental", "build", ".fingerprint", "examples")
+
+
+def entry_bytes(path: Path) -> int:
+    """Allocated bytes of one file or tree (st_blocks, as du counts), without a du process per entry."""
+    try:
+        st = path.lstat()
+    except OSError:
+        return 0
+    if not path.is_dir() or path.is_symlink():
+        return st.st_blocks * 512
+    total = 0
+    for root, dirs, files in os.walk(path):
+        for name in files + dirs:
+            try:
+                total += os.lstat(os.path.join(root, name)).st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
+    """The loop's own cargo profile (`try`) under a byte budget, least recently written first. Run at the start of
+    every cargo build and by keep-warm. LOOP_CARGO_CAP_GB bounds the whole target at 40 GiB and trim_stale_deps
+    only drops what no build wrote for 6 h, so a run of try builds an hour apart (each PR's crates under new
+    hashes) grew one slot's try/ well past its share on a Mac that had run out of disk, and its next try build
+    failed with ENOSPC. Over LOOP_PROFILE_CAP_GB, entries of deps/, incremental/, build/, .fingerprint/
+    and examples/ go oldest first until the profile is at 80% of the budget, moved aside as one folder and dropped;
+    cargo remakes any a later build needs. The profile's own binaries (cmux-tui, acpmux: what a running slot
+    app execs) are never touched. Returns the bytes freed."""
+    cap = (PROFILE_CAP_GB if cap_gb is None else cap_gb) * GIB
+    prof = cargo_out(p)
+    if cap <= 0 or not prof.is_dir():
+        return 0
+    entries = []
+    for sub in PROFILE_CACHES:
+        d = prof / sub
+        if not d.is_dir():
+            continue
+        for e in os.scandir(d):
+            try:
+                mtime = e.stat(follow_symlinks=False).st_mtime
+            except OSError:
+                continue
+            entries.append((mtime, Path(e.path)))
+    sized = [(m, path, entry_bytes(path)) for m, path in entries]
+    total = sum(b for _, _, b in sized) + sum(
+        f.stat().st_blocks * 512 for f in prof.iterdir() if f.is_file() and not f.is_symlink())
+    if total <= cap:
+        return 0
+    goal = cap * 0.8
+    aside = prof.with_name(f".{prof.name}-budget-{os.getpid()}")
+    freed = moved = 0
+    try:
+        aside.mkdir(exist_ok=True)
+        for _, path, size in sorted(sized, key=lambda r: r[0]):
+            if total - freed <= goal:
+                break
+            try:
+                os.rename(path, aside / f"{path.parent.name}--{path.name}")
+            except OSError:
+                continue
+            freed += size
+            moved += 1
+    except OSError as e:
+        report.append({"path": str(prof), "error": str(e)})
+        return 0
+    if moved:
+        drop(aside, f"cargo {prof.name} over {cap / GIB:g} GiB: {moved} least recently written entries", report)
+    else:
+        aside.rmdir()
+    return freed
+
+
 def trim_snapshots(p, report: list) -> None:
     """Keep the newest DerivedData base snapshot per seat; older ones are superseded."""
     snaps = p["cache"] / "snapshots"
@@ -1626,6 +1720,7 @@ def trim_disk(slots: list) -> dict:
                         not held(inactive)):
                     drop(inactive, f"inactive DerivedData over {INACTIVE_SEAT_KEEP_H:g} h old", report)
             if not held(p["cargo"]):
+                budget_profile(p, report)
                 trim_cargo(p, report)
     trim_cas(report)
     trim_tries(slots, report)
@@ -1758,8 +1853,22 @@ def window_title(slot: str) -> str:
     return f"cmux warm {slot}"
 
 
+def capture_refusal() -> str | None:
+    """scripts/measure/unattended_capture.py's verdict: on an unattended Mac without the MDM screen-capture bypass,
+    a Computer Use capture leaves macOS's acknowledgement up with nobody to answer it."""
+    import importlib.util
+    gate = Path(__file__).resolve().parents[1] / "measure/unattended_capture.py"
+    spec = importlib.util.spec_from_file_location("unattended_capture", gate)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.capture_refusal()
+
+
 def shot(p, slot: str, out_png: str) -> dict:
     t = time.monotonic()
+    refused = capture_refusal()
+    if refused:
+        return {"ok": False, "path": out_png, "seconds": 0.0, "detail": refused, "skipped": True}
     res = side(p, "cli", side_name(slot), "--", "computer-use", "screenshot", "--out", out_png, "--window",
                window_title(slot), check=False, timeout=90)
     ok = res.returncode == 0 and Path(out_png).is_file() and Path(out_png).stat().st_size > 0
