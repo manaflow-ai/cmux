@@ -670,6 +670,24 @@ class Decide(unittest.TestCase):
             self.assertEqual((lines["free_gui_runner"], lines["free_session_runner"]), (GUI, SESSION))
 
 
+class OvermacRoute(unittest.TestCase):
+    def test_gui_jobs_take_overmac_when_owned_gui_and_session_routes_have_no_room(self):
+        busy = [runner(f"mini-{host}-glaeda-4", busy=True, labels=(STD, SIDE)) for host in "abc"]
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "out"
+            with mock.patch.object(placement.pool, "GitHub") as github, \
+                    mock.patch.object(placement.cascade, "read", return_value=({}, {}, None)), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                github.return_value.runners.return_value = busy
+                placement.main(env(OVERMAC_RUNNER=SIDE, ROUTE_TOKEN="t", GITHUB_REPOSITORY="manaflow-ai/cmux",
+                                   GITHUB_OUTPUT=str(output)))
+            lines = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertEqual(lines["overmac_runner"], SIDE)
+        self.assertEqual(lines["overmac_jobs"], " swift-test daemon-test generated-files ")
+        self.assertEqual(lines["gui_runner"], "")
+        self.assertEqual(lines["session_runner"], "")
+
+
 class AutofixActionExportsRoute(unittest.TestCase):
     """Review of #27201 at 8a5fe9af: action exports need a logged-in session. Attempt 1 and a person's re-run take
     the owned gui label only when their own idle read found a gui runner free (mac_runner), else Blacksmith macOS;

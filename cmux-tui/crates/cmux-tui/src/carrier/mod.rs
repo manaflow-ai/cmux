@@ -180,6 +180,7 @@ mod state_root;
 mod supervise;
 mod supervise_hub;
 mod supervise_wire;
+mod ticket_cache;
 pub(crate) mod tunnel;
 mod tunnel_cli;
 pub(crate) mod tunnel_keeper;
