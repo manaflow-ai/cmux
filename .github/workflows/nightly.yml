@@ -6406,6 +6406,8 @@ jobs:
           # A plain string, not an array: bash 3.2 (a macOS runner's /bin/bash) treats an empty array as unbound under set -u.
           duplicate=''
           [[ "$FORCE_BUILD" == 'true' ]] || duplicate='--exit-if-building'
+          # The script's copy comes from cmux-infra by pin bump; until that copy has the flag, wait as before.
+          grep -q -- '--exit-if-building' scripts/ci/nightly_next_signer_admission.py || duplicate=''
           rc=0
           python3 scripts/ci/nightly_next_signer_admission.py acquire --wait-seconds 21600 --public-owner-status ${duplicate:+"$duplicate"} || rc=$?
           if [[ "$rc" == 4 ]]; then
