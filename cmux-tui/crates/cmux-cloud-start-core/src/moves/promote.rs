@@ -109,6 +109,64 @@ pub fn row(facts: &Facts) -> Row {
     }
 }
 
+/// The row's line, in the words every surface shows (`cmux link seed promote --status` today);
+/// None for a row that reads as a normal folder. `local` is the record's path.
+pub fn line(row: Row, local: &Path) -> Option<String> {
+    match row {
+        Row::None | Row::Rehydrated => None,
+        Row::Candidate => {
+            Some("Folder deleted on this Mac. The Cloud copy is the only one.".to_owned())
+        }
+        Row::Promoted { missing: Some(1) } => {
+            Some("Cloud copy is the source (partial, 1 file missing)".to_owned())
+        }
+        Row::Promoted { missing: Some(n) } => {
+            Some(format!("Cloud copy is the source (partial, {n} files missing)"))
+        }
+        Row::Promoted { missing: None } => Some("Cloud copy is the source (partial)".to_owned()),
+        Row::PromotedSourceBack => Some(format!(
+            "A folder is back at {}. The Cloud copy is still the source.",
+            local.display()
+        )),
+    }
+}
+
+/// One of a row's actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    /// Promote: the Cloud copy becomes the source.
+    KeepCloudCopy,
+    /// `seed fetch --adopt` into [`target`].
+    BringBackToNewFolder,
+    /// `promote --undo`: the folder back at the old path resumes into the Cloud copy.
+    ResumeFromThisMac,
+    /// Push the folder back at the old path to a new machine folder instead.
+    KeepApart,
+}
+
+impl Action {
+    /// The action's name, as the row shows it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Action::KeepCloudCopy => "Keep Cloud Copy",
+            Action::BringBackToNewFolder => "Bring Back to New Folder",
+            Action::ResumeFromThisMac => "Resume From This Mac",
+            Action::KeepApart => "Keep Apart",
+        }
+    }
+}
+
+/// The row's actions, the one it leads with first.
+pub fn actions(row: Row) -> &'static [Action] {
+    match row {
+        Row::None | Row::Rehydrated => &[],
+        Row::Candidate => &[Action::KeepCloudCopy],
+        Row::Promoted { .. } => &[Action::BringBackToNewFolder],
+        Row::PromotedSourceBack => &[Action::ResumeFromThisMac, Action::KeepApart],
+    }
+}
+
 /// Where a promoted folder comes back: `old` while nothing is there, else `<name> (from Cloud)`
 /// beside it, then `<name> (from Cloud) 2`, 3, ... until `exists` says the name is free.
 pub fn target(old: &Path, exists: impl Fn(&Path) -> bool) -> PathBuf {
