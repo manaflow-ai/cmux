@@ -95,14 +95,23 @@ compile_app_ffi_zip() {
 
 # No published release: pin this checkout to the FFI it just built, under the canonical GitHub pin URL, with
 # SwiftPM's cache holding that zip so resolve does not download a release that does not exist yet.
-pin_built_from_source() {
-  local build_out zip_path checksum url
-  build_out="$(mktemp)"
-  echo "app FFI tip pin: no release of cmux-app-ffi-${last:0:12} was published within ${wait_s} s; building CCmuxAppFFI from this checkout" >&2
+# One from-source build: the test stub (CMUX_NIGHTLY_APP_FFI_BUILD) or the real compile, its "zip"/"checksum" lines
+# on stdout.
+build_app_ffi_zip() {
   if [[ -n "${CMUX_NIGHTLY_APP_FFI_BUILD:-}" ]]; then
-    bash "$CMUX_NIGHTLY_APP_FFI_BUILD" >"$build_out"
+    bash "$CMUX_NIGHTLY_APP_FFI_BUILD"
   else
-    compile_app_ffi_zip >"$build_out"
+    compile_app_ffi_zip
+  fi
+}
+
+# BUILD_OUT: the output of a from-source build that already ran (the race below); without it, build now.
+pin_built_from_source() {
+  local build_out="${1:-}" zip_path checksum url
+  if [[ -z "$build_out" ]]; then
+    build_out="$(mktemp)"
+    echo "app FFI tip pin: no release of cmux-app-ffi-${last:0:12} was published within ${wait_s} s; building CCmuxAppFFI from this checkout" >&2
+    build_app_ffi_zip >"$build_out"
   fi
   zip_path="$(awk '$1 == "zip" { print $2 }' "$build_out")"
   checksum="$(awk '$1 == "checksum" { print $2 }' "$build_out")"
@@ -165,9 +174,48 @@ fi
 candidates=("$last")
 while IFS= read -r c; do candidates+=("$c"); done < <(git rev-list --first-parent --reverse "$last..$rev" | head -n 10)
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
 get() { curl -fsSL --connect-timeout 15 --max-time 60 -o "$1" "$2"; }
 deadline=$(( SECONDS + wait_s ))
+
+# The race (Leo, 2026-12-09: "we need to like, fundmaentally just do this, with or without prism rn"). Waiting the
+# whole window and only then compiling cost run 48254467498 20 min of waiting (08:01-08:21Z, no release came) plus
+# 8.5 min of compile. When the first poll finds no release, the from-source build starts at once, in its own process
+# group, while the polls go on; the first to finish is linked, so this step takes min(release, compile) instead of
+# wait + compile. Both carry HEAD's FFI sources ($last), so either is what the stale-in-pin check asks for. A release
+# that wins stops the build (only this script's own processes); a build that fails leaves the wait as it was.
+# CMUX_NIGHTLY_APP_FFI_RACE=0 keeps the old order (wait, then compile).
+race=1
+(( check_only )) && race=0
+[[ "${CMUX_NIGHTLY_APP_FFI_FROM_SOURCE:-1}" == 0 ]] && race=0
+[[ "${CMUX_NIGHTLY_APP_FFI_RACE:-1}" == 0 ]] && race=0
+build_pid="" build_out="$work/build.out" build_rc="$work/build.rc"
+start_build() {
+  [[ "$race" == 1 && -z "$build_pid" ]] || return 0
+  echo "app FFI tip pin: no release of cmux-app-ffi-${last:0:12} yet; compiling CCmuxAppFFI from this checkout while the release is awaited (the first to finish is linked)"
+  set -m  # its own process group, so a release that wins stops the whole compile
+  # The EXIT trap writes the code however the compile ends (compile_app_ffi_zip exits 1 with no cargo).
+  ( trap 'echo "$?" >"$build_rc"' EXIT; build_app_ffi_zip >"$build_out" ) &
+  build_pid=$!
+  set +m
+}
+stop_build() {
+  [[ -n "$build_pid" && ! -f "$build_rc" ]] || return 0
+  kill -TERM -- "-$build_pid" 2>/dev/null || kill -TERM "$build_pid" 2>/dev/null || true
+  wait "$build_pid" 2>/dev/null || true
+  echo "app FFI tip pin: stopped the from-source compile (the release won)"
+}
+build_done() { [[ -n "$build_pid" && -f "$build_rc" ]]; }
+build_ok() { build_done && [[ "$(cat "$build_rc")" == 0 ]]; }
+link_build() {
+  wait "$build_pid" 2>/dev/null || true
+  echo "app FFI tip pin: the from-source compile finished first ($(( SECONDS - race_t0 )) s)"
+  pin_built_from_source "$build_out"
+  exit 0
+}
+trap 'stop_build; rm -rf "$work"' EXIT
+race_t0=$SECONDS
+build_failed=0
+
 echo "app FFI tip pin: the committed pin ${pinned:0:12} is behind $rev's FFI sources (last changed at ${last:0:12}); waiting up to ${wait_s} s for its release"
 src=""
 while [[ -z "$src" ]]; do
@@ -179,16 +227,37 @@ while [[ -z "$src" ]]; do
     fi
   done
   [[ -n "$src" ]] && break
+  start_build
+  if build_ok; then link_build; fi
+  if build_done && (( ! build_failed )); then
+    build_failed=1
+    echo "warning: the from-source CCmuxAppFFI compile failed (exit $(cat "$build_rc")); waiting for the release" >&2
+  fi
   if (( SECONDS >= deadline )); then
     if (( check_only )) || [[ "${CMUX_NIGHTLY_APP_FFI_FROM_SOURCE:-1}" == 0 ]]; then
       echo "error: no release of HEAD's FFI sources (cmux-app-ffi-${last:0:12} or a later commit of its push) was published within ${wait_s} s" >&2
       exit 1
     fi
+    if [[ -n "$build_pid" ]] && ! build_done; then
+      echo "app FFI tip pin: no release within ${wait_s} s; waiting for the from-source compile"
+      while ! build_done; do sleep 1; done
+    fi
+    if build_ok; then link_build; fi
+    if (( build_failed )); then
+      echo "error: no release of cmux-app-ffi-${last:0:12} within ${wait_s} s, and the from-source compile failed" >&2
+      exit 1
+    fi
     pin_built_from_source
     exit 0
   fi
-  sleep "$poll_s"
+  # Poll the release every poll_s, but notice a finished compile within a second.
+  for (( i = 0; i < poll_s; i++ )); do
+    build_done && (( ! build_failed )) && break
+    (( SECONDS >= deadline )) && break
+    sleep 1
+  done
 done
+stop_build
 tag="cmux-app-ffi-$src"
 [[ "$(tr -d '[:space:]' < "$work/SOURCE_SHA")" == "$src" ]] \
   || { echo "error: $tag's SOURCE_SHA $(cat "$work/SOURCE_SHA") is not $src" >&2; exit 1; }
