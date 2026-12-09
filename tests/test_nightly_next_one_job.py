@@ -171,7 +171,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(steps[0].get("id"), "claim-gate", "the whole-Mac claim gate is the first step")
         runs = [str(s.get("run") or "") for s in steps]
         claim = next(i for i, run in enumerate(runs) if "signing-runner-claim.sh" in run)
-        first_secret = next(i for i, s in enumerate(steps) if "secrets." in json.dumps(s))
+        first_secret = next(i for i, s in enumerate(steps) if self.SIGNING_SECRET.search(json.dumps(s)))
         self.assertLess(claim, first_secret, "the claim script runs before any secret is in reach")
 
     def test_it_keeps_the_split_paths_checks(self) -> None:
@@ -369,7 +369,10 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertIn("needs.nightly-next-one.outputs.left != 'true'", one_line(job.get("if")))
         self.assertIs(job.get("continue-on-error"), True)
         self.assertNotIn("concurrency", job, "never cancelled")
-        self.assertIn("'glaeda-trusted-next-signing'", str(job.get("runs-on")))
+        self.assertEqual(
+            one_line(job.get("runs-on")),
+            "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}",
+        )
         env = job.get("env") or {}
         self.assertEqual(env.get("CMUX_CI_XCODE_APP"), "${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}")
         # The SDK major follows the pinned Xcode, so a 27.2 pin requires SDK 27.
