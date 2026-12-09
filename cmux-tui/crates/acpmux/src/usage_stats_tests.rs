@@ -272,7 +272,7 @@ fn claude_subagents_count_as_spawns_and_spend_and_live_until_finished() {
 }
 
 fn iso(at: u64) -> String {
-    crate::server::iso(at)
+    crate::clock_text::iso(at)
 }
 
 #[test]
