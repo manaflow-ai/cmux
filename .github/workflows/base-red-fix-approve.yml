@@ -137,7 +137,9 @@ jobs:
     environment:
       name: cmux-pr-autofix
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds a pull-requests write token
+    # The App key is secret-bearing, so use the one-job JIT label that cannot be
+    # moved by a runner variable (fork routing and secret-job guards).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 15
     env:
       GH_BUDGET_WAIT_MAX_SECONDS: "600"
