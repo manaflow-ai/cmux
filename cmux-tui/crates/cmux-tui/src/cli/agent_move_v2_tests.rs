@@ -104,3 +104,57 @@ fn a_person_reads_where_the_chat_is() {
     assert_eq!(human_line("s1", "moved", "cloud"), "moved s1 in Cloud");
     assert_eq!(human_line("s1", "already", "local"), "s1 is already on this computer");
 }
+
+fn minted(origin: &str) -> super::super::auth_token::AppToken {
+    super::super::auth_token::AppToken {
+        token: zeroize::Zeroizing::new("t".to_owned()),
+        team: "team".to_owned(),
+        api_origin: origin.to_owned(),
+    }
+}
+
+#[test]
+fn a_mint_that_passes_is_tried_again_and_never_called_signed_out() {
+    let answers = std::cell::RefCell::new(vec![
+        Ok(minted("https://cmux.example")),
+        Err("unavailable".to_owned()),
+    ]);
+    let waited = std::cell::RefCell::new(Vec::new());
+    let origin = app_origin(
+        |_| answers.borrow_mut().pop().unwrap(),
+        |pause| waited.borrow_mut().push(pause),
+    );
+    assert_eq!(origin.unwrap(), "https://cmux.example");
+    assert_eq!(waited.borrow().len(), 1);
+
+    let tries = std::cell::Cell::new(0);
+    let error = app_origin(
+        |_| {
+            tries.set(tries.get() + 1);
+            Err("unavailable".to_owned())
+        },
+        |_| {},
+    )
+    .unwrap_err();
+    assert_eq!(tries.get(), MINT_RETRY_WAITS.len() + 1);
+    assert_eq!(error["code"], "move.cloud_unreachable");
+    assert_eq!(error["retryable"], true);
+}
+
+#[test]
+fn signed_out_and_no_team_still_say_signed_out_at_once() {
+    for code in ["not_signed_in", "no_team"] {
+        let tries = std::cell::Cell::new(0);
+        let error = app_origin(
+            |_| {
+                tries.set(tries.get() + 1);
+                Err(code.to_owned())
+            },
+            |_| panic!("a signed-out app is not waited on"),
+        )
+        .unwrap_err();
+        assert_eq!(tries.get(), 1);
+        assert_eq!(error["code"], "move.cloud_signed_out");
+        assert_eq!(error["retryable"], false);
+    }
+}
