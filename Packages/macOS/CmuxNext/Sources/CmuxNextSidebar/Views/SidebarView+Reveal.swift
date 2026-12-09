@@ -93,7 +93,7 @@ extension SidebarViewComponents {
     /// view, edit mode's bar) and the controls with their own piece of ``SidebarChromeReveal``.
     private var revealExemptViews: [NSView] {
         [edgeFade, aboveFade, belowFade, priorityPanelView, footer, footerRegion, profileBar,
-         newButton, newWorkspaceOptionsButton, searchButton, liveButton] + [liveModeBadge, editBar, spaceComposerView, leavingComposer].compactMap { $0 }
+         newButton, newWorkspaceOptionsButton, searchButton, liveButton] + [liveModeBadge, editBar, spaceComposerView, leavingComposer, outgoingComposer].compactMap { $0 }
     }
 
     /// Every other view in the sidebar: the cards, the card stack, the Update Available button,
