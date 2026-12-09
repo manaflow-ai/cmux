@@ -40,7 +40,7 @@ class R2PresignTests(unittest.TestCase):
             env=self.env,
             capture_output=True,
             text=True,
-            check=False,
+            check=False, stdin=subprocess.DEVNULL
         )
 
     def test_url_contains_private_object_and_expiry(self):
@@ -78,7 +78,7 @@ class R2PresignTests(unittest.TestCase):
             env=self.env,
             capture_output=True,
             text=True,
-            check=False,
+            check=False, stdin=subprocess.DEVNULL
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("HTTPS", result.stderr)
