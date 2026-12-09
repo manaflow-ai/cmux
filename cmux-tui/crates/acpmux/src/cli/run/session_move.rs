@@ -517,11 +517,8 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
         && args.host != "auto"
         && peer_ssh(&peers, &args.host).is_none()
     {
-        // The hub carries no uncommitted work yet, so `--carry-changes` (which the place menu's
-        // Move to <machine> always passes) asks for what it can: a clean checkout moves, and a
-        // dirty one is refused below with what to do. Before, every such move from the menu to
-        // a machine only the hub reaches was refused here, clean or not.
-        args.carry_changes = false;
+        // The hub carries a checkout's uncommitted work as ssh does (`session_move_hub_folder.rs`),
+        // so `--carry-changes` (which the place menu's Move to <machine> always passes) holds.
         // The hub's own reason goes in the message: "not listed" and "not read yet" need
         // different next steps, and `{}` of a context shows only the outer line.
         Some(hub::resolve(&src, &args.host).await.map_err(|e| hub::unlisted(&args.host, &e))?)
@@ -1398,6 +1395,29 @@ fn folder_failure(host: &str, out: &crate::cli::hosts::RemoteOut) -> anyhow::Err
         .filter(|line| !line.is_empty())
         .unwrap_or("remote command returned no diagnostic output");
     anyhow!("making the folder on {host} failed (non-zero exit status): {detail}")
+}
+
+/// [`unbundle_folder`] on this machine: a hub move's target makes a checkout with no origin
+/// from the bundle it pulled (`hub/transfer_folder_pull.rs`).
+pub(crate) fn unbundle_here(
+    top: &str,
+    branch: &str,
+    subdir: &str,
+    commit: &str,
+    bundle: &[u8],
+) -> Result<String> {
+    unbundle_folder("", top, branch, subdir, commit, bundle)
+}
+
+/// A plain folder's pack unpacked on this machine, into the named folder `cwd` as it is
+/// (`named`) or as the ssh move makes a fresh one (`hub/transfer_folder_pull.rs`).
+pub(crate) fn unpack_here(cwd: &str, pack: &[u8], named: bool) -> Result<String> {
+    if named { files::unpack_into("", cwd, pack) } else { files::unpack_folder("", cwd, pack) }
+}
+
+/// [`apply_carry`] on this machine (`hub/transfer_folder_pull.rs`).
+pub(crate) fn apply_carry_here(there: &str, carry: &Carry) -> Result<()> {
+    apply_carry("", there, carry)
 }
 
 /// Runs one of the fixed scripts on this machine, `input` on its stdin.

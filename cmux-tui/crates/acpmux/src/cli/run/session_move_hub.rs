@@ -9,10 +9,16 @@
 //! of the branch, the same path under its home, or `--cwd`), pulls the bundle from this machine
 //! over the hub carrier and imports it under its own guard. Its answer commits the move here; a
 //! refusal gives the chat back. No answer in time leaves it frozen: the move's watch asks the
-//! target (`move_forget`) and ends it either way. `--carry-changes` does not go through the hub.
+//! target (`move_forget`) and ends it either way. The folder's contents go as over ssh (a plain
+//! folder's files, a checkout with no origin as its bundle, uncommitted work as its carry):
+//! read here (`session_move_hub_folder.rs`) and pulled by the target over the move's circuit
+//! (`hub/transfer_folder_pull.rs`).
 
 use super::super::transfer::{Staged, refused_as};
 use super::*;
+
+#[path = "session_move_hub_folder.rs"]
+mod folder_payload;
 
 /// Why `resolve` of `host` failed, in the move's words: a hub that is failing is not one that
 /// does not list the machine (`transfer_pull::HUB_UNAVAILABLE`).
@@ -247,7 +253,8 @@ pub(super) async fn ask_holder(
 }
 
 /// The folder op `move` names: `{cwd}` for `--cwd`, `{home}` for a plain folder under the home
-/// folder, `{repo, url, branch, subdir}` for a checkout.
+/// folder, `{repo, url, branch, subdir}` for a checkout, `{home, bundle, branch, subdir}` for a
+/// checkout with no origin, which its bundle makes there.
 fn folder_value(folder: &Folder, home: &Path, named: bool) -> Result<Value> {
     Ok(match folder {
         Folder::Plain { cwd } if named => json!({"cwd": cwd}),
@@ -260,17 +267,15 @@ fn folder_value(folder: &Folder, home: &Path, named: bool) -> Result<Value> {
         Folder::Worktree { repo, url, branch, subdir, .. } => {
             json!({"repo": repo, "url": url, "branch": branch, "subdir": subdir})
         }
-        Folder::Bundle { top, .. } => bail!("{}", no_origin_over_the_hub(top)),
+        Folder::Bundle { top, branch, subdir, .. } => {
+            let rel = Path::new(top)
+                .strip_prefix(home)
+                .ok()
+                .filter(|rel| !rel.as_os_str().is_empty())
+                .ok_or_else(|| anyhow!("{top} is not a folder under this machine's home: pass --cwd"))?;
+            json!({"home": rel.to_string_lossy(), "bundle": true, "branch": branch, "subdir": subdir})
+        }
     })
-}
-
-/// Why a checkout with no owner/name `origin` does not move over the hub: the target makes the folder
-/// itself from a remote, and the git bundle that carries such a checkout goes over ssh only.
-fn no_origin_over_the_hub(top: &str) -> String {
-    format!(
-        "{top} has no owner/name origin, and such a checkout does not move through the team hub \
-         yet: add a remote and push, or pass --cwd to a folder the target already has"
-    )
 }
 
 async fn steps(
@@ -313,7 +318,8 @@ async fn steps(
     };
     let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
     let home_text = home.to_string_lossy().into_owned();
-    let leave_dirty = args.leave_dirty;
+    // Uncommitted work goes with the chat (`session_move_hub_folder.rs`), unless --leave-dirty.
+    let leave_dirty = args.leave_dirty || args.carries_changes();
     // The history's pre-copy to the target (a hub round trip and the log's pages) runs while
     // this machine reads the folder's checkout, not after it: neither needs the other.
     let read = async {
@@ -338,10 +344,6 @@ async fn steps(
         args.cwd.as_deref(),
     )
     .map_err(|e| anyhow!(e))?;
-    // Refused before anything is frozen, and in a dry run too.
-    if let Folder::Bundle { top, .. } = &planned {
-        bail!("{}", no_origin_over_the_hub(top));
-    }
     if args.dry_run {
         o.cwd = Some(match &planned {
             Folder::Plain { cwd } => cwd.clone(),
@@ -387,7 +389,7 @@ async fn steps(
     let mut to_meta = json!({"host": host, "via": "hub", "daemonId": daemon,
                              "sessionId": moved.get("sessionId").cloned().unwrap_or(json!(id)),
                              "cwd": moved["cwd"]});
-    for key in ["branch", "commit", "uncommittedLeftOn"] {
+    for key in ["branch", "commit", "uncommittedLeftOn", "uncommittedCarried", "filesCopied", "bundled"] {
         if let Some(v) = sent.get(key) {
             to_meta.set(key, v.clone());
         }
@@ -596,7 +598,7 @@ impl Moving<'_> {
     ) -> Result<(Value, Value, Timing)> {
         let Moving { src, id, lane, args, home, home_text, cwd, checkout: before, env_ask, offer } =
             *self;
-        let (id, leave_dirty) = (id.to_owned(), args.leave_dirty);
+        let (id, leave_dirty) = (id.to_owned(), args.leave_dirty || args.carries_changes());
         let started = std::time::Instant::now();
         let started_at = crate::store::now_ms();
         let to = json!({"hub": daemon, "host": host});
@@ -639,12 +641,8 @@ impl Moving<'_> {
             if let Some(ask) = env_ask {
                 sent.set("envAsk", ask.clone());
             }
-            // No files and no uncommitted changes go over the hub: only a clean checkout is the
-            // chat's own folder there, which its namespace manifest rebinds to.
-            if plan::same_folder(&folder, args.cwd.is_some(), false, false) {
-                sent.set("sameFolder", json!(true));
-            }
-            if let (Folder::Worktree { branch, dirty, .. }, Some(c)) = (&mut folder, &checkout) {
+            let mut pushed = None;
+            if let (Folder::Worktree { branch, .. }, Some(c)) = (&mut folder, &checkout) {
                 let (dest, commit) = tokio::task::spawn_blocking({
                     let (top, dest, lane) =
                         (c.top.clone(), format!("refs/heads/{branch}"), lane.map(str::to_owned));
@@ -664,19 +662,44 @@ impl Moving<'_> {
                     *branch = lane_branch.to_owned();
                 }
                 let branch = branch.clone();
-                let dirty = *dirty;
                 sent.set("folder", folder_value(&folder, home, args.cwd.is_some())?);
                 sent.set("branch", json!(branch));
                 sent.set("commit", json!(commit));
-                if dirty {
-                    sent.set("uncommittedLeftOn", json!(crate::pairing::machine_name()));
-                }
+                pushed = Some(commit);
             }
-            Ok::<Value, anyhow::Error>(sent)
+            // The folder's contents, read as the ssh move reads them: a plain folder's files, a
+            // checkout with no origin as its bundle, uncommitted work as its carry.
+            let carries = args.carries_changes();
+            let source = folder_payload::Source {
+                top: checkout.as_ref().map(|c| c.top.as_path()),
+                dirty: checkout.as_ref().is_some_and(|c| c.dirty),
+            };
+            let commit = pushed.as_deref();
+            let read =
+                folder_payload::read(&folder, cwd, home, source, args.cwd.is_some(), carries, commit)
+                    .await?;
+            if let Folder::Bundle { branch, .. } = &folder {
+                sent.set("branch", json!(branch));
+            }
+            let carried = read.as_ref().is_some_and(|r| r.meta.get("carry").is_some());
+            let files_go = read.as_ref().is_some_and(|r| r.meta.get("files").is_some());
+            for (key, value) in read.iter().flat_map(|r| r.sent.iter()) {
+                sent.set(key, value.clone());
+            }
+            let dirty = checkout.as_ref().is_some_and(|c| c.dirty);
+            if dirty && !carried {
+                sent.set("uncommittedLeftOn", json!(crate::pairing::machine_name()));
+            }
+            // The chat's own folder there, which its namespace manifest rebinds to: a clean
+            // checkout, one whose changes went, or a plain folder whose files went.
+            if plan::same_folder(&folder, args.cwd.is_some(), files_go, carried) {
+                sent.set("sameFolder", json!(true));
+            }
+            Ok::<(Value, Option<folder_payload::Read>), anyhow::Error>((sent, read))
         }
         .await;
-        let sent = match made {
-            Ok(sent) => sent,
+        let (sent, payload) = match made {
+            Ok(made) => made,
             Err(e) => {
                 super::super::transfer::abort_move(src_end, &id, &begun).await;
                 return Err(e);
@@ -686,6 +709,12 @@ impl Moving<'_> {
         let mut request = sent.clone();
         if let Some(values) = offer.to_finish() {
             request.set(crate::chat_secrets::MOVE_FIELD, values);
+        }
+        // The daemon takes the payload's file into the move (`hub/transfer_folder_pull.rs`);
+        // `payload` removes whatever is left of it once the request ends.
+        if let Some(read) = &payload {
+            request.set("folderPayload", json!(read.handed.0.to_string_lossy()));
+            request.set("folderPull", read.meta.clone());
         }
         match src.request("_acpmux/transfer_hub", request).await {
             Ok(answer) => {

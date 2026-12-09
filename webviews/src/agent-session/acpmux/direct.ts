@@ -3347,6 +3347,7 @@ export class AcpmuxDirectClient {
     this.waitingSteers = [];
     this.interrupting = undefined;
     this.awaiting = undefined;
+    this.moveCutPending = false;
     this.endedTurns.clear();
     this.supersededTurns.clear();
     this.retiredCompactionTurnId = undefined;
@@ -9421,6 +9422,7 @@ export class AcpmuxDirectClient {
     this.waitingSteers = [];
     this.interrupting = undefined;
     this.awaiting = undefined;
+    this.moveCutPending = false;
     // Past a cut, state from turns above (ended turns, compaction time, reactions, helper lines) and
     // id→row maps stay, so refolded records find rows above (a steer, a plan call); refold resets its own.
     if (frozenBefore === undefined) {
@@ -10107,6 +10109,10 @@ export class AcpmuxDirectClient {
     }
   }
 
+  /// A move to another machine started (its `moved` line) and has not landed or failed: the turn it cuts
+  /// at a tool-call boundary goes on there, so its end reads as handed off, not stopped.
+  private moveCutPending = false;
+
   private turnStopCause(event: EventRecord): SubagentStopReason | undefined {
     if (this.interrupting !== undefined) return "sendNow";
     if (this.stopAffectsRunningTurn() && event.seq > this.stopAfterSeq!) return "user";
@@ -10727,8 +10733,10 @@ export class AcpmuxDirectClient {
           const id = `host-notice-${event.seq}`;
           this.rows.set(id, { id, version: 1, at: event.at, kind: "notice", text: msg.text });
         }
-      } else if (event.kind === "transferred_in") {
-        // The move landed here: the newest divider still moving shows how long it took.
+      } else if (event.kind === "transferred_in" || event.kind === "transferred") {
+        // The move landed (`transferred_in` here, `transferred` on the machine it left): the newest
+        // divider still moving shows how long it took.
+        this.moveCutPending = false;
         const row = [...this.rows.values()]
           .reverse()
           .find((r) => r.kind === "moved" && r.moved?.landedMs === undefined);
@@ -10739,6 +10747,7 @@ export class AcpmuxDirectClient {
       } else if (event.kind === "moved" && isFailedMove(msg)) {
         // The move failed and the chat stayed: its divider goes (same `moveId`).
         const failed = typeof msg.moveId === "string" ? msg.moveId : undefined;
+        this.moveCutPending = false;
         for (const [id, row] of this.rows)
           if (row.kind === "moved" && failed && row.moved?.moveId === failed) this.rows.delete(id);
       } else if (event.kind === "moved") {
@@ -10752,6 +10761,7 @@ export class AcpmuxDirectClient {
           // A move that just started shows "Moving to {machine}…" until the target's `transferred_in` lands; an
           // old one replayed from the transcript draws its plain line.
           const live = Date.now() - event.at < MOVE_LIVE_MS;
+          this.moveCutPending = true;
           this.rows.set(id, {
             id,
             version: 1,
@@ -11248,7 +11258,12 @@ export class AcpmuxDirectClient {
         // card and no paused queue (Leo, 2026-11-30, on "Paused after an error: the agent showed no sign of
         // work for 10m": "we don't need to show this message").
         const stalledEnd = event.kind === "turn_result" && msg.status === "failed" && msg.detail === "stalled";
-        const status = stalledEnd ? "cancelled" : String(msg.status ?? "completed");
+        // A turn a move to another machine cut at its tool-call boundary goes on there (acpmux
+        // `transfer.rs` `begin_move_live`, with a continuation prompt): it reads as work handed off under the
+        // "Handed off to {machine}" divider, never "You stopped" (Leo, 2026-12-09: "as if a session in
+        // progress just had an extra long tool call response").
+        const movedCut = event.kind === "turn_result" && msg.status === "cancelled" && this.moveCutPending;
+        const status = stalledEnd ? "cancelled" : movedCut ? "completed" : String(msg.status ?? "completed");
         const summaryId = `summary-${resultTurnId ?? event.seq}`;
         // A turn cancelled by a prompt sent now continues under that prompt; one that ended first does not.
         // Whatever ended it (acpmux cancel, agent end_turn), but not a failure, which shows.
@@ -11289,7 +11304,7 @@ export class AcpmuxDirectClient {
             ...(turnStartedAtMs !== undefined && { turnStartedAtMs }),
             turnId: endTurnId,
             ...this.turnTotals(event.at, endedTurnStartedAt),
-            status: msg.stopReason === "cancelled" ? "cancelled" : "completed",
+            status: msg.stopReason === "cancelled" && !this.moveCutPending ? "cancelled" : "completed",
           });
         }
         // The summary the turn's end drew, if any: the result takes its place and start.
@@ -11315,7 +11330,7 @@ export class AcpmuxDirectClient {
             ...this.turnTotals(event.at, endedTurnStartedAt),
             ...(event.kind === "turn_result" && resultTokens ? { tokens: resultTokens } : {}),
             status,
-            ...(continued ? { continued } : {}),
+            ...(continued || movedCut ? { continued: true } : {}),
             // An agent that could not start ends its turn with `error` and no `errorText` (acpmux
             // fail_unstarted_turn): the row still names it, as the paused queue's note does.
             error: stalledEnd

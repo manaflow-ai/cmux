@@ -49,6 +49,9 @@ use futures::future::BoxFuture;
 
 #[path = "transfer_inline.rs"]
 mod transfer_inline;
+#[path = "transfer_folder_pull.rs"]
+pub(crate) mod folder_pull;
+pub use folder_pull::{FOLDER_PULL_WIRE_VERSION, MAX_FOLDER_PULL, PAYLOAD_PREFIX};
 
 /// The file in a move's directory naming the target daemon of a hub move.
 pub(super) const TO_HUB: &str = "to-hub";
@@ -411,6 +414,27 @@ impl Hub {
         }
     }
 
+    /// [`Self::pull_folder`] for a folder whose contents came with the move (`payload`): made
+    /// from them as the ssh move makes it, then checked under the guard's roots.
+    async fn make_pulled_folder(
+        &self,
+        guard: &Guard,
+        folder: Option<&Value>,
+        payload: folder_pull::Payload,
+    ) -> Result<String, RpcError> {
+        let folder = folder
+            .and_then(Value::as_object)
+            .cloned()
+            .ok_or_else(|| RpcError::invalid_params("move: `folder` is required"))?;
+        let path = tokio::task::spawn_blocking(move || folder_pull::make(&folder, payload))
+            .await
+            .map_err(|e| RpcError::internal(format!("move: folder: {e}")))??;
+        match guard.folder(&path).await {
+            Some(canonical) => Ok(canonical.to_string_lossy().into_owned()),
+            None => Err(pull_error("cwd", format!("{path:?} is not a folder under webRoots here"))),
+        }
+    }
+
     /// Op `move` on this daemon: the chat of `body`'s move pulled here from `source` (the hub
     /// `daemonId` the hub stamped on the message; `source_host` its host), imported under a
     /// guard this daemon builds. Answers `{sessionId, cwd, branch?, commit?}`.
@@ -482,8 +506,14 @@ impl Hub {
         let guard = self.hub_move_guard().await?;
         let guard_ms = step.elapsed().as_millis() as u64;
         let step = std::time::Instant::now();
-        let cwd = self.pull_folder(&guard, body.get("folder")).await?;
-        let folder_ms = step.elapsed().as_millis() as u64;
+        // A folder whose contents come with the move is made once they are read, over the
+        // circuit (`transfer_folder_pull.rs`); any other is made now.
+        let folder_pull = body.get("folderPull").filter(|p| p.is_object());
+        let cwd = match folder_pull {
+            None => Some(self.pull_folder(&guard, body.get("folder")).await?),
+            Some(_) => None,
+        };
+        let mut folder_ms = step.elapsed().as_millis() as u64;
         // The freeze's split, in the answer: the circuit's open (relay and handshake; none for
         // a parked one), the pages (one round trip each) and the import.
         let mut dialed: Box<dyn PageSource>;
@@ -510,6 +540,17 @@ impl Hub {
             return Err(other_move());
         }
         let manifest = &manifest;
+        let cwd = match (cwd, folder_pull) {
+            (Some(cwd), _) => cwd,
+            (None, Some(pull)) => {
+                let step = std::time::Instant::now();
+                let payload = folder_pull::pull(&mut pages, pull).await?;
+                let cwd = self.make_pulled_folder(&guard, body.get("folder"), payload).await?;
+                folder_ms += step.elapsed().as_millis() as u64;
+                cwd
+            }
+            (None, None) => return Err(other_move()),
+        };
         let epoch = manifest.get("epoch").and_then(Value::as_u64).unwrap_or(0);
         // The recorded env a start here would lack (RFD 0181 B7, `transfer_env_ask.rs`): said in
         // the answer, never a refusal.
@@ -739,7 +780,8 @@ impl Hub {
 
     /// A page request of the `TransferSource` circuit from the machine whose Noise-proven hub
     /// key is `from`: served only for a move whose `to-hub` names that machine, and only
-    /// `read`, `renew`, `manifest` (a pulled manifest, [`pull_manifest`]) and `secrets` (values
+    /// `read`, `renew`, `manifest` (a pulled manifest, [`pull_manifest`]), `folder` (the folder's
+    /// contents, `transfer_folder_pull.rs`) and `secrets` (values
     /// its person offered, `transfer_secrets.rs`).
     pub async fn transfer_source_page(
         self: &Arc<Self>,
@@ -761,6 +803,8 @@ impl Hub {
                 self.transfer_request(&format!("_acpmux/transfer_{m}"), params).await
             }
             "manifest" => manifest_page(&dir, params),
+            // The folder's contents, when the move carries them (`transfer_folder_pull.rs`).
+            "folder" => folder_pull::page(&dir, params),
             // The values this move's person offered, for names the target says it lacks.
             "secrets" => super::transfer_secrets::serve(transfer_id, params),
             _ => Err(RpcError::method_not_found(m)),
@@ -938,10 +982,25 @@ impl Hub {
         }
         let _held = super::transfer_secrets::hold(transfer_id, offer);
         super::transfer_watch::note_activity(&dir, None);
+        // The folder's contents the client read (`session_move_hub_folder.rs`): kept here for the
+        // target to pull, and named in the body, whose version an older target refuses.
+        let folder_pulled = match params.get("folderPayload").and_then(Value::as_str) {
+            Some(path) => {
+                let reference =
+                    folder_pull::adopt(&dir, transfer_id, Path::new(path), params.get("folderPull"))?;
+                body.set("folderPull", reference);
+                body.set("version", json!(FOLDER_PULL_WIRE_VERSION));
+                true
+            }
+            None => false,
+        };
         // A pre-copied move whose target parked its stage's circuit goes over that circuit, its
         // manifest inline up to a frame (`transfer_park.rs`), and its small files with it
         // (`transfer_inline.rs`: no page round trip in the freeze); else over the hub.
+        // Not with folder contents: a parked target too old to pull them would take the body and
+        // land the chat in an empty folder, where op `move` version 3 is refused by it.
         if let Some(stage_id) = params.get("stageId").and_then(Value::as_str)
+            && !folder_pulled
             && body.to_string().len() <= MAX_FRAME / 2
         {
             let mut ahead = body.clone();
@@ -971,7 +1030,9 @@ impl Hub {
                 o.remove("manifest");
             }
             body.set("manifestPull", reference);
-            body.set("version", json!(MANIFEST_PULL_WIRE_VERSION));
+            if !folder_pulled {
+                body.set("version", json!(MANIFEST_PULL_WIRE_VERSION));
+            }
             if body.to_string().len() > MAX_BODY {
                 return Err(pull_error(
                     "size",
@@ -991,6 +1052,14 @@ impl Hub {
                     .unwrap_or(Value::Null);
                 Ok(json!({"moved": moved, "daemonId": daemon}))
             }
+            Err(why) if folder_pulled && why.trim() == OLD_VERSION_REFUSAL => Err(pull_error(
+                "target_too_old",
+                format!(
+                    "{host}'s acpmux is too old to take a chat's folder contents over the hub; \
+                     update it (`acpmux machine update {host}`)"
+                ),
+            )
+            .with_data(json!({"refused": true, "reason": "transfer.target_too_old", "detail": why}))),
             Err(why) => Err(pulled
                 .then(|| too_old(&why, &host, inline_bytes))
                 .flatten()
