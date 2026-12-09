@@ -214,7 +214,7 @@ d009a3d8047400d433df7a5be669ecec5d54b5eff6097d520444d7488d585519  scripts/ci/cmu
 8bcdf839a54cc7b9b02173539b60e7330840cf775f28ee1f6122fcefee0a1208  scripts/ci/cmux-next-steps/checks-ui-text-says-only-what-you-can-act-on.sh
 acd82c9261eba9a5a1a8f3743113c1df3de948d81b09f7597390c74970bf0260  scripts/ci/cmux-next-steps/checks-web-update-pointer.sh
 4dbe00bd17386c4e4101681649f259f46009aff8f0a6ac4059fd06daecb68325  scripts/ci/cmux-next-steps/classify-pull-request-paths.sh
-67247ae0c3c0d07cccd02b31df8da0fcb4b566eacf0b23e42bec563c9e11beaf  scripts/ci/cmux-next-steps/cmux-scheme-compile-build-in-tree-acpmux-for-the-app-bundle.sh
+a95a609bca8af244a599637e4cb37585b6bf50458008fd7104be0da1265b6fcd  scripts/ci/cmux-next-steps/cmux-scheme-compile-build-in-tree-acpmux-for-the-app-bundle.sh
 984e1f0b553c616d149435a5c0ead4fd61f6d52b4cad69bd4f8d1ad2b4153029  scripts/ci/cmux-next-steps/cmux-scheme-compile-capture-the-fleet-build-s-ref.sh
 d5fee43a50cd10cd88af59d6c2ba6bf18872fe026813e3e2bdad9e030b7b54dc  scripts/ci/cmux-next-steps/cmux-scheme-compile-compile-the-cmux-next-dev-release-app.sh
 ebe8191376378cb96a4fc4f8f580a1f037b5acad26d9c2b6f0a94218d6bcfd30  scripts/ci/cmux-next-steps/cmux-scheme-compile-compile-the-cmux-scheme.sh
@@ -233,7 +233,7 @@ a790c2dc88786f304637cf2238564fdb4d325038755a9453dd3756ef9e236b12  scripts/ci/cmu
 2e03c3098a910f1744bb8f111be5044334de0434f159a1cb9a1398787a31a52e  scripts/ci/cmux-next-steps/daemon-test-replay-the-seed-s-input-times.sh
 95b68328274c6d753a1f323163049c8e1107978e4f2b74e048a6bc3ed627f85a  scripts/ci/cmux-next-steps/daemon-test-reuse-that-pass.sh
 dd8bd94d04a9824558d528593e11cbcf8b129ece73f2939434ed427f0c84fda0  scripts/ci/cmux-next-steps/dev-daily-place-place-the-dev-compile-on-the-nearest-cache.sh
-1843effe0d132a7443a2b5f97d2f100fe08262925185a882bbe3411767f10dcd  scripts/ci/cmux-next-steps/dev-landing-compile-build-in-tree-acpmux-for-the-app-bundle.sh
+7b19813939d1fe6245d3cfb30eaff5225deed0c0656b9c30b1fb262bf1abe462  scripts/ci/cmux-next-steps/dev-landing-compile-build-in-tree-acpmux-for-the-app-bundle.sh
 b9fdd4fec4808491f8c3145cafdeef55dc076e6e68957bcfe0634cf5ed419849  scripts/ci/cmux-next-steps/dev-landing-compile-compile-the-cmux-next-dev-release-app.sh
 227761827c8519602a134ca0df6bcb06a2ac6823b120675b6844bc098bcf4ef4  scripts/ci/cmux-next-steps/dev-landing-compile-lookup.sh
 0279bc24aeebe1718756615b7fd53a491597ae9f0663131731b9f4e075eea915  scripts/ci/cmux-next-steps/dev-landing-compile-publish-the-compile-cache-seed.sh
@@ -1022,7 +1022,7 @@ df618721230c386ebac17a0c8bd195a1e0201af534505c5faf330fe04d3dcb6b  scripts/ci/pol
 4eb6ac182feb83394fedc0d9fa68abab2afc2f35d09bb952be20eb21ff99f491  scripts/ci/pool-token-pick.sh
 5d8e157e92d258e5bb9d0908f07f043c2847ec859dce551dc6e1ca3304835170  scripts/ci/pool-warm-target.sh
 22aaad5ca349b1fe9cd3010e9161790de4eeaf934164351eb4b2e0ac83d6e3d3  scripts/ci/post_edit_checks.py
-c312c733236c85038e490c83d1b829970b466c7070b28e7948c73bb6c37f9cec  scripts/ci/post_merge_batch.py
+c8a712aced933f9d9e2c575ec8a3136aefffdf15222442e579c77ed27b6e581c  scripts/ci/post_merge_batch.py
 0870ce1a3bb9bf5a4147b3c6999825ad34d20d46c48a7dccbfe136d73936f823  scripts/ci/pr-media-ocr-tests/Package.swift
 c74b52346666b57282bdfcf10998e30468791d2dafc5798a7588ae6fab04b619  scripts/ci/pr-media-ocr-tests/Tests/PRMediaOCRTests/Frames/15a9a010-r3fg-light-faint-dots.png
 d3784dbfd1412d5f5d8e31dc862b30baba291360be2e3b05a1dc51dbd04fc6c6  scripts/ci/pr-media-ocr-tests/Tests/PRMediaOCRTests/Frames/15a9a010-r3fg-light.png
@@ -1082,7 +1082,7 @@ ad3b4d81623886aa57273c4e49d993e913787b87f374083fe9e99c2ff2fecef4  scripts/ci/pub
 0aa1840075d9c1e7e0cf8ae2d181de18c0cd758313ffe7414c44713c926769b6  scripts/ci/published_in_comments.py
 d8ef0638f8055d60b1d6d48bc15423dfdf9243500133526a8d0a9e0b988faf01  scripts/ci/python-test-lane-seconds.json
 06577d587090003eb1539e6d3b60fe81c25849001d1cba36c5132343e7bc9783  scripts/ci/python_tests_reading_changes.py
-79bba7fdec18046df6b7ffb561173d5d9865f73e451488bf889959056593ea13  scripts/ci/queue_janitor.py
+91f50dde75e531d0c0047ced86851d80b90b2239b460d95a48af764055ca1966  scripts/ci/queue_janitor.py
 5db38d89bd9ca4e50ef35ded4e2a64cb643ac79528cf5e886898f1c487d9fa1e  scripts/ci/quit_gamut_agent.py
 85ab49cf1282a964b4069cfa621afb977098610e1dccaeae1230f9685fcf0ca3  scripts/ci/quit_gamut_check.py
 10f223fc0f69740bc21b1438269bfbe74737de841ecaf80ea1c59807ab616c3a  scripts/ci/r2-cache.sh
@@ -1195,7 +1195,7 @@ eafad0a767c4411cb3268e1205c4ad519abc2487338dc9d17d7adc25dc86110e  scripts/ci/sig
 153de046d2364213e7d50a2c76595400784d45da1d9efbfb521a481fc3f8da06  scripts/ci/sim_proc_bound.py
 c12247ca3ec4dee402326e5f1ed00c16430e43615f9f6b99aaf618d6d364eec0  scripts/ci/simple_pool_picker.py
 ca3bf8b95dbf4c462afc08fe192a2fa1b6deab770b11ab475438581b17d12000  scripts/ci/smoke-dmg.sh
-e2bb4e548404c079f40b41abd1f8eb02006c440a7a448de125ee7a625ed7f5f3  scripts/ci/source-cache-cargo.sh
+5f63d6372e1b38eff39524cf50710a4723a32a30ff2690eaf652c0dda9a0fbda  scripts/ci/source-cache-cargo.sh
 d87cde10de8dcf93c664f0355d976fca2b130b69baa9d80f6aa7e9044d0eb8cf  scripts/ci/source-cas-cache-bucket.py
 c5fbf80499e7fc50b08d5caf2dc5afc76c544461a9dc8ca1bb809c5442998a2e  scripts/ci/spec_checks.py
 f9f7af1282f09780eb294a7194882bba7a5d53af97d4c01577a82f12d9c54f5e  scripts/ci/spm_artifact_preflight.py
@@ -1669,7 +1669,7 @@ ce9226f8875a15cdc3720bfc5656dbc73e8dd26893a736c72f4abde53df2e26d  tests/test_ci_
 8d7040731842b657991709dc16087157178922ee16a2362626d830ecaa6d07fe  tests/test_ci_workflow_job_bounds.py
 9e8524becccecb2ad4c76b125a8b1bb2e8b3c1245d2acfe4b4eedacf6a0763bc  tests/test_ci_workflow_paths_cover_inputs.py
 43ffbd6544001132fcf6e6a588f1778e4d563b9eeb946742204a408200581e1e  tests/test_ci_workflow_permissions_are_job_scoped.py
-f08c99e966ae84e344f2d250aa0b80ca4acc23ed6e0c9ab8e9466d3677e8a7c7  tests/test_ci_workflow_run_sources.py
+8b46775f9090dec4ae153f39c47461f800ae18e158c507d976c39cfe8f693097  tests/test_ci_workflow_run_sources.py
 28a9024933b276abce291dfcd411184f9efc2ca3accac4e71965c679b7705f7d  tests/test_ci_workflow_start_lint.py
 ec1f649a051363f0a24405cc79c39ef014d3340767a9c329ee6d9ac58cc53f74  tests/test_ci_workflow_step_id_grep_guarded.py
 8c4bcd52c613fe5c719d22f5442f168e506fdd1a913b77efee64147ac0056f3e  tests/test_ci_workflow_tailnet_oidc_pr_gate.py
