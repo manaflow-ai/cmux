@@ -187,6 +187,7 @@ import { newTabComposerTrailingGapArm } from "./composerGap.experiment";
 import { newTabIconColumnArm } from "./iconColumn.experiment";
 import { elementBox, reportToastAvoidance } from "../toastAvoidance";
 import { reportInputReadyWhenFocused } from "./inputReady";
+import { useSteadyRows } from "./useSteadyRows";
 import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { KeyHint } from "../../../ui/KeyHint";
 import type { EvacuateState } from "../place/placeModel";
@@ -1559,7 +1560,7 @@ export function NewTabScreen(props: Props) {
   // An address (a path, a URL) is never a prompt: its rows stay whatever the text names.
   // Staged or still-reading files go to an agent: only Ask rows stay (screenModel attachedRows).
   // So does a blue skill or command (`/emil-color`, `use /emil-color now`): screenModel commandRows.
-  const offered = profilePick
+  const offeredNow = profilePick
     ? suggested
     : attachments.length > 0 || reading.length > 0
       ? attachedRows(suggested)
@@ -1568,11 +1569,32 @@ export function NewTabScreen(props: Props) {
         : toolMentionsIn(text).length > 0 && !isAddress(typed.trim(), home, commandNames.leading)
           ? suggested.filter((row) => row.type === "ask" || row === exactRow)
           : suggested;
+  // The rows hold still while the text is the same (steadyRows.ts; Leo 2026-12-08: "the composer
+  // search area seems to sometimes have these errant suggestions flicker in and out of suggestion"):
+  // a row whose source drops it stays a second, and a new one comes in under the highlighted row.
+  const steadyQuery = [
+    typed,
+    profilePick?.url ?? "",
+    touched,
+    shell,
+    commandTyping,
+    usingCommand,
+    attachments.length,
+    reading.length,
+  ].join("\u0000");
+  const highlighted = useRef<string | undefined>(undefined);
+  const offered = useSteadyRows(
+    offeredNow,
+    steadyQuery,
+    rowKey,
+    selected !== undefined && selected !== NO_ROW ? selected : highlighted.current,
+  );
   const rows = text !== dismissed ? offered : NO_ROWS;
   // New host tabs or pages can shorten the rows under a highlight.
   // A highlighted row that went away (tab closed) hands Return back to the top row.
   const kept = selected === undefined ? -1 : rows.findIndex((row) => rowKey(row) === selected);
   const current = selected === undefined || (kept < 0 && selected !== NO_ROW) ? defaultSelection(rows) : kept;
+  highlighted.current = rows[current] ? rowKey(rows[current]) : undefined;
   // Where the pointer last moved over a suggestion. WebKit sends a same-spot mousemove when the list
   // opens or scrolls under a still pointer (an arrow key's keepInView), which must not retake the
   // selection. So a move selects only when the spot is known and changed; the first move records it.

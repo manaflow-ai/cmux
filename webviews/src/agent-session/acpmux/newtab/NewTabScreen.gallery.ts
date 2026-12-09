@@ -11,6 +11,7 @@ import { newTabComposerTrailingGap } from "./composerGap.experiment";
 import { MODEL_PICKER } from "../composerSelectors";
 import { translateNewTab } from "./strings";
 import type { SlashCommand } from "../slashCommands";
+import type { AcpmuxSnapshot } from "../model";
 
 /// An agent's whole `/` list as Claude Code reports it: its own commands, one with an argument hint,
 /// and skills, which the list labels as such beside cmux's own rows.
@@ -242,6 +243,73 @@ async function wrapPrompt(ctx: PlayContext, wrapped: boolean): Promise<void> {
 
 /// A suggestion row as the popover draws it: its kind (`data-type`) and its title.
 type SuggestionRow = { type: string; title: string };
+
+/// The steady-rows variant (Leo 2026-12-08, with a recording: "the composer search area seems to
+/// sometimes have these errant suggestions flicker in and out of suggestion"): a chat in a "fleet"
+/// folder that the session list names, then not, every quarter second, and a peer's scratch chat
+/// (`/tmp/acpmux-peer-scratch-…`) that is no folder to start in.
+const FLEET_FOLDER = "/Users/you/src/fleet-bench";
+const SCRATCH_FOLDER = "/tmp/acpmux-peer-scratch-1000-01a22de17fd372b69124b45b5346f3c9/fleet-bench-hetzner-1";
+const FLAP_MS = 250;
+const flappingChats = (withFleet: boolean): AcpmuxSnapshot =>
+  noChat(
+    [
+      ...manySessions(3),
+      session({
+        sessionId: "gallery-scratch",
+        title: "fleet bench on hetzner-1",
+        harness: "codex",
+        cwd: SCRATCH_FOLDER,
+      }),
+      ...(withFleet
+        ? [session({ sessionId: "gallery-fleet", title: "fleet bench", cwd: FLEET_FOLDER, updatedAt: minutesAgo(1) })]
+        : []),
+    ],
+    { listedSessions: true },
+  );
+
+/// Types "fleet", highlights the last row (the web search) and re-sends the chats every quarter
+/// second for three seconds, the fleet chat in every other one: the rows the person sees never
+/// change, and the highlighted row never moves.
+async function steadyRowsPlay(ctx: PlayContext): Promise<void> {
+  const doc = ctx.document;
+  const titles = () =>
+    [...doc.querySelectorAll<HTMLElement>(".nt-popover .nt-row")].map(
+      (row) => `${row.dataset.type}:${row.querySelector(".nt-row-title")?.textContent ?? ""}`,
+    );
+  const selectedAt = () =>
+    [...doc.querySelectorAll(".nt-popover .nt-row")].findIndex((row) => row.classList.contains("is-selected"));
+  await typedSuggestions(ctx, "fleet", (rows) =>
+    rows.some((row) => row.type === "launch" && row.title.includes("fleet-bench")) ? undefined : "no fleet-bench start",
+  );
+  await ctx.press("ArrowUp");
+  await ctx.waitFor(() => doc.querySelector<HTMLElement>(".nt-popover .nt-row.is-selected")?.dataset.type === "search");
+  const shown = titles().join("\n");
+  const highlighted = selectedAt();
+  const win = doc.defaultView!;
+  const bridge = (win as unknown as { cmuxAcpmuxBridge?: { receive(snapshot: AcpmuxSnapshot): void } })
+    .cmuxAcpmuxBridge;
+  let flap = 0;
+  const timer = win.setInterval(() => bridge?.receive(flappingChats(flap++ % 2 === 1)), FLAP_MS);
+  const start = win.performance.now();
+  let moved: string | undefined;
+  try {
+    await ctx.waitFor(
+      () => {
+        const now = titles().join("\n");
+        if (!moved && now !== shown) moved = `the rows changed:\n${shown}\n--- to ---\n${now}`;
+        if (!moved && selectedAt() !== highlighted)
+          moved = `the highlight moved from row ${highlighted} to ${selectedAt()}`;
+        return win.performance.now() - start >= 3000;
+      },
+      { capMs: 5000 },
+    );
+  } finally {
+    win.clearInterval(timer);
+  }
+  if (moved) throw new Error(moved);
+  if (shown.includes("acpmux-peer-scratch")) throw new Error(`a peer scratch folder is offered:\n${shown}`);
+}
 
 /// Types `text` into the field and waits until the popover's rows pass `problem` (undefined when
 /// they do); at the wait's cap it fails with what `problem` last said about the rows.
@@ -1347,6 +1415,12 @@ export default agentPaneEntry({
       play: async (ctx) => {
         await typedSuggestions(ctx, "ff", ffProblem);
       },
+    },
+    "omnibar-steady-rows": {
+      note: 'Leo 2026-12-08: "the composer search area seems to sometimes have these errant suggestions flicker in and out of suggestion". With "fleet" typed and the web search highlighted, the chats are re-sent every quarter second with a fleet-bench chat in every other one: the fleet-bench start stays, no row moves and the highlight stays on the web search. A peer scratch chat (/tmp/acpmux-peer-scratch-…) is never offered.',
+      ready: newTab({ omnibar: FF_OMNIBAR }),
+      snapshot: flappingChats(true),
+      play: steadyRowsPlay,
     },
     "omnibar-start-agent": {
       note: 'Lawrence 2026-11-13 ("launch claude code/codex/opencode in certain directories"): "codex cmux" leads with Codex in each cmux folder, above Ask; Return starts Codex there.',
