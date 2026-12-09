@@ -30,7 +30,7 @@ import {
   makeBundle,
   markSynced,
   repoRoot,
-  restoreTranscript,
+  stageTranscript,
   scratchDir,
   snapshot,
   uploadFile,
@@ -173,13 +173,20 @@ export async function moveToCloud(client: CloudClient, target: LocalSession | st
   const io = blobs(client);
   const files = findTranscript(s.agent, home, s.cwd, s.agentSessionId);
   if (!files.length) throw new MoveError("no_transcript", `no ${s.agent} transcript for session ${s.agentSessionId} under ${home}`);
-  const snap = await step("snapshot", () => snapshot(s.cwd));
+  // The harness is stopped, so the transcript is final: it goes up while the folder is snapshotted, bundled
+  // and sent (the two share nothing but the connection).
+  const transcriptUp = step("upload_transcript", () => uploadTranscript(io, files));
+  transcriptUp.catch(() => {});
   const tmp = scratchDir();
   try {
-    const remote = await step("haves", () => client.call<{ haves: string[] }>("POST", `/v1/move/chats/${chat.id}/haves`, {}));
+    // Cloud's answer about what it has does not depend on the snapshot, so they run together.
+    const [snap, remote] = await Promise.all([
+      step("snapshot", () => snapshot(s.cwd)),
+      step("haves", () => client.call<{ haves: string[] }>("POST", `/v1/move/chats/${chat.id}/haves`, {})),
+    ]);
     const bundlePath = await step("bundle", () => makeBundle(snap, remote.haves, join(tmp, "out.bundle")));
     const bundle = bundlePath ? await step("upload_folder", () => uploadFile(io, bundlePath)) : null;
-    const transcript = await step("upload_transcript", () => uploadTranscript(io, files));
+    const transcript = await transcriptUp;
     const { root, subdir, ...g } = snap;
     const manifest: MoveManifest = { v: 1, agent: s.agent, agentSessionId: s.agentSessionId, repoName: basename(root), subdir, git: { ...g, bundle }, transcript };
     const body: ToCloudRequest = {
@@ -202,6 +209,8 @@ export async function moveToCloud(client: CloudClient, target: LocalSession | st
     if (r.thread) await markSynced(root, snap);
     return { chat: r.chat, thread: r.thread, skipped: snap.skipped, bundleBytes: bundle?.size ?? 0 };
   } finally {
+    // Never leave the transcript upload running after the move's answer (a failed move resumes the local harness).
+    await transcriptUp.catch(() => {});
     rmSync(tmp, { recursive: true, force: true });
   }
 }
@@ -235,9 +244,18 @@ export async function bringBack(client: CloudClient, id: string, o: BringBackOpt
     let transcript: string[] = [];
     try {
       let bundle: string | null = null;
-      if (m.git.bundle) await step("download_folder", () => downloadFile(io, m.git.bundle!, (bundle = join(tmp, "in.bundle"))));
-      backupRef = (await step("apply_folder", () => applySnapshot(root, m.git, bundle, { force: o.force }))).backupRef;
-      transcript = await step("restore_transcript", () => restoreTranscript(io, m.agent, home, cwd, m.transcript));
+      // The transcript is fetched beside the folder; it replaces the local one only after the folder applied.
+      const staging = step("download_transcript", () => stageTranscript(io, m.agent, home, cwd, m.transcript));
+      staging.catch(() => {});
+      try {
+        if (m.git.bundle) await step("download_folder", () => downloadFile(io, m.git.bundle!, (bundle = join(tmp, "in.bundle"))));
+        backupRef = (await step("apply_folder", () => applySnapshot(root, m.git, bundle, { force: o.force }))).backupRef;
+        const staged = await staging;
+        transcript = await step("restore_transcript", async () => staged.commit());
+      } catch (e) {
+        (await staging.catch(() => undefined))?.discard();
+        throw e;
+      }
     } catch (e) {
       await client.call("POST", `/v1/move/chats/${chat.id}/back/abort`, { transferId: begin.transferId }).catch(() => {});
       throw e;

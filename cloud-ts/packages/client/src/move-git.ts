@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
@@ -270,33 +270,107 @@ async function* chunks(path: string): AsyncGenerator<Uint8Array> {
   }
 }
 
-/** Upload a file as chunks, sending only the ones the store lacks. */
-export async function uploadFile(io: BlobIO, path: string): Promise<BlobRef> {
-  const size = statSync(path).size;
-  if (size > MOVE_MAX_BYTES) throw new MoveError("too_big", `${basename(path)} is ${Math.round(size / 1e6)} MB; a move carries at most ${MOVE_MAX_BYTES / 1024 / 1024} MiB`);
-  const shas: string[] = [];
-  for await (const c of chunks(path)) shas.push(sha256(c));
-  const need = new Set(await io.missing([...new Set(shas)]));
-  if (need.size)
-    for await (const c of chunks(path)) {
-      const sha = sha256(c);
-      if (!need.delete(sha)) continue;
-      await io.put(sha, c);
+/** Chunk requests in flight at once: enough to hide each round trip, few enough not to starve the move's other calls. */
+export const MOVE_PARALLEL = 6;
+
+/** `fn` over `items`, at most `limit` at a time; the results in order. The first failure stops starting new ones and is thrown. */
+export async function pool<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  let failed = false;
+  const worker = async () => {
+    while (!failed && next < items.length) {
+      const i = next++;
+      try {
+        out[i] = await fn(items[i]!, i);
+      } catch (e) {
+        failed = true;
+        throw e;
+      }
     }
-  return { size, chunks: shas };
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }
 
-export async function downloadFile(io: BlobIO, ref: BlobRef, dest: string): Promise<void> {
-  mkdirSync(dirname(dest), { recursive: true });
-  const f = await open(`${dest}.part`, "w");
+/** The sha-256 of each chunk of a file, in order. */
+async function chunkShas(path: string): Promise<string[]> {
+  const shas: string[] = [];
+  for await (const c of chunks(path)) shas.push(sha256(c));
+  return shas;
+}
+
+/**
+ * Upload files as chunks, sending only the ones the store lacks. One `missing` question covers
+ * every file, and the chunks go several at a time, so a move with a transcript and its side files
+ * costs a few round trips, not a few per file and chunk.
+ */
+export async function uploadFiles(io: BlobIO, paths: string[]): Promise<BlobRef[]> {
+  const sizes = paths.map((p) => {
+    const size = statSync(p).size;
+    if (size > MOVE_MAX_BYTES) throw new MoveError("too_big", `${basename(p)} is ${Math.round(size / 1e6)} MB; a move carries at most ${MOVE_MAX_BYTES / 1024 / 1024} MiB`);
+    return size;
+  });
+  const shas = await pool(paths, MOVE_PARALLEL, (p) => chunkShas(p));
+  const need = new Set(await io.missing([...new Set(shas.flat())]));
+  // Where to read each missing chunk: the first place it occurs.
+  const jobs: { path: string; index: number; sha: string }[] = [];
+  shas.forEach((list, f) =>
+    list.forEach((sha, index) => {
+      if (need.delete(sha)) jobs.push({ path: paths[f]!, index, sha });
+    }),
+  );
+  const open_ = new Map<string, Promise<Awaited<ReturnType<typeof open>>>>();
   try {
-    for (const sha of ref.chunks) {
-      const d = await io.get(sha);
+    await pool(jobs, MOVE_PARALLEL, async (j) => {
+      if (!open_.has(j.path)) open_.set(j.path, open(j.path, "r"));
+      const f = await open_.get(j.path)!;
+      const buf = new Uint8Array(MOVE_CHUNK_BYTES);
+      const { bytesRead } = await f.read(buf, 0, MOVE_CHUNK_BYTES, j.index * MOVE_CHUNK_BYTES);
+      const data = buf.subarray(0, bytesRead);
+      // The file changed since it was hashed: a chunk stored under the wrong name would corrupt the copy.
+      if (sha256(data) !== j.sha) throw new MoveError("git_failed", `${basename(j.path)} changed while it was being copied`);
+      await io.put(j.sha, data);
+    });
+  } finally {
+    for (const p of open_.values()) await p.then((f) => f.close(), () => {});
+  }
+  return paths.map((_, i) => ({ size: sizes[i]!, chunks: shas[i]! }));
+}
+
+/** Upload a file as chunks, sending only the ones the store lacks. */
+export async function uploadFile(io: BlobIO, path: string): Promise<BlobRef> {
+  return (await uploadFiles(io, [path]))[0]!;
+}
+
+/**
+ * Download a file's chunks several at a time, each written at its place. `have` is a local file the chunks
+ * may already be in (the earlier copy of a transcript that only grew): a chunk found there is read from
+ * disk, not fetched.
+ */
+export async function downloadFile(io: BlobIO, ref: BlobRef, dest: string, have?: { path: string; shas: string[] }): Promise<void> {
+  mkdirSync(dirname(dest), { recursive: true });
+  const local = new Map<string, number>();
+  have?.shas.forEach((sha, i) => local.has(sha) || local.set(sha, i));
+  const f = await open(`${dest}.part`, "w");
+  const src = have && local.size ? await open(have.path, "r") : null;
+  try {
+    await pool(ref.chunks, MOVE_PARALLEL, async (sha, i) => {
+      const at = local.get(sha);
+      let d: Uint8Array | null = null;
+      if (src && at !== undefined) {
+        const buf = new Uint8Array(MOVE_CHUNK_BYTES);
+        const { bytesRead } = await src.read(buf, 0, MOVE_CHUNK_BYTES, at * MOVE_CHUNK_BYTES);
+        d = buf.subarray(0, bytesRead);
+        if (sha256(d) !== sha) d = null; // the local file changed meanwhile: fetch it
+      }
+      d ??= await io.get(sha);
       if (sha256(d) !== sha) throw new MoveError("missing_objects", `chunk ${sha.slice(0, 12)} is damaged`);
-      await f.write(d);
-    }
+      await f.write(d, 0, d.byteLength, i * MOVE_CHUNK_BYTES);
+    });
   } finally {
     await f.close();
+    await src?.close();
   }
   renameSync(`${dest}.part`, dest);
 }
@@ -353,29 +427,54 @@ export function transcriptDest(agent: AgentKind, home: string, cwd: string, rel:
 }
 
 export async function uploadTranscript(io: BlobIO, files: LocalTranscriptFile[]): Promise<MoveTranscriptFile[]> {
-  const out: MoveTranscriptFile[] = [];
-  for (const f of files) out.push({ kind: f.kind, rel: f.rel, blob: await uploadFile(io, f.abs) });
-  return out;
+  const blobs = await uploadFiles(io, files.map((f) => f.abs));
+  return files.map((f, i) => ({ kind: f.kind, rel: f.rel, blob: blobs[i]! }));
+}
+
+/** A transcript fetched beside where it goes: `commit` puts it in place, `discard` throws it away. */
+export type StagedTranscript = { commit(): string[]; discard(): void };
+
+/**
+ * Fetch the transcript files (in parallel, reusing the chunks the local copy already has, and nothing at
+ * all for a file that is already identical) without touching what the harness reads. Nothing changes
+ * until `commit`, so a folder that then refuses leaves the transcript as it was.
+ */
+export async function stageTranscript(io: BlobIO, agent: AgentKind, home: string, cwd: string, files: MoveTranscriptFile[]): Promise<StagedTranscript> {
+  const staged: { dest: string; tmp: string }[] = [];
+  const discard = () => {
+    for (const s of staged) rmSync(s.tmp, { force: true });
+    for (const s of staged) rmSync(`${s.tmp}.part`, { force: true });
+  };
+  try {
+    await pool(files, 3, async (f) => {
+      const dest = transcriptDest(agent, home, cwd, f.rel);
+      const tmp = `${dest}.incoming`;
+      const have = existsSync(dest) ? { path: dest, shas: await chunkShas(dest) } : undefined;
+      if (have && have.shas.length === f.blob.chunks.length && have.shas.every((s, i) => s === f.blob.chunks[i])) return; // already here
+      staged.push({ dest, tmp });
+      await downloadFile(io, f.blob, tmp, have);
+    });
+  } catch (e) {
+    discard();
+    throw e;
+  }
+  return {
+    discard,
+    commit() {
+      const written: string[] = [];
+      for (const { dest, tmp } of staged) {
+        if (existsSync(dest)) renameSync(dest, `${dest}.before-cloud-copy`);
+        renameSync(tmp, dest);
+        written.push(dest);
+      }
+      return written;
+    },
+  };
 }
 
 /** Write the transcript where the harness will look. A different file already there is kept as `.before-cloud-copy`. */
 export async function restoreTranscript(io: BlobIO, agent: AgentKind, home: string, cwd: string, files: MoveTranscriptFile[]): Promise<string[]> {
-  const written: string[] = [];
-  for (const f of files) {
-    const dest = transcriptDest(agent, home, cwd, f.rel);
-    const tmp = `${dest}.incoming`;
-    await downloadFile(io, f.blob, tmp);
-    if (existsSync(dest)) {
-      if (sha256(readFileSync(dest)) === sha256(readFileSync(tmp))) {
-        rmSync(tmp);
-        continue;
-      }
-      renameSync(dest, `${dest}.before-cloud-copy`);
-    }
-    renameSync(tmp, dest);
-    written.push(dest);
-  }
-  return written;
+  return (await stageTranscript(io, agent, home, cwd, files)).commit();
 }
 
 /** A scratch folder for bundles; the caller removes it. */
