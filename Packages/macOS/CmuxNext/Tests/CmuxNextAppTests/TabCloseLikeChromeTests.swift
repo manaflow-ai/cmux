@@ -77,22 +77,45 @@ import Testing
         return max(moveBegin, begins.min() ?? moveBegin)
     }
 
+    /// Every layer of `strip`, each once: its views' layers with their sublayers and masks. Found from the views. In
+    /// this rig (no window) a walk down from the strip's own layer reaches no tab's layer: on the first run of these
+    /// suites (2026-12-08) nothing aged, and a tab "90 ms into its open" was 2.5 pt wide.
+    static func layers(of strip: TabStripView) -> [CALayer] {
+        var seen: Set<ObjectIdentifier> = []
+        var found: [CALayer] = []
+        var views: [NSView] = [strip]
+        while let view = views.popLast() {
+            views.append(contentsOf: view.subviews)
+            var pending: [CALayer] = []
+            if let layer = view.layer { pending.append(layer) }
+            while let layer = pending.popLast() {
+                guard seen.insert(ObjectIdentifier(layer)).inserted else { continue }
+                found.append(layer)
+                if let mask = layer.mask { pending.append(mask) }
+                pending.append(contentsOf: layer.sublayers ?? [])
+            }
+        }
+        return found
+    }
+
     /// What `strip` shows `seconds` later, with no wait: every animation in it begins that much earlier. A close
     /// after it starts over the one before part of its way, as a second Cmd-W a moment later does.
-    static func age(_ strip: TabStripView, by seconds: CFTimeInterval) {
-        guard seconds > 0, let root = strip.layer else { return }
-        func walk(_ layer: CALayer) {
+    /// Returns how many animations it made older: none, with a move in flight, is a helper that lets no time pass.
+    @discardableResult
+    static func age(_ strip: TabStripView, by seconds: CFTimeInterval) -> Int {
+        guard seconds > 0 else { return 0 }
+        var aged = 0
+        for layer in layers(of: strip) {
             for key in layer.animationKeys() ?? [] {
                 guard let running = layer.animation(forKey: key), running.beginTime != 0,
                       let earlier = running.copy() as? CAAnimation else { continue }
                 earlier.beginTime -= seconds
                 layer.removeAnimation(forKey: key)
                 layer.add(earlier, forKey: key)
+                aged += 1
             }
-            if let mask = layer.mask { walk(mask) }
-            for sublayer in layer.sublayers ?? [] { walk(sublayer) }
         }
-        walk(root)
+        return aged
     }
 
     /// The left edge `layer` shows at media time `time`, in its superlayer.
@@ -180,7 +203,7 @@ import Testing
             let iconX = m.contentLeadingInset
             let titleX = iconX + m.iconSize + m.iconTitleSpacing
             /// The title's room in a tab `width` wide: from its place to the content's trailing inset.
-            func room(_ width: CGFloat) -> CGFloat { m.pillFrame(slotWidth: width, height: height).width - m.contentTrailingInset - titleX }
+            @MainActor func room(_ width: CGFloat) -> CGFloat { m.pillFrame(slotWidth: width, height: height).width - m.contentTrailingInset - titleX }
 
             var previous: TabCell?
             var next: TabCell?
@@ -289,7 +312,10 @@ import Testing
 
             var closing: [TabCell] = []
             for n in 0..<plan.closes {
-                if n > 0 { Self.age(strip, by: plan.gap) }
+                if n > 0, plan.gap > 0 {
+                    let aged = Self.age(strip, by: plan.gap)
+                    try #require(aged > 0, "SETUP: close \(n + 1): no animation of the strip aged, so no time passed since the close before")
+                }
                 let index = items.count - 1 - n
                 rig.model.selectedID = items[index - 1].id
                 rig.model.tabs.removeAll { $0.id == items[index].id }
@@ -309,7 +335,7 @@ import Testing
             let m = every[0].metrics
             let height = every[0].layer.bounds.height
             let titleX = m.contentLeadingInset + m.iconSize + m.iconTitleSpacing
-            func room(_ width: CGFloat) -> CGFloat { m.pillFrame(slotWidth: width, height: height).width - m.contentTrailingInset - titleX }
+            @MainActor func room(_ width: CGFloat) -> CGFloat { m.pillFrame(slotWidth: width, height: height).width - m.contentTrailingInset - titleX }
 
             let begin = try #require(TabCloseMotionTests.latestMoveBegin(every), "the closes started no strip move")
             let seconds = Motion.tabs.duration(MotionTween.tabClose, in: nil)

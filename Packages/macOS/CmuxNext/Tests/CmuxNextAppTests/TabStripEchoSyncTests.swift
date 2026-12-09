@@ -90,7 +90,8 @@ import Testing
             // The echoes land through the first three quarters of the move.
             let step = duration * 0.75 / Double(echoes)
             for echo in 1...echoes {
-                TabCloseLikeChromeTests.age(strip, by: step)
+                let aged = TabCloseLikeChromeTests.age(strip, by: step)
+                try #require(aged > 0, "SETUP: no animation of the strip aged, so echo \(echo) lands at the move's begin")
                 let selected = run.rig.model.selectedID
                 let found = run.rig.model.tabs.firstIndex { $0.id == selected }
                 let index = try #require(found, "SETUP: no selected tab")
@@ -121,7 +122,7 @@ import Testing
             let begin = try #require(TabCloseMotionTests.latestMoveBegin(Array(strip.cells.values)), "SETUP: the open began no move")
             let standIn = try #require(run.rig.model.tabs.last)
             let tab = TabItem(id: TabID("daemon-\(standIn.id.rawValue)"), title: standIn.title)
-            func renamed(_ rows: [[String: [CGFloat]]]) -> [[String: [CGFloat]]] {
+            @MainActor func renamed(_ rows: [[String: [CGFloat]]]) -> [[String: [CGFloat]]] {
                 var named: [[String: [CGFloat]]] = []
                 for var row in rows {
                     if let values = row.removeValue(forKey: standIn.id.rawValue) { row[tab.id.rawValue] = values }
@@ -131,7 +132,8 @@ import Testing
             }
             let alone = renamed(Self.path(strip, from: begin, for: duration))
             let keys = Self.moveKeys(strip)[standIn.id.rawValue] ?? []
-            TabCloseLikeChromeTests.age(strip, by: 0.09)
+            let aged = TabCloseLikeChromeTests.age(strip, by: 0.09)
+            try #require(aged > 0, "SETUP: no animation of the strip aged, so the swap lands at the open's begin")
             run.rig.model.successors[tab.id] = standIn.id
             run.rig.model.tabs = Array(run.rig.model.tabs.dropLast()) + [tab]
             run.rig.model.selectedID = tab.id
