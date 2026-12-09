@@ -232,5 +232,25 @@ async fn a_new_watch_on_a_long_chat_reads_only_its_last_turn() {
 fn a_chat_with_no_turn_is_read_from_its_start() {
     let (hub, session) = long_chat("bare", 0, false);
     hub.append(&session, "in", "tool_call_update", json!({"params": {"update": {}}}));
-    assert_eq!(last_turn_start(&hub, &session.id), 0);
+    let last = session.meta.lock().unwrap().last_seq;
+    assert_eq!(last_turn_start(&hub, &session.id, last), 0);
+}
+
+/// A chat of prompts with no `turn_result` (the duress bench's bigchat chats) is looked back
+/// on only `LAST_TURN_SCAN` records, not to seq 0: a new watch's seed costs the same however
+/// long the chat is.
+#[test]
+fn a_new_watch_looks_back_a_bounded_window_on_a_chat_with_no_result() {
+    let (hub, session) = long_chat("prompts", 0, false);
+    for i in 0..3 * LAST_TURN_SCAN {
+        if i % 4 == 0 {
+            hub.append(&session, "mux", "user_message", json!({"text": format!("p{i}")}));
+        } else {
+            hub.append(&session, "in", "tool_call_update", json!({"params": {"update": {}}}));
+        }
+    }
+    let last = session.meta.lock().unwrap().last_seq;
+    let start = last_turn_start(&hub, &session.id, last);
+    assert!(start >= last - LAST_TURN_SCAN, "start {start} last {last}");
+    assert!(seed(&hub, &session.id, None).seq >= last - LAST_TURN_SCAN);
 }
