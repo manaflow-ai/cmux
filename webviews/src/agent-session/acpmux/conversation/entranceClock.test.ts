@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { holdEntranceForFirstFrame, sampleStalledEntrances, watchStalledEntrances } from "./entranceClock";
+import {
+  ENTER_PLAY_ATTRIBUTE,
+  ENTER_STALE_MS,
+  enterOnFrame,
+  holdEntranceForFirstFrame,
+  holdForFirstFrame,
+} from "./entranceClock";
 
 type Fake = {
   animationName?: string;
@@ -55,12 +61,12 @@ function frames() {
 const row = (animations: Fake[]) => ({ getAnimations: () => animations }) as unknown as Element;
 
 describe("holdEntranceForFirstFrame", () => {
-  test("holds the entrance through the frame's rendering, then plays it", () => {
+  test("rests the entrance at its visible end until the frame's rendering puts it at its start, then plays it", () => {
     const fade = fake("cv-enter-fade");
     const clock = frames();
     holdEntranceForFirstFrame(row([fade]), clock);
     expect(fade.playState).toBe("paused");
-    expect(fade.currentTime).toBe(0);
+    expect(fade.currentTime).toBe(80);
     clock.flush();
     expect(fade.playState).toBe("paused");
     expect(fade.currentTime).toBe(0);
@@ -122,8 +128,9 @@ describe("holdEntranceForFirstFrame", () => {
     holdEntranceForFirstFrame(sent, clock, true);
     expect(asked).toEqual({ subtree: true });
     expect(pop.playState).toBe("paused");
-    expect(pop.currentTime).toBe(0);
+    expect(pop.currentTime).toBe(450);
     clock.flush();
+    expect(pop.currentTime).toBe(0);
     clock.paint();
     expect(pop.playState).toBe("running");
   });
@@ -140,62 +147,90 @@ describe("holdEntranceForFirstFrame", () => {
   });
 });
 
-describe("stalled entrance watch", () => {
-  type Stall = {
-    animationName?: string;
-    playState: AnimationPlayState;
-    currentTime: number | null;
-    effect: { getComputedTiming: () => { endTime: number }; target: { closest: (s: string) => unknown } };
-    finish: () => void;
-  };
-  // name null: a Web Animation, which has no animationName (an explicit undefined would take the default).
-  function stall(inRow: boolean, name: string | null = "cv-message-enter", endTime = 80): Stall {
-    const animation: Stall = {
-      playState: "running",
-      currentTime: 0,
-      effect: { getComputedTiming: () => ({ endTime }), target: { closest: () => (inRow ? {} : null) } },
-      finish: () => {
-        animation.playState = "finished";
-        animation.currentTime = endTime;
-      },
-    };
-    if (name !== null) animation.animationName = name;
-    return animation;
+// WebKit can hold a page's frames and its animation timeline while the page reads visible, and not
+// give them back (Leo, 2026-12-08: "this chat your messages unloaded for some reason even though your
+// tool calls were kept"). An entrance must then rest visible, with no timer to rescue it (Leo,
+// 2026-12-09: "Make entrances end visible by default").
+describe("an entrance whose page renders no frame", () => {
+  test("a held entrance stays at its visible end, never at its start", () => {
+    const reply = fake("cv-message-enter", 80, 0);
+    const pop = fake("cv-send-pop", 450, 0);
+    const clock = frames();
+    holdEntranceForFirstFrame(row([reply, pop]), clock);
+    // No frame and no paint, ever.
+    expect([reply.currentTime, pop.currentTime]).toEqual([80, 450]);
+    expect([reply.playState, pop.playState]).toEqual(["paused", "paused"]);
+  });
+
+  test("a Web Animation held for the first frame rests at its end, delay included", () => {
+    const web = fake(undefined, 520, 0);
+    holdForFirstFrame([web as unknown as Animation], frames());
+    expect(web.currentTime).toBe(520);
+  });
+});
+
+describe("enterOnFrame", () => {
+  function page(hidden = false) {
+    return {
+      visibilityState: hidden ? "hidden" : "visible",
+      addEventListener: () => {},
+      documentElement: { dataset: {} },
+    } as unknown as Document;
   }
-  const page = (animations: Stall[]) => ({ getAnimations: () => animations }) as unknown as Document;
+  function element(doc: Document) {
+    const attributes = new Map<string, string>();
+    return {
+      ownerDocument: doc,
+      isConnected: true,
+      attributes,
+      setAttribute: (name: string, value: string) => void attributes.set(name, value),
+    };
+  }
+  const gate = (node: ReturnType<typeof element>, clock: ReturnType<typeof frames>, now: () => number) =>
+    enterOnFrame(node as unknown as Element, clock, now);
 
-  test("a row's entrance whose time never moves is finished on the second sample", () => {
-    const reply = stall(true);
-    const doc = page([reply]);
-    expect(sampleStalledEntrances(doc)).toEqual({ watching: 1, finished: 0 });
-    expect(sampleStalledEntrances(doc)).toEqual({ watching: 0, finished: 1 });
-    expect(reply.playState).toBe("finished");
+  test("with no frame the element never gets to play, so it draws at its rest", () => {
+    const clock = frames();
+    const block = element(page());
+    gate(block, clock, () => 0);
+    expect(block.attributes.has(ENTER_PLAY_ATTRIBUTE)).toBe(false);
   });
 
-  test("one whose time moves keeps playing; one outside a row, a Web Animation or an endless one is left alone", () => {
-    const moving = stall(true);
-    const outside = stall(false);
-    const web = stall(true, null);
-    const endless = stall(true, "cv-spin", Infinity);
-    const doc = page([moving, outside, web, endless]);
-    sampleStalledEntrances(doc);
-    moving.currentTime = 40;
-    expect(sampleStalledEntrances(doc)).toEqual({ watching: 1, finished: 0 });
-    for (const animation of [moving, outside, web, endless]) expect(animation.playState).toBe("running");
+  test("the next rendering update lets every gated element play, from one request", () => {
+    const clock = frames();
+    const doc = page();
+    const block = element(doc);
+    const words = element(doc);
+    gate(block, clock, () => 0);
+    gate(words, clock, () => 0);
+    expect(clock.queued.size).toBe(1);
+    clock.flush();
+    expect(block.attributes.has(ENTER_PLAY_ATTRIBUTE)).toBe(true);
+    expect(words.attributes.has(ENTER_PLAY_ATTRIBUTE)).toBe(true);
   });
 
-  test("the watch samples on its timer until nothing is left, and arms once", () => {
-    const reply = stall(true);
-    const doc = page([reply]);
-    const timers: (() => void)[] = [];
-    const later = { later: (run: () => void) => void timers.push(run) };
-    watchStalledEntrances(doc, later);
-    watchStalledEntrances(doc, later);
-    expect(timers.length).toBe(1);
-    timers.shift()!();
-    expect(timers.length).toBe(1);
-    timers.shift()!();
-    expect(reply.playState).toBe("finished");
-    expect(timers.length).toBe(0);
+  test("an element is gated once", () => {
+    const clock = frames();
+    const block = element(page());
+    gate(block, clock, () => 0);
+    clock.flush();
+    block.attributes.clear();
+    gate(block, clock, () => 0);
+    expect(clock.queued.size).toBe(0);
+  });
+
+  test("a frame that comes late or to a hidden page leaves the element at its rest", () => {
+    let now = 0;
+    const late = frames();
+    const block = element(page());
+    gate(block, late, () => now);
+    now = ENTER_STALE_MS;
+    late.flush();
+    expect(block.attributes.has(ENTER_PLAY_ATTRIBUTE)).toBe(false);
+    const hidden = frames();
+    const away = element(page(true));
+    gate(away, hidden, () => 0);
+    hidden.flush();
+    expect(away.attributes.has(ENTER_PLAY_ATTRIBUTE)).toBe(false);
   });
 });
