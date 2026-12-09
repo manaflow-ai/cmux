@@ -1516,14 +1516,27 @@ class WorkflowRoute(unittest.TestCase):
         self.assertEqual((result["native"], result["scheme"], result["swift"]), ("true", "true", alone["swift"]))
 
     def test_the_job_tiers_cover_what_each_job_gates_on(self):
-        """Each WORKFLOW_JOB_TIERS job is a Mac job of cmux-next.yml, and its tiers include every tier output
-        its `if:` reads, so the tiers a change to it selects make that job run."""
+        """Each WORKFLOW_JOB_TIERS job of cmux-next.yml runs on a Mac or feeds a Mac job (the fleet gateways run
+        on cmux-linux since #77235 and a Mac job needs them), so the router reads a change to it, and its
+        tiers include every tier output its `if:` reads, so the tiers a change to it selects make that job run."""
         from cmux_next_route import WORKFLOW_JOB_TIERS, WORKFLOW_TIER_FIELDS, Route, linux_job
         jobs = yaml_jobs(self.HEAD)
+
+        def needs(job):
+            value = jobs[job].get("needs", [])
+            return [value] if isinstance(value, str) else value
+
+        reach = {name for name, job in jobs.items() if not linux_job(job, ROOT)}
+        pending = list(reach)
+        while pending:
+            for need in needs(pending.pop()):
+                if need in jobs and need not in reach:
+                    reach.add(need)
+                    pending.append(need)
         for job, job_tiers in WORKFLOW_JOB_TIERS.items():
             with self.subTest(job=job):
                 self.assertIn(job, jobs)
-                self.assertFalse(linux_job(jobs[job], ROOT), f"{job} runs only on Linux")
+                self.assertIn(job, reach, f"{job} runs only on Linux and no Mac job needs it")
                 self.assertTrue(set(job_tiers) <= set(WORKFLOW_TIER_FIELDS) and all(hasattr(Route(), t) for t in job_tiers))
                 read = set(re.findall(r"needs\.path_route\.outputs\.(\w+)", str(jobs[job].get("if", ""))))
                 self.assertLessEqual(read & set(WORKFLOW_TIER_FIELDS), set(job_tiers))
