@@ -534,8 +534,10 @@ checks only identity:
   build's home, whatever acpmux the Chief's brain uses. Before the phone's
   first line hostd asks the owner which acpmux that is (a bare
   `set-client-info`; the owner says `data.acpmux_socket` only to a local
-  connection that is no remote device's and no phone's lane, so the phone
-  never learns the path). When it is the app's acpmux, which holds the
+  connection that is no remote device's and no phone's lane, and hostd
+  drops it from every reply to the phone's own lines, a bare
+  `set-client-info` on a lane it left unmarked included, so the phone never
+  learns the path). When it is the app's acpmux, which holds the
   phone records (the app names it at hostd's launch,
   `CMUX_MOBILE_APP_ACPMUX_SOCKET`), hostd marks the connection the phone's
   lane (`set-client-info` with the link's device id and `phone-lane-v1`,
