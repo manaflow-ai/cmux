@@ -1,10 +1,12 @@
+#if canImport(Compression)
 import Compression
 import Foundation
 
-/// A large acpmux message the Mac's mobile host sent compressed (CMUX-563): the phone asks for
-/// it when it opens the `acpmux` channel (`args.compression = "deflate"`), and a host that
-/// knows it sends each message of 16 KiB or more as one envelope, smaller ones and every
-/// message of an older host as JSON text, as before (cmux-mobile-host `link_deflate.rs`):
+/// A large message the Mac's mobile host sent compressed (CMUX-563): the phone asks for it when it
+/// opens the `acpmux` channel, or a `daemon` channel (the workspace list's), with
+/// `args.compression = "deflate"`, and a host that knows it sends each message (a daemon line) of
+/// 16 KiB or more as one envelope, smaller ones and every message of an older host as JSON text,
+/// as before (cmux-mobile-host `link_deflate.rs`):
 ///
 /// ```text
 /// 0x00 | text length (u32 BE) | deflate length (u32 BE) | raw deflate (RFC 1951) of the JSON text
@@ -13,14 +15,16 @@ import Foundation
 /// JSON never starts with 0x00, so the first byte tells the two apart. A session list is JSON
 /// that deflates about 6x at the fastest level (acpmux `frame_compress.rs`: 1.2 MB to 0.2 MB).
 /// The text length bounds the inflate: the phone allocates that much, at most
-/// ``AcpmuxConnection/MessageJoiner/maxMessage``, and the message is refused unless the deflate
+/// `AcpmuxConnection.MessageJoiner.maxMessage`, and the message is refused unless the deflate
 /// stream fills it exactly.
-struct DeflatedMessage {
-    static let marker: UInt8 = 0x00
-    static let headerBytes = 9
+public struct DeflatedMessage: Sendable {
+    public static let marker: UInt8 = 0x00
+    public static let headerBytes = 9
+    /// The channel args that ask a host for envelopes.
+    public static let channelArgs = ["compression": "deflate"]
 
     /// What `bytes`, an envelope's frames joined so far, hold.
-    enum State: Equatable {
+    public enum State: Equatable, Sendable {
         /// More frames are needed.
         case waiting
         /// The whole JSON text, and how many bytes of `bytes` the envelope took.
@@ -29,11 +33,11 @@ struct DeflatedMessage {
         case bad
     }
 
-    let textBytes: Int
-    let deflateBytes: Int
+    public let textBytes: Int
+    public let deflateBytes: Int
 
     /// The header of `bytes`, once its nine bytes are in.
-    init?(header bytes: Data) {
+    public init?(header bytes: Data) {
         guard bytes.count >= Self.headerBytes, bytes.first == Self.marker else { return nil }
         let start = bytes.startIndex
         func u32(_ at: Int) -> Int {
@@ -43,7 +47,7 @@ struct DeflatedMessage {
         deflateBytes = u32(5)
     }
 
-    static func state(_ bytes: Data, limit: Int) -> State {
+    public static func state(_ bytes: Data, limit: Int) -> State {
         guard let header = DeflatedMessage(header: bytes) else { return bytes.count < headerBytes ? .waiting : .bad }
         guard header.textBytes > 0, header.textBytes <= limit, header.deflateBytes > 0, header.deflateBytes <= limit else { return .bad }
         let used = headerBytes + header.deflateBytes
@@ -56,7 +60,7 @@ struct DeflatedMessage {
     /// The first `count` bytes of the text of `bytes`, an envelope's frames joined so far,
     /// inflated from what is in: nil while more frames are needed for them; empty for a stream
     /// that is not deflate.
-    static func textPrefix(_ bytes: Data, count: Int) -> Data? {
+    public static func textPrefix(_ bytes: Data, count: Int) -> Data? {
         guard bytes.count > headerBytes, bytes.first == marker else { return nil }
         let body = bytes.subdata(in: (bytes.startIndex + headerBytes)..<bytes.endIndex)
         let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
@@ -81,7 +85,7 @@ struct DeflatedMessage {
     }
 
     /// The text of `body`, the envelope's deflate stream: exactly ``textBytes`` long, else nil.
-    func inflate(_ body: Data) -> Data? {
+    public func inflate(_ body: Data) -> Data? {
         var text = Data(count: textBytes + 1)
         let written = text.withUnsafeMutableBytes { out -> Int in
             body.withUnsafeBytes { input -> Int in
@@ -96,3 +100,4 @@ struct DeflatedMessage {
         return text
     }
 }
+#endif

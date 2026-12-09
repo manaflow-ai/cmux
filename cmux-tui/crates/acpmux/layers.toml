@@ -4,7 +4,8 @@
 # facade: the bin, its re-exports, the integration tests). A module may use its own layer and the
 # layers below it. A module this file does not list is base.
 # `python3 cmux-tui/crates/acpmux/scripts/acpmux_layers.py list` prints every reference that points up;
-# `check` fails when there are more than [ratchet].upward_refs of them.
+# `check --base-rev REV` fails when there are more of them than at REV (CI: the base, HEAD^1). No count is
+# stored here: parallel cuts would all edit it and conflict (RFD 0212).
 
 top = []
 
@@ -57,7 +58,3 @@ hub = [
     "update_pending",
     "web_tailnet",
 ]
-
-[ratchet]
-# Lower it in the PR that removes references (`acpmux_layers.py check` prints the new count).
-upward_refs = 311
