@@ -788,6 +788,10 @@ export type AcpmuxRow = {
   frame?: string;
   /// The live turn's latest row, whose last thought may still stream (conversation/turns.ts).
   live?: boolean;
+  /// An ended turn's row drawn as its live turn drew it until it is off screen
+  /// (conversation/turnEndKeep.ts, thoughts.ts `withTurnEndKept`): a thought row keeps its last
+  /// thought, and a footer that would be empty (turns.ts isEmptyFooter) keeps the live line's slot.
+  turnEndKept?: true;
   /// A running turn's status line: the title of the call in flight (WorkingFor.tsx).
   doing?: string;
   /// Status line before the turn's first output: "Thinking" beside the turn's time (WorkingFor.tsx).
@@ -2977,6 +2981,7 @@ export function finalFooterId(rows: readonly AcpmuxRow[]): string | undefined {
 }
 /// turns.ts isEmptyFooter, which this module cannot import.
 const isBlankFooter = (row: AcpmuxRow) =>
+  row.turnEndKept !== true &&
   !row.text &&
   !row.githubConnect &&
   ((row.recovered === true && (row.status === "failed" || row.status === "error")) ||

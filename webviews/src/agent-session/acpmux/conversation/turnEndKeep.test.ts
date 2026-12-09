@@ -1,0 +1,118 @@
+// l10n-allow-file: test fixture text, not shipped UI.
+// A turn's end takes nothing out from under a reader at the latest row (Leo, 2026-12-09: "thinking..
+// then you stream your text response. and it completes. then your thinking disappears. then your
+// response's icons appear. ok. There's layout shift. we need to prevent layout shifts on all manner
+// of completions."). The Normal level drew the live turn's thought while the chat worked and dropped
+// it in the commit that ended the turn (thoughts.ts `keepLast`), so the reply under it jumped up by
+// the thought's height. These pin the model half: the ended turn draws the same rows the live turn
+// drew, at the same height, until they are off screen; the browser half is
+// test/completion-no-shift.browser.test.ts.
+import { expect, test } from "bun:test";
+import { layoutConversation, type AcpmuxRow } from "../model";
+import { shapeThoughts, withTurnEndKept } from "./thoughts";
+import { liveThoughtRows, TurnEndKeep } from "./turnEndKeep";
+
+const THOUGHT =
+  "The user wants the jump gone. The thought stays where it was drawn until it leaves the screen, so nothing under it moves.";
+
+const row = (id: string, kind: string, at: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
+  id,
+  kind,
+  version: 1,
+  at,
+  ...extra,
+});
+const thinking = (live: boolean) =>
+  row("think", "activity", 1_000, {
+    items: [{ kind: "thought", text: THOUGHT, startedAt: 1_000, endedAt: 4_000 }],
+    ...(live ? { live: true } : {}),
+  });
+const prompt = row("p1", "user", 0, { text: "Fix the jump" });
+const reply = row("a1", "assistant", 5_000, { text: "Fixed: the end moves nothing now." });
+const summary = row("s1", "turnSummary", 6_000, { status: "completed", durationMs: 6_000 });
+
+/// The rows the pane draws at the Normal level (no thoughts) for one pass, as App.tsx shapes them.
+const pass = (keep: TurnEndKeep, rows: AcpmuxRow[], working: boolean) =>
+  shapeThoughts(withTurnEndKept(rows, keep.keptFor("chat", working, rows)), working, false);
+
+const ids = (rows: readonly AcpmuxRow[]) => rows.map((each) => each.id);
+const thoughtsIn = (rows: readonly AcpmuxRow[]) =>
+  rows.flatMap((each) => (each.items ?? []).filter((item) => item.kind === "thought").map((item) => item.text));
+
+test("the live turn's thought rows are the last row and the rows marked live, back to the prompt", () => {
+  expect([...liveThoughtRows([prompt, thinking(true), reply])]).toEqual(["think"]);
+  expect([...liveThoughtRows([prompt, thinking(false)])]).toEqual(["think"]);
+  expect([...liveThoughtRows([thinking(true), prompt, reply])]).toEqual([]);
+});
+
+test("base: Normal drops the live thought in the commit that ends the turn", () => {
+  const live = shapeThoughts([prompt, thinking(true), reply], true, false);
+  const ended = shapeThoughts([prompt, thinking(false), reply, summary], false, false);
+  expect(thoughtsIn(live)).toEqual([THOUGHT]);
+  expect(thoughtsIn(ended)).toEqual([]);
+  // The detector: what the old end took out from under the reply, in layout height.
+  const above = (rows: AcpmuxRow[]) => layoutConversation(rows, 720).tops[rows.findIndex((each) => each.id === "a1")]!;
+  expect(above(live) - above(ended)).toBeGreaterThan(0);
+});
+
+test("the turn's end keeps the thought and the reply's top while the thought is on screen", () => {
+  const keep = new TurnEndKeep();
+  const live = pass(keep, [prompt, thinking(true), reply], true);
+  const ended = pass(keep, [prompt, thinking(false), reply, summary], false);
+  expect(thoughtsIn(ended)).toEqual([THOUGHT]);
+  expect(ids(ended).slice(0, 3)).toEqual(ids(live).slice(0, 3));
+  const top = (rows: AcpmuxRow[]) => layoutConversation(rows, 720).tops[rows.findIndex((each) => each.id === "a1")]!;
+  expect(top(ended)).toBe(top(live));
+  // Still on screen: kept, pass after pass.
+  expect(keep.release(["think", "a1", "s1"])).toBe(false);
+  expect(thoughtsIn(pass(keep, [prompt, thinking(false), reply, summary], false))).toEqual([THOUGHT]);
+});
+
+test("the kept thought goes once it is off screen, and only then", () => {
+  const keep = new TurnEndKeep();
+  pass(keep, [prompt, thinking(true), reply], true);
+  pass(keep, [prompt, thinking(false), reply, summary], false);
+  expect(keep.release(null)).toBe(false);
+  expect(keep.release(["a1", "s1"])).toBe(true);
+  expect(keep.holding).toBe(false);
+  expect(thoughtsIn(pass(keep, [prompt, thinking(false), reply, summary], false))).toEqual([]);
+});
+
+test("a fold the end held open for the followed reader goes with its rows off screen", () => {
+  const keep = new TurnEndKeep();
+  pass(keep, [prompt, thinking(true), reply], true);
+  pass(keep, [prompt, thinking(false), reply, summary], false);
+  expect(keep.takeEnded()).toBe(true);
+  expect(keep.takeEnded()).toBe(false);
+  keep.hold(["worked-t1"], ["call-1"]);
+  expect(keep.release(["call-1", "a1"])).toBe(false);
+  expect([...keep.folds]).toEqual(["worked-t1"]);
+  expect(keep.release(["a1", "s1"])).toBe(true);
+  expect([...keep.folds]).toEqual([]);
+});
+
+test("another chat shown lets go of what the last one kept", () => {
+  const keep = new TurnEndKeep();
+  pass(keep, [prompt, thinking(true), reply], true);
+  pass(keep, [prompt, thinking(false), reply, summary], false);
+  expect(keep.keptFor("other", false, [prompt]).size).toBe(0);
+  expect(keep.holding).toBe(false);
+});
+
+test("a turn that ends with nothing to copy keeps the live line's slot until it is off screen", () => {
+  const keep = new TurnEndKeep();
+  const cancelled = row("s2", "turnSummary", 6_000, { status: "cancelled", durationMs: 6_000 });
+  pass(keep, [prompt, thinking(true)], true);
+  const ended = pass(keep, [prompt, thinking(false), cancelled], false);
+  const height = (rows: AcpmuxRow[]) => {
+    const layout = layoutConversation(rows, 720);
+    return layout.heights[rows.findIndex((each) => each.id === "s2")]!;
+  };
+  // Base: the empty footer takes no height, so the bottom lost the live line's slot at the end.
+  expect(height([prompt, cancelled])).toBe(0);
+  expect(ended.find((each) => each.id === "s2")?.turnEndKept).toBe(true);
+  expect(height(ended)).toBeGreaterThan(0);
+  expect(keep.release(["think", "s2"])).toBe(false);
+  expect(keep.release(["p0"])).toBe(true);
+  expect(pass(keep, [prompt, thinking(false), cancelled], false).find((each) => each.id === "s2")?.turnEndKept).toBeUndefined();
+});
