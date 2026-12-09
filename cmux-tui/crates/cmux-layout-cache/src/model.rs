@@ -114,6 +114,11 @@ pub struct Sidebar {
     /// Measured row heights, top first, capped at `MAX_ROWS`: the rows draw at their measured
     /// height on the first frame instead of an estimate that settles.
     pub row_heights: Vec<RowHeight>,
+    /// The lists whose fold row (Done, Settled, Archived, "Show N more") the person had open, as
+    /// the app names them: a relaunch opens them before the owner answers, so no list grows under
+    /// the first frame. Capped at `MAX_ROWS`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub open_folds: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -354,6 +359,7 @@ impl LayoutCache {
         self.windows.truncate(MAX_WINDOWS);
         for w in &mut self.windows {
             w.sidebar.row_heights.truncate(MAX_ROWS);
+            w.sidebar.open_folds.truncate(MAX_ROWS);
             w.tab_strip.truncate(MAX_TABS);
             for l in w.panes.leaves_mut() {
                 if let Some(c) = &mut l.chat {

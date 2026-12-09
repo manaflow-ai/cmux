@@ -85,9 +85,10 @@ public nonisolated struct LayoutCacheSidebar: Codable, Hashable, Sendable {
     public var collapsed: Bool
     public var scrollY: Double
     public var rowHeights: [LayoutCacheRowHeight]
+    public var openFolds: [String]? // open fold rows (SidebarDoneFoldID.cacheKey); nil in an older file
 
-    public init(width: Double, collapsed: Bool, scrollY: Double = 0, rowHeights: [LayoutCacheRowHeight] = []) {
-        self.width = width; self.collapsed = collapsed; self.scrollY = scrollY; self.rowHeights = rowHeights
+    public init(width: Double, collapsed: Bool, scrollY: Double = 0, rowHeights: [LayoutCacheRowHeight] = [], openFolds: [String]? = nil) {
+        self.width = width; self.collapsed = collapsed; self.scrollY = scrollY; self.rowHeights = rowHeights; self.openFolds = openFolds
     }
 }
 

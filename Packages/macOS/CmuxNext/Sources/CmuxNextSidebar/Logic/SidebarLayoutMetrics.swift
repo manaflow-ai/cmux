@@ -67,6 +67,7 @@ public nonisolated struct SidebarLayoutMetrics: Hashable, Sendable, Encodable {
     /// One line, two, or three (an expanded row's meta line adds one more line's height), never
     /// shorter than `rowStep`: in Expanded a row without a preview line keeps the two-line height.
     func height(for content: WorkspaceRowContent) -> CGFloat {
+        if let reserved = content.reservedHeight, reserved.isFinite, reserved > 0 { return reserved }
         let lines = (content.detail == nil ? 0 : 1) + (content.meta == nil ? 0 : 1)
         return max(rowStep, rowHeight + CGFloat(lines) * (rowHeightWithSubtitle - rowHeight)) + statusHeight(content)
     }
@@ -209,6 +210,9 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     public var rowLimit = 0
     /// The lists whose "Show N more" row the person opened.
     public var openShowMore: Set<SidebarDoneFoldID> = []
+    /// Each saved row's drawn height before the quit, by workspace (the layout cache's `row_heights`): a `.stale`
+    /// row lays out at it (WorkspaceRowContent/reservedHeight); a live row at its own content's height.
+    public var reservedHeights: [WorkspaceID: CGFloat] = [:]
 
     public init() {}
 }
@@ -225,6 +229,7 @@ nonisolated extension SidebarLayoutOptions {
 
     private func rowContent(_ ws: SidebarWorkspace, machine: String?, cached: Bool) -> WorkspaceRowContent {
         var content = baseRowContent(ws, machine: machine, cached: cached)
+        if ws.rowState == .stale, let reserved = reservedHeights[ws.id] { content.reservedHeight = reserved }
         content.detailedStatus = detailedStatus
         content.statusLeads = workspaceRow.statusPlacement == .leading
         content.machine = cloudMachines.contains(ws.machineID) ? nil : machines[ws.machineID].map(SidebarMachineMark.init)

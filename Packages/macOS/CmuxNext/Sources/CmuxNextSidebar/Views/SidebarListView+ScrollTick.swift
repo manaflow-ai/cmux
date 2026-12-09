@@ -35,6 +35,7 @@ extension SidebarListViewComponents {
     /// hit-test the hover again for the same clip (62 of 185 realize samples while scrolling 1,450 workspaces,
     /// sample-scroll 2026-12-07).
     func clipMoved() {
+        noteLaunchScroll()
         let prepared = scrollTick.clipRealizedByPrepare
         scrollTick.clipRealizedByPrepare = nil
         if let prepared, prepared == enclosingScrollView?.contentView.bounds { return }
