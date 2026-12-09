@@ -28,6 +28,7 @@ pub mod host {
 }
 #[cfg(unix)]
 pub mod custody;
+pub(crate) mod handoff_table;
 pub mod link;
 #[cfg(all(test, acpmux_tests_rest, unix))]
 mod persisted_format_tests;
