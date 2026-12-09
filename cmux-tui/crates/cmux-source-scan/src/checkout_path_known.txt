@@ -1,0 +1,3 @@
+# Each package (its folder from cmux-tui/) whose sources still read CARGO_MANIFEST_DIR at compile time,
+# with how many reads: such a unit is keyed per checkout path (src/checkout_path.rs). A count may only fall.
+# FOLDER COUNT :: why it is still compile-time
