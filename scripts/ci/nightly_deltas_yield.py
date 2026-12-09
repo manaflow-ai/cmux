@@ -24,7 +24,7 @@ nightly-only minis before the keyed job asks for the signer, ends with this wait
 After MAX_MINUTES it goes anyway; an unreadable feed or ref does not skip. It reads only the public feed and
 `git ls-remote`, no API budget (tests/test_ci_no_github_token_polling.py). Nothing is cancelled.
 
-The two waits hold only while one Mac signs (--signers 1). Since 2026-11-12 two do (Leo, hq#10366: "ultra1 signs
+The two waits hold only while one Mac signs (--signers 1). Since 2026-11-12 two do (Leo, hq#10366: "[one Mac] signs
 the nightly too, [the signer Mac] stays ready as the standby signer"), and the loop builds one nightly at a time, so the
 build in flight holds one and the deltas usually take the other: with --signers 2 or more only the newer-build
 skip is left. A build can still wait for the deltas (about 10 min of the keyed job) when another signing job, such

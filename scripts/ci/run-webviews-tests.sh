@@ -104,7 +104,7 @@
 # current (scripts/ci/ensure-web-bundles.sh, which also provides the pinned bun), runs
 # `bun install --frozen-lockfile` in webviews/, and then tests webviews/ only.
 #
-# Runs the same way on Linux CI and on a Mac (cmux-lawrence-2, nx-remote jobs): a full
+# Runs the same way on Linux CI and on a Mac (a fleet Mac, nx-remote jobs): a full
 # single-process `bun test` there fails about 630 tests after one slow test leaves a React
 # act() scope open for every later file. Macs have no coreutils `timeout`, so the worker
 # bounds each file through scripts/ci/timeout.sh (gtimeout, else a perl watchdog, same exit codes).

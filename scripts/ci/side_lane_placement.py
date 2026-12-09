@@ -1141,7 +1141,7 @@ FEAT_BRANCH = "refs/heads/feat-cmux-next"
 # on) runs its Mac jobs on the std minis' nightly slot, glaeda-nightly-std-xcode-26.6, a label no other PR job asks
 # for, so a busy side label's queue never holds it. GitHub hands a label's queued jobs out in arrival order, so on
 # 2026-11-17 cmux#45498, the repair of a daemon-test red on every feat-cmux-next head, queued behind about 70 PR jobs
-# on glaeda-side-std-xcode-26.6. claude-sr2-coord, 2026-11-17: "A base-red repair jumping the Mac queue is a route we
+# on glaeda-side-std-xcode-26.6. The coordinator, 2026-11-17: "A base-red repair jumping the Mac queue is a route we
 # need every day ... build it as the standing mechanism (the stack-blocker path), with a test." glaeda's runner hook
 # admits such a job on the slot (STACK_SLOT there) and ranks it right after nightly jobs. The workflow sets STACK_SLOT
 # only on attempt 1 of a labelled same-repository pull request; it overrides every route a Mac job's runs-on reads

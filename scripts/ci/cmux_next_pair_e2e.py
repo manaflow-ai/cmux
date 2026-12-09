@@ -1961,7 +1961,7 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
     # start had no folder (path.no_start_folder, "no workspace holds the chat"; step ccc20d04) and each send was
     # refused ("This folder is outside the folders this pane may use"). The workspace's own agent-home folder fills it.
     # The chat's folder goes in New Agent Chat's own arguments (its seed), as the #76176 Mac proof gave it: the page
-    # starts the chat at once, so a folder picked after that came too late (step 79a8c9e7 on cmux37: the start had
+    # starts the chat at once, so a folder picked after that came too late (step 79a8c9e7 on a fleet mini: the start had
     # no folder, path.no_start_folder, and each send was "Refused by the cmux host"). A trusted project folder of
     # the run starts with no question.
     folder = trust_project_folder(project) if project else None

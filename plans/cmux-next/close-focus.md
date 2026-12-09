@@ -101,9 +101,12 @@ Scroll (strip and sidebar):
   always be in user's sidebar, visible").
 - Sidebar reveal happens when the active workspace changed, moved by itself, or was fully
   visible before. A new selection also opens a collapsed section (machine, Pinned, document
-  section) that hides it; a collapsed group draws its active member as its one row. A user
-  who scrolled the list away from the active row keeps that view through changes that do
-  not move it.
+  section) that hides it. A collapsed group stays closed and draws its header alone, the
+  active workspace's row neither (user, 2026-12-08: "if the group is collapsed everything
+  in it should be hidden, no exceptions, not even the active workspace"): a selection inside
+  it has no row to reveal, so the list stays where it is, and only Reveal Workspace in
+  Sidebar opens the group. A user who scrolled the list away from the active row keeps that
+  view through changes that do not move it.
 - Docked columns are not in `ColumnStrip`, so they never enter strip scroll math.
 
 ## Entry points

@@ -780,6 +780,9 @@ class GateScriptTests(unittest.TestCase):
                 " 'arms': {'empty': empty, 'seeded': {'verdict': 'fail', 'exit': -11}}},"
                 " 'daemon-down': {'verdict': 'fail', 'pid': 1, 'exit': None, 'arm': 'empty', 'daemon_down': 'not connected',"
                 " 'failures': ['the daemon was not connected']},"
+                " 'seeded-no-home': {'verdict': 'fail', 'pid': 2, 'exit': None, 'arm': 'seeded',"
+                " 'failures': ['seeded home: Home did not render'],"
+                " 'arms': {'empty': empty, 'seeded': {'verdict': 'fail', 'exit': None}}},"
                 " 'seeded-daemon-down': {'verdict': 'fail', 'pid': 2, 'exit': None, 'arm': 'seeded',"
                 " 'daemon_down': 'not connected', 'failures': ['seeded home: the daemon was not connected'],"
                 " 'arms': {'empty': empty, 'seeded': {'verdict': 'fail', 'exit': None}}},"
@@ -796,7 +799,7 @@ class GateScriptTests(unittest.TestCase):
                 "sys.exit({'pass': 0, 'crash': 1, 'seeded-crash': 1, 'seeded-not-run': 0, 'seeded-cannot-run': 0,"
                 " 'daemon-down': 1, 'seeded-daemon-down': 1, 'daemon-other': 0, 'daemon-silent': 0,"
                 " 'seeded-daemon-silent': 0, 'daemon-unasked': 0, 'daemon-reconnected': 0,"
-                " 'cannot-run': 3}[kind])\n")
+                " 'seeded-no-home': 1, 'cannot-run': 3}[kind])\n")
             # The stub acpmux soak (acpmux_soak.py) exits SOAK; None: the tooling has no soak.
             if soak is not None:
                 (ci / "acpmux_soak.py").write_text(
@@ -1006,6 +1009,18 @@ class GateScriptTests(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assertIn("::warning", output)
         self.assertEqual(self.run_gate(["crash", "cannot-run"])[0], 0)
+
+    def test_a_seeded_launch_without_home_does_not_retry_or_report_stale_evidence(self) -> None:
+        stale = {"verdict": "fail", "pid": 9, "exit": -11, "failures": ["stale crash"]}
+        for second in ("pass", "seeded-crash"):
+            with self.subTest(second=second):
+                status, output, _ = self.run_gate(["seeded-no-home", second], stale=stale)
+                self.assertEqual(status, 0, output)
+                self.assertIn("launch smoke attempt 1: exit 1", output)
+                self.assertNotIn("launch smoke attempt 2:", output)
+                self.assertIn("### Launch smoke: cannot-run", self.summary)
+                self.assertIn("seeded home: Home did not render", self.summary)
+                self.assertNotIn("stale crash", self.summary)
 
     def test_a_hung_attempt_is_stopped_with_sigterm_so_the_harness_cleans_up(self) -> None:
         status, output, cleaned = self.run_gate(["hang"], attempt_seconds="2")

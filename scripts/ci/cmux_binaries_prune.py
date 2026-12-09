@@ -39,10 +39,10 @@ are kept because every tree's source commit is; a tree rule that prunes trees mu
 shipped builds resolved.
 
 An older trunk prefix is COLD when its commit is the newest trunk commit with a cmux-tui build
-published that UTC day (one build a day kept for bisects; its relays go with it), otherwise deleted. COLD prefixes stay in R2 until the cmux-lawrence
+published that UTC day (one build a day kept for bisects; its relays go with it), otherwise deleted. COLD prefixes stay in R2 until the cold-store host's
 cold-copy job has written them to both cold SSD images and verified sha256: with --cold-out this
 writes `queue.json` (each object's key, size and sha256, read from R2) and `deletes.json`
-(a presigned DELETE URL per object, valid 7 days), which the workflow encrypts to cmux-lawrence's
+(a presigned DELETE URL per object, valid 7 days), which the workflow encrypts to the cold-store host's
 public certificate and publishes under `cold-queue/`. The host deletes an object only after both
 copies match the queued sha256, so no R2 credential is ever on the host.
 

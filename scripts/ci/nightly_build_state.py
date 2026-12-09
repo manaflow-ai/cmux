@@ -566,7 +566,7 @@ def seed_packages(packages: Path, workspace: Path) -> None:
 
 # Written by run-xcodebuild-with-diagnostics.sh when the Xcode build service crashed in a build on ROOT.
 HOST_CRASH_MARK = 'xcode-service-crashed'
-# Above this share of the data volume used, a host build drops its CAS and DerivedData first. ultra1 ran at
+# Above this share of the data volume used, a host build drops its CAS and DerivedData first. One signer Mac ran at
 # 95-97% (30 GiB free, 10 GiB eaten per run) while every build crashed, 2026-11-27.
 HOST_DISK_FULL_PERCENT = 90
 

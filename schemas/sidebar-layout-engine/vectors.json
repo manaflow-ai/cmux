@@ -12101,7 +12101,7 @@
         "sectionSpacing": 12.0,
         "topPadding": 8.0
       },
-      "name": "collapsed group keeps active",
+      "name": "collapsed group hides the active member",
       "options": {
         "activeWorkspaceId": "m2"
       },
@@ -12133,34 +12133,9 @@
             "standsForGroup": false,
             "titlesProjects": false,
             "y": 8.0
-          },
-          {
-            "childCount": 0,
-            "content": {
-              "rollUp": null,
-              "treeDepth": 0,
-              "treeFold": null
-            },
-            "depth": 1,
-            "group": "g",
-            "groupColor": null,
-            "height": 28.0,
-            "isCollapsed": false,
-            "isLastInGroup": true,
-            "key": {
-              "workspace": "m2"
-            },
-            "parentIndex": 0,
-            "section": {
-              "machine": "local"
-            },
-            "siblingIndex": 2,
-            "standsForGroup": false,
-            "titlesProjects": false,
-            "y": 38.0
           }
         ],
-        "totalHeight": 80.0
+        "totalHeight": 50.0
       },
       "rule": "make",
       "sections": [
@@ -12216,7 +12191,7 @@
         "sectionSpacing": 12.0,
         "topPadding": 8.0
       },
-      "name": "revealed in collapsed group",
+      "name": "collapsed group ignores revealedWorkspaces",
       "options": {
         "revealedWorkspaces": {
           "g": [
@@ -12252,34 +12227,9 @@
             "standsForGroup": false,
             "titlesProjects": false,
             "y": 8.0
-          },
-          {
-            "childCount": 0,
-            "content": {
-              "rollUp": null,
-              "treeDepth": 0,
-              "treeFold": null
-            },
-            "depth": 1,
-            "group": "g",
-            "groupColor": null,
-            "height": 28.0,
-            "isCollapsed": false,
-            "isLastInGroup": true,
-            "key": {
-              "workspace": "m1"
-            },
-            "parentIndex": 0,
-            "section": {
-              "machine": "local"
-            },
-            "siblingIndex": 1,
-            "standsForGroup": false,
-            "titlesProjects": false,
-            "y": 38.0
           }
         ],
-        "totalHeight": 80.0
+        "totalHeight": 50.0
       },
       "rule": "make",
       "sections": [
