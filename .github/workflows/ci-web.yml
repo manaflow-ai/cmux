@@ -2490,7 +2490,11 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # 55: the base replay and the head re-run of up to 25 files each (13 files took about 6 minutes alone). The base's
     # replays after the first share what is left of it (the compare step's JOB_TIMEOUT_MINUTES and REPLAY_RESERVE).
-    timeout-minutes: 55
+    # 75 on 2026-12-09: on the 4 vCPU pool the base replay runs its files 1 at a time, and a red base spends each
+    # file's whole limit. At 55 the first replay had 1600 s less setup: cmux#78091 (job 148134040905) replayed 9 of
+    # 15 files in 26 min (7 FAIL at their limit, 2 TIMEOUT) and left 6 NOT RUN, so 39 base reds had no base result
+    # and failed a change with 0 reds of its own. 75 gives it 2800 s; a green base still ends in minutes.
+    timeout-minutes: 75
     # actions: read: the base's webview test history is an artifact of its newest push.
     permissions:
       contents: read
@@ -2803,8 +2807,8 @@ jobs:
           # The base replays after the first share one budget: this job's timeout-minutes (keep the two equal) less
           # the time gone and REPLAY_RESERVE seconds for the head re-run (its setup, up to 11 min, and one file at
           # the runner's 900 s ceiling) and the verdict. #41414 review: three replays of a 900 s file plus the
-          # head re-run came to 60 minutes inside a 55-minute job, cut with no verdict.
-          JOB_TIMEOUT_MINUTES: "55"
+          # head re-run came to 60 minutes inside a 55-minute job, cut with no verdict. This job's timeout-minutes.
+          JOB_TIMEOUT_MINUTES: "75"
           REPLAY_RESERVE: "1700"
           CMUX_NEXT_STYLE_GUARDS: warn
           # At the head shards' widths, as react-apps-base-early replays (whose verdicts this job already takes): one
@@ -2844,7 +2848,7 @@ jobs:
             # 01:24, the fixed stop was 01:25, and its one file was NOT RUN, a base red failing the change).
             first_started="$(cat "$RUNNER_TEMP/job-started" 2>/dev/null || echo 0)"
             stop_at="$(python3 "$RUNNER_TEMP/head-results/runner/webviews_test_results.py" --first-replay-stop-at \
-              "$first_started" "${JOB_TIMEOUT_MINUTES:-55}" "${REPLAY_RESERVE:-0}" || true)"
+              "$first_started" "${JOB_TIMEOUT_MINUTES:-75}" "${REPLAY_RESERVE:-0}" || true)"
             CMUX_WEB_TEST_FILES_FROM="$files" \
               CMUX_WEB_TEST_RESULTS="$BASE_RESULTS" \
               CMUX_WEB_TEST_STOP_AT="$stop_at" \
@@ -3004,7 +3008,7 @@ jobs:
           BASE_RESULTS: ${{ runner.temp }}/base-results.json
           HEAD_RERUN: ${{ runner.temp }}/head-rerun-results.json
           # This job's timeout-minutes (keep them equal), for the re-run's stop.
-          JOB_TIMEOUT_MINUTES: "55"
+          JOB_TIMEOUT_MINUTES: "75"
           CMUX_NEXT_STYLE_GUARDS: warn
           CMUX_WEB_TEST_JOBS: "1"
           CMUX_WEB_TEST_RETRIES: "0"
