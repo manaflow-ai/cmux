@@ -1359,7 +1359,43 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         restOffScreen()
         if !offScreenPending { ChatPerfSignal.count("chat.offScreenHeld") }
         offScreenPending = true
+        #if DEBUG
+        watchForStaleFrames()
+        #endif
     }
+
+    #if DEBUG
+    /// Measurement only (the developer performance dashboard, `CMUX_MOBILE_PERF_DASHBOARD`): while
+    /// rows wait for the page to be shown, every frame checks that no part of the list is on
+    /// screen as drawn (its presentation layer). `chat.staleFrames` must stay 0: a frame counted
+    /// there showed rows older than the store's newest turn.
+    private var staleWatch: CADisplayLink?
+    private static let watchesStaleFrames = ProcessInfo.processInfo.environment["CMUX_MOBILE_PERF_DASHBOARD"] != nil
+
+    private func watchForStaleFrames() {
+        guard Self.watchesStaleFrames, staleWatch == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(staleFrame))
+        link.add(to: .main, forMode: .common)
+        staleWatch = link
+    }
+
+    @objc private func staleFrame() {
+        guard offScreenPending else {
+            staleWatch?.invalidate()
+            staleWatch = nil
+            return
+        }
+        ChatPerfSignal.count("chat.staleChecked")
+        guard let window = collectionView.window, let drawn = collectionView.layer.presentation(),
+              let screen = window.layer.presentation() else { return }
+        let frame = drawn.convert(drawn.bounds, to: screen)
+        let seen = frame.intersection(screen.bounds)
+        if !seen.isNull, seen.width > 1, seen.height > 1 {
+            ChatPerfSignal.count("chat.staleFrames")
+            ChatPerfSignal.event("chat.stale", "x \(Int(frame.minX)) w \(Int(seen.width))")
+        }
+    }
+    #endif
 
     /// Any file: reading whether it is viewed observes every viewed mark.
     private static let viewedProbe = DiffFile(path: "", status: .modified, lines: [], hasFullContext: false)
