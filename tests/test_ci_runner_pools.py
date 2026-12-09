@@ -1604,7 +1604,8 @@ class RawLabelVars(unittest.TestCase):
         pattern = re.compile(r"vars\.([A-Z0-9_]+) \|\|")
         # 'cmux-linux' too: Blacksmith Linux literals are retired (Leo, 2026-11-29), so the owned label is the fallback.
         linux = re.compile(r"blacksmith-\d+vcpu-ubuntu|RUNNER_POOLS\)\.(?:linux|promotion)|'cmux-linux'")
-        exempt = {*runner_pools.MIRRORS, runner_pools.VARIABLE, runner_pools.OVERFLOW_RECORD, "CI_OVERFLOW_LINUX"}
+        exempt = {*runner_pools.MIRRORS, runner_pools.VARIABLE, runner_pools.OVERFLOW_RECORD, "CI_OVERFLOW_LINUX",
+                  "CI_GATE_LINUX"}  # both held by the overflow watchdog, not a raw dead-label var
         found = set()
         for path in sorted((ROOT / ".github").rglob("*.y*ml")):
             for line in path.read_text(encoding="utf-8").splitlines():
