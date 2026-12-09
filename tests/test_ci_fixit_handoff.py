@@ -61,10 +61,13 @@ class History:
 
 
 class FakeApi:
-    def __init__(self, author: str = "someone", commit_author: str | None = "someone"):
+    def __init__(self, author: str = "someone", commit_author: str | None = "someone",
+                 reject_assignees: bool = False, issue_error: str = ""):
         self.calls: list[tuple[str, str, dict | None]] = []
         self.author = author
         self.commit_author = commit_author
+        self.reject_assignees = reject_assignees
+        self.issue_error = issue_error
 
     def __call__(self, path, *, method="GET", fields=None, tokens=None, **_):
         self.calls.append((method, path, fields))
@@ -84,6 +87,10 @@ class FakeApi:
         if method == "GET" and "/issues?" in path:
             return getattr(self, "open_issues", [])
         if method == "POST" and path.endswith("/issues"):
+            if self.issue_error:
+                raise RuntimeError(self.issue_error)
+            if self.reject_assignees and fields and "assignees" in fields:
+                raise RuntimeError("gh api POST repos/o/r/issues: Assigning agents is not supported with GitHub App installation tokens. Use a user token instead. (HTTP 403)")
             return {"html_url": "https://github.com/o/r/issues/9"}
         if method == "POST" and path.endswith("/pulls"):
             return {"html_url": "https://github.com/o/r/pull/9"}
@@ -230,6 +237,25 @@ class LandTest(unittest.TestCase):
         self.assertEqual(fields["assignees"], ["alice"])
         self.assertIn("nonblocknig", fields["body"])
         self.assertIn("#49052", fields["title"])
+
+    def test_an_app_token_retries_fix_forward_issue_without_assignment(self) -> None:
+        api = FakeApi(author="alice", reject_assignees=True)
+        with mock.patch.dict(os.environ, {"FIXIT_HANDOFF": "1"}):
+            out = self.land(api, check="webviews")
+        self.assertEqual(out["action"], "fix-forward")
+        posts = [fields for method, path, fields in api.calls if method == "POST" and path.endswith("/issues")]
+        self.assertEqual(posts[0]["assignees"], ["alice"])
+        self.assertNotIn("assignees", posts[1])
+        self.assertIn("Author: `alice`", posts[1]["body"])
+        self.assertEqual(out["author"], "alice")
+
+    def test_an_unrelated_issue_error_is_not_retried(self) -> None:
+        api = FakeApi(author="alice", issue_error="HTTP 500")
+        with mock.patch.dict(os.environ, {"FIXIT_HANDOFF": "1"}):
+            with self.assertRaisesRegex(RuntimeError, "HTTP 500"):
+                self.land(api, check="webviews")
+        posts = [fields for method, path, fields in api.calls if method == "POST" and path.endswith("/issues")]
+        self.assertEqual(len(posts), 1)
 
     def test_a_fix_forward_issue_is_not_opened_twice(self) -> None:
         api = FakeApi()
