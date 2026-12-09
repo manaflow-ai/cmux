@@ -11302,6 +11302,12 @@ export class AcpmuxDirectClient {
             // acpmux ended a turn whose agent ignored Stop (`hub/cancel.rs`). It reads as any stop; only the
             // footer tooltip says cmux ended it (Leo, 2026-11-03: "idk if it should be showing things like that").
             ...(msg.cancelForced === true || stalledEnd ? { stopForced: true as const } : {}),
+            // Who or what stopped it (hub/stop_cause.rs); a stall is acpmux's own stop.
+            ...(typeof msg.stopCause === "string" && msg.stopCause
+              ? { stopCause: msg.stopCause }
+              : stalledEnd
+                ? { stopCause: "stalled" }
+                : {}),
           });
         if (event.kind === "turn_result") this.deferLateSteers(turnId, status);
         this.streamingAssistant = undefined;
