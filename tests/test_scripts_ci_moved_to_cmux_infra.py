@@ -34,13 +34,17 @@ WHERE = ("edit it in manaflow-ai/cmux-infra (cmux/{path}) and land it there; its
          "(cmux/sync_to_cmux.py) brings it here")
 
 
-def manifest() -> dict[str, str]:
+def parse(text: str) -> dict[str, str]:
     out = {}
-    for line in MANIFEST.read_text().splitlines():
+    for line in text.splitlines():
         if line and not line.startswith("#"):
             digest, _, path = line.partition("  ")
             out[path] = digest
     return out
+
+
+def manifest() -> dict[str, str]:
+    return parse(MANIFEST.read_text())
 
 
 def digest(p: Path) -> str:
@@ -68,9 +72,16 @@ class CopyOfCmuxInfra(unittest.TestCase):
                 raise RuntimeError("CI copy check needs the pull request merge commit and both parents")
             base = merge[1]
         cls.changed = git_paths("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--") if base else None
-        # The exporter can change which paths the manifest owns. Check its entire copy and pin together.
-        if cls.changed and cls.changed & {".github/ci-infra.manifest", ".github/ci-infra.pin"}:
+        # A pin bump rewrites the whole copy: check its entire copy and pin together.
+        if cls.changed and ".github/ci-infra.pin" in cls.changed:
             cls.changed = None
+        # A manifest change without a pin move (one that only drops paths, as when the tests left it) is checked
+        # for what it changes: each path it adds or gives a new digest, beside the files the change touches.
+        elif cls.changed and ".github/ci-infra.manifest" in cls.changed:
+            old = subprocess.run(["git", "-C", str(ROOT), "show", f"{base}:.github/ci-infra.manifest"],
+                                 capture_output=True, text=True)
+            before = parse(old.stdout) if old.returncode == 0 else {}
+            cls.changed |= {p for p, d in cls.listed.items() if before.get(p) != d}
 
     def test_pin_is_a_sha(self) -> None:
         self.assertRegex(PIN.read_text().strip(), r"^[0-9a-f]{40}$",
