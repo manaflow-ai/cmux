@@ -911,11 +911,21 @@ impl SharedRow {
         owed: usize,
         build: impl FnOnce() -> Option<Value>,
     ) -> Option<Arc<Value>> {
+        self.get_or_share_for(owed, || build().map(Arc::new))
+    }
+
+    /// As [`SharedRow::get_or_build_for`], for a `build` that hands over a row already shared (the
+    /// hub's kept row, `Hub::session_change_row`): held as it is, never copied.
+    pub(crate) fn get_or_share_for(
+        &self,
+        owed: usize,
+        build: impl FnOnce() -> Option<Arc<Value>>,
+    ) -> Option<Arc<Value>> {
         let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(row) = slot.seen.upgrade() {
             return Some(row);
         }
-        let row = Arc::new(build()?);
+        let row = build()?;
         slot.seen = Arc::downgrade(&row);
         // `seen` upgraded to nothing, so nothing is held: a new hold takes a slot or none.
         if owed > 1 {
