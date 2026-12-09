@@ -312,7 +312,7 @@ jobs:
     needs: resume
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-mac26-6c'] }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 30
     steps:
       - name: Checkout trusted continuation tools

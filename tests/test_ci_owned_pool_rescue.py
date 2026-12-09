@@ -7642,7 +7642,9 @@ class BotRerunRouteTests(unittest.TestCase):
     def test_cmux_tui_macos_legs_take_blacksmith_on_any_later_attempt(self):
         # The route bot_rerun_leaves_owned() relies on: every macOS runner expression in cmux-tui.yml takes
         # CI_SIDE_LANE_RUNNER only on attempt 1 and falls back to a Blacksmith macOS label otherwise.
-        text = (ROOT / ".github/workflows/cmux-tui.yml").read_text(encoding="utf-8")
+        # A need read counts as the label its .github/runners.json pool maps it to (need_pools.resolve_reads()).
+        import need_pools  # noqa: PLC0415  (scripts/ci)
+        text = need_pools.resolve_reads((ROOT / ".github/workflows/cmux-tui.yml").read_text(encoding="utf-8"))
         legs = [line for line in text.splitlines() if "vars.CI_SIDE_LANE_RUNNER" in line]
         self.assertTrue(legs)
         for line in legs:

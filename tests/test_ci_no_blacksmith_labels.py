@@ -18,11 +18,14 @@ other one-job Mac). MAC_BASELINE pins today's count per file; it may only go dow
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import need_pools  # noqa: E402  (scripts/ci: the need -> carrier mapping)
 DIRS = (ROOT / ".github" / "workflows", ROOT / ".github" / "actions")
 LABEL = re.compile(r"blacksmith-\d+vcpu-[a-z0-9.-]+")
 MAC = re.compile(r"blacksmith-\d+vcpu-macos-")
@@ -125,7 +128,9 @@ def literal_lines() -> list[tuple[str, str]]:
                 head = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
                 if head:
                     job = head.group(1)
-                code = line.split(" #", 1)[0]
+                # A need read counts as the label its pool maps it to (need_pools.resolve_reads()): a job that names
+                # cmux-need-mac26-6c still lands on blacksmith-6vcpu-macos-26, so the baseline counts it the same.
+                code = need_pools.resolve_reads(line.split(" #", 1)[0])
                 if code.lstrip().startswith("#"):
                     continue
                 if (path.name, job) in PR_GATES | NIGHTLY_ADVANCER and code.lstrip().startswith("runs-on:"):
