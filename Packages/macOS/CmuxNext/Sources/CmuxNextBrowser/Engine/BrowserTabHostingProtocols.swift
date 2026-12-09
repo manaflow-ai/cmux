@@ -75,6 +75,12 @@ extension BrowserTab {
     public func pageDecidesUserClose() -> Bool {
         (self as? any BrowserUserClosing)?.beginUserClose() ?? false
     }
+
+    /// Whether the page is still there to draw: false once it closed (its own script, its engine,
+    /// or a close a person's answer let through). A closed tab's pane keeps only a page that is.
+    public var pageIsOpen: Bool {
+        !((self as? CEFTab)?.isClosed ?? (self as? WebKitTab)?.isClosed ?? (self as? MockBrowserTab)?.isClosed ?? false)
+    }
 }
 
 /// Tabs whose engine reports a hung page and lets the user choose ("Page
