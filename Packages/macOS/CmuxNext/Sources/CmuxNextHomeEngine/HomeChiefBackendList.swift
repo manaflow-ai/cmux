@@ -5,7 +5,8 @@ import Foundation
 /// order. Ports of webviews `chiefEditing.ts` `parseBackends`, `chiefNames.ts`
 /// `chiefBackendDisplayName`, `ChiefBackendPicker.tsx` (the options and the selected one) and
 /// `ChiefsCard.tsx` `computeSetupHarnesses`. A change there changes here too.
-package nonisolated enum HomeChiefBackendList {
+package nonisolated struct HomeChiefBackendList {
+    package nonisolated init() {}
     /// One Backend row: the harness id a pick writes, its name, and why it cannot run now.
     package struct Backend: Equatable, Sendable {
         package var id: String
