@@ -2,16 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ClaudeMark, GeminiMark, OpenAIMark, OpenCodeMark, TerminalGlyph } from "./brand-marks";
-import {
-  ExtensionsPuzzleIcon,
-  HistoryClockIcon,
-  MoreVerticalIcon,
-  NavBackIcon,
-  NavForwardIcon,
-  NavReloadIcon,
-  OmniboxGlobeIcon,
-  OmniboxSearchIcon,
-} from "./browser-toolbar-icons";
+import { PackIcon, TOOLBAR_GLYPH } from "./browser-toolbar-icons";
 import { ArrowUp, ChevronDown, Globe, Laptop, Mic, Plus, SquarePlus } from "./icons";
 import {
   type ModelOption,
@@ -159,13 +150,13 @@ function NewTabOmnibar({
     <div className="cm-nt-omnibar">
       <div className="cm-browser-nav">
         <button type="button" className="cm-bar-btn dim" aria-label="Back">
-          <NavBackIcon size={14} />
+          <PackIcon name="back" size={TOOLBAR_GLYPH} />
         </button>
         <button type="button" className="cm-bar-btn dim" aria-label="Forward">
-          <NavForwardIcon size={14} />
+          <PackIcon name="forward" size={TOOLBAR_GLYPH} />
         </button>
-        <button type="button" className="cm-bar-btn dim" aria-label="Reload">
-          <NavReloadIcon size={13.5} />
+        <button type="button" className="cm-bar-btn dim cm-reload" aria-label="Reload">
+          <PackIcon name="reload" size={TOOLBAR_GLYPH} />
         </button>
       </div>
 
@@ -178,7 +169,7 @@ function NewTabOmnibar({
             inputRef.current?.focus({ preventScroll: true });
           }}
         >
-          <OmniboxSearchIcon className="cm-nt-search-ic" />
+          <PackIcon name="search" size={16} className="cm-nt-search-ic" />
           <input
             ref={inputRef}
             type="text"
@@ -206,11 +197,7 @@ function NewTabOmnibar({
         {omniOpen && (
           <div className="cm-nt-omni-pop" role="listbox" aria-label="Omnibar suggestions">
             <div className="cm-nt-omni-pop-head">
-              {isUrl ? (
-                <OmniboxGlobeIcon className="cm-nt-omni-pop-ic" />
-              ) : (
-                <OmniboxSearchIcon className="cm-nt-omni-pop-ic" />
-              )}
+              <PackIcon name={isUrl ? "globe" : "search"} size={16} className="cm-nt-omni-pop-ic" />
               <div className="cm-nt-omni-pop-val">
                 {omniValue ? (
                   <>
@@ -238,11 +225,7 @@ function NewTabOmnibar({
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => onNavigate(row.url)}
                 >
-                  {row.kind === "globe" ? (
-                    <OmniboxGlobeIcon className="cm-nt-omni-row-ic" />
-                  ) : (
-                    <HistoryClockIcon className="cm-nt-omni-row-ic" />
-                  )}
+                  <PackIcon name={row.kind === "globe" ? "globe" : "history"} size={16} className="cm-nt-omni-row-ic" />
                   <span className="cm-nt-omni-row-txt">
                     <span className="cm-nt-omni-row-title">{row.title}</span>
                     {row.domain && (
@@ -258,13 +241,13 @@ function NewTabOmnibar({
 
       <div className="cm-browser-trail">
         <button type="button" className="cm-bar-btn" aria-label="Extensions">
-          <ExtensionsPuzzleIcon size={14.5} />
+          <PackIcon name="extensions" size={28} />
         </button>
         <button type="button" className="cm-bar-btn cm-profile-btn" aria-label="Browser profile">
           <span className="cm-profile-badge">D</span>
         </button>
         <button type="button" className="cm-bar-btn" aria-label="Browser menu">
-          <MoreVerticalIcon size={14.5} />
+          <PackIcon name="more" size={TOOLBAR_GLYPH} />
         </button>
       </div>
     </div>
