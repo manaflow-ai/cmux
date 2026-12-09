@@ -61,26 +61,6 @@ extension HomeChiefOnboardingChief {
         return nil
     }
 
-    /// `harness`'s models in the catalog (`_acpmux/models` `harnesses[].models`), in the catalog's top order first,
-    /// without the ones this account cannot run.
-    static func catalogModels(_ harness: String, catalog: JSONValue?) -> [ChiefEngineReport.Model] {
-        guard let entries = catalog?["harnesses"]?.arrayValue,
-              let entry = entries.first(where: { $0["harness"]?.stringValue == harness }),
-              let rows = entry["models"]?.arrayValue else { return [] }
-        let decoder = JSONDecoder()
-        let models = rows.compactMap { row -> ChiefEngineReport.Model? in
-            guard row["unavailable"] == nil, let id = row["id"]?.stringValue, id != "default" else { return nil }
-            if let data = try? JSONEncoder().encode(row), let model = try? decoder.decode(ChiefEngineReport.Model.self, from: data) {
-                return model
-            }
-            return ChiefEngineReport.Model(id: id, name: row["name"]?.stringValue ?? id)
-        }
-        let top = entry["topModels"]?.arrayValue?.compactMap(\.stringValue) ?? []
-        guard !top.isEmpty else { return models }
-        let rank = Dictionary(top.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        return models.sorted { (rank[$0.id] ?? Int.max) < (rank[$1.id] ?? Int.max) }
-    }
-
     /// `harness`'s list rows from the catalog alone: Default, then its models by name.
     static func catalogItems(_ harness: String, catalog: JSONValue?) -> [HomeChiefOnboardingEngine.Item] {
         [HomeChiefOnboardingEngine.Item(value: nil, title: HomeEngineStrings.defaultValue)]

@@ -70,7 +70,7 @@ public struct HomeChiefOnboardingState: Sendable, Equatable {
 
     /// The running model as Chief names it: the check's own name while its default still runs, else the engine's.
     public var modelName: String {
-        if let name = setup.winnerModel, harness == setup.winner, engine?.model == nil || engine?.model == setup.winnerModelID { return name }
+        if let name = setup.winnerModel, harness == setup.winner, engine?.chosenModel == nil || engine?.chosenModel == setup.winnerModelID { return name }
         if let engine, !engine.shortModelTitle.isEmpty { return engine.shortModelTitle }
         return setup.winnerModel ?? HomeChiefOnboardingStrings.defaultModel
     }
@@ -99,7 +99,7 @@ public struct HomeChiefOnboardingState: Sendable, Equatable {
         if harness == HomeChiefOnboardingEngine.particle { return HomeChiefOnboardingStrings.particleLine(receipt: receipt) }
         let name = HomeChiefOnboardingStrings.harnessName(harness)
         // "By default" only while the check's own pick runs: the same harness with another model is a change.
-        let isDefault = harness == setup.winner && (engine?.model == nil || setup.winnerModelID == nil || engine?.model == setup.winnerModelID)
+        let isDefault = harness == setup.winner && (engine?.chosenModel == nil || setup.winnerModelID == nil || engine?.chosenModel == setup.winnerModelID)
         return isDefault
             ? HomeChiefOnboardingStrings.defaultLine(model: modelName, harness: name, receipt: receipt)
             : HomeChiefOnboardingStrings.changedLine(model: modelName, harness: name, receipt: receipt)

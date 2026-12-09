@@ -74,9 +74,12 @@ public struct HomeChiefOnboardingEngine: Sendable, Equatable {
     public var harness: String?
     /// The running harness's models, Default first.
     public var models: [Item]
-    /// The picked model, nil for Default.
+    /// The model the popup checks: the picked one, else the row of the model the harness's default runs.
+    /// Nil only when no row stands for it (a pinned FFI older than the standing rows: the Default item).
     public var model: String?
-    /// The picked model's title, or "Default (…)" naming what Default runs.
+    /// Whether ``model`` was chosen, not only the row that stands for the harness's default.
+    public var modelChosen: Bool
+    /// What the model popup shows: ``model``'s title ("Opus 5.5").
     public var modelTitle: String
     /// The efforts the model takes (value, title), and the one the turns run at.
     public var efforts: [Item]
@@ -91,11 +94,13 @@ public struct HomeChiefOnboardingEngine: Sendable, Equatable {
     public var busy: Bool
 
     public init(harnesses: [Harness], harness: String?, models: [Item], model: String?, modelTitle: String, efforts: [Item],
-                effort: String?, groups: [Group] = [], note: String? = nil, failed: Bool = false, busy: Bool = false) {
+                effort: String?, groups: [Group] = [], modelChosen: Bool = true, note: String? = nil, failed: Bool = false,
+                busy: Bool = false) {
         self.harnesses = harnesses
         self.harness = harness
         self.models = models
         self.model = model
+        self.modelChosen = modelChosen
         self.modelTitle = modelTitle
         self.efforts = efforts
         self.effort = effort
@@ -105,10 +110,15 @@ public struct HomeChiefOnboardingEngine: Sendable, Equatable {
         self.busy = busy
     }
 
-    /// The model as a short label names it: "Default (Opus 5.5)" reads "Opus 5.5".
+    /// The model the person chose; nil while the Chief follows the harness's default (``model`` then names the
+    /// row that stands for it).
+    public var chosenModel: String? { modelChosen ? model : nil }
+
+    /// The model as a short label names it: the list's title ("Opus 5.5"). Only a "Default (Opus 5.5)" item (a
+    /// pinned FFI older than the standing rows) is cut to "Opus 5.5", so "Opus (1M context)" keeps its name.
     public var shortModelTitle: String {
         let title = modelTitle
-        if let open = title.firstIndex(of: "("), title.hasSuffix(")") {
+        if model == nil, let open = title.firstIndex(of: "("), title.hasSuffix(")") {
             let inner = title[title.index(after: open)..<title.index(before: title.endIndex)]
             if !inner.isEmpty { return String(inner) }
         }
