@@ -26,8 +26,11 @@ fn a_frame_replays_the_hello_and_each_chat_from_its_cursor() {
 
 #[test]
 fn a_frame_of_another_version_is_not_replayed() {
+    // v1 (chats only) and v2 (chats and held prompts) are both this build's; v3 is another's.
     let mut other = state();
-    other["v"] = json!(2);
+    other["v"] = json!(3);
+    assert!(replay(&other).is_none());
+    other["v"] = json!(0);
     assert!(replay(&other).is_none());
 }
 

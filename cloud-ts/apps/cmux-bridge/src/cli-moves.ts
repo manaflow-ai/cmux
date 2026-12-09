@@ -1,12 +1,12 @@
 import { CloudClient } from "@cloud-ts/client";
-import { AcpmuxSocket, socketPath } from "./acpmux.ts";
+import { AcpmuxSocket, socketFor, socketPath } from "./acpmux.ts";
 import { accountAuth } from "./auth.ts";
 import { optionsFromEnv } from "./config.ts";
 import { localAgents } from "./extras.ts";
 import { GithubLogin } from "./github.ts";
 import { hostIdOf } from "./host.ts";
 import { commandLogin, envLogin, firstLogin, loginMayGoTo } from "./model-login.ts";
-import { AutoCloud, type MoveDeps, MoveRegistry, failureOf, movePaths, place } from "./moves.ts";
+import { AutoCloud, type MoveDeps, MoveRegistry, failureOf, movePaths, place, stepper } from "./moves.ts";
 import { SessionStore } from "./state.ts";
 
 // The move commands of `cmux-cloud-v2`, for a terminal, a script, an agent, or the app at
@@ -44,7 +44,7 @@ function deps(f: Flags, env: Env): MoveDeps & { store: SessionStore } {
     client,
     registry: new MoveRegistry(movePaths(o.statePath).registry),
     store: new SessionStore(o.statePath),
-    local: new AcpmuxSocket(typeof f.socket === "string" ? f.socket : socketPath(env), localAgents(env)),
+    local: new AcpmuxSocket(typeof f.socket === "string" ? socketFor(f.socket) : socketPath(env), localAgents(env)),
     hostId: hostIdOf(env),
     home: (typeof f.home === "string" ? f.home : env.CMUX_CLOUD_V2_HARNESS_HOME) || undefined,
     size: o.size,
@@ -71,7 +71,13 @@ export async function moveCommand(cmd: string, f: Flags, env: Env = process.env)
         console.error("usage: cmux-cloud-v2 move --session CHAT --on cloud|local|auto [--force] [--interrupt] [--json]");
         return 2;
       }
-      const r = await place(d, f.session, on, { force: f.force === true, interrupt: f.interrupt === true });
+      const t = stepper();
+      const t0 = performance.now();
+      const r = await place({ ...d, step: t.step }, f.session, on, { force: f.force === true, interrupt: f.interrupt === true });
+      if (r.status === "moved") {
+        r.steps = t.steps;
+        r.totalMs = Math.round(performance.now() - t0);
+      }
       print(f, r, r.status === "already" ? `already ${r.place === "cloud" ? "in Cloud" : "on this computer"}` : r.status === "set" ? `set to ${r.policy}` : `moved to ${r.place === "cloud" ? "Cloud" : "this computer"}`);
       return 0;
     }

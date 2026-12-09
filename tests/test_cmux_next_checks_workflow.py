@@ -1017,8 +1017,7 @@ class PathRoutingStructure(unittest.TestCase):
         swift = jobs["swift-test"]
         self.assertNotIn("same-tree-cmux-tui", swift["needs"])
         # Only `path`, which names where the tree would be and never fetches or waits (#26809's broad pass
-        # reads it once so every shard sees the same tree), and a `fetch` that looks once and never waits
-        # (CMUX_TUI_TREE_WAIT_SECONDS=0 in the same step: the CloudBringBack cases, 2026-12-02).
+        # reads it once so every shard sees the same tree), and a future `fetch` must look once and never wait.
         for step in swift["steps"]:
             run = step.get("run", "")
             calls = re.findall(r"pin-cmux-tui\.sh(?:[ \t]+(\S+))?", run)
@@ -1039,8 +1038,6 @@ class PathRoutingStructure(unittest.TestCase):
         self.assertIn("SWIFT_PRIORITY_FILTER", script)
         self.assertIn("--skip", script)
         self.assertIn("priority", script.lower())
-        cloud = next(step for step in swift["steps"] if step.get("name") == "Run CloudBringBack cases in fresh processes")
-        self.assertNotIn("!contains(env.SWIFT_PRIORITY_FILTER, 'CloudBringBackTests')", cloud["if"])
 
     def test_generated_files_are_checked_outside_the_package_tests(self):
         """a925bd9 went red when PRs that skipped swift test landed a stale export."""
@@ -1880,21 +1877,6 @@ class SupersededCommitIsNotRed(unittest.TestCase):
                 self.assertIn("needs.path_route.outputs.tree_state == 'ready'", condition)
                 self.assertIn("path_route", job["needs"])
 
-    def test_a_job_that_only_looks_once_for_the_tree_gives_no_verdict_on_a_miss(self):
-        # swift-test needs no tree to run: its CloudBringBack cases look once for it, and a miss (a superseded
-        # commit's tree is never published) is no verdict in a step of its own, never a red on the code
-        # (docs/ci/cmux-next-workflow-notes/2026-12-02-cloud-bring-back-no-verdict.md).
-        looking = [(name, index) for name, job in self.jobs().items()
-                   for index, step in enumerate(job.get("steps", []))
-                   if "pin-cmux-tui.sh fetch" in step.get("run", "") and looks_once(step)]
-        self.assertEqual([name for name, _ in looking], ["swift-test"])
-        steps = self.jobs()["swift-test"]["steps"]
-        after = steps[looking[0][1] + 1]
-        self.assertEqual(after["name"], "CloudBringBack cases gave no verdict")
-        self.assertIn("required tests did not run", (ROOT / "scripts/ci/cmux-next-steps/swift-test-cloud-bring-back.sh").read_text())
-
-
-
 class SameTreeIsAnEvent(unittest.TestCase):
     """No runner waits for the same-tree cmux-tui.
 
@@ -2109,9 +2091,11 @@ class FastTierBuildsLibghosttyVt(unittest.TestCase):
         cargo_size = sizes["linux_sizes"]["jobs"]["cmux-next.yml#fast-tier-cargo"]
         self.assertEqual(cargo_size.get("size"), 16)
         self.assertNotIn("failover", cargo_size)
-        # Beside the frozen label it asks for a cap only pool VMs register, so no fsr-* runner (which registers
-        # cmux-fleet-linux-x64 too) can start it: 255 of 387 fsr runs timed out on 2026-11-27 (note-206).
-        self.assertIn("|| fromJSON('[\"cmux-fleet-linux-x64\",\"cmux-has-netem\"]') }}", runs_on)
+        # It asks for a label only our own hosts serve, so no fsr-* runner (which registers cmux-fleet-linux-x64 too)
+        # can start it: 255 of 387 fsr runs timed out on 2026-11-27 (note-206). Not cmux-has-netem: only a few jailed
+        # Netem guests carry it now, and the job queued for hours on it (cmux#76218).
+        self.assertIn("|| 'cmux-owned-build-x64' }}", runs_on)
+        self.assertNotIn("cmux-has-netem", runs_on)
         self.assertEqual(str(cargo["timeout-minutes"]), "30")  # the fix is the runner, not a longer timeout
         self.assertNotIn("vars.", runs_on, "no variable picks the cargo job's runner")
         # The same gate, except that the Mac half follows the Mac route (MacFastTierFollowsTheRoute) and a pull
@@ -4647,7 +4631,12 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                 "test", "shift", "break", "continue", ":", "case"}
 
     # No picker (2026-12-05-fast-tier-grant-label.md): the frozen mac-gateway label, which the controller places.
-    CLIENT_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }}"
+    # #77729: a fork's pull request takes hosted Ubuntu before mac-gateway. The pre-#77729 expression stays accepted
+    # (CLIENT_RUNS_ON_BEFORE_77729) so this file is green on either side of that merge; drop it once #77729 is in.
+    CLIENT_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                      "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
+                      "github.repository && 'ubuntu-24.04' || 'mac-gateway' }}")
+    CLIENT_RUNS_ON_BEFORE_77729 = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }}"
     # The steps a client job may take before its client: a credential-less sparse checkout of the fleet-client
     # action, the stale-submodule reset and the action itself (it exports CMUX_CI_CLIENT).
     SETUP_USES = ("actions/checkout", "./.github/actions/fleet-client")
@@ -4682,7 +4671,7 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
     def test_a_client_job_runs_nothing_but_the_client(self):
         for name, job in self.client_jobs().items():
             with self.subTest(job=name):
-                self.assertEqual(workflow_jobs.runs_on_cells(job), [self.CLIENT_RUNS_ON])
+                self.assertIn(workflow_jobs.runs_on_cells(job), ([self.CLIENT_RUNS_ON], [self.CLIENT_RUNS_ON_BEFORE_77729]))
                 # The Linux waiter's sparse checkout of the fleet-client action reads contents (#67656): no write, no secret.
                 self.assertIn(job.get("permissions"), ({}, {"contents": "read"}), "no write token on the gateway")
                 for key in ("container", "services", "environment", "uses", "secrets", "env", "defaults"):

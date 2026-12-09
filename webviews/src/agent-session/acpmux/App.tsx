@@ -508,6 +508,7 @@ import { writtenArtifacts } from "./conversation/writtenArtifactsModel";
 import { artifactVersions, finishedReplyDocuments } from "./conversation/artifactVersions";
 import { artifactLiveSource, mergeArtifactVersions } from "./conversation/artifactLive";
 import { RenderPages, renderPages, renderVersions } from "./conversation/renderCall";
+import { RenderActionContext, type RenderActionPayload } from "./conversation/renderFrame";
 import { ShortcutsContext, type ShortcutLabels } from "./shortcuts";
 import { revealedAsk, runRevealedAsk } from "./needsYou/askReveal";
 import {
@@ -678,7 +679,6 @@ import { cloudGitHubSignIn } from "./cloudGitHubSignIn";
 import { archiveRow, markUnreadRow } from "./header/archiveRow";
 import { archiveClosesTab, deleteClosesTab } from "./header/archiveClose";
 import { avatarRows } from "./header/avatarRow";
-import { useChatMini } from "./header/miniRow";
 import { removeAgentAvatar, setAgentAvatar, useAgentAvatar } from "./agentAvatar";
 import { instructionsRow, projectFilesRow } from "./header/instructionsRow";
 import { sideChatPlace, sideChatRefusal, sideChatRow } from "./header/sideChatRow";
@@ -2521,6 +2521,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       authority: trustAuthority,
       visit: trustVisit,
       reread: newTabAdoptions,
+      runs: promptCount > 0 || snapshot.isWorking || (snapshot.summary?.turnCount ?? 0) > 0,
     },
     answersTrust,
     !directClient.current?.trustPeer && healthLocal && snapshot.origin !== "remote" && snapshot.origin !== "peer",
@@ -9885,8 +9886,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     },
     t,
   );
-  // What the host's mini shows (the Chief or one chat): the menu's Show in Mini row reads it.
-  useChatMini(quick ? undefined : snapshot.sessionId);
   useEffect(() => {
     const run = (event: Event) => {
       const name = (event as CustomEvent<unknown>).detail;
@@ -11321,6 +11320,36 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () => offerDefaults(snapshot.summary, snapshot.catalog),
     [snapshot.summary, snapshot.catalog],
   );
+  const renderActionContext = useMemo(() => {
+    const canRun =
+      !remoteChat && snapshot.origin !== "remote" && snapshot.origin !== "peer" && !readOnlySubagent && !quick;
+    const sessionId = snapshot.sessionId;
+    if (!canRun) return { sessionId };
+    const onAction = async (payload: RenderActionPayload) => {
+      if (payload.action === "run-command") {
+        const reply = await callNative<{ executed?: boolean; id?: string; command?: string; cwd?: string }>(
+          "renderAction.runCommand",
+          {
+            command: payload.command,
+            ...(payload.cwd ? { cwd: payload.cwd } : {}),
+            ...(sessionId ? { sessionId } : {}),
+          },
+        );
+        if (reply?.executed && reply.id) {
+          shellRuns.attachHostRun(reply.id, reply.command ?? payload.command, {
+            cwd: reply.cwd ?? payload.cwd,
+            sessionId,
+          });
+        }
+        return;
+      }
+      await callNative("renderAction.openUrl", {
+        url: payload.url,
+        ...(sessionId ? { sessionId } : {}),
+      });
+    };
+    return { sessionId, onAction };
+  }, [remoteChat, snapshot.origin, snapshot.sessionId, readOnlySubagent, quick, shellRuns]);
   const transcriptContent = (
     <TranscriptChief.Provider value={chatChief}>
       {/* Quick Chat's panel has no room beside it: its fences have no Open preview. */}
@@ -11765,6 +11794,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const folderAskView = pendingFolder ? (
     <NewTabFolderAsk
       ask={pendingFolder.ask}
+      agent={
+        snapshot.summary?.harness
+          ? chatAgentName({ harness: snapshot.summary.harness, model: snapshot.summary.model })
+          : t("trust.agent")
+      }
       current={freshChat && !snapshot.sessionId ? projectDraft : snapshot.summary?.cwd}
       error={pendingFolder.error}
       confirming={confirmingHere}
@@ -13031,7 +13065,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                 <ClaudeConnectContext.Provider value={modelConnect}>
                   <TranscriptRowsContext.Provider value={rowsRef}>
                     <ModelSwitchCatalog.Provider value={catalog}>
-                      <NoticeSlot>{pane}</NoticeSlot>
+                      <RenderActionContext.Provider value={renderActionContext}>
+                        <NoticeSlot>{pane}</NoticeSlot>
+                      </RenderActionContext.Provider>
                     </ModelSwitchCatalog.Provider>
                     {/* The shared-data consent sheet, whoever asked for it (cloudV2Inference.ts). */}
                     <InferenceConsentHost />
