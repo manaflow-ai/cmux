@@ -164,6 +164,8 @@ export class MarkdownStore {
   /** Reading Settings values not yet written, by `markdown.*` key, and their pending writes. */
   private readonly unsentPreferences = new Map<string, { value: unknown; cancel: () => void }>();
   private started = false;
+  /** Run once the first screen is in (`firstScreen`). */
+  private readonly firstScreenWaiters: (() => void)[] = [];
   private readonly reporter;
 
   constructor(
@@ -205,6 +207,32 @@ export class MarkdownStore {
     // Text not on disk holds the page against app health's repair reloads (pageHealth.ts).
     if ("status" in patch) markUnsavedEdits(this.state.status !== "saved");
     for (const listener of this.listeners) listener();
+    this.noteFirstScreen();
+  }
+
+  /**
+   * Settles once the page's first screen is in: the file in the editor, or a state that shows no file (the
+   * empty state, a file that did not open, no link to the app). The page holds its first frame report on it
+   * (`holdFirstPaint`): its pane keeps the tab before it until that report, so the frame the page is shown
+   * with is the file. It reported at once before, and the pane showed the page's row over an empty editor
+   * or "Loading…" for 1 to 4 refreshes (films of a bench build, 2026-12-08, a Markdown tab selected and reopened).
+   */
+  firstScreen(): Promise<void> {
+    if (this.firstScreenIn()) return Promise.resolve();
+    return new Promise((resolve) => this.firstScreenWaiters.push(resolve));
+  }
+
+  /** A file that loaded waits for the editor that shows it (`attachEditor`); any other answer shows as it is. */
+  private firstScreenIn(): boolean {
+    const { phase } = this.state;
+    return phase !== "loading" && (phase !== "ready" || this.editor !== null);
+  }
+
+  /** Called where the phase or the editor changed. A load gives the editor its text in the same task as it
+      sets the phase (`loadConfig`), so the text is in before a waiter runs. */
+  private noteFirstScreen(): void {
+    if (this.firstScreenWaiters.length === 0 || !this.firstScreenIn()) return;
+    for (const waiter of this.firstScreenWaiters.splice(0)) waiter();
   }
 
   /** The host reports the owner link: back up while the page is disconnected, it reads again (a
@@ -381,6 +409,7 @@ export class MarkdownStore {
     if (!editor || this.state.phase !== "ready") return;
     editor.setReadOnly(this.state.readOnly);
     editor.load(this.state.mode === "source" ? this.state.source : (this.recovered ?? this.savedText));
+    this.noteFirstScreen();
   }
 
   /** The document as the current mode holds it. */
