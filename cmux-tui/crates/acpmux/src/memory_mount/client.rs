@@ -2,6 +2,7 @@
 //! join credential as the bearer (the same one the dependency cache sends, `deps/remote.rs`).
 //! The credential is never printed: errors name the route and status only.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -74,7 +75,7 @@ impl std::error::Error for NotDeployed {}
 pub struct Client {
     origin: String,
     bearer: String,
-    http: reqwest::Client,
+    http: Arc<crate::mesh_http::QuietClient>,
 }
 
 impl std::fmt::Debug for Client {
@@ -108,13 +109,17 @@ impl Client {
 
     pub fn new(origin: String, bearer: String) -> Result<Client> {
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = crate::happy_dial::http_client()
-            .default_headers(cmux_build_space::headers()?)
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("acpmux/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .context("build the memory store client")?;
+        let http = crate::mesh_http::QuietClient::new(|| {
+            crate::happy_dial::http_client()
+                .default_headers(cmux_build_space::headers().map_err(|e| e.to_string())?)
+                .redirect(reqwest::redirect::Policy::none())
+                .user_agent(concat!("acpmux/", env!("CARGO_PKG_VERSION")))
+                .connect_timeout(Duration::from_secs(10))
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .map_err(|e| anyhow::anyhow!("{e}"))
+        .context("build the memory store client")?;
         Ok(Client { origin: origin.trim_end_matches('/').to_owned(), bearer, http })
     }
 
@@ -135,7 +140,7 @@ impl Client {
     }
 
     fn request(&self, method: reqwest::Method, url: reqwest::Url) -> reqwest::RequestBuilder {
-        self.http.request(method, url).bearer_auth(&self.bearer)
+        self.http.now().request(method, url).bearer_auth(&self.bearer)
     }
 
     /// Everything that changed after `since` (0: the whole tree, tombstones included).

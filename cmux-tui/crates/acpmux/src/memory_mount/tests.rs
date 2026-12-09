@@ -777,3 +777,102 @@ fn watcher_events_name_folder_relative_paths_or_ask_for_a_full_pass() {
         Some(Change::Rescan)
     );
 }
+
+/// Before a VM pauses (`pause_quiet::enter`), the memory sync loop must cancel its in-flight
+/// 25 s `/watch` long-poll and close the underlying TCP socket so cmux-platform cannot answer
+/// mid-freeze and wake Freestyle (cmux#77188).
+#[tokio::test]
+async fn pause_quiet_cancels_memory_watch_and_closes_socket() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let _guard = crate::pause_quiet::lock_for_test().await;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let watches = Arc::new(AtomicUsize::new(0));
+    let watch_started = Arc::new(tokio::sync::Notify::new());
+    let watch_eof = Arc::new(tokio::sync::Notify::new());
+    let server = {
+        let watches = watches.clone();
+        let watch_started = watch_started.clone();
+        let watch_eof = watch_eof.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else { break };
+                let watches = watches.clone();
+                let watch_started = watch_started.clone();
+                let watch_eof = watch_eof.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    loop {
+                        let Ok(n) = stream.read(&mut buf).await else { return };
+                        if n == 0 {
+                            return;
+                        }
+                        let req = String::from_utf8_lossy(&buf[..n]);
+                        if req.contains("/tree") {
+                            let body = r#"{"seq":0,"entries":[]}"#;
+                            let resp = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                                body.len(),
+                                body
+                            );
+                            if stream.write_all(resp.as_bytes()).await.is_err() {
+                                return;
+                            }
+                        } else if req.contains("/watch") {
+                            watches.fetch_add(1, Ordering::SeqCst);
+                            watch_started.notify_one();
+                            // Hold the long-poll open until the client drops the connection.
+                            loop {
+                                match stream.read(&mut buf).await {
+                                    Ok(0) | Err(_) => {
+                                        watch_eof.notify_one();
+                                        return;
+                                    }
+                                    Ok(_) => {}
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        })
+    };
+
+    let client = Client::new(origin, "cmm_test".into()).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let engine = machine(&client, root.path(), "a");
+    let shutdown = Arc::new(tokio::sync::Notify::new());
+    let runner = {
+        let shutdown = shutdown.clone();
+        tokio::spawn(async move { engine.run(&shutdown).await })
+    };
+
+    tokio::time::timeout(std::time::Duration::from_secs(5), watch_started.notified())
+        .await
+        .expect("engine did not start its /watch long-poll");
+    assert_eq!(watches.load(Ordering::SeqCst), 1);
+
+    crate::pause_quiet::enter();
+    tokio::time::timeout(std::time::Duration::from_secs(2), watch_eof.notified())
+        .await
+        .expect("pause_quiet::enter did not cancel /watch and close its TCP socket");
+
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(watches.load(Ordering::SeqCst), 1, "no new /watch may start while quiet");
+
+    crate::pause_quiet::end_for_test();
+    tokio::time::timeout(std::time::Duration::from_secs(5), watch_started.notified())
+        .await
+        .expect("engine did not resume /watch after pause_quiet ended");
+    assert!(watches.load(Ordering::SeqCst) >= 2);
+
+    shutdown.notify_waiters();
+    tokio::time::timeout(std::time::Duration::from_secs(2), runner)
+        .await
+        .expect("engine did not stop on shutdown")
+        .unwrap();
+    server.abort();
+}

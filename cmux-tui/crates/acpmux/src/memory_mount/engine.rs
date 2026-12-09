@@ -1,17 +1,6 @@
-//! One scope's sync: the folder, the state that says which store version each file was last
-//! agreed at (with that version's bytes kept as the merge base), and the passes that move
-//! changes both ways.
-//!
-//! A pass pulls (`tree?since=LAST_SEQ`, each entry applied by [`Engine::apply_remote`]) and then
-//! pushes (each local file whose bytes are not its base's is PUT with `If-Match-Version` = the
-//! base version; a file gone here is DELETEd the same way). A 409 pulls again, which merges the
-//! store's version in, and tries once more.
-//!
-//! The daemon's loop runs that full pass (a walk of the whole folder) at start, every 5 minutes
-//! and when the folder watcher lost events. A wake from a remote change pulls and publishes only
-//! what the pull itself left to publish (a merge, a conflict's side file), and a wake from the
-//! watcher publishes only the paths it named: a folder of thousands of notes is not walked once
-//! per edit somewhere in the fleet ([`Engine::pass_changed`]).
+//! One scope's sync: folder state, merge bases, and passes moving changes both ways.
+//! A full pass walks the folder (at start, every 5 minutes, or after watcher overflow); a remote
+//! or watcher wake runs [`Engine::pass_changed`] without walking the folder.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -816,11 +805,8 @@ impl Engine {
         pending(&self.dir, &self.state)
     }
 
-    /// The daemon's loop: a full pass at start, then wait for a local change (300 ms quiet), a
-    /// remote change (long-poll) or the next full pass, due 5 minutes after the last; failures
-    /// back off up to 5 minutes, a store without the memory route 10. A remote wake pulls and a
-    /// local one publishes the paths the watcher named, neither walking the folder; a watcher
-    /// that lost events (or no watcher, for a remote wake) asks for the full pass instead.
+    /// The daemon's loop: full pass at start and every 5 min; wakes on local edits (300 ms quiet)
+    /// or remote watch long-poll; drops the watch and sleeps across VM pause (`pause_quiet.rs`).
     pub async fn run(mut self, shutdown: &tokio::sync::Notify) {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Change>();
         let watcher = watch_dir(&self.dir, tx);
@@ -828,10 +814,20 @@ impl Engine {
         let mut next: Option<BTreeSet<String>> = None; // None: a full pass
         let mut last_full = tokio::time::Instant::now();
         loop {
+            if !crate::pause_quiet::awake_or(shutdown.notified()).await {
+                return;
+            }
             let full = next.is_none();
-            let result = match next.take() {
-                None => self.pass().await,
-                Some(changed) => self.pass_changed(changed).await,
+            let step = next.take();
+            let result = tokio::select! {
+                _ = shutdown.notified() => return,
+                () = crate::pause_quiet::entered() => continue,
+                r = async {
+                    match step {
+                        None => self.pass().await,
+                        Some(changed) => self.pass_changed(changed).await,
+                    }
+                } => r,
             };
             if full {
                 last_full = tokio::time::Instant::now();
@@ -852,7 +848,6 @@ impl Engine {
                     Some(wait)
                 }
             };
-            // After a failure the next pass is a full one: what the failed pass held is not kept.
             let due_full = last_full + FULL_PASS_EVERY;
             let deadline = match wait {
                 Some(wait) => tokio::time::Instant::now() + wait,
@@ -861,6 +856,9 @@ impl Engine {
             let mut changed = BTreeSet::new();
             let mut rescan = false;
             loop {
+                if !crate::pause_quiet::awake_or(shutdown.notified()).await {
+                    return;
+                }
                 let remote = async {
                     if wait.is_some() {
                         std::future::pending::<bool>().await
@@ -876,18 +874,17 @@ impl Engine {
                 };
                 tokio::select! {
                     _ = shutdown.notified() => return,
+                    () = crate::pause_quiet::entered() => {}
                     _ = tokio::time::sleep_until(deadline) => {
                         rescan = true;
                         break;
                     }
                     is_changed = remote => if is_changed {
-                        // Without a watcher only a full pass sees local edits.
                         rescan |= watcher.is_none();
                         break;
                     },
                     Some(first) = rx.recv() => {
                         first.add_to(&mut changed, &mut rescan);
-                        // Wait for 300 ms of quiet so an editor's burst is one pass.
                         loop {
                             tokio::select! {
                                 _ = tokio::time::sleep(Duration::from_millis(300)) => break,

@@ -499,6 +499,9 @@ async fn heartbeats(
         if hub_ended(&hub) {
             break;
         }
+        if !crate::pause_quiet::awake_or(ended(&mut stop, &hub)).await {
+            break;
+        }
         let began = tokio::time::Instant::now();
         budget.sent(began);
         let covered = beat.covers();
@@ -530,9 +533,6 @@ async fn heartbeats(
         };
         let listing = Heartbeat { host: host.clone(), sessions, leaving: false, health };
         let mut taken = false;
-        if !crate::pause_quiet::awake_or(ended(&mut stop, &hub)).await {
-            break;
-        }
         let wait = tokio::select! {
             () = crate::pause_quiet::entered() => continue,
             r = client.heartbeat(&listing) => match r {
@@ -603,13 +603,8 @@ async fn heartbeats(
                     .await;
             }
         };
-        // This person's other machines and their sessions, after a heartbeat the hub took
-        // (`hub/mesh_book.rs`): at most one address book read per heartbeat.
-        // Its own task with its own budget, at most one at a time ([`BookRead`]): a read inside
-        // the pause got `wait.min(5 s)` and was dropped when the pause ended, which a move's own
-        // requested beat ends at once, so a hub answering the book in more than that never
-        // refreshed the list and every move missed its target (offload-roundtrip-echo,
-        // 2026-11-29 16:52Z: "the hub did not answer the machine list in time").
+        // Refresh this person's other machines and sessions in its own bounded task (`BookRead`),
+        // aborted on VM pause so no hub read stays open across freeze (`pause_quiet.rs`).
         if taken {
             let (hub, client) = (hub.clone(), client.clone());
             let own_daemon = daemon.borrow().clone();
@@ -617,11 +612,10 @@ async fn heartbeats(
                 read_book(&hub, client.as_ref(), own_daemon.as_deref(), BOOK_READ_BUDGET).await;
             });
         }
-        // A request ends the pause at the floor without waiting on the receipts: they go with a
-        // later heartbeat, as ones past their budget do.
         tokio::select! {
             () = async { tokio::join!(tokio::time::sleep(wait), read_receipts); } => {}
             () = nudged => {}
+            () = crate::pause_quiet::entered() => book_read = BookRead::default(),
             () = ended(&mut stop, &hub) => break,
         }
     }
@@ -637,11 +631,8 @@ async fn heartbeats(
     let _ = tokio::time::timeout(Duration::from_secs(5), client.heartbeat(&last)).await;
 }
 
-/// Reports this joined machine's free capacity every `every` (`joined_capacity.rs`), from the
-/// daemon's startup until the relay ends. A refusal (an older hub, a registry that is off) is
-/// logged once and asked again every [`super::joined_capacity::REFUSED_RETRY`]; no answer backs
-/// off as the other loops do. It never ends or pauses the relay: the heartbeat speaks for the
-/// credential. Nothing is sent at the end: the hub drops the machine two minutes after its last.
+/// Reports this joined machine's free capacity every `every` (`joined_capacity.rs`), quiet across
+/// VM pause (`pause_quiet.rs`). Refusals retry every [`super::joined_capacity::REFUSED_RETRY`].
 async fn capacity_reports(
     hub: Weak<Hub>,
     client: Arc<dyn MeshHub>,
@@ -657,6 +648,9 @@ async fn capacity_reports(
     let mut backoff = Backoff::new(options.backoff_first, options.backoff_cap);
     let (mut failing, mut refused) = (false, false);
     loop {
+        if !crate::pause_quiet::awake_or(ended(&mut stop, &hub)).await {
+            break;
+        }
         let report = match hub.upgrade() {
             Some(hub) if !hub.is_stopping() => capacity_now(&hub, &host).await,
             _ => break,
@@ -666,6 +660,7 @@ async fn capacity_reports(
             return;
         };
         let wait = tokio::select! {
+            () = crate::pause_quiet::entered() => continue,
             r = client.capacity(&report) => match r {
                 Ok(()) => {
                     if std::mem::take(&mut failing) | std::mem::take(&mut refused) {
@@ -695,6 +690,7 @@ async fn capacity_reports(
         };
         tokio::select! {
             () = tokio::time::sleep(wait) => {}
+            () = crate::pause_quiet::entered() => {}
             () = ended(&mut stop, &hub) => break,
         }
     }

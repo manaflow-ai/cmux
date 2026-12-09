@@ -13,7 +13,7 @@ use std::{
 
 use anyhow::{Context, Result, anyhow};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use reqwest::{Client, StatusCode};
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tracing::debug;
@@ -160,7 +160,7 @@ struct BlobResponse {
 pub struct ArtifactsSync {
     config: ArtifactsSyncConfig,
     token: Option<Arc<str>>,
-    client: Client,
+    client: Arc<crate::mesh_http::QuietClient>,
     state: SyncState,
     roots: Vec<SyncRoot>,
     state_path: Option<PathBuf>,
@@ -197,12 +197,7 @@ impl SyncRoot {
 mod client;
 pub use client::ArtifactsClient;
 
-/// Run the opt-in daemon synchronizer until the daemon shuts down.
-///
-/// Each pass is bounded by `sync_once`/`pull_once`; the interval and the
-/// shutdown notification are both owned by this task, so cancellation drops
-/// the timer and no task survives daemon shutdown. `config` is the daemon's config as it
-/// starts this, and `shutdown` the hub's shutdown notification.
+/// Run the opt-in daemon synchronizer until `shutdown` (quiet across VM pause, `pause_quiet.rs`).
 pub async fn run_background(config: crate::config::Config, shutdown: &tokio::sync::Notify) {
     if !config.artifacts_sync.enabled {
         return;
@@ -242,6 +237,9 @@ pub async fn run_background(config: crate::config::Config, shutdown: &tokio::syn
             _ = shutdown.notified() => break,
             _ = interval.tick() => {}
         }
+        if !crate::pause_quiet::awake_or(shutdown.notified()).await {
+            break;
+        }
         let token = |fresh| async move {
             relay
                 .token(fresh)
@@ -249,10 +247,10 @@ pub async fn run_background(config: crate::config::Config, shutdown: &tokio::syn
                 .map(|token| token.as_str().to_owned())
                 .map_err(|error| anyhow!("mesh auth: {error}"))
         };
-        // Shutdown also ends a pass in flight: a server that keeps trickling bytes never holds
-        // the task past the daemon. A cancelled pass loses nothing; each file write is whole.
+        // Shutdown or VM pause also ends a pass in flight.
         tokio::select! {
             _ = shutdown.notified() => break,
+            () = crate::pause_quiet::entered() => {}
             next = sync_tick(&mut sync, token, fresh, &trailers) => fresh = next,
         }
     }
@@ -472,6 +470,7 @@ impl ArtifactsSync {
         };
         let response = self
             .client
+            .now()
             .post(self.url("/v1/artifacts/save"))
             .bearer_auth(&token)
             .json(&request)
@@ -506,6 +505,7 @@ impl ArtifactsSync {
         };
         let response = self
             .client
+            .now()
             .post(self.url("/v1/artifacts/save"))
             .bearer_auth(&token)
             .json(&request)
@@ -580,6 +580,7 @@ impl ArtifactsSync {
             };
             let response = self
                 .client
+                .now()
                 .post(self.url("/v1/artifacts/save"))
                 .bearer_auth(&token)
                 .json(&retry)
@@ -619,6 +620,7 @@ impl ArtifactsSync {
         let (content_base64, blob_sha256) = if bytes.len() > BLOB_THRESHOLD {
             let response = self
                 .client
+                .now()
                 .post(self.url("/v1/artifacts/blobs"))
                 .bearer_auth(token)
                 .body(bytes.clone())
@@ -646,6 +648,7 @@ impl ArtifactsSync {
     async fn remote_file(&self, path: &str, token: &str) -> Result<Option<Vec<u8>>> {
         let response = self
             .client
+            .now()
             .get(with_query(&self.url("/v1/artifacts/file"), &[("path", path), ("ref", "main")])?)
             .bearer_auth(token)
             .send()
@@ -717,6 +720,7 @@ impl ArtifactsSync {
             }
             let response = self
                 .client
+                .now()
                 .get(with_query(&self.url("/v1/artifacts"), &query)?)
                 .bearer_auth(token)
                 .send()
@@ -781,13 +785,17 @@ impl std::error::Error for HttpStatusError {}
 
 /// reqwest is built without a rustls provider; install the workspace's ring one (as the mesh
 /// client does) so a client built before the mesh's never panics.
-fn http_client() -> Result<Client> {
+fn http_client() -> Result<Arc<crate::mesh_http::QuietClient>> {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    Ok(crate::happy_dial::http_client()
-        .default_headers(cmux_build_space::headers()?)
-        .connect_timeout(CONNECT_TIMEOUT)
-        .read_timeout(READ_TIMEOUT)
-        .build()?)
+    crate::mesh_http::QuietClient::new(|| {
+        crate::happy_dial::http_client()
+            .default_headers(cmux_build_space::headers().map_err(|e| e.to_string())?)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(READ_TIMEOUT)
+            .build()
+            .map_err(|e| e.to_string())
+    })
+    .map_err(|e| anyhow!("{e}"))
 }
 
 /// The query string encoded by `url` (reqwest's own `query` needs a feature this workspace leaves off).

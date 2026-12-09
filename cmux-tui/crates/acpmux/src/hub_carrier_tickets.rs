@@ -301,22 +301,32 @@ impl TicketCache {
             if alive.upgrade().is_none() {
                 return;
             }
-            let wait = match self.inner.connects().await {
-                Ok(Some(answers)) => {
-                    let life = answers
-                        .iter()
-                        .filter_map(|a| a.expires_at.checked_sub(now_unix()))
-                        .min()
-                        .map(Duration::from_secs)
-                        .unwrap_or(PREMINT_RETRY);
-                    self.name_peers(&answers);
-                    self.seed(answers).await;
-                    (life * 2 / 3).max(PREMINT_MIN_WAIT)
-                }
-                Ok(None) => PREMINT_UNSUPPORTED_WAIT,
-                Err(_) => PREMINT_RETRY,
+            crate::pause_quiet::awake().await;
+            if alive.upgrade().is_none() {
+                return;
+            }
+            let wait = tokio::select! {
+                () = crate::pause_quiet::entered() => continue,
+                r = self.inner.connects() => match r {
+                    Ok(Some(answers)) => {
+                        let life = answers
+                            .iter()
+                            .filter_map(|a| a.expires_at.checked_sub(now_unix()))
+                            .min()
+                            .map(Duration::from_secs)
+                            .unwrap_or(PREMINT_RETRY);
+                        self.name_peers(&answers);
+                        self.seed(answers).await;
+                        (life * 2 / 3).max(PREMINT_MIN_WAIT)
+                    }
+                    Ok(None) => PREMINT_UNSUPPORTED_WAIT,
+                    Err(_) => PREMINT_RETRY,
+                },
             };
-            tokio::time::sleep(wait).await;
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                () = crate::pause_quiet::entered() => {}
+            }
         }
     }
 }
