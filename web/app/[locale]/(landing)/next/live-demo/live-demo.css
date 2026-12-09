@@ -735,7 +735,7 @@
 .cmux-demo .cm-worked-wrap {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   margin-bottom: -6px;
 }
 
@@ -780,18 +780,19 @@
 }
 
 .cmux-demo .cm-worked-steps {
+  /* The expanded group's tool rows (cv-tool): 32 px rows, a 16 px icon, 13/20 text, 16 px above the reply. */
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 2px 0 4px;
+  margin-bottom: 10px;
 }
 
 .cmux-demo .cm-worked-step {
+  height: 32px;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   max-width: 100%;
-  font-size: 14px;
+  font-size: 13px;
   line-height: 20px;
   color: rgba(var(--cm-chat-fg-rgb), 0.58);
 }
@@ -799,6 +800,10 @@
 .cmux-demo .cm-step-ic {
   color: currentColor;
   flex: none;
+}
+
+.cmux-demo .cm-worked-step > .cm-worked-chev {
+  color: var(--cm-chat-secondary);
 }
 
 .cmux-demo .cm-step-label {

@@ -66,8 +66,8 @@ function ActionGlyph({ children }: { children: React.ReactNode }) {
 function StepTerminalIcon() {
   return (
     <svg
-      width="13.5"
-      height="13.5"
+      width="16"
+      height="16"
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
