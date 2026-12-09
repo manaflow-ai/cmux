@@ -163,6 +163,7 @@ import Testing
         #expect(try Self.groupIndicator(sidebar, Self.collapsedGroup).unreadOverlay == .none)
         #expect(try Self.pinnedRow(sidebar).rowBadge.states == [.success])
         #expect(try Self.pinnedRow(sidebar).rowBadge.unreadOverlay == .none)
+        #expect(try Self.pinnedRow(sidebar).activity.state == .idle)
     }
 
     @Test func liveTunableToggleUpdatesRenderedRowsGroupsAndPinnedItems() throws {
