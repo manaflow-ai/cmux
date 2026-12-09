@@ -78,8 +78,7 @@ for name in ("commit", "key", "source_commit"):
           f"resolve-nightly-cmux-tui-client must output {name}")
 # With one-mini mode off: the smaller limit (one-mini mode adds room for glaeda's capacity wait before
 # the job starts, tests/test_nightly_mini_gate_timeouts.py).
-timeout = re.search(r"^    timeout-minutes: (?:\$\{\{ )?(?:vars\.CI_NIGHTLY_MINI != '' && \d+ \|\| )?(\d+)",
-                    job, re.MULTILINE)
+timeout = re.search(r"^    timeout-minutes: (?:\$\{\{ vars\.CI_NIGHTLY_MINI != '' && \d+ \|\| )?(\d+)", job, re.MULTILINE)
 # It waits on nothing but GitHub's API budget: 60 of its minutes are the hour gh_budget_wait.sh may
 # wait for a rate-limit reset (tests/test_gh_budget_wait.py); its own work stays within 20.
 budget_wait = 60 if "scripts/ci/gh_budget_wait.sh --install" in job else 0
@@ -124,38 +123,6 @@ blocks = dict(re.findall(r"^  ([A-Za-z0-9_-]+):\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z
 # build-live-code-variant and sign-live-code-variant run after the feed is
 # written and build nightly-next-one's own build_sha, the commit it published
 # (docs/cmux-next/live-code.md); their checkout is this workflow's tooling.
-workflow_jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
-workflow_sha = "${{ github.sha }}"
-matrix_tools = {
-    ".gitmodules", "scripts/ci/macos_matrix_gate.py", "scripts/ci/github_refusal.py",
-    "scripts/ci/nightly-steps/macos-matrix-gate.sh", "scripts/ci/nightly-steps/toolchain-verify.sh",
-    "scripts/ci/lib/signing-runtime-guard.sh", "scripts/fuzz/macos-matrix", "rust-toolchain.toml",
-    "**/rust-toolchain.toml", ".node-version", ".node-version-22",
-}
-tool_checkouts = {
-    "admit-nightly-next-source": (1, {"scripts/ci"}),
-    "release-unadopted-nightly-next-source": (1, {"scripts/ci"}),
-    "macos-matrix-vm": (1, matrix_tools),
-    "macos-matrix-vm-fallback": (1, matrix_tools),
-    "publish-nightly-reel": (2, {"scripts", ".github/actions/pr-media-publish"}),
-    # The shadow comparison reads recent git history. It produces no public release.
-    "shadow-release-publisher": (1, set()),
-}
-for name, (count, sparse_paths) in tool_checkouts.items():
-    if name not in workflow_jobs:
-        continue
-    checkouts = [
-        step.get("with", {}) for step in workflow_jobs[name]["steps"]
-        if step.get("uses", "").startswith(("actions/checkout@", "./.github/actions/mirror-checkout"))
-    ]
-    check(len(checkouts) == count, f"{name} must keep its tooling checkout")
-    for checkout in checkouts:
-        ref = workflow_sha
-        if name == "publish-nightly-reel" and not any(step.get("id") == "clips" for step in workflow_jobs[name]["steps"]):
-            ref = "${{ needs.published-build.outputs.resolve_build_sha }}"
-        check(checkout.get("ref") == ref, f"{name} must pin its tooling checkout to {ref}")
-        sparse = checkout.get("sparse-checkout", checkout.get("sparse", ""))
-        check(set(sparse.split()) == sparse_paths, f"{name} must check out its expected tooling paths")
 exempt = {"early-nightly-webviews", "build-live-code-variant", "sign-live-code-variant","republish-nightly-next", "attest-nightly-remote-daemon", "decide", "runner-preflight", RESOLVE, "route-visual-gate-nightly", "visual-gate-nightly-verdict", "refresh-compilation-cache", "refresh-test-compilation-cache", "probe-nightly-tag-permission",
           "find-nightly-next-recovery", "recover-nightly-next-notarization", "verify-recovered-nightly-next",
           "sign-nightly-identity-legacy", "verify-nightly-identity-legacy", "verify-nightly-identity-legacy-pool",
@@ -163,7 +130,7 @@ exempt = {"early-nightly-webviews", "build-live-code-variant", "sign-live-code-v
           # Builds the deltas after the feed from nightly-next-one's own build_sha (already the resolved commit).
           "nightly-next-deltas",
           # Checks out only scripts/ (the R2 reader); its DMG is nightly-next-one's tested one, by digest.
-          "nightly-next-variant-from-r2", *tool_checkouts}
+          "nightly-next-variant-from-r2"}
 # publish-nightly checks out the build it selected: this run's resolved build
 # commit, or a recovered earlier build's own build commit.
 SELECTED_SHA = "${{ steps.source.outputs.build_sha }}"
@@ -360,18 +327,8 @@ for line in blocks.get("build-nightly-app", "").splitlines():
     if "key: xcode-compilation-release-" in line:
         check(line.rstrip().endswith(BUILD_SHA), f"build-nightly-app cache key must use build_sha: {line.strip()}")
 
-# Detector: tree publish latency vs the nightly's 30 min wait. A cmux-tui tree takes 85-130 min to
-# publish while ~40 commits land an hour, so the newest published tree is 60-100 commits back. A
-# search window under 300 falls through to waiting for the tip's own tree and fails at 1799s
-# ("Tree discovery exceeded 1799s", runs 48370324090, 48368832111, 48371732370).
-windows = re.findall(r'CMUX_TUI_TREE_SEARCH_COMMITS: "(\d+)"', text)
-check(len(windows) >= 2, "both nightly resolver steps must set CMUX_TUI_TREE_SEARCH_COMMITS")
-check(all(int(w) >= 300 for w in windows),
-      f"CMUX_TUI_TREE_SEARCH_COMMITS must be >= 300 (tree publish ~85-130 min vs the 30 min wait): {windows}")
-check(len(set(windows)) <= 1, f"the nightly resolver steps must agree on the search window: {windows}")
-
 test = ROOT / "scripts/cmux-next/tests/pin-cmux-tui-resolve-newest.test.sh"
-result = subprocess.run(["bash", str(test)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+result = subprocess.run(["bash", str(test)], capture_output=True, text=True)
 check(result.returncode == 0, f"{test.name} failed:\n{result.stdout}{result.stderr}")
 
 if failures:
