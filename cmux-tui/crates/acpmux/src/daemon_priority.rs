@@ -26,10 +26,16 @@
 //! without the unit spawns it detached, at the caller's nice: the log line then says
 //! `inherited nice N from caller`.
 //!
-//! Not reached: a CLI call (`acpmux ls` from an agent's hook) inherits the agent's lowered nice and
-//! cannot undo it without the same privilege; it does little work of its own, the daemon does the
-//! work. A `CPUWeight` competes only with the unit's siblings in `app.slice`: a build in an ssh
-//! login's `session-N.scope` sits beside the whole user manager, where only nice reaches.
+//! A one-shot CLI call (`acpmux ls`, `send`, `register` from an agent's hook) inherits the agent's
+//! lowered nice and its scope's low `CPUWeight`, and cannot undo the nice without the same
+//! privilege. It can leave the scope: the user manager delegates its cgroup tree to the user, so
+//! the call writes itself into the daemon's cgroup when that one weighs more ([`cli_join_daemon`],
+//! [`join_target`]) and is scheduled as the daemon is for the few milliseconds it lives. Its nice
+//! then ranks it only against the daemon's own threads. `ACPMUX_CLI_KEEP_CGROUP=1` keeps it where
+//! it started ([`KEEP_CGROUP_ENV`]).
+//!
+//! Not reached: a `CPUWeight` competes only with the unit's siblings in `app.slice`: a build in
+//! an ssh login's `session-N.scope` sits beside the whole user manager, where only nice reaches.
 
 use std::sync::OnceLock;
 
@@ -151,6 +157,36 @@ pub fn raised_knob(before: Option<&str>, after: Option<&str>) -> Knob {
     }
 }
 
+/// Set to `1`, a one-shot CLI call stays in the cgroup it started in ([`cli_join_daemon`]).
+pub const KEEP_CGROUP_ENV: &str = "ACPMUX_CLI_KEEP_CGROUP";
+
+/// Whether a one-shot CLI call in cgroup `own` moves into the daemon's cgroup `daemon`: a
+/// different, non-root cgroup whose `cpu.weight` is above the call's own. A cgroup without a
+/// `cpu.weight` file sits where the cpu controller is off: the call's counts as systemd's default
+/// 100, the daemon's as no gain.
+pub fn join_target(
+    own: &str,
+    own_weight: Option<&str>,
+    daemon: &str,
+    daemon_weight: Option<&str>,
+) -> bool {
+    let weight = |w: Option<&str>| w.and_then(|w| w.trim().parse::<u64>().ok());
+    let Some(daemon_weight) = weight(daemon_weight) else { return false };
+    let own_weight = weight(own_weight).unwrap_or(100);
+    let daemon = daemon.trim();
+    !daemon.is_empty() && daemon != "/" && daemon != own.trim() && daemon_weight > own_weight
+}
+
+/// A one-shot CLI call joins the running daemon's cgroup when [`join_target`] says it gains
+/// (Linux; best effort: a cgroup the user cannot write, or no daemon, leaves it where it is).
+/// Returns whether it moved.
+pub fn cli_join_daemon() -> bool {
+    if !crate::qos::enabled() || std::env::var_os(KEEP_CGROUP_ENV).is_some_and(|v| v == "1") {
+        return false;
+    }
+    imp::join_daemon()
+}
+
 static NICE: OnceLock<Knob> = OnceLock::new();
 
 /// Whether `args` (without the program name) start the daemon: `daemon` or `daemon run`.
@@ -246,8 +282,29 @@ mod imp {
 
     /// The unified hierarchy's path of this process (`0::/user.slice/…`).
     fn own_cgroup() -> Option<String> {
-        let text = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+        cgroup_of("self")
+    }
+
+    /// The unified hierarchy's path of `/proc/<pid>` (`self` or a number).
+    fn cgroup_of(pid: &str) -> Option<String> {
+        let text = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
         text.lines().find_map(|l| l.strip_prefix("0::")).map(str::to_owned)
+    }
+
+    /// [`super::cli_join_daemon`]: the daemon's pid from its lock, both cgroups' `cpu.weight`,
+    /// then `0` (this process, every thread) into the daemon's `cgroup.procs`. The kernel lets it
+    /// only when the user may write that file and the common ancestor's: inside the user manager's
+    /// delegated tree, not across a system scope.
+    pub(super) fn join_daemon() -> bool {
+        let lock = crate::config::home().join("daemon.lock");
+        let Some(pid) = crate::daemon::live_holder_pid(&lock) else { return false };
+        let (Some(own), Some(daemon)) = (own_cgroup(), cgroup_of(&pid.to_string())) else {
+            return false;
+        };
+        let read =
+            |path: &str| std::fs::read_to_string(format!("/sys/fs/cgroup{path}/cpu.weight")).ok();
+        super::join_target(&own, read(&own).as_deref(), &daemon, read(&daemon).as_deref())
+            && std::fs::write(format!("/sys/fs/cgroup{daemon}/cgroup.procs"), b"0").is_ok()
     }
 
     pub(super) fn os_knobs() -> Vec<(&'static str, Knob)> {
@@ -302,6 +359,10 @@ mod imp {
         };
         vec![("thread qos", thread), ("base priority", base)]
     }
+
+    pub(super) fn join_daemon() -> bool {
+        false
+    }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -313,6 +374,9 @@ mod imp {
     pub(super) fn thread_start() {}
     pub(super) fn os_knobs() -> Vec<(&'static str, Knob)> {
         Vec::new()
+    }
+    pub(super) fn join_daemon() -> bool {
+        false
     }
 }
 

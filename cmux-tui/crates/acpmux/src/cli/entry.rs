@@ -468,6 +468,8 @@ async fn async_main(parsed: Parsed) -> Result<()> {
     // A one-shot call never waits unbounded on a daemon that does not answer (`client_deadline.rs`).
     if let Some(kind) = command.as_ref().and_then(one_shot_kind) {
         crate::client_deadline::arm(kind);
+        // Scheduled as the daemon is, not as the agent that called it (`daemon_priority.rs`).
+        crate::daemon_priority::cli_join_daemon();
     }
     match command {
         Some(Command::Gh { args }) => crate::cli::gh_shim::run(args).await,
