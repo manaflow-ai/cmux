@@ -68,6 +68,11 @@ struct WorkspaceTabPage: View {
             .onChange(of: context.isInteractive) { _, interactive in
                 if interactive, surface.following { surface.scrollToBottom() }
             }
+            // Beside the tab on screen with nothing sliding it in: its list stops following the
+            // stream change by change (`AgentChatSurface.pageOffScreen`).
+            .onChange(of: context.isOffScreen, initial: true) { _, offScreen in
+                if surface.pageOffScreen != offScreen { surface.pageOffScreen = offScreen }
+            }
         case .terminal:
             // Claude Code and Codex: the terminal and a View Only chat of its session, both parked;
             // the page menu's Show Chat / Show Terminal row swaps them.

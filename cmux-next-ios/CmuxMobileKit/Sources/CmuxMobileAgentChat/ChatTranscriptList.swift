@@ -890,11 +890,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         lookup.showAll = { [weak self] id in self?.showAll(id) }
         // More of the streaming answer is shown: the same reload a store change makes (none while held).
         pace?.onReveal = { [weak self] in
-            guard let self, !self.surface.holdsTranscript else { return }
+            guard let self, !self.surface.holdsTranscript, !self.surface.pageOffScreen else { return }
             self.reload()
         }
         edgeSpinners.onDelay = { [weak self] in self?.placeEdgeSpinners() }
         if source.pagesHistory { watchEdgeWaits() }
+        if pace != nil { surface.onPageShown = { [weak self] in self?.showAfterOffScreen() } }
         collectionView.prefetchDataSource = self
         layout.followsBottom = { [weak surface] in surface?.following ?? true }
         layout.measuresSettle = { [weak self] item in self?.measureSettles(item) ?? true }
@@ -930,16 +931,26 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         topJump = nil
         seekLands = false
         placeSeeks = false
+        placePursues = false
         wantedPlace = nil
         placeTurns = (0, 0, 0)
         layout.room = (0, 0)
         self.store.hidden(by: self)
+        restsOffScreen = false
         store.shown(by: self)
         self.store = store
         source = .chat(store)
         lookup.context = ChatRowContext(store: store, surface: surface, turns: source.turns)
         builder = ChatTranscriptBuilder(diffs: store.diffs, mode: source.mode)
         builder.hidesLineWhileOlder = steady != nil && source.pagesHistory
+        forgetRows()
+        observe()
+        reload()
+    }
+
+    /// The list shows nothing it showed: the next reload opens the chat (the newest screens are
+    /// measured before they go in, the rest ahead of the reader).
+    private func forgetRows() {
         rows = [:]
         revisions.removeAll()
         lookup.layouts.reset()
@@ -955,8 +966,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         fadeIn = []
         heldOnce = []
         loaded = false
-        observe()
-        reload()
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
@@ -1526,6 +1535,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             _ = store.diffs.version
             _ = surface.holdsTranscript
             _ = surface.heldRefresh
+            _ = surface.pageOffScreen
             _ = surface.disclosures.revision
             _ = surface.find?.currentBlock
             _ = store.hasEarlierHistory
@@ -1545,11 +1555,143 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     surface.noteHeldChange()
                     return
                 }
+                // Off screen (a tab beside the one on screen): no reload at all; what arrived goes
+                // in together when the page is shown (`showAfterOffScreen`).
+                if surface.pageOffScreen {
+                    self.catchUpOffScreen()
+                    return
+                }
+                self.wakeFromOffScreen()
+                self.offScreenPending = false
                 self.appliedHeldRefresh = surface.heldRefresh
                 self.reload()
             }
         }
     }
+
+    /// A change arrived while the page was off screen and is not in the rows yet.
+    private var offScreenPending = false
+    /// The reload that brings an off-screen page up to date: the running answer shows in full.
+    private var showingAfterOffScreen = false
+
+    /// The page is shown again (a swipe starts toward it, a strip tap, the dock, its tab made the
+    /// active one): everything that arrived while it was off screen goes in now, in the update that
+    /// shows it and with no animation, so its first frame is the chat as it is and nothing in it
+    /// moves after. The list keeps the store's window again.
+    private func showAfterOffScreen() {
+        wakeFromOffScreen()
+        guard offScreenPending else { return }
+        offScreenPending = false
+        appliedHeldRefresh = surface.heldRefresh
+        ChatPerfSignal.count("chat.offScreenShown")
+        let began = CACurrentMediaTime()
+        showingAfterOffScreen = true
+        defer { showingAfterOffScreen = false }
+        // Whole turns came while it was away, and the reader follows the newest: the list opens on
+        // them as a chat opened now does, its newest screens measured before they go in. Put in
+        // beside the rows it had, a long absence's rows went in past what one update measures
+        // (2 minutes of a fast stream: 791 rows in at estimated heights, resized on screen after).
+        let reopens = source.pagesHistory && steady != nil && loaded && surface.following
+            && store.turns.last.map { !committedTurns.contains($0.id) } == true
+        UIView.performWithoutAnimation {
+            if reopens {
+                ChatPerfSignal.count("chat.offScreenReopened")
+                topJump = nil
+                seekLands = false
+                // The indicator's place starts over with the rows (no seek or pursuit outlives them).
+                placeSeeks = false
+                placePursues = false
+                wantedPlace = nil
+                layout.room = (0, 0)
+                forgetRows()
+                onReopen?()
+            }
+            reload()
+            collectionView.layoutIfNeeded()
+        }
+        ChatPerfSignal.count("chat.offScreenShownMs", (CACurrentMediaTime() - began) * 1000)
+    }
+
+    /// The page went off screen: the list stops following the stream, and the store keeps its own
+    /// window from here (`AgentChatStore.rests`), around the turns the reader was on.
+    private func restOffScreen() {
+        guard source.pagesHistory, !restsOffScreen else { return }
+        restsOffScreen = true
+        if surface.following {
+            store.rests(self, window: .newest)
+        } else if steady != nil, loaded, let seen = turnsOnScreen() ?? turnsBesideRoom() {
+            store.rests(self, window: .around(first: seen.first, last: seen.last))
+        } else {
+            store.rests(self, window: .all)
+        }
+    }
+
+    private var restsOffScreen = false
+    /// The list opens again on the newest turns (`showAfterOffScreen`): its controller places it anew.
+    var onReopen: (() -> Void)?
+
+    /// On screen again: this list keeps the store's window, as before it rested.
+    private func wakeFromOffScreen() {
+        guard restsOffScreen else { return }
+        restsOffScreen = false
+        store.wakes(self)
+    }
+
+    /// A change arrived while the page is off screen: nothing is done with it until the page shows.
+    private func catchUpOffScreen() {
+        restOffScreen()
+        if !offScreenPending { ChatPerfSignal.count("chat.offScreenHeld") }
+        offScreenPending = true
+        #if DEBUG
+        watchForStaleFrames()
+        #endif
+    }
+
+    #if DEBUG
+    /// Measurement only (the developer performance dashboard, `CMUX_MOBILE_PERF_DASHBOARD`): from
+    /// the moment the page goes off screen until it is shown and current again, every frame
+    /// compares the store's revision (`AgentChatStore.revision`, bumped on every streamed change)
+    /// with the one this list last reloaded from, and checks whether any part of the list is on
+    /// screen as drawn (its presentation layer). `chat.staleFrames` must stay 0: a frame counted
+    /// there drew live rows from before the store's newest change.
+    private var staleWatch: CADisplayLink?
+    private var appliedRevision = 0
+    private static let watchesStaleFrames = ProcessInfo.processInfo.environment["CMUX_MOBILE_PERF_DASHBOARD"] != nil
+
+    private func watchForStaleFrames() {
+        guard Self.watchesStaleFrames, staleWatch == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(staleFrame))
+        link.add(to: .main, forMode: .common)
+        staleWatch = link
+    }
+
+    private var listIsDrawnOnScreen: Bool {
+        guard let window = collectionView.window, let drawn = collectionView.layer.presentation(),
+              let screen = window.layer.presentation() else { return false }
+        let seen = drawn.convert(drawn.bounds, to: screen).intersection(screen.bounds)
+        return !seen.isNull && seen.width > 1 && seen.height > 1
+    }
+
+    @objc private func staleFrame() {
+        let behind = appliedRevision != store.revision
+        if !surface.pageOffScreen, !behind, !offScreenPending {
+            staleWatch?.invalidate()
+            staleWatch = nil
+            return
+        }
+        ChatPerfSignal.count("chat.staleChecked")
+        if behind { ChatPerfSignal.count("chat.staleBehind") }
+        guard behind, listIsDrawnOnScreen else { return }
+        ChatPerfSignal.count("chat.staleOnScreen")
+        // A change the store took in this turn of the run loop reloads the list later in the same
+        // turn, before the frame is drawn: stale only if it is still behind after that.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.appliedRevision != self.store.revision, self.listIsDrawnOnScreen else { return }
+            ChatPerfSignal.count("chat.staleFrames")
+            ChatPerfSignal.event("chat.stale", "behind \(self.store.revision &- self.appliedRevision) offScreen \(self.surface.pageOffScreen)")
+        }
+    }
+    #endif
 
     /// Any file: reading whether it is viewed observes every viewed mark.
     private static let viewedProbe = DiffFile(path: "", status: .modified, lines: [], hasFullContext: false)
@@ -1608,6 +1750,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // Jump to top is reading the chat's first page off disk: the rows the reader left stay
         // until it lands, so the page changes once and never shows empty.
         if source.pagesHistory, store.newerOnDisk > 0, store.isLoadingNewer, store.shownTurns.isEmpty { return }
+        #if DEBUG
+        appliedRevision = store.revision
+        #endif
         var turns = source.turns()
         // A seek's page or the chat's first page is about to open the list: its first turns go in
         // at once, so their cards are waited for first (briefly; the rows on screen stay).
@@ -1615,7 +1760,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         landWaitBegan = nil
         // The running answer trails the stream at an even pace; anything not live shows in full.
         if let pace {
-            turns = pace.present(turns, instant: !loaded || surface.holdsTranscript || store.lastChangeWasReplay || store.isLoadingHistory
+            turns = pace.present(turns, instant: !loaded || surface.holdsTranscript || surface.pageOffScreen || showingAfterOffScreen || store.lastChangeWasReplay || store.isLoadingHistory
                                  || ChatStreamPace.reducesMotion)
         }
         // While newer turns are on disk the list ends before the newest ones, and so before their asks.

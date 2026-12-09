@@ -113,9 +113,19 @@ import SwiftUI
         for id in Array(tabs.keys) where !ids.contains(id) { drop(id) }
         for tab in list where tabs[tab.id] != tab {
             // New, or its title, kind or page changed: its card is built again.
+            let known = tabs[tab.id] != nil
             tabs[tab.id] = tab
             watches[tab.id] = nil
-            intervals[tab.id] = nil
+            // A change like its card's own (`draw`'s watch): a tab that keeps changing waits longer
+            // each time. Letting the wait go here drew a streaming chat's still every 0.5 s for as
+            // long as it streamed in a tab beside the one on screen, its title changing with each
+            // turn: 13% of a core and 25 stalls over 250 ms in 79 s (Time Profiler, 2026-12-08).
+            // A tab that is left is still drawn at once (`refresh`).
+            if known, let drawn = drawnAt[tab.id] {
+                intervals[tab.id] = Self.interval(after: CACurrentMediaTime() - drawn, current: intervals[tab.id] ?? Self.minInterval)
+            } else {
+                intervals[tab.id] = nil
+            }
             stale.insert(tab.id)
         }
         let center = list.firstIndex { $0.id == active } ?? 0
