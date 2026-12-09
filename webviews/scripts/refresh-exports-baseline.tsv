@@ -13,7 +13,6 @@ src/agent-session/acpmux/conversation/CloudAgentStartLine.tsx	1
 src/agent-session/acpmux/conversation/ForkedFromLine.tsx	1
 src/agent-session/acpmux/conversation/ForumCallCard.tsx	1
 src/agent-session/acpmux/conversation/PendingAsks.tsx	2
-src/agent-session/acpmux/conversation/writtenArtifacts.tsx	2
 src/agent-session/acpmux/place/AutoReserveControl.tsx	2
 src/agent-session/acpmux/session-info/TasksSection.tsx	1
 src/agent-session/acpmux/spareRehearsal.tsx	1
