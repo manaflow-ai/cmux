@@ -24,7 +24,9 @@ fn scratch(tag: &str) -> PathBuf {
     // Short: the socket path must stay under the macOS limit.
     let dir = std::env::temp_dir().join(format!("amx-rly-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(project(&dir));
     fs::create_dir_all(dir.join("p")).unwrap();
+    fs::create_dir_all(project(&dir)).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     let relay = dir.join("relay");
     fs::write(
@@ -57,6 +59,13 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
+/// The CLI's implicit session folder, beside the state folder so the product guard accepts it.
+fn project(dir: &Path) -> PathBuf {
+    let mut name = dir.file_name().unwrap_or_default().to_owned();
+    name.push("-p");
+    dir.with_file_name(name)
+}
+
 fn cli_with(dir: &Path, args: &[&str], stdin: Option<&str>) -> Output {
     let mut cmd = daemon_env::command(dir, daemon_env::Agents::StandIn, &[]);
     cmd.args(args)
@@ -65,7 +74,7 @@ fn cli_with(dir: &Path, args: &[&str], stdin: Option<&str>) -> Output {
         .env("ACPMUX_SEND_CLASS", "stale-inherited-class")
         .env_remove("ACPMUX_FROM")
         .env_remove("ACPMUX_SESSION_ID")
-        .current_dir(dir.join("p"))
+        .current_dir(project(&dir))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -105,6 +114,7 @@ impl Drop for Shutdown<'_> {
     fn drop(&mut self) {
         let _ = cli(self.0, &["daemon", "shutdown", "--end-agents"]);
         let _ = fs::remove_dir_all(self.0);
+        let _ = fs::remove_dir_all(project(self.0));
     }
 }
 
@@ -195,7 +205,7 @@ fn a_stalled_relay_is_killed_at_the_send_deadline_with_its_process_group() {
         .args(["send", "--timeout", "1", "far/coordinator", "hello"])
         .env("ACPMUX_HOME", &dir)
         .env("ACPMUX_LOGIN_ENV", "0")
-        .current_dir(dir.join("p"))
+        .current_dir(project(&dir))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -245,7 +255,7 @@ fn w5s_a_subagents_relayed_send_names_the_subagent_as_a_label() {
             .env_remove("ACPMUX_FROM")
             .env_remove("ACPMUX_CALLER_SUBAGENT")
             .envs(env.iter().filter(|(_, v)| !v.is_empty()))
-            .current_dir(dir.join("p"))
+            .current_dir(project(&dir))
             .stdin(Stdio::null());
         // The name reaches the relay as it is, from `ACPMUX_FROM` here or from `--from`: the
         // daemon's check of a `--from` name (`hub/digest.rs`) runs only on a send it takes, never
