@@ -81,6 +81,13 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     /// The column's width now (rows lay out at it less their margins).
     var columnWidth: CGFloat { columnWidth(in: collectionView?.bounds.width ?? 0) }
     private(set) var contentHeight: CGFloat = 0
+    /// The content's height with every change so far counted (rows put in, taken out or measured
+    /// since the last pass), for a reader of the offset inside an update: `contentHeight` is as of
+    /// the last `prepare`.
+    var liveContentHeight: CGFloat {
+        prepareIfNeeded()
+        return contentHeight
+    }
     /// Room kept before the first row and after the last for the turns the list does not hold
     /// (`ChatListLength`): the layout's own spacing, no row and no cell. (0, 0) unless the list
     /// is as long as the whole chat. It moves every row, so it changes only inside a reload,
