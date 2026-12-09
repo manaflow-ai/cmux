@@ -62,8 +62,6 @@ public final class HomeChiefSettingsView: NSView {
     let effort = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
     /// Default or Fast; its row shows only where the turns' harness runs Fast (``HomeChiefEngineTitles/offersFast``).
     let speed = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
-    /// The models picked per harness, the Model menu's Recent section; the app passes its defaults.
-    public var recents = HomeChiefModelRecents()
     /// Kept for backward-compatible wiring by `CmuxNextApp`; Vault is cut from the V3 popover.
     public let vault = HomeChiefVaultSection()
     /// Gmail and Google Calendar (cmux issue 34263); the app sets ``HomeChiefConnectionsSection/source``.
@@ -114,11 +112,6 @@ public final class HomeChiefSettingsView: NSView {
     /// The note says why the person's own change did not take (a pick, a picture): it stays
     /// through refreshes until their next change or another Chief.
     var changeFailed = false
-    /// The harness whose backend check is running (`pickHarness`); nil when none is.
-    var checkingHarness: String?
-    /// Runs harness `id`'s backend check on this Mac's acpmux (`_acpmux/harness/doctor`, one real
-    /// hello turn); true when it passed. The app sets it; unset, every harness passes.
-    public var checkHarness: @MainActor (String) async -> Bool = { _ in true }
     /// The ids of this Mac's acpmux harnesses (`_acpmux/harnesses`), which the Harness picker
     /// offers after the official engines for a Chief whose brain runs on this Mac. The app sets
     /// it; unset, the picker offers only the official engines.
@@ -265,7 +258,6 @@ public final class HomeChiefSettingsView: NSView {
         self.source = source
         shownEngine = nil
         changeFailed = false
-        checkingHarness = nil
         // A named Chief's panel keeps its own files (cx-327wl), never the default's.
         let files = (source as? HomeChiefLocalEngine)?.files ?? (source as? HomeChiefRemoteEngine)?.files ?? (source as? HomeChiefHostedEngine)?.files
         if let files, files.muxHome != muxHome {
