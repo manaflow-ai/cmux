@@ -68,37 +68,124 @@ pub enum Reason {
     Rate,
     /// The sender's daemon cannot forward loopback: "update that machine".
     Update,
+    /// The person clicked a held page's Open.
+    Clicked,
 }
 
+/// The wire answer of the op: what the app does, and why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Decision {
     pub action: Action,
     pub reason: Reason,
 }
 
-/// The decision for `request` (module docs).
+// The states of one request. Each transition consumes its state, so a request that was not
+// classified cannot be judged, only an accepted one names its address to open, and a refused one
+// has no way back to acceptance. The wire (the op, the daemon's events) carries the plain
+// `Decision` enum; these types are the rule's own path.
+
+/// A request as the app received it; nothing about it is checked yet.
+pub struct Requested<'a> {
+    scheme: Option<&'a str>,
+    host: Option<&'a str>,
+}
+
+/// An http(s) address with a host: the only state that can be judged.
+pub struct Classified {
+    loopback: bool,
+}
+
+/// Open it now, beside the sender's terminal, for the sender's computer.
+pub struct Accepted(Reason);
+
+/// It waits for the person's click on its notice.
+pub struct Held(Reason);
+
+/// Final: nothing opens it.
+pub struct Refused(Reason);
+
+/// What judging a classified request gave.
+pub enum Judged {
+    Accepted(Accepted),
+    Held(Held),
+    Refused(Refused),
+}
+
+/// The facts the app holds about the sender ([`Request`]'s last three fields).
+#[derive(Debug, Clone, Copy)]
+pub struct Facts {
+    pub attended_seconds_ago: Option<f64>,
+    pub recent_opens: u32,
+    pub forward: bool,
+}
+
+impl<'a> Requested<'a> {
+    pub fn new(request: &'a Request) -> Self {
+        Self { scheme: request.scheme.as_deref(), host: request.host.as_deref() }
+    }
+
+    /// Only http and https with a host go on.
+    pub fn classify(self) -> Result<Classified, Refused> {
+        let web = self.scheme.is_some_and(|scheme| {
+            scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+        });
+        if !web {
+            return Err(Refused(Reason::Scheme));
+        }
+        let Some(host) = self.host.filter(|host| !host.is_empty()) else {
+            return Err(Refused(Reason::NoHost));
+        };
+        Ok(Classified { loopback: is_loopback_host(host) })
+    }
+}
+
+impl Classified {
+    /// The rule of the module docs, in its order.
+    pub fn judge(self, facts: Facts) -> Judged {
+        if self.loopback && !facts.forward {
+            return Judged::Refused(Refused(Reason::Update));
+        }
+        if facts.recent_opens >= OPEN_LIMIT {
+            return Judged::Held(Held(Reason::Rate));
+        }
+        let attended = facts.attended_seconds_ago.is_some_and(|seconds| {
+            seconds.is_finite() && (0.0..=ATTENDED_SECONDS).contains(&seconds)
+        });
+        if attended {
+            Judged::Accepted(Accepted(Reason::Attended))
+        } else {
+            Judged::Held(Held(Reason::Unattended))
+        }
+    }
+}
+
+impl Held {
+    /// The person's click is the attendance the request lacked.
+    pub fn click(self) -> Accepted {
+        Accepted(Reason::Clicked)
+    }
+}
+
+impl From<Judged> for Decision {
+    fn from(judged: Judged) -> Self {
+        match judged {
+            Judged::Accepted(Accepted(reason)) => Decision { action: Action::Open, reason },
+            Judged::Held(Held(reason)) => Decision { action: Action::Hold, reason },
+            Judged::Refused(Refused(reason)) => Decision { action: Action::Refuse, reason },
+        }
+    }
+}
+
+/// The decision for `request` (module docs): classify, then judge.
 pub fn decide(request: &Request) -> Decision {
-    let decision = |action, reason| Decision { action, reason };
-    let scheme = request.scheme.as_deref().map(str::to_ascii_lowercase);
-    if !matches!(scheme.as_deref(), Some("http" | "https")) {
-        return decision(Action::Refuse, Reason::Scheme);
-    }
-    let Some(host) = request.host.as_deref().filter(|host| !host.is_empty()) else {
-        return decision(Action::Refuse, Reason::NoHost);
+    let facts = Facts {
+        attended_seconds_ago: request.attended_seconds_ago,
+        recent_opens: request.recent_opens,
+        forward: request.forward,
     };
-    if is_loopback_host(host) && !request.forward {
-        return decision(Action::Refuse, Reason::Update);
-    }
-    if request.recent_opens >= OPEN_LIMIT {
-        return decision(Action::Hold, Reason::Rate);
-    }
-    let attended = request
-        .attended_seconds_ago
-        .is_some_and(|seconds| seconds.is_finite() && (0.0..=ATTENDED_SECONDS).contains(&seconds));
-    if attended {
-        decision(Action::Open, Reason::Attended)
-    } else {
-        decision(Action::Hold, Reason::Unattended)
+    match Requested::new(request).classify() {
+        Ok(classified) => classified.judge(facts).into(),
+        Err(refused) => Judged::Refused(refused).into(),
     }
 }
 
