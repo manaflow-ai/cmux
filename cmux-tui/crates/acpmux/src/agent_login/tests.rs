@@ -142,7 +142,7 @@ fn claude_fixture(root: &Path, version: &str, auth_answer: &str) -> (Cli, Machin
     let program = root.join("claude");
     crate::test_exec::write_executable(
         &program,
-        &format!(
+        format!(
             "#!/bin/sh\ncase \"$1\" in\n  --version) echo '{version} (Claude Code)' ;;\n  *) echo '{auth_answer}'; exit 1 ;;\nesac\n"
         ),
     );

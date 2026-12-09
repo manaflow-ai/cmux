@@ -1342,7 +1342,7 @@ pub async fn start_in_flow(
         let update_claude = agent == Agent::Claude && {
             let lower = text.to_ascii_lowercase();
             (lower.contains("unknown option") || lower.contains("unknown command"))
-                && claude_version_state(&cli).await == ClaudeVersion::BelowMinimum
+                && claude_version_state(cli).await == ClaudeVersion::BelowMinimum
         };
         let stop = device_flow::device_stop(agent, &text);
         kill_group(group);
