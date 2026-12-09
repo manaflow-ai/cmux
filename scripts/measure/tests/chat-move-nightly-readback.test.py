@@ -191,7 +191,7 @@ class StartChat(unittest.TestCase):
 class StartPlace(unittest.TestCase):
     """Run 46523868758: with cloud.autoCloud on the new chat starts on AutoCloud; the start read moved it to local."""
 
-    def run_main(self, reads):
+    def run_main(self, reads, start=None):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -210,7 +210,7 @@ class StartPlace(unittest.TestCase):
 
         argv = ["x", "--app", str(app), "--folder", str(root), "--out", str(out)]
         with mock.patch.object(cmv, "call", lambda *a, **k: (0, {}, "cmux 1.0")), \
-                mock.patch.object(cmv, "start_chat", lambda *a: "s1"), \
+                mock.patch.object(cmv, "start_chat", start or (lambda *a: "s1")), \
                 mock.patch.object(cmv, "bridge_of", lambda *a: ("/b", {"CMUX_CLOUD_V2_URL": "u", "ACPMUX_SOCKET": "/s"})), \
                 mock.patch.object(cmv, "read_place", lambda *a: next(answers)), \
                 mock.patch.object(cmv, "move", fake_move), mock.patch.object(cmv, "DIRECTIONS", [("local", "cloud")]), \
@@ -231,6 +231,17 @@ class StartPlace(unittest.TestCase):
         _, receipt, moves = self.run_main([("already", {"status": "already", "from": "local", "to": "local"})])
         self.assertEqual(receipt["start_place"], "local")
         self.assertEqual(moves, [("local", "cloud")])
+
+    def test_a_chat_started_on_clouds_own_harness_is_the_rigs(self):
+        # Run 48209129703: a runner user with no Claude Code or Codex; the copy's default harness was cloud-v2.
+        def started(cli, env, folder, out, receipt):
+            receipt["start_harness"] = "cloud-v2"
+            return "s1"
+
+        code, receipt, moves = self.run_main([("already", {"status": "already", "from": "local", "to": "local"})], started)
+        self.assertEqual(code, 3)
+        self.assertEqual(receipt["start_harness"], "cloud-v2")
+        self.assertEqual(moves, [])
 
     def test_a_refused_start_read_still_fails(self):
         code, receipt, moves = self.run_main([("exit 1: refused", {})])

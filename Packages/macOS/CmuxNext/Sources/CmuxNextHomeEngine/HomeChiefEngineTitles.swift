@@ -35,6 +35,16 @@ nonisolated struct HomeChiefEngineTitles {
         offersFast = reply?.offersFast ?? false
     }
 
+    /// ``efforts`` without a level the app has no name for (``named(_:)``): what the Effort rows offer.
+    var namedEfforts: [(value: String, title: String)] { Self.named(efforts) }
+
+    /// The levels the app has a name for: one it does not know shows as its raw id ("ultra"), out of
+    /// place in a picker (Lucas 2026-12-08: "remove ultra from here"). Every level when it knows none.
+    static func named(_ efforts: [(value: String, title: String)]) -> [(value: String, title: String)] {
+        let named = efforts.filter { $0.title != $0.value }
+        return named.isEmpty ? efforts : named
+    }
+
     /// "Default (value)", or "Default" when the brain did not say (or says "default").
     /// Rust's `chief_settings.defaultTitled`.
     static func titled(_ value: String?) -> String {

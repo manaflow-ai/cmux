@@ -605,8 +605,9 @@ jobs:
         # wait (up to 2700 s) for a tree whose publisher run was cancelled. The run check
         # read GitHub unauthenticated from a shared runner IP, got "unknown" and never
         # failed fast. The token lets it see the ended run; the cap bounds the rest.
-        # The cap is above the cold build itself: reload.sh took 7102 s and 9732 s on this runner (runs
-        # 48049421757, 48159895440), so a 75-minute cap made every cold run red.
+        # The step bound is not 75: a cold Mac build alone took 2h46m in green run
+        # 48049421757, and run 48212798627 was killed at 75 min mid-build (no tree
+        # wait involved). 200 fits that build plus the 900 s wait inside the job's 240.
         env:
           GH_TOKEN: ${{ github.token }}
           CMUX_TUI_TREE_WAIT_SECONDS: "900"

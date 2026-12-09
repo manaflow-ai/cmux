@@ -69,13 +69,21 @@ struct SidebarSnapshotOffMainTests {
         }
     }
 
-    /// The switch is off unless the app's environment turns it on.
-    @Test func theSwitchIsOffByDefault() {
-        #expect(SidebarSnapshot.defersConversion == (ProcessInfo.processInfo.environment["CMUX_NEXT_SIDEBAR_SNAPSHOT_OFF_MAIN"] == "1"))
-        guard !SidebarSnapshot.defersConversion else { return }
-        guard case .converted = SidebarSnapshot.Source(SidebarModel(sections: Self.sections(40))) else {
-            Issue.record("the default hands the list over")
-            return
+    /// The switch is on unless the app's environment says 0: a plain launch hands the list over, and the main thread
+    /// converts no row of it.
+    @Test func theSwitchIsOnUnlessTheEnvironmentSaysZero() {
+        let off = ProcessInfo.processInfo.environment["CMUX_NEXT_SIDEBAR_SNAPSHOT_OFF_MAIN"] == "0"
+        #expect(SidebarSnapshot.defersConversion == !off)
+        let before = SidebarPerfCounters.count(.snapshotRowsMain)
+        let source = SidebarSnapshot.Source(SidebarModel(sections: Self.sections(40))) // what the recorder calls
+        let onMain = SidebarPerfCounters.count(.snapshotRowsMain) - before
+        switch source {
+        case .handedOver:
+            #expect(!off, "with 0 in the environment the default still hands the list over")
+            #expect(onMain == 0, "the default converted rows on the main thread")
+        case .converted:
+            #expect(off, "the default converts on the main actor")
+            #expect(onMain == 40)
         }
     }
 
