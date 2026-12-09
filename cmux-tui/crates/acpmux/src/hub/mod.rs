@@ -12,12 +12,6 @@ mod account_usage;
 mod activity;
 pub(crate) mod additional_dirs;
 pub(crate) mod admission;
-mod construct;
-mod event_append;
-mod event_reads;
-mod install;
-mod resolve_here;
-mod status_write;
 // A create with no room here starts on the peer placement picks.
 pub(crate) mod admission_redirect;
 #[cfg(test)]
@@ -186,6 +180,9 @@ pub(crate) mod transcript_offload;
 // Row 3b's first PR: the source, driven by tests. Its second PR (the tee at v1's append and the
 // chat registry in the daemon's v2 handle) is its first caller in the daemon.
 pub(crate) mod hub_health;
+mod hub_impl;
+mod hub_impl_middle;
+mod hub_impl_tail;
 mod hunk_summary;
 mod hybrid_hold;
 pub(super) mod idle;
@@ -448,7 +445,6 @@ mod startup_wait_tests;
 mod steer_end;
 #[cfg(test)]
 mod steer_on_start_tests;
-pub(crate) mod stop_cause;
 pub(crate) mod stop_condition;
 pub(crate) mod stop_if_idle;
 #[cfg(test)]
@@ -692,42 +688,6 @@ impl Hub {
     /// that needs real watch paging starts them on its own hub.
     pub fn start_watches(self: &Arc<Self>) {
         watches::Watches::start(self);
-    }
-
-    /// Lists the temporary folders of sessions this daemon no longer has
-    /// (`agent/session_tmp.rs`) and removes them on a thread of their own.
-    /// The daemon calls it after metadata loads and before startup releases spawns.
-    #[cfg(unix)]
-    pub fn sweep_session_tmp(&self) {
-        let mut metas: Vec<(String, SessionStatus)> = self
-            .sessions()
-            .iter()
-            .map(|session| session.read_meta(|m| (m.id.clone(), m.status)))
-            .collect();
-        // An evicted chat keeps its folder as it did in memory (`evict.rs`).
-        metas.extend(self.evicted.rows().iter().map(|row| (row.keys.id.clone(), row.keys.status)));
-        let known: std::collections::HashSet<&str> =
-            metas.iter().map(|(id, _)| id.as_str()).collect();
-        let closed: std::collections::HashSet<&str> = metas
-            .iter()
-            .filter(|(_, status)| *status == SessionStatus::Closed)
-            .map(|(id, _)| id.as_str())
-            .collect();
-        // A session whose record did not list still has its folder.
-        let stored = |id: &str| {
-            known.contains(id) || self.store.session_path(id).is_some_and(|d| d.exists())
-        };
-        // The index is still loading and new spawns have yet to be released. A durable host
-        // can outlive this process, so keep its launch files until it exits.
-        if let Some(live) = Self::read_live_host_sessions() {
-            crate::agent::copilot_auth::sweep_inactive(&live);
-        }
-        let stale = crate::agent::session_tmp::stale_for_daemon(&stored, &|id| closed.contains(id));
-        if stale.is_empty() {
-            return;
-        }
-        tracing::info!(count = stale.len(), "removing temporary folders of forgotten sessions");
-        std::thread::spawn(move || crate::agent::session_tmp::remove_all(&stale));
     }
 }
 pub use web_control::Control;
@@ -1788,6 +1748,44 @@ pub(super) struct SummaryStamp {
     all: u64,
     own: u64,
     children: u64,
+}
+
+impl Hub {
+    /// Lists the temporary folders of sessions this daemon no longer has
+    /// (`agent/session_tmp.rs`) and removes them on a thread of their own.
+    /// The daemon calls it after metadata loads and before startup releases spawns.
+    #[cfg(unix)]
+    pub fn sweep_session_tmp(&self) {
+        let mut metas: Vec<(String, SessionStatus)> = self
+            .sessions()
+            .iter()
+            .map(|session| session.read_meta(|m| (m.id.clone(), m.status)))
+            .collect();
+        // An evicted chat keeps its folder as it did in memory (`evict.rs`).
+        metas.extend(self.evicted.rows().iter().map(|row| (row.keys.id.clone(), row.keys.status)));
+        let known: std::collections::HashSet<&str> =
+            metas.iter().map(|(id, _)| id.as_str()).collect();
+        let closed: std::collections::HashSet<&str> = metas
+            .iter()
+            .filter(|(_, status)| *status == SessionStatus::Closed)
+            .map(|(id, _)| id.as_str())
+            .collect();
+        // A session whose record did not list still has its folder.
+        let stored = |id: &str| {
+            known.contains(id) || self.store.session_path(id).is_some_and(|d| d.exists())
+        };
+        // The index is still loading and new spawns have yet to be released. A durable host
+        // can outlive this process, so keep its launch files until it exits.
+        if let Some(live) = Self::read_live_host_sessions() {
+            crate::agent::copilot_auth::sweep_inactive(&live);
+        }
+        let stale = crate::agent::session_tmp::stale_for_daemon(&stored, &|id| closed.contains(id));
+        if stale.is_empty() {
+            return;
+        }
+        tracing::info!(count = stale.len(), "removing temporary folders of forgotten sessions");
+        std::thread::spawn(move || crate::agent::session_tmp::remove_all(&stale));
+    }
 }
 
 pub(crate) use crate::protocol::merge_mux_meta;
