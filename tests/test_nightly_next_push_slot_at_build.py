@@ -10,7 +10,7 @@ dispatch-published-in), 5-10 min after the feed write, and the next landing wait
 
 - With the one job on, a push run and the loop's retry are run-scoped at the workflow level, and nightly-next-one
   takes nightly-next-one-push-<host> (never cancel-in-progress), host from pick-nightly-next-signer on the attempt
-  that made it, else cmux15 (note-33). With it off, the workflow-level push group is as before.
+  that made it, else the run's own slot (note-33, cmux#70704). With it off, the workflow-level push group is as before.
   The group reads every repository variable decide's one_job reads: with NIGHTLY_NEXT_SUBMISSIONS_PAUSED=1 or
   NIGHTLY_NEXT_NOTARY_PAUSED=1 decide builds the split jobs, which the workflow-level push group alone serializes.
   The test reads decide's oneJob from its script, so a new input there fails it until the group reads it too.
@@ -41,11 +41,14 @@ sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import gh_expressions  # noqa: E402
 import workflow_jobs  # noqa: E402
-from test_ci_fork_runner_routing import parse_expression  # noqa: E402
+from fork_runner_routing import parse_expression  # noqa: E402
+from nightly_workflow_text import inline_scripts  # noqa: E402
 from test_nightly_trusted_routing import evaluate  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
-DOC = yaml.safe_load(WORKFLOW.read_text())
+# inline_scripts(): decide's github-script lives in scripts/ci/nightly-steps/decide.cjs since cmux#73996 (the step
+# requires it); read it back inline so DECIDE_JS is decide's script, not the one-line require.
+DOC = yaml.safe_load(inline_scripts(WORKFLOW.read_text()))
 JOBS = DOC["jobs"]
 ONE = JOBS.get("nightly-next-one") or {}
 NOTES_SCRIPT = ROOT / "scripts" / "ci" / "nightly-steps" / "publish-prepare-release-notes.sh"
@@ -157,26 +160,28 @@ one_group = str(one_concurrency.get("group", ""))
 if one_concurrency.get("cancel-in-progress") is not False:
     failures.append("nightly-next-one's group must never cancel a started build (cancel-in-progress: false)")
 # One slot per signer Mac (docs/ci/nightly-workflow-notes.md#note-33): the pick's host on the attempt that made it,
-# else cmux15 (a failed or skipped pick, or a re-run of failed jobs that kept an older pick).
+# else the run's own slot (a failed or skipped pick, or a re-run of failed jobs that kept an older pick): any
+# glaeda-trusted-next-signing runner signs, not one Mac (cmux#70704), so no Mac's slot is the fallback.
 PICK = "needs.pick-nightly-next-signer.outputs"
 for name, ctx in (("a push run", context()), ("the loop's retry", context("workflow_dispatch", **RETRY))):
-    for pick_ctx, want in (({f"{PICK}.host": "ultra1", f"{PICK}.attempt": "1", "github.run_attempt": "1"},
+    for pick_ctx, want in (({f"{PICK}.host": "cloud-mac-1", f"{PICK}.attempt": "1", "github.run_attempt": "1"},
                             "nightly-next-one-push-ultra1"),
-                           ({f"{PICK}.host": "cmux15", f"{PICK}.attempt": "1", "github.run_attempt": "1"},
+                           ({f"{PICK}.host": "cmux75", f"{PICK}.attempt": "1", "github.run_attempt": "1"},
                             "nightly-next-one-push-cmux15"),
                            ({f"{PICK}.host": "", f"{PICK}.attempt": "", "github.run_attempt": "1"},
-                            "nightly-next-one-push-cmux15"),
-                           ({f"{PICK}.host": "ultra1", f"{PICK}.attempt": "1", "github.run_attempt": "2"},
-                            "nightly-next-one-push-cmux15")):
+                            "nightly-next-one-push-43608103300"),
+                           ({f"{PICK}.host": "cloud-mac-1", f"{PICK}.attempt": "1", "github.run_attempt": "2"},
+                            "nightly-next-one-push-43608103300")):
         for slots in ("2", "3", "4"):
             group = substitute(one_group, {**ctx, **pick_ctx, "vars.NIGHTLY_NEXT_SLOTS": slots})
             if group != want:
                 failures.append(f"{name}'s nightly-next-one with {pick_ctx} and slots={slots} must take the slot {want}, "
                                 f"got {group!r}")
-        for count, mini in (("", ""), ("1", ""), ("2", "one-mini")):
-            group = substitute(one_group, {**ctx, **pick_ctx, "vars.NIGHTLY_NEXT_SLOTS": count, "vars.CI_NIGHTLY_MINI": mini})
+        # vars.CI_NIGHTLY_MINI is set nowhere and was folded out of the group (cmux#75070).
+        for count in ("", "1", "5"):
+            group = substitute(one_group, {**ctx, **pick_ctx, "vars.NIGHTLY_NEXT_SLOTS": count})
             if group != "nightly-next-one-push":
-                failures.append(f"{name} with slots={count!r} mini={mini!r} must keep the shared group, got {group!r}")
+                failures.append(f"{name} with slots={count!r} must keep the shared group, got {group!r}")
 PICK_JOB = JOBS.get("pick-nightly-next-signer") or {}
 if "pick-nightly-next-signer" not in (ONE.get("needs") or []):
     failures.append("nightly-next-one must need pick-nightly-next-signer (its group and pin)")
@@ -214,26 +219,25 @@ with tempfile.TemporaryDirectory() as work:
     feed = Path(work) / "appcast-arm64.xml"
     feed.write_text(FEED.format(old="a" * 40, new="b" * 40))
     proc = subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_version.py"), "published-source",
-                           "--feed", str(feed)], capture_output=True, text=True)
+                           "--feed", str(feed)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if proc.returncode != 0 or proc.stdout.strip() != "b" * 40:
         failures.append(f"published-source must print the newest item's source commit, got {proc.returncode} "
                         f"{proc.stdout!r} {proc.stderr[-300:]!r}")
     feed.write_text(FEED.format(old="a" * 40, new="b" * 40).replace("<cmux:sourceCommit>" + "b" * 40
                                                                     + "</cmux:sourceCommit>", ""))
     proc = subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_version.py"), "published-source",
-                           "--feed", str(feed)], capture_output=True, text=True)
+                           "--feed", str(feed)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if proc.returncode != 0 or proc.stdout.strip() != "":
         failures.append(f"a newest item without a source prints nothing (the caller falls back), got "
                         f"{proc.returncode} {proc.stdout!r}")
 proc = subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_release_notes.py"), "--help"],
-                      capture_output=True, text=True)
+                      capture_output=True, text=True, stdin=subprocess.DEVNULL)
 if "--base" not in proc.stdout:
     failures.append("nightly_release_notes.py must take --base (the published commit read from the feed)")
 
 # The record the dispatched tail reads (PR comments, signed notes) takes the same published commit.
-spec = importlib.util.spec_from_file_location("nightly_published_build", ROOT / "scripts/ci/nightly_published_build.py")
-published = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(published)
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import nightly_published_build as published  # noqa: E402
 needs = {"decide": {"result": "success", "outputs": {"track": "nightly-next", "published_sha": "a" * 40}},
          "nightly-next-one": {"result": "success", "outputs": {"build_sha": "c" * 40, "published_sha": "b" * 40}}}
 rec = published.record(needs, "1", "1", "c" * 40)
@@ -270,7 +274,8 @@ else:
     runs_on = workflow_jobs.single_runs_on(wake)
     # Both dispatch jobs hold App keys and now use the dedicated one-job JIT nightly VM.
     # Keep the route assertion aligned with that isolation boundary, never Blacksmith.
-    if "blacksmith" in runs_on.lower() or "cmux-need-secret-nightly" not in runs_on:
+    # The nightly-only label moved to cmux-need-xl (cmux#76094); either reserved one-job label passes.
+    if "blacksmith" in runs_on.lower() or not any(label in runs_on for label in ("cmux-need-secret-nightly", "cmux-need-xl")):
         failures.append("wake-nightly-next-tick runs on the dedicated nightly JIT runner, never Blacksmith")
     # The wait for the promotion moved off the signing Mac: a nightly-next-one that left before nightly-next moved
     # (left_pending) gets the loop's retry of its commit from here, unless nightly-next moved meanwhile.
@@ -308,7 +313,8 @@ def slot_left_retry(head: str | None, tip: str, retry: str = "") -> list[str]:
         if proc.returncode != 0:
             return [f"exit {proc.returncode}: {proc.stderr[-200:]}"]
         calls = Path(tmp) / "calls"
-        return calls.read_text().splitlines() if calls.exists() else []
+        # The same-head publishing check (`gh api .../runs`, cmux#76588) reads; only dispatches are asks.
+        return [c for c in calls.read_text().splitlines() if not c.startswith("api ")] if calls.exists() else []
 
 
 RETRY_ASK = "workflow run nightly.yml --repo o/r --ref nightly-next -f nightly_next_loop_retry="
@@ -476,7 +482,7 @@ if time.monotonic() - started > 30 or got != ("superseded=false", ""):
     failures.append(f"each gh call of the leave step is bounded (GH_CALL_SECONDS) and an unanswered read builds, "
                     f"got {got!r} after {time.monotonic() - started:.0f} s")
 # The slot wait ends when nightly-next-one starts, not at this step: retry 46215755555 of b9665b95 (2026-11-29) was
-# admitted at once on cmux15, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" and left a free Mac.
+# admitted at once on a fleet host, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" and left a free Mac.
 got = leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=11, admitted_min_ago=10.5)
 if got != ("superseded=false", ""):
     failures.append(f"a run admitted at once whose runner set-up took 10 min builds its commit, got {got!r}")
@@ -499,7 +505,9 @@ if leave_in_slot([NEW_HEAD], OLD_HEAD, LOOP_RETRY="1") != ("superseded=true", "L
 # asks at the end, for a landing that came later.
 ASK_STEP, NOTARIZE_STEP = "Ask main's nightly-next tick at notarization", "Notarize app ticket through final DMG"
 names = [s.get("name") for s in one_steps]
-if ASK_STEP not in names or NOTARIZE_STEP not in names or names.index(ASK_STEP) + 1 != names.index(NOTARIZE_STEP):
+# Only "Start ..." steps (background starts, seconds: cmux#74911's bases and notes fetch) may sit between them.
+if ASK_STEP not in names or NOTARIZE_STEP not in names or names.index(ASK_STEP) > names.index(NOTARIZE_STEP) or any(
+        not str(n).startswith("Start ") for n in names[names.index(ASK_STEP) + 1:names.index(NOTARIZE_STEP)]):
     failures.append(f"nightly-next-one must run {ASK_STEP!r} right before {NOTARIZE_STEP!r} (main's tick reads both "
                     "names)")
 else:

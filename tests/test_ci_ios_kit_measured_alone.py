@@ -162,7 +162,7 @@ class RunTest(unittest.TestCase):
             done = subprocess.run(
                 [sys.executable, "-I", str(SCRIPT), "run", "--result", str(Path(tmp) / "r.xcresult"),
                  "--summary", str(summary), *filters, "--", "xcodebuild", "test-without-building", "-scheme", "K"],
-                capture_output=True, text=True, env=env)
+                capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
             seen = json.loads(record.read_text()) if record.exists() else {}
             return done.returncode, done.stdout + done.stderr + summary.read_text(), seen
 
@@ -196,7 +196,7 @@ class RunTest(unittest.TestCase):
 
     def test_the_command_takes_no_filter_of_its_own(self) -> None:
         done = subprocess.run([sys.executable, "-I", str(SCRIPT), "run", "--result", "r", "--", "xcodebuild",
-                               "-only-testing:CmuxMobileLiveTests"], capture_output=True, text=True)
+                               "-only-testing:CmuxMobileLiveTests"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(done.returncode, 2, done.stderr)
 
 

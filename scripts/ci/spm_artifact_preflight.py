@@ -5,7 +5,7 @@ xcodebuild reads binary targets (Iroh, Sentry-Dynamic, WebRTC) from the absolute
 SourcePackages/workspace-state.json. A SourcePackages tree copied from another directory keeps those paths, so a
 build reads the artifacts of the tree it was copied from. The nightly host build root's tree was seeded from one
 runner slot's (nightly_build_state.py seed_packages), and when that slot's own tree lost its artifacts every slot
-of the Mac failed with "There is no XCFramework found at .../cmux7s-mac-mini-glaeda-nightly-only-2/.../
+of the Mac failed with "There is no XCFramework found at .../HOST-glaeda-nightly-only-2/.../
 SourcePackages/artifacts/iroh-ffi/Iroh/Iroh.xcframework" (run 43304572615, runner -5).
 
 Before the build this lists every binary artifact the packages in play declare, read from their Package.swift
@@ -241,7 +241,10 @@ def main(argv: list[str]) -> int:
         print('Swift package artifacts: dropped the artifact state; the build resolves it again')
         return 0
     print(f'Swift package artifacts: resolving again: {" ".join(resolve_cmd)}', flush=True)
+    started = time.monotonic()
     status = subprocess.run(resolve_cmd).returncode
+    print(f'Swift package artifacts: resolve including extraction elapsed_seconds={time.monotonic() - started:.3f} '
+          f'status={status}', flush=True)
     still = problems(source_packages, args.resolved, roots)
     if status != 0 or still:
         for problem in still:

@@ -91,7 +91,7 @@ class HotVerifyMirrorSeedTest(unittest.TestCase):
         _, step = drop_steps()[0]
         env = dict(os.environ, GITHUB_WORKSPACE=str(ws), GITHUB_REPOSITORY="manaflow-ai/cmux",
                    GITHUB_SERVER_URL="https://github.com", CMUX_GIT_MIRROR=str(mirror))
-        return subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True)
+        return subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_seeded_repository_survives_checkout_reuse_and_reads_the_mirror(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

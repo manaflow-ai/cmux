@@ -134,7 +134,7 @@ class StepsAreWired(unittest.TestCase):
         run = self.steps[self.index("Stop when the run can no longer publish (before the compile)")]["run"]
         with tempfile.TemporaryDirectory() as empty:
             done = subprocess.run(["bash", "-c", run], cwd=empty, capture_output=True, text=True,
-                                  env={"PATH": os.environ["PATH"], "NIGHTLY_PUBLISH_PEERS": "a b"})
+                                  env={"PATH": os.environ["PATH"], "NIGHTLY_PUBLISH_PEERS": "a b"}, stdin=subprocess.DEVNULL)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("::notice::", done.stdout)
 
@@ -205,7 +205,7 @@ class CheckBehaviour(unittest.TestCase):
 
     def test_no_jobs_named_is_a_usage_error(self):
         self.assertEqual(subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/stop_if_publish_doomed.py")],
-                                        capture_output=True).returncode, 2)
+                                        capture_output=True, stdin=subprocess.DEVNULL).returncode, 2)
 
 
 if __name__ == "__main__":
