@@ -570,6 +570,11 @@ def browser_lane():
     # B7: this Mac's own localhost:PORT in a local workspace, beside the host's in the Space.
     mac_server, mac_log = mac_static_server("THIS-MAC-PAGE")
     known = {t["id"] for t in all_tabs() if t.get("kind") == "browser"}
+    # debug.terminal.links finds only a mounted terminal: show This Mac's workspace (the Default Space) first,
+    # then come back to the Space, so the chat lane draws in the Space's window.
+    act("space.switch", {"space": "default"})
+    act("tab.focus", target={"kind": "tab", "id": S["local_term"]})
+    wait(lambda: "hovered" in rpc("debug.terminal.links", {"tab": S["local_term"]}), "This Mac's terminal mounted", 20)
     mac_click = rpc("debug.terminal.links", {"open": f"http://localhost:{PORT}/", "tab": S["local_term"]})
     found = wait(lambda: next((t for t in all_tabs() if t.get("kind") == "browser" and t["id"] not in known
                                and str(t["id"]).startswith("tab_")), None), "the Mac terminal's browser tab", 30) or {}
@@ -581,6 +586,8 @@ def browser_lane():
     host_text = wait(lambda: (lambda s: s if "cmux proxy demo" in s else None)(page_text(bid)), "host page", 30) or ""
     hops, by_daemon = daemon_hops(mark, "/")
     stop(mac_server)
+    act("space.switch", {"space": S["space"]})
+    act("tab.focus", target={"kind": "tab", "id": bid})
     check("browser", "B7", "THIS-MAC-PAGE" in local_text and "THIS-MAC-PAGE" not in host_text and by_daemon
           and "cmux proxy demo" in host_text and len(gets(mac_log)) >= 1, local_tab=local_browser,
           local_page=local_text[:120], host_page=host_text[:160], mac_server_gets=gets(mac_log)[:4], host_hops=hops[-2:])
@@ -695,13 +702,15 @@ def chat_after():
           working_at_drop=S.get("chat_working_at_drop"), log=str(chat("acp_log", pane=pane, limit=5))[:400])
     before = {t["id"] for t in all_tabs() if t.get("kind") == "browser"}
     mark = time.time()
+    route = rpc("debug.terminal.links", {"route": S["chat_url"], "clear": True})
     click = chat("click", pane=pane, text=S["chat_url"])
     opened = wait(lambda: next((t for t in all_tabs() if t.get("kind") == "browser" and t["id"] not in before), None),
                   "the chat link's browser tab", 30)
     page = wait(lambda: (lambda s: s if "chat link host=" in s else None)(page_text((opened or {}).get("id"))), "chat link page", 30) or ""
     hops, by_daemon = daemon_hops(mark, "/chat-link")
     check("chat", "C5", f"chat link host={host_name}" in page and by_daemon and not gets(S["decoy_log"]), click=click,
-          tab=opened, page=page[:160], hops=hops[-2:])
+          tab=opened, page=page[:160], hops=hops[-2:], route=route.get("route"),
+          link_router_opened=rpc("debug.terminal.links", {}).get("opened"), decoy_gets=gets(S["decoy_log"])[:3])
 
 
 @owns("C6")
@@ -716,6 +725,13 @@ def mixed_chat():
                                     and str(t["id"]).startswith("tab_")), None), "the host's terminal tab here", 30) or {}
     before = {t["id"] for t in tabs(workspaces().get(ws))}
     opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "pane", "id": remote_tab.get("pane")})
+    reason = str(((opened.get("error") or {}).get("data") or {}).get("reason") or "")
+    if reason.startswith("Update cmux on"):
+        # The host's daemon lacks what this needs (missing_features: detached-conversations-v1, remote-terminal-tab-
+        # split-v1): the app installs the published pin, not this build's daemon, so the run cannot reach it.
+        record("chat", "C6", "UNVERIFIED", why="the host's daemon is the app's pinned release, which lacks this feature",
+               refusal=reason, here=here, remote_tab=remote_tab, missing=(machine() or {}).get("missing_features"))
+        return
     cpane, shown = chat_pane_of(opened, ws, before, exclude={S.get("chat_pane")})
     chat_tab = {"pane": cpane, "shown": shown}
     if not shown:
