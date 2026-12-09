@@ -86,6 +86,12 @@ oom_kills() {
 
 if [[ -z "${CARGO_BUILD_JOBS:-}" ]]; then
   cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+  # SLOT_AFFINITY (measurement branch for cmux-infra#3871): the smaller of getconf and nproc.
+  affinity=$("${CARGO_GROUPS_NPROC:-nproc}" 2>/dev/null || true)
+  if [[ "$affinity" =~ ^[0-9]+$ ]] && ((affinity >= 1 && affinity < cores)); then
+    echo "cargo groups: this process may run on ${affinity} of ${cores} online cores"
+    cores=$affinity
+  fi
   # A runner whose memory is capped below its CPU count (a pool slot: every host thread visible, MemoryMax 24G)
   # counts one core per CARGO_GROUPS_GIB_PER_CORE (3) GiB of its cgroup's memory.max. The tokens below come to
   # about 3 x cores, and on a 96-thread host 96 + 9 x 20 of them in a 24 GiB slot had the kernel SIGKILL the
