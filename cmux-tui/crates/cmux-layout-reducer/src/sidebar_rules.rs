@@ -259,6 +259,13 @@ pub struct SeedState {
     pub settled: bool,
     #[serde(default)]
     pub suppressed: BTreeSet<String>,
+    /// The saved sections in their order at the launch's first merge, kept while `saved` spends them: a saved
+    /// section the live sidebar does not list yet goes back after the nearest one above it that is shown, so a
+    /// pinned or Cloud section never jumps across a band when the section above it goes live (Leo, 2026-12-09:
+    /// "there's also a decent amount of layout shift on the sidebar when it comes back"). Empty: nothing was
+    /// saved (a fresh profile), the only launch that shows placeholder bars.
+    #[serde(default)]
+    pub launch_order: Vec<String>,
 }
 
 /// How one live section is filled.
@@ -321,6 +328,9 @@ pub fn seed_merge(
     unloaded: &BTreeSet<String>,
 ) -> SeedPlan {
     let mut settle_now = false;
+    if state.launch_order.is_empty() && !state.settled {
+        state.launch_order = state.saved.clone();
+    }
     if !launching && !state.settled {
         state.settled = true;
         settle_now = true;
@@ -354,6 +364,9 @@ pub fn seed_merge(
                 && !state.settled
                 && !machine_failed
                 && !state.suppressed.contains(&section.id)
+                // A relaunch draws what was saved: a section saved with nothing gets no bars, which would push
+                // the rows below down and then give way to its live rows (two shifts for one section).
+                && state.launch_order.is_empty()
             {
                 fill = Fill::PlaceholdersIfAllowed;
             }
@@ -363,17 +376,35 @@ pub fn seed_merge(
     }
     let listed: BTreeSet<&str> = live.iter().map(|section| section.id.as_str()).collect();
     if launching {
-        for (index, saved) in state.saved.iter().enumerate() {
-            if listed.contains(saved.as_str()) {
+        let unlisted = |id: &String| state.saved.contains(id) && !listed.contains(id.as_str());
+        // In the launch's saved order, each after the nearest section above it that is shown.
+        for (at_launch, saved) in state.launch_order.iter().enumerate() {
+            if !unlisted(saved) {
                 continue;
             }
-            let at = index.min(order.len());
-            order.insert(at, SeedEntry::Saved(saved.clone()));
+            let after = state.launch_order[..at_launch].iter().rev().find_map(|above| {
+                order.iter().position(|entry| seed_entry_id(entry, live) == above.as_str())
+            });
+            order.insert(after.map_or(0, |at| at + 1), SeedEntry::Saved(saved.clone()));
+        }
+        // A saved section the launch did not see (a state from before `launch_order`): its saved index.
+        for (index, saved) in state.saved.iter().enumerate() {
+            if unlisted(saved) && !state.launch_order.contains(saved) {
+                order.insert(index.min(order.len()), SeedEntry::Saved(saved.clone()));
+            }
         }
     } else {
         state.saved.retain(|id| listed.contains(id.as_str()));
     }
     SeedPlan { state, settle_now, steps, order, keep_listed: !launching }
+}
+
+/// The section id of a merged entry.
+fn seed_entry_id<'a>(entry: &'a SeedEntry, live: &'a [SeedSection]) -> &'a str {
+    match entry {
+        SeedEntry::Live(index) => live[*index].id.as_str(),
+        SeedEntry::Saved(id) => id.as_str(),
+    }
 }
 
 /// Whether a launch shows the sidebar now: not launching, no saved rows stand in, or the shown list has

@@ -229,6 +229,46 @@ fn another_machine_gets_placeholders_only_at_launch() {
 }
 
 #[test]
+fn a_relaunch_shows_no_placeholder_bars() {
+    // Saved with rows: a machine section saved with nothing stays as saved until its live rows come.
+    let plan = seed_merge(
+        saved(&["local"]),
+        &[local("local", true), remote("m", "connecting", true)],
+        true,
+        &none(),
+        &none(),
+    );
+    assert_eq!(plan.steps[1], SeedStep { reset_grace: false, fill: Fill::Live });
+    let plan = seed_merge(plan.state, &[remote("m", "connecting", true)], true, &none(), &none());
+    assert_eq!(plan.steps[0].fill, Fill::Live, "still none on a later merge of the same launch");
+}
+
+#[test]
+fn an_unlisted_saved_section_keeps_its_band_when_the_one_above_goes_live() {
+    // Saved: machine m, then pinned, then this Mac. m connects first; pinned is not listed yet.
+    let state = saved(&["m", "pinned", "local"]);
+    let plan = seed_merge(
+        state,
+        &[remote("m", "connected", false), local("local", true)],
+        true,
+        &none(),
+        &none(),
+    );
+    assert_eq!(plan.state.saved, ["pinned", "local"], "m spent its saved rows");
+    assert_eq!(
+        plan.order,
+        [SeedEntry::Live(0), SeedEntry::Saved("pinned".into()), SeedEntry::Live(1)],
+        "pinned stays below m, not at its spent index 0"
+    );
+    let plan = seed_merge(plan.state, &[local("local", true)], true, &none(), &none());
+    assert_eq!(
+        plan.order,
+        [SeedEntry::Saved("pinned".into()), SeedEntry::Live(0)],
+        "m gone from the live list: pinned still above this Mac"
+    );
+}
+
+#[test]
 fn a_failed_machine_ends_its_placeholders() {
     let failed = BTreeSet::from(["m".to_owned()]);
     let plan = seed_merge(
@@ -429,7 +469,20 @@ fn the_json_channel_answers_each_rule() {
         "live": [{ "id": "m", "machine": { "id": "m", "status": "connecting" } }],
     }));
     assert_eq!(seed["order"], json!([{ "saved": "pinned" }, { "live": 0 }]));
-    assert_eq!(seed["steps"], json!([{ "reset_grace": false, "fill": "placeholders_if_allowed" }]));
+    assert_eq!(
+        seed["steps"],
+        json!([{ "reset_grace": false, "fill": "live" }]),
+        "a relaunch: no bars"
+    );
+    assert_eq!(seed["state"]["launch_order"], json!(["pinned"]));
+    let fresh = answer(json!({
+        "rule": "seed_merge", "launching": true,
+        "live": [{ "id": "m", "machine": { "id": "m", "status": "connecting" } }],
+    }));
+    assert_eq!(
+        fresh["steps"],
+        json!([{ "reset_grace": false, "fill": "placeholders_if_allowed" }])
+    );
     let fold = answer(json!({ "rule": "fold_add", "group": "g", "collapsed": true }));
     assert_eq!(fold["serial"], json!(1));
     let echo =

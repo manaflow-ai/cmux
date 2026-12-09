@@ -12,7 +12,9 @@ nonisolated enum RustSidebarRules {
     struct Due: Decodable { var id: String; var group: String }
     struct SeedMachine: Encodable { var id: String; var local: Bool; var status: String; var needs_attention: Bool }
     struct SeedSection: Encodable { var id: String; var machine: SeedMachine?; var has_workspaces: Bool }
-    struct SeedState: Codable, Equatable, Sendable { var saved: [String] = []; var settled = false; var suppressed: [String] = [] }
+    struct SeedState: Codable, Equatable, Sendable {
+        var saved: [String] = []; var settled = false; var suppressed: [String] = []; var launch_order: [String] = []
+    }
     struct SeedStep: Decodable { var reset_grace: Bool; var fill: String }
     struct SeedEntry: Decodable { var live: Int?; var saved: String? }
     struct SeedPlan: Decodable { var state: SeedState; var settle_now: Bool; var steps: [SeedStep]; var order: [SeedEntry]; var keep_listed: Bool }
