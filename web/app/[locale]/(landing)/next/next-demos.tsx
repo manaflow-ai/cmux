@@ -1,5 +1,5 @@
 import { withNextEditionName } from "@/app/lib/next-edition";
-import { DemoChapters } from "./demo-chapters";
+import { DemoChapters, type Keycap } from "./demo-chapters";
 import { DesktopStage } from "./desktop-stage";
 import { StageWindows, type StageWindow } from "./stage-windows";
 
@@ -33,14 +33,23 @@ const WALLPAPERS = {
 // When each feature of the first demo is on screen in demo.mp4 (31 s): the
 // New Tab composer, the ⌘D / ⇧⌘D splits, Codex in a terminal, the model
 // picker, the Chrome extensions page, then browsing while the agent answers.
-const SPLIT_CHAPTERS = [
-  { key: "ask", at: 0 },
-  { key: "split", at: 2.5 },
+const CMD: Keycap = { symbol: "⌘", name: "command" };
+const SHIFT: Keycap = { symbol: "⇧", name: "shift" };
+const SPLIT_CHAPTERS: { key: string; at: number; shortcuts?: Keycap[][] }[] = [
+  { key: "ask", at: 0, shortcuts: [[CMD, { symbol: "T" }]] },
+  {
+    key: "split",
+    at: 2.5,
+    shortcuts: [
+      [CMD, { symbol: "D" }],
+      [SHIFT, CMD, { symbol: "D" }],
+    ],
+  },
   { key: "terminal", at: 6 },
   { key: "models", at: 10 },
   { key: "extensions", at: 16 },
   { key: "keepGoing", at: 24 },
-] as const;
+];
 
 // One recording fills the 920x540 window space; two share it, Computer Use
 // in the top-left corner and Browser Use in the bottom-right.
@@ -104,7 +113,7 @@ export function NextDemos({ copy }: { copy: NextDemosCopy }) {
       <DemoChapters
         title={split.title}
         body={split.body}
-        chapters={SPLIT_CHAPTERS.map(({ key, at }) => ({ key, at, ...split.points[key] }))}
+        chapters={SPLIT_CHAPTERS.map((chapter) => ({ ...chapter, ...split.points[chapter.key] }))}
       >
         <DesktopStage
           wallpaper={WALLPAPERS.split[0]}
