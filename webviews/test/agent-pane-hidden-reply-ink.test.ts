@@ -78,7 +78,11 @@ await requireBrowserLane("agent-pane-hidden-reply-ink.test.ts", async () => {
     );
   };
   const chunk = (text: string) =>
-    hear("in", "agent_message_chunk", update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
+    hear(
+      "in",
+      "agent_message_chunk",
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }),
+    );
   const call = (id: string) =>
     hear(
       "in",
@@ -161,7 +165,12 @@ await requireBrowserLane("agent-pane-hidden-reply-ink.test.ts", async () => {
         if (!frozen) return;
         for (const animation of document.getAnimations()) if (animation.playState !== "paused") animation.pause();
       };
-      new MutationObserver(hold).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+      new MutationObserver(hold).observe(document, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+      });
       (window as unknown as { inkFreeze: (on: boolean) => void }).inkFreeze = (on) => {
         frozen = on;
         hold();
@@ -260,7 +269,9 @@ await requireBrowserLane("agent-pane-hidden-reply-ink.test.ts", async () => {
     await page.addInitScript(`window.readInk = ${readInk.toString()}`);
     const { port } = vite!.httpServer!.address() as { port: number };
     const endpoint = `ws://127.0.0.1:${daemon!.port}/`;
-    await page.goto(`http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${PAPERCUT_CHAT}`);
+    await page.goto(
+      `http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${PAPERCUT_CHAT}`,
+    );
     await page.getByText("Answer 12:", { exact: false }).waitFor({ timeout: 120_000 });
     await pause(1500);
     return page;
