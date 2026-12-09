@@ -32,6 +32,8 @@ Behaviour per prompt text:
   "steps"      -> a finished tool call every 150 ms until session/cancel (see FAKE_STEPS_IN)
   "work-for: S" -> a finished tool call each second for S seconds of wall clock, titled "tick N at
                  <unix ms>", then "worked S s" and end_turn; a session/cancel ends it cancelled
+  "edit-for: S <path>" -> each second for S seconds an edit tool call appends "edit N" to <path>
+                 and a chunk says "edited N;"; then "edited N lines" and end_turn
   "tool-then-cancel: <p>" -> a running tool call tc-1 until a write to FIFO <p>, its result, then
                  as "until-cancel" (a turn a move may stop between its tool calls)
   "elapsed-tour:" -> a finished shell, a shell gone on in the background, then a shell
@@ -2299,6 +2301,32 @@ def handle_prompt(rid, params):
                 os.close(fd)
             time.sleep(0.13)
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "stepped"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    # "edit-for: S PATH" is a turn that edits a file on this machine for S seconds: each second an
+    # edit tool call appends "edit N" to PATH and a reply chunk says so; then "edited N lines" and
+    # end_turn. A reader checks the streamed records against the file (remote-host-matrix.py).
+    if text.startswith("edit-for:"):
+        seconds, path = text.split(":", 1)[1].strip().split(" ", 1)
+        deadline, n = time.monotonic() + float(seconds), 0
+        while time.monotonic() < deadline:
+            with lock:
+                was_cancelled = sid in cancelled
+                cancelled.discard(sid)
+            if was_cancelled:
+                send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
+                return
+            call = f"edit-{os.getpid()}-{n}"
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": call, "title": f"edit {n}",
+                         "kind": "edit", "status": "in_progress", "locations": [{"path": path}]})
+            with open(path, "a") as f:
+                f.write(f"edit {n}\n")
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "completed",
+                         "rawOutput": f"edit {n}"})
+            update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"edited {n};"}})
+            n += 1
+            time.sleep(max(0.0, min(1.0, deadline - time.monotonic())))
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"edited {n} lines"}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
     # "work-for: S" is a task that takes S seconds of wall clock (RFD 0135's lid-close gate): one

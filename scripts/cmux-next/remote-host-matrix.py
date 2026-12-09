@@ -624,6 +624,187 @@ def wait_ssh_back(host, t0: float, limit=900.0) -> float:
     raise TimeoutError(f"host not back after {limit}s")
 
 
+# ---------------------------------------------------------------- a chat on the host's acpmux, as the app runs it
+
+FAKE_AGENT = HERE.parent.parent / "cmux-tui" / "crates" / "acpmux" / "tests" / "fake_agent.py"
+
+
+class Chat:
+    """One agent tab on the host, read as the Mac app reads it: agent-session-attach over the link's socket,
+    live `agent-session-record` pushes, and `after_seq` pages after a break."""
+
+    def __init__(self, sock: str, surface: int):
+        self.sock, self.surface = sock, surface
+        self.records: dict[int, dict] = {}
+        self.live = 0
+        self.a: Conn | None = None
+
+    def _take(self, events):
+        for r in events:
+            if isinstance(r, dict) and isinstance(r.get("seq"), int):
+                self.records[r["seq"]] = r
+
+    def attach(self):
+        """Attach (again) from the newest seq held, and page until the log has no more."""
+        if self.a:
+            self.a.close()
+        self.a = handshake(self.sock)
+        req = {"cmd": "agent-session-attach", "surface": self.surface, "limit": 500}
+        if self.records:
+            req["after_seq"] = max(self.records)
+        page = self.a.req(req, 60)
+        self._take(page.get("events", []))
+        while page.get("hasMore"):
+            page = self.a.req({"cmd": "agent-session-events", "surface": self.surface,
+                               "after_seq": max(self.records), "limit": 500}, 60)
+            self._take(page.get("events", []))
+
+    def prompt(self, text: str) -> dict:
+        return self.a.req({"cmd": "agent-session-prompt", "surface": self.surface,
+                           "prompt_id": f"rsm-{secrets.token_hex(4)}", "text": text}, 60)
+
+    def pump(self, done, timeout: float) -> bool:
+        """Read live records until done(self) or the timeout; an ended attachment raises EOFError."""
+        deadline = mono() + timeout
+        while not done(self) and mono() < deadline:
+            try:
+                m = self.a.event(min(1.0, deadline - mono()))
+            except (socket.timeout, TimeoutError):
+                continue
+            if m.get("event") == "agent-session-record" and m.get("surface") == self.surface:
+                self.live += 1
+                self._take([m.get("record")])
+            elif m.get("event") == "agent-session-closed" and m.get("surface") == self.surface:
+                raise EOFError(f"attachment closed: {m.get('reason')}")
+        return done(self)
+
+    def text(self, after: int = 0) -> str:
+        return "\n".join(json.dumps(self.records[s]) for s in sorted(self.records) if s > after)
+
+    def close(self):
+        if self.a:
+            self.a.close()
+
+
+def turn_report(chat: Chat, after: int, file_text: str) -> tuple[bool, str]:
+    """A turn of "edit-for:" is complete when it ended, every edit's reply chunk and finished tool call is in the
+    log, and the host file has exactly those edits."""
+    text = chat.text(after)
+    total = re.search(r"edited (\d+) lines", text)
+    n = int(total.group(1)) if total else -1
+    chunks = {int(x) for x in re.findall(r"edited (\d+);", text)}
+    calls = {int(x) for ln in text.splitlines() if "completed" in ln for x in re.findall(r"edit-\d+-(\d+)", ln)}
+    lines = re.findall(r"^edit (\d+)$", file_text, re.M)
+    seqs = sorted(s for s in chat.records if s > after)
+    gaps = sum(1 for a, b in zip(seqs, seqs[1:]) if b != a + 1)
+    ended = "end_turn" in text or total is not None
+    ok = ended and n > 0 and chunks == set(range(n)) and calls == set(range(n)) and lines == [str(i) for i in range(n)]
+    return ok, (f"turn {'ended' if ended else 'NOT ended'} with {n} edits; reply chunks {len(chunks)}/{n}; "
+                f"finished edit calls {len(calls)}/{n}; host file {len(lines)} lines {'match' if lines == [str(i) for i in range(n)] else 'DIFFER'}; "
+                f"records {len(seqs)} (seq {seqs[0] if seqs else '-'}..{seqs[-1] if seqs else '-'}, {gaps} gap(s)); {chat.live} live")
+
+
+def chat_lane(args, host: Host, res: Results, link: "Link", term: "Terminal", scratch_abs: str, rb_sh: str):
+    """The agent chat on the host through the daemon path the Mac app uses (new-conversation-tab on this
+    host's registry, agent-session-trust/start/attach/prompt), with the repo's fake ACP agent: no credentials,
+    no model. One turn edits a file on the host; the carrier dies mid-turn; then the client dies mid-turn."""
+    chat_dir = f"{scratch_abs}/chat"
+    host.sh(f'mkdir -p "{chat_dir}/work" && : > "{chat_dir}/edits.txt" && : > "{chat_dir}/edits2.txt"')
+    host.put(Path(args.fake_agent), f"{chat_dir}/fake_agent.py")
+    # acpmux of the daemon the link started lives in the host's default home (the link passes no environment):
+    # keep what was there, refuse to touch a running agent daemon, restore everything in cleanup.
+    code, out = host.sh(f'''py=$(command -v {shlex.quote(args.host_python)}) || exit 3
+h="$HOME/.acpmux"; [ -e "$h" ] && echo existed=1 || echo existed=0
+if [ -S "$h/acpmux.sock" ] && "$py" -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])' "$h/acpmux.sock" 2>/dev/null; then echo live=1; exit 0; fi
+[ -e "$h/config.json" ] && cp -p "$h/config.json" "{chat_dir}/config.json.before"
+mkdir -p "$h" && chmod 700 "$h"
+printf '{{"harnesses":{{"fake":{{"argv":["env","FAKE_NO_MODES=1","%s","%s"],"family":"fake"}}}},"defaultHarness":"fake"}}' "$py" "{chat_dir}/fake_agent.py" > "$h/config.json"
+chmod 600 "$h/config.json"; echo py=$py''')
+    if "live=1" in out:
+        res.add("SKIP", "chat-*", "an agent daemon already runs in the host's default acpmux home; not touched")
+        return
+    if code:
+        res.add("FAIL", "chat-setup", f"exit {code}: {out.strip()[-200:]}")
+        return
+    args.chat_restore = {"existed": "existed=1" in out, "dir": chat_dir}
+    work = f"{chat_dir}/work"
+    path1, path2 = f"{chat_dir}/edits.txt", f"{chat_dir}/edits2.txt"
+    read_file = lambda p: host.sh(f'cat "{p}"')[1]
+    ended = lambda after: (lambda ch: bool(re.search(r"edited \d+ lines", ch.text(after))))
+
+    # 1. Start the chat and run one streamed turn that edits a host file; the carrier dies 4 s into it.
+    try:
+        c = handshake(link.sock)
+        ident = c.req({"cmd": "identify"})
+        caps = set(ident.get("capabilities") or [])
+        c.req({"cmd": "new-workspace", "name": "remote-host-matrix-chat"})
+        tab = c.req({"cmd": "new-conversation-tab", "agent_session": {"host": "registry:" + ident["session_id"]}})["surface"]
+        trust = c.req({"cmd": "agent-session-trust", "surface": tab, "cwd": work, "level": "trusted"})
+        t0 = mono()
+        started = c.req({"cmd": "agent-session-start", "surface": tab, "cwd": work, "harness": "fake"}, 120)
+        start_s = mono() - t0
+        c.close()
+        chat = Chat(link.sock, tab)
+        chat.attach()
+        chat.prompt(f"edit-for: 12 {path1}")  # on the attached connection, as the app sends it
+        streamed = chat.pump(lambda ch: ch.live >= 6, 15)
+        res.add("PASS" if streamed else "FAIL", "chat-start+stream",
+                f"tab {tab}, session {str(started.get('session'))[:16]}, started in {start_s:.2f}s; trust {str(trust)[:60]}; "
+                f"{chat.live} records streamed live in the first seconds; attach-v1 {'agent-session-attach-v1' in caps}")
+    except Exception as e:
+        res.add("FAIL", "chat-start+stream", str(e)[:300])
+        return
+    try:
+        killed = link.drop()
+        dt = time_to_usable(link, term, "RSM-CHATDROP")
+        live0, note = chat.live, "the attachment stayed open across the drop"
+        try:
+            chat.pump(lambda ch: ch.live >= live0 + 2, 5)
+        except (EOFError, OSError) as e:
+            note = f"the attachment ended at the drop ({str(e)[:50]}), attached again after_seq"
+            chat.attach()
+        chat.pump(ended(0), 60)
+        ok, ev = turn_report(chat, 0, read_file(path1))
+        res.add("PASS" if ok else "FAIL", "chat-carrier-drop-mid-turn",
+                f"killed ssh {killed} mid-turn (12 s turn); terminal usable {dt:.2f}s later; {note}; {ev}")
+    except Exception as e:
+        res.add("FAIL", "chat-carrier-drop-mid-turn", str(e)[:300])
+    # 2. The client (the app) dies mid-turn and starts again: the tab, its chat and the turn are still there.
+    try:
+        mark = max(chat.records) if chat.records else 0
+        live0 = chat.live
+        chat.prompt(f"edit-for: 8 {path2}")
+        chat.pump(lambda ch: ch.live >= live0 + 4, 15)
+        chat.close()
+        link.stop(signal.SIGKILL)
+        link.start(install=False)
+        dt = time_to_usable(link, term, "RSM-CHATRESTART")
+        chat2 = Chat(link.sock, tab)
+        chat2.records = {s: r for s, r in chat.records.items() if s <= mark}
+        chat2.attach()
+        chat2.pump(ended(mark), 60)
+        ok, ev = turn_report(chat2, mark, read_file(path2))
+        whole = Chat(link.sock, tab)
+        whole.attach()
+        kept = len(whole.records) >= len(chat2.records) and re.search(r"edited 0;", whole.text()) is not None
+        whole.close()
+        chat2.close()
+        res.add("PASS" if ok and kept else "FAIL", "chat-client-restart",
+                f"client killed 2 s into an 8 s turn, started again, usable {dt:.2f}s later; {ev}; "
+                f"full transcript from seq 0 after restart: {len(whole.records)} records, first turn {'kept' if kept else 'LOST'}")
+    except Exception as e:
+        res.add("FAIL", "chat-client-restart", str(e)[:300])
+
+
+def chat_restore(args, host: Host, rb_sh: str):
+    r = getattr(args, "chat_restore", None)
+    if not r:
+        return
+    host.sh(f'''h="$HOME/.acpmux"; env -u ACPMUX_HOME "{rb_sh}" acp daemon shutdown --end-agents >/dev/null 2>&1
+if [ -e "{r['dir']}/config.json.before" ]; then cp -p "{r['dir']}/config.json.before" "$h/config.json"; else rm -f "$h/config.json"; fi
+{'' if r['existed'] else 'case "$h" in */.acpmux) rm -rf "$h" ;; esac'}''')
+
+
 # ---------------------------------------------------------------- the POSIX (macOS, Linux) host matrix
 
 def posix_matrix(args, host: Host, res: Results, workdir: Path):
@@ -738,6 +919,15 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
     except Exception as e:
         res.add("FAIL", "forward-latency-1k", str(e)[:300])
     c.close()
+
+    # 4b. The agent chat lane: a turn that edits a host file, through a carrier drop and a client restart.
+    if args.chat:
+        chat_lane(args, host, res, link, t1, scratch.replace("$HOME", home), rb_sh)
+        if args.chat_only:
+            link.stop()
+            return
+    else:
+        res.add("SKIP", "chat-*", "--no-chat")
 
     def survivors(tag: str) -> str:
         out = t1.run("echo RSM-PID-$$", re.compile(r"RSM-PID-(\d+)"))
@@ -1115,6 +1305,7 @@ def cleanup(args, host: Host):
     rb = args.remote_binary or "$HOME/.local/bin/cmux-tui"
     rb = rb.replace("~/", "$HOME/", 1) if rb.startswith("~/") else rb
     sc = args.host_scratch
+    chat_restore(args, host, rb)
     host.sh(f'ACPMUX_HOME="{sc}/acpmux" "{rb}" acp daemon shutdown --end-agents >/dev/null 2>&1; '
             f'"{rb}" --session {shlex.quote(args.session)} daemon stop --end-terminals --force >/dev/null 2>&1; '
             f'"{rb}" remote-stop --session {shlex.quote(args.session)} >/dev/null 2>&1; '
@@ -1138,6 +1329,10 @@ def main() -> int:
     ap.add_argument("--reboot", action="store_true", help="reboot the host (passwordless sudo; disposable hosts only)")
     ap.add_argument("--offline-seconds", type=int, default=30)
     ap.add_argument("--doctor", action="store_true")
+    ap.add_argument("--no-chat", dest="chat", action="store_false",
+                    help="skip the chat lane (it writes a fake-agent harness into the host's ~/.acpmux, restored after)")
+    ap.add_argument("--fake-agent", default=str(FAKE_AGENT), help="the repo's fake ACP agent (cmux-tui/crates/acpmux/tests/fake_agent.py)")
+    ap.add_argument("--chat-only", action="store_true", help="connect, terminal, forward and the chat lane; no recovery rows")
     ap.add_argument("--windows-binary")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--json")
