@@ -284,6 +284,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_runner_set.py
 
+      - name: Validate every web OTA signing env carries the ML-DSA-87 partner key
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_web_ota_pq_key_wired.py
+
       - name: Validate no Linux runs-on starts reading a variable
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_linux_runs_on_no_variable.py
@@ -937,6 +941,10 @@ jobs:
       - name: Validate workflow_run triggers name workflows that exist
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_run_sources.py
+
+      - name: Validate the base-red fix approval qualifier
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_base_red_fix_qualifier.py
 
       - name: Validate the CLA quota re-run janitor
         if: ${{ matrix.group == 'ci' }}

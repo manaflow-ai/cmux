@@ -142,7 +142,11 @@ export function SiteHeader({
               <div className="ml-auto flex min-w-0 items-center justify-end gap-3 min-[940px]:ml-0">
                 <GitHubStarsBadge />
                 <div className="hidden min-[940px]:block">
-                  <DownloadButton size="sm" location="navbar" />
+                  <DownloadButton
+                    size="sm"
+                    location="navbar"
+                    macHref={edition === "next" ? CMUX_NEXT_DOWNLOAD_PATH : undefined}
+                  />
                 </div>
                 <ThemeToggle />
                 <MobileDrawerToggle
