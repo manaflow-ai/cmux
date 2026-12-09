@@ -157,7 +157,7 @@ describe("team private network regression", () => {
   test("enrollment attaches once and returns home then team networks", async () => {
     const attaches: string[] = [];
     const gateway = baseGateway({ creates: [], attaches });
-    const result = await Effect.runPromise(enrollVmTunnel({ userId: "user-1", provider: "freestyle", deviceId: "device-1", deviceFingerprint: "device-1", tunnelPurpose: "browser", clientPublicKey: CLIENT_KEY, teamIds: ["team-1"] }).pipe(Effect.provide(Layer.mergeAll(Layer.succeed(VmRepository, enrollmentRepo()), Layer.succeed(VmProviderGateway, gateway)))));
+    const result = await Effect.runPromise(enrollVmTunnel({ userId: "user-1", provider: "freestyle", deviceId: "device-1", deviceFingerprint: "device-1", tunnelPurpose: "browser", clientPublicKey: CLIENT_KEY, teamIds: ["team-1"], teamIdsComplete: true }).pipe(Effect.provide(Layer.mergeAll(Layer.succeed(VmRepository, enrollmentRepo()), Layer.succeed(VmProviderGateway, gateway)))));
     expect(attaches).toEqual([teamNetwork.id]);
     expect(result.networks[0]?.scope).toBe("user");
     expect(result.networks[1]).toMatchObject({ scope: "team", cidr: teamNetwork.cidr });
