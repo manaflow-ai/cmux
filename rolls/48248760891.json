@@ -1,0 +1,525 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48248760891",
+  "recorded_at": "2026-12-09T07:22:12Z",
+  "reason": "cmux-tui 85fe42570717 changes the image's cmux-tui (pinned c539a92c3c2e)",
+  "dry_run": false,
+  "cmux_tui": "85fe42570717958fe108ce955a2f7b87dc37850a",
+  "fixes": [
+    {
+      "sha": "85fe42570717958fe108ce955a2f7b87dc37850a",
+      "mergedAt": "2026-12-08T21:46:51-08:00",
+      "subject": "cmux-tui: the daemon's own checkpoints store no session state, so a session of any size seals its journal (#77984)"
+    },
+    {
+      "sha": "859b5b737b7b2c1ff1504e2f911695792310b780",
+      "mergedAt": "2026-12-09T05:45:01Z",
+      "subject": "acpmux: swap to an update's build while the owner app is gone (#77719)"
+    },
+    {
+      "sha": "7f35bf1f9860205be82ce5c404db6e167caad574",
+      "mergedAt": "2026-12-09T05:29:59Z",
+      "subject": "acpmux: a slow peer's silence budget is kept for an hour, so its link stops dropping each few minutes (#71936)"
+    },
+    {
+      "sha": "780edea00d174c66679ecaa122592e8ec6cddc7d",
+      "mergedAt": "2026-12-08T21:21:45-08:00",
+      "subject": "fix(home-rules): default effort list follows the first model (#78096)"
+    },
+    {
+      "sha": "7550bfed342ed8d5cf16fdaaa5991828e4b1ecaf",
+      "mergedAt": "2026-12-09T05:10:24Z",
+      "subject": "Test promote and Bring Back end to end (RFD 0206 option 3, step 6) (#77334)"
+    },
+    {
+      "sha": "d37a5c4f82b835462007a8cc4ae6a47d44b64a43",
+      "mergedAt": "2026-12-08T20:44:23-08:00",
+      "subject": "cmux-tui: a checkpoint over the terminal limit is refused before its snapshot is built, and said once (#77067)"
+    },
+    {
+      "sha": "d2e8761150190b45c6c0075302f7e844a950090e",
+      "mergedAt": "2026-12-09T04:36:36Z",
+      "subject": "fix(acpmux): hold a bridged chat to its weekly-limit reset and send the 429 line once (#77896)"
+    },
+    {
+      "sha": "1481deace3682c8a89eba20a88cf9f14c25587c4",
+      "mergedAt": "2026-12-08T20:33:58-08:00",
+      "subject": "fix(tui): a terminal that ends journals its own workspace's change, not the whole session (#77940)"
+    },
+    {
+      "sha": "bd07eaf92743f411a47966420ad583568c8549b6",
+      "mergedAt": "2026-12-09T04:32:21Z",
+      "subject": "acpmux: the Cloud v2 bridge is never a new chat's default harness (#77951)"
+    },
+    {
+      "sha": "3a2707f541a0abfc5b6e1d98ac7c87e1493687f9",
+      "mergedAt": "2026-12-08T20:03:53-08:00",
+      "subject": "Chat on a session another app runs: no viewer banner; a reply waits instead of asking (#77823)"
+    },
+    {
+      "sha": "16bd1d35c0c9dbb782f31b29e602b59ad74948c3",
+      "mergedAt": "2026-12-09T03:50:33Z",
+      "subject": "Bound acpmux event reads and compact listing latency (#76394)"
+    },
+    {
+      "sha": "7f3725869113deef1578094060d39c5211142d9e",
+      "mergedAt": "2026-12-09T03:41:35Z",
+      "subject": "cmux github login: dispatch the verb usage lists again, and report the sync state (#77978)"
+    },
+    {
+      "sha": "069b75b67fa6699c265fbdd9932140d30b75eba1",
+      "mergedAt": "2026-12-09T03:31:01Z",
+      "subject": "acpmux admission: per-host lanes.hold_saturated turns the saturated over-cap hold on for one machine (#77878)"
+    },
+    {
+      "sha": "e13238c0973e2ff8d40562f1b4596890e7b278fc",
+      "mergedAt": "2026-12-09T03:30:48Z",
+      "subject": "Panic ratchet base red: read SHA-1's schedule and the mux lane prefix without indexing (#77959)"
+    },
+    {
+      "sha": "bb4890dc54652734d1f86566e99b35a24fd1afa6",
+      "mergedAt": "2026-12-09T03:26:46Z",
+      "subject": "cmux link seed promote --status: show the promote row and next steps (RFD 0206 step 5) (#77289)"
+    },
+    {
+      "sha": "9fdb122c28932282ed15c2a9f09f9b73244eb426",
+      "mergedAt": "2026-12-09T03:22:31Z",
+      "subject": "wire lockstep: name the Cloud v1 methods #76577 retired as known gaps (#77960)"
+    },
+    {
+      "sha": "baa5e40eb9bf1cfd8d341c8bc19c497eea2f7176",
+      "mergedAt": "2026-12-09T02:59:59Z",
+      "subject": "cmux-app-host: regenerate generated files and merged schema (app platform base red) (#77915)"
+    },
+    {
+      "sha": "30b267169aa33edf01ea0f6f9904250a1bbaa253",
+      "mergedAt": "2026-12-08T18:51:06-08:00",
+      "subject": "[daemon-writes/window-record-checked-index] cmux-tui: a window record's snapshot and change are written by checked access (#77967)"
+    },
+    {
+      "sha": "3e557533b22858a5aa0bc96f7e5e90b885545b04",
+      "mergedAt": "2026-12-09T02:37:29Z",
+      "subject": "WIP: automatic checkpoint (SessionEnd) (#55171)"
+    },
+    {
+      "sha": "8801e8e35161df2acb285596a53de384a969ca34",
+      "mergedAt": "2026-12-09T02:29:59Z",
+      "subject": "tailnet move job: run every tailnet node as a process, no docker (#77213)"
+    },
+    {
+      "sha": "db0a7639e6b7a557ae65cf35740de5f090c3b7a8",
+      "mergedAt": "2026-12-09T02:28:35Z",
+      "subject": "acpmux gh-read: one deadline for the whole read, and exit when its caller is gone (#77624)"
+    },
+    {
+      "sha": "0ae51f37ea3fb5a30492c7561bc7e7106d57c30d",
+      "mergedAt": "2026-12-08T18:28:22-08:00",
+      "subject": "sidebar: a pinned group can be dropped between two pinned workspaces (#77881)"
+    },
+    {
+      "sha": "9d5867b743ad0fe31c6dc9c3aea55f7b91512e3f",
+      "mergedAt": "2026-12-08T18:22:19-08:00",
+      "subject": "sidebar: a row dragged back to its place at a group's end stays there; the last member gives way at its midpoint (#77902)"
+    },
+    {
+      "sha": "ead5287b463b58150b8f616f85fb1642153853d7",
+      "mergedAt": "2026-12-08T17:35:07-08:00",
+      "subject": "Chief: a link card's URL reaches the Chief's log and turn (#77863)"
+    },
+    {
+      "sha": "94c189a2a6438018eba4af9d344a620465d8f374",
+      "mergedAt": "2026-12-08T17:19:31-08:00",
+      "subject": "perf cut 3: less work on every sidebar scroll tick, new tabs that stay cheap in a large session, terminals that resize in their pane's frame, a far workspace switch that jumps (#77312)"
+    },
+    {
+      "sha": "818257716604e8b695e7456ef3d51a0bce3a696b",
+      "mergedAt": "2026-12-09T01:15:57Z",
+      "subject": "acpmux: one daemon restart at a time across processes (daemon_skew) (#71260)"
+    },
+    {
+      "sha": "c72d519565666d27c31926c006f5d44cb9498873",
+      "mergedAt": "2026-12-08T16:56:54-08:00",
+      "subject": "acpmux census: activeOnly reads the chats a census counts, not every idle chat (11.4 MB → ~0.4 MB a read) (#77699)"
+    },
+    {
+      "sha": "5397fae05dbe0899c7d7e168834db0aabf74d4c2",
+      "mergedAt": "2026-12-09T00:14:09Z",
+      "subject": "cmux move: --to cloud and --to here run on Cloud v2 (#77516)"
+    },
+    {
+      "sha": "d0649b5917df405c79dfd067187326a9fe72f660",
+      "mergedAt": "2026-12-09T00:14:06Z",
+      "subject": "acpmux: a restart's recovery folds a chat's log with its permissions lock free (#76443)"
+    },
+    {
+      "sha": "443bae1ebf293cc5b4312af1d09294ec3cf1e94d",
+      "mergedAt": "2026-12-09T00:06:02Z",
+      "subject": "rust workspaces base red: window_rules_swift_out test drops a needless serde_json:: qualification (#77754)"
+    },
+    {
+      "sha": "d7cfdb69d99924e328d77058bd1f66882a0b0e2f",
+      "mergedAt": "2026-12-08T15:55:20-08:00",
+      "subject": "feat(chief): remove chief pet, drop ctrl-opt-cmd-b default, and clean up chief settings (#77774)"
+    },
+    {
+      "sha": "6baad47e13890b91e8a0c74a521fe43cd55c69fe",
+      "mergedAt": "2026-12-08T23:38:27Z",
+      "subject": "cmux ui goto: open any screen by name; looks shoot the change's screen, not Chief's intro (#77489)"
+    },
+    {
+      "sha": "6224c68fb08661763a2e8292e8bac2ded6e3dc93",
+      "mergedAt": "2026-12-08T23:37:43Z",
+      "subject": "ci: fix feat-cmux-next base reds (acpmux test shards, egress_seeded, bash 3.2 skips) (#74183)"
+    },
+    {
+      "sha": "88f8cd06774117e7abf638b3de255ad428c5ee7c",
+      "mergedAt": "2026-12-08T23:30:44Z",
+      "subject": "Deduplicate terminal client C ABI resource requests (#76450)"
+    },
+    {
+      "sha": "2420195a4afe9e090adaa110f6a77655285600e9",
+      "mergedAt": "2026-12-08T14:16:29-08:00",
+      "subject": "acpmux-sandbox: follow the workspace lints the new crate opted into (clippy -D warnings) (#77691)"
+    },
+    {
+      "sha": "e2c45b08e9de0d2feef41c70931d65cfd915762e",
+      "mergedAt": "2026-12-08T21:41:14Z",
+      "subject": "acpmux: bound the gh spawns that revalidate kept reads to 24 a minute (#77422)"
+    },
+    {
+      "sha": "b059d75d761b77edd94a33041ec5980e9a54130b",
+      "mergedAt": "2026-12-08T21:37:01Z",
+      "subject": "acpmux: serve a dead lane-gh broker.sock over the carrier (laneGhFallback) (#71250)"
+    },
+    {
+      "sha": "05eb0143167358baae7e55b0715ae464194255fe",
+      "mergedAt": "2026-12-08T21:17:57Z",
+      "subject": "acpmux: a stopped chat stays stopped (no notice, view or warm reopens it) (#76560)"
+    },
+    {
+      "sha": "eeb08d528961401614e31ad12b740261722c14c6",
+      "mergedAt": "2026-12-08T21:03:47Z",
+      "subject": "acpmux: a zombie owner is gone; the socket stays bound through a restart (RFD 0082 path 8) (#77584)"
+    },
+    {
+      "sha": "5d691b09ecc821c0db7f1b999a6773a6c1cb21f7",
+      "mergedAt": "2026-12-08T12:40:58-08:00",
+      "subject": "Remote browser host: rb.page carries the page's own background color (html, body, theme-color) (#76292)"
+    },
+    {
+      "sha": "bb2f5c2bf68951004f2a4ac965da5fb4876846ef",
+      "mergedAt": "2026-12-08T12:28:19-08:00",
+      "subject": "acpmux: delete the Cloud v1 leftovers #76577 left dead (clippy -D warnings) (#77258)"
+    },
+    {
+      "sha": "70f56631261f4294d6d0609f61cece8c91a13d48",
+      "mergedAt": "2026-12-08T12:10:51-08:00",
+      "subject": "cmux-window-rules: an interactive command (htop, vim) is a known program for the close (#76989)"
+    },
+    {
+      "sha": "906ffff50aa32f2c357643f592ae44555ed61cee",
+      "mergedAt": "2026-12-08T19:54:12Z",
+      "subject": "Report unreachable peers before new chat folder trust capability (#76721)"
+    },
+    {
+      "sha": "fa34ab47fd4a9b4bf36c68b1598d68fdec2d04de",
+      "mergedAt": "2026-12-08T19:33:55Z",
+      "subject": "fix(acpmux): one shared transcript listing instead of a stat per project folder per tracker (#77564)"
+    },
+    {
+      "sha": "2200a3a9dff0cae47df42795776ef0ed8f7f4504",
+      "mergedAt": "2026-12-08T11:31:29-08:00",
+      "subject": "acpmux: a Codex adapter launch asks the codex its profile names, so a Chief codex turn keeps cmux (base red) (#76345)"
+    },
+    {
+      "sha": "2fc8267ebac8b303b8a856ee2cd9db2547febde0",
+      "mergedAt": "2026-12-08T19:15:57Z",
+      "subject": "worktree care: walk each /tmp entry once, then answer from the walk memo (#77540)"
+    },
+    {
+      "sha": "d437b4cc809819af4ee029ca43a5429b037c16ff",
+      "mergedAt": "2026-12-08T18:15:59Z",
+      "subject": "screen-share-drop-gate: get root without a sudo password on the netem runner (#77266)"
+    },
+    {
+      "sha": "e3bf9f47848191da4249dc1536f65b54b77f7771",
+      "mergedAt": "2026-12-08T09:48:38-08:00",
+      "subject": "fix(acpmux): refuse a phone's queued prompt once its Full access ended (#77530)"
+    },
+    {
+      "sha": "fe237b746c24e7551d48f97d08bac10beb93aff6",
+      "mergedAt": "2026-12-08T17:11:27Z",
+      "subject": "Moves: lease on the already-moving stand, step timings, 300 s Bring Back deadline (shard-gated tests) (#77505)"
+    },
+    {
+      "sha": "3252e116d18f1bece0ea82041defe6c596712891",
+      "mergedAt": "2026-12-08T17:04:38Z",
+      "subject": "acpmux: a newer chats_window ask frees the asks it supersedes (#76848)"
+    },
+    {
+      "sha": "7bb89e727cc875f730c6571fdc42c65e42fec84e",
+      "mergedAt": "2026-12-08T17:00:19Z",
+      "subject": "cmux-tui spec inventory: clear the acpmux tests, simulation and clippy base reds (#77431)"
+    },
+    {
+      "sha": "80abd012bbb9f4df7a71bfd01430749cf62ef048",
+      "mergedAt": "2026-12-08T16:59:36Z",
+      "subject": "acpmux socket: every client resolves the short alias past sun_path (#77569)"
+    },
+    {
+      "sha": "80299798a43dcfcdd12422fff5ca6aeab14768e1",
+      "mergedAt": "2026-12-08T16:25:46Z",
+      "subject": "acpmux: remote-chain.sb denies Mach lookups without a report (sandboxed Claude start hang) (#75107)"
+    },
+    {
+      "sha": "310fcfe5e84663e57d687537609b71b66aad9f15",
+      "mergedAt": "2026-12-08T08:15:00-08:00",
+      "subject": "ci: preload Cargo sources from hash cache (#77279)"
+    },
+    {
+      "sha": "9c41593896ba381612ac10bef7180df379bd62cb",
+      "mergedAt": "2026-12-08T16:14:31Z",
+      "subject": "Scope GitHub broker access to individual VM-bound chats (#77197)"
+    },
+    {
+      "sha": "bb9c160af0d70965ff61ec6674412df916baae1f",
+      "mergedAt": "2026-12-08T15:35:08Z",
+      "subject": "cmux-chat-index: incremental_oracle seeds no longer overflow u64 (#77491)"
+    },
+    {
+      "sha": "37b04c96764d9c2295b25a251a326ecfa401f830",
+      "mergedAt": "2026-12-08T07:29:01-08:00",
+      "subject": "Stop a cmux link whose state dir is gone; acpmux reclaims the key lock from one (#77370)"
+    },
+    {
+      "sha": "83a6ee50b02c8920f289f547306ac5d63d2f25f2",
+      "mergedAt": "2026-12-08T15:19:26Z",
+      "subject": "Keep a promoted or candidate folder's store root alive (RFD 0206 option 3, step 4) (#77219)"
+    },
+    {
+      "sha": "c605d0f859e130436d04350fb824153a68ffd2dd",
+      "mergedAt": "2026-12-08T15:15:37Z",
+      "subject": "acpmux split, slice 2: layer map and upward-reference ratchet (RFD 0280) (#77377)"
+    },
+    {
+      "sha": "814f30e947d06e6e1b33d417d48392b8d057f334",
+      "mergedAt": "2026-12-08T07:13:12-08:00",
+      "subject": "feat(agent-pane): first-party security model and isolated generative UI action bridge (#77010)"
+    },
+    {
+      "sha": "d409a2a2477271a916cf9f651c92bfcbf0d822e1",
+      "mergedAt": "2026-12-08T15:10:00Z",
+      "subject": "Hands: pairing only for allowlisted accounts; hand out of CLI help (#77358)"
+    },
+    {
+      "sha": "b04c12da0586390ce3081691fc0bdf5d393c8825",
+      "mergedAt": "2026-12-08T06:56:05-08:00",
+      "subject": "fix(next resize keys): the column trade rule counts the gap at the strip's ends (Rust step) (#77518)"
+    },
+    {
+      "sha": "0b77d1867eb39cee33fede104f76af9aec524487",
+      "mergedAt": "2026-12-08T14:08:59Z",
+      "subject": "acpmux: an unattended fleet Mac resumes restored work in its home folder after a daemon restart (#77157)"
+    },
+    {
+      "sha": "091be6a1d99fe9f8272308dd918a31c8a1357127",
+      "mergedAt": "2026-12-08T14:08:52Z",
+      "subject": "acpmux: admission redirect skips peers lacking gh/wt (#77276)"
+    },
+    {
+      "sha": "8e16488cf7eff0ac714ac848d4797d622749618f",
+      "mergedAt": "2026-12-08T14:03:42Z",
+      "subject": "cmux-chat-index: search lines with memmem (21x; acpmux startup rescan CPU spin) (#76991)"
+    },
+    {
+      "sha": "b1062a5ac63cdb5ce92cca2d6b2a2117a3b445bb",
+      "mergedAt": "2026-12-08T06:03:28-08:00",
+      "subject": "nextest config: name the binary that holds two moved acpmux tests (#77270) (#77474)"
+    },
+    {
+      "sha": "fb157392e4814f4facb4c9b67db6237acc6626af",
+      "mergedAt": "2026-12-08T14:01:53Z",
+      "subject": "Keep the Cloud copy as the source: promoted record, seed promote [--undo], seed.promoted (RFD 0206 option 3, step 3) (#77201)"
+    },
+    {
+      "sha": "c03416fab4f7bb3402c5e1899604255cfb15c19a",
+      "mergedAt": "2026-12-08T13:55:49Z",
+      "subject": "cmux move: wait for the app's first Cloud machine list (#77415)"
+    },
+    {
+      "sha": "2bf435db453ce1901d8ca0074b641c98c91de844",
+      "mergedAt": "2026-12-08T13:50:54Z",
+      "subject": "Share terminal startup hooks across the app and daemon (#76683)"
+    },
+    {
+      "sha": "59e32795f3a724f360b7b6e689020b005c8933a1",
+      "mergedAt": "2026-12-08T13:27:39Z",
+      "subject": "acpmux: fleet hold allow entry harness:FAMILY exempts that harness's chats (#77264)"
+    },
+    {
+      "sha": "f4a4c4773c58862cb6db8b55e98b319592658753",
+      "mergedAt": "2026-12-08T13:23:30Z",
+      "subject": "ghostty-vt-sys: share the libghostty-vt cache entry across hosts (cmux-artifact) (#77320)"
+    },
+    {
+      "sha": "841980d0eac5cba22a30413f9da1c6f86f352bf0",
+      "mergedAt": "2026-12-08T13:18:41Z",
+      "subject": "worktree care: an automatic pass waits while the host is past its cores (#74730)"
+    },
+    {
+      "sha": "b04e85b0bb5cb26c27cb0b7fb50ba293034176ec",
+      "mergedAt": "2026-12-08T13:18:37Z",
+      "subject": "fix(chief): restart the Chief host after an update handoff without Home open (#77025)"
+    },
+    {
+      "sha": "ce8b24ec6b43977f960ddeb9f7286696084262cd",
+      "mergedAt": "2026-12-08T13:14:12Z",
+      "subject": "fix: customize recipes set window styles #76900 removed (#77008)"
+    },
+    {
+      "sha": "a8799c41898f4970ee2c8017699b8ac74483ca99",
+      "mergedAt": "2026-12-08T13:02:25Z",
+      "subject": "Report unreachable peers before folder trust capability (#76708)"
+    },
+    {
+      "sha": "cf55969525fecb45b3a0c30092a7d88a8034bc12",
+      "mergedAt": "2026-12-08T13:02:03Z",
+      "subject": "Keep provider-requested model fallback scoped to a retry (#76952)"
+    },
+    {
+      "sha": "8084f52e54bd3e6bb99c4d995c6c8e9b36141300",
+      "mergedAt": "2026-12-08T04:50:30-08:00",
+      "subject": "fix(source-picker): rank Folder on this Mac 2nd and exclude hub device peers from Cloud machines (#77385)"
+    },
+    {
+      "sha": "223cc1d98ddf4988343201d9bb27c0b0ee6c296a",
+      "mergedAt": "2026-12-08T04:50:08-08:00",
+      "subject": "Settings › Cloud › Environment: add rows under Variables and Secrets, .env paste and import, plain variable vs secret copy; drop Machines with access (#76215)"
+    },
+    {
+      "sha": "5ff0957e660b419fd122e3b759715d4952a7fc93",
+      "mergedAt": "2026-12-08T12:34:25Z",
+      "subject": "acpmux tests: hub_integration matches callerLead and Antigravity no-resume (#74617)"
+    },
+    {
+      "sha": "620da757fdc4652ff1d14aca27c1d47dfe08b1d0",
+      "mergedAt": "2026-12-08T04:26:30-08:00",
+      "subject": "acpmux self-update: a masked acpmux.service stays masked and costs no daemon restart; controller lookups send the profile token (#77046)"
+    },
+    {
+      "sha": "f8c3d57c5b6adc288d6f51f7416c1a8b8100e66e",
+      "mergedAt": "2026-12-08T04:14:59-08:00",
+      "subject": "Bring Back: one 300 s deadline for the whole folder pull, per-batch timings (#77290)"
+    },
+    {
+      "sha": "4d056c70cc5ef1f2b379a6c6cd635ef44f89e625",
+      "mergedAt": "2026-12-08T12:13:37Z",
+      "subject": "feat(cmux-voice): add shared voice relay reducer (#56927)"
+    },
+    {
+      "sha": "f8860e1ba959e842918ca7d2f3631782a634795a",
+      "mergedAt": "2026-12-08T12:07:40Z",
+      "subject": "acpmux: skip the Linuxbrew probe on macOS (it keeps opendirectoryd busy) (#76804)"
+    },
+    {
+      "sha": "5478f6f1f3090643544659c438be043433613640",
+      "mergedAt": "2026-12-08T12:02:24Z",
+      "subject": "fix(next): move matrix: acpmux start failure names its reason; mid-turn-after matches the app; agent-tree skips on the Codex stub (#76619)"
+    },
+    {
+      "sha": "3dd5459be30e027862ae68620f31c1c1af714787",
+      "mergedAt": "2026-12-08T12:01:00Z",
+      "subject": "acpmux: a restore point carries the agent-pair holds still owed (#70564)"
+    },
+    {
+      "sha": "6c47ff7b6b5b130c147ef2b0fdf911739fd158f9",
+      "mergedAt": "2026-12-08T11:56:18Z",
+      "subject": "Share MCP response framing (#76775)"
+    },
+    {
+      "sha": "d940e92eb7e3668d03ffa9d9118727d528ff6ba8",
+      "mergedAt": "2026-12-08T03:52:48-08:00",
+      "subject": "fix(cloud): keep paused Freestyle VMs quiet across acpmux, cmux-remote, and cmux-host (#77328)"
+    },
+    {
+      "sha": "fde897afedb501408a366f2f6af2f9ba18d71cb9",
+      "mergedAt": "2026-12-08T03:49:40-08:00",
+      "subject": "feat(cmux-next): add Kiro Code harness, model picker, and V3 hook parity (#77108) (#77132)"
+    },
+    {
+      "sha": "7598bd66b2c42e1ef242d971be2c40aa5b8e45be",
+      "mergedAt": "2026-12-08T11:43:33Z",
+      "subject": "ci: mark local session move selectors strict (#77015)"
+    },
+    {
+      "sha": "f43c99df8d8092d8f72fd504ce743a0aaf592a4c",
+      "mergedAt": "2026-12-08T11:20:56Z",
+      "subject": "acpmux: skip full transcript hydration on internal Codex pool rejoin (#75030)"
+    },
+    {
+      "sha": "4974afc5d808f211966f736405de99729aade13a",
+      "mergedAt": "2026-12-08T03:16:54-08:00",
+      "subject": "acpmux tests: 368 -> 127 test binaries (one per hermetic policy); test build CPU halved (#77270)"
+    },
+    {
+      "sha": "8c68cd4f234f44e245c4f3ba081b1a8ec3a8b386",
+      "mergedAt": "2026-12-08T03:16:42-08:00",
+      "subject": "acpmux split, slice 1: the Linux sandbox becomes its own crate (acpmux-sandbox) (#77269)"
+    },
+    {
+      "sha": "2add5df2562e874af89e8a56df0da5f1eab1acd9",
+      "mergedAt": "2026-12-08T03:16:27-08:00",
+      "subject": "cmux-tui: install acpmux's build id from the binary, not the library (#77250)"
+    },
+    {
+      "sha": "9dcad8531fa56708dae93e4aadfd7309a05b0261",
+      "mergedAt": "2026-12-08T03:16:19-08:00",
+      "subject": "ghostty-vt-sys: reuse the zig-built libghostty-vt across checkouts (78.8 s -> 1.2 s) (#77209)"
+    },
+    {
+      "sha": "e3c0b9a41cc3028da1c0ecbed0a938f07c5233f0",
+      "mergedAt": "2026-12-08T03:03:28-08:00",
+      "subject": "Settings > Chat: remove Message Layout and the Chat Minimap's Full Map (#77265)"
+    },
+    {
+      "sha": "9fceb8a9841094c1bd4fbce8267ed92cd98a2cd2",
+      "mergedAt": "2026-12-08T10:57:57Z",
+      "subject": "Revert \"egress seeded: 5 more gate sites covered (web pieces, ext search, sync store, acpmux peer, share room) (#63463)\" (#72236)"
+    },
+    {
+      "sha": "1ef7101db699f0b10d76bcf0d79aca466b90a030",
+      "mergedAt": "2026-12-08T10:37:40Z",
+      "subject": "Share Go SDK resource list decoding (#76923)"
+    },
+    {
+      "sha": "8be2270c5be0262e97d795aa1892176834e839d6",
+      "mergedAt": "2026-12-08T02:04:48-08:00",
+      "subject": "Particle-1 free for everyone signed in: cmux models built in on This Mac, Free · Non-ZDR, plans updated (#77275)"
+    },
+    {
+      "sha": "d5453f1b65d3c5de32bb8a0d638df614ac45da71",
+      "mergedAt": "2026-12-08T02:00:53-08:00",
+      "subject": "git-cache: partial-only only on a disk too small for a full mirror (#77222)"
+    },
+    {
+      "sha": "16eb7c6a783bc16fb76ea2e5b2862fd182e52514",
+      "mergedAt": "2026-12-08T09:59:18Z",
+      "subject": "Share Python SDK mutation handle construction (#76911)"
+    }
+  ],
+  "fixes_truncated": true,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-09T07:22:12Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
