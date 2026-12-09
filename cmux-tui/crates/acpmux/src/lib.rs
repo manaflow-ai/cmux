@@ -19,7 +19,7 @@
 
 pub mod abi_compat;
 pub mod abi_hello;
-pub mod accept_errors;
+pub use acpmux_sandbox::accept_errors;
 pub(crate) mod acp_key_auth;
 pub mod acpmux_mcp;
 pub mod acpmux_mcp_names;
@@ -259,8 +259,9 @@ pub mod launch_credential;
 pub mod launch_policy;
 pub mod left_on_mac;
 pub mod link_v2;
+pub(crate) mod machine_env_files;
 #[cfg(target_os = "linux")]
-pub(crate) mod linux_sandbox;
+pub(crate) use acpmux_sandbox::linux_sandbox;
 pub mod list_bytes;
 pub mod listener_record;
 /// The TCP ports listening here, numbers only, for the person's other machines (`listening_ports.rs`).
@@ -396,7 +397,7 @@ pub(crate) mod rearm;
 pub(crate) mod rebalance;
 pub mod recovery;
 pub mod registry;
-pub(crate) mod remote_chain_profile;
+pub(crate) use acpmux_sandbox::remote_chain_profile;
 pub(crate) mod replay_rules;
 pub mod request_cancel;
 pub mod resume;

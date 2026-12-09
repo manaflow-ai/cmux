@@ -1,0 +1,204 @@
+{
+  "title": "Agent chat: a GitHub pull request link's hover card in the chat's theme (Clay Orange), light and dark",
+  "settings": {
+    "appearance": {
+      "theme": "light:Clay Orange,dark:Clay Orange"
+    }
+  },
+  "steps": [
+    {
+      "title": "chat: a new agent chat",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "palette.newAgentChat",
+          "focus": true
+        }
+      },
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "reply: the agent links a GitHub pull request (debug fixture \"github-link\")",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "seed_rows",
+          "fixture": "github-link"
+        }
+      },
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "the pane's page engine",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "engine"
+        }
+      },
+      "wait": 0,
+      "shot": false,
+      "optional": "a read for the record"
+    },
+    {
+      "title": "Light",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "light"
+        }
+      },
+      "wait": 2,
+      "shot": false
+    },
+    {
+      "title": "light: pointer away from the link",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "hover",
+          "x": 4,
+          "y": 4
+        }
+      },
+      "wait": 1,
+      "shot": false,
+      "optional": "a pointer move to the corner only clears an earlier card"
+    },
+    {
+      "title": "light: the pointer rests on the pull request link",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "hover",
+          "selector": "a[href=\"https://github.com/manaflow-ai/cmux/pull/37660\"]"
+        }
+      },
+      "wait": 1.5,
+      "shot": {
+        "name": "light-open"
+      }
+    },
+    {
+      "title": "light: the card as the page draws it (classes, glass attributes, colours)",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "query",
+          "selector": ".cv-link-preview"
+        }
+      },
+      "wait": 0,
+      "shot": false,
+      "optional": "a read for the record; the shots carry the look"
+    },
+    {
+      "title": "light: the page root's glass attributes",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "query",
+          "selector": "html"
+        }
+      },
+      "wait": 0,
+      "shot": false,
+      "optional": "a read for the record; the shots carry the look"
+    },
+    {
+      "title": "light: ten seconds on, the card holds the pull request's read",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "hover",
+          "selector": "a[href=\"https://github.com/manaflow-ai/cmux/pull/37660\"]"
+        }
+      },
+      "wait": 10,
+      "shot": {
+        "name": "light-read"
+      }
+    },
+    {
+      "title": "Dark",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "dark"
+        }
+      },
+      "wait": 2,
+      "shot": false
+    },
+    {
+      "title": "dark: pointer away from the link",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "hover",
+          "x": 4,
+          "y": 4
+        }
+      },
+      "wait": 1,
+      "shot": false,
+      "optional": "a pointer move to the corner only clears an earlier card"
+    },
+    {
+      "title": "dark: the pointer rests on the pull request link",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "hover",
+          "selector": "a[href=\"https://github.com/manaflow-ai/cmux/pull/37660\"]"
+        }
+      },
+      "wait": 1.5,
+      "shot": {
+        "name": "dark-open"
+      }
+    },
+    {
+      "title": "dark: the card as the page draws it (classes, glass attributes, colours)",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "query",
+          "selector": ".cv-link-preview"
+        }
+      },
+      "wait": 0,
+      "shot": false,
+      "optional": "a read for the record; the shots carry the look"
+    },
+    {
+      "title": "dark: the page root's glass attributes",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "query",
+          "selector": "html"
+        }
+      },
+      "wait": 0,
+      "shot": false,
+      "optional": "a read for the record; the shots carry the look"
+    },
+    {
+      "title": "dark: ten seconds on, the card holds the pull request's read",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "hover",
+          "selector": "a[href=\"https://github.com/manaflow-ai/cmux/pull/37660\"]"
+        }
+      },
+      "wait": 10,
+      "shot": {
+        "name": "dark-read"
+      }
+    }
+  ]
+}

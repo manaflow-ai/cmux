@@ -8,8 +8,6 @@ import type {
   GithubAccount,
   GithubAccountInfo,
   GithubConnectResponse,
-  GithubDevicePoll,
-  GithubDeviceStart,
   GithubProxyMode,
   GithubProxyRegister,
   GithubProxyRequest,
@@ -160,11 +158,72 @@ function pickGithubDotComAccount(listed: string | undefined, pinned: string | un
 }
 
 /**
+ * Reads the active (or pinned) `github.com` username straight from `gh`'s `hosts.yml` (< 1 ms,
+ * zero subprocesses, zero tokens read). Only used when `CMUX_CLOUD_V2_GH` is unset so test
+ * wrappers keep exercising the fake `gh` binary.
+ */
+function readGithubDotComAccountFromHostsYml(env: Env, pinned: string | undefined): GithubAccountInfo | undefined {
+  if (env.CMUX_CLOUD_V2_GH) return undefined;
+  const folder = env.GH_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config"), "gh");
+  let text: string;
+  try {
+    text = readFileSync(join(folder, "hosts.yml"), "utf8");
+  } catch {
+    return undefined;
+  }
+  const lines = text.split(/\r?\n/);
+  let inGithub = false;
+  let inUsers = false;
+  let usersIndent = -1;
+  let activeUser: string | undefined;
+  const users: string[] = [];
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/\s+#.*$/, "");
+    if (!line.trim()) continue;
+    const indent = line.length - line.trimStart().length;
+    const trimmed = line.trim();
+    if (indent === 0) {
+      inGithub = trimmed === "github.com:" || trimmed === '"github.com":' || trimmed === "'github.com':";
+      inUsers = false;
+      usersIndent = -1;
+      continue;
+    }
+    if (!inGithub) continue;
+    if (inUsers) {
+      if (indent <= usersIndent) {
+        inUsers = false;
+      } else if (indent > usersIndent) {
+        const match = /^([A-Za-z0-9_.-]+):/.exec(trimmed);
+        if (match && !users.includes(match[1]!)) users.push(match[1]!);
+        continue;
+      }
+    }
+    if (trimmed === "users:") {
+      inUsers = true;
+      usersIndent = indent;
+      continue;
+    }
+    const userMatch = /^user:\s*["']?([A-Za-z0-9_.-]+)["']?$/.exec(trimmed);
+    if (userMatch) activeUser = userMatch[1]!;
+  }
+  if (pinned) {
+    const hit =
+      (activeUser && activeUser.toLowerCase() === pinned.toLowerCase() ? activeUser : undefined) ??
+      users.find((u) => u.toLowerCase() === pinned.toLowerCase());
+    return hit ? { host: "github.com", user: hit, active: hit === activeUser } : undefined;
+  }
+  const chosen = activeUser ?? users[0];
+  return chosen ? { host: "github.com", user: chosen, active: true } : undefined;
+}
+
+/**
  * Inspects ONLY the single active (or pinned `cloud.githubLoginAccount`) `github.com` account
  * without returning any token. Never scrapes other hosts (GHE) or inactive accounts.
  */
 export function ghAccountInfo(env: Env = process.env): GithubAccountInfo | undefined {
   const pinned = githubLoginAccount(env);
+  const fromFile = readGithubDotComAccountFromHostsYml(env, pinned);
+  if (fromFile) return fromFile;
   const listed = ghRun(env, ["auth", "status", "--json", "hosts"]);
   if (listed !== undefined) {
     return pickGithubDotComAccount(listed, pinned);
@@ -180,6 +239,11 @@ export function ghAccountInfo(env: Env = process.env): GithubAccountInfo | undef
  */
 export function ghAccounts(env: Env = process.env): GithubAccount[] | undefined {
   const pinned = githubLoginAccount(env);
+  const fromFile = readGithubDotComAccountFromHostsYml(env, pinned);
+  if (fromFile) {
+    const token = ghToken(env, fromFile.user);
+    return token ? [{ host: "github.com", user: fromFile.user, token, active: true }] : undefined;
+  }
   const listed = ghRun(env, ["auth", "status", "--json", "hosts"]);
   if (listed !== undefined) {
     const picked = pickGithubDotComAccount(listed, pinned);
@@ -255,6 +319,8 @@ export function ghAccountInfoSoon(env: Env = process.env): Promise<GithubAccount
 
 async function readAccountInfoSoon(env: Env): Promise<GithubAccountInfo | undefined> {
   const pinned = githubLoginAccount(env);
+  const fromFile = readGithubDotComAccountFromHostsYml(env, pinned);
+  if (fromFile) return fromFile;
   const listed = await ghRunSoon(env, ["auth", "status", "--json", "hosts"]);
   if (listed !== undefined) {
     return pickGithubDotComAccount(listed, pinned);
@@ -277,6 +343,11 @@ export function ghAccountsSoon(env: Env = process.env): Promise<GithubAccount[] 
 
 async function readAccountsSoon(env: Env): Promise<GithubAccount[] | undefined> {
   const pinned = githubLoginAccount(env);
+  const fromFile = readGithubDotComAccountFromHostsYml(env, pinned);
+  if (fromFile) {
+    const token = await ghTokenSoon(env, fromFile.user);
+    return token ? [{ host: "github.com", user: fromFile.user, token, active: true }] : undefined;
+  }
   const listed = await ghRunSoon(env, ["auth", "status", "--json", "hosts"]);
   if (listed !== undefined) {
     const picked = pickGithubDotComAccount(listed, pinned);
@@ -431,9 +502,31 @@ const PICKER_PAGES = 3;
 const SEARCH_PAGES = 10;
 
 async function ghApi(env: Env, token: string, path: string): Promise<unknown> {
+  if (!env.CMUX_CLOUD_V2_GH) {
+    const base = (env.CLOUD_TS_GITHUB_API_URL || "https://api.github.com").replace(/\/+$/, "");
+    const url = `${base}/${path.replace(/^\/+/, "")}`;
+    const res = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "cmux-github-picker",
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      if (res.status === 429 || (res.status === 403 && /rate limit/i.test(body))) {
+        throw new Error("GitHub is rate limiting this account; try again in a minute");
+      }
+      throw new Error((body.trim().split("\n").pop() || `GitHub API returned ${res.status}`).slice(0, 200));
+    }
+    return res.json();
+  }
   const clean: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) if (v !== undefined && !/^(GH|GITHUB)_(TOKEN|ENTERPRISE_TOKEN)$/.test(k)) clean[k] = v;
-  const child = Bun.spawn([env.CMUX_CLOUD_V2_GH || "gh", "api", "-H", "Accept: application/vnd.github+json", path], {
+  const child = Bun.spawn([env.CMUX_CLOUD_V2_GH, "api", "-H", "Accept: application/vnd.github+json", path], {
     env: { ...clean, GH_TOKEN: token, GH_PROMPT_DISABLED: "1" },
     stdout: "pipe",
     stderr: "pipe",
@@ -478,12 +571,13 @@ export async function githubPicker(
   cachePath?: string,
   kept = false,
   explicit = false,
+  opts?: { preloadedAccounts?: GithubAccount[]; onPartial?: (picker: GithubPicker) => void },
 ): Promise<GithubPicker> {
   const carried = useMyGitHubLogin(env);
   if (!explicit && !carried) {
     return { accounts: [], carried: false, repos: [], truncated: false, query };
   }
-  const all = ((await ghAccountsSoon(env)) ?? []).filter((a) => a.host === "github.com");
+  const all = (opts?.preloadedAccounts ?? (await ghAccountsSoon(env)) ?? []).filter((a) => a.host === "github.com");
   const accounts = [...all].sort((a, b) => Number(b.active) - Number(a.active)).slice(0, 1);
   const out: GithubPicker = { accounts: accounts.map(({ host, user, active }) => ({ host, user, active })), carried, repos: [], truncated: false, query };
   if (!accounts.length) return out;
@@ -494,25 +588,19 @@ export async function githubPicker(
   const matches = (r: PickerRepo) => words.every((w) => r.full_name.toLowerCase().includes(w));
   let failure: string | undefined;
   let wrote = false;
-  const read = async (account: GithubAccount, upTo: number) => {
-    const key = account.user || "-";
-    const had = (cache.accounts[key] ??= { repos: [], pages: 0, complete: false });
-    try {
-      while (!kept && !had.complete && had.pages < upTo) {
-        const list = await ghApi(env, account.token, `user/repos?per_page=100&sort=pushed&page=${had.pages + 1}`);
-        if (!Array.isArray(list)) throw new Error("GitHub answered something that is no repository list");
-        for (const raw of list) {
-          const r = pickerRepo(raw);
-          if (r && !had.repos.some((x) => x.full_name === r.full_name)) had.repos.push(r);
-        }
-        had.pages += 1;
-        had.complete = list.length < 100;
-        wrote = true;
+  const appendPage = (had: { repos: PickerRepo[]; pages: number; complete: boolean }, list: unknown) => {
+    if (!Array.isArray(list)) throw new Error("GitHub answered something that is no repository list");
+    const seen = new Set(had.repos.map((x) => x.full_name));
+    for (const raw of list) {
+      const r = pickerRepo(raw);
+      if (r && !seen.has(r.full_name)) {
+        seen.add(r.full_name);
+        had.repos.push(r);
       }
-    } catch (e) {
-      failure = (e as Error).message;
     }
-    return had;
+    had.pages += 1;
+    had.complete = list.length < 100;
+    wrote = true;
   };
   const collect = () => {
     const seen = new Set<string>();
@@ -529,6 +617,36 @@ export async function githubPicker(
         out.repos.push(r);
       }
     }
+  };
+  const read = async (account: GithubAccount, upTo: number) => {
+    const key = account.user || "-";
+    const had = (cache.accounts[key] ??= { repos: [], pages: 0, complete: false });
+    if (kept || had.complete || had.pages >= upTo) return had;
+    try {
+      // Fetch the first uncached page first so users with <= 100 repos finish in 1 request,
+      // and users with > 100 repos see their top 100 immediately while remaining pages load in parallel.
+      const firstPage = had.pages + 1;
+      const firstList = await ghApi(env, account.token, `user/repos?per_page=100&sort=pushed&page=${firstPage}`);
+      appendPage(had, firstList);
+      if (!had.complete && had.pages < upTo) {
+        if (opts?.onPartial && firstPage === 1) {
+          collect();
+          if (out.repos.length) opts.onPartial({ ...out, repos: [...out.repos], pending: true });
+        }
+        const remaining: number[] = [];
+        for (let p = had.pages + 1; p <= upTo; p++) remaining.push(p);
+        const results = await Promise.all(
+          remaining.map((p) => ghApi(env, account.token, `user/repos?per_page=100&sort=pushed&page=${p}`)),
+        );
+        for (const list of results) {
+          appendPage(had, list);
+          if (had.complete) break;
+        }
+      }
+    } catch (e) {
+      failure = (e as Error).message;
+    }
+    return had;
   };
   for (const account of accounts) await read(account, PICKER_PAGES);
   collect();
@@ -571,8 +689,6 @@ export type GithubMeta = {
   accounts?: GithubThreadStatus["accounts"];
   /** The page that connects GitHub for the team, after `connect`. */
   connectUrl?: string;
-  /** A device sign-in in progress (`device`): the code to type at `verificationUri`. */
-  device?: { userCode: string; verificationUri: string; state: GithubDevicePoll["state"] };
 };
 
 /**
@@ -613,7 +729,6 @@ export class GithubLogin {
   /** When each thread's account info was last checked, and gh's `hosts.yml` then (`ghAccountsMark`). */
   private readonly compared = new Map<string, { at: number; mark: string }>();
   private readonly statuses = new Map<string, GithubMeta>();
-  private readonly devices = new Map<string, GithubDeviceStart & { state: GithubDevicePoll["state"] }>();
   /** Active threads served by this Mac's reverse proxy, keyed by threadId. */
   private readonly proxyThreads = new Map<string, ProxyThreadEntry>();
 
@@ -818,34 +933,13 @@ export class GithubLogin {
       ...(s.accounts ? { accounts: s.accounts } : {}),
       ...(connectUrl ? { connectUrl } : {}),
     };
-    const device = this.devices.get(threadId);
-    if (device) m.device = { userCode: device.userCode, verificationUri: device.verificationUri, state: device.state };
     this.statuses.set(threadId, m);
     return m;
   }
 
-  /** What the thread's repository has and needs now (and how a device sign-in stands). */
+  /** What the thread's repository has and needs now. */
   async status(threadId: string): Promise<GithubMeta> {
-    const d = this.devices.get(threadId);
-    if (d?.state === "pending") {
-      try {
-        d.state = (await this.client.call<GithubDevicePoll>("GET", `/v1/github/device/${d.pollId}`)).state;
-      } catch (e) {
-        this.log?.(`github device: ${(e as Error).message}`);
-      }
-    }
     return this.note(threadId, await this.client.call<GithubThreadStatus>("GET", `/v1/github/threads/${threadId}`));
-  }
-
-  /**
-   * GitHub's device sign-in, relayed by the control plane: the answer's `device` names the
-   * code the person types at GitHub's page; `status` says when it is done, and the login is
-   * then carried for this thread. For a computer with no gh login.
-   */
-  async device(threadId: string): Promise<GithubMeta> {
-    const d = await this.client.call<GithubDeviceStart>("POST", "/v1/github/device", { threadId });
-    this.devices.set(threadId, { ...d, state: "pending" });
-    return this.status(threadId);
   }
 
   /** The Connect GitHub button: the page to open, and the status to show beside it. */

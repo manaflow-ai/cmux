@@ -202,11 +202,7 @@ impl ProcessEnv for SystemProcesses {
     }
 
     fn is_alive(&self, pid: i32) -> bool {
-        if pid <= 0 {
-            return false;
-        }
-        // SAFETY: kill(pid, 0) only checks process existence without delivering a signal.
-        unsafe { libc::kill(pid, 0) == 0 }
+        cmux_process::pid::running(pid)
     }
 
     fn send_term(&self, pid: i32) {
