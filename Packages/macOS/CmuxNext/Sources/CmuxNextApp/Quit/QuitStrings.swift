@@ -11,18 +11,16 @@ enum QuitStrings {
         String(localized: "quit.failed.title", defaultValue: "Some sessions did not end", table: "Quit", bundle: .module.inAppLanguage)
     }
 
-    static func failedCloseWorkspace(_ name: String, _ message: String) -> String {
-        String(localized: "quit.failed.closeWorkspace", defaultValue: "Workspace “\(name)” did not close: \(message)",
-               table: "Quit", bundle: .module.inAppLanguage)
+    static func failedCloseWorkspace(_ name: String) -> String {
+        String(localized: "quit.failed.closeWorkspace", defaultValue: "Workspace “\(name)” did not close.", table: "Quit", bundle: .module.inAppLanguage)
     }
 
-    static func failedListWorkspaces(_ message: String) -> String {
-        String(localized: "quit.failed.listWorkspaces", defaultValue: "The workspaces could not be read: \(message)",
-               table: "Quit", bundle: .module.inAppLanguage)
+    static var failedListWorkspaces: String {
+        String(localized: "quit.failed.listWorkspaces", defaultValue: "The workspaces could not be read.", table: "Quit", bundle: .module.inAppLanguage)
     }
 
-    static func failedShutdown(_ message: String) -> String {
-        String(localized: "quit.failed.shutdown", defaultValue: "The terminals did not end: \(message)", table: "Quit", bundle: .module.inAppLanguage)
+    static var failedShutdown: String {
+        String(localized: "quit.failed.shutdown", defaultValue: "The terminals did not end.", table: "Quit", bundle: .module.inAppLanguage)
     }
 
     static var unsavedTitle: String {
@@ -78,9 +76,7 @@ enum QuitStrings {
 
     /// acpmux is already shutting down; it may not have ended its agents.
     static var agentsShutdownInProgress: String {
-        String(localized: "quit.failed.agentsShutdownInProgress",
-               defaultValue: "Agents are still shutting down.",
-               table: "Quit", bundle: .module.inAppLanguage)
+        String(localized: "quit.failed.agentsShutdownInProgress", defaultValue: "Agents are still shutting down.", table: "Quit", bundle: .module.inAppLanguage)
     }
 
     /// Agent hosts that are still alive after acpmux stopped.
@@ -89,13 +85,18 @@ enum QuitStrings {
                               table: "Quit", bundle: .module.inAppLanguage), count)
     }
 
+    /// `message` is one of the two sentences above, in the person's language.
     static func failedEndAgents(_ message: String) -> String {
         String(localized: "quit.failed.endAgents", defaultValue: "The agents did not end: \(message)", table: "Quit", bundle: .module.inAppLanguage)
     }
 
+    /// The agents' end failed with an error of its own, which the log has.
+    static var failedEndAgentsPlain: String {
+        String(localized: "quit.failed.endAgentsPlain", defaultValue: "The agents did not end.", table: "Quit", bundle: .module.inAppLanguage)
+    }
+
     static var failedKeepRunning: String {
-        String(localized: "quit.failed.keepRunning", defaultValue: "Quit Anyway leaves them running.",
-               table: "Quit", bundle: .module.inAppLanguage)
+        String(localized: "quit.failed.keepRunning", defaultValue: "Quit Anyway leaves them running.", table: "Quit", bundle: .module.inAppLanguage)
     }
 
     static var retry: String {

@@ -67,11 +67,16 @@ enum QuitAgents {
     /// daemon, or no daemon and no agent host left). A shutdown in progress
     /// or agents still running is the error state ("agents may still be
     /// running") with Retry and Quit Anyway; the app never claims that
-    /// agents ended without proof.
+    /// agents ended without proof. An end that failed with its own error
+    /// carries no message: the dialog says it in plain words. The result as
+    /// it came (that error, the sessions still running) is logged here.
     static func failures(for result: AcpmuxQuit.EndResult) -> [EndSessionsFailure] {
-        switch result {
+        if result != .noDaemon, result != .ended {
+            Logger(subsystem: "com.cmuxterm.app.next", category: "app.quit").error("end agents failed: \(String(describing: result), privacy: .public)")
+        }
+        return switch result {
         case .noDaemon, .ended: []
-        case .failed(let reason): [EndSessionsFailure(step: .endAgents, message: reason)]
+        case .failed: [EndSessionsFailure(step: .endAgents, message: "")]
         case .shutdownInProgress: [EndSessionsFailure(step: .endAgents, message: QuitStrings.agentsShutdownInProgress)]
         case .agentsStillRunning(let sessions): [EndSessionsFailure(step: .endAgents, message: QuitStrings.agentsStillRunning(sessions.count))]
         }
@@ -89,18 +94,5 @@ enum QuitAgents {
         let result = await AcpmuxQuit.endAgents(environment, keep: keep, waitForShutdown: waitForShutdown)
         logger.info("end agents: \(String(describing: result), privacy: .public)")
         return failures(for: result)
-    }
-}
-
-/// Counts the end attempts of one quit: the first does not wait for a
-/// shutdown already in progress, every Retry does.
-@MainActor
-final class QuitAttempts {
-    private var count = 0
-
-    /// True from the second attempt on.
-    func isRetry() -> Bool {
-        defer { count += 1 }
-        return count > 0
     }
 }

@@ -9,7 +9,9 @@ extension DaemonService {
     /// host). Returns every step that failed (empty when all ended); the
     /// quit flow shows them and offers Retry, which calls this again on the
     /// same connection, or Quit Anyway, which leaves the terminals that did
-    /// not end for the next launch.
+    /// not end for the next launch. Once the daemon stopped, a later call
+    /// ends nothing and returns no failure: an ask of the stopped daemon
+    /// came back as "the terminals did not end" of terminals that had ended.
     /// - End Everything closes every local workspace but Home first, so the
     ///   next launch opens Home only.
     /// - End Sessions, Keep Layout on a daemon with
@@ -19,6 +21,10 @@ extension DaemonService {
     ///   place (`relaunchKeptLayoutIfNeeded`). Other daemons remove the tabs.
     public func endSessionsAndStop(_ choice: QuitSessionsChoice) async -> [EndSessionsFailure] {
         guard isLocal, choice.ends, let connection = endingConnection ?? connection else { return [] }
+        if endedSessionsAtQuit {
+            logger.info("end sessions: the daemon stopped at this quit's earlier ask, nothing left to end")
+            return []
+        }
         guard supports(DaemonCapability.terminalReap.rawValue) || endingConnection != nil else {
             logger.error("end sessions: the daemon lacks \(DaemonCapability.terminalReap.rawValue, privacy: .public)")
             return [EndSessionsFailure(step: .unsupported, message: DaemonCapability.terminalReap.rawValue)]
@@ -27,6 +33,7 @@ extension DaemonService {
         shutdownConnection()
         let ended = await connection.endSessionsAndStop(deletingWorkspaces: choice == .endEverything,
                                                         keepingLayout: choice == .endKeepLayout)
+        endedSessionsAtQuit = ended.daemonStopped
         if ended.failures.isEmpty {
             logger.info("end sessions: ended \(ended.endedTerminals) terminals, kept layout \(ended.keptLayout), daemon stopped")
         } else {

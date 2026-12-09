@@ -14,6 +14,12 @@ import CmuxNextCompat
 /// host lock other than the Home Chief's is held; a lock that cannot be
 /// probed counts as held (unknown is never success). `daemon.pid` is only a
 /// hint for waiting on the exit and for display.
+///
+/// A daemon that ends its agents stops within its own limits and exits when
+/// they pass, with the hosts it signalled last still on their way out. Their
+/// locks, read once at that instant, said "agents still running" of agents
+/// that were gone a moment later, so the proof gives those hosts their time
+/// first (``settled(home:chief:wait:exited:)``).
 public nonisolated struct AcpmuxQuitProof {
     public nonisolated init() {}
     public enum LockState: Sendable, Equatable {
@@ -28,12 +34,16 @@ public nonisolated struct AcpmuxQuitProof {
         public var liveHostSessions: [String]
         /// Sessions whose record or lock could not be read, sorted.
         public var unknownHostSessions: [String]
+        /// The pid each live host's record names, by session: a hint to wait on its exit, never proof.
+        public var liveHostPIDs: [String: Int32]
 
-        public init(daemon: LockState, daemonPID: Int32? = nil, liveHostSessions: [String] = [], unknownHostSessions: [String] = []) {
+        public init(daemon: LockState, daemonPID: Int32? = nil, liveHostSessions: [String] = [], unknownHostSessions: [String] = [],
+                    liveHostPIDs: [String: Int32] = [:]) {
             self.daemon = daemon
             self.daemonPID = daemonPID
             self.liveHostSessions = liveHostSessions
             self.unknownHostSessions = unknownHostSessions
+            self.liveHostPIDs = liveHostPIDs
         }
     }
 
@@ -45,25 +55,63 @@ public nonisolated struct AcpmuxQuitProof {
         let files = (try? FileManager.default.contentsOfDirectory(at: hostsDir, includingPropertiesForKeys: nil)) ?? []
         var live: [String] = []
         var unknown: [String] = []
+        var pids: [String: Int32] = [:]
         for file in files where file.pathExtension == "json" {
             let fallback = file.deletingPathExtension().lastPathComponent
             // concurrency-allow: nonisolated; the app calls it only from @concurrent AcpmuxQuit paths, off the main actor
-            guard let data = try? Data(contentsOf: file),
-                  let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            guard let data = try? Data(contentsOf: file) else {
+                // Gone since the listing: the host ended and its record went with it. Only a record that is there and
+                // cannot be read is unknown.
+                if FileManager.checked.fileExists(atPath: file.path) { unknown.append(fallback) }
+                continue
+            }
+            guard let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let session = record["session_id"] as? String,
                   let nonce = record["start_nonce"] as? String, isPathComponent(session), isPathComponent(nonce) else {
                 unknown.append(fallback)
                 continue
             }
             switch lockState(hostsDir.appendingPathComponent("\(session).\(nonce).live")) {
-            case .held: live.append(session)
+            case .held:
+                live.append(session)
+                if let pid = (record["host_pid"] as? NSNumber)?.int32Value, pid > 0 { pids[session] = pid }
             case .unknown: unknown.append(session)
             case .free: break
             }
         }
         return Facts(daemon: lockState(home.appendingPathComponent("daemon.lock")),
                      daemonPID: pidText.flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) },
-                     liveHostSessions: live.sorted(), unknownHostSessions: unknown.sorted())
+                     liveHostSessions: live.sorted(), unknownHostSessions: unknown.sorted(), liveHostPIDs: pids)
+    }
+
+    /// How long the hosts a stopped daemon left on their way out get before the proof counts them: what acpmux's
+    /// own stop gives a host left after its daemon's exit before it ends it (`HOST_GRACE`, acpmux `cli/shutdown.rs`).
+    public static let hostExitWait: Duration = .seconds(3)
+
+    /// The facts once the hosts on their way out had their time. With the daemon's lock free, each host that still
+    /// holds its lock (the kept Chief's aside) is waited for by its process's exit event, all at once and each within
+    /// `wait`; then the locks are read once more. Nothing is polled and nothing is signalled: a host that outlasts
+    /// the wait is running, and the result says so. `exited` waits for one pid (tests count its calls).
+    @concurrent static func settled(home: URL, chief: Set<String>, wait: Duration,
+                                    exited: @escaping @concurrent @Sendable (Int32, Duration) async -> Bool) async -> Facts {
+        let facts = read(home: home)
+        guard facts.daemon == .free else { return facts }
+        let leaving = facts.liveHostPIDs.filter { !chief.contains($0.key) }.map(\.value)
+        guard !leaving.isEmpty else { return facts }
+        await withTaskGroup(of: Void.self) { group in
+            for pid in leaving { group.addTask { _ = await exited(pid, wait) } }
+        }
+        return read(home: home)
+    }
+
+    /// ``settled(home:chief:wait:exited:)`` as the quit asks it: ``hostExitWait``, by the kernel's exit events.
+    @concurrent static func settled(home: URL, chief: Set<String>) async -> Facts {
+        await settled(home: home, chief: chief, wait: hostExitWait, exited: { await processExited($0, within: $1) })
+    }
+
+    /// One host's exit, by the kernel's exit event (no polling): true at once for a pid that is gone.
+    @concurrent static func processExited(_ pid: Int32, within wait: Duration) async -> Bool {
+        await AgentPaneProcessExit(pid: pid).event(within: wait)
     }
 
     /// The result from the locks. `daemonExited`: this quit asked the daemon

@@ -92,6 +92,9 @@ public final class DaemonService {
     /// The connection Quit's end choice runs on, kept after
     /// `shutdownConnection` so Retry ends the same daemon (`endSessionsAndStop`).
     @ObservationIgnored var endingConnection: DaemonConnection?
+    /// This quit's `shutdown-daemon end_terminals` answered: the terminals ended and the daemon stopped, so a
+    /// later ask has nothing left to end and nobody to answer it (`endSessionsAndStop`).
+    @ObservationIgnored var endedSessionsAtQuit = false
     /// The daemon's event batches, on the frame class (every frame, whole, unbudgeted): a batch holds
     /// the echoes of the person's own actions, and most of them have no intent (close other tabs, close
     /// a workspace, duplicate, move to a new window, reopen), so the echo is the first time the change
