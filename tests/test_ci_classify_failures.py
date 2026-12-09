@@ -1304,7 +1304,7 @@ class AttributionGate(unittest.TestCase):
         # A skipped or failed gate leaves need empty: only an explicit `false` skips attribute.
         self.assertTrue(attribute["if"].startswith("${{ !cancelled() && "), attribute["if"])
         self.assertIn("needs.gate.outputs.need != 'false'", attribute["if"])
-        self.assertIn("cmux-gcp-secret-jit-x64", attribute["runs-on"])
+        self.assertIn("cmux-need-secret", attribute["runs-on"])
         step = next(s for s in gate["steps"] if s.get("id") == "gate")
         self.assertTrue(step["continue-on-error"])
         self.assertEqual(step["run"], "python3 scripts/ci/classify_failures.py gate")

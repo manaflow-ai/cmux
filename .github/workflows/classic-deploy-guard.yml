@@ -61,7 +61,7 @@ env:
 jobs:
   guard:
     name: classic-deploy-guard
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 20 # the check, then the ensure step (its own 6 min)
     permissions:
       actions: read # the last green push run: the baseline every later commit is judged from
@@ -77,7 +77,13 @@ jobs:
             scripts/ci/classic_deploy_guard.py
             scripts/ci/classic_api_guard.py
             scripts/ci/classic-auto-deploy.json
+            scripts/ci/github_api.py
+            scripts/ci/job_deadline.py
+            scripts/ci/job_deadline.sh
           sparse-checkout-cone-mode: false
+
+      - name: Set the GitHub API wait deadline
+        run: bash scripts/ci/job_deadline.sh --set 20
 
       # The job token shares the repository's per-hour installation pool with every other workflow; spent, the
       # baseline read ended "HTTP 403: API rate limit exceeded for installation" and the guard refused a deploy it

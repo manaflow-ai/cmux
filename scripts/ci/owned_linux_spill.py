@@ -5,8 +5,8 @@ Leo, 2026-12-08: "ok and why aren't they just falling back to namespace/blacksmi
 faster"), and "we're sponsored by both".
 
 GitHub resolves `runs-on` once, when it creates the job, and never re-routes a queued job. Jobs that name a one-job
-owned Linux label literally (`cmux-gcp-secret-jit-x64`, `cmux-gcp-gate-jit-x64`, `cmux-need-gate`, ...) therefore
-waited 30-45 min there on 2026-12-08 (81 on cmux-need-gate, 41 on cmux-gcp-secret-jit-x64) while the GCP scaler was
+owned Linux label literally (`cmux-need-secret`, `cmux-need-gate`, `cmux-need-gate`, ...) therefore
+waited 30-45 min there on 2026-12-08 (81 on cmux-need-gate, 41 on cmux-need-secret) while the GCP scaler was
 full, and a cancel plus re-run only put them back at the tail of the same queue. The rescues all excluded them:
 owned_pool_rescue.queued_pool() takes Mac labels only, hosted_light_rescue.MOVED_JIT_LABELS named two labels whose
 re-run did not leave them, and the queue janitor's unclaimed-leg pass reads owned_pool_rescue.job_pool().
