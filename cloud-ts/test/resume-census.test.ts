@@ -115,6 +115,7 @@ test("an idle-paused machine woken by a prompt yields one resume sample with ord
     await c.prompt(t.id, "again");
     await until(() => c.resumeSamples().length > 0);
     const [s, ...more] = c.resumeSamples();
+    if (!s) throw new Error("no resume sample");
     expect(more).toEqual([]);
     expect(second!.prompts().length).toBe(1);
     expect(s).toMatchObject({ machineId, threadId: t.id, via: "prompt" });
@@ -163,6 +164,7 @@ test("a machine woken through the API yields one sample, ready at its link", asy
     };
     await c.resumeMachine(machineId);
     const [s, ...more] = await until(() => (c.resumeSamples().length ? c.resumeSamples() : undefined));
+    if (!s) throw new Error("no resume sample");
     expect(more).toEqual([]);
     expect(s).toMatchObject({ machineId, threadId: null, via: "machine" });
     expect(s.marks.linked).toBe(s.marks.ready!);
