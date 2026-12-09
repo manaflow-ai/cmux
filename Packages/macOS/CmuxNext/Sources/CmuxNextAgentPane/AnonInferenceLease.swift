@@ -16,8 +16,9 @@ import os
 /// Nothing runs at launch: the first ``lease()`` makes and enrolls the key. One lease is shared by every caller
 /// while it has at least `minimumRemaining` left, and one request at a time fetches the next, so a burst of turns
 /// asks the server once. Every route answers 404 while the server's flag is off: that and an unsupported device
-/// read as ``Outcome/unavailable``, and the signed-in path stays the only one. The actor also keeps the person's
-/// agreement to the free tier's terms (``agreed()``), so no file is touched on the main thread.
+/// read as ``Outcome/unavailable``, and the signed-in path stays the only one. A failure waits before the next try
+/// (15 s, doubling to 10 min), so a refusing or skewed server never sees a request (or a new key) per turn. The actor
+/// also keeps the person's agreement to the free tier's terms (``agreed()``), so no file is touched on the main thread.
 public actor AnonInferenceLease {
     public nonisolated struct Lease: Sendable, Equatable {
         public let token: String
@@ -31,6 +32,8 @@ public actor AnonInferenceLease {
         case unavailable
         /// The server refuses this Mac (`inference.device.blocked`).
         case blocked
+        /// The server refused this Mac's key, and a new key too; a later call (after the wait) tries again.
+        case refused
         /// A transient failure (offline, 429, 5xx); a later call tries again.
         case failed(String)
     }
@@ -38,8 +41,8 @@ public actor AnonInferenceLease {
     private nonisolated enum Step<Value: Sendable>: Sendable {
         case done(Value)
         case end(Outcome)
-        /// The server or the key store refused the key: make a new one (once).
-        case newKey
+        /// The server refused the key (`false`), or App Attest no longer has it (`true`): make a new one (once).
+        case newKey(Bool = false)
     }
 
     private nonisolated struct ErrorEnvelope: Decodable {
@@ -66,6 +69,12 @@ public actor AnonInferenceLease {
     private var deviceUnsupported = false
     private var unavailableAt: Date?
     private var blockedAt: Date?
+    /// The last failure (`.failed`, `.refused`) and how many in a row: the next try waits ``failureWait``.
+    private var failure: (at: Date, count: Int, outcome: Outcome)?
+    /// The key id as last read or saved, so a key whose file did not save is not enrolled again on every turn.
+    private var keyID: String??
+    /// A key this launch enrolled: a server refusal of it is not answered with yet another key.
+    private var enrolledThisLaunch: String?
     private var agreement: Bool?
 
     public init(
@@ -86,13 +95,15 @@ public actor AnonInferenceLease {
         self.unavailableRetryInterval = unavailableRetryInterval
     }
 
-    /// The current lease, or a fresh one. A caller that is cancelled stops waiting; the fetch goes on for the others.
+    /// The current lease, or a fresh one. Every caller waits for the one shared fetch (a caller's cancellation does
+    /// not end it; the control method's deadline bounds the wait).
     public func lease() async -> Outcome {
         let now = clock()
         if let cached, cached.expiresAt.timeIntervalSince(now) >= minimumRemaining { return .lease(cached) }
         guard !deviceUnsupported, device.isAppAttestSupported else { return .unavailable }
         if let unavailableAt, now.timeIntervalSince(unavailableAt) < unavailableRetryInterval { return .unavailable }
         if let blockedAt, now.timeIntervalSince(blockedAt) < unavailableRetryInterval { return .blocked }
+        if let failure, now.timeIntervalSince(failure.at) < failureWait(failure.count) { return failure.outcome }
         let task: Task<Outcome, Never>
         if let inFlight {
             task = inFlight.task
@@ -124,45 +135,72 @@ public actor AnonInferenceLease {
         store.saveAgreement(at: clock())
     }
 
+    /// 15 s after one failure, doubling to `unavailableRetryInterval`.
+    private func failureWait(_ count: Int) -> TimeInterval {
+        min(unavailableRetryInterval, 15 * pow(2, Double(min(max(count - 1, 0), 10))))
+    }
+
     private func finish(id: UUID, outcome: Outcome) {
         if inFlight?.id == id { inFlight = nil }
         switch outcome {
-        case .lease(let lease): cached = lease
+        case .lease(let lease): cached = lease; failure = nil
         case .unavailable: unavailableAt = clock()
         case .blocked: blockedAt = clock()
-        case .failed: break
+        case .failed("cancelled"): break
+        case .failed, .refused: failure = (clock(), (failure?.count ?? 0) + 1, outcome)
         }
     }
 
+    private func storedKey() -> String? {
+        if let keyID { return keyID }
+        let read = store.loadKey()
+        keyID = .some(read)
+        return read
+    }
+
+    private func saveKey(_ id: String) {
+        keyID = .some(id)
+        enrolledThisLaunch = id
+        store.saveKey(id)
+    }
+
+    private func clearKey() {
+        keyID = .some(nil)
+        store.clearKey()
+    }
+
+    /// The stored key's lease. A key App Attest no longer has is replaced; a key the server refuses is replaced only
+    /// when an earlier launch enrolled it (a key enrolled now and refused at once is a server or clock problem, which a
+    /// new key does not fix: ``Outcome/refused``, and the failure wait).
     private func perform() async -> Outcome {
         var madeNewKey = false
-        // At most: the stored key refused once, then a new key enrolled and its lease asked.
-        for _ in 0..<3 {
-            guard !Task.isCancelled else { return .failed("cancelled") }
+        for _ in 0..<2 {
             let keyID: String
-            if let stored = store.loadKey() {
+            if let stored = storedKey() {
                 keyID = stored
             } else {
                 switch await enroll(regenerated: madeNewKey) {
                 case .done(let enrolled): keyID = enrolled; madeNewKey = true
                 case .end(let outcome): return outcome
-                case .newKey: return .failed("enroll_refused")
+                case .newKey: return .refused
                 }
             }
-            guard !Task.isCancelled else { return .failed("cancelled") }
             switch await requestLease(keyID: keyID) {
-            case .done(let lease): return .lease(lease)
+            case .done(let lease):
+                // A key that worked once and is refused later was revoked: that refusal may make a new key.
+                if enrolledThisLaunch == keyID { enrolledThisLaunch = nil }
+                return .lease(lease)
             case .end(let outcome): return outcome
-            case .newKey:
-                store.clearKey()
-                if madeNewKey {
-                    logger.warning("anon lease refused for a freshly enrolled key")
-                    return .failed("lease_refused")
+            case .newKey(let deviceLostKey):
+                if madeNewKey || (!deviceLostKey && enrolledThisLaunch == keyID) {
+                    logger.warning("anon lease refused a key enrolled in this launch")
+                    return .refused
                 }
+                clearKey()
                 logger.info("anon lease refused the stored key; enrolling a new one")
             }
         }
-        return .failed("lease_refused")
+        return .refused
     }
 
     /// Makes an App Attest key, attests it against a fresh challenge and enrolls it; keeps the key id on success.
@@ -183,7 +221,7 @@ public actor AnonInferenceLease {
                       !value.isEmpty else { return .end(.failed("challenge_malformed")) }
                 challenge = value
             case .end(let outcome): return .end(outcome)
-            case .newKey: return .end(.failed("challenge_refused"))
+            case .newKey: return .end(.refused)
             }
             let attestation: Data, deviceToken: Data
             do {
@@ -200,17 +238,17 @@ public actor AnonInferenceLease {
                            "attestation": attestation.base64EncodedString(), "device_token": deviceToken.base64EncodedString()]
             switch await post("/v1/inference/anon/enroll", payload, step: "enroll") {
             case .done:
-                store.saveKey(keyID)
+                saveKey(keyID)
                 logger.info("anon enroll: this Mac is enrolled")
                 return .done(keyID)
             case .end(let outcome): return .end(outcome)
             case .newKey where !regenerated:
                 regenerated = true
                 logger.info("anon enroll refused; making another key")
-            case .newKey: return .end(.failed("enroll_refused"))
+            case .newKey: return .end(.refused)
             }
         }
-        return .end(.failed("enroll_refused"))
+        return .end(.refused)
     }
 
     private func requestLease(keyID: String) async -> Step<Lease> {
@@ -221,7 +259,7 @@ public actor AnonInferenceLease {
         do {
             assertion = try await device.generateAssertion(keyID, clientDataHash: Data(SHA256.hash(data: signed)))
         } catch HardwareAttestDeviceError.invalidKey {
-            return .newKey
+            return .newKey(true)
         } catch {
             return .end(deviceFailure(error, step: "assert"))
         }
@@ -231,9 +269,9 @@ public actor AnonInferenceLease {
             let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
             guard let token = object?["token"] as? String, token.hasPrefix("cmuxanon_"),
                   !token.contains(where: \.isWhitespace) else { return .end(.failed("lease_malformed")) }
-            return .done(Lease(token: token, expiresAt: Self.expiry(object?["expires_at"], now: clock(), fallbackFrom: started)))
+            return .done(Lease(token: token, expiresAt: Self.expiry(object?["expires_at"], started: started)))
         case .end(let outcome): return .end(outcome)
-        case .newKey: return .newKey
+        case .newKey: return .newKey(false)
         }
     }
 
@@ -260,7 +298,7 @@ public actor AnonInferenceLease {
             return .end(.blocked)
         case 400, 401, 403, 409, 422:
             logger.warning("anon \(step, privacy: .public) refused: http \(reply.status, privacy: .public) code=\(code ?? "unknown", privacy: .public)")
-            return .newKey
+            return .newKey(false)
         default:
             logger.warning("anon \(step, privacy: .public) failed: http \(reply.status, privacy: .public) code=\(code ?? "unknown", privacy: .public)")
             return .end(.failed(code ?? "\(step)_http_\(reply.status)"))
@@ -279,10 +317,10 @@ public actor AnonInferenceLease {
         return .unavailable
     }
 
-    /// The lease's local expiry: the server's `expires_at` (ISO 8601, or epoch seconds or milliseconds) when it is a
-    /// plausible 10 s to 10 min away; else 120 s from when the request started (a skewed clock never makes a lease
-    /// look fresh for long).
-    nonisolated static func expiry(_ raw: Any?, now: Date, fallbackFrom started: Date) -> Date {
+    /// The lease's local expiry: when the request started plus the lease's lifetime, at most 120 s. The lifetime is the
+    /// server's `expires_at` (ISO 8601, or epoch seconds or milliseconds) less the start, when that reads 10 s to 120 s;
+    /// else 120 s. A Mac clock behind or ahead of the server's never makes a lease look fresh past its end.
+    nonisolated static func expiry(_ raw: Any?, started: Date) -> Date {
         var server: Date?
         if let text = raw as? String {
             server = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
@@ -290,7 +328,8 @@ public actor AnonInferenceLease {
         } else if let number = (raw as? NSNumber)?.doubleValue {
             server = Date(timeIntervalSince1970: number > 1e11 ? number / 1000 : number)
         }
-        if let server, (10...600).contains(server.timeIntervalSince(now)) { return server }
+        let lifetime = server.map { $0.timeIntervalSince(started) } ?? 0
+        if (10...120).contains(lifetime) { return started.addingTimeInterval(lifetime) }
         return started.addingTimeInterval(120)
     }
 }

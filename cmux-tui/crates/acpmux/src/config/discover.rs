@@ -54,6 +54,8 @@ pub fn cmux_models_inference_helper(cmux: &str) -> String {
 
 /// How long the built-in harness's Claude Code keeps a token: under the free lease's two minutes, so a
 /// cached lease is never sent after it ends (the app hands one out only with more than this left).
+/// Signed in, the same helper mints an install token, so a running Claude Code asks the app about once
+/// a minute instead of every five (the price of one helper for both).
 pub const CMUX_MODELS_HELPER_TTL_MS: &str = "60000";
 
 /// The cmux platform origin for the built-in `cmux` models harness:
@@ -95,9 +97,10 @@ pub fn cmux_models_platform_origin(env: impl Fn(&str) -> Option<String>) -> Opti
 /// "particle must also be able to run on cmux as well... also on local"). It is the profile
 /// Settings > Agents > Add > Endpoint > cmux models writes: Claude Code (`claude` on PATH, `None`:
 /// nothing added) at `<platform>/v1/inference`, each request signed with a short-lived cmux access
-/// token through `cmux auth token` (`apiKeyHelper`), so no key or token is in the profile, an env
-/// or on disk; a signed-out person's turn is refused with the sign-in fix, and the router admits
-/// only a cmux client's token (the install grant). `platform` is the cmux platform the app runs
+/// token through `cmux auth token --inference` (`apiKeyHelper`), so no key or token is in the
+/// profile, an env or on disk. Signed out, the app answers with this Mac's free Particle lease when
+/// it offers one, else the turn is refused with the sign-in fix; the router admits only a cmux
+/// client's token (the install grant or the lease). `platform` is the cmux platform the app runs
 /// against (`CMUX_PLATFORM_ORIGIN`, which the app sets from its Cloud selection): only one of the
 /// three cmux platforms, else nothing is added (a local stack has no such router). A profile
 /// named `cmux` still wins, and the config drops this one when the person has a cmux models
@@ -134,7 +137,7 @@ pub fn add_cmux_models(
             kind: HarnessKind::ClaudeStdio,
             argv: vec![claude, "--settings".into(), settings],
             env,
-            description: Some("cmux models, signed in as your cmux account".into()),
+            description: Some("cmux models, through the cmux app".into()),
             fallback: None,
             family: None,
             models: CMUX_MODELS_DEFAULT_MODELS

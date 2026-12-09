@@ -11,14 +11,17 @@ public import Foundation
 ///
 /// SECURITY: the agreement is the person's own click (``CmuxDialogCenter/askConsent(title:lines:allow:deny:identifier:)``
 /// takes no key, script or automation for "agree"). It is kept in the app's Cloud folder, so it is asked once per app;
-/// a "Not now" is asked again at the next turn.
+/// a "Not now" is asked again at the next turn. The lease is asked first, so a Mac that cannot use the free tier
+/// (unsupported, flag off, blocked) never shows the dialog; enrolling sends the attestation and device token, never a
+/// prompt, and no lease leaves the app before the agreement. The dialog is never waited on inside `auth.token`'s 25 s:
+/// the turn that shows it is refused at once (`anon_declined`: agree, then send again).
 @MainActor
 public final class AnonInferenceService {
     static let consentIdentifier = "cmux.agentPane.anonInferenceConsent"
 
     private let lease: AnonInferenceLease
     private let platform: URL
-    private var consentTask: Task<Bool, Never>?
+    private var consentTask: Task<Void, Never>?
 
     public init(configuration: CloudConfiguration, machineIO: CloudMachineIO?, paths: CloudPaths, requestHeaders: [String: String],
                 device: any HardwareAttestDevice = AppleHardwareAttestDevice()) {
@@ -53,14 +56,17 @@ public final class AnonInferenceService {
     }
 
     /// A lease for the signed-out `auth.token` ask. Throws only ``AuthTokenRefusal``: `not_signed_in` when this Mac
-    /// cannot use the free tier (unsupported, or the server has it off), `device_blocked`, `anon_declined` (the person
-    /// chose "Not now"), or `unavailable` for a transient failure.
+    /// cannot use the free tier (unsupported, the server has it off, or it refused this Mac's keys), `device_blocked`,
+    /// `anon_declined` (no agreement yet: the dialog is up), or `unavailable` for a transient failure.
     public func grant() async throws -> AuthTokenGrant {
         switch await lease.lease() {
         case .lease(let lease):
-            guard await consent() else { throw AuthTokenRefusal(code: "anon_declined") }
+            guard await self.lease.agreed() else {
+                askConsent()
+                throw AuthTokenRefusal(code: "anon_declined")
+            }
             return AuthTokenGrant(accessToken: lease.token, team: "anonymous", user: nil, expiresAt: lease.expiresAt, apiOrigin: platform)
-        case .unavailable:
+        case .unavailable, .refused:
             throw AuthTokenRefusal(code: "not_signed_in")
         case .blocked:
             throw AuthTokenRefusal(code: "device_blocked")
@@ -69,23 +75,19 @@ public final class AnonInferenceService {
         }
     }
 
-    /// Whether the person agreed. One dialog at a time: every turn waiting shares it, and a caller's deadline ending
-    /// leaves it up (the next turn reads the answer).
-    private func consent() async -> Bool {
-        if await lease.agreed() { return true }
-        if let consentTask { return await consentTask.value }
+    /// Shows the agreement dialog unless it is already up (one at a time, however many turns ask); the next turn
+    /// reads the answer.
+    private func askConsent() {
+        guard consentTask == nil else { return }
         let lease = lease
         // task-owner: consentTask; cleared when the person answers or the dialog is dismissed.
-        let task = Task { [weak self] () -> Bool in
+        consentTask = Task { [weak self] in
             let yes = await CmuxDialogCenter.shared.askConsent(
                 title: Self.consentTitle, lines: [Self.consentBody, Self.consentSignIn],
                 allow: Self.consentAgree, deny: Self.consentNotNow, identifier: Self.consentIdentifier)
             if yes { await lease.recordAgreement() }
             self?.consentTask = nil
-            return yes
         }
-        consentTask = task
-        return await task.value
     }
 }
 

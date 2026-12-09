@@ -16404,7 +16404,7 @@
       }
     },
     "control.authToken.anonDeclined": {
-      "comment": "auth.token refusal: the person chose Not Now in the free Particle-1 agreement dialog. 'Agree and Use' is that dialog's button (cloud.anonInference.consentAgree); keep Particle-1 as written.",
+      "comment": "auth.token refusal: the person has not agreed to the free Particle-1 terms yet (the agreement dialog is shown now, or they chose Not Now). 'Agree and Use' is that dialog's button (cloud.anonInference.consentAgree); keep Particle-1 as written.",
       "extractionState": "manual",
       "localizations": {
         "en": {
