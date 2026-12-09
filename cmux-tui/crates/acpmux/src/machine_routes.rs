@@ -240,7 +240,7 @@ fn same_user(stream: &tokio::net::UnixStream) -> bool {
 /// Dial one session circuit to `key`: the stream, or the refusal as `{reason, error}`. Refused
 /// by name when the carrier is off or the hub no longer lists the machine for this person.
 pub async fn dial(hub: &Hub, key: &str) -> Result<crate::hub_carrier::HubStream, Value> {
-    if hub.mesh_book_machine(key).is_none() {
+    if hub.mesh_book_machine_settled(key).await.is_none() {
         return Err(json!({
             "reason": "machine.unlisted",
             "error": "the hub no longer lists that machine for this account",
@@ -272,12 +272,12 @@ async fn serve(
         };
         let mut stream = match accepted {
             Ok((stream, _)) => stream,
-            Err(error) if crate::server::accept_ends_listener(&error) => {
+            Err(error) if crate::accept_errors::accept_ends_listener(&error) => {
                 tracing::warn!(machine = %key, "a workspace route's listener ended: {error}");
                 return;
             }
             Err(error) => {
-                let pause = crate::server::accept_retry_delay(&error);
+                let pause = crate::accept_errors::accept_retry_delay(&error);
                 if !pause.is_zero() {
                     // timeout: a passing shortage (EMFILE); the next accept goes after it.
                     tokio::time::sleep(pause).await;

@@ -433,6 +433,13 @@ impl Beat {
         self.asked.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// A heartbeat the hub took, covering every request so far: what the heartbeat loop does,
+    /// for a test of a reader that waits on it.
+    #[cfg(all(test, acpmux_tests_hub, feature = "hub-carrier"))]
+    pub(crate) fn take_for_test(&self) {
+        self.taken(self.covers());
+    }
+
     fn taken(&self, covered: u64) {
         self.listed.send_if_modified(|n| {
             let newer = covered > *n;
@@ -1615,7 +1622,7 @@ pub async fn deliver(
 pub(crate) fn acceptance(accepted: &serde_json::Value) -> String {
     let flag = |k: &str| accepted.get(k) == Some(&serde_json::Value::Bool(true));
     let state = accepted.get("state").and_then(serde_json::Value::as_str);
-    let mut kind = if flag(crate::cli::output::HELD_IN_INBOX) {
+    let mut kind = if flag(crate::rpc::HELD_IN_INBOX) {
         "inbox, held: the idle chat does not wake for it".to_owned()
     } else if flag("inbox") {
         "inbox".to_owned()

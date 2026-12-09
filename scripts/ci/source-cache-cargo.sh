@@ -5,8 +5,6 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-lock_root="$root/cmux-tui"
-[[ -f "$lock_root/Cargo.lock" ]] || exit 0
 
 cache="${CARGO_HOME:-$HOME/.cargo}"
 source_url="${CMUX_SOURCE_CACHE_URL:-https://ci-cache-next.cmux.com/source-cas/v1}"
@@ -19,9 +17,16 @@ for candidate in "$cache/registry/src"/index.crates.io-*; do
   break
 done
 registry_dir="${registry_dir:-index.crates.io-1949cf8c6b5b557f}"
-locks=("$lock_root/Cargo.lock")
-screen_detection_lock="$lock_root/bindings/examples/rust-agent-screen-detection/Cargo.lock"
-[[ -f "$screen_detection_lock" ]] && locks+=("$screen_detection_lock")
+
+# Every cmux-tui workspace has its own lockfile, and the top-minute CI jobs all
+# enter through this action. Read each tracked input by its package checksum so a
+# job cannot fall back to crates.io simply because its workspace is nested.
+locks=()
+while IFS= read -r relative_lock; do
+  [[ -f "$root/$relative_lock" ]] || continue
+  locks+=("$root/$relative_lock")
+done < <(git -C "$root" ls-files -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock')
+(( ${#locks[@]} > 0 )) || exit 0
 
 args=(python3 "$root/cmux-tui/build-support/notices/fetch_crates.py" --cache "$cache")
 for lock in "${locks[@]}"; do

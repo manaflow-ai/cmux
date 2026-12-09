@@ -73,9 +73,24 @@ echo "patch_new_function_s $((SECONDS - t)) rc=$rc" >> "$res"
 tail -n 1 "$out/patch-newfunc.log" >> "$res"
 dylib="$(sed -n "s/^patch.py: \(.*\.dylib\) lookup_s.*/\1/p" "$out/patch-newfunc.log" | tail -n 1)"
 if [ -f "$dylib" ]; then
-  echo "new_function_symbol_in_dylib $(nm -gU "$dylib" 2>/dev/null | grep -c swiftDeltaHeight) layoutHeight_replaced $(nm -gU "$dylib" 2>/dev/null | grep -c layoutHeight)" >> "$res"
+  # swiftDeltaHeight is private, so a local symbol: `nm -gU` (globals only) counted 0 for a dylib that has it.
+  echo "new_function_symbol_in_dylib $(nm -U "$dylib" 2>/dev/null | grep -c swiftDeltaHeight) layoutHeight_replaced $(nm -gU "$dylib" 2>/dev/null | grep -c layoutHeight)" >> "$res"
 else
   echo "new_function_symbol_in_dylib no-dylib" >> "$res"
 fi
 git checkout -- "$file"
+# In-app: launch the warm build, patch liveCodeProbe() (CmuxNextControl/Routing/LiveCodeProbe.swift) and read the
+# running app's debug.live_probe answer change, so the harness sees the patched function run, not only its symbol.
+app="$(sed -n "/^App path:/{n;s/^ *//;p;}" "$out/warm/reload.log" | tail -n 1)"
+t=$SECONDS
+if [ -d "$app" ]; then
+  measure_quiet live-probe "$out/live-probe.log" python3 scripts/measure/live-probe.py --app "$app" --log "$out/warm/xcodebuild.log" --out "$out"; rc=$?
+else
+  echo "no app at '$app'" > "$out/live-probe.log"; rc=1
+fi
+echo "patched_function_runs_in_app_s $((SECONDS - t)) rc=$rc" >> "$res"
+grep -E "^(live_probe|patch.py)" "$out/live-probe.log" >> "$res" || tail -n 3 "$out/live-probe.log" >> "$res"
+[ -f "$out/live-probe-live-code.log" ] && tail -n 5 "$out/live-probe-live-code.log" | sed "s/^/live-code.log: /" >> "$res"
+git checkout -- Packages/macOS/CmuxNext/Sources/CmuxNextControl/Routing/LiveCodeProbe.swift
 cat "$res"
+exit "$rc"
