@@ -112,7 +112,7 @@ extension SidebarListViewComponents {
         if case .group = payload { beginGroupDrag(drag, lifted: rows, card: rowFrame) }
         suppressed.formUnion(hidden)
         setHovered(nil)
-        for key in hidden { rowViews[key]?.alphaValue = 0 }
+        for (key, view) in rowViews where hidden.contains(key) { view.alphaValue = 0 } // the rows that have a view, not a look-up a member
         SidebarEmptyZones.keepPinned(self, drag)
         // A row drag's looks are spliced from its base (`SidebarDragLook`, `displayLayout`): the base is made here,
         // once, so the lift's own look is the first of them. A drag on the document made no base at all: its lift
