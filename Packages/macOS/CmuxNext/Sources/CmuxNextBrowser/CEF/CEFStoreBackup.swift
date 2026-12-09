@@ -111,7 +111,7 @@ nonisolated enum CEFStoreBackup {
     }
 }
 
-extension CEFKeychainMigration {
+nonisolated extension CEFKeychainMigration {
     /// The keychain step before `CefInitialize`: the store copy of a new version (``CEFStoreBackup``), then ``prepare``.
     static func prepareAfterStoreBackup(item: CEFKeychainItem, profileRoot: URL, keychain: any CEFKeychainAccess) -> Outcome {
         _ = CEFStoreBackup.takeOnVersionChange(root: profileRoot, version: CEFStoreBackup.appVersion)
