@@ -74,8 +74,8 @@ struct MachineRegistryLookupTests {
         let fixture = try Fixture(remotes: 8, tabs: 2_000)
         let machines = fixture.services.machines
         let tabs = fixture.localTabs + fixture.remoteTabs
-        machines.local.store.surfaceLookupReads = 0
-        for remote in fixture.remotes { remote.daemon.store.surfaceLookupReads = 0 }
+        machines.local.store.resetSurfaceLookupReads()
+        for remote in fixture.remotes { remote.daemon.store.resetSurfaceLookupReads() }
         func before(_ tab: TabModel) -> DaemonService {
             for daemon in machines.remoteDaemons where daemon.store.tab(surface: tab.surface) === tab { return daemon }
             return machines.local
@@ -104,8 +104,8 @@ struct MachineRegistryLookupTests {
         let remote = try #require(fixture.remotes.first)
         let removed = try #require(fixture.remoteTabs.first)
         remote.daemon.store.apply(snapshot: DaemonTree(workspaces: []))
-        machines.local.store.surfaceLookupReads = 0
-        remote.daemon.store.surfaceLookupReads = 0
+        machines.local.store.resetSurfaceLookupReads()
+        remote.daemon.store.resetSurfaceLookupReads()
 
         // The old model is no longer indexed, so its direct owner is cleared and routing must
         // take the identity fallback instead of returning the removed remote daemon.
