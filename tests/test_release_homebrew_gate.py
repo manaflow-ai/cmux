@@ -16,7 +16,10 @@ job's own conclusion, and the job it names keeps that exact name.
 """
 
 import os
+from pathlib import Path
+import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 import yaml
 
@@ -34,6 +37,39 @@ def _check(cond, msg):
         print(f"FAIL: {msg}")
     else:
         print(f"ok: {msg}")
+
+
+
+def _check_version_parsing(job):
+    script = next(step["run"] for step in job["steps"] if step.get("id") == "version")
+    cases = (
+        ("workflow_run", "", "v0.65.2.2", 0, "skip=false\nversion=0.65.2.2\n"),
+        ("workflow_dispatch", "v0.65.2.2", "", 0, "skip=false\nversion=0.65.2.2\n"),
+        ("workflow_run", "", "v0.64.25", 0, "skip=false\nversion=0.64.25\n"),
+        ("workflow_run", "", "v2.0.0-rc.1", 0, "skip=true\n"),
+        ("workflow_dispatch", "v0.65.2.2.1", "", 1, ""),
+    )
+
+    with TemporaryDirectory() as directory:
+        output = Path(directory) / "output"
+        for event, version, ref, exit_code, expected_output in cases:
+            output.write_text("")
+            completed = subprocess.run(
+                ["bash", "-c", script],
+                env={
+                    "PATH": os.defpath,
+                    "EVENT_NAME": event,
+                    "INPUT_VERSION": version,
+                    "HEAD_BRANCH": ref,
+                    "GITHUB_OUTPUT": str(output),
+                },
+                capture_output=True,
+                text=True,
+            )
+            _check(
+                completed.returncode == exit_code and output.read_text() == expected_output,
+                f"{event} version {version or ref} returns the expected cask eligibility",
+            )
 
 
 def main():
@@ -68,6 +104,8 @@ def main():
         and "needs.gate.outputs.proceed == 'true'" in str(jobs.get("update-cask", {}).get("if", "")),
         "update-cask runs only when the gate says so",
     )
+
+    _check_version_parsing(jobs["update-cask"])
 
     # The gate matches on the job's API name, which is the mapping key unless a
     # `name:` overrides it. Renaming one without the other silently stops every
