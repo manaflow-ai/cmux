@@ -41,18 +41,22 @@ enum SidebarCardsPlaygroundSamples {
             groups: [
                 BuildPullRequests.Group(area: "Sidebar", items: [
                     BuildPullRequests.Item(pr: 77203, title: "Move all sidebar React surfaces to native Swift", author: "lawrence",
-                                           url: URL(string: "https://github.com/manaflow-ai/cmux/pull/77203")!, build: "20261208"),
+                                           url: sampleURL("https://github.com/manaflow-ai/cmux/pull/77203"), build: "20261208"),
                     BuildPullRequests.Item(pr: 77180, title: "Preserve glass tint across theme switches", author: "leo",
-                                           url: URL(string: "https://github.com/manaflow-ai/cmux/pull/77180")!, build: "20261208"),
+                                           url: sampleURL("https://github.com/manaflow-ai/cmux/pull/77180"), build: "20261208"),
                 ]),
                 BuildPullRequests.Group(area: "Tabs", items: [
                     BuildPullRequests.Item(pr: 77216, title: "Native Swift tab-bar chat tools in Flat mode", author: "lawrence",
-                                           url: URL(string: "https://github.com/manaflow-ai/cmux/pull/77216")!, build: "20261208"),
+                                           url: sampleURL("https://github.com/manaflow-ai/cmux/pull/77216"), build: "20261208"),
                 ]),
             ],
             internalCount: 4
         )
         return UpdatedCardText(highlights, background: background)
+    }
+
+    private static func sampleURL(_ string: String) -> URL {
+        URL(string: string) ?? URL(fileURLWithPath: "/")
     }
 
     static func updatedBrief() -> UpdatedCardText {
