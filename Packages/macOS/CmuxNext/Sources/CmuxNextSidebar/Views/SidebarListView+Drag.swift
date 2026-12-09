@@ -186,6 +186,7 @@ extension SidebarListViewComponents {
                            ungroupedFirst: model.ungroupedFirst, openZone: drag.openZone)
     }
     func finishDrag(at windowPoint: NSPoint? = nil) {
+        runHeldRowsPass() // the app's rows pass that waited under the drag: its change waits as one that landed in the carry
         showChangeHeldUnderDrag(anchored: true) // a change that waited under the drag: the drop is read among the model's rows
         guard let drag else { return }
         autoscroll.stop()
@@ -557,6 +558,7 @@ extension SidebarListViewComponents {
     /// rows keep their views and content; only geometry moves. A retarget
     /// mid-flight continues from what is on screen (`SidebarDragSpring`).
     func showDragLayout() {
+        rowsPassFollowsLook() // a rows pass that waits under the drag runs once the drag holds no change
         // Every frame the look reads: the row geometry once (`SidebarListView+DragLookPass`).
         guard !withRowGeometry({ showDragLook() }) else { return }
         // A change waits under the drag and the drag's base does not draw this look: the change shows first.

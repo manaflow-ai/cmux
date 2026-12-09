@@ -135,7 +135,13 @@ final class SidebarListView: NSView {
     let middleClick = SidebarMiddleClick()
     /// A click on a group's name waits out the double-click interval before it folds.
     let groupNameClick = SidebarGroupNameClick()
-    var drag: Drag? { didSet { if drag !== oldValue { heldDrag.runs(drag, asked: model.userIntentAt) } } }
+    var drag: Drag? {
+        didSet {
+            guard drag !== oldValue else { return }
+            heldDrag.runs(drag, asked: model.userIntentAt)
+            rowsPassFollows(drag)
+        }
+    }
     /// The rect the shown group lines were made for (`lineWindow`; nil: the whole list): a scroll past it makes the
     /// lines it reaches.
     var lineCover: NSRect?

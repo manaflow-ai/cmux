@@ -45,6 +45,9 @@ public final class SidebarSameTurn {
         /// Whether a value changed since the last run (asked once: the next answer is false).
         func take() -> Bool { stale.exchange(false, ordering: .acquiringAndReleasing) }
 
+        /// The pass's task decides again; nothing is marked changed.
+        func again() { wake.yield(()) }
+
         func finish() { wake.finish() }
     }
 
@@ -84,8 +87,46 @@ public final class SidebarSameTurn {
     /// True from that first run to the show that the run's caller makes after it, in the same turn (`showOwed`).
     private var owesShow = false
 
+    /// The rows passes, for a list that holds them under its drag (`SidebarModel.heldRowsPass`): `runIfDue` runs the
+    /// pass when a change waits for it (true: it ran); `wake` lets its hop decide again.
+    private var rowsPasses: [(runIfDue: @MainActor () -> Bool, wake: @MainActor () -> Void)] = []
+
     public init(view: SidebarView) {
         self.view = view
+        view.model.heldRowsPass = (runNow: { [weak self] in self?.runHeldRows() }, wake: { [weak self] in self?.wakeRows() })
+    }
+
+    /// Whether the rows pass waits now: a list of this sidebar holds a drag under which a change nobody asked for
+    /// waits until the release (`SidebarListView.holdsRowsPass`), and the store still lists what the drag carries
+    /// (`storeListsCarried`). The pass names every listed workspace's row on the main thread, in a frame of the carry,
+    /// for a change the list keeps back: it runs once, at the release (`runHeldRows`). The list notes that a pass
+    /// waits under its drag: the drag's next look lets it run once the drag holds no change (`rowsPassFollowsLook`).
+    /// `syncNow` (the window's own turn: a switch, a new workspace) never waits.
+    private func waitsUnderDrag(_ watch: SingleArmedTracking, _ lists: (@MainActor @Sendable ([WorkspaceID]) -> Bool)?,
+                                wake: @escaping @Sendable () -> Void) -> Bool {
+        guard let list = view.model.draggingList, list.holdsRowsPass, storeListsCarried(watch, lists, wake: wake) else { return false }
+        list.heldDrag.passWaits = true
+        return true
+    }
+
+    /// A held drag's release, before its drop is read: runs each rows pass a change waits for and draws the model in
+    /// this turn, so the list takes the change as one that landed in the carry (`SidebarListView.runHeldRowsPass`).
+    private func runHeldRows() {
+        guard rowsPasses.map({ $0.runIfDue() }).contains(true) else { return }
+        view.renderNow()
+        showOwed()
+    }
+
+    /// The rows passes' hops decide again: a drag lifted or ended, or the user asked for something.
+    private func wakeRows() { for pass in rowsPasses { pass.wake() } }
+
+    /// Whether the store still lists every workspace the held drag carries, by `lists`' lookups by id alone (never the
+    /// pass). Tracked, one registration a drag: a change of what the lookups read (a store's list of workspaces) asks
+    /// again (`wake`). True with nothing to ask: a group's or an item's drag, or a pass that gave no lookup.
+    private func storeListsCarried(_ watch: SingleArmedTracking, _ lists: (@MainActor @Sendable ([WorkspaceID]) -> Bool)?,
+                                   wake: @escaping @Sendable () -> Void) -> Bool {
+        guard let lists, let drag = view.model.draggingList?.drag, case let .workspaces(ids) = drag.payload else { return true }
+        return watch.track(shape: [ObjectIdentifier(drag)], { lists(ids) }, onChange: wake)
     }
 
     /// Observes `compute`, handing each value to `apply`; `syncNow` runs it too. `listsRows`
@@ -94,13 +135,18 @@ public final class SidebarSameTurn {
     /// first run of that pass is part of the window's making, so the view shows its rows in that turn, one
     /// time (`SidebarView.showRowsOfTheMaking`). That run uses the word up also when
     /// it changes no row; each later run draws as before. The run draws nothing itself: it records that the
-    /// show is owed, and its caller makes the show after it (`showOwed`).
+    /// show is owed, and its caller makes the show after it (`showOwed`). `storeLists`, for the rows pass: whether
+    /// the store lists each of these workspaces, asked by id when the pass begins to wait under a held drag that
+    /// carries them and at each change of what the answer read; one that is gone runs the pass at once (its change
+    /// ends the drag).
     public func observe<Value: Sendable>(listsRows: Bool = false, showsFirstRunAtOnce: Bool = false,
+                                  storeLists: (@MainActor @Sendable ([WorkspaceID]) -> Bool)? = nil,
                                   _ compute: @escaping @MainActor @Sendable () -> Value,
                                   apply: @escaping @MainActor @Sendable (Value) -> Void,
                                   fileID: StaticString = #fileID, line: UInt = #line) {
         // One registration armed at a time: a run while it has not fired reads what the last run read, untracked.
         let tracking = SingleArmedTracking(), change = Change(), index = pacings.count, timer = DemandTimer(owner: "SidebarSameTurn.pace")
+        let carried = SingleArmedTracking() // the store's word on a held drag's workspaces (`storeListsCarried`)
         if showsFirstRunAtOnce { showsNextRunAtOnce = true }
         pacings.append(Pacing())
         timers.append(timer)
@@ -116,14 +162,26 @@ public final class SidebarSameTurn {
         }
         passes.append((listsRows, run))
         changes.append(change)
+        if listsRows {
+            rowsPasses.append((runIfDue: {
+                guard change.take() else { return false }
+                run()
+                return true
+            }, wake: { change.again() }))
+        }
         // task-owner: the pass's runs after a change; ends with `cancel()` (the bridge's teardown)
         tasks.append(Task { [weak self] in
             for await _ in change.wakes {
+                // The rows pass under a held drag that holds changes: the change stays marked and the release runs the
+                // pass. A carried workspace the store no longer lists runs it now: its change ends the drag, as before.
+                if listsRows, self?.waitsUnderDrag(carried, storeLists, wake: { change.again() }) == true { continue }
                 // An expensive pass that ran within its frame runs again when the frame is over, once for every change
                 // that came meanwhile (the timer is armed once; a run before it fires leaves it nothing to take).
                 if let delay = self?.pacings[index].delay() {
                     if !timer.isScheduled {
                         timer.schedule(after: delay) { @MainActor [weak self] in
+                            // A drag lifted meanwhile: its release runs the pass.
+                            if listsRows, self?.waitsUnderDrag(carried, storeLists, wake: { change.again() }) == true { return }
                             if change.take() { run() }
                             self?.showOwed()
                         }
@@ -174,6 +232,7 @@ public final class SidebarSameTurn {
     }
 
     public func cancel() {
+        view.model.heldRowsPass = nil
         for task in tasks { task.cancel() }
         for timer in timers { timer.cancel() }
         for change in changes { change.finish() }

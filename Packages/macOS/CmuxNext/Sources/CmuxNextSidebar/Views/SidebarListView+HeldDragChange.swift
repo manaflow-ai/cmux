@@ -30,6 +30,13 @@ struct SidebarHeldDragChange {
     static let asked = ProcessInfo.processInfo.environment["CMUX_NEXT_SIDEBAR_HELD_DRAG_CHANGE"] != "0"
     /// Whether this list holds changes under its drags: the environment's word, or a test's for its own list.
     var isOn = SidebarHeldDragChange.asked
+    /// Whether the app's rows pass waits under such a drag too (`SidebarListView+HeldRowsPass`): on unless the
+    /// environment's `CMUX_NEXT_SIDEBAR_HELD_DRAG_PASS` says 0, or a test's word for its own list.
+    static let passAsked = ProcessInfo.processInfo.environment["CMUX_NEXT_SIDEBAR_HELD_DRAG_PASS"] != "0"
+    var holdsPass = SidebarHeldDragChange.passAsked
+    /// A rows pass waits under the running drag (`SidebarSameTurn`): the drag's looks tell it when the drag stops
+    /// holding (`rowsPassFollowsLook`).
+    var passWaits = false
     /// The drag the waiting change waits under; nil when it waits for the pointer alone.
     weak var drag: SidebarListDrag?
     /// The list's running drag, and the user's last request (`SidebarModel.userIntentAt`) as it stood at its lift.
