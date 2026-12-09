@@ -300,10 +300,7 @@ pub(super) fn measure(
     let mut measured =
         Measured { seconds: command.seconds, top: command.top, ..Measured::default() };
 
-    measured.handover = match call("agent.chat.memory", json!({})) {
-        Ok(answer) => answer,
-        Err(transport) => return Err(transport),
-    };
+    measured.handover = call("agent.chat.memory", json!({}))?;
     let mut pids = measured.handover.as_ref().map(pids).unwrap_or_default();
     if let Ok(handover) = &measured.handover {
         measured.related = related_pids(handover, &pids);
