@@ -84,19 +84,11 @@ extension HomeChiefOnboardingChief {
         let model = picks.model ?? nil
         let picked = own.first { $0.id == model }
         let levels = picked?.efforts ?? own.first(where: { $0.efforts?.isEmpty == false })?.efforts ?? []
-        let efforts = levels.map { HomeChiefOnboardingEngine.Item(value: $0, title: effortName($0)) }
+        let efforts = levels.map { HomeChiefOnboardingEngine.Item(value: $0, title: HomeEngineStrings.effortTitle($0)) }
         let effort = picks.effort.flatMap { levels.contains($0) ? $0 : nil } ?? picked?.defaultEffort.flatMap { levels.contains($0) ? $0 : nil }
         return HomeChiefOnboardingEngine(harnesses: harnesses, harness: harness, models: items(harness), model: model,
                                          modelTitle: picked.map { $0.shortName ?? $0.name } ?? model ?? HomeEngineStrings.defaultValue,
                                          efforts: efforts, effort: effort,
                                          groups: harnesses.map { .init(id: $0.id, title: $0.title, models: items($0.id)) })
-    }
-
-    /// An effort level's name where no rules answer names it (the catalog alone).
-    static func effortName(_ level: String) -> String {
-        switch level {
-        case "xhigh": "Extra high"
-        default: level.prefix(1).uppercased() + level.dropFirst()
-        }
     }
 }
