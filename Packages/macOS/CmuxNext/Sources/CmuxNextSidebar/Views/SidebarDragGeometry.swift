@@ -31,7 +31,7 @@ public nonisolated struct SidebarDragGeometry: Sendable {
         public var parent: String?
         public var frame: CGRect
         public var kind: Kind
-        /// A group header's slot whose group is collapsed (it may still show a kept member row under it).
+        /// A group header's slot whose group is collapsed (it draws no member row under it).
         public var collapsed: Bool
 
         public init(key: String, item: String?, section: String, parent: String? = nil, frame: CGRect, kind: Kind,
