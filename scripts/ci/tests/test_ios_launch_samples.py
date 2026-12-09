@@ -33,7 +33,7 @@ class SamplesTests(unittest.TestCase):
         (folder / "arbitrary-uuid.txt").write_text(text)
 
     def run_collector(self, *suites):
-        return subprocess.run([sys.executable, str(SCRIPT), str(self.out), "--suites", *suites], capture_output=True, text=True)
+        return subprocess.run([sys.executable, str(SCRIPT), str(self.out), "--suites", *suites], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_suite_summary_survives_empty_arrays_under_nounset(self):
         # Execute the runner's actual statement: a crash here prevents evidence.zip.

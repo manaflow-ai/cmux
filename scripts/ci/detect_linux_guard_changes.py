@@ -190,6 +190,8 @@ RELEASE_NOTARY_INPUTS = (
     "Native/OptChat/optchat-chief/inspector/index.html",
     # Inputs other groups own that release-notary tests also read.
     "scripts/cmux-next/media/path_map.py",
+    "scripts/cmux-next/publish-language-packs.sh",
+    "scripts/cmux-next/publish_language_packs.py",
     "skills/cmux-cloud-vm/references/commands.md",
     "tests/test_ci_owned_spm_scratch.py",
     "tests/test_ci_self_hosted_guard.sh",
