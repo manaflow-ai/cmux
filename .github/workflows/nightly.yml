@@ -1111,12 +1111,14 @@ jobs:
       - &nightly-source-download
         name: Download the build source
         id: nightly-source-get
-        if: env.PREPARE_REUSED != 'true'
+        # The name is the one the upload used, passed as source_artifact: empty when no pack was uploaded
+        # (already published, one-job nightly, a failed pack), so no job asks for one that is not there.
+        if: env.PREPARE_REUSED != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != ''
         continue-on-error: true
         timeout-minutes: 5
         uses: &a-download actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: nightly-source-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          name: ${{ needs.resolve-nightly-cmux-tui-client.outputs.source_artifact }}
           path: ${{ runner.temp }}/nightly-source
       - &nightly-source-unpack
         name: Check out the build source from this run's pack
@@ -2457,6 +2459,7 @@ jobs:
       tree_fallback: ${{ steps.pending.outputs.fallback }}
       tree_from: ${{ steps.resolve.outputs.tree_from }}
       build_sha: ${{ steps.build.outputs.build_sha }}
+      source_artifact: ${{ steps.source-upload.outcome == 'success' && steps.source-name.outputs.name || '' }}
       build_short_sha: ${{ steps.build.outputs.build_short_sha }}
       tip_sha: ${{ needs.decide.outputs.head_sha }}
       behind: ${{ steps.build.outputs.behind }}
@@ -2598,13 +2601,18 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         run: bash scripts/ci/nightly-source.sh pack "${{ steps.build.outputs.build_sha }}" "$RUNNER_TEMP/nightly-source"
+      - name: Name the build source pack
+        id: source-name
+        if: steps.source-pack.outcome == 'success'
+        run: echo "name=nightly-source-${{ steps.build.outputs.build_sha }}" >> "$GITHUB_OUTPUT"
       - name: Upload the build source
+        id: source-upload
         if: steps.source-pack.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 5
         uses: *a-upload
         with:
-          name: nightly-source-${{ steps.build.outputs.build_sha }}
+          name: ${{ steps.source-name.outputs.name }}
           path: ${{ runner.temp }}/nightly-source
           if-no-files-found: error
           overwrite: true
