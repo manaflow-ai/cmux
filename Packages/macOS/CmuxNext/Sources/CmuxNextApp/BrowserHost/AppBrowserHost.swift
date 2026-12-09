@@ -7,7 +7,6 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextSettings
 import Foundation
-import Observation
 import os
 
 /// The app as the browser host's engine provider (plans/cmux-next/browser-host.md,
@@ -150,7 +149,7 @@ final class AppBrowserHost {
     /// driven: it re-arms an observation of the store's connection state.
     private func watchDaemonConnection() {
         guard let store = services?.daemon.store else { return }
-        withObservationTracking {
+        connectionTracking = CancellableTracking.track {
             _ = store.connectionState
         } onChange: { [weak self] in
             // task-owner: one hop per observed change, re-arms itself; ends with the host
@@ -158,8 +157,9 @@ final class AppBrowserHost {
                 self?.provider.credentialsChanged()
                 self?.watchDaemonConnection()
             }
-        }
+        }.registration.held
     }
+    private var connectionTracking: CancellableTracking.Held? // the armed tracking above: one at a time, ends with the host
 
     /// A person's event reached a page: `user.input` when the page is leased.
     /// Only events AppKit dispatches come here; the WebKit driver calls the

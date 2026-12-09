@@ -15,7 +15,8 @@ pub use crate::sidebar_layout::{Alignment, ArrangementLayout, Look, Region};
 pub type SectionId = String;
 pub type ItemId = String;
 
-/// `Item::extra` key: a group member pinned inside its group.
+/// `Item::extra` key: a group member pinned inside its group (Pin on a
+/// workspace that is a member of a group; plans/cmux-next/pinning-DESIGN.md).
 pub const PINNED_IN_GROUP_KEY: &str = "pinned";
 /// `Item::extra` key: where a top-level item pinned to the Pinned band goes
 /// back on Unpin (`{"section": id, "after": id or null}`).
