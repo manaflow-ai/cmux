@@ -1,6 +1,7 @@
 #if os(iOS) && DEBUG
 import CmuxMobileAgentChat
 import CmuxMobileLive
+import CmuxMobileModel
 import CmuxMobileTransport
 import Foundation
 
@@ -53,6 +54,11 @@ extension DemoDriver {
             var summary = summary
             summary.macName = mac
             return hub.source(sessionID: DemoRefusingMac.sessionID, summary: summary)
+        }
+        // The tab's draft outlives the app (ComposerDraftStore): a refusal that gave the message
+        // back in an earlier launch leaves it there, so the scene starts with an empty composer.
+        if let macID = shell.store.workspace(id: "ws-cmux")?.macID {
+            ComposerDraftStore.shared.clear(ComposerDraftStore.key(macID: macID, tabID: "t-claude"))
         }
         shell.store.requestOpen(tabID: "t-claude", in: "ws-cmux")
         shell.tab = .workspaces
