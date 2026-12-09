@@ -27,7 +27,9 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
+pub(super) mod event_barrier;
 pub(super) mod long_connection;
+pub(super) use event_barrier::{SubscribeEventBarrier, resource_operation_needs_event_barrier};
 
 #[cfg(test)]
 mod overflow_tests {
@@ -118,6 +120,16 @@ pub(super) trait MessageSink: Send + Sync {
     ) -> std::io::Result<()> {
         self.send_stream(text, stream)
     }
+    /// Like [`Self::send_stream_backpressured`], returning the monotonic regular-queue
+    /// sequence assigned to this item (0 when the sink has no separate regular queue).
+    fn send_stream_backpressured_seq(
+        &self,
+        text: Arc<BudgetedText>,
+        stream: &OutboundStream,
+    ) -> std::io::Result<u64> {
+        self.send_stream_backpressured(text, stream)?;
+        Ok(0)
+    }
     /// An `attach-frames-v1` frame in the stream's FIFO, waiting for room like
     /// [`Self::send_stream_backpressured`]. A sink that writes only text has none.
     fn send_frame_backpressured(
@@ -131,6 +143,14 @@ pub(super) trait MessageSink: Send + Sync {
         ))
     }
     fn send_control(&self, text: Arc<BudgetedText>) -> std::io::Result<()>;
+    /// [`Self::send_control`] fenced after `(stream_id, regular_seq)` in the regular queue.
+    fn send_control_after(
+        &self,
+        text: Arc<BudgetedText>,
+        _after_regular: Option<(u64, u64)>,
+    ) -> std::io::Result<()> {
+        self.send_control(text)
+    }
     /// [`Self::send_control`] for a sender that may wait until `deadline`
     /// for room in a control queue that is full. A sink with no such queue
     /// sends at once.
@@ -194,6 +214,8 @@ pub(super) struct MessageWriter {
     /// The connection's way out of the terminals' short lane when it starts a stream, a wait or
     /// a follow (server/message_writer/long_connection.rs).
     pub(super) long: Arc<long_connection::LongGate>,
+    /// Active whole-mux `subscribe` event barrier for causal reply ordering.
+    pub(super) event_barrier: Arc<Mutex<Option<Arc<SubscribeEventBarrier>>>>,
 }
 
 impl MessageWriter {
@@ -218,6 +240,7 @@ impl MessageWriter {
             input_lane: Arc::default(),
             kind: Arc::default(),
             long: Arc::default(),
+            event_barrier: Arc::default(),
         }
     }
 
@@ -278,17 +301,7 @@ impl MessageWriter {
         value: &T,
         stream: &OutboundStream,
     ) -> std::io::Result<()> {
-        if !self.is_open() {
-            return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "connection closed"));
-        }
-        let result = self
-            .render_service
-            .serialize(value)
-            .and_then(|text| self.sink.send_stream_backpressured(text, stream));
-        if result.as_ref().is_err_and(|error| error.kind() != std::io::ErrorKind::WouldBlock) {
-            stream.close();
-        }
-        result
+        self.send_stream_backpressured_seq(value, stream).map(|_| ())
     }
 
     pub(super) fn send_initial<T: Serialize + ?Sized>(
@@ -438,7 +451,7 @@ impl MessageWriter {
     }
 
     pub(super) fn send_control<T: Serialize + ?Sized>(&self, value: &T) -> std::io::Result<()> {
-        self.send_control_with_room_by(value, None)
+        self.send_control_with_room_by(value, None, None)
     }
 
     /// [`Self::send_control`] for a thread that may wait: a control queue
@@ -450,27 +463,18 @@ impl MessageWriter {
         value: &T,
         deadline: Instant,
     ) -> std::io::Result<()> {
-        self.send_control_with_room_by(value, Some(deadline))
+        self.send_control_with_room_by(value, Some(deadline), None)
     }
 
-    fn send_control_with_room_by<T: Serialize + ?Sized>(
+    pub(super) fn send_control_with_room_by<T: Serialize + ?Sized>(
         &self,
         value: &T,
         deadline: Option<Instant>,
+        after_regular: Option<(u64, u64)>,
     ) -> std::io::Result<()> {
-        self.send_rendered_control(deadline, false, |render| render.serialize_control(value))
-    }
-
-    /// [`Self::send_control`] of a message that this call owns (a v2 response). A connection
-    /// that did not negotiate each tab capability gets its projection on the value, before the
-    /// message's one text. The text path (`project_conversation_tabs`) parses the whole message
-    /// and writes it a second time, which for a `session.snapshot` is the whole session.
-    pub(super) fn send_control_value(&self, mut value: Value) -> std::io::Result<()> {
-        let projection = self.tab_projection();
-        if !projection.is_canonical() {
-            projection.project(&mut value);
-        }
-        self.send_rendered_control(None, true, |render| render.serialize_control(&value))
+        self.send_rendered_control(deadline, after_regular, false, |render| {
+            render.serialize_control(value)
+        })
     }
 
     /// A `list-workspaces` reply written from its build's shared tree text:
@@ -486,7 +490,7 @@ impl MessageWriter {
         // hold and that the projection reads: such a reply takes the text path, which changes
         // nothing more in a tree that is projected.
         let tabs_projected = !id.is_some_and(|id| id.is_array() || id.is_object());
-        self.send_rendered_control(None, tabs_projected, |render| {
+        self.send_rendered_control(None, None, tabs_projected, |render| {
             render.write_control(tree.text.reply_bytes(), |out| {
                 tree.text.write_reply(out, id, tree.lines_written_before_read)
             })
@@ -496,9 +500,10 @@ impl MessageWriter {
     /// Sends the control message that `render` makes, as [`Self::send_control`] does.
     /// `tabs_projected`: the message already is what this connection reads of the tab kinds, so
     /// its text is not parsed for them.
-    fn send_rendered_control(
+    pub(super) fn send_rendered_control(
         &self,
         deadline: Option<Instant>,
+        after_regular: Option<(u64, u64)>,
         tabs_projected: bool,
         render: impl FnOnce(&RenderService) -> std::io::Result<Arc<BudgetedText>>,
     ) -> std::io::Result<()> {
@@ -511,7 +516,7 @@ impl MessageWriter {
             let text = self.mark_reply(text);
             match deadline {
                 Some(deadline) => self.sink.send_control_backpressured(text, deadline),
-                None => self.sink.send_control(text),
+                None => self.sink.send_control_after(text, after_regular),
             }
         });
         if result.is_err() {
@@ -597,6 +602,9 @@ impl MessageWriter {
                 wake.notify();
             }
             self.closed.fire();
+            if let Some(barrier) = self.event_barrier.lock().recover_poison().take() {
+                barrier.close();
+            }
             if preserve_control {
                 self.sink.close_after_control();
             } else {
@@ -612,6 +620,9 @@ impl MessageWriter {
                 wake.notify();
             }
             self.closed.fire();
+            if let Some(barrier) = self.event_barrier.lock().recover_poison().take() {
+                barrier.close();
+            }
         }
         self.sink.abort();
     }

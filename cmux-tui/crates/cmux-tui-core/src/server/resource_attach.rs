@@ -974,15 +974,23 @@ pub(super) fn send_resource_response(
 ) -> bool {
     let result = crate::resource_router::validate_operation_outcome(operation, result)
         .map_err(|error| with_internal_request_id(operation, error));
-    let envelope = match result {
+    let (is_ok, envelope) = match result {
         Ok(result) => {
             crate::diagnostics::request_log::reply_follows(true, None);
-            ResourceResponseEnvelope::success(id, result)
+            (true, ResourceResponseEnvelope::success(id, result))
         }
         Err(error) => {
             crate::diagnostics::request_log::reply_follows(false, Some(error.code.as_str()));
-            ResourceResponseEnvelope::failure(id, error)
+            (false, ResourceResponseEnvelope::failure(id, error))
         }
     };
-    envelope.into_value().is_ok_and(|value| writer.send_control_value(value).is_ok())
+    let after_regular =
+        if is_ok && super::message_writer::resource_operation_needs_event_barrier(operation) {
+            writer.wait_event_barrier(std::time::Duration::from_millis(250))
+        } else {
+            None
+        };
+    envelope
+        .into_value()
+        .is_ok_and(|value| writer.send_control_value_after(value, after_regular).is_ok())
 }

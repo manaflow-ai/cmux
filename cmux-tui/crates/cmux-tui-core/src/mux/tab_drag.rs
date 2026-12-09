@@ -18,6 +18,7 @@ use crate::model::{ColumnDock, DockEdge, LayoutColumn, LayoutUndoTabRestore};
 use cmux_json::JsonSet as _;
 use cmux_layout_reducer::{Edge, LayoutOpKind};
 
+mod deltas;
 mod sizing;
 
 /// The fresh tab a split of a pane's only tab leaves there (`respawn`,
@@ -426,6 +427,12 @@ impl Mux {
                         &ids.pane_public,
                     )?;
                 }
+                let source_pane = state.pane_of(surface);
+                let source_location = source_pane.and_then(|pane| {
+                    state.screen_of(pane).map(|(wi, si)| {
+                        (state.workspaces[wi].id, state.workspaces[wi].screens[si].id)
+                    })
+                });
                 let mut projected = state.clone();
                 let outcome = apply_tab_drag(
                     &mux,
@@ -436,8 +443,7 @@ impl Mux {
                     true,
                     reopen_chain.as_ref(),
                 )?;
-                let source_key = state
-                    .pane_of(surface)
+                let source_key = source_pane
                     .and_then(|pane| state.screen_of(pane))
                     .map(|(workspace, _)| state.workspaces[workspace].key.clone());
                 let target_key = projected
@@ -465,8 +471,25 @@ impl Mux {
                 {
                     retarget_terminal_workspace(&mut projection.patch, terminal, &target_key);
                 }
-                committed = Some((outcome, target_key, moved_between_workspaces));
-                let plan = resource_effects::replacing_projection_plan(projection, projected);
+                let drag_source = deltas::DragSourceContext {
+                    pane: source_pane,
+                    location: source_location,
+                    moved_between_workspaces,
+                };
+                let incremental = deltas::build_incremental_drag_deltas(
+                    &mux,
+                    state,
+                    &projected,
+                    surface,
+                    &drag_source,
+                    &outcome,
+                );
+                let emits_own_deltas = incremental.is_some();
+                committed = Some((outcome, target_key, moved_between_workspaces, incremental));
+                let mut plan = resource_effects::replacing_projection_plan(projection, projected);
+                if emits_own_deltas {
+                    plan = plan.with_own_tree_deltas();
+                }
                 // The reducer models no pins, so it has no op for a pane's only tab
                 // becoming a lone pinned column (`pinned-dock-alone-v1`); the I1-I3
                 // checks of the live result still run.
@@ -477,7 +500,7 @@ impl Mux {
                 })
             },
         )?;
-        let (outcome, target_key, moved_between_workspaces) =
+        let (outcome, target_key, moved_between_workspaces, incremental) =
             committed.context("tab drag committed no outcome")?;
         if moved_between_workspaces {
             self.refresh_terminal_size_policy(surface);
@@ -488,9 +511,7 @@ impl Mux {
         if let Some(runtime) = self.surface(surface) {
             let _ = runtime.persist_host_workspace(&target_key);
         }
-        self.emit(MuxEvent::TreeChanged);
-        self.emit_layout_changed(outcome.screen, None);
-        self.emit_tab_changed_for_transaction(surface, transaction.map(Arc::from));
+        deltas::emit_incremental_drag_deltas(self, surface, &outcome, transaction, incremental);
         Ok(outcome)
     }
 
@@ -628,7 +649,7 @@ impl KeptFocus {
     }
 }
 
-fn screen_location(state: &State, screen: ScreenId) -> Option<(usize, usize)> {
+pub(super) fn screen_location(state: &State, screen: ScreenId) -> Option<(usize, usize)> {
     state.workspaces.iter().enumerate().find_map(|(workspace, item)| {
         item.screens
             .iter()

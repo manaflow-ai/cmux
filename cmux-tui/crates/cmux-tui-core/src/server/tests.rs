@@ -598,3 +598,4 @@ mod view_leases;
 mod wire_commands;
 mod workspace_checklist_capability;
 mod workspace_name_source;
+mod write_barrier;

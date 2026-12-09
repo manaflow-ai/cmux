@@ -66,6 +66,17 @@ pub(super) fn send_response_with_details(
     retryable: Option<bool>,
     details: Option<Value>,
 ) -> bool {
+    send_response_with_details_after(writer, response, reason, retryable, details, None)
+}
+
+pub(super) fn send_response_with_details_after(
+    writer: &MessageWriter,
+    response: Response,
+    reason: Option<String>,
+    retryable: Option<bool>,
+    details: Option<Value>,
+    after_regular: Option<(u64, u64)>,
+) -> bool {
     crate::diagnostics::request_log::reply_follows(response.ok, response.error_code.as_deref());
     let mut value = response.into_value();
     if let Some(reason) = reason {
@@ -77,7 +88,7 @@ pub(super) fn send_response_with_details(
     if let Some(details) = details {
         value.insert("error_details", details);
     }
-    writer.send_control(&value).is_ok()
+    writer.send_control_after(&value, after_regular).is_ok()
 }
 
 /// [`send_response_with_details`] of a successful `list-workspaces` reply whose tree is its

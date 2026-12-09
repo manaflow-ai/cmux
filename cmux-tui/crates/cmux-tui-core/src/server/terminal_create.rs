@@ -726,9 +726,26 @@ impl MessageSink for OrderedReplySink {
         self.inner.send_stream_backpressured(text, stream)
     }
 
+    fn send_stream_backpressured_seq(
+        &self,
+        text: Arc<BudgetedText>,
+        stream: &OutboundStream,
+    ) -> std::io::Result<u64> {
+        self.inner.send_stream_backpressured_seq(text, stream)
+    }
+
     fn send_control(&self, text: Arc<BudgetedText>) -> std::io::Result<()> {
         self.wait_turn();
         self.inner.send_control(text)
+    }
+
+    fn send_control_after(
+        &self,
+        text: Arc<BudgetedText>,
+        after_regular: Option<(u64, u64)>,
+    ) -> std::io::Result<()> {
+        self.wait_turn();
+        self.inner.send_control_after(text, after_regular)
     }
 
     fn send_control_backpressured(
