@@ -78,6 +78,17 @@ fn scene_file(manifest: &Path) -> Option<String> {
     ["scene", "lottie"].iter().find_map(|k| v.get(*k)?.as_str().map(str::to_string))
 }
 
+/// `path`'s text as a Rust string literal. The generated `first_party.rs` carries the text itself, not
+/// `include_str!("<absolute path>")`: an absolute path put the checkout's location in this crate's
+/// source, so the compile cache keyed it (and every crate built on it, acpmux among them) per checkout,
+/// and a new worktree rebuilt them. `cargo:rerun-if-changed` already tracks each file.
+fn text_lit(path: &Path) -> String {
+    match std::fs::read_to_string(path) {
+        Ok(text) => format!("{text:?}"),
+        Err(e) => fail(&format!("cannot read {}: {e}", path.display())),
+    }
+}
+
 fn main() {
     // Read at run time, not with env!(): fleet Macs share one cargo target folder across checkouts, so a build
     // script compiled for another (since deleted) tree would otherwise look for wallpapers/ there (cmux25, step
@@ -127,7 +138,7 @@ fn main() {
         let manifest = dir.join("wallpaper.json");
         println!("cargo:rerun-if-changed={}", dir.display());
         println!("cargo:rerun-if-changed={}", manifest.display());
-        let manifest_lit = format!("{:?}", manifest.display().to_string());
+        let manifest_lit = text_lit(&manifest);
         let entry = if let Some(file) = scene_file(&manifest) {
             // A scene: its file's bytes, drawn by the engine.
             let scene_path = dir.join(&file);
@@ -136,8 +147,8 @@ fn main() {
                 fail(&format!("wallpapers/{folder}: no {file}"));
             }
             format!(
-                "    FirstParty {{ folder: {folder:?}, manifest_json: include_str!({manifest_lit}), source: SCENE_ENGINE_SOURCE, msl: SCENE_ENGINE_MSL, scene_json: Some(include_str!({:?})) }},\n",
-                scene_path.display().to_string(),
+                "    FirstParty {{ folder: {folder:?}, manifest_json: {manifest_lit}, source: SCENE_ENGINE_SOURCE, msl: SCENE_ENGINE_MSL, scene_json: Some({}) }},\n",
+                text_lit(&scene_path),
             )
         } else {
             let program_path = dir.join("wallpaper.wgsl");
@@ -152,9 +163,9 @@ fn main() {
             let msl = out_dir.join(format!("{folder}.metal"));
             write(&msl, &compiled.msl);
             format!(
-                "    FirstParty {{ folder: {folder:?}, manifest_json: include_str!({manifest_lit}), source: include_str!({:?}), msl: include_str!({:?}), scene_json: None }},\n",
-                program_path.display().to_string(),
-                msl.display().to_string(),
+                "    FirstParty {{ folder: {folder:?}, manifest_json: {manifest_lit}, source: {}, msl: {}, scene_json: None }},\n",
+                text_lit(&program_path),
+                text_lit(&msl),
             )
         };
         embedded.push_str(&entry);
@@ -164,29 +175,17 @@ fn main() {
     }
     let mut out = String::new();
     let _ = writeln!(out, "/// `wallpapers/{SCENE_ENGINE}`: the scene engine's WGSL.");
-    let _ = writeln!(
-        out,
-        "pub const SCENE_ENGINE_SOURCE: &str = include_str!({:?});",
-        engine_path.display().to_string()
-    );
+    let _ = writeln!(out, "pub const SCENE_ENGINE_SOURCE: &str = {};", text_lit(&engine_path));
     let _ = writeln!(
         out,
         "/// The scene engine in Metal Shading Language 2.1: `vertex vs_main`, `fragment fs_main`; `frame` at buffer 0, `scene` at buffer 1, `scene_image` at texture 0, `scene_sampler` at sampler 0."
     );
-    let _ = writeln!(
-        out,
-        "pub const SCENE_ENGINE_MSL: &str = include_str!({:?});",
-        engine_msl.display().to_string()
-    );
+    let _ = writeln!(out, "pub const SCENE_ENGINE_MSL: &str = {};", text_lit(&engine_msl));
     let _ = writeln!(
         out,
         "/// The scene engine as a GLSL ES 3.00 fragment shader (the gallery): the `Frame` and `Scene` uniform blocks and one `sampler2D`."
     );
-    let _ = writeln!(
-        out,
-        "pub const SCENE_ENGINE_GLSL: &str = include_str!({:?});",
-        engine_glsl.display().to_string()
-    );
+    let _ = writeln!(out, "pub const SCENE_ENGINE_GLSL: &str = {};", text_lit(&engine_glsl));
     let _ = writeln!(
         out,
         "/// Every folder under `wallpapers/` with a `wallpaper.json`, sorted by name."
