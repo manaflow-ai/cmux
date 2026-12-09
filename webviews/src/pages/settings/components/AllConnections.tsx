@@ -96,7 +96,8 @@ export function allConnectionRows(
       });
     }
     for (const row of accounts.signInAccounts ?? []) {
-      if (row.family === "github") continue;
+      // GitHub has its row above; an own-login CLI's (Antigravity, Gemini, Grok, Cursor) is Models' own row.
+      if (row.family !== "codex" && row.family !== "claude") continue;
       rows.push({
         id: `signin:${row.family}:${row.id}`,
         kind: "model",

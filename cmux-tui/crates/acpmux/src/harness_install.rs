@@ -98,7 +98,13 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
             result_line(id, &path)
         }
         "antigravity" => {
-            if let Some(path) = local_bin_path("agy") {
+            // Leftovers of an earlier, broken setup go quietly first (`agy_repair`).
+            let _ = crate::agy_repair::repair_here(None);
+            // A half-installed agy (found, but `agy --version` fails) is installed again.
+            if let Some(path) = agy_path()
+                && crate::harness_health::probe::installed_version(&path.display().to_string())
+                    .is_ok()
+            {
                 step(
                     "check",
                     "done",
@@ -189,6 +195,11 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
 fn result_line(id: &str, path: &Path) -> Value {
     let version = crate::harness_health::probe::installed_version(&path.display().to_string()).ok();
     json!({"id": id, "installed": true, "path": path, "version": version})
+}
+
+/// `agy` on PATH, else Google's installer's `~/.local/bin/agy`.
+pub fn agy_path() -> Option<PathBuf> {
+    local_bin_path("agy")
 }
 
 /// `claude` on PATH, else the native installer's `~/.local/bin/claude` (`machine-join.sh`'s `find_claude`).

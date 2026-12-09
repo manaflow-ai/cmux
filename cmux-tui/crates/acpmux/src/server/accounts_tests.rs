@@ -111,3 +111,20 @@ fn a_codex_login_names_its_plan_and_email_from_the_id_token() {
     assert!(!codex_login(&dir).signed_in);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn an_antigravity_folder_shows_its_google_account_and_never_its_token() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path();
+    assert!(!antigravity_login(folder).signed_in);
+    std::fs::create_dir_all(folder.join("antigravity-cli")).unwrap();
+    std::fs::write(
+        folder.join("antigravity-cli/antigravity-oauth-token"),
+        br#"{"token":"SECRET-VALUE","auth_method":"oauth","id_token_email":"leo@example.com"}"#,
+    )
+    .unwrap();
+    let login = antigravity_login(folder);
+    assert!(login.signed_in);
+    assert_eq!(login.email.as_deref(), Some("leo@example.com"));
+    assert_eq!(login.plan, None);
+}

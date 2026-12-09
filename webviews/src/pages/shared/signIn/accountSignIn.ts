@@ -11,9 +11,27 @@
 // a log or a data attribute.
 import { signInURL, autoSignIn } from "../../../agent-session/acpmux/cloudAgentLogin";
 
-/** The providers an account can sign in to. */
-export type AccountFamily = "codex" | "claude" | "github";
-export const ACCOUNT_FAMILIES: readonly AccountFamily[] = ["github", "codex", "claude"];
+/** The providers an account can sign in to. Antigravity, Gemini, Grok and Cursor sign their CLI's
+ * own login in in place too (acpmux `SINGLE_LOGIN`; Antigravity adds a second Google account in a
+ * folder of its own), so no Sign In opens a terminal (Leo, 2026-12-08: "there's no thing that pops
+ * up and it takes me to a terminal even though i dont think it needs to do that"). */
+export type AccountFamily = "codex" | "claude" | "github" | "antigravity" | "gemini" | "grok" | "cursor";
+/** The families the account switcher lists, in its order: those that keep several accounts here. */
+export type SwitcherFamily = "github" | "codex" | "claude";
+export const ACCOUNT_FAMILIES: readonly SwitcherFamily[] = ["github", "codex", "claude"];
+/** Every family the daemon's sign-in answers for: a listed row of any of them is an account. */
+export const SIGN_IN_FAMILIES: readonly AccountFamily[] = [
+  ...ACCOUNT_FAMILIES,
+  "antigravity",
+  "gemini",
+  "grok",
+  "cursor",
+];
+
+/** Whether `value` names a family the in-place sign-in card runs. */
+export function isAccountFamily(value: unknown): value is AccountFamily {
+  return SIGN_IN_FAMILIES.includes(value as AccountFamily);
+}
 
 /** The daemon's methods (the host relays them). */
 export const ACCOUNT_METHODS = {
@@ -169,7 +187,7 @@ export function parseAccountRow(raw: unknown): AccountRowWire | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const value = raw as Partial<Record<keyof AccountRowWire, unknown>>;
   if (typeof value.id !== "string" || typeof value.name !== "string") return undefined;
-  if (!ACCOUNT_FAMILIES.includes(value.family as AccountFamily)) return undefined;
+  if (!isAccountFamily(value.family)) return undefined;
   return {
     id: value.id,
     family: value.family as AccountFamily,
@@ -220,10 +238,22 @@ export function failedView(failure: SignInFailure): SignInView {
 }
 
 /** The provider's name, as the person knows it. Product names: never translated. */
-export const FAMILY_BRAND: Record<AccountFamily, string> = { github: "GitHub", codex: "ChatGPT", claude: "Claude" };
+export const FAMILY_BRAND: Record<AccountFamily, string> = {
+  github: "GitHub",
+  codex: "ChatGPT",
+  claude: "Claude",
+  antigravity: "Antigravity",
+  gemini: "Gemini",
+  grok: "Grok",
+  cursor: "Cursor",
+};
 /** The CLI that signs in, for "isn't installed". Product names. */
 export const FAMILY_CLI: Record<AccountFamily, string> = {
   github: "GitHub CLI",
   codex: "Codex",
   claude: "Claude Code",
+  antigravity: "Antigravity CLI",
+  gemini: "Gemini CLI",
+  grok: "Grok CLI",
+  cursor: "Cursor CLI",
 };
