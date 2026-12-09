@@ -34,6 +34,8 @@ mod agent_turn_end_crash_order;
 pub(crate) mod at_rest_writers;
 mod cell_pixel_fanout;
 mod cell_pixels;
+#[cfg(unix)]
+mod checkpoint_count_first;
 mod checkpoint_retention;
 mod column_update;
 #[cfg(unix)]
@@ -48,6 +50,8 @@ mod disk_budget;
 mod disk_usage_read_cost;
 mod divider_visibility;
 mod dock_columns;
+#[cfg(unix)]
+mod exit_journal_row;
 mod exit_snapshot_cost;
 pub(crate) mod floating_panes;
 mod history_agent_fold;
@@ -75,6 +79,8 @@ mod layout_undo;
 mod layout_undo_commit;
 mod lone_dock;
 mod matrix;
+#[cfg(unix)]
+mod new_tab_presentation_cost;
 mod new_terminal_folder_delta;
 mod notifications;
 mod notifications_program_finish;
