@@ -1,5 +1,7 @@
 import AppKit
+import CmuxNextDaemon
 import CmuxNextHomeModel
+import CmuxNextSettings
 import Foundation
 
 /// The card's engine rows (`HomeChiefSettingsView`): reading the brain's engine, writing a pick,
@@ -21,6 +23,7 @@ extension HomeChiefSettingsView {
             if let self, source.isLocal {
                 listedAnswer = await listHarnesses()
                 setUp = await setUpHarnesses()
+                catalog = await listModels().map(Self.daemonJSON) ?? catalog
             }
             let result = await Task.detached { () async -> Result<HomeChiefSnapshot, HomeChiefEngineError> in
                 do { return .success(try await source.read()) } catch let error as HomeChiefEngineError { return .failure(error) } catch { return .failure(.other(String(describing: error))) }
@@ -120,15 +123,16 @@ extension HomeChiefSettingsView {
         fillHarness(snapshot, shown)
         showHarnessHint()
         // One flat list, as Meet Chief's: no family headers, no Recent section (Lucas 2026-12-08).
-        fill(model, shown.models, current: snapshot.model, defaultTitle: shown.defaultModel)
+        fill(model, shown.models, current: snapshot.model, standing: shown.standingModel, head: shown.defaultModel)
         // Each model's catalog description and the id a pick writes, as its tooltip.
         let details = Dictionary(shown.menu.items.map { ($0.value, $0.detail) }, uniquingKeysWith: { first, _ in first })
         for item in model.itemArray {
             if let value = item.representedObject as? String, case let detail?? = details[value] { item.toolTip = detail }
         }
-        fill(effort, shown.namedEfforts, current: snapshot.effort, defaultTitle: shown.defaultEffort)
-        fill(speed, [("fast", HomeEngineStrings.speedFast)], current: snapshot.speed == "default" ? nil : snapshot.speed,
-             defaultTitle: HomeEngineStrings.defaultValue)
+        fill(effort, shown.namedEfforts, current: snapshot.effort, standing: shown.standingEffort, head: shown.defaultEffort)
+        // Standard is the brain's "default" speed: it clears the field, as Default did.
+        fill(speed, [("fast", HomeEngineStrings.speedFast)], current: snapshot.speed == "default" ? nil : snapshot.speed, standing: nil,
+             head: HomeEngineStrings.speedStandard, headed: true)
         if let row = speed.superview, row.isHidden == shown.offersFast { row.isHidden = !shown.offersFast }
         reactionRows.show(snapshot)
         showComputer(snapshot.computer)
@@ -145,15 +149,21 @@ extension HomeChiefSettingsView {
         }
     }
 
-    /// `values` (value, title) after a "Default" item that names what it runs,
-    /// and the current value kept even when it is not one of them (titled by `title`).
+    /// `values` (value, title), and the current value kept even when it is not one of them (titled by
+    /// `title`). While nothing is chosen the `standing` row is selected: the picker says what runs
+    /// ("Opus 5.5", "Medium"), with no "Default" item (Lucas 2026-12-08: "don't show default anywhere").
+    /// A `head` item (value nil: clears the field) comes first when `headed` (Speed's Standard), when
+    /// there is no row at all, or on a pinned FFI older than the standing rows (its "Default (…)").
     /// Rust's `chief_settings.popupItems`.
-    func fill(_ button: NSPopUpButton, _ values: [(value: String, title: String)], current: String?, defaultTitle: String,
-              title: (String) -> String = { $0 }) {
+    func fill(_ button: NSPopUpButton, _ values: [(value: String, title: String)], current: String?, standing: String?,
+              head: String, headed: Bool = false, title: (String) -> String = { $0 }) {
         button.removeAllItems()
-        button.addItem(withTitle: defaultTitle)
-        button.lastItem?.representedObject = nil
-        let popup = HomeChiefCardRules.popupItems(values, current: current, currentTitle: current.map(title))
+        let popup = HomeChiefCardRules.popupItems(values, current: current, currentTitle: current.map(title), standing: standing)
+        let headed = headed || popup.selectedItem == nil || popup.items.isEmpty
+        if headed {
+            button.addItem(withTitle: head)
+            button.lastItem?.representedObject = nil
+        }
         for item in popup.items {
             // Added as items, not by title: two ids can read as one name, and addItem(withTitle:) keeps only one.
             let entry = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
@@ -162,7 +172,7 @@ extension HomeChiefSettingsView {
             entry.toolTip = item.toolTip
             button.menu?.addItem(entry)
         }
-        button.selectItem(at: popup.selected)
+        button.selectItem(at: headed ? popup.selected : popup.selectedItem ?? 0)
     }
 
     /// The Harness picker's Connect other models… item, which opens Settings > Models.
@@ -198,9 +208,36 @@ extension HomeChiefSettingsView {
     /// The pickers, in the card's order.
     var pickers: [NSPopUpButton] { [harness, model, effort, speed, computerPicker] }
 
-    /// The rows' items for `snapshot`.
+    /// The rows' items for `snapshot`. A brain that has not listed its models yet (it is starting) shows
+    /// this Mac's catalog for its harness, so the rows name a model, not "Default".
     func titles(_ snapshot: HomeChiefSnapshot) -> HomeChiefEngineTitles {
-        HomeChiefEngineTitles(snapshot, listed: listedHarnesses)
+        HomeChiefEngineTitles(Self.listing(snapshot, catalog: source.isLocal ? catalog : nil), listed: listedHarnesses)
+    }
+
+    /// `snapshot`, with this Mac's catalog models and efforts for its harness while the brain lists none.
+    static func listing(_ snapshot: HomeChiefSnapshot, catalog: CmuxNextDaemon.JSONValue?) -> HomeChiefSnapshot {
+        guard snapshot.models.isEmpty, let catalog else { return snapshot }
+        let harness = snapshot.harness ?? snapshot.effective?.harness ?? ChiefBackend.claude.id
+        let models = HomeChiefOnboardingChief.catalogModels(harness, catalog: catalog, keepDefault: true)
+        guard !models.isEmpty else { return snapshot }
+        var listed = snapshot
+        listed.models = models
+        if listed.efforts.isEmpty {
+            listed.efforts = models.first(where: { $0.id != "default" && $0.efforts?.isEmpty == false })?.efforts ?? []
+        }
+        return listed
+    }
+
+    /// `value` as the daemon's JSON type: the same cases, so no encode and decode.
+    nonisolated static func daemonJSON(_ value: CmuxNextSettings.JSONValue) -> CmuxNextDaemon.JSONValue {
+        switch value {
+        case .null: .null
+        case .bool(let bool): .bool(bool)
+        case .number(let number): .number(number)
+        case .string(let string): .string(string)
+        case .array(let array): .array(array.map(daemonJSON))
+        case .object(let object): .object(object.mapValues(daemonJSON))
+        }
     }
 
     @objc func picked(_ sender: NSPopUpButton) {
@@ -211,6 +248,10 @@ extension HomeChiefSettingsView {
             onConnectModels()
             return
         }
+        // The row that stands for what runs, picked while nothing is chosen, writes nothing: the
+        // field keeps following the harness's default when that default changes.
+        if let shownEngine, Self.isStanding(value, of: sender == model ? "model" : sender == effort ? "effort" : nil,
+                                            shown: shownEngine, titles: titles(shownEngine)) { return }
         switch sender {
         case harness: pickHarness(value)
         case model: pickModel(value)
@@ -219,7 +260,18 @@ extension HomeChiefSettingsView {
         }
     }
 
-    /// Sets the model `value` (nil: Default). A chosen effort the new model does not take, or
+    /// Whether `value` is the standing row of `field` ("model", "effort") while `shown` has none chosen.
+    nonisolated static func isStanding(_ value: String?, of field: String?, shown: HomeChiefSnapshot,
+                                       titles: HomeChiefEngineTitles) -> Bool {
+        guard let value else { return false }
+        switch field {
+        case "model": return shown.model == nil && value == titles.standingModel
+        case "effort": return shown.effort == nil && value == titles.standingEffort
+        default: return false
+        }
+    }
+
+    /// Sets the model `value` (nil: the harness's default). A chosen effort the new model does not take, or
     /// Fast on a model that has none, is cleared in the same write, so the next turn never
     /// starts on a level the model refuses. Rust's `chief_settings.modelPick`.
     @discardableResult
@@ -227,7 +279,7 @@ extension HomeChiefSettingsView {
         pick(HomeChiefCardRules.modelPick(value, shown: shownEngine))
     }
 
-    /// Sets the harness `value` (nil: Default). A new harness starts on its own default model and
+    /// Sets the harness `value` (nil: the brain's default). A new harness starts on its own default model and
     /// effort, as Meet Chief's harness step does: the brain keeps a field it is not sent, and another
     /// harness's model would not run on this one. The pick is written at once, with no backend check
     /// first (Lucas 2026-12-08: "just optimistically let the user choose"); a harness the brain refuses
@@ -244,6 +296,25 @@ extension HomeChiefSettingsView {
     /// Rust's `chief_settings.keepsHarness`.
     nonisolated static func keepsHarness(_ value: String?, shown: HomeChiefSnapshot?) -> Bool {
         HomeChiefCardRules.keepsHarness(value, shown: shown)
+    }
+
+    /// The Harness row only for a brain whose harness the owner picks (not a hosted cloud Chief's).
+    func showHarnessRow() {
+        let hidden = !source.choosesHarness
+        guard let row = harness.superview, row.isHidden != hidden else { return }
+        row.isHidden = hidden
+        if hidden {
+            harnessHint.isHidden = true
+            harnessHintContainer?.isHidden = true
+        }
+        onResize()
+    }
+
+    /// This Mac's harnesses: the Harness list (Settings > Chief's Backend menu) and the model catalog the
+    /// Model and Effort rows read while the brain starts.
+    package func useHarnesses(_ harnesses: any ChiefBackendHarnesses) {
+        listHarnesses = { [weak harnesses] in try? await harnesses?.harnessList() }
+        listModels = { [weak harnesses] in try? await harnesses?.models() }
     }
 
     /// The hint under the Harness row: only UniiChat's (sign in with `cmux harness login unii` first), since
