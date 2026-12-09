@@ -20,10 +20,6 @@ final class SidebarListDrag {
     let lift: DragLiftView
     /// A lifted group's rows on the card (`SidebarLiftBlockView`): each gets its view when it can first be seen.
     var liftBlock: SidebarLiftBlockView?
-    /// When the drag lifted (`CACurrentMediaTime`).
-    let liftedAt = CACurrentMediaTime()
-    /// How long after the lift a cut card may still show rows past its cut (the cut runs on the move spring).
-    static let liftSettles: CFTimeInterval = 1
     /// A workspace card's head row height (`head`, its first lifted row):
     /// the card may carry more rows below it, but drops resolve against the
     /// head alone, as for a one-row card, so its centre can still reach a
