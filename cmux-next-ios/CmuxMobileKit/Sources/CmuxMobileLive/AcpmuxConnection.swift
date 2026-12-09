@@ -18,6 +18,9 @@ public actor AcpmuxConnection {
         public var reason: String?
         /// `error.data.retryAfterMs`: when acpmux paces a request (`list.paced`), how long to wait.
         public var retryAfterMs: Int? = nil
+        /// `error.data.cwd`: the folder a refusal is about as acpmux resolved it (links followed),
+        /// for a start refused for its folder's trust (`trust.pending`) and a refused trust answer.
+        public var cwd: String? = nil
     }
 
     public struct Notification: Sendable {
@@ -347,7 +350,8 @@ public actor AcpmuxConnection {
                     code: Int(error["code"]?.numberValue ?? 0),
                     message: error["message"]?.stringValue ?? "error",
                     reason: error["data"]?["reason"]?.stringValue,
-                    retryAfterMs: error["data"]?["retryAfterMs"]?.numberValue.map { Int(min(max($0, 0), 60_000)) }
+                    retryAfterMs: error["data"]?["retryAfterMs"]?.numberValue.map { Int(min(max($0, 0), 60_000)) },
+                    cwd: error["data"]?["cwd"]?.stringValue
                 ))
             } else {
                 outcome = .success(value["result"] ?? .null)

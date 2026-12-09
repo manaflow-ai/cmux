@@ -29,6 +29,9 @@ public enum AgentStartCopy {
     /// The Mac's own question before a chat starts in the home folder itself.
     public static var homeTitle: String { String(localized: "mobile.agentChat.start.homeTitle", bundle: .module) }
     public static var homeBody: String { String(localized: "mobile.agentChat.start.homeBody", bundle: .module) }
+    /// The iPhone's own question before a chat starts in a user's home folder (New Task, New Agent
+    /// Chat With…), its path under it: "this home folder", since the phone can't tell whose it is.
+    public static var homeFolderTitle: String { String(localized: "mobile.agentChat.start.homeFolderTitle", bundle: .module) }
     public static var useHome: String { String(localized: "mobile.agentChat.start.useHome", bundle: .module) }
     public static var dontStart: String { String(localized: "mobile.agentChat.start.dontStart", bundle: .module) }
     /// The Mac's own folder trust question before an agent starts in a folder nobody trusted yet,
@@ -43,18 +46,6 @@ public enum AgentStartCopy {
     /// A folder above the home folder (`/`, `/Users`): the Mac never starts a chat there.
     public static func aboveHome(_ folder: String) -> String {
         String(localized: "mobile.agentChat.start.aboveHome \(folder)", bundle: .module)
-    }
-
-    /// A start refused in the home folder itself, which the phone doesn't ask about there (the Mac
-    /// trusts it only after its own "Start in your home folder?").
-    public static func homeNotTrusted(_ agent: String) -> String {
-        String(localized: "mobile.agentChat.start.homeNotTrusted \(agent)", bundle: .module)
-    }
-
-    /// A start refused in a folder the phone can't place against the Mac's home folder, so it
-    /// doesn't ask about it (it never guesses).
-    public static func notTrustedOnMac(_ agent: String, folder: String) -> String {
-        String(localized: "mobile.agentChat.start.notTrustedOnMac \(agent) \(folder)", bundle: .module)
     }
 
     /// The Mac didn't record the person's Trust Folder (`mac`: its name).

@@ -179,6 +179,9 @@ final class ShellModel {
     }
     /// Questions waiting for the one up to be answered.
     @ObservationIgnored var folderTrustQueue: [PendingFolderTrust] = []
+    /// Bumped when the question up moves on to its next step (a home folder's Use Home Folder, then
+    /// its trust question), so its window shows that step in a fresh alert.
+    var folderTrustStep = 0
     var isFetchingInvite = false
     var shareURL: ShareItem? { didSet { updateTerminalsCovered() } }
     /// A machine invite's sheet is up (RootView's `.sheet(item: $machineInvite)`).
@@ -298,6 +301,9 @@ final class ShellModel {
         // `-cmux-mobile-mock-trust-pending`: the Mac's acpmux has no folder trusted yet, so an agent
         // chat's start asks the folder trust question (FolderTrustUITests).
         if CommandLine.arguments.contains("-cmux-mobile-mock-trust-pending") { mock.refusesUntrustedFolders = true }
+        // `-cmux-mobile-mock-trust-home`: and every agent start goes to the Mac's home folder, which
+        // asks to start there first.
+        if CommandLine.arguments.contains("-cmux-mobile-mock-trust-home") { mock.startsInHomeFolder = true }
         // `-cmux-mobile-task-catalog empty|failed|slow`: New Task's agent list states, for its captures.
         if let mode = UserDefaults.standard.string(forKey: "cmux-mobile-task-catalog").flatMap(MockWorkspaceCreationBackend.CatalogMode.init) {
             mock.catalogMode = mode

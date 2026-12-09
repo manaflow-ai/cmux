@@ -1506,24 +1506,31 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// an agent chat's start is refused for its folder's trust (`trust.pending`), as a live Mac's
     /// is, until the phone's Trust Folder records one (``FolderTrustRecording``).
     public var refusesUntrustedFolders = false
+    /// Every agent start goes to the Mac's home folder (``MockMacFolderHost/home``,
+    /// `-cmux-mobile-mock-trust-home`), so its trust question asks to start there first ("Start in
+    /// this home folder?").
+    public var startsInHomeFolder = false
     /// The folders Trust Folder was recorded for, in order (tests).
     public private(set) var trustedFolders: [String] = []
+    /// Whether each of ``trustedFolders`` came with the person's choice of the home folder.
+    public private(set) var trustedHomeConfirmed: [Bool] = []
 
     /// An agent start in `folder` on `macID`: refused for trust while ``refusesUntrustedFolders``
     /// and nobody trusted it.
     func checkTrust(_ folder: String?, on macID: String, agent: String?) throws {
-        let folder = folder ?? "~"
+        let folder = startsInHomeFolder ? MockMacFolderHost.home : folder ?? "~"
         guard refusesUntrustedFolders, !trustedFolders.contains(folder) else { return }
         let name = agent == "codex" ? "Codex" : "Claude"
-        let ask = FolderTrustAsk(macID: macID, folder: folder, agent: name, marked: false)
+        let ask = FolderTrustAsk(macID: macID, folder: folder, agent: name, marked: false, home: startsInHomeFolder)
         throw WorkspaceCreationError("\(name) isn't trusted in \(ask.folderName) yet, so it didn't start.",
                                      isForPerson: true, retrySafe: true, trustAsk: ask)
     }
 }
 
 extension MockWorkspaceCreationBackend: FolderTrustRecording {
-    public func trustFolder(_ folder: String, on macID: String) async throws {
+    public func trustFolder(_ folder: String, on macID: String, homeConfirmed: Bool) async throws {
         trustedFolders.append(folder)
+        trustedHomeConfirmed.append(homeConfirmed)
     }
 }
 

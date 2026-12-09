@@ -30,10 +30,13 @@ import Testing
         let appTabTrust: Bool
         let daemonRecord: Record
         let channelRecord: Record
+        /// The daemon refuses Trust Folder with this `error_code` (its home rule's, or another).
+        let trustRefusal: String?
         let seen = NoFolderAgentStartTests.Seen()
 
-        init(appTabTrust: Bool, oneAcpmux: Bool) {
+        init(appTabTrust: Bool, oneAcpmux: Bool, trustRefusal: String? = nil) {
             self.appTabTrust = appTabTrust
+            self.trustRefusal = trustRefusal
             daemonRecord = Record()
             channelRecord = oneAcpmux ? daemonRecord : Record()
         }
@@ -71,6 +74,9 @@ import Testing
                         // Without the app tab's trust, the phone's tab is not one of the daemon's own.
                         guard appTabTrust else {
                             return line(#""ok":false,"error":"not an agent tab with a session in this daemon","error_code":"agent_session.unknown_tab""#)
+                        }
+                        if object["level"] != nil, let trustRefusal {
+                            return line(#""ok":false,"error":"agent_session: \#(trustRefusal) for \#(cwd) via acpmux","error_code":"\#(trustRefusal)""#)
                         }
                         if let level = object["level"] as? String {
                             daemonRecord[cwd] = level
@@ -174,7 +180,66 @@ import Testing
         #expect(mac.acpmuxCalls("acp.trust.set").compactMap { $0["cwd"] as? String } == [folder])
         #expect(try await backend.startAppTab(tabID: "s11", macID: "m", cwd: folder) == .bound(session: "sess-new"))
         #expect(await backend.appTabFolderMarkedUntrusted("/Users/me/web", tabID: "s11", macID: "m"))
-        #expect(mac.acpmuxCalls("acp.trust.get").count == 1)
+        // One read of the Don't Trust; the other is Trust Folder's, for the folder the Mac resolves.
+        #expect(mac.acpmuxCalls("acp.trust.get").compactMap { $0["cwd"] as? String } == [folder, "/Users/me/web"])
+        #expect(mac.daemonTrustLines.isEmpty)
+    }
+
+    /// Review of #75803 at fe8c383a: the daemon's refusal of Trust Folder showed in its own words
+    /// (which name internal parts). Its home rule's refusals read as the acpmux channel's do, and
+    /// any other as "<Mac> didn't record Trust Folder", each the person's to read.
+    @Test(arguments: [
+        ("agent_session.above_home", AgentStartCopy.aboveHome("/Users/me/app")),
+        ("agent_session.home_unconfirmed", AgentStartCopy.homeTrustNotRecorded),
+        ("agent_session.unknown_tab", AgentStartCopy.trustNotRecorded("Mac")),
+        ("agent_session.invalid_level", AgentStartCopy.trustNotRecorded("Mac")),
+    ])
+    func theDaemonsRefusalIsInThePersonsWords(code: String, words: String) async throws {
+        let mac = Mac(appTabTrust: true, oneAcpmux: false, trustRefusal: code)
+        let (backend, hub) = try await connected(mac)
+        defer { withExtendedLifetime(hub) {} }
+        do {
+            try await backend.trustAppTabFolder(Self.folder, tabID: "s11", macID: "m", homeConfirmed: true)
+            Issue.record("\(code): Trust Folder went through")
+        } catch let error as WorkspaceCreationError {
+            #expect(error.isForPerson, "\(code)")
+            #expect(error.message == words, "\(code)")
+            #expect(UserFacingError.message(error) == words, "\(code)")
+            #expect(!error.message.contains("agent_session") && !error.message.localizedCaseInsensitiveContains("acpmux"), "\(code)")
+        } catch {
+            Issue.record("\(code): not in the person's words: \(error)")
+        }
+        #expect(mac.daemonTrustLines.count == 1)
+        #expect(mac.acpmuxCalls("acp.trust.set").isEmpty)
+    }
+
+    /// Review of #75803 at fe8c383a: while the line to the Mac is coming back, the daemon's
+    /// capabilities are not known yet, and Trust Folder for a tab the daemon started went to the
+    /// acpmux channel, which can be another acpmux than the one the start reads. It now waits for
+    /// the line (offline), records nothing, and the Don't Trust read is the plain question.
+    @Test func trustFolderWaitsForTheLineWhileItComesBack() async throws {
+        let mac = Mac(appTabTrust: true, oneAcpmux: false)
+        let controller = LinkController(transport: .wireGuard, dialer: MockDialer(fail: false), accessToken: { _ in "t" })
+        controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
+        controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
+        for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
+        // The daemon's line isn't bound (yet, or again): no setup answer, no capabilities.
+        let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
+        let hub = AcpmuxHub()
+        await hub.bind(try await mac.acpmux().openChannel(service: "acpmux", args: [:]))
+        defer { withExtendedLifetime(hub) {} }
+        #expect(hub.isReady)
+        #expect(!sync.isBound && sync.daemonCapabilities == nil)
+        let backend = LiveWorkspaceCreationBackend(sync: sync, link: controller, acpmux: hub)
+        do {
+            try await backend.trustAppTabFolder(Self.folder, tabID: "s11", macID: "m")
+            Issue.record("Trust Folder went somewhere while the line was down")
+        } catch let error as LinkError {
+            #expect(error.code == "offline")
+        }
+        #expect(!(await backend.appTabFolderMarkedUntrusted(Self.folder, tabID: "s11", macID: "m")))
+        #expect(mac.acpmuxCalls("acp.trust.set").isEmpty, "never the acpmux channel")
+        #expect(mac.acpmuxCalls("acp.trust.get").isEmpty)
         #expect(mac.daemonTrustLines.isEmpty)
     }
 }

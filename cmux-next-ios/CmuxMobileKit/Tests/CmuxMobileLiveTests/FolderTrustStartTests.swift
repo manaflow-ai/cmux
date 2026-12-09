@@ -15,8 +15,10 @@ import Testing
     /// A Mac whose acpmux refuses `session/new` for `reason` in any folder until it is trusted.
     /// `decided`: the person's own Don't Trust on that Mac (`acp.trust.get`); `trust.untrusted` with
     /// none is the agent's own level. `trustRefusal`: `acp.trust.set` is refused with that reason.
+    /// `links`: folders that are links on the Mac, to the folder each resolves to; acpmux keys trust
+    /// by the resolved folder and names it in a refusal (`data.cwd`) and in `acp.trust.get`.
     nonisolated static func acpmux(_ seen: NoFolderAgentStartTests.Seen, reason: String, decided: Bool = false,
-                                   trustRefusal: String? = nil) -> MockMacLink {
+                                   trustRefusal: String? = nil, links: [String: String] = [:]) -> MockMacLink {
         MockMacLink { _, data in
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let method = object["method"] as? String else { return [] }
@@ -24,19 +26,21 @@ import Testing
             let params = object["params"] as? [String: Any] ?? [:]
             seen.acpmux(method, params)
             func reply(_ result: String) -> Data { Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8) }
+            func resolved(_ cwd: String?) -> String { cwd.map { links[$0] ?? $0 } ?? "" }
             switch method {
             case "initialize": return [reply(#"{"protocolVersion":1}"#)]
             case "_acpmux/watch": return [reply(#"{"sessions":[]}"#)]
             case "_acpmux/harnesses":
                 return [reply(#"{"defaultHarness":"claude","harnesses":{"claude":{"argv":["claude-agent-acp"],"family":"claude"}}}"#)]
             case "session/new":
+                let cwd = resolved(params["cwd"] as? String)
                 let trusted = seen.acpmuxCalls.contains {
-                    $0.0 == "acp.trust.set" && $0.1["cwd"] as? String == params["cwd"] as? String && $0.1["level"] as? String == "trusted"
+                    $0.0 == "acp.trust.set" && resolved($0.1["cwd"] as? String) == cwd && $0.1["level"] as? String == "trusted"
                 }
                 if trusted { return [reply(#"{"sessionId":"sess-new"}"#)] }
-                return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32000,"message":"Folder is not trusted","data":{"reason":"\#(reason)"}}}"#.utf8)]
+                return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32000,"message":"Folder is not trusted","data":{"reason":"\#(reason)","cwd":"\#(cwd)"}}}"#.utf8)]
             case "acp.trust.get":
-                let cwd = params["cwd"] as? String ?? ""
+                let cwd = resolved(params["cwd"] as? String)
                 return [reply(decided ? #"{"cwd":"\#(cwd)","level":"untrusted","decided":true}"# : #"{"cwd":"\#(cwd)","level":"untrusted","decided":false}"#)]
             case "acp.trust.set" where trustRefusal != nil:
                 return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32000,"message":"\#(trustRefusal ?? ""): the folder's trust is answered only in the app","data":{"reason":"\#(trustRefusal ?? "")"}}}"#.utf8)]
@@ -49,7 +53,7 @@ import Testing
     let hold = Hold()
 
     func connected(_ seen: NoFolderAgentStartTests.Seen, reason: String, decided: Bool = false,
-                   trustRefusal: String? = nil) async throws -> (LiveWorkspaceCreationBackend, Workspace) {
+                   trustRefusal: String? = nil, links: [String: String] = [:]) async throws -> (LiveWorkspaceCreationBackend, Workspace) {
         let controller = LinkController(transport: .wireGuard, dialer: MockDialer(fail: false), accessToken: { _ in "t" })
         controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
@@ -58,7 +62,7 @@ import Testing
         await sync.bind(try await NoFolderAgentStartTests.daemon(seen, answers: true).openChannel(service: "daemon", args: [:]),
                         macID: "m", owner: MockMacLink())
         let hub = AcpmuxHub()
-        await hub.bind(try await Self.acpmux(seen, reason: reason, decided: decided, trustRefusal: trustRefusal)
+        await hub.bind(try await Self.acpmux(seen, reason: reason, decided: decided, trustRefusal: trustRefusal, links: links)
             .openChannel(service: "acpmux", args: [:]))
         hold.hub = hub
         #expect(hub.isReady)
@@ -79,6 +83,8 @@ import Testing
             let ask = try #require(error.trustAsk)
             #expect(ask.macID == "m" && ask.folder == "/Users/me/app" && ask.folderName == "app")
             #expect(ask.marked == marked)
+            #expect(!ask.home)
+            #expect(ask.notRecorded == AgentStartCopy.trustNotRecorded("Mac"), "a second refusal after Trust Folder says the Mac didn't record it")
             #expect(error.isForPerson && error.retrySafe && !error.mayHaveStarted)
             #expect(error.message == (marked ? LiveWorkspaceCreationBackend.markedUntrusted(folder: "app")
                                              : LiveWorkspaceCreationBackend.notTrustedYet(folder: "app", agent: ask.agent)))
@@ -147,17 +153,18 @@ import Testing
         #expect(read.1["cwd"] as? String == "/Users/me/app")
     }
 
-    /// Review of #75803 at bb223349 (blocker): a start refused in `/`, a folder above the Mac's home
-    /// folder or the home folder itself carries no question, so one tap can't trust it through
-    /// `acp.trust.set` (which checks no home rule); the refusal is plain and says what to do. A
-    /// project folder still asks. The mock Mac's workspace has no terminal, so the phone knows none
-    /// of its folders: a home folder is known by its path, and a project folder names its home.
+    /// Review of #75803 at bb223349 (blocker): a start refused in `/` or a folder above the Mac's
+    /// home folder carries no question, so one tap can't trust it (no answer on the Mac starts a
+    /// chat there); the refusal is plain and says what to do. Review at fe8c383a: a user's home
+    /// folder asks too, as the Mac's pane does, "Start in this home folder?" first (`home`), and so
+    /// does a folder the phone can't place against a home (another volume), whose Trust Folder the
+    /// Mac's own home rule judges. A project folder asks as before.
     @Test(arguments: [
-        ("/", false), ("/Users", false), ("/Users/", false), ("/users", false),
-        ("/Users/me", false), ("/Users/me/", false), ("/Users/ME", false),
-        ("/Users/me/app", true),
+        ("/", false, false), ("/Users", false, false), ("/Users/", false, false), ("/users", false, false),
+        ("/Users/me", true, true), ("/Users/me/", true, true), ("/Users/ME", true, true), ("/Users/other", true, true),
+        ("/Users/me/app", true, false), ("/Volumes/Data/app", true, false),
     ])
-    func noQuestionForTheRootAboveTheHomeOrTheHomeItself(folder: String, asks: Bool) async throws {
+    func whichStartsAskTheQuestion(folder: String, asks: Bool, home: Bool) async throws {
         let seen = NoFolderAgentStartTests.Seen()
         let (backend, _) = try await connected(seen, reason: "trust.pending")
         do {
@@ -165,6 +172,7 @@ import Testing
             Issue.record("a chat started in a folder the Mac refused")
         } catch let error as WorkspaceCreationError {
             #expect((error.trustAsk != nil) == asks, "\(folder): asks \(asks)")
+            #expect(error.trustAsk?.home ?? false == home, "\(folder): the home question first \(home)")
             #expect(error.isForPerson)
             if !asks {
                 #expect(!error.message.contains("when it asks"), "\(folder): never points at a question that won't come")
@@ -173,9 +181,10 @@ import Testing
         #expect(!seen.acpmuxCalls.contains { $0.0 == "acp.trust.set" })
     }
 
-    /// The plain refusals' words: above the home folder the Mac's own; the home folder by name; a
-    /// folder the phone can't place against any home (none of the Mac's folders it knows names one).
-    @Test func theRefusalsWithNoQuestionSayWhatToDo() async throws {
+    /// The refusals' words: above the home folder the Mac's own, with no question; a home folder,
+    /// whoever's, by its name, never "your home folder" (the phone can't tell it is this Mac user's,
+    /// review of #75803 at fe8c383a); a folder on another volume as any folder.
+    @Test func theRefusalsSayWhatToDo() async throws {
         let seen = NoFolderAgentStartTests.Seen()
         let (backend, _) = try await connected(seen, reason: "trust.pending")
         func refusal(_ folder: String) async -> WorkspaceCreationError? {
@@ -187,15 +196,20 @@ import Testing
             }
         }
         let root = await refusal("/")
+        #expect(root?.trustAsk == nil)
         #expect(root?.message == "Chats can’t start in /. Choose another folder instead.")
         let above = await refusal("/Users")
+        #expect(above?.trustAsk == nil)
         #expect(above?.message == AgentStartCopy.aboveHome("/Users"))
-        let home = await refusal("/Users/me")
-        #expect(home?.trustAsk == nil)
-        #expect(home?.message == "Claude Code isn't trusted in your home folder, so it didn't start. Choose another folder, or trust your home folder on the Mac.")
-        let unplaced = await refusal("/Volumes/Data/app")
-        #expect(unplaced?.trustAsk == nil, "no folder the phone knows names the Mac's home: nothing is asked, never a guess")
-        #expect(unplaced?.message == "Claude Code isn't trusted in app yet, so it didn't start. Choose another folder, or trust the folder on the Mac.")
+        for (folder, name) in [("/Users/me", "me"), ("/Users/other", "other")] {
+            let home = await refusal(folder)
+            #expect(home?.trustAsk?.home == true && home?.trustAsk?.folder == folder, "\(folder)")
+            #expect(home?.message == "Claude Code isn't trusted in \(name) yet, so it didn't start. Choose Trust Folder when it asks to start there.")
+            #expect(home?.message.contains("your home folder") == false, "\(folder): not the person's own, as far as the phone knows")
+        }
+        let volume = await refusal("/Volumes/Data/app")
+        #expect(volume?.trustAsk?.folder == "/Volumes/Data/app" && volume?.trustAsk?.home == false)
+        #expect(volume?.message == "Claude Code isn't trusted in app yet, so it didn't start. Choose Trust Folder when it asks to start there.")
     }
 
     /// Review of #75803 at f0457a8a: a refusal in `/` or above the home folder offers no Retry (no
@@ -215,43 +229,110 @@ import Testing
     }
 
     /// Review of #75803 at f0457a8a: a user's home folder (`/Users/<name>`, `/home/<name>`) is the
-    /// home folder whatever the Mac's folders the phone knows say. The most common home among them
-    /// can be another one (a remote machine's `/home/ubuntu` tabs): the Mac's own home folder was
-    /// then asked about, and Trust Folder went out for it without the person's choice. A `/./`
-    /// part doesn't make the home folder another folder either.
-    @Test func aHomeFolderIsNeverPlacedByTheFoldersThePhoneKnows() {
+    /// home folder whoever's it is, never placed by the Mac's folders the phone knows (a remote
+    /// machine's `/home/ubuntu` tabs). A `/./` part doesn't make the home folder another folder.
+    /// Each case the reviews named: `/`, above the home folder, the home folder, a project folder,
+    /// another volume, and a path the phone can't read (asked; the Mac's home rule judges it).
+    @Test func whereEachFolderSits() {
         typealias Backend = LiveWorkspaceCreationBackend
-        let remote: Set<String> = ["/home/ubuntu/api", "/home/ubuntu/web"]
-        #expect(Backend.trustPlace(of: "/Users/aziz", known: remote) == .home)
-        #expect(Backend.trustPlace(of: "/Users/aziz/", known: remote) == .home)
-        #expect(Backend.trustPlace(of: "/Users/./me", known: []) == .home)
-        #expect(Backend.trustPlace(of: "/home/ubuntu", known: ["/Users/me/a", "/Users/me/b"]) == .home)
-        #expect(Backend.trustPlace(of: "/Users/aziz/app", known: remote) == .other, "a folder in it is still asked about")
-        #expect(Backend.trustPlace(of: "/Users/Shared", known: remote) == .other, "the shared folder is no one's home")
+        #expect(Backend.trustPlace(of: "/") == .aboveHome)
+        #expect(Backend.trustPlace(of: "/Users") == .aboveHome)
+        #expect(Backend.trustPlace(of: "/home/") == .aboveHome)
+        #expect(Backend.trustPlace(of: "/Users/aziz") == .home)
+        #expect(Backend.trustPlace(of: "/Users/aziz/") == .home)
+        #expect(Backend.trustPlace(of: "/Users/./me") == .home)
+        #expect(Backend.trustPlace(of: "//Users/./me/") == .home)
+        #expect(Backend.trustPlace(of: "/home/ubuntu") == .home)
+        #expect(Backend.trustPlace(of: "/Users/aziz/app") == .other, "a folder in it is still asked about")
+        #expect(Backend.trustPlace(of: "/Users/Shared") == .other, "the shared folder is no one's home")
+        #expect(Backend.trustPlace(of: "/Volumes/Data/app") == .other)
+        #expect(Backend.trustPlace(of: "/Users/me/../other") == .unknown)
+        #expect(Backend.trustPlace(of: "relative/app") == .unknown)
+        #expect(Backend.refusedFolder("/Users/me", asked: "/Users/me/link") == "/Users/me", "the folder the Mac resolved")
+        #expect(Backend.refusedFolder(nil, asked: "/Users/me/app") == "/Users/me/app", "an older Mac names none")
+        #expect(Backend.refusedFolder("", asked: "/Users/me/app") == "/Users/me/app")
     }
 
-    /// The rule itself, each case the review named: `/`, above the home folder, the home folder
-    /// without and with the person's choice, and a project folder. A home folder is known by its
-    /// own path; any other folder is asked about once one of the Mac's folders the phone knows (or
-    /// the folder itself) names a home folder, and nothing is asked when none does.
-    @Test func whichFoldersAreAskedAbout() {
-        typealias Backend = LiveWorkspaceCreationBackend
-        let known: Set<String> = ["/Users/me/web", "/Users/me/app", "/Users/me/docs", "/Users/other/x"]
-        #expect(Backend.trustPlace(of: "/", known: known) == .aboveHome)
-        #expect(Backend.trustPlace(of: "/Users", known: known) == .aboveHome)
-        #expect(Backend.trustPlace(of: "/Users/me", known: known) == .home)
-        #expect(Backend.trustPlace(of: "//Users/./me/", known: known) == .home)
-        #expect(Backend.trustPlace(of: "/Users/me/app", known: known) == .other)
-        #expect(Backend.trustPlace(of: "/Users/other", known: known) == .home, "a user's home folder, whoever's: never asked about")
-        #expect(Backend.trustPlace(of: "/Volumes/Data/app", known: known) == .other)
-        #expect(Backend.trustPlace(of: "/Volumes/Data/app", known: []) == .unknown)
-        #expect(Backend.trustPlace(of: "/Users/me/../other", known: known) == .unknown)
-        #expect(Backend.trustPlace(of: "relative/app", known: known) == .unknown)
-        #expect(!Backend.asksTrust(.aboveHome, homeConfirmed: true))
-        #expect(!Backend.asksTrust(.unknown, homeConfirmed: true))
-        #expect(!Backend.asksTrust(.home, homeConfirmed: false), "the home folder without the person's choice")
-        #expect(Backend.asksTrust(.home, homeConfirmed: true), "the home folder the person chose")
-        #expect(Backend.asksTrust(.other, homeConfirmed: false), "a project folder")
+    /// Review of #75803 at fe8c383a: the phone placed a folder by its path text, while acpmux
+    /// resolves links. A link to `/` (or a folder above the home folders) is `/`: no question, no
+    /// Retry, and Trust Folder for it is never sent. A link to the home folder is the home folder:
+    /// asked as one ("Start in this home folder?" first), and recorded for the folder it resolves
+    /// to, only with the person's choice.
+    @Test func aLinkIsJudgedAsTheFolderTheMacResolvesItTo() async throws {
+        let links = ["/Users/me/root": "/", "/Users/me/homes": "/Users", "/Volumes/Data/me": "/Users/me"]
+        let seen = NoFolderAgentStartTests.Seen()
+        let (backend, _) = try await connected(seen, reason: "trust.pending", links: links)
+        for (link, target) in [("/Users/me/root", "/"), ("/Users/me/homes", "/Users")] {
+            do {
+                _ = try await backend.startAgentSession(AgentChatStart(harness: "claude"), cwd: link, macID: "m")
+                Issue.record("\(link): a chat started in a folder the Mac refused")
+            } catch let error as WorkspaceCreationError {
+                #expect(error.trustAsk == nil, "\(link) is \(target): never asked about")
+                #expect(!error.retrySafe, "\(link)")
+                #expect(error.message == AgentStartCopy.aboveHome(target), "\(link)")
+            }
+            do {
+                try await backend.trustFolder(link, on: "m", homeConfirmed: true)
+                Issue.record("\(link): Trust Folder was recorded")
+            } catch let error as WorkspaceCreationError {
+                #expect(error.message == AgentStartCopy.aboveHome(target), "\(link)")
+            }
+        }
+        #expect(!seen.acpmuxCalls.contains { $0.0 == "acp.trust.set" }, "nothing above the home folders reached the Mac")
+        do {
+            _ = try await backend.startAgentSession(AgentChatStart(harness: "claude"), cwd: "/Volumes/Data/me", macID: "m")
+            Issue.record("a chat started in a folder the Mac refused")
+        } catch let error as WorkspaceCreationError {
+            let ask = try #require(error.trustAsk)
+            #expect(ask.folder == "/Users/me" && ask.home, "the home folder the link resolves to")
+        }
+        do {
+            try await backend.trustFolder("/Volumes/Data/me", on: "m")
+            Issue.record("the home folder was trusted without the person's choice")
+        } catch let error as WorkspaceCreationError {
+            #expect(error.message == AgentStartCopy.homeTrustNotRecorded)
+        }
+        #expect(!seen.acpmuxCalls.contains { $0.0 == "acp.trust.set" })
+        try await backend.trustFolder("/Volumes/Data/me", on: "m", homeConfirmed: true)
+        let set = try #require(seen.acpmuxCalls.first { $0.0 == "acp.trust.set" })
+        #expect(set.1["cwd"] as? String == "/Users/me" && set.1["homeConfirmed"] as? Bool == true)
+    }
+
+    /// A link to a project folder: asked about, and Trust Folder recorded, for the folder the Mac
+    /// resolved (its key for the folder's trust); the start in the link then goes on.
+    @Test func aLinkToAProjectIsTrustedAsTheMacResolvesIt() async throws {
+        let seen = NoFolderAgentStartTests.Seen()
+        let (backend, _) = try await connected(seen, reason: "trust.pending", links: ["/Users/me/app": "/Users/me/code/app"])
+        let defaults = try #require(UserDefaults(suiteName: "FolderTrustStartTests-\(UUID().uuidString)"))
+        let creator = WorkspaceCreator(store: AppStore.mock(tabMemory: .inMemory()), backend: backend, defaults: defaults)
+        var asked: [FolderTrustAsk] = []
+        creator.askTrust = { asked.append($0); return .trust }
+        let (_, session) = try await creator.askingTrust {
+            try await backend.startAgentSession(AgentChatStart(harness: "claude"), cwd: "/Users/me/app", macID: "m")
+        }
+        #expect(session == "sess-new")
+        #expect(asked.map(\.folder) == ["/Users/me/code/app"])
+        #expect(asked.map(\.folderName) == ["app"])
+        #expect(seen.acpmuxCalls.filter { $0.0 == "acp.trust.set" }.compactMap { $0.1["cwd"] as? String } == ["/Users/me/code/app"])
+    }
+
+    /// Review of #75803 at fe8c383a: New Task in a home folder asks "Start in this home folder?",
+    /// then the trust question, and Trust Folder goes out with the person's choice
+    /// (`homeConfirmed`), as the Mac's pane sends it; the start then goes on.
+    @Test func aHomeFolderStartGoesOnWithThePersonsChoice() async throws {
+        let seen = NoFolderAgentStartTests.Seen()
+        let (backend, _) = try await connected(seen, reason: "trust.pending")
+        let defaults = try #require(UserDefaults(suiteName: "FolderTrustStartTests-\(UUID().uuidString)"))
+        let creator = WorkspaceCreator(store: AppStore.mock(tabMemory: .inMemory()), backend: backend, defaults: defaults)
+        var asked: [FolderTrustAsk] = []
+        creator.askTrust = { asked.append($0); return .trust }
+        let (_, session) = try await creator.askingTrust {
+            try await backend.startAgentSession(AgentChatStart(harness: "claude"), cwd: "/Users/me", macID: "m")
+        }
+        #expect(session == "sess-new")
+        #expect(asked.map(\.home) == [true])
+        let set = try #require(seen.acpmuxCalls.first { $0.0 == "acp.trust.set" })
+        #expect(set.1["cwd"] as? String == "/Users/me" && set.1["homeConfirmed"] as? Bool == true)
     }
 
     /// Review of #75803 at bb223349: with this iPhone's Full access off, the Mac serves it as a web
@@ -339,9 +420,10 @@ import Testing
     }
 
     /// acpmux's own home rule (cmux#78002) refuses Trust Folder for the home folder itself from a
-    /// phone unless `homeConfirmed: true` says the person chose it. The phone sends it with the home
-    /// folder the person chose, and only there: not without that choice, and never for another
-    /// folder, even after "Start in your home folder?" said yes. An acpmux without the rule reads
+    /// phone unless `homeConfirmed: true` says the person chose it. The phone sends the person's
+    /// choice whenever they made it ("Start in your home folder?" said yes), for whatever folder:
+    /// the phone may not know a folder is the home folder (a link to it, review of #75803 at
+    /// fe8c383a), and acpmux judges it. Never without that choice. An acpmux without the rule reads
     /// `cwd` and `level` only.
     @Test func theHomeFolderThePersonChoseCarriesTheirChoice() async throws {
         let seen = NoFolderAgentStartTests.Seen()
@@ -352,7 +434,7 @@ import Testing
         try await backend.trustFolder("/Users/me/app", on: "m")
         let sets = seen.acpmuxCalls.filter { $0.0 == "acp.trust.set" }.map(\.1)
         #expect(sets.compactMap { $0["cwd"] as? String } == ["/Users/me", "/Users/me/web", "/Users/me/web", "/Users/me/app"])
-        #expect(sets.map { $0["homeConfirmed"] as? Bool } == [true, nil, nil, nil])
+        #expect(sets.map { $0["homeConfirmed"] as? Bool } == [true, true, nil, nil])
         #expect(sets.allSatisfy { $0["level"] as? String == "trusted" })
     }
 }

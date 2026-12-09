@@ -34,9 +34,10 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
         return backend
     }
 
-    /// The person's Trust Folder for a start `macID` refused for its folder's trust.
-    public func trustFolder(_ folder: String, on macID: String) async throws {
-        try await backend(macID).trustFolder(folder, on: macID)
+    /// The person's Trust Folder for a start `macID` refused for its folder's trust (`homeConfirmed`:
+    /// they chose to start in the home folder itself first).
+    public func trustFolder(_ folder: String, on macID: String, homeConfirmed: Bool) async throws {
+        try await backend(macID).trustFolder(folder, on: macID, homeConfirmed: homeConfirmed)
     }
 
     // MARK: WorkspaceCreationBackend

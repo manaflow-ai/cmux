@@ -3123,6 +3123,66 @@
         }
       }
     },
+    "mobile.agentChat.start.homeFolderTitle": {
+      "comment": "Title of the question the iPhone asks before a chat starts in a user's home folder (its path shows under it), before the folder trust question.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هل تريد البدء في مجلد المنزل هذا؟"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In diesem Benutzerordner starten?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start in this home folder?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Empezar en esta carpeta de inicio?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Démarrer dans ce dossier personnel ?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このホームフォルダで開始しますか？"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 홈 폴더에서 시작할까요?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要在此个人文件夹中开始吗？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要在此個人資料夾中開始嗎？"
+          }
+        }
+      }
+    },
     "mobile.agentChat.start.useHome": {
       "extractionState": "manual",
       "localizations": {
@@ -3591,126 +3651,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "聊天無法在 %@ 中開始。請改選其他資料夾。"
-          }
-        }
-      }
-    },
-    "mobile.agentChat.start.homeNotTrusted %@": {
-      "comment": "A chat start refused in the home folder itself; the argument is the agent's name (Claude Code). The phone never asks to trust the home folder here.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ isn't trusted in your home folder, so it didn't start. Choose another folder, or trust your home folder on the Mac."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ ist in deinem Benutzerordner nicht vertrauenswürdig und wurde deshalb nicht gestartet. Wähle einen anderen Ordner oder vertraue deinem Benutzerordner auf dem Mac."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ n’est pas approuvé dans votre dossier personnel, il n’a donc pas démarré. Choisissez un autre dossier ou faites confiance à votre dossier personnel sur le Mac."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ no es de confianza en tu carpeta de inicio, así que no se inició. Elige otra carpeta o confía en tu carpeta de inicio en el Mac."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ はホームフォルダで信頼されていないため、開始しませんでした。別のフォルダを選ぶか、Mac でホームフォルダを信頼してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@은(는) 홈 폴더에서 신뢰되지 않아 시작되지 않았습니다. 다른 폴더를 선택하거나 Mac에서 홈 폴더를 신뢰하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 在你的个人文件夹中不受信任，因此没有启动。请选择其他文件夹，或在 Mac 上信任你的个人文件夹。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 在你的個人資料夾中未受信任，因此沒有啟動。請選擇其他資料夾，或在 Mac 上信任你的個人資料夾。"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ غير موثوق في مجلد المنزل، لذا لم يبدأ. اختر مجلدًا آخر، أو ثق بمجلد المنزل على الـ Mac."
-          }
-        }
-      }
-    },
-    "mobile.agentChat.start.notTrustedOnMac %@ %@": {
-      "comment": "A chat start refused for a folder's trust that the phone can't ask about; first argument the agent's name (Claude Code), second the folder's name.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ isn't trusted in %2$@ yet, so it didn't start. Choose another folder, or trust the folder on the Mac."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ ist in %2$@ noch nicht vertrauenswürdig und wurde deshalb nicht gestartet. Wähle einen anderen Ordner oder vertraue dem Ordner auf dem Mac."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ n’est pas encore approuvé dans %2$@, il n’a donc pas démarré. Choisissez un autre dossier ou faites confiance au dossier sur le Mac."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ aún no es de confianza en %2$@, así que no se inició. Elige otra carpeta o confía en la carpeta en el Mac."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ は %2$@ でまだ信頼されていないため、開始しませんでした。別のフォルダを選ぶか、Mac でこのフォルダを信頼してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@은(는) 아직 %2$@에서 신뢰되지 않아 시작되지 않았습니다. 다른 폴더를 선택하거나 Mac에서 이 폴더를 신뢰하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 尚未在 %2$@ 中受信任，因此没有启动。请选择其他文件夹，或在 Mac 上信任此文件夹。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 尚未在 %2$@ 中受信任，因此沒有啟動。請選擇其他資料夾，或在 Mac 上信任此資料夾。"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ غير موثوق في %2$@ بعد، لذا لم يبدأ. اختر مجلدًا آخر، أو ثق بهذا المجلد على الـ Mac."
           }
         }
       }

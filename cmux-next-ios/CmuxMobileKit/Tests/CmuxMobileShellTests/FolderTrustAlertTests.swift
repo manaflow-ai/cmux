@@ -36,6 +36,7 @@ import UIKit
 
     let marked = FolderTrustAsk(macID: "mac-studio", folder: "/Users/me/app", agent: "Claude Code", marked: true)
     let pending = FolderTrustAsk(macID: "mac-studio", folder: "/Users/me/web", agent: "Codex", marked: false)
+    let home = FolderTrustAsk(macID: "mac-studio", folder: "/Users/me", agent: "Claude Code", marked: false, home: true)
 
     /// The shell asks every start's trust question; Trust Folder answers yes and the alert goes.
     @Test func trustFolderAnswersTheStart() async throws {
@@ -176,6 +177,57 @@ import UIKit
         #expect(window.isHidden)
         #expect(await asked.value == .trust)
         withExtendedLifetime(scene) {}
+    }
+
+    /// Review of #75803 at fe8c383a: a home folder's question is the Mac's pane's: "Start in this
+    /// home folder?" first, with Use Home Folder and Don't Start. Trust Folder counts only after
+    /// Use Home Folder, which shows the trust question in a fresh window (closing the first one's
+    /// alert answers nothing); its Trust Folder answers yes. Before, the phone refused the home
+    /// folder with no question.
+    @Test func aHomeFolderAsksToStartThereFirst() async throws {
+        let shell = makeShell()
+        let host = FolderTrustWindow()
+        let scene = StandInScene(locked: false)
+        host.found(scene, shell)
+        let answer = asking(shell, home)
+        let question = try await shown(shell, home)
+        host.update(shell)
+        #expect(question.asksHome)
+        #expect(question.title == AgentStartCopy.homeFolderTitle)
+        #expect(question.message.contains("/Users/me (Aziz's Mac Studio)") && question.message.contains(AgentStartCopy.homeBody))
+        let first = try #require(scene.made.first, "the home question shows in its own window")
+        shell.answerFolderTrust(question, .trust)
+        #expect(question.answered == nil && shell.folderTrust === question, "no Trust Folder before the person chose the home folder")
+        shell.answerFolderTrustHome(question, start: true)
+        #expect(!question.asksHome && question.answered == nil)
+        #expect(question.title == AgentStartCopy.trustTitle)
+        #expect(question.message.contains(AgentStartCopy.trustBody))
+        host.update(shell)
+        #expect(scene.made.count == 2, "the trust question shows in a fresh window")
+        #expect(first.isHidden && !scene.made[1].isHidden)
+        for _ in 0..<200 { await Task.yield() }
+        #expect(question.answered == nil, "the home question's alert closing answered nothing")
+        host.update(shell)
+        #expect(scene.made.count == 2, "the trust question stays as it shows")
+        shell.answerFolderTrust(question, .trust)
+        #expect(await answer.value == .trust)
+        host.update(shell)
+        #expect(scene.made[1].isHidden)
+        withExtendedLifetime(scene) {}
+    }
+
+    /// Don't Start on "Start in this home folder?" is Not Now: the start's refusal shows, nothing
+    /// is recorded.
+    @Test func dontStartIsNotNow() async throws {
+        let shell = makeShell()
+        let answer = asking(shell, home)
+        let question = try await shown(shell, home)
+        shell.answerFolderTrustHome(question, start: false)
+        #expect(await answer.value == .notNow)
+        #expect(shell.folderTrust == nil)
+        // Use Home Folder after the question went changes nothing.
+        shell.answerFolderTrustHome(question, start: true)
+        #expect(question.asksHome && question.answered == .notNow)
     }
 
     /// Only the first answer counts.

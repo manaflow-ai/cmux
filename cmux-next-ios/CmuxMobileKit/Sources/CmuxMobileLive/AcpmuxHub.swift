@@ -615,6 +615,15 @@ public final class AcpmuxHub {
         _ = try await request("acp.trust.set", .object(params))
     }
 
+    /// `cwd` as the Mac keys its folder trust (acpmux `acp.trust.get`'s `cwd`: links, `.` and `..`
+    /// resolved, no last `/`), so a link to `/` or to the home folder is judged as that folder; nil
+    /// when the Mac doesn't say.
+    public func resolvedFolder(_ cwd: String) async -> String? {
+        guard let answer = try? await request("acp.trust.get", .object(["cwd": .string(cwd)])),
+              let resolved = answer["cwd"]?.stringValue, resolved.hasPrefix("/") else { return nil }
+        return resolved
+    }
+
     /// Whether the person marked `cwd` Don't Trust (acpmux `acp.trust.get`: its own decision,
     /// `untrusted`); the phone's trust question is then the Mac's receipt for that answer, with
     /// Trust Folder still offered, as the Mac's pane does (T45).

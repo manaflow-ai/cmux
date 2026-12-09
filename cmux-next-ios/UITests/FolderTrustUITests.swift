@@ -4,8 +4,9 @@ import XCTest
 /// for its folder's trust (`-cmux-mobile-mock-trust-pending`: the mock Mac's acpmux has no folder
 /// trusted yet) asks the Mac's "Trust this folder?" on the phone, right after Start closes the
 /// composer. Trust Folder records it and the task's workspace is made; Not Now gives the task back.
-/// While the question waits the task is kept in Drafts, and it leaves them when it starts.
-/// Frames: `uistate~~Folder Trust~~<id>~~<look>`.
+/// While the question waits the task is kept in Drafts, and it leaves them when it starts. In a
+/// home folder (`-cmux-mobile-mock-trust-home`) it asks "Start in this home folder?" first, as the
+/// Mac's pane does. Frames: `uistate~~Folder Trust~~<id>~~<look>`.
 final class FolderTrustUITests: UIStateCaptureCase {
     typealias C = UIStateCaptureCase
     private static let group = "Folder Trust"
@@ -14,7 +15,7 @@ final class FolderTrustUITests: UIStateCaptureCase {
     /// `drafts`: New Task's drafts on disk in a folder of that name, kept across a relaunch
     /// (sample data keeps them in memory otherwise). `fresh`: New Task's setup starts clean.
     @MainActor
-    private func launch(_ look: Look, drafts: String? = nil, fresh: Bool = true) -> XCUIApplication {
+    private func launch(_ look: Look, drafts: String? = nil, fresh: Bool = true, home: Bool = false) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         XCUIDevice.shared.appearance = look.device
         let app = XCUIApplication()
@@ -23,6 +24,7 @@ final class FolderTrustUITests: UIStateCaptureCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces",
                                 "-cmux-mobile-mock-trust-pending", "-cmuxMobile.settings.appearance", look.rawValue]
         if fresh { app.launchArguments.append("-cmux-mobile-fresh-task-setup") }
+        if home { app.launchArguments.append("-cmux-mobile-mock-trust-home") }
         app.launch()
         _ = app.wait(for: .runningForeground, timeout: 20)
         C.pause(2)
@@ -98,6 +100,52 @@ final class FolderTrustUITests: UIStateCaptureCase {
             attachShot(group: Self.group, id: "started", look: look, miss: nil)
             app.terminate()
         }
+    }
+
+    /// Review of #75803 at fe8c383a: a New Task in the Mac's home folder asks "Start in this home
+    /// folder?" first (Use Home Folder, Don't Start), then "Trust this folder?" in a fresh alert;
+    /// Trust Folder starts the task. Before, the phone refused it with no question.
+    @MainActor
+    func testAHomeFolderAsksToStartThereFirst() {
+        for look in Look.allCases {
+            let app = launch(look, home: true)
+            XCTAssertNil(Self.startTask(app), "\(look)")
+            let homeTitle = app.alerts.staticTexts["Start in this home folder?"]
+            XCTAssertTrue(homeTitle.waitForExistence(timeout: 10), "\(look): the home question shows")
+            XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "/Users/aziz")).firstMatch.exists,
+                          "\(look): it names the folder")
+            XCTAssertFalse(Self.alertButton(app, id: "folderTrust.trust", title: "Trust Folder").exists, "\(look): no Trust Folder yet")
+            XCTAssertTrue(Self.alertButton(app, id: "folderTrust.dontStart", title: "Don’t Start").exists, "\(look): Don't Start")
+            attachShot(group: Self.group, id: "home-question", look: look, miss: nil)
+            Self.alertButton(app, id: "folderTrust.useHome", title: "Use Home Folder").tap()
+            let trustTitle = app.alerts.staticTexts["Trust this folder?"]
+            XCTAssertTrue(trustTitle.waitForExistence(timeout: 10), "\(look): then the trust question")
+            XCTAssertTrue(homeTitle.waitForNonExistence(timeout: 5), "\(look): the home question went")
+            C.pause(0.6)
+            attachShot(group: Self.group, id: "home-trust", look: look, miss: nil)
+            Self.alertButton(app, id: "folderTrust.trust", title: "Trust Folder").tap()
+            XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 5), "\(look): the question goes")
+            XCTAssertTrue(C.label(app, contains: Self.prompt).waitForExistence(timeout: 10), "\(look): the task's workspace is made")
+            XCTAssertFalse(C.label(app, contains: "Couldn't start the task").waitForExistence(timeout: 4), "\(look): no refusal")
+            XCTAssertFalse(app.alerts.firstMatch.exists, "\(look): nothing else asks")
+            C.pause(1)
+            attachShot(group: Self.group, id: "home-started", look: look, miss: nil)
+            app.terminate()
+        }
+    }
+
+    /// Don't Start on the home question: no trust question, no workspace, the task is back.
+    @MainActor
+    func testDontStartGivesTheTaskBack() {
+        let app = launch(.light, home: true)
+        XCTAssertNil(Self.startTask(app))
+        XCTAssertTrue(app.alerts.staticTexts["Start in this home folder?"].waitForExistence(timeout: 10), "the home question shows")
+        Self.alertButton(app, id: "folderTrust.dontStart", title: "Don’t Start").tap()
+        let toast = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "back in New Task")).firstMatch
+        XCTAssertTrue(toast.waitForExistence(timeout: 4), "the toast says where the task went")
+        attachShot(group: Self.group, id: "home-dont-start", look: .light, miss: nil)
+        XCTAssertFalse(app.alerts.firstMatch.exists, "no trust question after Don't Start")
+        XCTAssertFalse(C.label(app, contains: Self.prompt).exists, "no workspace was made for the task")
     }
 
     /// Not Now: no workspace, and the task is back in New Task.

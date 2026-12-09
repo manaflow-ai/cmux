@@ -14,12 +14,22 @@ public struct FolderTrustAsk: Hashable, Sendable {
     /// The Mac's answer was Don't Trust (`trust.untrusted`), not "not asked yet": the question is
     /// the Mac's receipt, with Trust Folder still offered.
     public var marked: Bool
+    /// `folder` is a user's home folder (`/Users/<name>`): the person is asked to start there first,
+    /// as the Mac's pane asks "Start in your home folder?" before its trust question, and Trust
+    /// Folder then carries that choice (`homeConfirmed`, which the Mac's home rule asks for).
+    public var home: Bool
+    /// What the start's refusal says when the Mac refuses it for trust again after Trust Folder went
+    /// through (it didn't record the answer, "<Mac> didn't record Trust Folder…"); nil: the refusal's
+    /// own words. Never "Choose Trust Folder when it asks" just after the person did.
+    public var notRecorded: String?
 
-    public init(macID: String, folder: String, agent: String, marked: Bool) {
+    public init(macID: String, folder: String, agent: String, marked: Bool, home: Bool = false, notRecorded: String? = nil) {
         self.macID = macID
         self.folder = folder
         self.agent = agent
         self.marked = marked
+        self.home = home
+        self.notRecorded = notRecorded
     }
 
     /// The folder's own name, as the question names it.
@@ -54,16 +64,18 @@ public enum FolderTrustAnswer: Hashable, Sendable {
 }
 
 /// A backend that records the person's Trust Folder on a Mac (acpmux `acp.trust.set`, `trusted`).
+/// `homeConfirmed`: the person chose to start in the home folder itself first (``FolderTrustAsk/home``).
 @MainActor
 public protocol FolderTrustRecording: AnyObject {
-    func trustFolder(_ folder: String, on macID: String) async throws
+    func trustFolder(_ folder: String, on macID: String, homeConfirmed: Bool) async throws
 }
 
 extension WorkspaceCreator {
     /// Runs `start`; when the Mac refuses it for its folder's trust (``WorkspaceCreationError/trustAsk``),
     /// asks the person (``askTrust``). Trust Folder records the answer on the Mac and runs `start`
-    /// once more; Not Now, no way to ask or record, or a second refusal: the refusal as it came
-    /// (a question nothing could show: why the start didn't happen, ``FolderTrustAsk/notAskedReason``).
+    /// once more; Not Now, no way to ask or record: the refusal as it came (a question nothing could
+    /// show: why the start didn't happen, ``FolderTrustAsk/notAskedReason``). Refused for trust again
+    /// after Trust Folder: the Mac didn't record it (``FolderTrustAsk/notRecorded``), never asked twice.
     /// A start refused for trust made nothing on the Mac, so running it again makes nothing twice.
     /// `parking`: a New Task placeholder, whose task is kept on the drafts list while the question
     /// waits (an app closed meanwhile loses nothing); it leaves the list, on disk, before the start
@@ -84,7 +96,8 @@ extension WorkspaceCreator {
                 unasked.message = ask.notAskedReason
                 throw unasked
             }
-            try await recording.trustFolder(ask.folder, on: ask.macID)
+            // A home folder's question is answered only after the person chose to start there.
+            try await recording.trustFolder(ask.folder, on: ask.macID, homeConfirmed: ask.home)
             if let placeholderID, trustParked[placeholderID] != nil {
                 // Off the drafts list on disk before the start reaches the Mac again, as before its
                 // first try (`run`): a draft still there after a relaunch would start the task a
@@ -94,7 +107,16 @@ extension WorkspaceCreator {
                 await taskDrafts.flush()
                 if taskDrafts.lastWriteFailed { throw WorkspaceCreationError(Self.draftsNotUpdated, isForPerson: true) }
             }
-            return try await start()
+            do {
+                return try await start()
+            } catch var again as WorkspaceCreationError where again.trustAsk != nil {
+                // Trust Folder went through and the Mac refused the start for trust again: its
+                // words would send the person to the question they just answered (T45 review of
+                // #75803 at fe8c383a). Not asked again.
+                again.message = ask.notRecorded ?? again.message
+                again.trustAsk = nil
+                throw again
+            }
         }
     }
 
@@ -132,6 +154,14 @@ extension WorkspaceCreator {
     /// that agent's start takes only itself off it, never the copy (the given-back agent with it).
     func keepGivenBack(_ id: UUID) {
         if trustParked.values.contains(where: { $0.id == id }) { trustKept.insert(id) }
+    }
+
+    /// Task `id` was saved to the drafts list from the composer (given back there for one of its
+    /// agents), which holds only the agents given back: each of its agents still waiting on a trust
+    /// question joins the saved copy again, so an app closed meanwhile loses none of them (T45
+    /// review of #75803 at fe8c383a: the waiting agent dropped off the list on disk).
+    func keepWaitingPicks(of id: UUID) {
+        for origin in trustParked.values where origin.id == id { taskDrafts.addPicks(origin.picks, to: id) }
     }
 
     /// `placeholderID`'s wait ended. Started (or refused with nothing given back): its agent leaves

@@ -7,7 +7,9 @@ import UIKit
 /// The Mac's folder trust question for a chat start it refused (``FolderTrustAsk``: New Task, New
 /// Agent Chat With…, a new chat tab on an older Mac), asked here as the Mac's pane asks it: "Trust
 /// this folder?", or for a folder the person marked Don't Trust the Mac's receipt, each with Trust
-/// Folder and Not Now (T45, Aziz: "Everything should be allowed by default").
+/// Folder and Not Now (T45, Aziz: "Everything should be allowed by default"). For a user's home
+/// folder "Start in this home folder?" comes first, as the Mac's pane asks before its trust
+/// question: Use Home Folder shows the trust question, Don't Start is Not Now.
 @MainActor
 final class PendingFolderTrust {
     let ask: FolderTrustAsk
@@ -15,6 +17,8 @@ final class PendingFolderTrust {
     /// The starts waiting on the answer.
     private var waiters: [CheckedContinuation<FolderTrustAnswer, Never>] = []
     private(set) var answered: FolderTrustAnswer?
+    /// The person chose to start in the home folder (Use Home Folder): the trust question is next.
+    private(set) var homeChosen = false
 
     init(ask: FolderTrustAsk, macName: String) {
         self.ask = ask
@@ -26,17 +30,33 @@ final class PendingFolderTrust {
         for waiter in waiters { waiter.resume(returning: .notNow) }
     }
 
-    var title: String { ask.marked ? AgentStartCopy.markedTitle(ask.folderName) : AgentStartCopy.trustTitle }
-    /// The folder and its Mac, then what Trust Folder allows.
-    var message: String { "\(ask.folder) (\(macName))\n\n\(ask.marked ? AgentStartCopy.markedBody : AgentStartCopy.trustBody)" }
+    /// "Start in this home folder?" is the question up (a home folder's, before Use Home Folder).
+    var asksHome: Bool { ask.home && !homeChosen }
+
+    var title: String {
+        if asksHome { return AgentStartCopy.homeFolderTitle }
+        return ask.marked ? AgentStartCopy.markedTitle(ask.folderName) : AgentStartCopy.trustTitle
+    }
+    /// The folder and its Mac, then what starting there, or Trust Folder, allows.
+    var message: String {
+        let body = asksHome ? AgentStartCopy.homeBody : ask.marked ? AgentStartCopy.markedBody : AgentStartCopy.trustBody
+        return "\(ask.folder) (\(macName))\n\n\(body)"
+    }
+
+    /// Use Home Folder: the trust question comes next.
+    func chooseHome() {
+        guard answered == nil else { return }
+        homeChosen = true
+    }
 
     func wait(_ continuation: CheckedContinuation<FolderTrustAnswer, Never>) {
         if let answered { continuation.resume(returning: answered) } else { waiters.append(continuation) }
     }
 
-    /// The answer, for every start waiting on it; only the first one counts.
+    /// The answer, for every start waiting on it; only the first one counts. Trust Folder for a home
+    /// folder counts only after the person chose to start there (it records their choice).
     func answer(_ answer: FolderTrustAnswer) {
-        guard answered == nil else { return }
+        guard answered == nil, answer != .trust || !asksHome else { return }
         answered = answer
         let all = waiters
         waiters = []
@@ -65,8 +85,10 @@ extension ShellModel {
     }
 
     /// The answer to `pending`; the question goes, and the next one shows once it has (a fresh
-    /// alert, never the old one's content changed in place).
+    /// alert, never the old one's content changed in place). Trust Folder while "Start in this home
+    /// folder?" is up changes nothing: the person hasn't chosen the home folder.
     func answerFolderTrust(_ pending: PendingFolderTrust, _ answer: FolderTrustAnswer) {
+        if answer == .trust, pending.asksHome { return }
         pending.answer(answer)
         folderTrustQueue.removeAll { $0 === pending }
         guard folderTrust === pending else { return }
@@ -77,6 +99,29 @@ extension ShellModel {
             self.folderTrust = self.folderTrustQueue.removeFirst()
         }
     }
+
+    /// "Start in this home folder?": Use Home Folder (`start`) shows the trust question next, in a
+    /// fresh alert; Don't Start is Not Now.
+    func answerFolderTrustHome(_ pending: PendingFolderTrust, start: Bool) {
+        guard start else {
+            answerFolderTrust(pending, .notNow)
+            return
+        }
+        guard folderTrust === pending, pending.asksHome else { return }
+        pending.chooseHome()
+        folderTrustStep &+= 1
+    }
+
+    /// The question up and its step, which the question's window follows.
+    var folderTrustShown: FolderTrustShown {
+        FolderTrustShown(question: folderTrust.map { ObjectIdentifier($0) }, step: folderTrustStep)
+    }
+}
+
+/// The question up (``ShellModel/folderTrust``) and how far it went (``ShellModel/folderTrustStep``).
+struct FolderTrustShown: Hashable {
+    let question: ObjectIdentifier?
+    let step: Int
 }
 
 /// Shows the shell's folder trust question.
@@ -87,7 +132,7 @@ struct FolderTrustAlert: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(SceneReader { host.found($0, shell) })
-            .onChange(of: shell.folderTrust.map { ObjectIdentifier($0) }, initial: true) { _, _ in host.update(shell) }
+            .onChange(of: shell.folderTrustShown, initial: true) { _, _ in host.update(shell) }
     }
 }
 
@@ -116,8 +161,9 @@ final class FolderTrustWindow {
     /// once (T45 review of #75803 at f0457a8a).
     private var placed = false
     private var window: UIWindow?
-    /// The question ``window`` shows.
+    /// The question ``window`` shows, and its step (``ShellModel/folderTrustStep``).
     private weak var showing: PendingFolderTrust?
+    private var showingStep = 0
 
     /// The shell's view is in a window of `scene` (``SceneReader``): a question that waited for it
     /// shows now; one already showing stays as it is.
@@ -134,7 +180,8 @@ final class FolderTrustWindow {
         }
         // Showing already: kept as it is, whichever came first, the view's window or its first
         // update. A second window would close the first one's alert, which answers it Not Now.
-        if showing === pending, window != nil { return }
+        // A question moved on to its next step (Use Home Folder) shows it in a fresh window.
+        if showing === pending, showingStep == shell.folderTrustStep, window != nil { return }
         guard let scene else {
             // Not in a window yet: the question shows once it is (``found(_:_:)``).
             guard placed else { return }
@@ -143,10 +190,11 @@ final class FolderTrustWindow {
             shell.answerFolderTrust(pending, .notAsked)
             return
         }
-        // A fresh window for each question: its alert is presented as the window appears.
+        // A fresh window for each question and step: its alert is presented as the window appears.
         hide()
         let window = make(scene, shell)
         showing = pending
+        showingStep = shell.folderTrustStep
         // The app's own look (its Appearance setting and tint), not the system's.
         if let app = appWindow(scene) {
             window.overrideUserInterfaceStyle = app.overrideUserInterfaceStyle
@@ -177,7 +225,7 @@ final class FolderTrustWindow {
         // Above the app's window and its presentations, below the app lock's (.alert + 1).
         window.windowLevel = .alert
         window.backgroundColor = .clear
-        let host = UIHostingController(rootView: FolderTrustQuestion(shell: shell))
+        let host = UIHostingController(rootView: FolderTrustQuestion(shell: shell, step: shell.folderTrustStep))
         host.view.backgroundColor = .clear
         window.rootViewController = host
         self.window = window
@@ -205,25 +253,41 @@ enum ShellKeyWindow {
     }
 }
 
-/// The alert itself, in ``FolderTrustWindow``.
+/// The alert itself, in ``FolderTrustWindow``: one step of the question up (`step`,
+/// ``ShellModel/folderTrustStep``), "Start in this home folder?" or the trust question.
 private struct FolderTrustQuestion: View {
     let shell: ShellModel
+    let step: Int
+
+    /// This alert's step is still the question's: Use Home Folder moved it on to a fresh one.
+    private var current: Bool { shell.folderTrust != nil && shell.folderTrustStep == step }
 
     var body: some View {
         Color.clear
             .ignoresSafeArea()
             .alert(shell.folderTrust?.title ?? AgentStartCopy.trustTitle, isPresented: Binding(
-                get: { shell.folderTrust != nil },
+                get: { current },
                 set: { shown in
-                    guard !shown, let pending = shell.folderTrust else { return }
-                    // A button's own answer runs first; Not Now is for an alert closed any other way.
-                    Task { @MainActor in shell.answerFolderTrust(pending, trust: false) }
+                    guard !shown, current, let pending = shell.folderTrust else { return }
+                    // A button's own answer runs first; Not Now is for an alert closed any other
+                    // way, never for one Use Home Folder closed to show the trust question.
+                    Task { @MainActor in
+                        guard shell.folderTrustStep == step else { return }
+                        shell.answerFolderTrust(pending, trust: false)
+                    }
                 }
             ), presenting: shell.folderTrust) { pending in
-                Button(AgentStartCopy.trustFolder) { shell.answerFolderTrust(pending, trust: true) }
-                    .accessibilityIdentifier("folderTrust.trust")
-                Button(AgentStartCopy.notNow, role: .cancel) { shell.answerFolderTrust(pending, trust: false) }
-                    .accessibilityIdentifier("folderTrust.notNow")
+                if pending.asksHome {
+                    Button(AgentStartCopy.useHome) { shell.answerFolderTrustHome(pending, start: true) }
+                        .accessibilityIdentifier("folderTrust.useHome")
+                    Button(AgentStartCopy.dontStart, role: .cancel) { shell.answerFolderTrustHome(pending, start: false) }
+                        .accessibilityIdentifier("folderTrust.dontStart")
+                } else {
+                    Button(AgentStartCopy.trustFolder) { shell.answerFolderTrust(pending, trust: true) }
+                        .accessibilityIdentifier("folderTrust.trust")
+                    Button(AgentStartCopy.notNow, role: .cancel) { shell.answerFolderTrust(pending, trust: false) }
+                        .accessibilityIdentifier("folderTrust.notNow")
+                }
             } message: { pending in
                 Text(pending.message)
             }

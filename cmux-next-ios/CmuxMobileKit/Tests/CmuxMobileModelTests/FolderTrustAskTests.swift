@@ -7,7 +7,7 @@ import Testing
 @MainActor
 final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording {
     var starts = 0
-    var trusted: [(folder: String, macID: String)] = []
+    var trusted: [(folder: String, macID: String, homeConfirmed: Bool)] = []
     let refusal: WorkspaceCreationError
     /// Refuses again after Trust Folder too.
     var refusesAlways = false
@@ -19,9 +19,13 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
     /// Called as each create comes in, before it is answered.
     var onCreate: (@MainActor (NewWorkspaceRequest) async -> Void)?
     static let otherRefusal = WorkspaceCreationError("Codex isn't installed on this Mac", isForPerson: true)
+    /// What a refusal after Trust Folder says (``FolderTrustAsk/notRecorded``).
+    static let notRecorded = "Mac Studio didn't record Trust Folder for this iPhone. Trust the folder on the Mac."
 
-    init(marked: Bool) {
-        let ask = FolderTrustAsk(macID: "mac-studio", folder: "/Users/me/app", agent: "Claude Code", marked: marked)
+    /// `home`: the start was refused in a user's home folder (`/Users/me`).
+    init(marked: Bool, home: Bool = false) {
+        let ask = FolderTrustAsk(macID: "mac-studio", folder: home ? "/Users/me" : "/Users/me/app", agent: "Claude Code",
+                                 marked: marked, home: home, notRecorded: Self.notRecorded)
         refusal = WorkspaceCreationError(marked ? "You marked app Don't Trust" : "Claude Code isn't trusted in app yet",
                                          isForPerson: true, trustAsk: ask)
     }
@@ -46,8 +50,8 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
         return placeholder
     }
 
-    func trustFolder(_ folder: String, on macID: String) async throws {
-        trusted.append((folder, macID))
+    func trustFolder(_ folder: String, on macID: String, homeConfirmed: Bool) async throws {
+        trusted.append((folder, macID, homeConfirmed))
     }
 }
 
@@ -110,7 +114,9 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
         creator.onFailure = { failed = $1 }
         let placeholder = try #require(creator.create(start: .agent("claude")))
         await creator.settle()
-        #expect(asked == [FolderTrustAsk(macID: "mac-studio", folder: "/Users/me/app", agent: "Claude Code", marked: false)])
+        #expect(asked == [FolderTrustAsk(macID: "mac-studio", folder: "/Users/me/app", agent: "Claude Code", marked: false,
+                                         notRecorded: TrustRefusingBackend.notRecorded)])
+        #expect(backend.trusted.map(\.homeConfirmed) == [false], "a project folder: no home choice")
         #expect(backend.trusted.map(\.folder) == ["/Users/me/app"])
         #expect(backend.trusted.map(\.macID) == ["mac-studio"])
         #expect(backend.starts == 2)
@@ -164,19 +170,57 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
         #expect(failed == backend.refusal.message)
     }
 
-    /// The Mac refuses again after Trust Folder: asked once, tried twice, then its refusal.
+    /// The Mac refuses again after Trust Folder: asked once, tried twice, then that the Mac didn't
+    /// record it. Review of #75803 at fe8c383a: it showed the first refusal's words again ("Choose
+    /// Trust Folder when it asks"), just after the person chose it.
     @Test func aSecondRefusalIsNotAskedAgain() async throws {
+        for marked in [false, true] {
+            let backend = TrustRefusingBackend(marked: marked)
+            backend.refusesAlways = true
+            let (_, creator) = make(backend)
+            var asks = 0
+            creator.askTrust = { _ in asks += 1; return .trust }
+            var failed: String?
+            creator.onFailure = { failed = $1 }
+            _ = try #require(creator.create(start: .agent("claude")))
+            await creator.settle()
+            #expect(asks == 1 && backend.starts == 2)
+            #expect(failed == TrustRefusingBackend.notRecorded, "\(marked)")
+            #expect(failed != backend.refusal.message)
+        }
+        // Thrown as the person's to read, and never with the question again.
         let backend = TrustRefusingBackend(marked: false)
-        backend.refusesAlways = true
         let (_, creator) = make(backend)
-        var asks = 0
-        creator.askTrust = { _ in asks += 1; return .trust }
-        var failed: String?
-        creator.onFailure = { failed = $1 }
-        _ = try #require(creator.create(start: .agent("claude")))
+        creator.askTrust = { _ in .trust }
+        var tries = 0
+        do {
+            _ = try await creator.askingTrust { () async throws -> Int in
+                tries += 1
+                throw backend.refusal
+            }
+            Issue.record("the start went on")
+        } catch let error as WorkspaceCreationError {
+            #expect(error.message == TrustRefusingBackend.notRecorded && error.trustAsk == nil && error.isForPerson)
+        }
+        #expect(tries == 2 && backend.trusted.count == 1)
+    }
+
+    /// Review of #75803 at fe8c383a: a start refused in a user's home folder is asked as the Mac's
+    /// pane asks it ("Start in this home folder?" first, ``FolderTrustAsk/home``), and the person's
+    /// Trust Folder goes to the Mac with that choice (`homeConfirmed`), which the Mac's home rule
+    /// asks for. Before, the phone refused the home folder outright.
+    @Test func aHomeFolderIsTrustedWithThePersonsChoice() async throws {
+        let backend = TrustRefusingBackend(marked: false, home: true)
+        let (store, creator) = make(backend)
+        var asked: [FolderTrustAsk] = []
+        creator.askTrust = { asked.append($0); return .trust }
+        let placeholder = try #require(creator.create(start: .agent("claude")))
         await creator.settle()
-        #expect(asks == 1 && backend.starts == 2)
-        #expect(failed == backend.refusal.message)
+        #expect(asked.map(\.home) == [true])
+        #expect(backend.trusted.map(\.folder) == ["/Users/me"])
+        #expect(backend.trusted.map(\.homeConfirmed) == [true])
+        #expect(backend.starts == 2)
+        #expect(store.workspaces.contains { $0.id == placeholder.id })
     }
 
     /// Any other refusal is never a trust question.
@@ -417,6 +461,42 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
         #expect(creator.taskDraft.id == draft.id)
         #expect(creator.taskDraft.picks.map(\.harness) == ["codex"])
         #expect(try #require(creator.taskDrafts.entry(draft.id)).picks.map(\.harness) == ["codex"])
+    }
+
+    /// Review of #75803 at fe8c383a: Claude waits on the trust question with the task kept on the
+    /// list; Codex is refused for another reason and comes back to the empty composer, which is
+    /// saved at once with Codex only. Before, that save replaced the kept copy: an app closed before
+    /// the answer came back with Claude gone from the task, and Not Now then had nothing to add it to.
+    @Test func theWaitingAgentStaysOnDiskWhenAnotherComesBackToTheComposer() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("trust-waiting-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let drafts = TaskDraftStore(directory: folder)
+        await drafts.load()
+        let backend = TrustRefusingBackend(marked: false)
+        backend.refusesOtherwise = ["codex"]
+        var parked = false
+        backend.beforeOtherRefusal = { for _ in 0..<5_000 where !parked { await Task.yield() } }
+        let (_, creator) = make(backend, drafts: drafts)
+        let asker = Asker()
+        creator.askTrust = { await asker.ask($0) }
+        let draft = Self.twoAgentTask()
+        let made = creator.startTask(draft)
+        await asker.waitAsked(creator, agents: 1)
+        // Claude waits on the question; only now is Codex refused.
+        parked = true
+        for _ in 0..<5_000 where !made.contains(where: { creator.wasRefusedTask($0.id) }) { await Task.yield() }
+        #expect(creator.taskDraft.id == draft.id && creator.taskDraft.picks.map(\.harness) == ["codex"], "Codex is back in the composer")
+        await drafts.flush()
+        let relaunched = TaskDraftStore(directory: folder)
+        await relaunched.load()
+        let kept = try #require(relaunched.entry(draft.id), "the task is on disk")
+        #expect(Set(kept.picks.map(\.harness)) == ["claude", "codex"], "Claude, still waiting, stays with the task on disk")
+        asker.answer(false)
+        await creator.settle()
+        await drafts.flush()
+        #expect(Set(creator.taskDraft.picks.map(\.harness)) == ["claude", "codex"], "Not Now: both are back")
+        #expect(drafts.drafts.filter { $0.id == draft.id }.count == 1)
+        #expect(Set(try #require(drafts.entry(draft.id)).picks.map(\.harness)) == ["claude", "codex"])
     }
 
     /// Review of #75803 at 9ea9e3e8: Claude waits on the trust question with the task parked on the

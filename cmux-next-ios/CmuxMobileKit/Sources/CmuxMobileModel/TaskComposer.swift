@@ -480,6 +480,9 @@ extension WorkspaceCreator {
             draft.directory = draft.directory ?? taskFolder(for: draft, on: mac.id)
         }
         taskDrafts.save(draft)
+        // The composer holds only the agents given back to it: one still waiting on a trust
+        // question stays on the list too.
+        keepWaitingPicks(of: draft.id)
     }
 
     /// Whether leaving the composer now would lose something: it holds a task that the drafts
