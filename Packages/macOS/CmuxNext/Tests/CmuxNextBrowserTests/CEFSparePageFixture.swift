@@ -45,6 +45,7 @@ extension CEFSparePageSuites.CEFSparePageTests {
         for _ in 0..<8 { RunLoop.main.run(mode: .default, before: .distantPast) }
         runtime.spareWindow.drop(runtime: runtime)
         runtime.spareWindow.onNeeded = nil
+        runtime.orphans.cancelReaper()
         setSparePage(nil)
         try? FileManager.default.removeItem(at: root)
     }
@@ -118,6 +119,8 @@ nonisolated enum SpareSpy {
     nonisolated(unsafe) static var webAuthnModes: [(browser: Int32, mode: Int32)] = []
     /// Each `cmux_shim_tab_set_history_actor` call: the browser and 1 for an agent's.
     nonisolated(unsafe) static var historyActors: [(browser: Int32, isAgent: Int32)] = []
+    /// What `cmux_shim_live_browser_count` answers.
+    nonisolated(unsafe) static var liveBrowsers: Int32 = 0
     /// What `cmux_shim_popup_window_attach` answers (1: the fork attached the popup window).
     nonisolated(unsafe) static var popupAttachAnswer: Int32 = 1
     /// The URL each `cmux_shim_create_window` was given, in order.
@@ -145,6 +148,7 @@ nonisolated enum SpareSpy {
 
     static func reset(forkAPI: Int32 = 27) {
         clearRecords()
+        liveBrowsers = 0
         popupAttachAnswer = 1
         windows = [:]
         nextBrowser = 30
@@ -239,6 +243,7 @@ nonisolated enum SpareSpy {
             return 1
         }
         let popupAttach: @convention(c) (Int32, UnsafeMutableRawPointer?, Int32, Int32) -> Int32 = { _, _, _, _ in SpareSpy.popupAttachAnswer }
+        let liveBrowserCount: @convention(c) () -> Int32 = { SpareSpy.liveBrowsers }
         let forkAPIVersion: @convention(c) () -> Int32 = { SpareSpy.forkAPI }
         let nothing: @convention(c) () -> Int = { 0 }
         return try CEFShimLibrary.resolving { name in
@@ -256,6 +261,7 @@ nonisolated enum SpareSpy {
             case "cmux_shim_tab_set_webauthn_mode": unsafeBitCast(setWebAuthnMode, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_tab_set_history_actor": unsafeBitCast(setHistoryActor, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_popup_window_attach": unsafeBitCast(popupAttach, to: UnsafeMutableRawPointer.self)
+            case "cmux_shim_live_browser_count": unsafeBitCast(liveBrowserCount, to: UnsafeMutableRawPointer.self)
             default: unsafeBitCast(nothing, to: UnsafeMutableRawPointer.self)
             }
         }

@@ -150,7 +150,7 @@ extension CEFRuntime {
             notePopupWindow("window=\(window) browser=\(browser) skipped: known=\(tabsByBrowser[browser] != nil) closed=\(orphans.ledger.isClosed(browser))")
             return
         }
-        orphans.unplaced[browser] = nil
+        orphans.dropUnplaced(browser)
         let opener = popupWindowOpener()
         notePopupWindow("window=\(window) browser=\(browser) adopt opener=\(opener?.state.url?.absoluteString ?? "none") "
                         + "shown=\(opener?.host.hostView.window != nil) last=\(lastShownHost?.visibleTab != nil)")

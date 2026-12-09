@@ -6,17 +6,20 @@ import Testing
 
 /// Verifies that `ChromeTokenPauseGate` stops chrome-token observation tasks while parked,
 /// skips redundant resume work when nothing changed, and syncs once on unpark when a chrome
-/// setting or tunable changed while parked; and that `HiddenChromeDeferral` defers only while hidden.
+/// setting (including `groupWallpaperTint`) or tunable changed while parked; and that
+/// `HiddenChromeDeferral` defers only while hidden.
 @MainActor @Suite(.serialized) struct ChromeTokenPauseGateTests {
     @Test func pauseGateSkipsUnchangedResumeAndResyncsAfterChromeTokenOrTunableChange() {
         let design = DesignSettings.shared
         let savedDensity = design.densityTokens
         let savedStyle = design.chromeStyle
         let savedSide = design.sidebarSide
+        let savedWallpaperTint = design.groupWallpaperTint
         defer {
             design.densityTokens = savedDensity
             design.chromeStyle = savedStyle
             design.sidebarSide = savedSide
+            design.groupWallpaperTint = savedWallpaperTint
             TunableStore.shared.set(ChromeTunables.nativeRowTools.key, nil)
         }
 
@@ -43,20 +46,21 @@ import Testing
         #expect(resumeChangedCount == 0)
         #expect(startedCount == 2)
 
-        // Pause, change densityTokens + chromeStyle + sidebarSide while parked, resume: syncs once.
+        // Pause, change densityTokens + chromeStyle + sidebarSide + groupWallpaperTint while parked: syncs once.
         gate.setPaused(true, onResumeChanged: { resumeChangedCount += 1 }, start: makeTask)
         let epochBefore = design.chromeTokenEpoch
         design.densityTokens = savedDensity == .compact ? DensityPreset.comfortable.tokens : .compact
         design.chromeStyle = savedStyle == .flat ? .shell : .flat
         design.sidebarSide = savedSide == .left ? .right : .left
-        #expect(design.chromeTokenEpoch == epochBefore &+ 3)
+        design.groupWallpaperTint = savedWallpaperTint == nil ? WallpaperTint(red: 0.2, green: 0.4, blue: 0.8) : nil
+        #expect(design.chromeTokenEpoch == epochBefore &+ 4)
 
         gate.setPaused(false, onResumeChanged: { resumeChangedCount += 1 }, start: makeTask)
         #expect(resumeChangedCount == 1)
         #expect(startedCount == 3)
 
         // Pause, flip a Debug Settings tunable while parked, resume: syncs once via untrackedRevision.
-        TunableStore.shared.activate(file: nil)
+        if !TunableStore.shared.isActive { TunableStore.shared.activate(file: nil) }
         TunableStore.shared.register([ChromeTunables.nativeRowTools.descriptor])
         gate.setPaused(true, onResumeChanged: { resumeChangedCount += 1 }, start: makeTask)
         TunableStore.shared.set(ChromeTunables.nativeRowTools.key, .bool(!ChromeTunables.nativeRowTools.value))

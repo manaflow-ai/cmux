@@ -97,9 +97,6 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     static let memoryReclaimerInterval = "enable-features=PartitionAllocMemoryReclaimer:interval/30s"
     /// The fork's switch that runs no CPU health tracker and no page resource monitor (cef#80).
     static let noPerformanceDetection = "cmux-no-performance-detection"
-    /// Disables speculative background prerenders and bounds BackForwardCache to 1 page / 30 s per tab.
-    static let prerender2Off = "disable-features=Prerender2"
-    static let backForwardCacheBounded = "enable-features=BackForwardCache:cache_size/1/foreground_cache_size/1/TimeToLiveInBackForwardCacheInSeconds/30"
     /// A page's `window.close()` closes only what Chrome lets it close: a window a script opened, or one
     /// with a single history entry. CEF's default lets every script close its window
     /// (`renderer_prefs::SetDefaultPrefs` sets `allow_scripts_to_close_windows` unless this switch is
@@ -156,7 +153,7 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         // PageResourceMonitor (every page's CPU and memory every 2 min, for UMA) woke the main thread about
         // 0.3 times a second at idle (cmux20-bench trace, 2026-12-02). cmux shows no performance intervention UI
         // and uploads no UMA; the fork (cef#80) runs neither with this switch. Older forks ignore it.
-        result.append(contentsOf: [Self.noPerformanceDetection, Self.prerender2Off, Self.backForwardCacheBounded])
+        result.append(Self.noPerformanceDetection)
         result.append(Self.youngGeneration)
         // A page draws when it has a frame, not when the display asks (`CEFFramePacing`): off by
         // default, since it also lets an animating page draw frames the display never shows.

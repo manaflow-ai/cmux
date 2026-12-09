@@ -93,7 +93,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     }
 
     func setChromeTokensPaused(_ paused: Bool) {
-        stripView.setTokenObservationPaused(paused); toolbar?.view.setRestObservationPaused(paused)
+        guard paused != chromeGate.isPaused else { return }; stripView.setTokenObservationPaused(paused); toolbar?.view.setRestObservationPaused(paused)
         let prev = pausedHidesLoneTab; pausedHidesLoneTab = paused ? stripView.model.hidesLoneTab : nil
         var refreshed = false
         chromeGate.setPaused(paused, onResumeChanged: { let d = DesignSettings.shared; barPosition = d.tabBarPosition; barOrder = d.tabBarOrder; toolbarPosition = d.browserToolbarPosition; paintPaneBackdrop(); refreshBandHeight(); needsLayout = true; refreshed = true }, start: { makeChromeTokenObservations() })

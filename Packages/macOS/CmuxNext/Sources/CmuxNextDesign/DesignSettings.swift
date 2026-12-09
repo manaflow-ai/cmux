@@ -279,7 +279,7 @@ public final class DesignSettings {
     public var terminalAgentMarks = false { didSet { if terminalAgentMarks != oldValue { chromeTokenEpoch &+= 1 } } }
     /// The desktop picture's color (and its bands) while the Wallpaper or Pictorial group palette is chosen; nil under
     /// any other palette or until the first sample lands. Observed, so the sidebar's groups repaint when the picture changes.
-    public var groupWallpaperTint: WallpaperTint?
+    public var groupWallpaperTint: WallpaperTint? { didSet { if groupWallpaperTint != oldValue { chromeTokenEpoch &+= 1 } } }
     /// `sidebar.hoverCards.enabled`: off, no hover card opens on hover (sidebar rows, tabs, and a
     /// user's custom card). A change posts `hoverCardsDidChange` so a shown card goes at once.
     public var hoverCardsEnabled = true {

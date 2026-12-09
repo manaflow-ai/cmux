@@ -200,5 +200,53 @@ extension CEFSparePageSuites {
             #expect(SpareSpy.closed == [page], "the waiting page closes")
             #expect(runtime.spareWindow.page == nil)
         }
+
+        /// Regression test for the `closeSparePlaceholder` + `giveBack` double-giveBack race:
+        /// take H1 -> prepare H2 -> T1 joins H1 -> T1 closes before closeSparePlaceholder's Task runs
+        /// -> take H2 -> drain Tasks and RunLoop.main. H1 must close cleanly without re-installing
+        /// itself as `spareWindow.host` or wedging subsequent `prepare()` / `drop()` calls.
+        @Test func aClosedJoiningTabFollowedByTakingTheNewSpareDoesNotCorruptSpareWindowHost() async throws {
+            let (runtime, root) = try Rig.runtime()
+            defer { Rig.tearDown(runtime, root) }
+
+            // 1. Prepare and take H1 (placeholder browser 20, window 2).
+            let page1 = try Rig.spareWithPage(runtime)
+            let h1 = runtime.host(for: CEFPaneKey(pane: BrowserPaneID(rawValue: UUID().uuidString), profile: .default))
+            h1.endOfTurn = { $0() }
+
+            // 2. Prepare H2 (placeholder browser 21, window 3) as the new spareWindow.host.
+            #expect(runtime.spareWindow.prepare(runtime: runtime), "H2 starts as new spare")
+            let h2 = try #require(runtime.spareWindow.host)
+            #expect(h2 !== h1)
+            let req2 = try #require(runtime.pendingWindows.first { $0.value === h2 }?.key)
+            SpareSpy.windows[21] = 3
+            runtime.handle(.afterCreated(browser: 21, request: req2, window: 3))
+            #expect(runtime.spareWindow.host === h2)
+
+            // 3. T1 joins H1 (queues closeSparePlaceholder's Task), then closes before that Task runs:
+            //    CEFPaneHost.removed calls giveBack(h1), which sees host == h2 != nil and queues MainRunLoopBlock.
+            let t1 = CEFTab(id: .random(), profile: .default, host: h1, runtime: runtime)
+            h1.add(t1)
+            t1.agentRelay.createBrowser()
+            t1.close()
+
+            // 4. Take H2 before the queued Task and MainRunLoopBlock drain, so spareWindow.host becomes nil.
+            let takenH2 = runtime.host(for: CEFPaneKey(pane: BrowserPaneID(rawValue: UUID().uuidString), profile: .default))
+            #expect(takenH2 === h2)
+            #expect(runtime.spareWindow.host == nil)
+
+            // 5. Drain both MainActor Tasks and MainRunLoopBlock.
+            for _ in 0..<20 { await Task.yield() }
+            for _ in 0..<8 { RunLoop.main.run(mode: .default, before: .distantPast) }
+
+            #expect(SpareSpy.closed.contains(page1), "H1's untaken spare page closes")
+            #expect(SpareSpy.closed.contains(20), "H1's placeholder closes")
+            #expect(runtime.spareWindow.host == nil, "dead H1 must never be installed as spareWindow.host")
+            #expect(runtime.hosts[h1.key] == nil, "dead H1 is removed from runtime.hosts")
+
+            // 6. Spare window is not wedged: prepare() creates a fresh H3 cleanly.
+            #expect(runtime.spareWindow.prepare(runtime: runtime), "spareWindow.prepare must still work")
+            #expect(runtime.spareWindow.host != nil && runtime.spareWindow.host?.placeholder != nil)
+        }
     }
 }

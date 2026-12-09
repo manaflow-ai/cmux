@@ -18,24 +18,24 @@ extension TabStripView {
 
     /// Pauses or resumes design-token observation while this strip's workspace is parked off screen.
     public func setTokenObservationPaused(_ paused: Bool) {
-        tokenGate.setPaused(paused, onResumeChanged: { applyTokenSnapshot(Self.currentTokenSnapshot(), animated: false) }, start: { window != nil ? [makeTokenObservation()] : [] })
+        let forceSync = !paused && needsTokenSyncOnResume; if !paused { needsTokenSyncOnResume = false }
+        var synced = false
+        tokenGate.setPaused(paused, onResumeChanged: { applyTokenSnapshot(Self.currentTokenSnapshot(), animated: false); synced = true }, start: { window != nil ? [makeTokenObservation()] : [] })
+        if forceSync, !synced, window != nil { applyTokenSnapshot(Self.currentTokenSnapshot(), animated: false) }
     }
 
     func startObservingTokens() {
-        tokenGate.start {
-            let (current, later) = ObservationStream.current({ Self.currentTokenSnapshot() })
-            applyTokenSnapshot(current, animated: false)
-            return [Task { [weak self] in for await snapshot in later { self?.applyTokenSnapshot(snapshot, animated: true) } }.owned()]
-        }
+        if tokenGate.isPaused { needsTokenSyncOnResume = true; return }
+        tokenGate.start { [makeTokenObservation(applyInitial: true)] }
     }
 
     private static func currentTokenSnapshot() -> TokenSnapshot {
-        TokenSnapshot(metrics: TabStripMetrics(), titleFont: Typography.tabTitle.pointSize, trailingButtons: TabTunables.effectiveTrailingButtons,
-                      groupLook: GroupChipGlass.current, cellLooks: CellLooks())
+        TokenSnapshot(metrics: TabStripMetrics(), titleFont: Typography.tabTitle.pointSize, trailingButtons: TabTunables.effectiveTrailingButtons, groupLook: GroupChipGlass.current, cellLooks: CellLooks())
     }
 
-    private func makeTokenObservation() -> OwnedTask {
-        let (_, later) = ObservationStream.current({ Self.currentTokenSnapshot() })
+    private func makeTokenObservation(applyInitial: Bool = false) -> OwnedTask {
+        let (current, later) = ObservationStream.current({ Self.currentTokenSnapshot() })
+        if applyInitial { applyTokenSnapshot(current, animated: false) }
         return Task { [weak self] in for await snapshot in later { self?.applyTokenSnapshot(snapshot, animated: true) } }.owned()
     }
 

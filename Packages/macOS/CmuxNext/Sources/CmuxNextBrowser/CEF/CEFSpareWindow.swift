@@ -324,7 +324,7 @@ final class CEFSpareWindow {
             // Another spare was made since the take: this window has no use left. Closed in a later
             // run-loop callout, never inside the removal that called here.
             MainRunLoopBlock.perform { [weak self, weak taken] in
-                guard let taken, let blank = taken.placeholder, taken.tabs.count == 1 else { return }
+                guard let taken, !taken.isSpare, self?.host !== taken, runtime.hosts[taken.key] === taken, let blank = taken.placeholder, taken.tabs.count == 1 else { return }
                 self?.closePage(in: taken); taken.placeholder = nil
                 taken.removed(blank)
                 blank.close()
@@ -409,12 +409,10 @@ final class CEFSpareWindow {
             self.page = nil
             page.host.runtime.shim?.close(page.browser)
         }
-        guard let spare = host, let blank = spare.placeholder else { return }
+        guard let spare = host else { return }
         host = nil
-        spare.placeholder = nil
-        spare.removed(blank)
-        blank.close()
-        runtime.hosts[spare.key] = nil
+        guard let blank = spare.placeholder else { return }
+        spare.placeholder = nil; spare.removed(blank); blank.close(); runtime.hosts[spare.key] = nil
     }
 
     /// A Chromium window came up (`CEFPaneHost.windowCreated`): with no spare ready, ask for one,
@@ -482,13 +480,10 @@ extension CEFPaneHost {
     func closeSparePlaceholder(joined tab: CEFTab) {
         guard !holdsOwnTab, !isSpare, placeholder != nil, placeholder !== tab, tab.browserID != nil else { return }
         Task { @MainActor [weak self, weak tab] in
-            guard let self, let blank = self.placeholder else { return }
-            guard let tab, self.tabs.contains(where: { $0 === tab }) else {
-                if !self.isSpare, self.tabs.count == 1, self.tabs.first === blank { self.runtime.spareWindowServing(self.key)?.giveBack(self, runtime: self.runtime) }
-                return
-            }
+            guard let self, let tab, let blank = self.placeholder, self.tabs.contains(where: { $0 === tab }) else { return }
             // A spare page no tab took goes first: never the active tab, so Chromium's activation stays.
             self.runtime.spareWindow.closePage(in: self); self.placeholder = nil
+            // The joined tab is what this host shows: Chromium's activation after the close is this host's own.
             if let browser = tab.browserID { self.lastActivated = browser }
             self.removed(blank); blank.close(); self.adoptParkedTabs()
         }

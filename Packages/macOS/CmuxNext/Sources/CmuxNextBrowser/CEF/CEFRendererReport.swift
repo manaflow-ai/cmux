@@ -68,9 +68,8 @@ public nonisolated struct CEFRendererReport: Sendable, Encodable {
     }
 
     @MainActor
-    static func withParity(intervalMs: Int, pages: [Page], helpers: [Helper]) -> CEFRendererReport {
-        let runtime = CEFRuntime.shared
-        return CEFRendererReport(
+    static func withParity(intervalMs: Int, pages: [Page], helpers: [Helper], runtime: CEFRuntime = .shared) -> CEFRendererReport {
+        CEFRendererReport(
             intervalMs: intervalMs, pages: pages, helpers: helpers,
             shimLiveBrowsers: runtime.shim.map { Int($0.liveBrowserCount()) },
             tabsByBrowser: runtime.tabsByBrowser.count,
