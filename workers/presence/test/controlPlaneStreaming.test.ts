@@ -214,10 +214,10 @@ class Harness {
   async connectLongLived(sessionId: string): Promise<FakeSocket> {
     const socket = new FakeSocket();
     this.socketList.push(socket);
-    await this.core.handleConnect(socket, {
-      sessionId,
-      bearer: `token-${sessionId}`,
-    });
+    // Simulate an attachment serialized by the production adapter before it
+    // passed a deadline. A deploy can wake this socket after the fix lands.
+    socket.setAttachment({ sessionId });
+    this.map.set(`${BEARER_PREFIX}${sessionId}`, `token-${sessionId}`);
     return socket;
   }
 
@@ -409,20 +409,20 @@ describe("hello fact streaming", () => {
     expect(socket.types()).toEqual(["pong"]);
   });
 
-  it("keeps a production-style control socket alive without a subscription deadline", async () => {
+  it("retires a legacy control socket without a subscription deadline", async () => {
     const harness = new Harness();
     harness.serveDiscovery(() => discoveryResponse(42));
     const socket = await harness.connectLongLived("s1");
     await harness.hello(socket, { endpointId: ENDPOINT_A, haveRev: null, wantPasses: false });
     socket.clearFrames();
 
-    // A long-lived control attachment has no expiry sweep even after the
-    // short-lived deadlines used by the legacy test adapter would have passed.
+    // Old hibernated sockets must lose their bearer and stop receiving facts.
     harness.now += 2 * 60 * 60 * 1_000;
     await harness.core.handleAlarm();
 
-    expect(socket.closes).toEqual([]);
-    expect(socket.types()).toContain("ping");
+    expect(socket.closes).toEqual([{ code: 1000, reason: "subscription expired; reconnect with a fresh token" }]);
+    expect(harness.map.has(`${BEARER_PREFIX}s1`)).toBe(false);
+    expect(socket.types()).not.toContain("ping");
   });
 
   it("ignores a duplicate hello (reconnect is the resync path)", async () => {
