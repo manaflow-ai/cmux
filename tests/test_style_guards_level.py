@@ -8,6 +8,7 @@ evaluates the one expression each workflow carries against the events it runs on
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
