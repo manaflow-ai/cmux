@@ -13,8 +13,8 @@ final class PalettePanel: ActiveAppKeyPanel {
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
             backing: .buffered,
-            // Created ahead of the first open (`PaletteController.prepare`),
-            // so the window-server window is made then, not on open.
+            // Created on the first open (`PaletteController.show`), so idle
+            // launch warm-up never constructs AppKit views synchronously.
             defer: false
         )
         // Takes the scope of the window it opens over (`PaletteController.present`).

@@ -22,6 +22,7 @@ fn the_host_starts_from_the_open_inode_on_linux() {
 
 /// The agents-without-sudo flag is on only for a root-owned regular file; a missing
 /// one, or one a non-root user made, leaves agents as before.
+#[cfg(unix)]
 #[test]
 fn the_no_new_privs_flag_needs_a_root_owned_file() {
     let dir = tempfile::tempdir().expect("tempdir");
