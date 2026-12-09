@@ -24,10 +24,13 @@ const MAX_JSON_NODES: usize = 100_000;
 const MAX_ENCODED_JSON_TOKENS: usize = 200_000;
 const MAX_JSON_DEPTH: usize = 128;
 const MAX_METADATA_STRING_BYTES: usize = 64 * 1024;
-const MAX_ENCODED_STRING_BYTES: usize = 4 * 1024 * 1024;
+const MAX_ENCODED_STRING_BYTES: usize = 16 * 1024 * 1024;
 const MAX_TOTAL_ENCODED_STRING_BYTES: usize = 160 * 1024 * 1024;
 pub const MAX_SCROLLBACK_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_TOTAL_SCROLLBACK_BYTES: usize = 128 * 1024 * 1024;
+/// Opaque base64 blobs Classic writes that cmux NEXT does not read (e.g. WKWebView.interactionState).
+pub const MAX_OPAQUE_BLOB_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_TOTAL_OPAQUE_BLOB_BYTES: usize = 128 * 1024 * 1024;
 
 /// What one decode has spent so far.
 #[derive(Default)]
@@ -36,6 +39,21 @@ pub struct Budget {
     layout_nodes: usize,
     json_nodes: usize,
     scrollback_bytes: usize,
+    opaque_blob_bytes: usize,
+}
+
+fn is_opaque_blob_key(key: Option<&str>) -> bool {
+    matches!(
+        key,
+        Some(
+            "interactionState"
+                | "interaction_state"
+                | "sessionState"
+                | "session_state"
+                | "faviconData"
+                | "favicon_data"
+        )
+    )
 }
 
 /// `value`'s array when every element is an object; none otherwise (a
@@ -111,6 +129,14 @@ pub fn validate_json(root: &Value, budget: &mut Budget) -> Result<(), Error> {
                     }
                     budget.scrollback_bytes += text.len();
                     if budget.scrollback_bytes > MAX_TOTAL_SCROLLBACK_BYTES {
+                        return too_complex();
+                    }
+                } else if is_opaque_blob_key(key) {
+                    if text.len() > MAX_OPAQUE_BLOB_BYTES {
+                        return too_complex();
+                    }
+                    budget.opaque_blob_bytes += text.len();
+                    if budget.opaque_blob_bytes > MAX_TOTAL_OPAQUE_BLOB_BYTES {
                         return too_complex();
                     }
                 } else if text.len() > MAX_METADATA_STRING_BYTES {

@@ -89,8 +89,6 @@ extension AgentPaneView {
         model.newTabViewLeft = false // a new document draws its New Tab view again and reports only a change (`newTab.viewShown`); not at `ready`, which a document that stays sends too (Retry, a refused reconnect)
         // A document loaded while the chat waits drawn away starts "visible": tell it it is hidden.
         page?.reapplyDrawnAway()
-        // Every host's load lands here: a start's card is gone with the old document, so its question moves to a dialog.
-        model.cloudAsks.pageReloaded()
         // A page that came back before its owed retry ran needs none.
         crashRetry.cancel()
         guard let notice = crashNotice else { return }

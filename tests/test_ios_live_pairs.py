@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
@@ -125,10 +126,36 @@ class IosLivePairs(unittest.TestCase):
         self.assertIn('"reserved_for": "aziz"', self.ok("a", "pair", "list"))
 
     def without_reach(self, home: Path) -> dict:
-        """PATH without the fake reach (or any other), HOME with nothing where ws-sync or leo-workspace puts one."""
-        dirs = [d for d in os.environ["PATH"].split(os.pathsep) if d and not (Path(d) / "reach").exists()]
+        """PATH without the fake reach (or any other), HOME with nothing where ws-sync or leo-workspace puts one.
+        A folder that holds a reach is replaced by a copy of it made of links to everything else in it, so git or
+        python3 beside a reach (~/.local/bin, /opt/homebrew/bin) stay on PATH."""
+        dirs = []
+        for n, d in enumerate(d for d in os.environ["PATH"].split(os.pathsep) if d):
+            if not (Path(d) / "reach").exists():
+                dirs.append(d)
+                continue
+            mirror = home.parent / f"{home.name}-path-{n}"
+            mirror.mkdir(parents=True, exist_ok=True)
+            for entry in Path(d).iterdir():
+                if entry.name != "reach" and not (mirror / entry.name).exists():
+                    (mirror / entry.name).symlink_to(entry)
+            dirs.append(str(mirror))
         home.mkdir(parents=True, exist_ok=True)
         return dict(PATH=os.pathsep.join(dirs), HOME=str(home))
+
+    def test_no_reach_keeps_every_other_tool_in_reachs_folder(self) -> None:
+        # A reach that shares a folder with git or python3 (~/.local/bin, /opt/homebrew/bin) took them off PATH too,
+        # and ios-live then failed on the missing tool, not on the missing reach.
+        tools = self.tmp / "tools"
+        tools.mkdir()
+        for name in ("reach", "only-here"):
+            (tools / name).write_text("#!/bin/sh\n")
+            (tools / name).chmod(0o755)
+        with unittest.mock.patch.dict(os.environ, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}"):
+            path = self.without_reach(self.tmp / "tools-home")["PATH"]
+        self.assertIsNone(shutil.which("reach", path=path))
+        self.assertIsNotNone(shutil.which("only-here", path=path))
+        self.assertIsNotNone(shutil.which("git", path=path))
 
     def test_with_no_reach_a_host_call_says_reach_is_missing(self) -> None:
         # Before: every pair said {"up": false, "error": "no answer"} and exited 0: "reach: command not found" went
@@ -197,9 +224,13 @@ class BrokenTip(unittest.TestCase):
     def test_the_hold_builds_again_once_the_tip_moves_past_the_failed_base(self):
         hold = self.text[self.text.index("  _pair-hold)"):]
         hold = hold[:hold.index("ensure_device")]
+        self.assertIn("hold_heal", hold)
+        heal = self.text[self.text.index("hold_heal() {"):]
+        heal = heal[:heal.index("\n}\n")]
         for needle in ('failed="$(state_get failed_base)"', '! lock_busy "$drive_lock"', '"$tip" != "$failed"',
                        'bash "$self" pair-start'):
-            self.assertIn(needle, hold)
+            self.assertIn(needle, heal)
+        # Its behavior (a vanished Mac app with no failed_base, once per tip): tests/test_ios_live_pair_selfheal.py.
 
 
 class StaleMirror(unittest.TestCase):
@@ -226,14 +257,18 @@ class MacShot(unittest.TestCase):
 
 
 class Axe(unittest.TestCase):
-    """host.sh: AXe is pinned and fetched like xcodegen; setup and tap/type/tree make sure of it."""
+    """host.sh: AXe is pinned and fetched like xcodegen; setup, pair-up and tap/type/tree make sure of the device-set
+    AXe (tests/test_ios_live_pair_device.py runs them)."""
 
     def test_axe_is_ensured_by_setup_and_every_command_that_uses_it(self):
         text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
         self.assertRegex(text, r"axe_sha256=[0-9a-f]{64}")
-        self.assertIn('[[ "$cmd" == pair-start ]] && ensure_axe', text)
-        for cmd in ("  tap) ensure_device; ensure_axe;", "  type) ensure_device; ensure_axe;"):
+        self.assertIn('[[ "$cmd" == pair-start ]] && { ensure_axe_set; keep_pair_runtimes || true; }', text)
+        self.assertIn("ensure_device; t1=$(now_ms)\n    (ensure_axe_set) ||", text)
+        for cmd in ('    ensure_device; axe_set tap --udid "$udid" "$@" ;;', "  type) ensure_device; axe_set type",
+                    "    ensure_device; axe_set describe-ui"):
             self.assertIn(cmd, text)
+        self.assertIn("axe_set() {\n  ensure_axe_set\n", text)
         self.assertNotIn("brew install cameroncooke", text)
         client = (ROOT / "scripts" / "ios-live" / "ios-live").read_text()
         self.assertIn('pull_file() {\n  rm -f "$2"', client)
@@ -257,7 +292,8 @@ class SupervisePair(unittest.TestCase):
         body = text[text.index("supervise_one() {"):]
         body = body[:body.index("\n}\n")]
         guard = body.index('[[ -z "$pair" || -f "$root/pair.json" ]] || return 0')
-        self.assertLess(body.index("! app_running; then"), guard)
+        self.assertLess(body.index("app_running || running=$?"), body.index("(( running == 1 )); then"))
+        self.assertLess(body.index("(( running == 1 )); then"), guard)
         self.assertLess(guard, body.index('bash "$self" _launch'))
 
 
@@ -270,7 +306,8 @@ class StaleSimService(unittest.TestCase):
         body = text[text.index("sim_create() {"):]
         body = body[:body.index("\n}\n")]
         guard = body.index('grep -q "runtime path not found" "$err" || pgrep -u "$(id -u)" -x launchd_sim')
-        restart = body.index('pkill -u "$(id -u)" -f com.apple.CoreSimulator.CoreSimulatorService')
+        # By its launchd job in this user's domain, so no other process whose arguments name the service is hit.
+        restart = body.index('launchctl kill SIGTERM "user/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService"')
         self.assertLess(guard, restart)
         self.assertLess(restart, body.rindex('simctl create "$@"'))
         self.assertIn('udid="$(sim_create "$device_name" "$dtype" "$runtime")"', text)

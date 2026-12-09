@@ -112,10 +112,11 @@ impl Target {
         mock: &Path,
         speed: f64,
         approval_timeout: u64,
+        pool: bool,
     ) -> Result<PathBuf, String> {
         for id in CODEX_NAMES {
             let path = self.profile_file_for(id);
-            let text = profile_toml_as(id, mock, speed, approval_timeout, &self.projects());
+            let text = profile_toml_as(id, mock, speed, approval_timeout, &self.projects(), pool);
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             }
@@ -138,6 +139,32 @@ impl Target {
             std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         }
         Ok(self.profile_file())
+    }
+
+    /// How many shared Codex app-servers of acpmux's pool listen for this build now: the sockets
+    /// in its pool folder (`acpmux::codex_pool::socket_for`) that take a connection. 0 when the
+    /// chats each run their own app-server.
+    #[cfg(unix)]
+    pub fn pool_servers(&self) -> usize {
+        use std::os::unix::fs::MetadataExt as _;
+        // The home's owner is the user acpmux runs as; the id matters only for a home too long
+        // for a socket path, whose sockets are in a folder under /tmp named by it.
+        let uid = std::fs::metadata(&self.acpmux_home).map_or(0, |m| m.uid());
+        let any = acpmux::codex_pool::socket_for(&self.acpmux_home, uid, "x");
+        let Some(entries) = any.parent().and_then(|dir| std::fs::read_dir(dir).ok()) else {
+            return 0;
+        };
+        entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|e| e == "sock"))
+            .filter(|path| std::os::unix::net::UnixStream::connect(path).is_ok())
+            .count()
+    }
+
+    #[cfg(not(unix))]
+    pub fn pool_servers(&self) -> usize {
+        0
     }
 
     /// Removes the mock's profiles and puts back the ones set aside: the build's Codex is its own
@@ -190,7 +217,7 @@ pub(super) fn profile_toml(
     approval_timeout: u64,
     scratch: &Path,
 ) -> String {
-    profile_toml_as(PROFILE, mock, speed, approval_timeout, scratch)
+    profile_toml_as(PROFILE, mock, speed, approval_timeout, scratch, false)
 }
 
 /// The profile of the harness `id` (one of [`CODEX_NAMES`]): the mock as the build's Codex, as
@@ -201,13 +228,19 @@ pub(super) fn profile_toml(
 /// task names and other `codex exec` completions, the live model list, login and usage
 /// reads) from `CODEX_PATH`, else from a program named exactly `codex`, else the `codex` on PATH:
 /// without it a title for every seeded chat ran the person's real Codex (incident 2026-12-04 02:11Z).
+///
+/// `pool` adds `CMUX_MOCK_CODEX_POOL = "1"`: the relay acpmux's pool runs for the chat, and the
+/// shared mock server it starts, ask the mock with this environment. Without it the profile is
+/// what it always was.
 pub(super) fn profile_toml_as(
     id: &str,
     mock: &Path,
     speed: f64,
     approval_timeout: u64,
     scratch: &Path,
+    pool: bool,
 ) -> String {
+    let pool = if pool { "CMUX_MOCK_CODEX_POOL = \"1\"\n" } else { "" };
     format!(
         "{MARKER}: cmux-mock-codex in place of Codex (no model, no network, no account); \
          `cmux dev stress-mock clear` removes it.\n\
@@ -220,7 +253,8 @@ pub(super) fn profile_toml_as(
          CODEX_PATH = {}\n\
          CMUX_MOCK_CODEX_SPEED = \"{speed}\"\n\
          CMUX_MOCK_CODEX_APPROVAL_TIMEOUT_S = \"{approval_timeout}\"\n\
-         CMUX_MOCK_CODEX_SCRATCH = {}\n",
+         CMUX_MOCK_CODEX_SCRATCH = {}\n\
+         {pool}",
         quoted(id),
         quoted(&mock.to_string_lossy()),
         quoted(&mock.to_string_lossy()),

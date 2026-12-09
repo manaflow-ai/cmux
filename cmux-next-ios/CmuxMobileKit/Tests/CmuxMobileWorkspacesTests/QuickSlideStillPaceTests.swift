@@ -33,7 +33,13 @@ import UIKit
         while !done(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
     }
 
-    @Test func aCardThatKeepsChangingIsDrawnLessAndLessOften() async throws {
+    /// It counts drawings over 4 s of wall clock and waits 1.5 s for the left tab's drawing, so it runs alone
+    /// (`CMUX_KIT_MEASURED_ALONE=1`, scripts/ci/ios_kit_measured_alone.py): in the main pass of a whole kit, beside the
+    /// other `@MainActor` suites of CmuxMobileWorkspacesTests, the left tab was not drawn within 1.5 s ("renders 2,
+    /// before 2"), and alone it passed at the tip (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "times drawings on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func aCardThatKeepsChangingIsDrawnLessAndLessOften() async throws {
         let counter = Counter()
         let store = QuickSlidePreviewStore()
         let tab = TabsKitTab(id: "streaming", kind: "agent", title: "Chat", address: .placeholder("Chat"))
@@ -78,6 +84,16 @@ import UIKit
             try await Task.sleep(for: .milliseconds(30))
         }
         #expect(store.renders == first, "the tab on screen was drawn \(store.renders - first) times while its card changed")
+
+        // Its title changes with each turn of the answer (as its loading state does): no drawing
+        // either. Each one was 70 to 90 ms of the frames the reader scrolled.
+        var titled = tab
+        for turn in 1...4 {
+            titled.title = "Chat, turn \(turn)"
+            store.sync([titled, other], active: tab.id, layout: Self.layout, capturable: { _ in true }, make: make)
+            try await Task.sleep(for: .milliseconds(700))
+        }
+        #expect(store.renders == first, "the tab on screen was drawn \(store.renders - first) times while its title changed")
 
         // The dock opens over it: one picture of the screen, no drawing of the card.
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {

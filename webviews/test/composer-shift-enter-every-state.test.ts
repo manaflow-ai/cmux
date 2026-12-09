@@ -23,22 +23,22 @@ import { COMPOSER_EDITOR, COMPOSER_MD_FIELD } from "../src/agent-session/acpmux/
 /** The prompt as plain text (blocks and breaks as `\n`), the caret's offset in it, prompts sent. */
 type Seen = { text: string; caret: number; sent: number };
 
-const LINE = "Plain Claude Code terminal, never GUI chat or acpmux (changed 5 times)";
-
-/** A formatted line, as Markdown the field takes, and a caret offset inside its formatted words. */
-const FORMATS: { name: string; markdown: string; middle: number }[] = [
-  { name: "quote", markdown: "> quoted words here", middle: 7 },
-  { name: "bold", markdown: "**bold words here**", middle: 5 },
-  { name: "italic", markdown: "*italic words here*", middle: 7 },
-  { name: "code", markdown: "`code words here`", middle: 5 },
-  { name: "bullet list", markdown: "- listed words here", middle: 7 },
-  { name: "numbered list", markdown: "1. numbered words here", middle: 9 },
-  { name: "heading", markdown: "## heading words here", middle: 8 },
-  { name: "link", markdown: "[linked words here](https://cmux.com)", middle: 7 },
-  { name: "mixed", markdown: "> **bold** and *italic* with `code` and [a link](https://cmux.com)", middle: 12 },
-];
-
 await requireBrowserLane("composer-shift-enter-every-state.test.ts", async () => {
+  const LINE = "Plain Claude Code terminal, never GUI chat or acpmux (changed 5 times)";
+
+  /** A formatted line, as Markdown the field takes, and a caret offset inside its formatted words. */
+  const FORMATS: { name: string; markdown: string; middle: number }[] = [
+    { name: "quote", markdown: "> quoted words here", middle: 7 },
+    { name: "bold", markdown: "**bold words here**", middle: 5 },
+    { name: "italic", markdown: "*italic words here*", middle: 7 },
+    { name: "code", markdown: "`code words here`", middle: 5 },
+    { name: "bullet list", markdown: "- listed words here", middle: 7 },
+    { name: "numbered list", markdown: "1. numbered words here", middle: 9 },
+    { name: "heading", markdown: "## heading words here", middle: 8 },
+    { name: "link", markdown: "[linked words here](https://cmux.com)", middle: 7 },
+    { name: "mixed", markdown: "> **bold** and *italic* with `code` and [a link](https://cmux.com)", middle: 12 },
+  ];
+
   const KEYS = ["Shift+Enter", "Alt+Enter"] as const;
   setDefaultTimeout(240_000);
   const engines: [string, BrowserType][] = [];
@@ -191,6 +191,49 @@ await requireBrowserLane("composer-shift-enter-every-state.test.ts", async () =>
             }
             await page.close();
           });
+
+        test("after pasting an HTML table, exits the table onto a new line below it", async () => {
+          const page = await newChat(engine);
+          await page.evaluate((editorSelector) => {
+            const target = document.querySelector<HTMLElement>(editorSelector)!;
+            const data = new DataTransfer();
+            data.setData(
+              "text/html",
+              "<table><thead><tr><th>Name</th><th>Role</th></tr></thead><tbody><tr><td>Ada</td><td>Engineer</td></tr></tbody></table>",
+            );
+            data.setData("text/plain", "Name\tRole\nAda\tEngineer");
+            target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+          }, COMPOSER_EDITOR);
+          await page.locator(`${COMPOSER_EDITOR} table`).waitFor({ timeout: 5_000 });
+          const pasted = await read(page);
+          expect(pasted.text).toBe("Name\nRole\nAda\nEngineer");
+          // Caret sits at the end of the last table cell right after paste: key exits below the table.
+          await addsLine(page, key, pasted.text.length);
+          await page.keyboard.type("follow up", { delay: 5 });
+          expect((await read(page)).text).toBe("Name\nRole\nAda\nEngineer\nfollow up");
+          // A second press on the line below the table adds another blank line normally.
+          await addsLine(page, key, "Name\nRole\nAda\nEngineer\nfollow up".length);
+          // From a header cell when a non-empty paragraph follows, inserts a blank line below the table.
+          await page.locator(`${COMPOSER_EDITOR} th`).first().click();
+          await page.keyboard.press(key);
+          await page.keyboard.type("between", { delay: 5 });
+          const between = await read(page);
+          expect(between.text).toBe("Name\nRole\nAda\nEngineer\nbetween\nfollow up\n");
+          expect(between.sent).toBe(0);
+          await page.close();
+        });
+
+        test("in a table that already has an empty line below it, moves into that line", async () => {
+          const page = await newChat(engine);
+          await draft(page, "| Name | Role |\n| --- | --- |\n| Ada | Engineer |\n\n");
+          await page.locator(`${COMPOSER_EDITOR} td`).first().click();
+          await page.keyboard.press(key);
+          await page.keyboard.type("below", { delay: 5 });
+          const after = await read(page);
+          expect(after.text).toBe("Name\nRole\nAda\nEngineer\nbelow");
+          expect(after.sent).toBe(0);
+          await page.close();
+        });
 
         test("while a composition the field never saw end is still open", async () => {
           const page = await newChat(engine);

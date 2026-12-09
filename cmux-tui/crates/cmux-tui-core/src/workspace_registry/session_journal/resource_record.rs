@@ -11,6 +11,7 @@
 use rusqlite::Transaction;
 use serde_json::Value;
 
+use super::subjects::DocumentSubjects;
 use super::{append_resource_journal_record_at, unix_epoch_ms};
 use crate::workspace_registry::ResourcePatch;
 
@@ -65,7 +66,40 @@ pub(crate) fn journal_resource_record(
         patch,
         result,
         changes,
+        None,
         unix_epoch_ms()?,
         true,
     )
+}
+
+/// [`append_resource_journal_record`] for a state mutation (no patch). `documents` gives the
+/// subjects of a document that `changes` state whole ([`DocumentSubjects`]); with `None` each
+/// public id in `changes` is a subject.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_state_journal_record(
+    transaction: &Transaction<'_>,
+    revision: u64,
+    previous_revision: u64,
+    origin: &str,
+    idempotency_key: &str,
+    operation: &str,
+    result: &Value,
+    changes: &Value,
+    documents: Option<&DocumentSubjects>,
+) -> anyhow::Result<()> {
+    append_resource_journal_record_at(
+        transaction,
+        revision,
+        previous_revision,
+        origin,
+        idempotency_key,
+        operation,
+        None,
+        result,
+        changes,
+        documents,
+        unix_epoch_ms()?,
+        true,
+    )?;
+    Ok(())
 }

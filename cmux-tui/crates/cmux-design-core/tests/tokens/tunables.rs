@@ -79,7 +79,7 @@ fn defaults_follow_the_reference() {
         let t = preset.scale_factor();
         assert_eq!(Some(derived(M::RowHeight)), tokens.token("browserRowHeight"), "{preset:?}");
         let nudge = if preset == DensityPreset::Spacious { 0.5 } else { 0.0 };
-        let row_gap = if t >= 1.0 { half(5.0 * t) + nudge } else { half(3.0 * t) };
+        let row_gap = if t >= 1.0 { half(3.5 * t) + nudge } else { half(3.0 * t) };
         assert_eq!(derived(M::RowGap), row_gap, "{preset:?}");
         assert_eq!(derived(M::CloseSize), half(15.0 * t), "{preset:?}");
         assert_eq!(derived(M::CloseCorner), half(4.5 * t), "{preset:?}");
@@ -107,7 +107,7 @@ fn default_and_compact_by_hand() {
     assert_eq!(bc::default_value(M::ChipLeading, cozy, None), 2.0);
     assert_eq!(bc::default_value(M::TextOrigin, cozy, None), 29.0);
     assert_eq!(bc::default_value(M::RowHeight, cozy, None), 30.0);
-    assert_eq!(bc::default_value(M::RowGap, cozy, None), 5.0);
+    assert_eq!(bc::default_value(M::RowGap, cozy, None), 3.5);
     let compact = DensityPreset::Compact.tokens();
     assert_eq!(bc::default_value(M::CloseSize, compact, None), 13.5);
     assert_eq!(bc::default_value(M::CloseCorner, compact, None), 4.0);

@@ -201,9 +201,9 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
                   frames: [("chat-sending", 7.0), ("chat-answered", 11.5), ("grid-from-chat", 13.5), ("browser-docs-tab", 21.0)]),
             Scene(group: g, id: "new-claude-workspace-empty", args: ["-cmux-mobile-demo", "kbd-empty"], settle: 6),
             Scene(group: g, id: "new-workspace-creating-pushed", args: ["-cmux-mobile-demo", "kbd-new", "-cmux-mobile-mock-create-delay", "60"], settle: 4),
-            Scene(group: g, id: "deep-link-unknown-toast", args: ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"],
+            Scene(group: g, id: "deep-link-unknown-toast", args: ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"],
                   env: ["CMUX_MOBILE_OPEN_URL": "cmux://tab/tab_ffffffffffffffffffffffffffffffff"], settle: 4),
-            Scene(group: g, id: "deep-link-tab", args: ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"],
+            Scene(group: g, id: "deep-link-tab", args: ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"],
                   env: ["CMUX_MOBILE_OPEN_URL": "cmux-dev://workspace/ws_00000000000000000000000000000002"], settle: 5),
         ])
     }

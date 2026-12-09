@@ -66,8 +66,6 @@ SELF_PATH = ".github/workflows/ci-pr-superseded-cancel.yml"
 # ALLOWED has each reason): debounce runs that end themselves, opt-in measurements a new head runs beside.
 KEEP_PATHS = frozenset({
     ".github/workflows/cmux-next-batch.yml",
-    ".github/workflows/cloud-resume-matrix.yml",
-    ".github/workflows/cloud-wake-echo.yml",
     # A running image bake is never cancelled, so its always() cleanup removes its staging VM and image.
     ".github/workflows/cloud-vm-image-canary.yml",
     # Kill-mid-move drills on real staging machines (PR #51760): its group queues a newer head behind a live run

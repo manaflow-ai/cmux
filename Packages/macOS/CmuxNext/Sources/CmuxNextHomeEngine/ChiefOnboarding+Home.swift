@@ -14,25 +14,30 @@ extension ChiefOnboarding {
     ///   - id: The Chief chat.
     ///   - store: Home's conversations.
     ///   - archivedChiefs: The archived and deleted Chiefs' agent ids (``HomeArchivedChiefs``), read on each change.
-    ///   - registry: Opens Settings at the setting a step names.
+    ///   - registry: The app's actions.
+    ///   - chief: The Chief the harness and customize steps set up (its engine, its name); nil shows those steps'
+    ///     settings only.
     /// - Returns: The watch; the caller cancels it with its view.
     public func follow(in transcript: HomeNativeTranscriptView, conversation id: ConversationID, store: HomeStore,
                        archivedChiefs: @escaping @MainActor @Sendable () -> Set<String>,
-                       registry: ActionRegistry) -> Task<Void, Never> {
-        transcript.onChiefOnboarding = { [weak self] action in
+                       registry: ActionRegistry, chief: HomeChiefOnboardingChief? = nil) -> Task<Void, Never> {
+        transcript.onChiefOnboarding = { [weak self, weak transcript] action in
             guard let self else { return }
             switch action {
             case .next: next()
             case .back: back()
             case .skip: finish()
             case .choose(let mode): choose(mode)
-            case .density(let density): chooseDensity(density)
-            case .textSize(let points): changeTextSize(by: points)
-            case .openSettings(let step):
-                let setting = step == .look ? "appearance.density" : "chief.permissionMode"
-                _ = registry.perform("openSettings", invocation: ActionInvocation(arguments: ["setting": .string(setting)], origin: .user))
+            case .autoRoute(let on): chooseAutoRoute(on)
+            case .harness(let id): chief?.pickHarness(id)
+            case .model(let value): chief?.pickModel(value)
+            case .effort(let value): chief?.pickEffort(value)
+            case .rename(let name): chief?.rename(to: name)
+            // The Chief's settings card, where its photo changes (the header's name pill opens it too).
+            case .editPhoto: transcript?.onNamePill()
             }
         }
+        chief?.refresh()
         // task-owner: lives until the caller cancels it with its view; event-driven (Observation of this model, the
         // settings it reads and the store).
         return Task { [weak self, weak transcript] in
@@ -43,7 +48,11 @@ extension ChiefOnboarding {
                 guard let self, let summary = store.rows.first(where: { $0.summary.id == id })?.summary,
                       summary.participants.contains(where: { $0.agentClass == .chief }) else { return nil }
                 let others = HomeArchivedChiefs(archivedChiefs(), me: store.me?.id).otherChiefs(than: id, in: store.rows)
-                return (summary.lastSeq, others, shows ? HomeChiefOnboardingState(self) : nil, reopened)
+                var state = shows ? HomeChiefOnboardingState(self) : nil
+                state?.engine = chief?.engine
+                state?.renameFailed = chief?.renameFailed ?? false
+                state?.chiefName = summary.participants.first(where: { $0.agentClass == .chief })?.displayName ?? ""
+                return (summary.lastSeq, others, state, reopened)
             }) {
                 guard let self, let transcript else { return }
                 let spot = seen.map { self.place(chatAt: $0.lastSeq, shownAt: shownAt, otherChiefs: $0.others) } ?? .hidden
@@ -66,8 +75,8 @@ extension ChiefOnboarding {
         }
     }
 
-    /// Debug and capture tours (`debug.onboarding`): `meet_chief` shows Meet Chief again at `step` (meet, access,
-    /// look; default meet), `meet_chief_next`, `meet_chief_back` and `meet_chief_end` act as its buttons do, and any
+    /// Debug and capture tours (`debug.onboarding`): `meet_chief` shows Meet Chief again at `step` (meet, access for
+    /// the harness step, look for the customize step; default meet), `meet_chief_next`, `meet_chief_back` and `meet_chief_end` act as its buttons do, and any
     /// other `meet_chief*` action only reads it.
     /// - Returns: The state after the action, as text.
     public func debugRun(_ action: String, step: String?) -> [String: String] {
@@ -79,6 +88,6 @@ extension ChiefOnboarding {
         default: break
         }
         return ["shows": "\(shows)", "decided": "\(decided)", "step": self.step.rawValue, "mode": mode.rawValue,
-                "density": density?.rawValue ?? "none", "text_size": "\(textSize)", "write_failed": "\(writeFailed)"]
+                "auto_route": "\(autoRoute)", "write_failed": "\(writeFailed)"]
     }
 }

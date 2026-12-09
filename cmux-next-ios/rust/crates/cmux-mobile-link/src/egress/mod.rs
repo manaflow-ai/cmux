@@ -159,6 +159,24 @@ where
     Err(failure.unwrap_or_else(|| EgressError::Io(format!("no way out to {}", proxy::authority(host, port)))))
 }
 
+/// With the seeded-secret capture on (`cmux_egress` feature `capture`, tests
+/// only), the stream and TLS a `wss://` upgrade of `request` takes instead of
+/// its own way out: the capture server, trusting its CA, as the gate's own
+/// WebSocket connects do. Every upgrade this crate dials itself after
+/// `cmux_egress::ws::checked` (the signaling socket's) asks here first; `None`
+/// in every other build and for every other host.
+pub(crate) async fn capture_stream(
+    request: &tokio_tungstenite::tungstenite::handshake::client::Request,
+) -> Option<Result<(TcpStream, tokio_tungstenite::Connector), EgressError>> {
+    let (addr, tls) = cmux_egress::ws::capture_route(request)?;
+    Some(
+        TcpStream::connect(addr)
+            .await
+            .map(|tcp| (tcp, tokio_tungstenite::Connector::Rustls(tls)))
+            .map_err(|error| EgressError::Io(error.to_string())),
+    )
+}
+
 async fn connect_hop(hop: &Hop, host: &str, port: u16) -> Result<TcpStream, EgressError> {
     let tcp = |host: &str, port: u16| {
         let address = proxy::authority(host, port);

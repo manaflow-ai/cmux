@@ -16,9 +16,7 @@ extension AppServices: AgentShareHost {
     func shareConnection(holding tab: TabModel) -> DaemonConnection? { locateTab(tab.id).map(\.1).map(daemon(for:))?.connection }
     func shareIsOnThisMac(_ tab: TabModel) -> Bool { machines.local.store.tab(idOrResource: tab.id) === tab }
     var shareLocalConnection: DaemonConnection? { machines.local.connection }
-    func shareCloudOwner(_ tab: TabModel) -> (@MainActor @Sendable () async -> Bool)? {
-        (try? machines.agentDaemon(forTab: tab)).flatMap { $0.isLocal ? nil : machines.session($0.machineID) }.map { AgentShareActions.ownsCloudMachine(CloudMachineLinks(appLink: $0.appLink)) }
-    }
+    func shareCloudOwner(_ tab: TabModel) -> (@MainActor @Sendable () async -> Bool)? { nil }
     func shareOwnerToken(api: URL?) async -> String? { await cloud.shareOwnerToken(api: api) }
     func shareLinkOpener() async -> (connection: DaemonConnection?, token: String?) { (await machines.local.connectionOnceStarted(), await cloud.auth.restoredAccessToken()) }
     func shareCopy(_ text: String) { AppActionContext(services: self).copy(text) }

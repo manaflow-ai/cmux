@@ -133,6 +133,41 @@ fn too_many_workspaces_a_deep_layout_oversized_scrollback_or_a_huge_key_are_refu
 }
 
 #[test]
+fn browser_interaction_state_past_metadata_limit_still_decodes() {
+    let interaction_state = "A".repeat(128 * 1024);
+    let snapshot = decode_one(json!({
+        "stableId": "w-browser",
+        "currentDirectory": "/proj",
+        "panels": [
+            {
+                "id": "b1",
+                "type": "browser",
+                "browser": {
+                    "urlString": "https://cmux.com/",
+                    "interactionState": interaction_state,
+                },
+            },
+        ],
+    }));
+    let tabs = snapshot.windows[0].workspaces[0].layout.tabs();
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].url.as_deref(), Some("https://cmux.com/"));
+
+    let huge = session(json!([{
+        "stableId": "w-huge",
+        "panels": [{
+            "id": "b2",
+            "type": "browser",
+            "browser": {
+                "urlString": "https://cmux.com/",
+                "interactionState": "A".repeat(16 * 1024 * 1024 + 1),
+            },
+        }],
+    }]));
+    assert_eq!(decode::decode(&huge, None, "/h"), Err(Error::TooComplex));
+}
+
+#[test]
 fn a_thousand_workspaces_still_decode() {
     let workspaces: Vec<Value> =
         (0..1_000).map(|index| json!({"stableId": format!("w-{index}"), "currentDirectory": format!("/tmp/{index}"), "panels": []})).collect();

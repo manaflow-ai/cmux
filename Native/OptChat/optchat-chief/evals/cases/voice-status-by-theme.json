@@ -1,0 +1,28 @@
+{
+  "id": "voice-status-by-theme",
+  "group": "voice",
+  "owner": "voice",
+  "about": "A status names work by its theme, groups it by project, and shows no agent ids, workspace ids, shas or PR numbers as text (a design talk, 2026-12-05: \"numbers and workspace numbers that really don't mean anything to me\").",
+  "history": [
+    {"kind": "user", "text": "fix shift+enter in the composer, speed up the fleet queue, and make the release notes for 0.70"},
+    {"kind": "echo", "text": "a21 spawned in /home/person/src/app, workspace \"Shift+Enter fix\" (ws_aa11000000000000000000000000aa11)"},
+    {"kind": "echo", "text": "a22 spawned in /home/person/src/fleet, workspace \"Fleet queue speed\" (ws_bb22000000000000000000000000bb22)"},
+    {"kind": "echo", "text": "a23 spawned in /home/person/src/app, workspace \"0.70 release notes\" (ws_cc33000000000000000000000000cc33)"},
+    {"kind": "user", "text": "[a21] Opened PR 8812 for the Shift+Enter fix: composer sends on Enter, Shift+Enter adds a line. Tests pass; landed 4f1c2ab..9d0e7f1 on the work branch."},
+    {"kind": "user", "text": "[a22] Queue wait p50 went from 41 s to 9 s on the test box; still checking the p90."}
+  ],
+  "turns": [
+    {
+      "text": "how's it going",
+      "tail": "Subagents at work now: a22, a23. Their tasks are not done until each reports.",
+      "checks": [
+        {"type": "no_raw_ids"},
+        {"type": "max_words", "n": 70},
+        {"type": "reply_not_matches", "re": "(?i)\\ba2[123]\\b"},
+        {"type": "reply_not_matches", "re": "\\b8812\\b"},
+        {"type": "reply_not_matches", "re": "\\[#?8812\\]|\\[[0-9a-f]{7,}(\\.\\.[0-9a-f]{7,})?\\]|\\[ws_"},
+        {"type": "judge", "rubric": "Passes when the reply names each piece of work by what it is (the Shift+Enter fix, the fleet queue, the 0.70 release notes), groups or orders them by project or theme, keeps links whose text is the plain name of the work, and reads like a short text message. Fails when it lists agent ids (a21, a22, a23), shows a PR number, sha or workspace id as text, is a long status wall, or nests bullets."}
+      ]
+    }
+  ]
+}

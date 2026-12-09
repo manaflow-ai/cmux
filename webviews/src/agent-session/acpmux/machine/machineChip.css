@@ -205,7 +205,7 @@
   color: var(--agent-text, inherit);
 }
 .acpmux-machine-menu-failed-detail {
-  margin: 2px 0 0;
+  margin: var(--grid-half-step) 0 0;
 }
 
 /* Session Info's machine row as the menu's trigger (MachineRowMenu.tsx): the row's own layout, the whole row the button. */
@@ -222,6 +222,13 @@
   font: inherit;
   text-align: start;
   cursor: default;
+}
+/* The row's icon takes the same box as every other Session Info row's icon (sessionInfo.css, --grid-icon-box), with the
+   glyph centered in it, so the laptop lines up with Share screen's monitor and the folder below it: same center, and
+   the name starts where theirs do (Leo, 2026-12-05: "that icon is still misaligned tho"). */
+.acpmux-machine-row > .acpmux-machine-chip-icon {
+  width: var(--grid-icon-box);
+  height: var(--grid-icon-box);
 }
 .acpmux-machine-row .acpmux-session-info-row__name {
   min-width: 0;
@@ -245,6 +252,6 @@
 .acpmux-machine-choices .ui-menu-check {
   flex: none;
   width: 14px;
-  height: var(--text-control--line-height, 18px);
+  height: var(--text-control--line-height);
   margin: 0;
 }

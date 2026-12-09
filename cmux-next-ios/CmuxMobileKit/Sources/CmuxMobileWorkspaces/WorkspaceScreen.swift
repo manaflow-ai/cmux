@@ -280,13 +280,20 @@ public struct WorkspaceScreen: View {
         return ZStack(alignment: showsGrid ? .bottom : .top) { workspaceToast(placement) }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: showsGrid ? .bottom : .top)
             .animation(theme.motion.snappy.animation.unlessReduceMotion, value: source.toastText)
+            .animation(theme.motion.snappy.animation.unlessReduceMotion, value: source.closeNotice)
             .animation(theme.motion.snappy.animation.unlessReduceMotion, value: source.pendingTabTitle)
             .animation(theme.motion.snappy.animation.unlessReduceMotion, value: showsGrid)
     }
 
     @ViewBuilder
     private func workspaceToast(_ placement: ToastPlacement) -> some View {
-        if let title = source.pendingTabTitle {
+        if showsGrid, let notice = source.closeNoticePage {
+            // What closed on the Mac under the grid (+ClosedUnderYou); on a page it is the page's
+            // top toast (`WorkspacePageNotice`).
+            ConnectionToast(notice)
+                .padding(.bottom, placement.inset)
+                .transition(.opacity.combined(with: .offset(y: 12)))
+        } else if let title = source.pendingTabTitle {
             // A tab on its way: the grid keeps its cards until the Mac lists it.
             HStack(spacing: 8) {
                 CmuxSpinner().controlSize(.small)
@@ -304,7 +311,7 @@ public struct WorkspaceScreen: View {
             .transition(.opacity)
         } else if let text = source.toastText {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "exclamationmark.circle")
+                ToastSymbolImage(source.toastSymbol)
                 Text(text).fixedSize(horizontal: false, vertical: true)
             }
             .font(theme.type.meta.weight(.semibold))

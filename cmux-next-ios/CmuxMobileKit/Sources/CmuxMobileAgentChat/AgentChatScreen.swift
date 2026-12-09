@@ -593,6 +593,14 @@ public struct AgentChatTranscript: View {
     var placement: ChatDockPlacement
     var onUserScroll: ((CGFloat) -> Void)?
     @State private var warningTrigger = 0
+    /// The transcript is on screen (not left, nor under a page pushed over it).
+    @State private var onScreen = false
+    /// This view's part in ``AgentChatStore/reading``.
+    @State private var reader = ChatReader()
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.chatFaceHidden) private var faceHidden
+    @Environment(\.chatPageAway) private var pageAway
+    @AppStorage(DevSwitch.chatTelegram.key) private var chatTelegram = "off"
     /// A file the agent named (a link in an answer, a tool call's path, a diff's
     /// file), previewed full screen from the Mac.
     @State private var filePreview: FilePreviewRequest?
@@ -626,32 +634,56 @@ public struct AgentChatTranscript: View {
         self.onUserScroll = onUserScroll
     }
 
+    /// Tells the store whether the person reads the chat in this view now.
+    private func updateReading(onScreen: Bool) {
+        reader.show(store, reading: ChatReader.reads(onScreen: onScreen, active: scenePhase == .active,
+                                                     following: surface.following, faceHidden: faceHidden,
+                                                     pageAway: pageAway, covered: covered))
+    }
+
+    /// A sheet or a full-screen preview this transcript presents covers it.
+    private var covered: Bool {
+        filePreview != nil || surface.showArtifacts || surface.showStatus || surface.showCopyChoices
+            || surface.showDisplaySettings || surface.editingEarlier != nil
+    }
+
     public var body: some View {
         // The chat in the light or dark style of the Mac's theme while it follows the Mac.
         transcript.cmuxMobileChatLookStyle(CmuxMobileChatLook.current)
     }
 
-    private var transcript: some View {
+    /// The transcript's list: the collection view, or the Telegram-style list while the
+    /// `chat.telegram` developer switch is on (builds with the Developer page only).
+    @ViewBuilder
+    private var transcriptList: some View {
         let surface = surface
         let openFile = openFile
-        return ChatTranscriptRepresentable(
-            placement: placement, surface: surface, topInset: topInset, leadingInset: leadingInset,
-            trailingInset: trailingInset, chromeBottom: chromeBottom, onUserScroll: onUserScroll,
-            isEmpty: !store.hasTurns,
-            store: store,
-            configureRows: { context in
-                context.openDiff = OpenDiffAction { changes, file in surface.diffRoute = AgentChatSurface.DiffRoute(changes: changes, fileID: file) }
-                context.openFile = openFile
-                context.attachmentLoader = AttachmentLoader(load: { [weak source = store.source] attachment in
-                    await source?.attachmentData(attachment)
-                }, files: store.source.artifactSource)
-            },
-            empty: AnyView(AgentChatEmptyState(store: store)),
-            dock: placement == .owned ? AnyView(AgentChatBottomStack(store: store, surface: surface, bottomPadding: 0)) : nil,
-            // Both placements: the controller hosts the circle at a fixed
-            // size, 4 pt above the stack's top (verify/jump-button.md).
-            jump: AnyView(AgentChatJumpButton(surface: surface))
-        )
+        let configureRows: (ChatRowContext) -> Void = { context in
+            context.openDiff = OpenDiffAction { changes, file in surface.diffRoute = AgentChatSurface.DiffRoute(changes: changes, fileID: file) }
+            context.openFile = openFile
+            context.attachmentLoader = AttachmentLoader(load: { [weak source = store.source] attachment in
+                await source?.attachmentData(attachment)
+            }, files: store.source.artifactSource)
+        }
+        let empty = AnyView(AgentChatEmptyState(store: store))
+        let dock = placement == .owned ? AnyView(AgentChatBottomStack(store: store, surface: surface, bottomPadding: 0)) : nil
+        // Both placements: the controller hosts the circle at a fixed
+        // size, 4 pt above the stack's top (verify/jump-button.md).
+        let jump = AnyView(AgentChatJumpButton(surface: surface))
+        if chatTelegram == "on" {
+            TGChatRepresentable(
+                placement: placement, surface: surface, topInset: topInset, onUserScroll: onUserScroll,
+                isEmpty: !store.hasTurns, store: store, configureRows: configureRows, empty: empty, dock: dock, jump: jump)
+        } else {
+            ChatTranscriptRepresentable(
+                placement: placement, surface: surface, topInset: topInset, leadingInset: leadingInset,
+                trailingInset: trailingInset, chromeBottom: chromeBottom, onUserScroll: onUserScroll,
+                isEmpty: !store.hasTurns, store: store, configureRows: configureRows, empty: empty, dock: dock, jump: jump)
+        }
+    }
+
+    private var transcript: some View {
+        transcriptList
         // UIKit owns the safe areas and the keyboard (the controller docks
         // the stack to the keyboard layout guide).
         .ignoresSafeArea()
@@ -705,6 +737,18 @@ public struct AgentChatTranscript: View {
         // The chat left the screen (not a page pushed over it, such as Session Info): what it
         // was reading stops.
         .onDisappear { if surface.parityRoute == nil { ChatReadAloud.shared.stopIfReading(chat: store.summary.id) } }
+        // The person reads the chat while it shows, the app is active and the view is at its
+        // newest row: the Mac hears it was seen (`AgentChatStore.reading`), as from its own page.
+        .onAppear { onScreen = true; updateReading(onScreen: true) }
+        .onDisappear { onScreen = false; updateReading(onScreen: false) }
+        .onChange(of: scenePhase) { updateReading(onScreen: onScreen) }
+        .onChange(of: surface.following) { updateReading(onScreen: onScreen) }
+        .onChange(of: faceHidden) { updateReading(onScreen: onScreen) }
+        .onChange(of: pageAway) { updateReading(onScreen: onScreen) }
+        .onChange(of: covered) { updateReading(onScreen: onScreen) }
+        // A chat that started here is rebuilt on its session's own store (StartOnSendAgentSource),
+        // and a terminal's chat face can move to another session: the old store stops reading.
+        .onChange(of: ObjectIdentifier(store)) { updateReading(onScreen: onScreen) }
         .sheet(item: $surface.editingEarlier) { edit in
             if let actions = surface.tabActions {
                 EarlierPromptEditSheet(edit: edit, actions: actions)

@@ -261,14 +261,11 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         return switches.filter { !overridden.contains(Self.normalizedSwitchName($0)) }
     }
 
-    /// A switch's name, without its value.
-    static func switchName(_ entry: String) -> Substring {
-        entry.prefix { $0 != "=" }
-    }
-
-    /// Canonical lowercase switch name without leading dashes or value.
+    /// Canonical ASCII-lowercase switch name without leading dashes or value (byte-level, matching Chromium/CEFShim).
     static func normalizedSwitchName(_ entry: String) -> String {
-        String(entry.drop { $0 == "-" }.prefix { $0 != "=" }).lowercased()
+        var bytes = entry.utf8.drop { $0 == 0x2D }[...]
+        if let end = bytes.firstIndex(where: { $0 == 0x3D || $0 == 0 }) { bytes = bytes[..<end] }
+        return String(decoding: bytes.map { (0x41...0x5A).contains($0) ? $0 + 32 : $0 }, as: UTF8.self)
     }
 
     /// Chrome's own promotions, tips and first-run prompts are for Google

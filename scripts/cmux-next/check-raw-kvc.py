@@ -30,6 +30,9 @@ ALLOWED = {
            "of built-in filters that declare them (CIFilter inputs are not KVC accessor methods)."),
     "Sources/CmuxNextAgentCursor/AgentCursorLayerHost.swift": (1, CALAYER),
     "Sources/CmuxNextDesign/DropOutlineRing.swift": (1, CALAYER),
+    "Sources/CmuxNextPalette/PaletteFieldBlurView.swift": (
+        4, "CAFilter stores any input key in its own setValue:forKey: and never raises (probed with an unknown key; "
+           "its inputs are not KVC accessor methods, as CIFilter's are not); the backdrop's scale: " + CALAYER),
     "Sources/CmuxNextDesign/Motion/Motion+AppKit.swift": (2, CALAYER),
     "Sources/CmuxNextDesign/Text/TitleFade.swift": (1, CALAYER),
     "Sources/CmuxNextSidebar/Views/SidebarSpacePaging.swift": (2, CALAYER),

@@ -45,8 +45,11 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         for name in ("fast-check-route", "security-holes", "workflow-start-lint"):
             with self.subTest(job=name):
                 runs_on = jobs[name]["runs-on"]
-                # Our own persistent Linux pool, cmux-linux, since #54437 (the linux_2 pool variable is gone).
-                self.assertTrue(runs_on.endswith("|| 'cmux-linux' }}"), runs_on)
+                # The classifier is a small control-plane read on the lane-host pool. The other control jobs stay
+                # on the persistent cmux-linux pool.
+                expected = "cmux-lane-host-linux" if name == "fast-check-route" else "cmux-linux"
+                expected_suffix = f"|| '{expected}' " + "}}"
+                self.assertTrue(runs_on.endswith(expected_suffix), runs_on)
                 self.assertIn("github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'", runs_on)
                 self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
 
@@ -120,18 +123,22 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         # the release-notary job, judged at its tip, so a base red fails the push that caused it.
         workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         triggers = workflow.get(True) or workflow.get("on") or {}
-        pull = triggers.get("pull_request") or {}
-        self.assertIn("feat-cmux-next", pull.get("branches") or [])
-        # No workflow path filter but the docs-only block (scripts/ci/docs_only_paths.py): the CI guard group runs on
-        # every pull request that changes more than prose and routes release-notary inside it, so a change that
-        # skips the group still reports a pass. The group is not a required check, so a docs-only pull request
-        # that starts no run leaves nothing pending (tests/test_ci_docs_only_prs.py).
-        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-        import docs_only_paths  # noqa: PLC0415
-
-        self.assertEqual([str(p) for p in pull.get("paths") or []], list(docs_only_paths.DOCS_ONLY_PATHS),
-                         "the guards' only path filter is the docs-only block")
-        self.assertNotIn("paths-ignore", pull)
+        # Since #75106 a pull request into feat-cmux-next runs this as pr-router.yml's callee, not by a trigger of its
+        # own: the router starts on every feat-cmux-next pull request and calls it.
+        self.assertNotIn("pull_request", triggers)
+        self.assertIn("workflow_call", triggers)
+        router = yaml.safe_load((ROOT / ".github/workflows/pr-router.yml").read_text())
+        router_pull = (router.get(True) or router.get("on") or {})["pull_request"]
+        self.assertIn("feat-cmux-next", router_pull.get("branches") or [])
+        self.assertNotIn("paths", router_pull)
+        self.assertEqual(router["jobs"]["cmux-next-guards"]["uses"], "./.github/workflows/cmux-next-guards.yml")
+        # No filter but the docs-only skip (pr_router.json skip_docs_only, scripts/ci/docs_only_paths.py): the CI guard
+        # group runs on every pull request that changes more than prose and routes release-notary inside it, so a
+        # change that skips the group still reports a pass. The group is not a required check, so a docs-only pull
+        # request that starts none of it leaves nothing pending (tests/test_ci_docs_only_prs.py).
+        callee = json.loads((ROOT / "scripts/ci/pr_router.json").read_text())["callees"]["cmux-next-guards.yml"]
+        self.assertIs(callee.get("skip_docs_only"), True, "the guards' only path filter is the docs-only skip")
+        self.assertNotIn("paths", callee)
         jobs = workflow["jobs"]
         # nightly-guards runs on every event (the submodule forward-only guard, Guard status), never with the
         # release-notary matrix leg: a push runs the group in parallel in the release-notary job.
@@ -171,8 +178,9 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         # then skipped, so the head had no guard verdict: 4 of the 10 heads marked ready while their run was going,
         # 03:34Z-04:40Z 2026-11-27 (cmux#60334's b44fdf65, run 45929725137). So that event gets a group of its own.
         workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
-        triggers = workflow.get(True) or workflow.get("on") or {}
-        self.assertIn("ready_for_review", triggers["pull_request"]["types"])
+        # A pr-router.yml callee since #75106: the router's event types for it (pr_router.json) still include it.
+        callee = json.loads((ROOT / "scripts/ci/pr_router.json").read_text())["callees"]["cmux-next-guards.yml"]
+        self.assertIn("ready_for_review", callee["types"])
         skips = [name for name, job in workflow["jobs"].items()
                  if "github.event.action != 'ready_for_review'" in str(job.get("if") or "")]
         self.assertTrue(skips)
@@ -213,11 +221,10 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         # design; the guard checkout has no submodules.
         workflow = yaml.safe_load((ROOT / ".github/workflows/ci-guards.yml").read_text())
         steps = workflow["jobs"]["workflow-guard-tests"]["steps"]
-        init = [
-            s for s in steps
-            if "release-notary" in str(s.get("if", "")) and "git submodule update --init --depth 1 ghostty-next" in s.get("run", "")
-        ]
-        self.assertTrue(init, "release-notary must initialize ghostty-next before the license compliance test")
+        init = [s for s in steps if s.get("name") == "Initialize ghostty-next for the toolchain notices"]
+        self.assertEqual(len(init), 1, "release-notary must initialize ghostty-next before the license compliance test")
+        self.assertIn("matrix.group == 'release-notary'", init[0].get("if", ""))
+        self.assertIn("bash scripts/ci/init-submodule.sh ghostty-next", init[0].get("run", ""))
         names = [s.get("name") for s in steps]
         self.assertLess(names.index(init[0]["name"]), names.index("Validate app bundle license compliance"))
 
@@ -407,14 +414,14 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         self.assertIn("!cancelled()", job["if"])
         # No land tier skip: a cheap head runs it (tests/test_head_tier.py KEEP_ON_EVERY_HEAD).
         self.assertNotIn("ready-to-land') && vars.CI_LAND_FULL_PER_PR", job["if"])
-        # Own branches on the cmux-linux pool, fork pull requests and other owners on GitHub-hosted Ubuntu
-        # (Blacksmith retired, #68244).
+        # Own branches on the cmux-linux pool (overflowing through the switch when it is full, #75392), fork pull
+        # requests and other owners on GitHub-hosted Ubuntu (Blacksmith retired, #68244).
         sys.path.insert(0, str(ROOT / "tests"))
         import workflow_jobs  # noqa: PLC0415
 
         values, unresolved = workflow_jobs.runs_on_values(job)
         self.assertEqual(values, {"ubuntu-24.04", "cmux-linux"})
-        self.assertEqual(unresolved, set())
+        self.assertEqual(unresolved, {"vars.CI_OVERFLOW_LINUX"})
         runs = [s.get("run", "") for s in job["steps"]]
         self.assertIn("python3 -I tests/test_ci_spec_checks.py", runs)
         self.assertTrue(any('python3 -I scripts/ci/spec_checks.py run "${base[@]}"' in r and "--base HEAD^1" in r

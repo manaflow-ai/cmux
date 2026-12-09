@@ -8,9 +8,18 @@
 // The two per-chat maps the ladder replaced still read: a chat the old Presentation menu put in
 // Messages is at Messages, else its old Transcript View carries over, else a chat set to Transcript
 // is at Normal. A new pick writes only the new map, which wins over both.
+//
+// A chat's own level is kept with the default it was picked under, and holds only while that default
+// stands: the newer choice wins. Changing Chat Detail (Settings, the CLI, "Make … the default") reaches
+// every chat, the ones picked in their own menu too; a pick made after it overrides it for that chat.
+// Picking the level the default already gives keeps the chat on the default, so it follows the next
+// change. Before, a pick held forever, so a chat once set from its menu (or the old Presentation and
+// Transcript View menus) never moved again when the setting changed, and Settings > Chat Detail seemed
+// to do nothing in it. A pick stored before (a bare level) and the old maps' choices count as picked
+// under Normal, the setting's default.
 import { useEffect, useSyncExternalStore } from "react";
 import { DETAIL_KEY, isChatDetail, isTranscriptView, type ChatDetail } from "../chatDetail";
-import { changeChatDisplay, defaultChatDetail, useDefaultChatDetail } from "../chatDisplay";
+import { changeChatDisplay, defaultChatDetail, onDefaultChatDetail, useDefaultChatDetail } from "../chatDisplay";
 
 const STORAGE_KEY = "cmux.acpmux.detail";
 /// The maps of the two old knobs, read under the new one.
@@ -20,12 +29,34 @@ const KEYS = new Set([STORAGE_KEY, LEGACY_PRESENTATION_KEY, LEGACY_VIEW_KEY]);
 /// The chats whose own level is kept; the oldest choice goes first.
 const LIMIT = 200;
 
-let own: Map<string, ChatDetail> | undefined;
+/// A chat's own level and the default it was picked under (`under`): it holds while that default does.
+interface Pick {
+  readonly level: ChatDetail;
+  readonly under: ChatDetail;
+}
+/// The default a bare stored level, or an old map's choice, was picked under.
+const LEGACY_UNDER: ChatDetail = "normal";
+
+/// A stored entry: a bare level is a pick under Normal (what every pick wrote before `under`), so a
+/// pick under Normal is still written bare; any other is `{level, under}`. Anything else is not a pick.
+function readPick(value: unknown): Pick | undefined {
+  if (isChatDetail(value)) return { level: value, under: LEGACY_UNDER };
+  if (!value || typeof value !== "object") return undefined;
+  const { level, under } = value as Record<string, unknown>;
+  return isChatDetail(level) && isChatDetail(under) ? { level, under } : undefined;
+}
+const storedPick = (pick: Pick): unknown => (pick.under === LEGACY_UNDER ? pick.level : pick);
+
+/// The pick's level while the default it was picked under is the default now.
+const pickedLevel = (pick: Pick | undefined, fallback: ChatDetail): ChatDetail | undefined =>
+  pick && pick.under === fallback ? pick.level : undefined;
+
+let own: Map<string, Pick> | undefined;
 /// The new map as this page last wrote or read it (storage refused or unreadable keeps it here).
 let ownEntries: Map<string, Entry> | undefined;
 /// A chat's entry in the new map: its level, or null for "follows the default" (it hides an old map's
 /// choice for that chat).
-type Entry = ChatDetail | null;
+type Entry = Pick | null;
 /// The choices storage refused: this page's only copy, laid over every read of storage and saved with
 /// the next write that succeeds.
 const unsaved = new Map<string, Entry>();
@@ -42,8 +73,13 @@ function storedOwn(): Map<string, Entry> | undefined {
     const storage = globalThis.localStorage;
     if (!storage) return undefined;
     const levels = new Map<string, Entry>();
-    for (const [sessionId, level] of Object.entries(readMap(storage, STORAGE_KEY)))
-      if (isChatDetail(level) || level === null) levels.set(sessionId, level);
+    for (const [sessionId, value] of Object.entries(readMap(storage, STORAGE_KEY))) {
+      if (value === null) levels.set(sessionId, null);
+      else {
+        const pick = readPick(value);
+        if (pick) levels.set(sessionId, pick);
+      }
+    }
     return levels;
   } catch {
     // Private windows, test DOMs and full storage keep the choices for this page only.
@@ -51,12 +87,12 @@ function storedOwn(): Map<string, Entry> | undefined {
   }
 }
 
-/// The old maps' choices for chats the new map does not name.
-function legacy(): Map<string, ChatDetail> {
+/// The old maps' choices for chats the new map does not name, each a pick under Normal.
+function legacy(): Map<string, Pick> {
   const levels = new Map<string, ChatDetail>();
   try {
     const storage = globalThis.localStorage;
-    if (!storage) return levels;
+    if (!storage) return new Map();
     const presentations = readMap(storage, LEGACY_PRESENTATION_KEY);
     for (const [sessionId, view] of Object.entries(readMap(storage, LEGACY_VIEW_KEY)))
       if (isTranscriptView(view)) levels.set(sessionId, view);
@@ -67,12 +103,12 @@ function legacy(): Map<string, ChatDetail> {
   } catch {
     // Nothing old to read.
   }
-  return levels;
+  return new Map([...levels].map(([sessionId, level]) => [sessionId, { level, under: LEGACY_UNDER }]));
 }
 
 /// What storage holds now (else this page's last copy): the old choices under the new ones, with the
 /// choices storage refused laid over it.
-function reread(): Map<string, ChatDetail> {
+function reread(): Map<string, Pick> {
   const all = legacy();
   for (const [sessionId, level] of entries()) {
     all.delete(sessionId);
@@ -93,7 +129,7 @@ function entries(): Map<string, Entry> {
 
 /// The choices. While a level is drawn the storage listener keeps this page's copy current; with none
 /// drawn nothing hears another pane, so a read then reads storage again.
-function load(): Map<string, ChatDetail> {
+function load(): Map<string, Pick> {
   if (!own || listeners.size === 0) own = reread();
   return own;
 }
@@ -102,25 +138,49 @@ function load(): Map<string, ChatDetail> {
 /// another pane's choices made since this page read them stay, and so do the ones storage refused. A
 /// removal is written as the default's level when an old map still names the chat, so the old choice
 /// does not come back.
-function write(sessionId: string, level: ChatDetail | undefined): void {
+function write(sessionId: string, pick: Pick | undefined): void {
+  writeAll(new Map([[sessionId, pick]]));
+}
+
+/// `write` for several chats at once, in one storage write.
+function writeAll(changes: ReadonlyMap<string, Pick | undefined>): void {
   const mine = entries();
-  mine.delete(sessionId);
-  // A removal keeps a null while an old map names the chat, so its old choice does not come back.
-  if (level) mine.set(sessionId, level);
-  else if (legacy().has(sessionId)) mine.set(sessionId, null);
+  const old = legacy();
+  for (const [sessionId, pick] of changes) {
+    mine.delete(sessionId);
+    // A removal keeps a null while an old map names the chat, so its old choice does not come back.
+    if (pick) mine.set(sessionId, pick);
+    else if (old.has(sessionId)) mine.set(sessionId, null);
+  }
   while (mine.size > LIMIT) mine.delete(mine.keys().next().value!);
   ownEntries = mine;
   try {
     const storage = globalThis.localStorage;
     // l10n-allow: an internal bug message, not shown
     if (!storage) throw new Error("no storage");
-    storage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(mine)));
+    storage.setItem(
+      STORAGE_KEY,
+      JSON.stringify(Object.fromEntries([...mine].map(([id, entry]) => [id, entry && storedPick(entry)]))),
+    );
     unsaved.clear();
   } catch {
     // The in-memory choice still lasts for this page.
-    unsaved.set(sessionId, level ?? null);
+    for (const [sessionId, pick] of changes) unsaved.set(sessionId, pick ?? null);
   }
   own = reread();
+}
+
+/// Drops the picks the default `fallback` superseded (picked under another default), from storage too,
+/// so a later return to that default does not bring them back: the default's change is newer than
+/// them. Run on each default the host sends (chatDisplay.ts `onDefaultChatDetail`), its first included,
+/// so a page opened after the change drops them as well.
+function dropSuperseded(fallback: ChatDetail): void {
+  const stale = new Map<string, undefined>();
+  for (const [sessionId, pick] of reread()) if (pick.under !== fallback) stale.set(sessionId, undefined);
+  if (stale.size === 0) return;
+  for (const sessionId of stale.keys()) beforeVerbose.delete(sessionId);
+  writeAll(stale);
+  for (const listener of listeners) listener();
 }
 
 // Another pane (another page on the same origin) changed a chat's level: read it again. Heard only
@@ -165,29 +225,43 @@ const subscribe = (listener: () => void) => {
   };
 };
 
+/// The chat's own level while it holds (picked under the default now), else undefined.
+const ownLevel = (sessionId: string | undefined): ChatDetail | undefined =>
+  sessionId ? pickedLevel(load().get(sessionId), defaultChatDetail()) : undefined;
+
 /// The chat's level: its own, else the default setting.
-export const chatDetailOf = (sessionId: string | undefined): ChatDetail =>
-  (sessionId ? load().get(sessionId) : undefined) ?? defaultChatDetail();
+export const chatDetailOf = (sessionId: string | undefined): ChatDetail => ownLevel(sessionId) ?? defaultChatDetail();
 
-/// Whether the chat has a level of its own (picked in its menu), even one equal to the default.
-export const hasOwnChatDetail = (sessionId: string | undefined): boolean =>
-  sessionId !== undefined && load().has(sessionId);
+/// Whether the chat has a level of its own that holds now (picked in its menu under today's default).
+export const hasOwnChatDetail = (sessionId: string | undefined): boolean => ownLevel(sessionId) !== undefined;
 
-/// The chat's level as a hook.
+/// The chat's level as a hook: a change of the default reaches it, whether its own level holds or not.
 export function useChatDetail(sessionId: string | undefined): ChatDetail {
   const fallback = useDefaultChatDetail();
   const mine = useSyncExternalStore(
     subscribe,
-    () => (sessionId ? load().get(sessionId) : undefined),
+    () => (sessionId ? pickedLevel(load().get(sessionId), fallback) : undefined),
     () => undefined,
   );
   return mine ?? fallback;
 }
 
-/// The chat menu's Messages, Normal, Thinking or Verbose: this chat only.
+/// The chat menu's Messages, Normal, Thinking or Verbose: this chat only, until the default changes.
+/// The default's own level keeps the chat on the default (no pick of its own), so it follows the next
+/// change of the setting.
 export function setChatDetail(sessionId: string, level: ChatDetail): void {
-  if (load().get(sessionId) === level && storedOwn()?.get(sessionId) === level) return;
-  write(sessionId, level);
+  const under = defaultChatDetail();
+  if (level === under) {
+    // On the default with nothing stored for it: nothing to clear.
+    if (!load().has(sessionId) && !storedOwn()?.get(sessionId)) return;
+    write(sessionId, undefined);
+  } else {
+    const current = load().get(sessionId);
+    const stored = storedOwn()?.get(sessionId);
+    if (current?.level === level && current.under === under && stored?.level === level && stored.under === under)
+      return;
+    write(sessionId, { level, under });
+  }
   notify();
 }
 
@@ -195,13 +269,15 @@ export function setChatDetail(sessionId: string, level: ChatDetail): void {
 /// it followed the default. Memory only: a reload returns a Verbose chat to the default.
 const beforeVerbose = new Map<string, ChatDetail | undefined>();
 
+onDefaultChatDetail(dropSuperseded);
+
 /// Show Verbose Transcript (palette, `agentPane.toggleVerboseTranscript`; Claude Code's Ctrl-O): puts
 /// the chat at Verbose, or, already there, back where it was before (else on the default, Normal when
 /// the default is Verbose). Returns the chat's level after.
 /// Leo, 2026-12-03: "why dont we have verbose mode for claude code/the transcript".
 export function toggleVerbose(sessionId: string): ChatDetail {
   if (chatDetailOf(sessionId) !== "verbose") {
-    beforeVerbose.set(sessionId, load().get(sessionId));
+    beforeVerbose.set(sessionId, ownLevel(sessionId));
     setChatDetail(sessionId, "verbose");
     return "verbose";
   }
@@ -227,8 +303,9 @@ export function useVerboseToggleCommand(sessionId: string | undefined): void {
   }, [sessionId]);
 }
 
-/// "Make … the default": every chat without a level of its own shows `level`, this one included (it
-/// follows the default from now on). Normal is the setting's default, so it removes the key.
+/// "Make … the default": every chat shows `level`, this one included (it follows the default from now
+/// on), and so do the chats picked in their own menus under the old default: the newer choice wins.
+/// Normal is the setting's default, so it removes the key.
 export function makeChatDetailDefault(sessionId: string | undefined, level: ChatDetail): void {
   snapNextDraw();
   changeChatDisplay(DETAIL_KEY, level === "normal" ? null : level);

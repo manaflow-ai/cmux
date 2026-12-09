@@ -24,10 +24,25 @@
 //! Installing the WAL hook also turns off SQLite's automatic checkpoint,
 //! which ran on whichever request crossed 1000 WAL pages: it copied the WAL
 //! into the database and synced it inside the committing request. The
-//! syncer runs that checkpoint instead, on its own connection, once the WAL
-//! holds more than [`CHECKPOINT_BYTES`] of frames (not once its file is that
-//! large: the file keeps its size when the WAL restarts); a PASSIVE
-//! checkpoint never blocks a writer.
+//! syncer runs that checkpoint instead, on its own connection, by the rule
+//! of [`CheckpointPolicy`]: once commits wrote [`CHECKPOINT_BYTES`] of frames
+//! that no checkpoint copied yet (frames, not the size of the file: the file
+//! keeps its size when the WAL restarts), or once the database was quiet for
+//! [`IDLE_CHECKPOINT_AFTER`] with [`IDLE_CHECKPOINT_BYTES`] of them. A
+//! PASSIVE checkpoint never blocks a writer.
+//!
+//! Why a large WAL under load: a checkpoint writes each page the WAL holds
+//! one time, however many frames of the WAL are versions of that page. A
+//! short WAL holds few versions of a page, so its checkpoint writes almost
+//! one page for each frame, and each such page is a whole page-cache page of
+//! the host (16 KiB on Apple silicon for a 4 KiB database page that stands
+//! alone). One daemon under a steady load (2026-12-06, 1,449 workspaces,
+//! 2.5 MB/s of frames) restarted its WAL every 2 s at the old 4 MiB rule and
+//! copied 0.58 to 0.79 pages for each frame; the same frames in one WAL of
+//! 16 MiB are 0.38 pages a frame, of 32 MiB 0.28. The quiet rule keeps what
+//! the short WAL gave: a daemon that stops writing leaves at most
+//! [`IDLE_CHECKPOINT_BYTES`] of frames for its next start to read, and those
+//! frames are synced with that checkpoint.
 //!
 //! A PASSIVE checkpoint never shrinks the WAL file, and while a reader holds
 //! an old snapshot it cannot catch up, so the file grows with every commit
@@ -45,8 +60,11 @@
 //! fleet M4 Pro, one to three of them on every create and close reply, and
 //! every other request that needed the lock waited behind them.
 //!
-//! The thread sleeps on a condition variable while nothing is owed (no
-//! timer, no wakeups at idle).
+//! The thread sleeps on a condition variable while nothing is owed. It has
+//! no periodic timer: only while the WAL holds [`IDLE_CHECKPOINT_BYTES`] of
+//! frames that no checkpoint copied does it wait with a deadline, one wake
+//! for each quiet period, and after that checkpoint it sleeps until the next
+//! commit is announced.
 
 use std::cell::RefCell;
 use std::fs::File;
@@ -58,9 +76,72 @@ use rusqlite::Connection;
 
 use crate::panic_free::RecoverPoison;
 
-/// WAL size past which the syncer checkpoints (SQLite's own default is
-/// 1000 pages of 4 KiB).
-const CHECKPOINT_BYTES: u64 = 4 * 1024 * 1024;
+/// Frames no checkpoint copied yet past which the syncer checkpoints while
+/// commits go on (module docs; SQLite's own default is 1000 pages). Half of
+/// [`WAL_SIZE_LIMIT_BYTES`]: the commits that land while the checkpoint
+/// copies still fit under the size the file is cut back to.
+const CHECKPOINT_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Frames no checkpoint copied yet that a quiet database checkpoints: the
+/// size the syncer checkpointed at before, so a quiet daemon's WAL holds no
+/// more than it did.
+const IDLE_CHECKPOINT_BYTES: u64 = 4 * 1024 * 1024;
+
+/// How long no commit must land before the quiet rule checkpoints. Longer
+/// than the pauses inside one burst of work (a session build, a restore, an
+/// agent turn: commits tens of milliseconds apart), so a burst is one WAL.
+const IDLE_CHECKPOINT_AFTER: Duration = Duration::from_secs(5);
+
+/// When the syncer checkpoints (module docs).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CheckpointPolicy {
+    /// Bytes of frames no checkpoint copied yet past which the syncer
+    /// checkpoints after an announced commit.
+    pub(crate) size_bytes: u64,
+    /// Bytes of such frames a quiet database checkpoints.
+    pub(crate) idle_bytes: u64,
+    /// No commit for this long is quiet.
+    pub(crate) idle_after: Duration,
+}
+
+impl CheckpointPolicy {
+    /// The rule every store runs.
+    pub(crate) const DEFAULT: Self = Self {
+        size_bytes: CHECKPOINT_BYTES,
+        idle_bytes: IDLE_CHECKPOINT_BYTES,
+        idle_after: IDLE_CHECKPOINT_AFTER,
+    };
+
+    /// The rule before 2026-12: 4 MiB of frames, and no quiet rule. Tests
+    /// measure the default against it.
+    #[cfg(test)]
+    pub(crate) const BEFORE: Self =
+        Self { size_bytes: 4 * 1024 * 1024, idle_bytes: u64::MAX, idle_after: Duration::MAX };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The policy of the stores a test opens on this thread.
+    static POLICY_FOR_TEST: std::cell::Cell<CheckpointPolicy> =
+        const { std::cell::Cell::new(CheckpointPolicy::DEFAULT) };
+}
+
+/// Stores this thread opens from now on checkpoint by `policy`.
+#[cfg(test)]
+pub(crate) fn set_checkpoint_policy_for_test(policy: CheckpointPolicy) {
+    POLICY_FOR_TEST.with(|cell| cell.set(policy));
+}
+
+fn attach_policy() -> CheckpointPolicy {
+    #[cfg(test)]
+    {
+        POLICY_FOR_TEST.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        CheckpointPolicy::DEFAULT
+    }
+}
 
 /// Each WAL frame is a 24-byte frame header and one page.
 const WAL_FRAME_HEADER_BYTES: u64 = 24;
@@ -86,14 +167,29 @@ struct SyncState {
     stopping: bool,
     /// Frames in the WAL after the last commit (the WAL hook's page count).
     wal_frames: u64,
+    /// Frames of this WAL that a checkpoint copied into the database: the
+    /// frames after them are what the next checkpoint has to copy.
+    copied_frames: u64,
+    /// The commit count at the quiet rule's last try, so a try that a
+    /// reader held back is not made again until a commit lands.
+    idle_tried: Option<u64>,
     /// Bytes of the WAL frames the commits appended (`server-stats` `write_path.registry_wal_frame_bytes`).
     wal_frame_bytes: u64,
     /// The largest WAL file size seen since the database opened (`server-stats`
     /// `write_path.registry_wal_file_high_water_bytes`).
     wal_file_high_water: u64,
-    /// Checkpoints the syncer ran for announced commits.
+    /// Checkpoints the syncer ran (by size or by the quiet rule).
     #[cfg(test)]
     checkpoints: u64,
+    /// Checkpoints the quiet rule ran.
+    #[cfg(test)]
+    idle_checkpoints: u64,
+    /// What the checkpoints copied into the database.
+    #[cfg(test)]
+    copied: CopiedBytes,
+    /// Waits with a deadline the quiet rule made.
+    #[cfg(test)]
+    timed_waits: u64,
     /// Announced commits the syncer has finished with (checkpointed or left in the WAL).
     #[cfg(test)]
     finished: u64,
@@ -115,6 +211,31 @@ struct Shared {
     commit_delay: Option<Duration>,
     /// Bytes of one WAL frame: its header and one page.
     frame_bytes: u64,
+    /// When the syncer checkpoints.
+    policy: CheckpointPolicy,
+}
+
+impl Shared {
+    /// Bytes of the frames in the WAL that no checkpoint copied yet.
+    fn pending_bytes(&self, state: &SyncState) -> u64 {
+        state.wal_frames.saturating_sub(state.copied_frames).saturating_mul(self.frame_bytes)
+    }
+
+    /// The size rule: the frames no checkpoint copied yet reached the
+    /// policy's size. And the rest of a WAL that a checkpoint of that size
+    /// did not end: a commit that landed while the checkpoint copied left
+    /// frames after it, and the WAL restarts only once those are copied
+    /// too, so each announced commit tries again until one try copies to
+    /// the WAL's end. Such a try copies the few frames since the last one;
+    /// while a reader's snapshot holds the checkpoint back it copies nothing
+    /// and syncs nothing.
+    fn size_due(&self, state: &SyncState) -> bool {
+        let pending = self.pending_bytes(state);
+        let unfinished = pending > 0
+            && state.copied_frames > 0
+            && state.wal_frames.saturating_mul(self.frame_bytes) >= self.policy.size_bytes;
+        pending >= self.policy.size_bytes || unfinished
+    }
 }
 
 thread_local! {
@@ -214,6 +335,7 @@ impl WalDurability {
             flush_each_commit,
             commit_delay,
             frame_bytes: page_size + WAL_FRAME_HEADER_BYTES,
+            policy: attach_policy(),
         });
         let owner = SyncerOwner(shared.clone());
         let _ = connection.commit_hook(Some(move || {
@@ -266,6 +388,19 @@ impl WalDurability {
             state = self.shared.changed.wait(state).recover_poison();
         }
         state.checkpoints
+    }
+
+    /// What the syncer's checkpoints did since the database opened.
+    #[cfg(test)]
+    pub(crate) fn checkpoint_counts(&self) -> CheckpointCounts {
+        let state = self.shared.state.lock().recover_poison();
+        CheckpointCounts {
+            checkpoints: state.checkpoints,
+            idle_checkpoints: state.idle_checkpoints,
+            timed_waits: state.timed_waits,
+            copied: state.copied,
+            pending: copied_bytes(&self.shared, state.copied_frames, state.wal_frames),
+        }
     }
 
     /// Commits made and no caller has asked to flush yet: an idle daemon
@@ -342,8 +477,14 @@ fn note_commit(shared: &Shared, frames: std::ffi::c_int) {
     let frames = u64::try_from(frames).unwrap_or(0);
     // A smaller count: the WAL restarted from its first frame (a checkpoint had copied all of it), so every
     // frame is new. A restart whose first commit writes more frames than the WAL held before counts only the
-    // difference; the syncer checkpoints at 4 MiB (about 1000 frames), far above one commit.
-    let appended = frames.checked_sub(state.wal_frames).unwrap_or(frames);
+    // difference; the syncer checkpoints at megabytes of frames, far above one commit.
+    let appended = match frames.checked_sub(state.wal_frames) {
+        Some(appended) => appended,
+        None => {
+            state.copied_frames = 0;
+            frames
+        }
+    };
     state.wal_frames = frames;
     state.wal_frame_bytes =
         state.wal_frame_bytes.saturating_add(appended.saturating_mul(shared.frame_bytes));
@@ -367,8 +508,32 @@ fn run(shared: &Shared) {
     let mut checkpointer: Option<Connection> = None;
     let mut state = shared.state.lock().recover_poison();
     loop {
+        let mut quiet = false;
         while state.requested <= state.handled && state.forced <= state.synced && !state.stopping {
-            state = shared.changed.wait(state).recover_poison();
+            // The quiet rule: with frames to copy, wait with a deadline, and checkpoint when no commit
+            // landed before it. Otherwise sleep until a commit is announced.
+            let idle_due = shared.pending_bytes(&state) >= shared.policy.idle_bytes
+                && state.idle_tried != Some(state.committed);
+            if idle_due {
+                let seen = state.committed;
+                #[cfg(test)]
+                {
+                    state.timed_waits += 1;
+                }
+                let (next, wait) =
+                    shared.changed.wait_timeout(state, shared.policy.idle_after).recover_poison();
+                state = next;
+                if wait.timed_out() && state.committed == seen {
+                    quiet = state.requested <= state.handled
+                        && state.forced <= state.synced
+                        && !state.stopping;
+                    if quiet {
+                        break;
+                    }
+                }
+            } else {
+                state = shared.changed.wait(state).recover_poison();
+            }
             if log_commit_threads() {
                 // Debug seam: each wake of the syncer, with what it found owed (scripts/measure/infinite-items.py).
                 eprintln!(
@@ -385,8 +550,12 @@ fn run(shared: &Shared) {
             return;
         }
         let force = state.stopping || state.forced > state.synced;
-        let target = if force { state.committed } else { state.requested };
+        let target = if force || quiet { state.committed } else { state.requested };
         state.handled = state.handled.max(state.requested);
+        if quiet {
+            state.idle_tried = Some(state.committed);
+        }
+        let due = quiet || shared.size_due(&state);
         drop(state);
         // A forced flush syncs the WAL; otherwise the WAL reaches the disk
         // with its checkpoint (SQLite syncs it first), or at close.
@@ -394,13 +563,17 @@ fn run(shared: &Shared) {
             flush(shared);
             true
         } else {
-            checkpoint_if_large(shared, &mut checkpointer)
+            wal_file_len(shared);
+            due && checkpoint(shared, &mut checkpointer)
         };
         state = shared.state.lock().recover_poison();
         #[cfg(test)]
         {
-            state.finished = state.finished.max(target);
+            if !quiet {
+                state.finished = state.finished.max(target);
+            }
             state.checkpoints += u64::from(synced && !force);
+            state.idle_checkpoints += u64::from(synced && quiet);
             shared.changed.notify_all();
         }
         if synced {
@@ -410,22 +583,19 @@ fn run(shared: &Shared) {
     }
 }
 
-/// A PASSIVE checkpoint on the syncer's own connection once the WAL is
-/// large: it copies what it can without waiting for a writer or reader.
-/// True when a checkpoint ran (it synced the WAL before copying it).
+/// A PASSIVE checkpoint on the syncer's own connection: it copies what it
+/// can without waiting for a writer or reader. True when it copied frames
+/// (it synced the WAL before copying them).
 ///
-/// Large is the frames the WAL holds, not the size of its file: SQLite
-/// keeps the file's size when the WAL restarts from its first frame (up to
-/// `journal_size_limit`), so a file that passed [`CHECKPOINT_BYTES`] once
-/// stays above it while it holds a few frames. A file past the limit is
-/// one a reader pinned: a checkpoint lets the next commit cut it back.
-fn checkpoint_if_large(shared: &Shared, checkpointer: &mut Option<Connection>) -> bool {
-    let file = wal_file_len(shared);
-    let frames = shared.state.lock().recover_poison().wal_frames;
-    if frames.saturating_mul(shared.frame_bytes) <= CHECKPOINT_BYTES && file <= WAL_SIZE_LIMIT_BYTES
-    {
-        return false;
-    }
+/// The caller decides by the frames no checkpoint copied yet, not by the
+/// size of the WAL file: SQLite keeps the file's size when the WAL restarts
+/// from its first frame (up to `journal_size_limit`), so a file that grew
+/// once stays large while it holds a few frames. A reader's snapshot holds
+/// a checkpoint back at the reader's frame; the tries until the reader ends
+/// find nothing to copy and write nothing, and the first one after it
+/// copies the rest, so the next commit restarts the WAL and cuts its file
+/// back.
+fn checkpoint(shared: &Shared, checkpointer: &mut Option<Connection>) -> bool {
     if checkpointer.is_none() {
         *checkpointer = super::open_registry_database_with_flags(
             &shared.database_path,
@@ -440,12 +610,88 @@ fn checkpoint_if_large(shared: &Shared, checkpointer: &mut Option<Connection>) -
         .ok();
     }
     let Some(connection) = checkpointer.as_ref() else { return false };
-    match connection.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(())) {
-        Ok(()) => true,
+    // (frames in the WAL, frames copied into the database), -1 each when the database is not in WAL mode.
+    let result = connection.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+        Ok((row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
+    });
+    match result {
+        Ok((_, copied)) => {
+            let copied = u64::try_from(copied).unwrap_or(0);
+            let mut state = shared.state.lock().recover_poison();
+            let before = state.copied_frames;
+            // A commit that restarted the WAL while this checkpoint ran counts its own frames.
+            if copied <= state.wal_frames {
+                state.copied_frames = copied;
+            }
+            drop(state);
+            #[cfg(test)]
+            if copied > before {
+                let bytes = copied_bytes(shared, before, copied);
+                let mut state = shared.state.lock().recover_poison();
+                state.copied.page_bytes += bytes.page_bytes;
+                state.copied.host_page_bytes += bytes.host_page_bytes;
+            }
+            copied > before
+        }
         Err(error) => {
             eprintln!("cmux-tui: WAL checkpoint failed: {error}");
             false
         }
+    }
+}
+
+/// What a checkpoint writes to the database file.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CopiedBytes {
+    /// One database page for each page number among the copied frames.
+    pub(crate) page_bytes: u64,
+    /// The same pages as whole 16 KiB pages of the host's page cache (Apple
+    /// silicon): a 4 KiB database page that stands alone costs one of them.
+    pub(crate) host_page_bytes: u64,
+}
+
+/// What the syncer's checkpoints did ([`WalDurability::checkpoint_counts`]).
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CheckpointCounts {
+    /// Checkpoints that copied frames.
+    pub(crate) checkpoints: u64,
+    /// Of them, checkpoints of the quiet rule.
+    pub(crate) idle_checkpoints: u64,
+    /// Waits with a deadline the quiet rule made.
+    pub(crate) timed_waits: u64,
+    /// What they wrote to the database file.
+    pub(crate) copied: CopiedBytes,
+    /// What a checkpoint of the frames still in the WAL would write.
+    pub(crate) pending: CopiedBytes,
+}
+
+/// What a checkpoint of the WAL's frames `after + 1 ..= through` writes to
+/// the database (the page number is the first four bytes of a frame's header).
+#[cfg(test)]
+fn copied_bytes(shared: &Shared, after: u64, through: u64) -> CopiedBytes {
+    use std::io::{Read, Seek, SeekFrom};
+    const WAL_HEADER_BYTES: u64 = 32;
+    const HOST_PAGE_BYTES: u64 = 16 * 1024;
+    let Ok(mut wal) = File::open(&shared.wal_path) else { return CopiedBytes::default() };
+    let page_bytes = shared.frame_bytes - WAL_FRAME_HEADER_BYTES;
+    let mut pages = std::collections::BTreeSet::new();
+    let mut host_pages = std::collections::BTreeSet::new();
+    for frame in after..through {
+        let mut number = [0u8; 4];
+        let offset = WAL_HEADER_BYTES + frame * shared.frame_bytes;
+        if wal.seek(SeekFrom::Start(offset)).is_err() || wal.read_exact(&mut number).is_err() {
+            break;
+        }
+        let page = u64::from(u32::from_be_bytes(number));
+        pages.insert(page);
+        let start = page.saturating_sub(1) * page_bytes;
+        host_pages.extend(start / HOST_PAGE_BYTES..=(start + page_bytes - 1) / HOST_PAGE_BYTES);
+    }
+    CopiedBytes {
+        page_bytes: pages.len() as u64 * page_bytes,
+        host_page_bytes: host_pages.len() as u64 * HOST_PAGE_BYTES,
     }
 }
 

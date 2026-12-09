@@ -64,7 +64,7 @@ impl Hub {
         // sent by reference are read from them, as any message's are (`attach.rs`,
         // `prompt_uploads.rs`).
         crate::attach::check_wire(&json!({"sessionId": target.id, "prompt": blocks}))?;
-        let (id, web) = (target.id.clone(), Self::web_turn(caller));
+        let (id, web) = (target.id.clone(), self.held_web_turn(caller));
         let received = tokio::task::spawn_blocking(move || {
             if crate::prompt_uploads::any(&blocks) {
                 crate::prompt_uploads::resolve(&id, web, &mut blocks)?;
@@ -84,7 +84,7 @@ impl Hub {
     /// files it names as the agent's user on this machine. `send_message` asks this before it
     /// reads any file (`attachCheck`), and every send with files is checked again here.
     pub fn subsession_attach_check(&self, caller: &Session) -> Result<(), RpcError> {
-        if Self::web_turn(caller) {
+        if self.held_web_turn(caller) {
             return Err(refused(
                 "attach.remote",
                 "an agent a remote device drives cannot send files with a message".to_owned(),

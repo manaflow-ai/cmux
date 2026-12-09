@@ -17594,7 +17594,7 @@
         "is_palette_visible" : true,
         "palette_family" : null,
         "palette_suggestion_rank" : null,
-        "palette_tier" : "standard"
+        "palette_tier" : "daily"
       },
       "defaultChord" : null,
       "defaultShortcut" : null,
@@ -17726,255 +17726,6 @@
         "workspace"
       ],
       "title" : "Reset Workspace Theme",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-        {
-          "isAskedInPalette" : false,
-          "isRequired" : true,
-          "isSuppliedByTarget" : false,
-          "isTargetDescription" : false,
-          "isTargetName" : false,
-          "kind" : "string",
-          "name" : "theme",
-          "suggestions" : {
-            "allowsMultiple" : false,
-            "otherTitle" : "Light and Dark Pair…",
-            "pinned" : [
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Use Ghostty Config",
-                "value" : "config"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Rose Pine",
-                "value" : "Rose Pine"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Rose Pine Moon",
-                "value" : "Rose Pine Moon"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Catppuccin Mocha",
-                "value" : "Catppuccin Mocha"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "TokyoNight",
-                "value" : "TokyoNight"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Gruvbox Dark",
-                "value" : "Gruvbox Dark"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Nord",
-                "value" : "Nord"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Vesper",
-                "value" : "Vesper"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Soft Blue",
-                "value" : "Soft Blue"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Clay Orange",
-                "value" : "Clay Orange"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Olive Grey",
-                "value" : "Olive Grey"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Rose Pine Dawn",
-                "value" : "Rose Pine Dawn"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Catppuccin Latte",
-                "value" : "Catppuccin Latte"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "GitHub Light Default",
-                "value" : "GitHub Light Default"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Soft Blue Light",
-                "value" : "Soft Blue Light"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Clay Orange Light",
-                "value" : "Clay Orange Light"
-              }
-            ],
-            "source" : "ghosttyThemes"
-          },
-          "title" : "Theme"
-        }
-      ],
-      "category" : "terminal",
-      "cliName" : "terminal set-theme",
-      "computed" : {
-        "canonical_action_id" : "terminal.setTheme",
-        "cli" : true,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "daily"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "ThemeActionCatalog",
-      "hint" : null,
-      "id" : "terminal.setTheme",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "terminal",
-        "tab",
-        "theme",
-        "colors",
-        "ghostty",
-        "palette"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : "offered",
-        "contextMenuExemption" : "pointerMenuTrim",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette",
-        "keyboard",
-        "contextMenu"
-      ],
-      "symbol" : "paintbrush",
-      "targets" : [
-        "tab"
-      ],
-      "title" : "Set Terminal Theme…",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "terminal",
-      "cliName" : "terminal clear-theme",
-      "computed" : {
-        "canonical_action_id" : "terminal.clearTheme",
-        "cli" : true,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "standard"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "ThemeActionCatalog",
-      "hint" : null,
-      "id" : "terminal.clearTheme",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "terminal",
-        "tab",
-        "theme",
-        "reset",
-        "ghostty"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : "offered",
-        "contextMenuExemption" : "pointerMenuTrim",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette",
-        "keyboard",
-        "contextMenu"
-      ],
-      "symbol" : "eraser",
-      "targets" : [
-        "tab"
-      ],
-      "title" : "Reset Terminal Theme",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -97259,7 +97010,7 @@
       "arguments" : [
         {
           "isAskedInPalette" : false,
-          "isRequired" : true,
+          "isRequired" : false,
           "isSuppliedByTarget" : false,
           "isTargetDescription" : false,
           "isTargetName" : false,
@@ -97326,7 +97077,7 @@
       "targets" : [
 
       ],
-      "title" : "cmux Documentation…",
+      "title" : "cmux Documentation",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -132098,9 +131849,6 @@
       "terminal.resetFontSize" : [
         "font"
       ],
-      "terminal.setTheme" : [
-        "theme"
-      ],
       "workspace.newOnMachine" : [
         "machine"
       ],
@@ -132151,10 +131899,10 @@
       "tab.search",
       "terminal.decreaseFontSize",
       "terminal.increaseFontSize",
-      "terminal.setTheme",
       "toggleSidebar",
       "toggleSplitZoom",
-      "workspace.newOnMachine"
+      "workspace.newOnMachine",
+      "workspace.setTheme"
     ],
     "duplicates" : {
       "remote.copyError" : "copyWorkspaceSSHError",

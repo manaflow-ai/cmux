@@ -231,6 +231,14 @@ impl HubCarrier {
                     down_since.get_or_insert_with(tokio::time::Instant::now);
                 }
             }
+            // Handing over (`hub_carrier_handover.rs`): the relay dropped this registration, as it
+            // does when the next daemon's registers the slot. Registering again would take the
+            // slot back from it, so this carrier stops here.
+            if self.handover.on() && !matches!(now, RegistrationState::Registered) {
+                tracing::info!("hub carrier: the next daemon's registration replaced this one");
+                self.handover.end();
+                return Served::Stop;
+            }
             let rehome_at =
                 down_since.filter(|_| relays > 1).map(|since| since + self.timings.rehome_after);
             tokio::select! {

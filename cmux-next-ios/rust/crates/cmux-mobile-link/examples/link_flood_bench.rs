@@ -78,6 +78,9 @@ struct Args {
     /// `--upload 1`: the phone sends the bytes and the Mac reads them (a
     /// file upload), instead of the Mac's flood.
     upload: bool,
+    /// `--loss P`: the share (percent) of datagrams the TURN/UDP bottleneck
+    /// drops at random each way, besides its tail drop. Needs `--mbit`.
+    loss: f64,
 }
 
 fn args() -> Args {
@@ -92,6 +95,7 @@ fn args() -> Args {
         idle_keys: 60,
         limit_s: 90,
         upload: false,
+        loss: 0.0,
     };
     let mut iter = std::env::args().skip(1);
     while let Some(flag) = iter.next() {
@@ -109,6 +113,7 @@ fn args() -> Args {
             "--idle-keys" => parsed.idle_keys = u32::try_from(number()).unwrap_or(u32::MAX),
             "--limit" => parsed.limit_s = number(),
             "--upload" => parsed.upload = number() != 0,
+            "--loss" => parsed.loss = real(),
             other => eprintln!("ignoring unknown flag {other}"),
         }
     }
@@ -179,7 +184,7 @@ async fn tcp_throttle(target: SocketAddr, bytes_per_second: f64) -> SocketAddr {
 /// A UDP forwarder between one client and `target` that passes
 /// `bytes_per_second` each way and drops a datagram that would wait longer
 /// than `queue` (a router's queue, tail drop).
-async fn udp_throttle(target: SocketAddr, bytes_per_second: f64, queue: Duration) -> SocketAddr {
+async fn udp_throttle(target: SocketAddr, bytes_per_second: f64, queue: Duration, loss: f64) -> SocketAddr {
     let front = Arc::new(UdpSocket::bind("127.0.0.1:0").await.expect("bind the forwarder"));
     let back = Arc::new(UdpSocket::bind("127.0.0.1:0").await.expect("bind the forwarder"));
     back.connect(target).await.expect("connect the forwarder");
@@ -207,6 +212,13 @@ async fn udp_throttle(target: SocketAddr, bytes_per_second: f64, queue: Duration
     let (down_tx, down_rx) = mpsc::unbounded_channel();
     tokio::spawn(shape(up_rx, Arc::clone(&back), None));
     tokio::spawn(shape(down_rx, Arc::clone(&front), Some(Arc::clone(&client))));
+    // The same drops in every run: a fixed seed per direction.
+    let dropped = move |state: &mut u64| -> bool {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        (*state % 1_000_000) as f64 / 10_000.0 < loss
+    };
     let admit = move |free_at: &mut Instant, len: usize| -> Option<Instant> {
         let now = Instant::now();
         let depart = (*free_at).max(now);
@@ -221,8 +233,12 @@ async fn udp_throttle(target: SocketAddr, bytes_per_second: f64, queue: Duration
         tokio::spawn(async move {
             let mut buffer = vec![0u8; 65_535];
             let mut free_at = Instant::now();
+            let mut random = 0x9E37_79B9_7F4A_7C15_u64;
             while let Ok((len, from)) = front.recv_from(&mut buffer).await {
                 *lock(&client) = Some(from);
+                if dropped(&mut random) {
+                    continue;
+                }
                 if let Some(at) = admit(&mut free_at, len) {
                     let _ = up_tx.send((at, buffer[..len].to_vec()));
                 }
@@ -232,7 +248,11 @@ async fn udp_throttle(target: SocketAddr, bytes_per_second: f64, queue: Duration
     tokio::spawn(async move {
         let mut buffer = vec![0u8; 65_535];
         let mut free_at = Instant::now();
+        let mut random = 0xD1B5_4A32_D192_ED03_u64;
         while let Ok(len) = back.recv(&mut buffer).await {
+            if dropped(&mut random) {
+                continue;
+            }
             if let Some(at) = admit(&mut free_at, len) {
                 let _ = down_tx.send((at, buffer[..len].to_vec()));
             }
@@ -326,7 +346,7 @@ async fn main() {
         "turn" => {
             let mut ice = turn.udp_only();
             if rate > 0.0 {
-                let forwarder = udp_throttle(port_of(&ice.urls[0]), rate, queue).await;
+                let forwarder = udp_throttle(port_of(&ice.urls[0]), rate, queue, args.loss).await;
                 ice.urls[0] = with_port(&ice.urls[0], forwarder.port());
             }
             phone_options.ice_servers = vec![ice];
