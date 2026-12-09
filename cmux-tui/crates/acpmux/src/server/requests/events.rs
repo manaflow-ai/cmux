@@ -68,7 +68,9 @@ pub(super) fn handle(
         .matching(pattern)
         // The phone's pages: a tool call past it goes with its output cut, marked with the
         // record's size and seq, and is read whole on the person's tap (`hub/tool_output_cut.rs`).
-        .cutting_tool_output(tool_output_max(params));
+        .cutting_tool_output(tool_output_max(params))
+        // The phone's pages: a streamed reply's chunks go joined (`hub/chunk_join.rs`).
+        .joining_chunks(joins_chunks(params));
     // After a hard stop the log runs ahead of the saved session until the chat's log loads: a
     // client reading the records it missed (its own cursor, a lag's resync) asks past the saved
     // `lastSeq`, and was refused as `cursor_future`, so its hole stayed.
@@ -244,6 +246,11 @@ pub(super) fn window_cursor(v: &Value) -> Result<u64, RpcError> {
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|seq| *seq > 0)
         .ok_or_else(|| RpcError::invalid_params("cursor is not one a window reply gave"))
+}
+
+/// `joinChunks`: a newest-first page joins each run of a streamed reply's chunks into one record.
+pub(super) fn joins_chunks(params: &Value) -> bool {
+    params.get("joinChunks").and_then(Value::as_bool) == Some(true)
 }
 
 /// `toolOutputMaxBytes`: the most bytes a tool call record goes whole with (none: every one).

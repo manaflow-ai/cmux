@@ -31,7 +31,6 @@ mod snapshot_clear;
 pub(crate) mod start_exe;
 pub(crate) use snapshot_clear::clear_peer_snapshots;
 mod app_orphan;
-pub(crate) use app_orphan::in_dev_bundle;
 #[cfg(unix)]
 pub(crate) use app_orphan::is_app_acpmux;
 // Decided on every platform so its tests run everywhere; used on macOS only.
@@ -452,12 +451,14 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // from handed it (`daemon/listener_handover.rs`): the same sockets, whose queues never closed.
     #[cfg(unix)]
     let mut taken_over = listener_handover::take_received();
-    // A restart through the service manager: the listeners a keeper held across it
-    // (`daemon/listener_keeper.rs`), and the egress proxy serves its own at once.
+    // A restart that stopped the last daemon (a service manager's, `daemon restart`'s): the
+    // listeners a keeper held across it (`daemon/listener_keeper.rs`), the unix one with its
+    // socket file never unlinked, and the egress proxy serves its own at once.
     #[cfg(unix)]
     {
-        if taken_over.ws.is_none() && taken_over.egress.is_none() {
+        if taken_over.unix.is_none() && taken_over.ws.is_none() && taken_over.egress.is_none() {
             let held = listener_keeper::take_held(&home());
+            taken_over.unix = held.unix;
             taken_over.ws = held.ws;
             taken_over.egress = held.egress;
         }
@@ -916,17 +917,13 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             tracing::warn!("--person-key-fd: {e}");
         }
     }
-    // The curated model catalog (`catalog/`): the last good copy now, then a fetch of it and
-    // of the public model feed at once and every hour. `ACPMUX_CATALOG_FETCH=0` keeps the
-    // stored or bundled copy and reads no feed.
-    let fetch_catalog = !std::env::var("ACPMUX_CATALOG_FETCH").is_ok_and(|v| v == "0");
-    let fetcher: Option<std::sync::Arc<dyn crate::catalog::Fetcher>> =
-        fetch_catalog.then(|| std::sync::Arc::new(crate::catalog::HttpsFetcher::current()) as _);
-    hub.catalog.attach(home().join("catalog"), fetcher);
-    if fetch_catalog {
-        hub.catalog.attach_feed(std::sync::Arc::new(crate::catalog::feed::FeedFetcher::default()));
-    }
-    if fetch_catalog {
+    // The curated model catalog (`catalog/`): the last good copy now, then a fetch from the
+    // cmux catalog servers at once and every hour. `ACPMUX_CATALOG_FETCH=0` keeps the stored or
+    // bundled copy.
+    if std::env::var("ACPMUX_CATALOG_FETCH").is_ok_and(|v| v == "0") {
+        hub.catalog.attach(home().join("catalog"), None);
+    } else {
+        hub.catalog.attach_daemon(home().join("catalog"));
         let catalog = hub.catalog.clone();
         crate::supervise::restarting("catalog", &hub.fatal, move || catalog.clone().run());
     }
@@ -1318,10 +1315,6 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             cloud_activity::activity_loop(hub.clone())
         });
     }
-    // Auto mode's holder loop on a laptop (`auto_session/laptop.rs`). It asks the Cloud once for
-    // the person's Auto chats this laptop does not have, then nothing until a chat has Auto on.
-    #[cfg(unix)]
-    let _auto_session = crate::auto_session::laptop::start(hub.clone());
     // An update that moves this executable away swaps to the installed build, make-before-break
     // (F9, `daemon/exe_swap.rs`). Ended with the runtime.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1491,12 +1484,18 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         crate::vault::egress::stop_accepting();
         crate::mcp_gateway::stop_accepting();
         tracing::info!("listeners handed over: stopped accepting; the next daemon serves them");
-    } else if hub.restart_requested.load(std::sync::atomic::Ordering::SeqCst)
-        && !listener_keeper::hold_for_next(&home()).is_empty()
-    {
-        // A service manager's restart: a keeper holds the TCP ports for the next daemon
-        // (`daemon/listener_keeper.rs`); new egress connects wait in its queue from now on.
-        crate::vault::egress::stop_accepting();
+    } else if hub.restart_requested.load(std::sync::atomic::Ordering::SeqCst) {
+        // A restart that stops this daemon (a service manager's, `daemon restart`'s): a keeper
+        // holds the listeners for the next daemon (`daemon/listener_keeper.rs`). New connects
+        // wait in its queues from now on: this daemon stops accepting, and the socket file stays
+        // bound to the listener the next daemon adopts.
+        let kept = listener_keeper::hold_for_next(&home());
+        if kept.contains(&"unix") {
+            unix_accept.abort();
+        }
+        if !kept.is_empty() {
+            crate::vault::egress::stop_accepting();
+        }
     }
     let shutdown_started = tokio::time::Instant::now();
     // Whether this stop execs in place is decided now, for the whole stop (`daemon/handoff.rs`).

@@ -124,10 +124,34 @@ def assert_private(fix):
     print(f"{BUCKET}: r2.dev off, no custom domain, {RULE_ID} set ({len(others)} other rule(s))")
 
 
+MINT_PERMISSION = "Account API Tokens Write (Account > API Tokens > Edit)"
+
+
+def can_mint():
+    """create mints two account tokens, so the token it runs with must read permission groups and create tokens.
+
+    Asked before create changes anything: a token without that right used to create the bucket and set its rule, then
+    stop at the mint (HTTP 403 [9109]), a half-done store and a red run whose cause read as Cloudflare's, not ours.
+    """
+    try:
+        return api("tokens/permission_groups")
+    except CloudflareError as error:
+        if error.status not in (401, 403):
+            raise
+        raise SystemExit(
+            f"::error title=cannot mint {BUCKET} credentials::CLOUDFLARE_API_TOKEN cannot mint account tokens "
+            f"(tokens/permission_groups: HTTP {error.status}); it needs {MINT_PERMISSION}. Nothing was changed. "
+            "Give the secret that permission (or mint the two bucket tokens in the dashboard), then dispatch again.")
+
+
 def check():
     print(f"bucket list: {can('r2/buckets?per_page=1')}")
-    print(f"token permission groups: {can('tokens/permission_groups')}")
+    groups = can('tokens/permission_groups')
+    print(f"token permission groups: {groups}")
     print(f"account tokens: {can('tokens?per_page=1')}")
+    if groups != "yes":
+        print(f"::warning title=create cannot mint::a dispatch of create would stop before changing anything: "
+              f"CLOUDFLARE_API_TOKEN lacks {MINT_PERMISSION}")
     if bucket_exists():
         assert_private(fix=False)
     else:
@@ -151,13 +175,13 @@ def create(out_dir):
     if not pubkey:
         raise RuntimeError("SEAL_PUBKEY (base64 DER RSA public key) is required to mint the credentials")
     acct = account()
+    groups = can_mint()  # before any change: no half-created store when the token cannot mint
     if bucket_exists():
         print(f"{BUCKET}: exists")
     else:
         api("r2/buckets", "POST", {"name": BUCKET})
         print(f"{BUCKET}: created")
     assert_private(fix=True)
-    groups = api("tokens/permission_groups")
     os.makedirs(out_dir, exist_ok=True)
     for kind, (name, permission) in TOKENS.items():
         group = next((g for g in groups if g.get("name") == permission), None)

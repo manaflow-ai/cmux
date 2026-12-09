@@ -331,11 +331,7 @@ final class AppReviewGateUITests: XCTestCase {
         let app = XCUIApplication()
         app.resetAuthorizationStatus(for: .camera)
         addUIInterruptionMonitor(withDescription: "camera") { alert in
-            for label in ["Don’t Allow", "Don't Allow"] where alert.buttons[label].exists {
-                alert.buttons[label].tap()
-                return true
-            }
-            return false
+            Self.tapDontAllow(in: alert)
         }
         let launched = launch(app: app, arguments: ["-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", "devices"])
         defer { launched.terminate() }
@@ -345,16 +341,44 @@ final class AppReviewGateUITests: XCTestCase {
             return
         }
         scan.tap()
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for label in ["Don’t Allow", "Don't Allow"] where springboard.buttons[label].waitForExistence(timeout: 4) {
-            springboard.buttons[label].tap()
+        // One tap on the camera alert's Don't Allow. On the Xcode 27.2 iPad simulator the
+        // alert's tree matches that label more than once, so a bare `springboard.buttons[label]`
+        // fails "Multiple matching elements found" (every such gate run since 2026-12-07, run
+        // 47879734375). Look only inside the camera alert and tap its hittable match.
+        if !Self.dismissCameraAlert(XCUIApplication(bundleIdentifier: "com.apple.springboard")) {
+            launched.tap() // no alert reached: a touch sets off the interruption monitor above
         }
-        launched.tap()
         let explained = launched.staticTexts["Camera access is off"]
         XCTAssertTrue(explained.waitForExistence(timeout: 8),
                       "Scan with the camera denied must explain; on screen: \(onScreen(launched))")
         XCTAssertTrue(launched.buttons["Open Settings"].exists, "the camera-denied page must offer Open Settings")
         capture("hostile-01-camera-denied", launched)
+    }
+
+    /// Taps Don't Allow on the camera permission alert, if one comes within 4 s. Only the camera
+    /// alert (TCC's `kTCCServiceCamera-alert`, or an alert that names the camera) is looked at, so
+    /// another system alert's Don't Allow is never tapped.
+    @MainActor
+    static func dismissCameraAlert(_ springboard: XCUIApplication) -> Bool {
+        let camera = springboard.alerts.matching(NSPredicate(
+            format: "identifier == %@ OR label CONTAINS[c] %@", "kTCCServiceCamera-alert", "camera"
+        )).firstMatch
+        guard camera.waitForExistence(timeout: 4) else { return false }
+        return tapDontAllow(in: camera)
+    }
+
+    /// Taps the first hittable Don't Allow (either apostrophe) inside `alert`: the iPad tree can
+    /// hold the label more than once, and only one of them is the button a finger reaches.
+    @MainActor
+    @discardableResult
+    static func tapDontAllow(in alert: XCUIElement) -> Bool {
+        for label in ["Don’t Allow", "Don't Allow"] {
+            let matches = alert.buttons.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
+            guard let button = matches.first(where: \.isHittable) ?? matches.first else { continue }
+            button.tap()
+            return true
+        }
+        return false
     }
 
     /// Rotation with Chief open and an unsent draft: the conversation, the

@@ -78,9 +78,12 @@ test("creating an environment builds it: clone, setup with its env, snapshot; th
   envId = r.body.environment.id;
   expect(r.body.environment).toMatchObject({ name: "service", status: "building", envKeys: ["FLAVOR"], hasGitToken: true, snapshot: null });
   expect(r.body.environment.build).toMatchObject({ status: "queued", reason: "create" });
-  // Values of env vars and the git token never come back.
+  // Values of env vars and the git token never come back, and are never stored in plaintext in SQLite.
   expect(JSON.stringify(r.body)).not.toContain("vanilla");
   expect(JSON.stringify(r.body)).not.toContain("tok-not-returned");
+  const rawRow = app.sql.get<{ json: string }>("SELECT json FROM env_environments WHERE id = ?", envId)!.json;
+  expect(rawRow).not.toContain("vanilla");
+  expect(rawRow).not.toContain("tok-not-returned");
 
   const e = await ready(envId);
   firstBuild = e.build!.id;
@@ -130,7 +133,7 @@ test("a thread that names the environment boots from the snapshot: repo and deps
   expect(machineOf(u.machineId).environmentId).toBe(envId);
 });
 
-test("cd keeps the environment's env; the session env carries its vars and the git token", async () => {
+test("cd keeps the environment's env without leaking GIT_TOKEN into session env", async () => {
   const t = await startThread(app, { environmentId: envId });
   // The echo agent has no view of its env, so check what the control plane hands to a moved session.
   const other = makeRepo(join(root, "src"), "acme", "library");
@@ -145,7 +148,8 @@ test("cd keeps the environment's env; the session env carries its vars and the g
     expect(r.status).toBe(200);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.cwd).toBe(r.body.checkout.cwd);
-    expect(sent[0]!.env).toEqual({ FLAVOR: "vanilla", GIT_TOKEN: "tok-not-returned" });
+    expect(sent[0]!.env).toEqual({ FLAVOR: "vanilla" });
+    expect(sent[0]!.env?.GIT_TOKEN).toBeUndefined();
   } finally {
     (app.control.ctx as { sendToMachine: typeof real }).sendToMachine = real;
   }
@@ -304,6 +308,14 @@ test("validation, partial env updates, repo-less environments, and delete", asyn
   expect(await bad({ name: "service", repo: { url: src.url } })).toBe(400); // name taken
   expect(await bad({ name: "x", repo: { url: src.url }, size: "huge" })).toBe(400);
   expect(await bad({ name: "x", repo: { url: src.url }, env: { "BAD NAME": "1" } })).toBe(400);
+  expect(await bad({ name: "x", repo: { url: src.url }, env: { PATH: "/tmp/evil" } })).toBe(400);
+  expect(await bad({ name: "x", repo: { url: src.url }, env: { LD_PRELOAD: "/tmp/evil.so" } })).toBe(400);
+  expect(await bad({ name: "x", repo: { url: src.url }, env: { NODE_OPTIONS: "--require=/tmp/x" } })).toBe(400);
+  expect(await bad({ name: "x", repo: { url: src.url }, env: { CMUX_SOCKET_PATH: "/tmp/x" } })).toBe(400);
+  expect(await bad({ name: "x", repo: { url: src.url }, env: { OPENAI_API_KEY: "sk-1" } })).toBe(400);
+  expect(await bad({ name: "x", repo: { url: src.url }, env: { GITHUB_TOKEN: "ghp_1" } })).toBe(400);
+  expect(await bad({ name: "x", repo: { url: src.url }, env: { DATABASE_URL: "postgres://u:p@h/db" } })).toBe(400);
+  expect(await bad({ name: "x", repo: { url: src.url }, env: { SENTRY_DSN: "https://k@o.ingest.sentry.io/1" } })).toBe(400);
   expect(await bad({ name: "x", repo: { url: src.url }, spares: 99 })).toBe(400);
   expect((await api(app, "PATCH", "/v1/environments/env_nope", {})).status).toBe(404);
 
@@ -316,6 +328,8 @@ test("validation, partial env updates, repo-less environments, and delete", asyn
   const noRepoId = noRepo.body.environment.id;
   expect(noRepo.body.environment.envKeys).toEqual(["FIRST", "SECOND"]);
   expect(noRepo.body.environment.status).toBe("none");
+  expect((await api(app, "PATCH", `/v1/environments/${noRepoId}`, { setEnv: { STRIPE_KEY: "sk_live_1" } })).status).toBe(400);
+  expect((await api(app, "PATCH", `/v1/environments/${noRepoId}`, { setEnv: { DYLD_INSERT_LIBRARIES: "/x" } })).status).toBe(400);
 
   const patched = await api<EnvBody>(app, "PATCH", `/v1/environments/${noRepoId}`, {
     setEnv: { THIRD: "three" },
@@ -355,6 +369,95 @@ test("environments survive a control plane restart; a build that was running is 
     const e = await getEnv(id);
     expect(e).toMatchObject({ name: "slow", status: "failed", snapshot: null });
     expect(e.build).toMatchObject({ id: buildId, status: "failed", error: "interrupted by a control plane restart" });
+  } finally {
+    app.stop();
+    app = main;
+  }
+});
+
+test("env values and gitToken are sealed at rest under CLOUD_TS_SEAL_KEY and legacy plaintext rows are scrubbed on restart", async () => {
+  const sealedDir = join(root, "data-sealed");
+  const opts = {
+    port: 0,
+    dataDir: sealedDir,
+    pool: {},
+    warmAgents: "",
+    idlePauseMs: 0,
+    development: false,
+    features: [environments, repos],
+    env: { CLOUD_TS_SEAL_KEY: "test-env-seal-key-1" },
+  };
+  const main = app;
+  let id = "";
+  app = await start(opts);
+  try {
+    const r = await api<EnvBody>(app, "POST", "/v1/environments", {
+      name: "sealed-env",
+      env: { APP_MODE: "staging-secret-value" },
+      gitToken: "ghp_sealed_token_123",
+    });
+    expect(r.status).toBe(200);
+    id = r.body.environment.id;
+    // Wait for async AES-256-GCM seal writes to land in `sealed`.
+    await until(
+      () =>
+        app.sql.all<{ k: string }>("SELECT k FROM sealed WHERE store = 'env.vars'").some((row) => row.k === id) &&
+        app.sql.all<{ k: string }>("SELECT k FROM sealed WHERE store = 'env.gitTokens'").some((row) => row.k === id),
+    );
+    const plainRows = JSON.stringify(app.sql.all("SELECT json FROM env_environments"));
+    const sealedRows = JSON.stringify(app.sql.all("SELECT store, k, v FROM sealed WHERE store IN ('env.vars', 'env.gitTokens')"));
+    expect(plainRows).not.toContain("staging-secret-value");
+    expect(plainRows).not.toContain("ghp_sealed_token_123");
+    expect(sealedRows).not.toContain("staging-secret-value");
+    expect(sealedRows).not.toContain("ghp_sealed_token_123");
+
+    // Simulate a legacy row that still had plaintext env/gitToken in env_environments.
+    const legacy = {
+      id: "env_legacy",
+      name: "legacy-env",
+      teamId: null,
+      createdBy: null,
+      repo: { url: "", owner: "", name: "" },
+      setup: "",
+      env: { LEGACY_VAR: "legacy-plaintext-val" },
+      gitToken: "ghp_legacy_plaintext",
+      size: "sm",
+      spares: 0,
+      maxAgeMs: null,
+      fetchOnStart: false,
+      snapshot: null,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    app.sql.run("INSERT INTO env_environments (id, team_id, name, json) VALUES (?, ?, ?, ?)", legacy.id, null, legacy.name, JSON.stringify(legacy));
+  } finally {
+    app.stop();
+  }
+
+  app = await start(opts);
+  try {
+    // Sealed env survives restart intact.
+    const restored = await getEnv(id);
+    expect(restored).toMatchObject({ name: "sealed-env", envKeys: ["APP_MODE"], hasGitToken: true });
+    // Legacy plaintext row was migrated to sealed storage and scrubbed from env_environments.
+    const legacyRestored = await getEnv("env_legacy");
+    expect(legacyRestored).toMatchObject({ name: "legacy-env", envKeys: ["LEGACY_VAR"], hasGitToken: true });
+    await until(
+      () =>
+        app.sql.all<{ k: string }>("SELECT k FROM sealed WHERE store = 'env.vars'").some((row) => row.k === "env_legacy") &&
+        app.sql.all<{ k: string }>("SELECT k FROM sealed WHERE store = 'env.gitTokens'").some((row) => row.k === "env_legacy"),
+    );
+    const afterPlain = JSON.stringify(app.sql.all("SELECT json FROM env_environments"));
+    expect(afterPlain).not.toContain("legacy-plaintext-val");
+    expect(afterPlain).not.toContain("ghp_legacy_plaintext");
+
+    // Deleting an environment removes its sealed rows too.
+    expect((await api(app, "DELETE", `/v1/environments/${id}`)).status).toBe(200);
+    await until(
+      () =>
+        !app.sql.all<{ k: string }>("SELECT k FROM sealed WHERE store = 'env.vars'").some((row) => row.k === id) &&
+        !app.sql.all<{ k: string }>("SELECT k FROM sealed WHERE store = 'env.gitTokens'").some((row) => row.k === id),
+    );
   } finally {
     app.stop();
     app = main;

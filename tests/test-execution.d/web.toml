@@ -34,6 +34,10 @@ path = "tests/test_web_lint_prepush.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_web_ota_pointer_hybrid.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_web_ota_pointer_openssl.py"
 lane = "linux-guard"
 

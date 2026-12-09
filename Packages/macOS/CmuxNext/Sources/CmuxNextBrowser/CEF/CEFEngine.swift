@@ -435,7 +435,7 @@ public final class CEFEngine: BrowserEngine {
            shim.navigationRestoreSupported() == 1, shim.forkAPIVersion() >= CEFTab.navigationRestoreForkAPI {
             tab.pendingRestore = state
         }
-        if let url = configuration.initialURL { tab.load(url) }
+        if let url = configuration.initialURL { tab.load(url) }; if configuration.startsInBackground { CEFBackgroundLoad.start(tab) }
         return tab
     }
 

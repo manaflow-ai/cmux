@@ -28,6 +28,7 @@ pub const AGENTS: &[(&str, &str, &str)] = &[
     ("antigravity", "Antigravity CLI", "https://antigravity.google/docs"),
     ("opencode", "OpenCode", "https://opencode.ai/docs"),
     ("pi", "Pi", "https://github.com/earendil-works/pi"),
+    ("kiro", "Kiro", "https://kiro.dev/docs/cli/acp/"),
 ];
 
 /// The npm packages an install of `id` puts on this machine, each with the program it provides;
@@ -54,6 +55,9 @@ const CLAUDE_INSTALLER_HOPS: &[&str] =
 /// Google's own Antigravity CLI installer: it reads a release manifest, checks the build's
 /// sha512, and puts `agy` in `~/.local/bin` (read 2026-11-30). Answers 200 itself, no redirect.
 const ANTIGRAVITY_INSTALLER: &str = "https://antigravity.google/cli/install.sh";
+/// Kiro CLI's official installer: verifies checksums and puts `kiro-cli` in `~/.local/bin`
+/// (downloads from `prod.download.cli.kiro.dev`). Answers 200 itself, no redirect.
+const KIRO_INSTALLER: &str = "https://cli.kiro.dev/install";
 /// Claude's installer downloads a native build: bounded so a stalled download fails with a reason.
 const CLAUDE_INSTALL_LIMIT: Duration = Duration::from_secs(600);
 
@@ -109,6 +113,27 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
             run_installer(&script).await.map_err(|e| fail(format!("{e:#}")))?;
             let path = local_bin_path("agy")
                 .ok_or_else(|| fail("the installer finished but no agy was found".into()))?;
+            step("install", "done", &path.display().to_string());
+            result_line(id, &path)
+        }
+        "kiro" => {
+            if let Some(path) = local_bin_path("kiro-cli") {
+                step(
+                    "check",
+                    "done",
+                    &format!("{name} is already installed at {}", path.display()),
+                );
+                return Ok(result_line(id, &path));
+            }
+            step("download", "running", KIRO_INSTALLER);
+            let script = fetch(KIRO_INSTALLER).await.map_err(|e| fail(format!("{e:#}")))?;
+            step("download", "done", &format!("{} bytes", script.len()));
+            step("install", "running", "the official installer");
+            run_installer_args(&script, &["-s", "--", "--force"])
+                .await
+                .map_err(|e| fail(format!("{e:#}")))?;
+            let path = local_bin_path("kiro-cli")
+                .ok_or_else(|| fail("the installer finished but no kiro-cli was found".into()))?;
             step("install", "done", &path.display().to_string());
             result_line(id, &path)
         }
@@ -251,7 +276,17 @@ async fn run_installer(_script: &str) -> Result<()> {
 
 #[cfg(unix)]
 async fn run_installer(script: &str) -> Result<()> {
-    run_bounded("the installer", Path::new("/bin/bash"), &["-s"], Some(script)).await
+    run_installer_args(script, &["-s"]).await
+}
+
+#[cfg(not(unix))]
+async fn run_installer_args(_script: &str, _args: &[&str]) -> Result<()> {
+    bail!("this installer is a shell script for macOS and Linux")
+}
+
+#[cfg(unix)]
+async fn run_installer_args(script: &str, args: &[&str]) -> Result<()> {
+    run_bounded("the installer", Path::new("/bin/bash"), args, Some(script)).await
 }
 
 /// `program ARGS` with no terminal, bounded as [`run_installer`] is; its own output is kept for

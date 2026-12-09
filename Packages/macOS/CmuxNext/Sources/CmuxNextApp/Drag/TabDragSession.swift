@@ -204,6 +204,7 @@ final class TabDragSession: NSObject {
         drag.resolution = TabDragResolver.resolve(hit.winner?.proposal, insideWindow: hit.window != nil, screenPoint: point,
                                                   context: context)
         drag.outcome = drag.resolution.outcome
+        drag.haptics.update(drag.winner?.provider is LayoutTabDropTarget ? nil : TabDragHapticSlot(drag.outcome))
         TabDragOutline.update(drag) { self.adapters(for: $0, drag: drag).layout }
         present(drag)
         wake(drag)

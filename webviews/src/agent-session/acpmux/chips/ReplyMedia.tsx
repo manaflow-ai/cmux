@@ -8,10 +8,14 @@
 // over the pane (paused until Play), and Open in tab opens it in a tab the way a link opens (the host's link setting):
 // a file in cmux's file pages, a web video in a cmux browser tab. Until the host answers, or when
 // it will not play the file, the file shows as its name.
-// Web media (a GitHub user attachment or an https media link, alone on its line or as an image)
-// follows `agentPane.images.remote` like a web image: a placeholder with its site and Load
-// (click, the default), its link only (never), or at once (always). The host fetches it under
-// its network rules and plays a checked copy.
+// Web media (a GitHub user attachment or an https media link, alone on its line, as an image or
+// named in a sentence) follows `agentPane.images.remote` like a web image. Under `click` (the
+// default) a source the host loads without a click (`clickFreeMediaSources`: a PR's clip on
+// raw.githubusercontent.com, a GitHub user attachment) shows its player at once, holding the
+// player's box while the host fetches it; any other site waits for Load in a one-line row, never an
+// empty card (Lawrence, 2026-12-04: "can we handle videos better"). `never` shows its link only,
+// `always` loads every site at once. The host fetches it under its network rules and plays a
+// checked copy.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Dialog } from "../../../ui/Dialog";
 
@@ -29,9 +33,10 @@ import { useTranscriptReadOnly } from "../conversation/readOnly";
 import { mediaKind } from "./mediaKind";
 import {
   webURL,
+  loadsMediaWithoutClick,
   mediaOpenRequest,
   formatDuration,
-  loadPlayableMedia,
+  loadPlayableMediaOutcome,
   webGranted,
   watchPlaybackStall,
 } from "./replyMediaModel";
@@ -39,22 +44,29 @@ import { keyedIconProps } from "../../../ui/DialogButton";
 import { useScrimClose } from "../../../ui/scrimClose";
 import { CompareViewer, PlaybackBar, type CompareItem } from "./VideoPlayback";
 import { onPlaybackKeyDown } from "./videoPlaybackKeys";
-/// Asks the host for the URL `source` plays by: at once when `auto`, else on `load()`.
+/// Asks the host for the URL `source` plays by: at once when `auto`, else on `load()` (a click). A
+/// web load the page started by itself that the host declines only for want of a click (not a
+/// click-free source after all, too large to fetch without one) is `declined`: it waits for Load and
+/// never says it failed; any other refusal (gone, refused, not a video) is `failed`.
 function useMediaLoad(source: string, auto: boolean) {
   const [src, setSrc] = useState(() => (webURL(source) ? webGranted.get(source) : undefined));
-  const [state, setState] = useState<"idle" | "loading" | "failed">("idle");
-  const load = useCallback(() => {
-    setState("loading");
-    void loadPlayableMedia(source).then((url) => {
-      if (url) {
-        setSrc(url);
-        setState("idle");
-      } else setState("failed");
-    });
-  }, [source]);
+  const [state, setState] = useState<"idle" | "loading" | "declined" | "failed">("idle");
+  const ask = useCallback(
+    (byClick: boolean) => {
+      setState("loading");
+      void loadPlayableMediaOutcome(source, !byClick).then(({ src: url, declined }) => {
+        if (url) {
+          setSrc(url);
+          setState("idle");
+        } else setState(declined ? "declined" : "failed");
+      });
+    },
+    [source],
+  );
   useEffect(() => {
-    if (auto && !src && state === "idle") load();
-  }, [auto, src, state, load]);
+    if (auto && !src && state === "idle") ask(false);
+  }, [auto, src, state, ask]);
+  const load = useCallback(() => ask(true), [ask]);
   const fail = useCallback(() => {
     webGranted.delete(source);
     setSrc(undefined);
@@ -114,21 +126,50 @@ export function RemoteMedia(props: { url: string; alt: string; fallback?: ReactN
 function HostRemoteMedia({ url, alt, fallback }: { url: string; alt: string; fallback?: ReactNode }) {
   const t = useT();
   const policy = useReplyPolicy();
-  const kind = mediaKind(webURL(url)?.pathname ?? "") ?? "video";
+  const parsed = webURL(url);
+  const kind = mediaKind(parsed?.pathname ?? "") ?? "video";
   const [frame, setFrame] = useState<HTMLSpanElement | null>(null);
   const near = useNearViewport(frame);
-  const { src, state, load, fail } = useMediaLoad(url, near && policy.remoteImages === "always");
-  const name = alt || webURL(url)?.pathname.split("/").pop() || url;
+  const auto = policy.remoteImages === "always" || loadsMediaWithoutClick(url, policy);
+  const { src, state, load, fail } = useMediaLoad(url, near && auto);
+  const host = parsed?.host;
+  const name = alt || parsed?.pathname.split("/").pop() || url;
   if (policy.remoteImages === "never") return <>{fallback}</>;
   if (src) return <MediaPlayer src={src} source={url} kind={kind} name={name} onError={fail} />;
-  // A web video holds the player's box while it waits for Load or loads (chips.css), with Load in its
-  // middle, so the player takes the place it left instead of the reply growing twice (a compact
-  // player that never shifts the chat, whatever images.remote says).
-  const reserve = kind === "video" && state !== "failed";
+  // A video the host fetches by itself holds the player's box while it comes (chips.css), its play
+  // button already where the poster's will be, so the player takes the place it left instead of the
+  // reply growing twice. Nothing in it is a control yet.
+  if (kind === "video" && auto && (state === "idle" || state === "loading"))
+    return (
+      <span
+        ref={setFrame}
+        className="cv-media is-video is-remote"
+        data-reserve=""
+        role="img"
+        aria-busy={state === "loading" || undefined}
+        aria-label={name}
+      >
+        <span className="ui-glass cv-media__play" aria-hidden="true">
+          <PlayTriangle size={20} style={{ color: "inherit" }} />
+        </span>
+        {host && <span className="cv-media__host">{host}</span>}
+      </span>
+    );
+  // Waiting for a click (another site, a load the host declined) or failed: one line, like a web
+  // image's placeholder, never an empty card. A failed one keeps its link (`fallback`) to open it.
+  const failed = state === "failed";
   return (
-    <span ref={setFrame} className={`cv-media is-${kind} is-remote`} data-reserve={reserve || undefined}>
-      <span className="cv-media__host">{webURL(url)?.host}</span>
-      {state === "failed" && (fallback ?? <span className="cv-image-placeholder__note">{t("image.unavailable")}</span>)}
+    <span ref={setFrame} className={`cv-media is-${kind} is-remote`} data-failed={failed || undefined}>
+      {failed && fallback ? (
+        fallback
+      ) : (
+        <>
+          <PlayTriangle size={12} className="cv-chip__icon" />
+          <span className="cv-media__label">{name}</span>
+        </>
+      )}
+      {host && <span className="cv-media__host">{host}</span>}
+      {failed && <span className="cv-image-placeholder__note">{t("image.unavailable")}</span>}
       <button type="button" className="cv-image-placeholder__load" disabled={state === "loading"} onClick={load}>
         {kind === "audio" ? t("media.loadAudio") : t("media.loadVideo")}
       </button>

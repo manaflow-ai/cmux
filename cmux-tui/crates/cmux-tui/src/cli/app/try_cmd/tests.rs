@@ -2285,6 +2285,32 @@ fn a_team_signed_app_holds_every_live_try_to_its_own_team() {
     assert!(LiveTeam::None.check(Path::new("/nonexistent")).is_ok());
 }
 
+#[test]
+fn a_stale_try_repo_is_named_with_why() {
+    // 2026-12-07: a CMUX_APP_TRY_REPO named a worktree whose repository was deleted, and the
+    // refusal asked to set the variable that was already set.
+    let root = std::env::temp_dir().join(format!("cmux-try-repo-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let tree = root.join("tree");
+    fs::create_dir_all(&tree).unwrap();
+    let gone = root.join("gone/.git/worktrees/tree");
+    fs::write(tree.join(".git"), format!("gitdir: {}\n", gone.display())).unwrap();
+    assert_eq!(
+        copy::checkout_problem(&tree),
+        format!(
+            "CMUX_APP_TRY_REPO={} is not a git checkout (its .git points at missing {})",
+            tree.display(),
+            gone.display()
+        )
+    );
+    let nowhere = root.join("nowhere");
+    assert_eq!(
+        copy::checkout_problem(&nowhere),
+        format!("CMUX_APP_TRY_REPO={} does not exist", nowhere.display())
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn an_ad_hoc_file_fails_the_apps_team_check() {

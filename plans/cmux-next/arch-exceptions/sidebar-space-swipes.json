@@ -6,5 +6,6 @@
   "author": "claude session for lucasr1b (sidebar space swipes)",
   "owner": "lucasr1b (moves these lines when the Windows row of the destination map leaves CmuxNextApp)",
   "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at 65f835084502102cf4d00d5b7e73dc0449b8a1e5",
-  "expiry": "2027-03-06"
+  "expiry": "2027-03-06",
+  "applied_sha": "cb3ab87aa9033ad6c0096c857a4365f1a4b91052"
 }

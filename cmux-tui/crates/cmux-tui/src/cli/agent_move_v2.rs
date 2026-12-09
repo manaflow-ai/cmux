@@ -1,0 +1,254 @@
+//! `cmux move SESSION --to cloud` and `cmux move SESSION --to here` on Cloud v2.
+//!
+//! #76577 removed Cloud v1 from cmux NEXT, and with it the app verbs `agent_move_cloud.rs` routes
+//! through: `cloud list-machines` (`cloudListMachines`), `cloud move` and `cloud bring-back`. A
+//! NIGHTLY answers `cloudListMachines unavailable`, which `agent_move_cloud` read as
+//! `cloud.list_unread` forever (Chat move readback, run 48075780198). Cloud v2 moves a chat of the
+//! app's acpmux with its own command line beside this `cmux`, the bundled `cmux-cloud-v2-bridge`:
+//! `move --session SESSION --on cloud|local --json` (cloud-ts/apps/cmux-bridge/src/moves.ts
+//! `place`), answering `{"status": "moved"|"already", "place", ...}` or `{"error": {...}}`.
+//!
+//! This file runs that move for each named chat when the bridge is beside this binary (a bundled
+//! app), signed in as the app is: Cloud v2 at the app's `<api_origin>/v1/cloud/v2`, its token from
+//! `cmux --json auth token`, the app's acpmux socket. `--to NAME`/`vm:ID`, `--from`, `--all-idle`
+//! and `auto` keep their routes in `agent_move_cloud.rs` and `agent_move.rs`.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use cmux_json::JsonSet as _;
+use cmux_process::Command;
+use serde_json::{Value, json};
+
+use super::agent_move_cloud::Ask;
+use super::{GlobalArgs, OutputMode, wire};
+
+/// The bridge's own name beside `cmux` in an app bundle (acpmux `config::discover::CLOUD_V2_BRIDGE_BIN`).
+pub(super) const BRIDGE_BIN: &str = "cmux-cloud-v2-bridge";
+/// A move copies the chat's folder and resumes it: the bound of `agent_move`'s acpmux move.
+const MOVE_DEADLINE: Duration = Duration::from_secs(20 * 60);
+/// The bridge's refusal of `--on local` for a chat it never moved: the chat is already here.
+const NEVER_MOVED: &str = "has not been in Cloud";
+/// This runner's model logins never go with a move (the bridge would send them from its env).
+const DROPPED_ENV: &[&str] = &[
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "CMUX_CLOUD_V2_CREDENTIALS_COMMAND",
+    "CMUX_CLOUD_V2_TOKEN",
+];
+
+/// Where Cloud v2 puts a chat for `--to TARGET`: `cloud` for `--to cloud`, `local` for `--to here`
+/// with no `--from`; None for every other move (a named machine, a peer, `auto`, `--all-idle`).
+pub(super) fn place_for(ask: &Ask<'_>) -> Option<&'static str> {
+    if ask.all_idle || ask.sessions.is_empty() {
+        return None;
+    }
+    match (ask.target, ask.from) {
+        ("cloud", None) => Some("cloud"),
+        ("local", None) => Some("local"),
+        _ => None,
+    }
+}
+
+/// The bridge beside `exe` (the running `cmux`), when this `cmux` is a bundled app's.
+pub(super) fn bridge_beside(exe: &Path) -> Option<PathBuf> {
+    let bridge = exe.parent()?.join(BRIDGE_BIN);
+    bridge.is_file().then_some(bridge)
+}
+
+/// Cloud v2's address on the app's API (`CloudAccountAPI.mount`, the one the app gives its bridge).
+pub(super) fn cloud_v2_url(api_origin: &str) -> String {
+    format!("{}/v1/cloud/v2", api_origin.trim_end_matches('/'))
+}
+
+/// The bridge's words for one chat; `--force` and `--interrupt` go along when asked.
+pub(super) fn bridge_words(session: &str, on: &str, options: &[String]) -> Vec<String> {
+    let mut words: Vec<String> =
+        ["move", "--session", session, "--on", on, "--json"].map(str::to_owned).into();
+    for flag in ["--force", "--interrupt"] {
+        if options.iter().any(|option| option == flag) {
+            words.push(flag.to_owned());
+        }
+    }
+    words
+}
+
+/// One chat's move as the bridge answered it.
+#[derive(Debug, PartialEq)]
+pub(super) enum Answer {
+    /// `moved` or `already`, at `place`.
+    Placed { status: String, place: String, body: Value },
+    /// The bridge refused or failed: its error, as the CLI's `--json` error.
+    Failed(Value),
+}
+
+/// Reads the bridge's stdout for `--on on` (exit `code`).
+pub(super) fn read_answer(code: Option<i32>, on: &str, stdout: &str, stderr: &str) -> Answer {
+    let value: Value = stdout
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str(line.trim()).ok())
+        .unwrap_or(Value::Null);
+    let status = value.get("status").and_then(Value::as_str);
+    if code == Some(0) && matches!(status, Some("moved" | "already")) {
+        let place = value.get("place").and_then(Value::as_str).unwrap_or(on).to_owned();
+        return Answer::Placed {
+            status: status.unwrap_or_default().to_owned(),
+            place,
+            body: value,
+        };
+    }
+    let error = value.get("error").cloned().unwrap_or(Value::Null);
+    let message = error
+        .get("message")
+        .and_then(Value::as_str)
+        .or_else(|| error.as_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            let tail = stderr.trim();
+            if tail.is_empty() {
+                format!("Cloud v2's move exited {code:?} with no answer")
+            } else {
+                tail.lines().last().unwrap_or(tail).to_owned()
+            }
+        });
+    if on == "local" && message.contains(NEVER_MOVED) {
+        return Answer::Placed {
+            status: "already".into(),
+            place: "local".into(),
+            body: json!({"status": "already", "place": "local"}),
+        };
+    }
+    let code = error.get("code").and_then(Value::as_str).unwrap_or("move.cloud_v2_failed");
+    Answer::Failed(json!({"code": code, "message": message, "details": {}, "retryable": false}))
+}
+
+/// One line for a person.
+pub(super) fn human_line(session: &str, status: &str, place: &str) -> String {
+    let at = if place == "cloud" { "in Cloud" } else { "on this computer" };
+    if status == "already" {
+        format!("{session} is already {at}")
+    } else {
+        format!("moved {session} {at}")
+    }
+}
+
+/// The env the bridge runs with: Cloud v2 on the app's API, the app's token, the app's acpmux.
+fn bridge_env(global: &GlobalArgs, exe: &Path) -> Result<Vec<(String, String)>, Value> {
+    let mut env = Vec::new();
+    if std::env::var_os("CMUX_CLOUD_V2_URL").is_none() {
+        let origin = super::auth_token::app_token_in(None).map_err(|why| {
+            json!({"code": "move.cloud_signed_out",
+                   "message": format!("Cloud v2 needs the cmux app signed in ({why}): sign in, then run this command again"),
+                   "details": {}, "retryable": false})
+        })?;
+        env.push(("CMUX_CLOUD_V2_URL".into(), cloud_v2_url(&origin.api_origin)));
+    }
+    let token = json!([exe.to_string_lossy(), "--json", "auth", "token"]).to_string();
+    env.push(("CMUX_CLOUD_V2_TOKEN_COMMAND".into(), token));
+    let socket =
+        super::agents::chat::app_acpmux(global).unwrap_or_else(acpmux::config::socket_path);
+    env.push(("ACPMUX_SOCKET".into(), socket.to_string_lossy().into_owned()));
+    Ok(env)
+}
+
+/// Runs `cmux move` on Cloud v2 when it is this move's route; None leaves it to the other routes.
+pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
+    let on = place_for(ask)?;
+    let exe = std::env::current_exe().ok()?;
+    let bridge = bridge_beside(&exe)?;
+    let began = Instant::now();
+    if ask.dry_run {
+        let moves: Vec<Value> = ask
+            .sessions
+            .iter()
+            .map(|session| json!({"path": "cloud_v2_move", "session": session, "to": on,
+                                  "command": format!("{BRIDGE_BIN} {}", bridge_words(session, on, ask.options).join(" "))}))
+            .collect();
+        return Some(print(global, &json!({"dry_run": true, "moves": moves}), ask.timings, began));
+    }
+    let env = match bridge_env(global, &exe) {
+        Ok(env) => env,
+        Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
+    };
+    let mut moves = Vec::new();
+    for session in ask.sessions {
+        let started = Instant::now();
+        let mut command = Command::new(&bridge);
+        command.args(bridge_words(session, on, ask.options));
+        for key in DROPPED_ENV {
+            command.env_remove(key);
+        }
+        for (key, value) in &env {
+            command.env(key, value);
+        }
+        let output = match command.output_within(MOVE_DEADLINE) {
+            Ok(output) => output,
+            Err(error) => {
+                let error = json!({"code": "move.cloud_v2_unreachable",
+                                   "message": format!("could not run Cloud v2's move ({}): {error}", bridge.display()),
+                                   "details": {}, "retryable": true});
+                return Some(wire::print_local_error(&error, global.output, 1));
+            }
+        };
+        let answer = read_answer(
+            output.status.code(),
+            on,
+            &String::from_utf8_lossy(&output.stdout),
+            &String::from_utf8_lossy(&output.stderr),
+        );
+        match answer {
+            Answer::Placed { status, place, body } => {
+                let mut row = json!({"path": "cloud_v2_move", "session": session, "status": status,
+                                     "to": place, "answer": body});
+                if ask.timings {
+                    // The bridge times each stage of a move it ran (folder, transcript, machine, resume);
+                    // `already` ran none. `bridge_ms` is its own total, `move_ms` adds the process start.
+                    let answer = &row["answer"];
+                    let steps = answer.get("steps").cloned().unwrap_or(json!([]));
+                    let bridge_ms = answer.get("totalMs").cloned().unwrap_or(Value::Null);
+                    row.set(
+                        "timings",
+                        json!({"move_ms": started.elapsed().as_millis() as u64,
+                               "bridge_ms": bridge_ms, "steps": steps}),
+                    );
+                }
+                moves.push(row);
+            }
+            Answer::Failed(error) => {
+                return Some(wire::print_local_error(&error, global.output, 1));
+            }
+        }
+    }
+    Some(print(global, &json!({"moves": moves}), ask.timings, began))
+}
+
+fn print(global: &GlobalArgs, answer: &Value, timings: bool, began: Instant) -> i32 {
+    let mut answer = answer.clone();
+    if timings {
+        answer.set("timings", json!({"total_ms": began.elapsed().as_millis() as u64}));
+    }
+    match global.output {
+        OutputMode::Human => {
+            for row in answer.get("moves").and_then(Value::as_array).into_iter().flatten() {
+                let session = row["session"].as_str().unwrap_or_default();
+                let place = row["to"].as_str().unwrap_or_default();
+                match row["status"].as_str() {
+                    Some(status) => println!("{}", human_line(session, status, place)),
+                    None => println!(
+                        "would move {session} {}",
+                        if place == "cloud" { "to Cloud" } else { "here" }
+                    ),
+                }
+            }
+            0
+        }
+        _ => wire::print_local_success(&answer, global.output),
+    }
+}
+
+#[cfg(test)]
+#[path = "agent_move_v2_tests.rs"]
+mod tests;

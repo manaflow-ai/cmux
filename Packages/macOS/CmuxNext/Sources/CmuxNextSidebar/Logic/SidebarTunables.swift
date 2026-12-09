@@ -290,6 +290,7 @@ public nonisolated enum SidebarTunables {
             rowTitlePreview.descriptor,
             rowTitleSingleChat.descriptor,
             sectionTopFraction.descriptor,
+            SidebarBusyUnreadMark.tunable.descriptor,
             SidebarChatsDesign.tunable.descriptor,
             SidebarFaviconStyle.tunable.descriptor,
             SidebarGroupHeaderStyle.tunable.descriptor,

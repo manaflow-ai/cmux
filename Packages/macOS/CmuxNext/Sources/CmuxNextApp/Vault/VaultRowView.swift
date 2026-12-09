@@ -2,6 +2,7 @@ import CmuxAgentBrands
 import CmuxNextDesign
 import SwiftUI
 import CmuxNextHistory
+import CmuxNextCompat
 
 /// One session of the vault list: the agent's mark, title, folder and last activity.
 struct VaultRowView: View {
@@ -11,6 +12,7 @@ struct VaultRowView: View {
     let actions: VaultRowActions
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         HStack(spacing: Metrics.panelInset) {
             AgentBrandMark(agent: row.session.provider, size: Metrics.iconSize)
                 .foregroundStyle(colors.secondary)

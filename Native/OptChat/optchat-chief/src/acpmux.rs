@@ -1538,6 +1538,29 @@ impl Acpmux {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+    /// Whether this port's default turn preset (`self.preset`) can be applied
+    /// to a session on `harness` when the caller passed `preset: None`.
+    ///
+    /// A Claude turn preset carries Claude-only args and a system prompt that
+    /// acpmux refuses on every non-Claude harness, and a Codex turn preset
+    /// carries `CODEX_HOME`/`CODEX_PATH`. Never fall back across families.
+    fn default_preset_for(&self, harness: &str, ready: &HashSet<String>) -> Option<&str> {
+        let preset = self.preset.as_ref()?;
+        if !ready.contains(&preset.name) {
+            return None;
+        }
+        preset_matches_harness(preset, harness).then_some(preset.name.as_str())
+    }
+}
+
+fn preset_matches_harness(preset: &Preset, harness: &str) -> bool {
+    if preset.harness == harness {
+        return true;
+    }
+    let is_claude = |h: &str| h == "claude" || h.starts_with("claude-");
+    let is_codex = |h: &str| h == "codex" || h.starts_with("codex-");
+    (is_claude(&preset.harness) && is_claude(harness))
+        || (is_codex(&preset.harness) && is_codex(harness))
 }
 
 impl AgentPort for Acpmux {
@@ -1565,11 +1588,7 @@ impl AgentPort for Acpmux {
             }
             // A peer session: this daemon's presets do not exist there.
             None if spec.peer.is_some() => None,
-            None => self
-                .preset
-                .as_ref()
-                .filter(|p| ready.contains(&p.name))
-                .map(|p| p.name.as_str()),
+            None => self.default_preset_for(&spec.harness, &ready),
         };
         new_session_watching(&*self.client()?, spec, preset, keep_waiting)
     }
@@ -1881,11 +1900,7 @@ impl AgentPort for Acpmux {
         let preset = match preset {
             Some(name) if ready.contains(name) => Some(name.to_owned()),
             Some(_) => return Ok(()),
-            None => self
-                .preset
-                .as_ref()
-                .filter(|p| ready.contains(&p.name))
-                .map(|p| p.name.clone()),
+            None => self.default_preset_for(harness, &ready).map(str::to_owned),
         };
         let mut params = json!({"harness": harness, "cwd": cwd});
         if let Some(preset) = preset {

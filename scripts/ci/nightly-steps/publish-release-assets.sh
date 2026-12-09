@@ -8,14 +8,10 @@
 # Every wait in this job (notes, assets, archive, gh) shares one hour
 # (GH_BUDGET_WAIT_MAX_SECONDS), so the job's 120 minutes keep 60 for the work.
 set -euo pipefail
-if [ "$NIGHTLY_TRACK" != rc ]; then
-  # arm64 only (decide): the x86_64, universal and legacy names keep their last build.
-  variants=(arm64)
-  aliases=("${CHANNEL_DMG_PREFIX}-arm64.dmg")
-else
-  variants=(arm64 x86_64 universal)
-  aliases=("${CHANNEL_DMG_PREFIX}-arm64.dmg" "${CHANNEL_DMG_PREFIX}-x86_64.dmg" "${CHANNEL_DMG_PREFIX}-universal.dmg" "${CHANNEL_DMG_PREFIX}.dmg")
-fi
+# All nightly.yml tracks (nightly, nightly-next, rc) are arm64 only (decide.cjs):
+# Intel, universal and legacy names keep their last build.
+variants=(arm64)
+aliases=("${CHANNEL_DMG_PREFIX}-arm64.dmg")
 args=()
 for variant in "${variants[@]}"; do
   args+=(--immutable "nightly-out/${CHANNEL_DMG_PREFIX}-${variant}-${NIGHTLY_BUILD}.dmg")

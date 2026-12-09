@@ -287,6 +287,8 @@ public final class ConversationViewController: UIViewController {
     var photoDrawer: ConversationPhotoSheetController?
     var photoSheetLink: CADisplayLink?
     var pickedAssets: [String: UUID] = [:]
+    /// A received video being read from the owner to play (one at a time).
+    var loadingVideoID: String?
     /// The open Quick Look preview's data source (photos and documents).
     var quickLookPresenter: ConversationQuickLookPresenter?
     /// The photo viewer's zoom transition (the presented viewer holds it weakly).
@@ -2422,8 +2424,8 @@ extension ConversationViewController {
         let width = collectionView.bounds.width
         let scale = view.window?.screen.scale ?? traitCollection.displayScale
         let cellLayout = layoutCache.layout(for: model, width: width, margins: transcriptMargins)
-        for (index, frame) in cellLayout.imageFrames.enumerated() where index < model.message.imageAttachments.count {
-            let attachment = model.message.imageAttachments[index]
+        for (index, frame) in cellLayout.imageFrames.enumerated() where index < model.message.mediaAttachments.count {
+            let attachment = model.message.mediaAttachments[index]
             let pixelWidth = frame.width * scale
             guard ConversationImageLoader.shared.cachedImage(for: attachment, pixelWidth: pixelWidth) == nil else { continue }
             Task { _ = await ConversationImageLoader.shared.image(for: attachment, pixelWidth: pixelWidth) }

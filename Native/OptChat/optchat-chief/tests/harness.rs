@@ -743,6 +743,23 @@ fn a_codex_turn_preset_carries_the_chiefs_turn_cache_key() {
         turn_preset(&paths, &home, "pi", Family::Other, false, "SYS"),
         None
     );
+    let other = turn_preset(&paths, &home, "gemini", Family::Other, true, "SYS").unwrap();
+    assert_eq!(other.name, format!("optchat-chief-other-{id}"));
+    assert!(other.args.is_empty(), "{:?}", other.args);
+    assert_eq!(other.system_prompt, None);
+    assert_eq!(
+        other.env["ACPMUX_AGENT_TOOL_SERVERS"],
+        "cmux,acpmux,cmux-agent-memory"
+    );
+    assert_eq!(
+        other.env["CMUX_MCP_TOOLS"],
+        optchat_chief::session_dir::CHIEF_CMUX_TOOLS.join(",")
+    );
+    assert!(!other.env.contains_key("CLAUDE_CODE_DISABLE_CLAUDE_MDS"));
+    assert!(!other.env.contains_key("CLAUDE_CODE_AUTO_MODE_SERVER"));
+    assert!(!other.env.contains_key("SUBROUTER_SESSION_KEY"));
+    assert!(!other.env.contains_key("CODEX_HOME"));
+    assert!(!other.env.contains_key("CODEX_PROMPT_CACHE_KEY"));
 }
 
 /// A plain `claude` turn signs in with the user's own Claude login. That

@@ -1,10 +1,13 @@
-import { callChipHost } from "./host";
+import { callChipHostWithCode } from "./host";
 import { isDeniedPath, linkPath } from "./paths";
 import { mediaKind } from "./mediaKind";
+import type { ReplyPolicy } from "./linkStore";
 
 export { mediaKind } from "./mediaKind";
 
-const ATTACHMENT = /^\/user-attachments\/assets\/[\w-]+$/;
+// A GitHub user attachment exactly as the Swift rule reads it (CmuxEgress WebMedia.isAttachment,
+// schemas/web-media/policy.json): an 8 to 64 character id, no query or fragment.
+const ATTACHMENT = /^\/user-attachments\/assets\/[A-Za-z0-9-]{8,64}$/;
 
 export function webURL(src: string): URL | undefined {
   try {
@@ -19,7 +22,18 @@ export function webURL(src: string): URL | undefined {
 export function isRemoteMedia(src: string): boolean {
   const url = webURL(src);
   if (!url) return false;
-  return (url.hostname === "github.com" && ATTACHMENT.test(url.pathname)) || mediaKind(url.pathname) !== undefined;
+  const attachment = url.hostname === "github.com" && !url.port && !url.search && !url.hash && ATTACHMENT.test(url.pathname);
+  return attachment || mediaKind(url.pathname) !== undefined;
+}
+
+/// Whether web media at `src` loads without a click under `click`: it starts with one of the
+/// prefixes the host named (`clickFreeMediaSources`). The host makes its own, stricter test on the
+/// same string (AgentPaneSafeFetch.clickFreeMediaHops) and declines a load it does not pass, which
+/// the page then shows as Load, never as a failure.
+export function loadsMediaWithoutClick(src: string, policy: ReplyPolicy): boolean {
+  const sources = policy.clickFreeMediaSources;
+  if (policy.remoteImages !== "click" || !Array.isArray(sources) || !isRemoteMedia(src)) return false;
+  return sources.some((prefix) => typeof prefix === "string" && prefix.startsWith("https://") && src.startsWith(prefix));
 }
 
 /// The host request that opens `source` in a tab, as a link to it would open: a web video
@@ -52,17 +66,34 @@ export function formatDuration(seconds: number): string | undefined {
 /// another chat (a remote one names its own machine's), and only the host knows which chat the pane
 /// shows now. The host hands the same file the same URL, so asking again costs one round trip. A web
 /// link names the same media in every chat, so its copy is kept (`webGranted`).
-export async function loadPlayableMedia(source: string): Promise<string | undefined> {
+/// `auto`: a web load the page starts without a click (a click-free source, or `images.remote =
+/// always`); the host then spends no click the person made for something else, and declines a
+/// source it does not load by itself.
+export async function loadPlayableMedia(source: string, auto = false): Promise<string | undefined> {
+  return (await loadPlayableMediaOutcome(source, auto)).src;
+}
+
+/// Host refusals of a load with no click that a click gets past: not a click-free source after all,
+/// or larger than a load with no click may fetch. Anything else (gone, refused, not a video) failed.
+const NEEDS_CLICK = new Set(["link.gesture_required", "link.image_too_large"]);
+
+/// ``loadPlayableMedia``, and whether a load with no click was only declined (`NEEDS_CLICK`): the
+/// page then waits for Load and does not say the media is unavailable.
+export async function loadPlayableMediaOutcome(
+  source: string,
+  auto = false,
+): Promise<{ src?: string; declined?: boolean }> {
   const web = webURL(source) !== undefined;
   const known = web ? webGranted.get(source) : undefined;
-  if (known) return known;
-  const reply = await callChipHost("media.load", { src: source });
+  if (known) return { src: known };
+  const asked = web && auto;
+  const { reply, code } = await callChipHostWithCode("media.load", asked ? { src: source, auto: true } : { src: source });
   const url = (reply as { src?: unknown } | undefined)?.src;
   // The gallery's fixture answers a data URL; the page's CSP plays only its own media URLs, on the
   // pane's own host or the shared page host (`cmux-page://cmux.agent/__media/`).
-  if (typeof url !== "string" || !GRANTED_MEDIA.test(url)) return undefined;
+  if (typeof url !== "string" || !GRANTED_MEDIA.test(url)) return { declined: asked && code !== undefined && NEEDS_CLICK.has(code) };
   if (web) webGranted.set(source, url);
-  return url;
+  return { src: url };
 }
 
 /// A URL the host grants: a `__media/` path on one of the agent page's two origins, or the gallery's data URL.

@@ -43,6 +43,7 @@
   --cmux-md-table-border: 1px solid var(--cmux-md-border-color);
   --cmux-md-table-header-background: var(--cmux-md-code-background);
   --cmux-md-task-checked-color: var(--cmux-diff-accent, var(--cmux-md-text-color));
+  --cmux-md-task-check-color: var(--cmux-on-accent, var(--cmux-surface-solid, Canvas));
   --cmux-md-selection-color: var(--cmux-text-selection, color-mix(in srgb, var(--cmux-md-link-color) 28%, transparent));
   --cmux-md-caret-color: var(--cmux-caret, var(--cmux-md-text-color));
   --cmux-md-footnote-size: 0.9em;
@@ -319,12 +320,15 @@ body {
   overflow: hidden auto;
 }
 
-/* The reading column: `ch` is measured in the body font at its size. */
+/* The reading column: `ch` is measured in the body font at its size. Symmetric 48px horizontal
+   padding (default 32px page padding + 16px) keeps prose clear of the left outline rail in both
+   the standalone Markdown viewer and the Files page's Markdown preview while staying centered. */
 .md-doc {
   box-sizing: content-box;
   max-width: var(--cmux-md-content-width);
   margin: 0 auto;
-  padding: calc(var(--cmux-md-page-padding) * 1.25) var(--cmux-md-page-padding) calc(var(--cmux-md-page-padding) * 3);
+  padding: calc(var(--cmux-md-page-padding) * 1.25) calc(var(--cmux-md-page-padding) + var(--ds-space-4))
+    calc(var(--cmux-md-page-padding) * 3);
   font-family: var(--cmux-md-font-family);
   /* `--cmux-md-zoom`: the viewer's Cmd-= / Cmd-- size over the default (fontZoom.ts). */
   font-size: calc(var(--cmux-md-font-size) * var(--cmux-md-zoom, 1));
@@ -491,13 +495,16 @@ body {
   position: relative;
 }
 
+/* The shared task checkbox (markdown-task-checkbox.css) in the bullet's place, centered on the
+   item's first line at any text size. The check takes the on-accent ink, as in agent replies; a
+   custom `colors.taskChecked` fill takes the page color instead (settings.ts). */
 .md-prose li[data-item-type="task"] .cmux-markdown-checkbox {
   position: absolute;
   left: -1.4em;
-  top: 0.3em;
+  top: var(--cmux-markdown-checkbox-top);
   --cmux-markdown-checkbox-secondary: var(--cmux-md-muted-color);
   --cmux-markdown-checkbox-accent: var(--cmux-md-task-checked-color);
-  --cmux-markdown-checkbox-ink: var(--cmux-surface-solid, Canvas);
+  --cmux-markdown-checkbox-ink: var(--cmux-md-task-check-color);
 }
 
 .md-prose hr {
@@ -574,7 +581,10 @@ body {
    The box's thin sideways scrollbar (scrollers.ts SIDEWAYS_SCROLLER_ATTRIBUTE, set by tables.ts)
    shows that it scrolls, with the overlay scrollbar hidden too, and so does the edge fade below. */
 .md-prose > .tableWrapper {
-  --md-table-breakout: max(0px, (var(--md-pane-width, 100%) - 2 * var(--cmux-md-page-padding) - 100%) / 2);
+  --md-table-breakout: max(
+    0px,
+    (var(--md-pane-width, 100%) - 2 * (var(--cmux-md-page-padding) + var(--ds-space-4)) - 100%) / 2
+  );
   box-sizing: border-box;
   width: calc(100% + 2 * var(--md-table-breakout));
   max-width: none;
@@ -2410,6 +2420,7 @@ body {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+  /* motion-allow: the 40ms is the pointer's wait before the outline opens (--md-outline-open-delay), not a motion */
   transition:
     transform var(--md-outline-spring-duration) var(--md-outline-spring) var(--md-outline-open-delay),
     opacity var(--cmux-motion-quick) linear var(--md-outline-open-delay),

@@ -62,6 +62,21 @@ class ReadsSelectTests(unittest.TestCase):
                      "tests/test_one.py": 'P = ROOT / ".github" / "workflows" / "a.yml"\n'})
         self.assertNotIn("tests/test_one.py", selected(root, ".github/workflows/b.yml"))
 
+    def test_a_folder_named_only_in_an_assertion_is_expected_output_not_a_read(self) -> None:
+        """The pre-push gate test asserts its refusal names "plans/cmux-next/sidebar-owner/" and lists an unrelated
+        folder elsewhere; that selected its 193 git fixture cases for every sidebar look entry, past the step's 900 s
+        (#74905, #76285). A folder it lists, or a file it names in an assertion, still selects it."""
+        root = tree({"plans/owner/2026-entry.md": "x", "docs/listed/a.md": "x", "docs/named.md": "x",
+                     "tests/test_gate.py": 'TOOLS = sorted(Path("tools").iterdir())\n'
+                     'def test(self):\n    self.assertIn("plans/owner/", out)\n'
+                     '    self.assertIn("docs/named.md", out)\n'
+                     'LISTED = sorted((ROOT / "docs" / "listed").glob("*.md"))\n'})
+        self.assertNotIn("tests/test_gate.py", selected(root, "plans/owner/2026-entry.md"))
+        self.assertIn("tests/test_gate.py", selected(root, "docs/listed/a.md"))
+        self.assertIn("tests/test_gate.py", selected(root, "docs/named.md"))
+        self.assertNotIn("tests/test_cmux_next_prepush_gate.py",
+                         selected(ROOT, "plans/cmux-next/sidebar-owner/2026-12-04-selection-clear-of-covers.md"))
+
     def test_the_two_base_reds(self) -> None:
         got = selected(ROOT, ".github/workflows/ci-web.yml", "docs/privacy.md")
         self.assertIn("tests/test_ci_step_table.py", got)
