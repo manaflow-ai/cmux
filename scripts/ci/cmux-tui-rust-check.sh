@@ -1003,15 +1003,7 @@ channel_daemon_tests() {
   local members status=0
   read -r -a members < <(printf '%s\n' "$(../scripts/ci/cmux-next-daemon-test-packages.sh)")
   ((${#members[@]})) || { echo "error: cmux-next-daemon-test-packages.sh printed nothing" >&2; return 3; }
-  # acpmux refuses a state directory with an ancestor owned by another user (config.rs
-  # validate_private_state_ancestors). On a worker that is not root, steps/<id> is the worker's and the step
-  # user cannot own it, so the step's own TMPDIR failed persisted_format_tests and scorecard_replay_tests with
-  # "state path ancestor owned by another user": 12 of 24 channel rolls red on 2026-12-08 and the marker stood
-  # still. A mktemp under /tmp (root, sticky) has only trusted ancestors.
-  local tests_tmp
-  tests_tmp="$(mktemp -d /tmp/channel-tests.XXXXXX)" || return 3
-  TMPDIR="$tests_tmp" cargo test "${members[@]}" --locked cmux_next_ 2>&1 | tee "$channel_out/daemon-tests.txt" || status=$?
-  rm -rf "$tests_tmp"
+  cargo test "${members[@]}" --locked cmux_next_ 2>&1 | tee "$channel_out/daemon-tests.txt" || status=$?
   return "$status"
 }
 channel_build_acpmux() {

@@ -17,6 +17,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent)); import fork_pool; fork_pool.install()  # noqa: E402,E702  (RFD 0272: reads the fork pool pick as its GitHub-hosted label)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,8 +28,6 @@ POOL = "'cmux-linux'"
 # "Docker jobs on cmux-linux ask for a pool VM"): web-validation.yml's database, cmux-next-terminal.yml's
 # swift-terminal-linux.
 POOL_NETEM = """fromJSON('["cmux-linux","cmux-has-netem"]')"""
-# A Docker-only job asks for a one-job VM by cmux-has-docker instead (no netem needed).
-POOL_DOCKER = """fromJSON('["cmux-linux","cmux-has-docker"]')"""
 # Credentialed jobs the generator leaves on the ephemeral pool ("admits only an ephemeral vendor runner").
 EPHEMERAL_POOL_JOBS = {("fast-checks.yml", "checks")}
 TARGETS = {
@@ -129,7 +128,7 @@ class RunnerSetTests(unittest.TestCase):
                         self.assertTrue(runs_on.endswith("github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-fleet-linux-x64' }}"), runs_on)
                         self.assertNotIn("vars.", runs_on)
                     else:
-                        self.assertTrue(POOL in runs_on or runs_on.endswith((f"|| {POOL_NETEM} }}}}", f"|| {POOL_DOCKER} }}}}")), runs_on)
+                        self.assertTrue(POOL in runs_on or runs_on.endswith(f"|| {POOL_NETEM} }}}}"), runs_on)
                     self.assertNotIn("vars.LINUX_RUNNER || 'blacksmith-", runs_on)
                     self.assertNotIn("CI_CLOUD_OVERFLOW_SAVED && 'blacksmith-", runs_on)
                     self.assertNotIn("outputs.map", runs_on)
@@ -146,10 +145,8 @@ class RunnerSetTests(unittest.TestCase):
         job = yaml.safe_load((WORKFLOWS / "pr-checks.yml").read_text(encoding="utf-8"))["jobs"]["advisory"]
         runs_on = runs_on_text(job, "pr-checks.yml#advisory")
         self.assertNotIn("cmux-need-gate-control", runs_on)
-        # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to (cmux-need-secret since #68244); a re-run
-        # of a job stuck on that one-job owned label spills to Namespace (cmux#77009, scripts/ci/owned_linux_spill.py).
-        self.assertTrue(runs_on.endswith(
-            "github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }}"), runs_on)
+        # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to (cmux-need-secret since #68244).
+        self.assertTrue(runs_on.endswith("'cmux-need-secret' }}"), runs_on)
         self.assertNotIn("vars.", runs_on)
         for persistent in ("RUNNER_POOLS", "cmux-linux", "cmux-fleet-linux-x64"):
             self.assertNotIn(persistent, runs_on)

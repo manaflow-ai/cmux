@@ -187,7 +187,7 @@ class CompileBesideTheLegs(unittest.TestCase):
             stub.write_text(f"#!/bin/bash\n[ \"$3\" = linux ] || exit 2\ncat {Path(tmp) / 'text'}\nexit {code}\n")
             out = Path(tmp) / "out"
             done = subprocess.run(["bash", str(ROOT / "scripts/ci/cmux-tui-compile-beside.sh"), SHA, "a" * 40], capture_output=True, text=True,
-                                  env={**os.environ, "HEAD_COMPILE": str(stub), "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": tmp}, stdin=subprocess.DEVNULL)
+                                  env={**os.environ, "HEAD_COMPILE": str(stub), "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": tmp})
             return done.returncode, out.read_text().strip(), done.stdout
 
     def test_green_delays_and_cancels_nothing(self):

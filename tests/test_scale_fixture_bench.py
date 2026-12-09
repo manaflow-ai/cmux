@@ -140,9 +140,6 @@ class Config(unittest.TestCase):
         self.assertGreaterEqual(size, 160_000)
         self.assertLess(size, 200_000)
 
-    def test_big_config_names_a_chief_mascot(self):
-        self.assertEqual(bench.big_config(1_000)["home"]["chiefPetMascot"], "fox")
-
 
 class GateStep(unittest.TestCase):
     """The workflow's measure step, run as Actions runs it (bash -e), with a stub fleet client."""
@@ -163,7 +160,7 @@ class GateStep(unittest.TestCase):
                        DETACH="1", REPORT_CHECK="cmux-next scale fixture (fleet)", CONTROLLER="",
                        LOCAL_CLIENT_ONLY="0", BUILD_FIRST="1", ARGS_FILE=str(Path(d, "args")))
             env.update(extra)
-            r = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            r = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
             return r, summary.read_text() if summary.exists() else ""
 
     def test_queue_timeout_passes_open(self):

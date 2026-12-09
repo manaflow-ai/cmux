@@ -141,10 +141,6 @@ RELEASE_JOBS_FORK_GATED = {
     "nightly-next-variant-from-r2": "reads the tested DMG back from R2 and uploads the variant artifact; ubuntu-24.04 behind the owner fork branch",
     "shadow-release-publisher": "writes the shadow appcast and comparison rows under R2's nightly-next/shadow/ (no app reads "
     "them, #75046); runs only on manaflow-ai/cmux's nightly-next ref (an owner-only job), on cmux-linux",
-    "admit-nightly-next-source": "reserves the resolved build source in R2 under release-next (cmux#76932); runs only "
-    "on manaflow-ai/cmux's nightly-next ref (an owner-only job), on the nightly JIT runner",
-    "release-unadopted-nightly-next-source": "releases the R2 source reservation a signer did not adopt; needs "
-    "admit-nightly-next-source's attempt, so it runs only where that owner-only job ran, on the nightly JIT runner",
 }
 
 

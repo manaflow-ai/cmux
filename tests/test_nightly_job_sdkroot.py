@@ -118,7 +118,7 @@ class Host:
         github_env = self.root / "github-env"
         github_env.write_text("")
         result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
-                                env={**env, "GITHUB_ENV": str(github_env)}, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                                env={**env, "GITHUB_ENV": str(github_env)}, capture_output=True, text=True)
         for line in github_env.read_text().splitlines():
             key, _, value = line.partition("=")
             env[key] = value

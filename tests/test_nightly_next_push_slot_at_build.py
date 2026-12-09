@@ -41,7 +41,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import gh_expressions  # noqa: E402
 import workflow_jobs  # noqa: E402
-from test_ci_fork_runner_routing import parse_expression  # noqa: E402
+from fork_runner_routing import parse_expression  # noqa: E402
 from test_nightly_trusted_routing import evaluate  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
@@ -214,19 +214,19 @@ with tempfile.TemporaryDirectory() as work:
     feed = Path(work) / "appcast-arm64.xml"
     feed.write_text(FEED.format(old="a" * 40, new="b" * 40))
     proc = subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_version.py"), "published-source",
-                           "--feed", str(feed)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                           "--feed", str(feed)], capture_output=True, text=True)
     if proc.returncode != 0 or proc.stdout.strip() != "b" * 40:
         failures.append(f"published-source must print the newest item's source commit, got {proc.returncode} "
                         f"{proc.stdout!r} {proc.stderr[-300:]!r}")
     feed.write_text(FEED.format(old="a" * 40, new="b" * 40).replace("<cmux:sourceCommit>" + "b" * 40
                                                                     + "</cmux:sourceCommit>", ""))
     proc = subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_version.py"), "published-source",
-                           "--feed", str(feed)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                           "--feed", str(feed)], capture_output=True, text=True)
     if proc.returncode != 0 or proc.stdout.strip() != "":
         failures.append(f"a newest item without a source prints nothing (the caller falls back), got "
                         f"{proc.returncode} {proc.stdout!r}")
 proc = subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_release_notes.py"), "--help"],
-                      capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                      capture_output=True, text=True)
 if "--base" not in proc.stdout:
     failures.append("nightly_release_notes.py must take --base (the published commit read from the feed)")
 
