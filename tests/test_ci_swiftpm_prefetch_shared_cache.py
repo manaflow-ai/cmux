@@ -205,6 +205,15 @@ class GoldenAppFFICache(unittest.TestCase):
         self.assertEqual(self.archive.read_bytes(), old_archive)
         self.assertEqual(self.state.read_bytes(), old_state)
 
+    def test_release_build_prepares_the_app_ffi_before_it_resolves(self) -> None:
+        """The Release build's build root keeps a SwiftPM record of a from-source CCmuxAppFFI; without this step the
+        published archive at the same URL fails the resolve with "has changed checksum" (run 48388771012)."""
+        script = (ROOT / "scripts/ci/nightly-steps/app-build-release.sh").read_text()
+        prepare = script.find('--prepare-app-ffi "$build_root/Packages/macOS/CmuxNext" "$build_root/.spm-cache"')
+        self.assertNotEqual(prepare, -1, "app-build-release.sh must prepare the app FFI cache")
+        self.assertLess(prepare, script.index("seed_build_root_package_cache >&2"))
+        self.assertLess(prepare, script.index("xcodebuild -resolvePackageDependencies"))
+
 
 class EveryOwnedMacKeepStepSeeds(unittest.TestCase):
     def test_keep_steps_seed_the_artifact_cache(self) -> None:

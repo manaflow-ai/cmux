@@ -199,6 +199,12 @@ seed_build_root_package_cache() {
   echo "==> Seeding the build root's SwiftPM cache ($build_root/.spm-cache/.package-cache/artifacts)"
   python3 "$seed" --package-path "$build_root/Packages/macOS/CmuxNext" \
     --cache "$build_root/.spm-cache/.package-cache/artifacts" || true
+  # A from-source CCmuxAppFFI and its published archive can carry different checksums at the same URL, and SwiftPM
+  # then refuses the retained workspace record ("artifact of binary target 'CCmuxAppFFI' has changed checksum", run
+  # 48388771012, 2026-12-09). Verify the pinned archive and clear the superseded record before SwiftPM resolves it,
+  # as nightly-golden-compile.sh does.
+  python3 "$seed" --prepare-app-ffi "$build_root/Packages/macOS/CmuxNext" "$build_root/.spm-cache" || \
+    echo "::warning title=Swift package artifacts::could not prepare the app FFI cache; continuing with SwiftPM"
 }
 seed_build_root_package_cache >&2
 spm_preflight_log="$(mktemp "${RUNNER_TEMP:-/tmp}/spm-preflight.XXXXXX")"
