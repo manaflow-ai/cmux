@@ -921,12 +921,6 @@ export class SettingsStore {
     if (!reply.ok) throw new TransportError(reply.error);
   }
 
-  /** Settings > Chief > Voice input: toggles the message box's mic, then re-reads the lists. */
-  async setVoiceInput(on: boolean): Promise<void> {
-    await this.request("cmux.settings.voice_input.set", { on });
-    await this.refreshHost();
-  }
-
   /** One Accounts gesture; returns a Keychain save's failure text, else null. */
   async runAccounts(run: AccountsRun): Promise<string | null> {
     const reply = await this.request("cmux.settings.accounts.run", run);

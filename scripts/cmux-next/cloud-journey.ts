@@ -2208,6 +2208,13 @@ export function ownLoginCheck(provider: "claude" | "codex"): string {
  * copy the leg had no prepared spare and skipped warm-home ("no keyed spare was ready for the reserved home chat").
  * A real Codex leg copies none: the app copies no login onto a spare (CloudSpareWarm.swift).
  */
+/**
+ * The preclaim warm's skip when the journey asks no warm (no --v1-spare-warm): the v1 spare warm it played is gone, and
+ * the v2 warm (the cloud-v2 standby, armed by cloud_prewarm / POST /v1/prewarm) is taken only by a v2 start, which this
+ * journey's cloud.machine.create is not.
+ */
+export const NO_WARM_PATH = "no warm path: the v1 spare warm (POST /v1/cloud/spare/warm) was retired with Cloud v1 (cmux-platform#3568); the v2 warm is the cloud-v2 standby (cloud_prewarm, POST /v1/prewarm), which only a v2 start takes, and this journey's machine create is not one, so the create is cold";
+
 export function preclaimSkipReason(o: { agent: string; provider?: "claude" | "codex"; modelStub: boolean; login: string; gatewayAny: boolean; skipped: boolean }): string | null {
   if (!o.provider) return `agent ${o.agent}: no login to copy`;
   if (o.provider === "codex" && !o.modelStub) return `agent ${o.agent}: a real Codex leg has no spare copy (the app copies none)`;
@@ -5436,6 +5443,17 @@ export function startsOnLaunchCredential(o: { modelStub: boolean; provider?: str
  * 4.3 s inside create -> first text (11-22 06:58Z marks) on a path no person's chat takes. It now starts the agent on the
  * launch credential, as the app does (cmux#40159), whenever that path could carry the login at all.
  */
+/**
+ * Whether the model stub's set-up may run beside the login step (cmux#76445) rather than after it. Only for Claude, and
+ * only when the login cannot go through the copy: the stub writes ~/.claude/settings.json ANTHROPIC_BASE_URL, and the
+ * copy's installer (cloud-journey-login-installer.txt) refuses a settings.json that names a custom endpoint, exit 72.
+ * The race failed 3 of 4 hourly prod Claude stub journeys on 2026-12-07 ("pass Claude login :: installer exit 72",
+ * runs 47790118853, 47799567393, 47809452921): the reserved home chat's run copies its login when the spare misses.
+ */
+export function stubBesideLogin(o: { provider?: string; loginMayCopy: boolean }): boolean {
+  return o.provider === "claude" && !o.loginMayCopy;
+}
+
 export function loginPathAfterClaim(o: { receipt: boolean; launchCredential: boolean; launchOnMiss: boolean }): "receipt" | "launch" | "copy" {
   if (o.receipt) return "receipt";
   return o.launchCredential || o.launchOnMiss ? "launch" : "copy";
@@ -7203,6 +7221,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   // --preclaim-login PATH: the app's part on a warm spare before create (prepareSpareLogin, with the cmux-tui at PATH
   // for warm-spare); after the claim a login receipt for the machine makes the login step only the post-bind check.
   const preclaimLoginCmux = argValue("--preclaim-login", argv);
+  // --v1-spare-warm: still send that warm (link start-chat warm-spare -> POST /v1/cloud/spare/warm). The platform retired
+  // the route with Cloud v1 (cmux-platform#3568), so every warm answered 404 and the run measured a cold create anyway.
+  // Without the flag a --preclaim-login run records the step as a skip naming the missing warm path and asks nothing.
+  const v1SpareWarm = argv.includes("--v1-spare-warm");
   // --desktop-link: the desktop's UDP link readback instead of the chat (needs --cmux for the dial).
   const desktopLink = argv.includes("--desktop-link");
   // --autocloud-tui PATH: after the carrier dial, a chat through cmux-autocloud --machine (RFD 0139), needs --cmux.
@@ -7920,9 +7942,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const t0 = Date.now();
       const name = "preclaim login (spare.ready)";
       const skipWhy = preclaimSkipReason({ agent, provider, modelStub, login, gatewayAny, skipped: only.has("login") || only.has("chat") });
-      // A Codex stub leg copies its auth.json (preclaimSkipReason null): the login path below. Any other non-Claude
-      // leg still gets the app's login-less warm.
-      if (skipWhy !== null && provider !== "claude" && !gatewayAny && !only.has("login") && !only.has("chat")) {
+      // No --v1-spare-warm: no warm to ask (NO_WARM_PATH). Else a Codex stub leg copies its auth.json (preclaimSkipReason
+      // null): the login path below. Any other non-Claude leg still gets the app's login-less warm.
+      if (!v1SpareWarm) {
+        J.skip(name, NO_WARM_PATH);
+      } else if (skipWhy !== null && provider !== "claude" && !gatewayAny && !only.has("login") && !only.has("chat")) {
         // The app warms the person's paused spare on intent whatever the agent (CloudSpareWarm.swift: no login goes
         // with it). Skipping the whole warm for Codex left the claim to resume a paused spare itself: production codex
         // stub runs 46235493490 and 46237884773 waited 35322 and 72397 ms on the provider's start inside the create.
@@ -7996,7 +8020,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const t0 = Date.now();
       const name = "home chat warmed ahead (warm-home)";
       if (!prepared?.spare) {
-        J.record({ step: name, status: "skip", ms: 0, detail: "no keyed spare was ready for the reserved home chat" });
+        J.record({ step: name, status: "skip", ms: 0, detail: preclaimLoginCmux && !v1SpareWarm ? `no keyed spare: ${NO_WARM_PATH}` : "no keyed spare was ready for the reserved home chat" });
       } else {
         try {
           const warm = await directExec(api, prepared.spare, J)(warmHomeCommand(harness, askedModel), 60_000);
@@ -8932,7 +8956,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }
     };
     // Codex keeps the order: its stub set-up writes config.toml, which "Codex names the stub's model" edits after it.
-    const stubEarly = stubWanted && provider === "claude" ? stubSetUp() : null;
+    // A login that may be copied keeps it too (stubBesideLogin): the stub writes settings.json's ANTHROPIC_BASE_URL,
+    // which the copy's installer refuses (exit 72).
+    const loginMayCopy = Boolean(provider && login && !gatewayAny && !only.has("chat") && !only.has("login"))
+      && loginPathAfterClaim({ receipt: false, launchCredential, launchOnMiss }) === "copy";
+    const stubEarly = stubWanted && stubBesideLogin({ provider, loginMayCopy }) ? stubSetUp() : null;
     // Awaited before session_start; a throw is kept for that await, not left unhandled while the login runs.
     stubEarly?.catch(() => {});
     /** The copy path's launcher check, started once the login is installed; the start waits for it. */

@@ -132,6 +132,7 @@ export default defineConfig({
           // Chief brains (chief-brain/brain-do.ts): wakes reach the brain; the fake model (no AI binding in tests).
           CHIEF_BRAIN_ENABLED: "1",
           HANDS_ENABLED: "1",
+          HANDS_ALLOWED_TEAMS: "*",
           // The opencode brain (O) is selectable; no container binds here, so an O Chief falls back to P (chief-brain-opencode-route.test.ts).
           CHIEF_OPENCODE_ENABLED: "1",
           // Cloud Chief D (chief-durable/) is selectable per Chief (brain_impl "durable"); test/chief-durable.test.ts.

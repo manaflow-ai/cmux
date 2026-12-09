@@ -45,7 +45,6 @@ extension CmuxConfigSnapshot {
             (Self.hostsSidebarPath, \.hostsSidebar, Self.hostsSidebarDefault),
             (HomeChannelsSetting.configPath, \.homeChannelsEnabled, HomeChannelsSetting.fallback),
             (HomeFeedRowsSetting.configPath, \.homeFeedInChief, HomeFeedRowsSetting.fallback),
-            (HomeChiefPetSetting.configPath, \.homeChiefPetEnabled, HomeChiefPetSetting.fallback),
             (ChiefDockSetting.sidePanelPath, \.chiefDockSidePanel, ChiefDockSetting.sidePanelDefault),
             (ChiefDockSetting.openBesidePath, \.chiefDockOpenBeside, ChiefDockSetting.openBesideDefault),
             (HomeClipboardHistorySetting.configPath, \.homeClipboardHistory, HomeClipboardHistorySetting.fallback),
