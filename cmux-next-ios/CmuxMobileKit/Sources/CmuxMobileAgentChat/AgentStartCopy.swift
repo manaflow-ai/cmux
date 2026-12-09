@@ -74,9 +74,9 @@ public enum AgentStartCopy {
     /// The Mac's reason (`data.reason`) when the person removed this iPhone from it (Settings >
     /// Devices on the Mac): acpmux and the daemon refuse its agent chats until it is paired again.
     public static let removedReason = "device.revoked"
-    /// The Mac's reasons when its cmux is older than this iPhone's lane to its agents: its agent
-    /// service (`acpmux.outdated`) or its daemon (`daemon.outdated`). They pass once it updates.
-    public static let outdatedReasons: Set<String> = ["acpmux.outdated", "daemon.outdated"]
+    /// The Mac's reason when its daemon is from a cmux older than this iPhone's lane to its agents
+    /// (`daemon.outdated`, from an older Mac's mobile host): it passes once the Mac updates.
+    public static let outdatedReasons: Set<String> = ["daemon.outdated"]
     /// The Mac's reason when this iPhone's channel presented a credential the Mac app has since
     /// replaced with a newer one, as it does at each of its launches and reconnects: not a
     /// removal. The channel comes back on the new credential (`AcpmuxHub.isChannelFailure`), and
@@ -90,11 +90,13 @@ public enum AgentStartCopy {
     /// after pairing): the start is asked again, quietly
     /// (`LiveWorkspaceCreationBackend.askedWhilePending`).
     public static let pendingReason = "device.pending"
-    /// The Mac's reason when its cmux is finishing an update (hostd while its daemon restarts on
-    /// the new version): it passes in a moment, so the start is asked again quietly too
+    /// The Mac's reasons when its cmux is finishing an update: its daemon restarting on the new
+    /// version (`daemon.updating`, from hostd), or its agent service still the one from before the
+    /// update, which the Mac app replaces at its launch (`acpmux.outdated`, from the daemon). They
+    /// pass in a moment, so the start is asked again quietly
     /// (`LiveWorkspaceCreationBackend.askedWhilePending`), and only a start still refused past the
-    /// last pause says so. Not ``outdatedReasons``: nothing for the person to update.
-    public static let updatingReason = "daemon.updating"
+    /// last pause says so. Nothing for the person to update (not ``outdatedReasons``).
+    public static let updatingReasons: Set<String> = ["daemon.updating", "acpmux.outdated"]
 
     /// This iPhone was removed from the Mac: `mac` is its name, nil when the phone knows none.
     public static func removed(_ mac: String?) -> String {
@@ -123,7 +125,7 @@ public enum AgentStartCopy {
         guard let reason else { return nil }
         if reason == removedReason { return removed(mac) }
         if outdatedReasons.contains(reason) { return outdated(mac) }
-        if reason == updatingReason { return updating(mac) }
+        if updatingReasons.contains(reason) { return updating(mac) }
         if reason == replacedReason || reason == accessChangedReason { return LinkError.reconnectingLine(macName: mac) }
         return nil
     }

@@ -1484,8 +1484,8 @@ public enum AppTabStartResult: Equatable, Sendable {
     /// folder?") comes first; a yes starts again with `home_confirmed`.
     case homeUnconfirmed(cwd: String)
     /// The Mac's cmux is older: it starts a tab's chat only from its own first message, or its
-    /// agent service or daemon is older than this iPhone's lane to its agents and refuses the
-    /// start until it updates (`acpmux.outdated`, `daemon.outdated`).
+    /// daemon is older than this iPhone's lane to its agents and refuses the start until it
+    /// updates (`daemon.outdated`).
     case unsupported
     /// The Mac is not reachable now: the start waits for it.
     case offline
@@ -1582,13 +1582,13 @@ extension LiveWorkspaceCreationBackend {
 
     /// The pauses before the start is asked again while the Mac has not issued this iPhone its
     /// pairing record yet (``AgentStartCopy/pendingReason``, the seconds after pairing), or its
-    /// cmux is finishing an update (``AgentStartCopy/updatingReason``).
+    /// cmux is finishing an update (``AgentStartCopy/updatingReasons``).
     static let pendingPauses: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2), .seconds(4)]
 
     /// The Mac's refusals of a start that pass in a moment, so the start is asked again quietly
     /// (``askedWhilePending(pauses:sleep:_:)``): no pairing record for this iPhone yet, or its
     /// cmux finishing an update.
-    static let passingReasons: Set<String> = [AgentStartCopy.pendingReason, AgentStartCopy.updatingReason]
+    static let passingReasons: Set<String> = AgentStartCopy.updatingReasons.union([AgentStartCopy.pendingReason])
 
     /// `request` again, quietly, while the Mac answers that it has not issued this iPhone its
     /// pairing record yet or that its cmux is finishing an update (``passingReasons``), pausing as
@@ -1651,10 +1651,10 @@ extension LiveWorkspaceCreationBackend {
         }
         // The Mac refuses this iPhone's agent chats, read from `data.reason` whatever the code
         // (the daemon's `agent_session.not_trusted`, the mobile host's `not_trusted`), and never
-        // said in the Mac's English: an older cmux there (its agent service, `acpmux.outdated`, or
-        // its daemon, `daemon.outdated`) reads as a Mac to update; one still finishing an update
-        // after the quiet tries (`daemon.updating`, ``askedWhilePending``) says to try again in a
-        // moment; a phone the person removed from the Mac (`device.revoked`) says so.
+        // said in the Mac's English: an older daemon there (`daemon.outdated`) reads as a Mac to
+        // update; one still finishing an update after the quiet tries (its daemon,
+        // `daemon.updating`, or its agent service, `acpmux.outdated`: ``askedWhilePending``) says to
+        // try again in a moment; a phone the person removed from the Mac (`device.revoked`) says so.
         if let reason = data?["reason"] as? String {
             if AgentStartCopy.outdatedReasons.contains(reason) { return .unsupported }
             // Still no pairing record for this iPhone after the quiet tries (``askedWhilePending``).

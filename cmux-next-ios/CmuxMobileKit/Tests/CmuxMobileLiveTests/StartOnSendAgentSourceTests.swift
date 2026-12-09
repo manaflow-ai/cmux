@@ -312,47 +312,53 @@ import Testing
     }
 
     /// The Mac's refusals of this iPhone's agent chats, read from `data.reason` whatever
-    /// `error_code` says: the person removed the phone from the Mac (`device.revoked`), the Mac's
-    /// agent service is older than its daemon (`acpmux.outdated`), its daemon is older than the
-    /// phone's lane (`daemon.outdated`, the mobile host's `not_trusted`). Each carries the Mac's
+    /// `error_code` says: the person removed the phone from the Mac (`device.revoked`), its daemon
+    /// is older than the phone's lane (`daemon.outdated`, an older Mac's mobile host's
+    /// `not_trusted`), or its cmux is finishing an update: its agent service still the one from
+    /// before the update (`acpmux.outdated`, the daemon's `agent_session.not_trusted`), its daemon
+    /// restarting (`daemon.updating`, the mobile host's `not_trusted`). Each carries the Mac's
     /// English, which never shows on the phone.
     static let macRefusals: [(reason: String, code: String, english: String)] = [
         ("device.revoked", "agent_session.not_trusted", "this phone was removed from this Mac"),
-        ("acpmux.outdated", "agent_session.not_trusted",
-         "this Mac's agent service is from an older cmux and takes this phone's chats once it updates"),
         ("daemon.outdated", "not_trusted", "this Mac's cmux daemon is older than this phone's lane"),
+        ("acpmux.outdated", "agent_session.not_trusted", "cmux on this Mac is finishing an update; try again in a moment"),
+        ("daemon.updating", "not_trusted", "cmux on this Mac is finishing an update; try again in a moment"),
     ]
 
-    /// A start the Mac refuses for this iPhone reads in the phone's words: a removed phone says so,
-    /// naming the Mac when the phone knows its name; an older cmux there reads as a Mac to update.
+    /// A start the Mac still refuses for this iPhone (past the quiet tries for an update) reads in
+    /// the phone's words, naming the Mac when the phone knows its name: a removed phone says so, a
+    /// Mac finishing an update says to try again in a moment, an older daemon there reads as a Mac
+    /// to update.
     @Test func aStartTheMacRefusesForThisIPhoneIsNeverTheMacsEnglish() throws {
         typealias B = LiveWorkspaceCreationBackend
         for refusal in Self.macRefusals {
             let answer = reply(["ok": false, "error_code": refusal.code, "error": refusal.english,
                                 "data": ["reason": refusal.reason]])
-            guard refusal.reason == AgentStartCopy.removedReason else {
+            guard refusal.reason != "daemon.outdated" else {
                 // The start's own "Update cmux on <Mac> to start this chat" (``AgentStartCopy/update(_:)``).
-                #expect(try B.appTabStartResult(answer, cwd: "/Users/me/app", bound: nil, mac: "MacBook Pro") == .unsupported,
-                        "\(refusal.reason)")
+                #expect(try B.appTabStartResult(answer, cwd: "/Users/me/app", bound: nil, mac: "MacBook Pro") == .unsupported)
                 continue
             }
-            let named = #expect(throws: WorkspaceCreationError.self) {
+            let removed = refusal.reason == AgentStartCopy.removedReason
+            let named = #expect(throws: WorkspaceCreationError.self, "\(refusal.reason)") {
                 try B.appTabStartResult(answer, cwd: "/Users/me/app", bound: nil, mac: "MacBook Pro")
             }
-            #expect(named?.message == AgentStartCopy.removed("MacBook Pro"))
-            #expect(named?.isForPerson == true)
-            #expect(named?.message.contains(refusal.english) == false)
-            let unnamed = #expect(throws: WorkspaceCreationError.self) {
+            #expect(named?.message == (removed ? AgentStartCopy.removed("MacBook Pro") : AgentStartCopy.updating("MacBook Pro")),
+                    "\(refusal.reason)")
+            #expect(named?.isForPerson == true, "\(refusal.reason)")
+            #expect(named?.message.contains(refusal.english) == false, "\(refusal.reason)")
+            let unnamed = #expect(throws: WorkspaceCreationError.self, "\(refusal.reason)") {
                 try B.appTabStartResult(answer, cwd: nil, bound: nil)
             }
-            #expect(unnamed?.message == AgentStartCopy.removed(nil))
-            #expect(unnamed?.message.contains(refusal.english) == false)
+            #expect(unnamed?.message == (removed ? AgentStartCopy.removed(nil) : AgentStartCopy.updating(nil)), "\(refusal.reason)")
+            #expect(unnamed?.message.contains(refusal.english) == false, "\(refusal.reason)")
         }
     }
 
     /// The same refusals bring the message back to the composer with the chat's one line in the
-    /// phone's words: a removed phone's "Not sent: This iPhone was removed from <Mac>…", an older
-    /// cmux's "Update cmux on <Mac> to start this chat". The message never ran.
+    /// phone's words: a removed phone's "Not sent: This iPhone was removed from <Mac>…", a Mac
+    /// finishing an update's "Not sent: cmux on <Mac> is finishing an update…", an older daemon's
+    /// "Update cmux on <Mac> to start this chat". The message never ran.
     @Test func aStartTheMacRefusesForThisIPhoneGivesTheMessageBackInThePhonesWords() async throws {
         for refusal in Self.macRefusals {
             let answer = reply(["ok": false, "error_code": refusal.code, "error": refusal.english,
@@ -372,8 +378,11 @@ import Testing
             try await waitUntil { store.returnedDraft != nil }
             #expect(store.returnedDraft?.text == "hello", "\(refusal.reason)")
             #expect(store.turns.isEmpty, "\(refusal.reason): the message never ran")
-            let expected = refusal.reason == AgentStartCopy.removedReason
-                ? AgentStartCopy.failed(AgentStartCopy.removed("MacBook Pro")) : AgentStartCopy.update("MacBook Pro")
+            let expected = switch refusal.reason {
+            case AgentStartCopy.removedReason: AgentStartCopy.failed(AgentStartCopy.removed("MacBook Pro"))
+            case "daemon.outdated": AgentStartCopy.update("MacBook Pro")
+            default: AgentStartCopy.failed(AgentStartCopy.updating("MacBook Pro"))
+            }
             #expect(store.clientError == expected, "\(refusal.reason)")
             #expect(store.clientError?.contains(refusal.english) == false, "\(refusal.reason)")
             #expect(mac.starts == 1)
