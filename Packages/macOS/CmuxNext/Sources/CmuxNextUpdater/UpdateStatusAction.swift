@@ -16,6 +16,7 @@ public struct UpdateStatusAction {
             }
             return .done
         })
+        SidebarCardSimulationActions.bind(into: registry, updater: updater)
     }
 
     /// An update command's answer fields as action result values (`action.run` `result`).
