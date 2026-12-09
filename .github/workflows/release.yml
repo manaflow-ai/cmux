@@ -92,9 +92,12 @@ jobs:
           set -euo pipefail
           mkdir -p ghostty-cli-helper
           ./scripts/build-ghostty-cli-helper.sh --universal --output ghostty-cli-helper/ghostty
-          # /usr/bin/lipo: on the cv2 VM images a bare `lipo` is llvm-lipo, which reads the second arch as a
-          # second input ("-verify_arch requires exactly one input file", run 48169577968).
-          /usr/bin/lipo ghostty-cli-helper/ghostty -verify_arch arm64 x86_64
+          # One arch per -verify_arch call: the cv2 VM images ship llvm-lipo, even as /usr/bin/lipo, and it
+          # reads a second arch as a second input ("-verify_arch requires exactly one input file", runs
+          # 48169577968 and 48193442812). Apple lipo takes the same one-arch form.
+          for arch in arm64 x86_64; do
+            lipo ghostty-cli-helper/ghostty -verify_arch "$arch"
+          done
 
       - name: Upload universal Ghostty CLI helper
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

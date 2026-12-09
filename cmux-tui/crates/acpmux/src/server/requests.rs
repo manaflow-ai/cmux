@@ -3650,8 +3650,7 @@ async fn dispatch_method(
             {
                 conn.chunk_deltas.forget(&s.id);
             }
-            // A page reads the log from disk: off the runtime's workers (`qos::off_worker`).
-            crate::qos::off_worker(|| events::handle(hub, m, &params, conn.caller()))
+            events::dispatch(hub, m, &params, conn.caller()).await
         }
         // A read, for whoever may read the log, as `_acpmux/attachment`.
         method::MUX_TURN_SHOTS => {

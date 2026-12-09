@@ -29,18 +29,19 @@ import QuartzCore
 /// frame drawn at the new one shows (``TerminalSurfaceView/holdsScale(_:)``). The lock span holds only the present and
 /// the geometry; what follows the new size runs after it (``TerminalSurfaceView/frameDidLand()``).
 ///
-/// The program's redraw: no size waits for it. A frame of the new size shows with its bounds as soon as Ghostty drew it,
-/// for every kind of resize: a key resize, a divider drag, a window resize, and a split's, close's, zoom's or unzoom's
-/// move (that one in the commit that changes the pane, ``ridesCommitMotion(_:)``). The grid goes to the program with
-/// the size asked of Ghostty, and what the program draws at that grid shows as it comes. A primary-screen terminal's
-/// first frame at the new size is its lines at the new grid. A program-drawn screen (Ghostty's alternate screen) shows
-/// the program's last picture at the new size, clipped or padded, never stretched, until the program draws: the
-/// program sizes itself in its own time, and nothing here waits for it. A frame Ghostty drew after the program's output
-/// at the grid (`GHOSTTY_HOST_FRAME_READY_PROGRAM`) is a ready frame like one of the size only (`READY`). Ghostty wakes
-/// the main run loop when a frame completes, so the pass that presents it runs at once, not at the next refresh. The
-/// divider and the pane chrome never wait: their layout never asks the presenter. Chromium does the same for a
-/// renderer's new size: the compositor keeps the old surface until the renderer submits a frame for the new size, then
-/// shows it with its bounds.
+/// The program's redraw: no size waits for it, but for one bounded case (``keepsForRepaint(_:of:age:)``: a zoom over a
+/// program seen to clear its primary screen at a new grid). A frame of the new size shows with its bounds as soon as
+/// Ghostty drew it, for every kind of resize: a key resize, a divider drag, a window resize, and a split's, close's,
+/// zoom's or unzoom's move (that one in the commit that changes the pane, ``ridesCommitMotion(_:)``). The grid goes to
+/// the program with the size asked of Ghostty, and what the program draws at that grid shows as it comes. A
+/// primary-screen terminal's first frame at the new size is its lines at the new grid. A program-drawn screen
+/// (Ghostty's alternate screen) shows the program's last picture at the new size, clipped or padded, never stretched,
+/// until the program draws: the program sizes itself in its own time, and nothing here waits for it. A frame Ghostty
+/// drew after the program's output at the grid (`GHOSTTY_HOST_FRAME_READY_PROGRAM`) is a ready frame like one of the
+/// size only (`READY`). Ghostty wakes the main run loop when a frame completes, so the pass that presents it runs at
+/// once, not at the next refresh. The divider and the pane chrome never wait: their layout never asks the presenter.
+/// Chromium does the same for a renderer's new size: the compositor keeps the old surface until the renderer submits a
+/// frame for the new size, then shows it with its bounds.
 final class TerminalFramePresenter {
     /// Refreshes a group of requests waits for its slowest member.
     static let groupTicks: UInt64 = 2
@@ -66,6 +67,9 @@ final class TerminalFramePresenter {
         var groupWaits = 0
         /// Passes that kept a request longer than ``longKeepTicks`` refreshes (its frame is late; it still keeps).
         var longKeeps = 0
+        /// Passes that kept a zooming terminal's drawn frame of its new size for its program's repaint
+        /// (``keepsForRepaint(_:of:age:)``).
+        var repaintKeeps = 0
         /// Sizes drawn ahead of a spring's next refresh (``TerminalSurfaceView/applyAhead(unshown:)``).
         var drawnAhead = 0
         /// Passes that kept a size drawn ahead back because its terminal showed no frame yet (``firstFramePasses``).
@@ -267,6 +271,12 @@ final class TerminalFramePresenter {
             let state = view.hostFrame(present: false)
             if waitingGroups.contains(request.epoch), age < Self.groupTicks {
                 if Self.isReady(state) { stats.groupWaits += 1 }
+                continue
+            }
+            // A zoom over a program that clears its primary screen at each new grid: its last picture stays for its
+            // repaint, for a bounded time.
+            if Self.keepsForRepaint(state, of: view, age: age) {
+                stats.repaintKeeps += 1
                 continue
             }
             #if DEBUG || CMUX_BENCH_HOOKS
