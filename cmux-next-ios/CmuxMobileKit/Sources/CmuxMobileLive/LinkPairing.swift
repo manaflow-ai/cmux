@@ -230,6 +230,8 @@ public struct LinkPairing: Sendable {
         var boxKey: String?
         var boxSignature: String?
         var waitingForApproval = false
+        /// The Mac said its person is asked: "Approve this iPhone on …" (once).
+        var personAsked = false
         var deadline = clockNow() + handshakeTimeout
         do {
             while true {
@@ -258,6 +260,9 @@ public struct LinkPairing: Sendable {
                     if !waitingForApproval {
                         waitingForApproval = true
                         deadline = clockNow() + approvalTimeout
+                    }
+                    if !personAsked, Self.asksPerson(value) {
+                        personAsked = true
                         await onWaiting()
                     }
                     continue
