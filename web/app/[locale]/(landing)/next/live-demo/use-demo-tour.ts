@@ -108,7 +108,7 @@ async function runChiefChapter(ctx: StepCtx): Promise<boolean> {
   ctx.setChapter(0);
   if (!(await ctx.sleep(360))) return false;
   if (
-    !(await ctx.clickAt("[data-tour='sb-chief']", [94, 51], () => ctx.driver.selectChief(), {
+    !(await ctx.clickAt("[data-tour='sb-chief']", [113, 59], () => ctx.driver.selectChief(), {
       durationMs: 520,
     }))
   ) {
@@ -167,7 +167,7 @@ async function runModelsChapter(ctx: StepCtx): Promise<boolean> {
   if (
     !(await ctx.clickAt(
       "[data-tour='sb-plus']",
-      [176, 18],
+      [207, 21],
       () => ctx.driver.createTourWorkspace(),
       { durationMs: 540 },
     ))
@@ -391,7 +391,7 @@ async function runPaletteChapter(ctx: StepCtx): Promise<boolean> {
   if (
     !(await ctx.clickAt(
       "[data-tour='sb-search']",
-      [176, 686],
+      [209, 691],
       () => ctx.driver.openPalette(""),
       { durationMs: 540 },
     ))
