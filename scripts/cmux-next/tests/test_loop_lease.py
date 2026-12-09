@@ -178,6 +178,25 @@ class StandaloneCopy(unittest.TestCase):
                 self.assertIsNone(loop.read_lease(p), "a refused lease takes nothing")
                 # A gate that breaks mid-lease skips the capture instead of raising.
                 self.assertTrue(loop.shot(p, "a", str(Path(raw) / "x.png"))["skipped"])
+
+                # Any crash after the lease was written gives the slot back instead of leaving it leased.
+                loop.capture_refusal = saved
+                saved_fetch, saved_preempt = loop.fetch_target, loop.preempt_keep_warm
+                loop.preempt_keep_warm = lambda p: None
+
+                def crash(p, args):
+                    raise FileNotFoundError("~/.cache/measure/unattended_capture.py")
+                loop.fetch_target = crash
+                try:
+                    buf = io.StringIO()
+                    with redirect_stdout(buf):
+                        code = loop.remote_lease(argparse.Namespace(slot="a", id="h:a:2", holder="x", branch="b",
+                                                                    pr=None, sha=None, release=False, ttl=60))
+                finally:
+                    loop.fetch_target, loop.preempt_keep_warm = saved_fetch, saved_preempt
+                self.assertEqual(code, 1)
+                self.assertIn("given back", json.loads(buf.getvalue().strip().splitlines()[-1])["error"])
+                self.assertIsNone(loop.read_lease(p), "a crashed lease leaves no lease behind")
             finally:
                 loop.capture_refusal = saved
                 if old_home is None:

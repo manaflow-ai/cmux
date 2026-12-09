@@ -1892,6 +1892,22 @@ def fetch_target(p, args) -> tuple[str, str]:
 
 
 def remote_lease(args) -> int:
+    """A lease that dies after it was written gives the slot back: the capture gate's FileNotFoundError left the
+    lease file behind, so the slot read leased to a holder that had nothing for up to its TTL (2026-12-09)."""
+    try:
+        return _remote_lease(args)
+    except Exception as e:  # noqa: BLE001 - any crash after the lease was written must not keep the slot
+        p = slot_paths(args.slot)
+        with LeaseLock(p):
+            held = read_lease(p)
+            if held and held.get("id") == args.id:
+                write_lease(p, None)
+        print(json.dumps({"ok": False, "slot": args.slot,
+                          "error": f"lease {args.id} failed and was given back: {type(e).__name__}: {e}"[-800:]}))
+        return 1
+
+
+def _remote_lease(args) -> int:
     T = time.monotonic()
     p = slot_paths(args.slot)
     state = load_state(p)
