@@ -135,14 +135,14 @@ struct ChromiumPageHostBridgeTests {
         bridge.onFirstMessage = { reached += 1 }
         page.senderIsTop = false
         let fromChild: String? = await PageTestWait.value("child") { done in
-            bridge.onMessage = { name, _ in done("message " + name) }
+            bridge.onMessage = { _, name, _ in done("message " + name) }
             page.onCall = { done("checked") }
             bridge.receive(devToolsMessage: FakeChromiumPage.bindingCall(["name": "cmuxPagePainted", "body": 12]))
         }
         #expect(fromChild == "checked")
         page.senderIsTop = true
         let fromMain: String? = await PageTestWait.value("main") { done in
-            bridge.onMessage = { name, body in done("\(name) \(body)") }
+            bridge.onMessage = { _, name, body in done("\(name) \(body)") }
             page.onCall = nil
             // The main frame's own context: a context's sender is kept, so the child's answer stays the child's.
             bridge.receive(devToolsMessage: FakeChromiumPage.bindingCall(["name": "cmuxPagePainted", "body": 12], context: 10))
@@ -164,7 +164,7 @@ struct ChromiumPageHostBridgeTests {
             return checks == 1 ? #"{"result":{}}"# : nil
         }
         let arrived: String? = await PageTestWait.value("readiness") { done in
-            bridge.onMessage = { name, body in done("\(name) \(body)") }
+            bridge.onMessage = { _, name, body in done("\(name) \(body)") }
             bridge.receive(devToolsMessage: FakeChromiumPage.bindingCall(["name": PageInputReadiness.handlerName, "body": 1]))
         }
         #expect(arrived == "\(PageInputReadiness.handlerName) 1")
@@ -204,7 +204,7 @@ struct ChromiumPageHostBridgeTests {
             handled.append(message.isMainFrame)
             return nil
         }
-        bridge.onMessage = { _, _ in handled.append(false) }
+        bridge.onMessage = { _, _, _ in handled.append(false) }
         let tries = ChromiumPageHostBridge.senderTries
         let checks = { page.calls.filter { $0.params["expression"] as? String == "[location.href, window === window.top]" }.count }
         let tried: Bool? = await PageTestWait.value("readiness checks") { done in
@@ -241,7 +241,7 @@ struct ChromiumPageHostBridgeTests {
             return checks <= tries ? #"{"exceptionDetails":{"text":"busy"}}"# : nil
         }
         let arrived: String? = await PageTestWait.value("paint report") { done in
-            bridge.onMessage = { name, body in done("\(name) \(body)") }
+            bridge.onMessage = { _, name, body in done("\(name) \(body)") }
             bridge.receive(devToolsMessage: FakeChromiumPage.bindingCall(["name": "cmuxPagePainted", "body": 7]))
         }
         #expect(arrived == "cmuxPagePainted 7")
@@ -257,7 +257,7 @@ struct ChromiumPageHostBridgeTests {
             handled = true
             return nil
         }
-        bridge.onMessage = { _, _ in handled = true }
+        bridge.onMessage = { _, _, _ in handled = true }
         let checked: Bool? = await PageTestWait.value("sender check") { done in
             page.onCall = { done(true) }
             bridge.receive(devToolsMessage: FakeChromiumPage.bindingCall(["name": "somethingElse", "seq": 2, "body": 1]))

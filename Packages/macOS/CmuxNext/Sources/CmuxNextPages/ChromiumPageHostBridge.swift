@@ -46,8 +46,8 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// Handler names without a reply (the paint probe): their messages go to ``onMessage``.
     private let fireAndForget: [String]
     private var handler: PageHostHandler?
-    /// Messages of the ``fireAndForget`` handlers, after the trust check: (name, body).
-    public var onMessage: ((String, Any) -> Void)?
+    /// Messages of the ``fireAndForget`` handlers. The host checks the sender's page origin.
+    public var onMessage: ((PageHostMessage, String, Any) -> Void)?
     /// Called once, when the first trusted message arrives: the page reached the host.
     public var onFirstMessage: (() -> Void)?
     private var reachedHost = false
@@ -387,7 +387,7 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         if message.name != PageHostTrust.handlerName {
             guard fireAndForget.contains(message.name), request.isMainFrame else { return }
             noteReached()
-            onMessage?(message.name, message.body)
+            onMessage?(request, message.name, message.body)
             return
         }
         guard let handler, let seq = message.seq else { return }

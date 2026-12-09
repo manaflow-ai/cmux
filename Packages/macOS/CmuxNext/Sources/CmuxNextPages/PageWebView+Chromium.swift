@@ -267,7 +267,10 @@ extension PageWebView {
             questionKeys = channel
         }
         bridge.install { [weak self] message in await self?.receive(message) }
-        bridge.onMessage = { [weak self] name, body in self?.chromiumMessage(name, body: body) }
+        bridge.onMessage = { [weak self] message, name, body in
+            guard let self, PageHostTrust.isTrusted(message, page: self.descriptor) else { return }
+            self.chromiumMessage(name, body: body)
+        }
         bridge.onFirstMessage = { [weak session] in session?.deadline.cancel() }
         inputReadiness.editor = { [weak self, weak page] edit, expectedEpoch in
             guard let page else { return false }
