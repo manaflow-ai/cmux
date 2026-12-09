@@ -107,7 +107,9 @@ impl Shape {
     /// is a blank row for this rule, also one that holds a background color.
     fn rows_changed(&self, rows: usize, pad: usize, new_rows: usize) -> usize {
         let frame = self.text_end > self.cursor + 1;
-        let blank = pad + self.end.saturating_sub(self.text_end);
+        // Counted from the bottom of the grid: in the compact layout the
+        // last row with text can be below `end` (a row of printed spaces).
+        let blank = (self.end + pad).saturating_sub(self.text_end);
         match new_rows.cmp(&rows) {
             Ordering::Less => {
                 let trim = if frame { pad.min(blank.saturating_sub(1)) } else { pad };
