@@ -321,7 +321,8 @@ extension HomeNativeTranscriptView {
         return ["shown": chiefIntro.live != nil, "kept": chiefIntro.kept != nil, "rows": debugChiefIntroRows.map(\.id),
                 "shape": rows.map { "\($0.shape)" } ?? "", "rechecking": rows?.state.setup.rechecking ?? false,
                 "simulated": rows?.state.setup.simulated ?? false, "pickerOpen": chiefPicker.isOpen, "copied": chiefIntro.copied ?? "",
-                "simulations": HomeChiefOnboardingSimulation.allCases.map(\.rawValue), "failures": failures]
+                "simulations": HomeChiefOnboardingSimulation.allCases.map(\.rawValue), "failures": failures,
+                "layout": transcript.debugGeometry().merging(["rowsTopClearance": Double(transcript.rowsTopClearance)]) { $1 }]
     }
     #endif
 }

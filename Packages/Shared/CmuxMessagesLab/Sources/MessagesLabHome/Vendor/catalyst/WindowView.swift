@@ -507,8 +507,11 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
     var anchorY: CGFloat {
         let base = compose.anchorBase - (compose.fieldHeight - ComposeView.height(lines: 1, chips: false)) - rowsBottomInset
         // cmux: rows shorter than the pane rest under the header (`topAlignsShortRows`): the anchor is their own bottom.
-        return topAlignsShortRows ? min(base, rowsTopInset + model.total) : base
+        return topAlignsShortRows ? min(base, max(rowsTopInset, heldRowsTop) + model.total) : base
     }
+    /// cmux: the lowest place the short rows' top took while ``topAlignsShortRows`` is on. A card pinned over the
+    /// rows' top that gets shorter (or goes) leaves the rows where they are; one that gets taller moves them down.
+    private(set) var heldRowsTop: CGFloat = 0
     /// cmux: a conversation shorter than the pane rests under the header, not on the field (Meet Chief's rows are rows
     /// of this list: a message sent under them lands there and moves none of them). false (Messages): on the field.
     private(set) var topAlignsShortRows = false
@@ -517,6 +520,7 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         guard on != topAlignsShortRows else { return }
         let anchor = visibleAnchor()
         topAlignsShortRows = on
+        heldRowsTop = on ? rowsTopInset : 0
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layout.bottomPad = bounds.height - anchorY
@@ -578,7 +582,9 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
     var minOffset: CGFloat { min(layout.rowsTop - (rowsTopInset - MessagesWindowView.cvTop), pinnedOffset) }
     /// cmux: the oldest row's top at rest, from the window's top. Messages: 8 pt under its 80 pt
     /// header. A Home pane with no header puts the rows near the top (HeaderGlass.swift `useBareTop`).
-    var rowsTopInset: CGFloat = Fixture.headerHeight + 8
+    var rowsTopInset: CGFloat = Fixture.headerHeight + 8 {
+        didSet { if topAlignsShortRows { heldRowsTop = max(heldRowsTop, rowsTopInset) } }
+    }
     /// cmux: the top of the transcript's visible area (Messages: its header's bottom, 80 pt).
     var visibleTop: CGFloat { rowsTopInset - 8 }
     /// cmux: the rows fade out over this many points at the window's top, as they scroll away

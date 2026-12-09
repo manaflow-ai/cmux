@@ -856,6 +856,10 @@ public final class MessagesLabHomeView: NSView {
         out["scrollBottom"] = Double(demo.pinnedOffset)
         out["scrollTop"] = Double(demo.minOffset)
         out["pinned"] = demo.store.state.ui.scroll.pinnedToBottom && demo.store.state.atNewest ? 1 : 0
+        // Where short rows rest (`topAlignsShortRows`): the anchor, the rows' top inset and the place they hold.
+        out["rowsAnchor"] = Double(demo.anchorY); out["rowsTopInset"] = Double(demo.rowsTopInset)
+        out["rowsHeldTop"] = Double(demo.heldRowsTop); out["rowsTotal"] = Double(demo.model.total)
+        out["rowsTopAligned"] = demo.topAlignsShortRows ? 1 : 0; out["viewHeight"] = Double(demo.bounds.height)
         let rows = demo.model.rows
         // crash program: no index math.
         for (i, row) in rows.enumerated().reversed().dropFirst() where !row.ghost {
