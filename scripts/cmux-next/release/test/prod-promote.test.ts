@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, guardedVarGate, guardPassed, HOLD_NO_END_HOURS, holdLapsed, holdOff, holdPinned, holdReleases, holdStale, isPromotableLineage, main, missingSecrets, neverRan, openRegressions, pageStaleIssue, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
+import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, guardedVarGate, guardPassed, HOLD_NO_END_HOURS, holdLapsed, holdOff, holdPinned, holdReleases, holdStale, isPromotableLineage, main, recheckLineage, missingSecrets, neverRan, openRegressions, pageStaleIssue, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
 
 const SHA = "0123456789abcdef0123456789abcdef01234567"
 const OTHER = "89abcdef0123456789abcdef0123456789abcdef"
@@ -450,6 +450,22 @@ describe("production promotion lineage", () => {
     const production = t.commit("export const value = 99\n", "unmatched production change")
 
     expect(isPromotableLineage(production, candidate, t.run)).toBe(false)
+  })
+
+  // Run 48335691527: promote-production re-ran on the commit production already served and failed exit 3,
+  // "production 1091d8bca253 is not a strict ancestor of 1091d8bca253".
+  it("recheck: equal is already promoted, an ancestor deploys, diverged holds", () => {
+    const t = lineageRepo()
+    const base = t.commit("export const value = 1\n", "base")
+    t.run(["checkout", "--quiet", "-b", "candidate", base])
+    const candidate = t.commit("export const value = 2\n", "candidate implementation")
+    t.run(["checkout", "--quiet", "-b", "production", base])
+    const diverged = t.commit("export const value = 99\n", "unmatched production change")
+
+    expect(recheckLineage(candidate, candidate, t.run)).toBe("already")
+    expect(recheckLineage(base, candidate, t.run)).toBe("deploy")
+    expect(recheckLineage(diverged, candidate, t.run)).toBe("hold")
+    expect(recheckLineage(candidate, base, t.run)).toBe("hold")
   })
 })
 

@@ -14,6 +14,8 @@
  *   bun prod-promote.ts recheck --candidate SHA
  *       Right before the deploy: hold released, and production's changes are in SHA
  *       (strict ancestry or patch-equivalent cherry-picks; a re-run never downgrades). Exit 0 = deploy; 3 = hold.
+ *       Production already serving SHA exits 0 "already promoted" and writes deploy=false to --github-output FILE,
+ *       so the job skips the deploy steps green instead of failing (run 48335691527, exit 3 on equal SHAs).
  *   bun prod-promote.ts do-tags --base REF [--config FILE] [--approvals FILE]
  *       G3 before merge (hq#44000, hosted#1677): the Durable Object migration tags the tree's wrangler.jsonc
  *       adds over REF's, each with its production-approvals.json `do_tags` entry (lawrence: true for a rename,
@@ -688,6 +690,11 @@ export const isPromotableLineage = (productionSha: string, candidateSha: string,
   })
 }
 
+// The recheck's verdict: production already serves the candidate (a re-run after a green promote) is a no-op
+// success; production's changes contained in the candidate deploy; anything else (diverged, older) holds.
+export const recheckLineage = (productionSha: string, candidateSha: string, run: GitRunner = runGit): "already" | "deploy" | "hold" =>
+  productionSha === candidateSha ? "already" : isPromotableLineage(productionSha, candidateSha, run) ? "deploy" : "hold"
+
 const backendCommits = (from: string, to: string) => Number(git("rev-list", "--count", `${from}..${to}`, "--", "backend/"))
 
 const loadApprovals = (sha?: string): Approvals => JSON.parse(sha ? fileAt(sha, APPROVALS) : readFileSync(APPROVALS_ON_DISK, "utf8")) as Approvals
@@ -800,9 +807,17 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     if (!holdReleases(holdValue, cand) && !holdLapsed(holdValue, Date.now(), prod.codeDeployedAt)) return hold(`hold switch: ${holdText(holdValue)}`)
     if (!prod.sourceTag) return hold(`production version ${prod.version} has no source tag`)
     const prodSha = fullSha(prod.sourceTag)
-    // Strict ancestor: equal or older candidates (a re-run, a stale job) never deploy.
-    if (prodSha === cand || !isPromotableLineage(prodSha, cand)) return hold(`production ${prodSha.slice(0, 12)} is not a strict ancestor of ${cand.slice(0, 12)}`)
+    // Equal: already promoted, nothing to deploy (green, deploy=false). Older or diverged candidates never deploy.
+    const verdict = recheckLineage(prodSha, cand)
+    const out = opt("--github-output")
+    if (verdict === "already") {
+      console.log(`prod-promote recheck: already promoted, production serves ${cand.slice(0, 12)}`)
+      if (out) appendFileSync(out, "deploy=false\n")
+      return 0
+    }
+    if (verdict === "hold") return hold(`production ${prodSha.slice(0, 12)} is not a strict ancestor of ${cand.slice(0, 12)}`)
     console.log(`prod-promote recheck: ok, ${prodSha.slice(0, 12)} -> ${cand.slice(0, 12)}`)
+    if (out) appendFileSync(out, "deploy=true\n")
     return 0
   }
   if (cmd === "serving") {
