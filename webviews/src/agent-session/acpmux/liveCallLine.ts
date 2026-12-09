@@ -583,5 +583,11 @@ function turnMiss(turn: readonly AcpmuxRow[], rows: readonly AcpmuxRow[]): strin
     return `${row.kind}:${row.id.slice(-8)}:v${row.version}:n${same.length}${other ? `:bv${other.version}:${sameShape(other, row, COMPARE_DEPTH) ? "eqshape" : diffPath(other, row, COMPARE_DEPTH)}` : ":absent"}`;
   };
   const order = missing.length === 0 ? "order" : "";
-  return `tl=${turn.length}:bl=${tail.length}:miss=${missing.length}:extra=${extra.length}:${order}:first=${missing[0] ? d(missing[0]) : "-"}:x=${extra.slice(0, 2).map((r) => `${r.kind}:${r.id.slice(-8)}`).join(",")}:tk=${turn.slice(0, 4).map((r) => r.kind.slice(0, 3)).join(".")}`;
+  const m = (row: AcpmuxRow) => {
+    const other = rows.find((r) => r.id === row.id);
+    const made = row.subagentReport ? "report" : "";
+    return `${row.kind}${made ? "/" + made : ""}${other ? `:in(${other.kind}:${diffPath(other, row, COMPARE_DEPTH)})` : ":absent"}`;
+  };
+  const x = (row: AcpmuxRow) => `${row.kind}${turn.some((t) => t.id === row.id) ? ":idinturn" : ":idabsent"}`;
+  return `tl=N:miss=${missing.length}:extra=${extra.length}:${order}:M=[${missing.map(m).join(",")}]:X=[${extra.map(x).join(",")}]`;
 }
