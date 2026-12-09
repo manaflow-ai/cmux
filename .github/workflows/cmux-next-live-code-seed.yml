@@ -96,8 +96,8 @@ jobs:
       group: cmux-next-live-code-seed-${{ github.ref }}
       cancel-in-progress: false
     # The place job's live route on attempt 1 (an idle owned Mac's side label, else a free Blacksmith slot),
-    # then the pool label: never a wait on one busy side label (scripts/ci/runner_routing_table.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && needs.place.outputs.runner || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    # then the side label while Blacksmith macOS is off (docs/ci/cmux-next-workflow-notes.md#note-350), else the pool.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && needs.place.outputs.runner || vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 60
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
