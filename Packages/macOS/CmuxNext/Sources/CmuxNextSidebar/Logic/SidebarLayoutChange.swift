@@ -93,6 +93,7 @@ nonisolated struct SidebarLayoutChange {
     /// removal), so the delta ends with the rows above the change that it renumbered.
     func apply(_ op: some Encodable, rows sent: Int, earlier: Bool = false, to layout: inout SidebarLayout,
                content: (WorkspaceID) -> WorkspaceRowContent?) -> Bool {
+        layout.materializeProjectedGeometry()
         guard let request = try? JSONEncoder().encode(op) else { return false }
         let handle = layout.handle ?? SidebarLayoutHandle()
         layout.handle = handle

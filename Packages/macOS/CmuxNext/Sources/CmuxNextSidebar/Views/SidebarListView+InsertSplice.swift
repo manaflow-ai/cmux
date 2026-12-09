@@ -189,7 +189,7 @@ extension SidebarListViewComponents {
             layout.resizeRow(at: at, to: m.height(for: content), content: content)
             SidebarPerfCounters.add(.layoutRows)
         }
-        return (layout, SidebarListSplice(), o)
+        return (layout, SidebarListSplice(resized: Array(pending.rows.keys)), o)
     }
 }
 
@@ -199,6 +199,7 @@ struct SidebarListSplice {
     var inserted: [SidebarRowKey] = []
     var removed: [SidebarRowKey] = []
     var moved: [SidebarRowKey] = []
+    var resized: [SidebarRowKey] = []
 
     /// Whether `layout` is `old` with these changes: each added row listed, each closed one gone, each moved one in both.
     func holds(from old: SidebarLayout, to layout: SidebarLayout) -> Bool {
@@ -217,7 +218,7 @@ struct SidebarListSplice {
         var tops: [SidebarRowKey: CGFloat] = [:]
         var top: CGFloat = 0, last = -2
         for position in keys.compactMap({ layout.position(of: $0) }).sorted() {
-            if position != last + 1 { top = layout.rows[position].y }
+            if position != last + 1 { top = layout.resolvedRow(at: position).y }
             tops[layout.rows[position].key] = top
             last = position
         }

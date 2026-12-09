@@ -12,7 +12,7 @@ extension SidebarListViewComponents {
     private func liftDrag(_ press: Press) {
         hoverCards.dismiss(.click)
         abandonSettle()
-        endLanding()
+        endLanding(); displayed.materializeProjectedGeometry()
         releaseLines() // lines an ended group drag left (`SidebarListView+LineBlocks`)
         guard let pressed = displayed.row(for: press.key) else { return }
         let payload: DragPayload

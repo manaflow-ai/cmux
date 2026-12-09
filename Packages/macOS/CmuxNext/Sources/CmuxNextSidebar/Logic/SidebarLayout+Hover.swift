@@ -60,23 +60,18 @@ nonisolated extension SidebarLayout {
     /// the `rowSpacing` to a neighbor on each side, so consecutive rows'
     /// hit areas meet; the pill stays inset in the frame.
     public func row(at y: CGFloat) -> SidebarRow? {
+        if let p = projectedGeometry { return p.tree.index(atY: y, metrics: p.metrics).map(resolvedRow(at:)) }
         guard let i = lastIndex(startingAtOrBefore: y) else { return nil }
         if y < rows[i].maxY { return rows[i] }
         guard i + 1 < rows.count else { return nil }
         let gap = rows[i + 1].y - rows[i].maxY
-        guard gap > 0, gap <= rowSpacing else { return nil }
-        return y < rows[i].maxY + gap / 2 ? rows[i] : rows[i + 1]
+        return (gap > 0 && gap <= rowSpacing) ? (y < rows[i].maxY + gap / 2 ? rows[i] : rows[i + 1]) : nil
     }
 
-    /// Index of the last row whose top is at or above `y` (rows are sorted
-    /// by y). Binary search keeps hit testing O(log n).
     func lastIndex(startingAtOrBefore y: CGFloat) -> Int? {
-        var low = 0
-        var high = rows.count
-        while low < high {
-            let mid = (low + high) / 2
-            if rows[mid].y <= y { low = mid + 1 } else { high = mid }
-        }
+        if let p = projectedGeometry { return SidebarRowGaps.lastIndex(startingAtOrBefore: y, in: self, projected: p) }
+        var low = 0, high = rows.count
+        while low < high { let mid = (low + high) / 2; if rows[mid].y <= y { low = mid + 1 } else { high = mid } }
         return low == 0 ? nil : low - 1
     }
 }

@@ -24,7 +24,7 @@ nonisolated extension SidebarLayout {
     ///     row has them yet, so the row goes before the first later node that has one.
     mutating func insertLoose(_ insertion: SidebarRowInsertion, metrics base: SidebarLayoutMetrics, options o: SidebarLayoutOptions,
                               pending: Set<Int> = []) -> Bool {
-        guard let ws = insertion.workspace else { return false }
+        guard let ws = insertion.workspace else { return false }; materializeProjectedGeometry()
         let (section, k) = (insertion.section, insertion.node)
         // The one row's content, made once for its height and its row; no other row's is looked up or made.
         let content = o.splicedRowContent(ws, machine: SidebarLayout.machineLabel(section, options: o))
@@ -54,7 +54,7 @@ nonisolated extension SidebarLayout {
     /// and the list must be laid out again: the same cases as `insertLoose`, a section left with no row, or a row that
     /// is not its node's own row at the top level of the section in node order.
     mutating func removeLoose(_ removal: SidebarRowRemoval, metrics base: SidebarLayoutMetrics, options o: SidebarLayoutOptions) -> Bool {
-        let op = SidebarLayoutChange.Remove(section: .init(removal.section), node: removal.node, workspace: .init(removal.workspace),
+        materializeProjectedGeometry(); let op = SidebarLayoutChange.Remove(section: .init(removal.section), node: removal.node, workspace: .init(removal.workspace),
                                             active: o.activeWorkspaceID?.rawValue, keycaps: !o.keycaps.isEmpty)
         guard SidebarLayoutChange(metrics: base, options: o).apply(op, rows: 1, earlier: true, to: &self, content: { _ in nil }) else { return false }
         SidebarPerfCounters.add(.layoutRows)

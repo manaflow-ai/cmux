@@ -210,7 +210,7 @@ extension SidebarListViewComponents {
         spliceBase = nil // a reload sets it again for its own full layout
         // A splice's rows (added, taken out, moved; none for a row's new height) are its only change: nothing below walks
         // every row to find what changed. O(the splice's rows).
-        let splice = self.splice.flatMap { $0.holds(from: old, to: layout) ? $0 : nil }
+        let splice = self.splice.flatMap { $0.holds(from: old, to: layout) ? $0 : nil }; geometryAdapter.noteApplied(layout: layout, old: old, metrics: metrics, options: options(includeGap: false), splice: splice, resized: splice?.resized ?? [])
         onApply?(layout)
         groupEditing.adoptReidentified(from: old, to: layout)
         selectedRowKey = layout.selectedRowKey(for: model.selectedItem, in: model.sections)
@@ -306,7 +306,7 @@ extension SidebarListViewComponents {
             listWork.laidOut(framesComputed)
         }
         for index in drawnRowIndices(of: layout, in: realize, reopened: reopened) {
-            let row = layout.rows[index]
+            let row = layout.resolvedRow(at: index)
             let target = drawnFrame(for: row)
             framesComputed += 1
             if reopened.contains(row.key) { rowViews.removeValue(forKey: row.key)?.removeFromSuperview() }
@@ -646,8 +646,8 @@ extension SidebarListViewComponents {
         chatHistory.followScroll()
         let realize = realizationRect()
         var leavers: [WorkspaceRowView]? // the views this move frees, found once a row needs one (+ScrollTick)
-        for index in displayed.rowIndices(from: realize.minY, to: realize.maxY) {
-            let row = displayed.rows[index]
+        for index in geometryAdapter.visibleRange(minY: realize.minY, maxY: realize.maxY, fallback: displayed) {
+            let row = geometryAdapter.resolvedRow(at: index, in: displayed)
             guard rowViews[row.key] == nil, !ridesUnderCard(row.key) else { continue }
             let target = frame(for: row)
             listWork.laidOut()

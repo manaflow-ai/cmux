@@ -61,7 +61,7 @@ nonisolated extension SidebarLayout {
     /// The row that is `group`'s on screen: its header, or the one row it draws as (`standsForGroup`) when it has none.
     /// Every lookup of a group's row, frame or stop goes through here; nil when the layout shows neither.
     func groupRow(_ group: GroupID) -> SidebarRow? {
-        row(for: .group(group)) ?? rows.first { $0.standsForGroup && $0.group == group }
+        row(for: .group(group)) ?? rows.firstIndex { $0.standsForGroup && $0.group == group }.map(resolvedRow(at:))
     }
 }
 

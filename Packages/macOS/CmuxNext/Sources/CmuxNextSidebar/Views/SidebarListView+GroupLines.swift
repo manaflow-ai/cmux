@@ -49,7 +49,10 @@ extension SidebarListViewComponents {
     func groupLines(_ layout: SidebarLayout, current: Bool = false) -> [SidebarGroupLine] {
         let window = lineWindow()
         lineCover = window
-        let (rows, edge) = lineRows(layout, around: window)
+        let (rawRows, edge) = lineRows(layout, around: window)
+        let rows: [SidebarRow] = layout.projectedGeometry == nil
+            ? Array(rawRows)
+            : rawRows.indices.map { layout.resolvedRow(at: $0) }
         // `current` is where the lines are now: the slot's reach is only in the layout the lines move to.
         let enrolling = current ? nil : enrollment(layout)
         return styled(SidebarGroupLine.lines(rows.filter { !suppressed.contains($0.key) }, colors: lineColors, nested: !legacyNestedRails,

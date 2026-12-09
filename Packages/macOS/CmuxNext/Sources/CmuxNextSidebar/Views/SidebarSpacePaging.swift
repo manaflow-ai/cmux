@@ -354,7 +354,7 @@ import QuartzCore
         if let still {
             // Its rows land under the still ones, as the list lays them out once it shows that space; any still
             // row it draws itself hides under the picture.
-            let first = list.displayed.rows.sorted { $0.y < $1.y }.first { !still.keys.contains($0.key) }
+            let first = list.displayed.rows.indices.map(list.displayed.resolvedRow(at:)).sorted { $0.y < $1.y }.first { !still.keys.contains($0.key) }
             list.frame.origin.y = still.next - (first?.y ?? 0)
             Self.clip(container, below: still.cut)
         }

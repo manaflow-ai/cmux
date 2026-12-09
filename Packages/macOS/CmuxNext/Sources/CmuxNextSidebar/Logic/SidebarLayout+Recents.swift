@@ -102,8 +102,9 @@ nonisolated extension SidebarLayout {
     }
 
     /// Projects' "Show N more" row (or "Show fewer"), then the "Recents" header and its rows, at `y`.
+    @discardableResult
     static func appendRecents(_ split: RecentsSplit, firstRow: Bool, options o: SidebarLayoutOptions, metrics m: SidebarLayoutMetrics,
-                              to rows: inout [SidebarRow], y: inout CGFloat) {
+                              to rows: inout [SidebarRow], y: inout CGFloat) -> Int? {
         if split.hiddenProjects > 0 || split.projectsOpened {
             let h = m.height(for: WorkspaceRowContent())
             rows.append(SidebarRow(
@@ -113,8 +114,9 @@ nonisolated extension SidebarLayout {
             ))
             y += h + m.rowSpacing
         }
-        guard let first = split.recents.first else { return }
-        if !firstRow { y += m.sectionSpacing }
+        guard let first = split.recents.first else { return nil }
+        var sectionGapIndex: Int?
+        if !firstRow { y += m.sectionSpacing; if !rows.isEmpty { sectionGapIndex = rows.count - 1 } }
         rows.append(SidebarRow(
             key: .listHeader(.recents), y: y, height: m.groupHeaderHeight, section: first.section.id, group: nil, siblingIndex: 0,
             parentIndex: nil, isLastInGroup: false, isCollapsed: false, childCount: split.recents.count, groupColor: nil
@@ -129,5 +131,6 @@ nonisolated extension SidebarLayout {
             ))
             y += h + m.rowSpacing
         }
+        return sectionGapIndex
     }
 }

@@ -50,8 +50,9 @@ nonisolated struct SidebarGroupBand: Sendable {
     static func shownRow(at y: CGFloat, in layout: SidebarLayout, hidden: Set<SidebarRowKey>) -> SidebarRow? {
         guard var i = layout.lastIndex(startingAtOrBefore: y) else { return nil }
         var found: SidebarRow?
-        while i >= 0, layout.rows[i].maxY > y || layout.rows[i].height == 0 {
-            let row = layout.rows[i]
+        while i >= 0 {
+            let row = layout.resolvedRow(at: i)
+            guard row.maxY > y || row.height == 0 else { break }
             if y < row.maxY, !hidden.contains(row.key) { found = row }
             i -= 1
         }

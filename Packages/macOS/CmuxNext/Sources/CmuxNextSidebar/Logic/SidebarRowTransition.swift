@@ -36,11 +36,12 @@ nonisolated enum SidebarRowTransition {
                         reopened: Set<SidebarRowKey> = []) -> [SidebarRowKey: CGFloat] {
         var tops: [SidebarRowKey: CGFloat] = [:]
         var top: CGFloat?
-        for row in layout.rows {
-            guard other.row(for: row.key) == nil || reopened.contains(row.key) else { top = nil; continue }
-            let start = top ?? row.y
+        for index in layout.rows.indices {
+            let key = layout.rows[index].key
+            guard other.row(for: key) == nil || reopened.contains(key) else { top = nil; continue }
+            let start = top ?? layout.resolvedRow(at: index).y
             top = start
-            tops[row.key] = start
+            tops[key] = start
         }
         return tops
     }

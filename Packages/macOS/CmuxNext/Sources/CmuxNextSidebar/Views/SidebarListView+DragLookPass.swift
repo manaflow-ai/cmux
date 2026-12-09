@@ -21,7 +21,7 @@ extension SidebarListViewComponents {
         var rows = Set(rowViews.keys.compactMap { layout.position(of: $0) })
         if !realize.isNull {
             var i = layout.lastIndex(startingAtOrBefore: realize.minY) ?? 0
-            while i < layout.rows.count, layout.rows[i].y < realize.maxY {
+            while i < layout.rows.count, layout.resolvedRow(at: i).y < realize.maxY {
                 // A hidden row that has a view is in `rows` already. One with no view gets none in a look (it is
                 // under the card until the drop, whose reload draws it) and has nothing to move.
                 if !suppressed.contains(layout.rows[i].key) { rows.insert(i) }
