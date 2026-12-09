@@ -57,17 +57,15 @@ extension SSHChatMoveStrings {
               let flag = plan.args.firstIndex(of: "--machine"), flag + 1 < plan.args.count, let session = chat.session
         else { return await fallback() }
         let machine = plan.args[flag + 1]
-        func state(_ data: Data) -> (state: String, reason: String?) {
-            let row = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            return (row?["state"] as? String ?? "", row?["reason"] as? String)
-        }
+        let rules = CloudMoveTargetRules()
         do {
-            let placed = state(try await call("_acpmux/place_set", ["sessionId": session, "confirm": true,
+            let placed = await rules.placeRow(try await call("_acpmux/place_set", ["sessionId": session, "confirm": true,
                                                                     "place": ["mode": "machine", "machine": machine] as [String: any Sendable]]))
             if placed.state == "refused" { return .failed(placed.reason ?? failed) }
             for _ in 0 ..< 1800 {
-                let now = state(try await call("_acpmux/place_get", ["sessionId": session]))
+                let now = await rules.placeRow(try await call("_acpmux/place_get", ["sessionId": session]))
                 if now.state == "moving" || now.state == "afterTurn" {
+                    // wakeup-allow: polls only while a move the person started is under way, and stops when it lands or fails (at most 15 min)
                     try await Task.sleep(for: .milliseconds(500))
                     continue
                 }

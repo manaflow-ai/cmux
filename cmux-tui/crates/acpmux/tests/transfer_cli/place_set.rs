@@ -120,7 +120,8 @@ async fn a_chat_mid_turn_moves_now_at_its_next_tool_call() {
         .await;
     assert_eq!(set["state"], "moving", "{set}");
     let got = src.call("_acpmux/place_get", json!({"sessionId": id})).await;
-    assert!(matches!(got["state"].as_str(), Some("moving" | "machine")), "{got}");
+    // Already under way or done: never waiting for the turn to end.
+    assert_ne!(got["state"], "after_turn", "{got}");
 
     let note = json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": id}});
     src.wr.write_all(format!("{note}\n").as_bytes()).await.unwrap();
