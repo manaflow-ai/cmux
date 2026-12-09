@@ -104,8 +104,6 @@ public final class AgentPaneView: NSView {
     var runsOnOtherInstall = false
     /// "Remote approvals are off" (cx-0q7o), and the restart the chat's machine offers.
     var remoteApprovalsNotice: AgentPaneNotice?
-    /// "The Cloud chat ended" on a Mac tab whose Cloud chat went (``showCloudChatEnded(machine:promptBack:)``, cmux#55066).
-    var cloudChatEndedNotice: AgentPaneNotice?
     /// A credential refusal for this chat, with the Settings action supplied by the app.
     var modelConnectionNotice: AgentPaneNotice?
     var remoteApprovals: AgentPaneRemoteApprovals?
@@ -387,7 +385,6 @@ public final class AgentPaneView: NSView {
             inputReadiness.attach(legacyWebView)
         }
         flickerLog?.watchWindows()
-        if let ended = model.seed?.cloudChatEnded { showCloudChatEnded(machine: ended.machine, promptBack: ended.promptBack) }
         if let page {
             attachPage(page)
         } else if let legacyWebView = madeOwnWebView {
@@ -564,7 +561,7 @@ public final class AgentPaneView: NSView {
         } else { webView.frame = shown }
         placeChromiumMove(at: frame)
         ground.place(in: frame, of: self)
-        if loadingView.superview === self { loadingView.frame = topBar.contentFrame(in: bounds) }
+        if loadingView.superview === self { loadingView.frame = AgentPaneTabRow.belowTabRowFrame(topBar.contentFrame(in: bounds), in: bounds, cover: tabRowCoverHeight, isFlipped: isFlipped) }
         layOutDocumentCover(frame)
         layoutSessionInfo()
         layoutHostGlass()
@@ -576,7 +573,7 @@ public final class AgentPaneView: NSView {
     public let renderRate: AgentPaneRenderRate
     /// The display's refresh rate when the pane has no window screen to ask
     /// (tests set it).
-    var displayFramesPerSecond: () -> Int = { NSScreen.main?.maximumFramesPerSecond ?? 60 }
+    var displayFramesPerSecond: () -> Int = { WindowlessScreen { $0.maximumFramesPerSecond }.value ?? 60 }
 
     /// The re-apply of the last rate change, while it runs.
     var rateReapply: Task<Void, Never>?
@@ -625,14 +622,6 @@ public final class AgentPaneView: NSView {
         DictationMicrophone.shared.stopListening()
     }
 
-    /// This page carries a Cloud chat started from it, in place (``AgentPaneModel/rehome(onto:seed:)``): its
-    /// socket closes, and the page's own reconnect (the React tree stays mounted, its transcript, composer and
-    /// scroll with it) asks `host`, which starts the chat there from `seed`. One page from Enter to the end.
-    public func rehome(onto host: any AgentPaneHostProviding, seed: AgentPaneSeedSource?) {
-        model.rehome(onto: host, seed: seed)
-        if let connection = model.transport.connection { model.transport.close(connection: connection) }
-    }
-
     /// Stops the page (and its WebSocket) for good; call when the tab closes.
     public func close() {
         model.pageClosed = true // it leaves the live pages (``AgentPageLiveness``)
@@ -644,6 +633,7 @@ public final class AgentPaneView: NSView {
         personReload?.cancel()
         personReload = nil
         dismissProjectPalette()
+        model.modalHost.dismissActiveConfirmation()
         popupHostStorage?.hide()
         rateReapply?.cancel()
         motionObservation?.cancel()
@@ -663,8 +653,6 @@ public final class AgentPaneView: NSView {
         reduceMotionOverrideObserver = nil
         dictation.close()
         model.readAloud?.stop(owner: model)
-        // A Cloud start's question in this pane can no longer be answered: its start goes on without one.
-        model.cloudAsks.endAll()
         model.shell.terminateAll()
         if let gestureMonitor { NSEvent.removeMonitor(gestureMonitor) }
         gestureMonitor = nil
@@ -713,6 +701,7 @@ public final class AgentPaneView: NSView {
         dismissProjectPalette()
         toolbarMenuPresenter.dismiss()
         popupHostStorage?.dismiss()
+        model.modalHost.dismissActiveConfirmation()
         // Hidden, itself or an ancestor (a workspace switch): toasts stop avoiding its composer.
         toastAvoidanceMoved()
     }
@@ -732,9 +721,9 @@ public final class AgentPaneView: NSView {
         themeFollower.rebind(); if superview != nil { applyTheme() }; redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
         // Left the drawn keep by any path (a pane took it back, the closed-tab retirer moved it): no longer away.
         if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
-        // Parked off screen or back in a pane, in the same window (no window move tells the probe): the socket
-        // hears whether anyone sees it (``AgentPaneFramePacer/parkedAway(_:)``).
-        transportPacer?.visibilityChanged()
+        // Parked or back in a pane, in the same window (no window move tells the probe or the page): the socket hears whether anyone sees it
+        // (``AgentPaneFramePacer/parkedAway(_:)``), Chromium whether it shows (a drawn-away chat must not stay hidden).
+        transportPacer?.visibilityChanged(); if let page { PageWebView.syncChromiumVisibility(in: page) }
         onNativeToolOwnerChange?()
     }
 
@@ -750,6 +739,7 @@ public final class AgentPaneView: NSView {
         if window == nil {
             dictation.handle(.stop)
             dismissProjectPalette()
+            model.modalHost.dismissActiveConfirmation()
             popupHostStorage?.dismiss()
             // The rect it last told a window belongs to that window: moved into another one (even
             // at the same frame), it tells the new window afresh.
@@ -806,7 +796,7 @@ public final class AgentPaneView: NSView {
         themeFollower.rebind()
         let tokens = themeTokens
         let surface = surfaceKind
-        webKitViewIfLoaded?.underPageBackgroundColor = AgentPaneTheme.underPageColor(tokens, surface: surface).nsColor
+        webKitViewIfLoaded?.underPageBackgroundColor = tabRowCoverHeight > 0 ? .clear : AgentPaneTheme.underPageColor(tokens, surface: surface).nsColor
         ground.paint(AgentPaneTheme.pageBackground(tokens, surface: surface, backgrounds: themeScope.surfaceBackgrounds))
         themeCrashNotice(tokens)
         themeSessionInfo(tokens)

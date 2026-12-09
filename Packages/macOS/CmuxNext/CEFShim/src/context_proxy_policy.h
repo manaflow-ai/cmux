@@ -30,6 +30,10 @@ inline ContextProxyValues ContextProxyFor(int port) {
       // Chromium bypasses loopback by default; "<-loopback>" removes that,
       // so localhost goes to the proxy too. Nothing else bypasses it.
       "<-loopback>",
+      // Keep WebRTC UDP off this Mac's network interfaces: a proxied remote or
+      // Cloud browser store must not leak this Mac's IP or probe LAN/localhost
+      // UDP around the proxy.
+      "disable_non_proxied_udp",
   };
 }
 

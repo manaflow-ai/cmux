@@ -172,14 +172,29 @@ public nonisolated struct OmnibarState: Equatable, Sendable {
     /// True when focusing may show the elided URL: it differs from the full one.
     var canElide: Bool { !permanentText.isEmpty && displayText != permanentText }
 
+    /// True when the bar has focus with no typed query yet (showing zero-prefix suggestions rather than typed matches).
+    public var isZeroPrefix: Bool {
+        switch phase {
+        case .focused: true
+        case .editing: edit.userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .idle, .committing: false
+        }
+    }
+
     /// Exactly what the field must contain.
     public var fieldText: String {
         switch phase {
         case .idle: retainedText ?? displayText
         case .committing(let display): steadyText(for: display)
-        case .focused: elided ? displayText : permanentText
+        case .focused:
+            if let selected = popup.selected, popup.rows.indices.contains(selected) {
+                OmnibarRules.fillText(for: popup.rows[selected])
+            } else {
+                elided ? displayText : permanentText
+            }
         case .editing:
-            if let selected = popup.selected, selected > 0, popup.rows.indices.contains(selected) {
+            if let selected = popup.selected, popup.rows.indices.contains(selected),
+               selected > 0 || isZeroPrefix {
                 OmnibarRules.fillText(for: popup.rows[selected])
             } else {
                 edit.userText + edit.inlineCompletion
@@ -193,5 +208,5 @@ public nonisolated struct OmnibarState: Equatable, Sendable {
     }
 
     /// True when the suggestion panel is on screen.
-    public var isPopupOpen: Bool { phase == .editing && !popup.rows.isEmpty }
+    public var isPopupOpen: Bool { hasFocus && !popup.rows.isEmpty }
 }

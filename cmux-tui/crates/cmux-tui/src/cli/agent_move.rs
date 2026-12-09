@@ -20,8 +20,6 @@ use std::time::Duration;
 
 use cmux_process::Command;
 
-#[path = "agent_move_handoff.rs"]
-mod handoff;
 use super::{GlobalArgs, UsageError, chat_start::joined, wire};
 
 const MOVE_DEADLINE: Duration = Duration::from_secs(20 * 60);
@@ -204,14 +202,9 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         timings: request.options.iter().any(|option| option == "--timings"),
         yes: request.options.iter().any(|option| option == "--yes"),
     };
-    // `--to cloud|here` on the store handoff (`cmux chat move`), behind `--via handoff` or the
-    // setting `cloud.moveViaHandoff`; everything else goes on as before.
-    let via = match handoff::via_of(&request.options) {
-        Ok(via) => via,
-        Err(error) => return Some(usage(verb, &global, &error.0)),
-    };
-    if let Some(on) = handoff::place(ask.target, ask.from, ask.all_idle, via, handoff::setting_on) {
-        return Some(run_handoff(&global, &request, on, ask.dry_run));
+    // Cloud v2 first: the app verbs agent_move_cloud routes `--to cloud|here` through went with Cloud v1 (#76577).
+    if let Some(code) = super::agent_move_v2::run_if_routed(&global, &ask) {
+        return Some(code);
     }
     if let Some(code) = super::agent_move_cloud::run_if_routed(&global, &ask) {
         return Some(code);
@@ -244,32 +237,6 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         }
         Err(error) => Some(wire::print_local_error(&error, global.output, 1)),
     }
-}
-
-/// Runs `cmux move SESSION --to cloud|here` as the store handoff: `cmux chat move SESSION --on
-/// cloud|local` ([`super::chat_move::run_place`]).
-fn run_handoff(global: &GlobalArgs, request: &MoveRequest, on: &str, dry_run: bool) -> i32 {
-    let refused = request.options.iter().find_map(|option| handoff::refuses_option(option));
-    if let Some(why) = refused {
-        return wire::print_local_error(
-            &serde_json::json!({"code":"move.option_unsupported","message":why,"details":{},"retryable":false}),
-            global.output,
-            2,
-        );
-    }
-    let [session] = request.sessions.as_slice() else {
-        return wire::print_local_error(
-            &serde_json::json!({"code":"move.handoff_one_session","message":"the handoff moves one chat per command: name one SESSION (or `--via app`)","details":{},"retryable":false}),
-            global.output,
-            2,
-        );
-    };
-    if dry_run {
-        let answer = serde_json::json!({"dry_run": true, "moves": [
-            {"session": session, "path": "handoff", "on": on}]});
-        return wire::print_local_success(&answer, global.output);
-    }
-    super::chat_move::run_place(global, session.clone(), on.to_owned(), None, false)
 }
 
 /// The `acpmux` words for a request: `session move …`.

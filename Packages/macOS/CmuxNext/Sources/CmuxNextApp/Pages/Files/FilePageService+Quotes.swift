@@ -59,12 +59,15 @@ extension FilePageService {
         }
     }
 
-    /// The markdown page's annotations (`cmux.markdown.annotate`, the `cmux.markdown.annotations` stream):
-    /// its file's, with the chat that opened the file for a new one, else the chat a person messaged last (this tab's
-    /// workspace first), else this workspace's agent chat (`ChatQuoteDelivery.chat(for:services:)`, ViewerAnnotationRelay).
-    func annotationRoutes(_ provider: FilePageProvider, key: String) -> [PageRoute] {
-        guard kind == .markdown, let relay = services.agentTabs.paneShared.viewerAnnotations else { return [] }
-        return [relay.route(namespace: kind.namespace, scope: { [weak provider] in provider?.file.map { .file(path: $0.path) } },
-                            owner: { [weak provider] in provider?.file.map { .opener(path: $0.path, viewer: key) } })]
+    /// The markdown page's send dock, `cmux.markdown.send*` (``ViewerSendPageProvider``), which needs the page's
+    /// window. The page keeps its annotations until then; a send goes to the pane picked, by default the one used
+    /// last, with the chat that opened the file (else the chat a person messaged last, this tab's workspace first,
+    /// else this workspace's agent chat; `ChatQuoteDelivery.chat(for:services:)`) offered too.
+    func annotationRoutes(_ provider: FilePageProvider, key: String) -> (routes: [PageRoute], send: ViewerSendPageProvider?) {
+        guard kind == .markdown, let relay = services.agentTabs.paneShared.viewerAnnotations else { return ([], nil) }
+        let send = ViewerSendPageProvider(services: services, relay: relay, namespace: kind.namespace, key: key,
+                                          scope: { [weak provider] in provider?.file.map { .file(path: $0.path) } },
+                                          owner: { [weak provider] in provider?.file.map { .opener(path: $0.path, viewer: key) } })
+        return ([PageRoute(prefix: kind.namespace + ".send", provider: send)], send)
     }
 }

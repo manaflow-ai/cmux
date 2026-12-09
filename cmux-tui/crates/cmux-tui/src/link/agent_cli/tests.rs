@@ -180,12 +180,28 @@ fn a_target_refusing_a_bundle_file_reads_as_an_outdated_machine() {
     assert_eq!(failed.code, super::super::machine_gate::OUTDATED);
     assert_eq!(failed.side, Some("target"));
     assert!(failed.error.contains("update the machine"), "{}", failed.error);
-    // The source refusing it is not the machine's age, and any other refusal keeps its own code.
-    assert_eq!(Failed::call("source", &refused(raw)).code, "rpc_error");
-    assert_eq!(
-        Failed::call("target", &refused("transfer.path: \"x\" is not in the manifest")).code,
-        "rpc_error"
+    // The source refusing it is not the machine's age, and any other refusal keeps its own code
+    // and records which daemon side refused or dropped the call.
+    let src_refused = Failed::call("source", &refused(raw));
+    assert_eq!(src_refused.code, "rpc_error");
+    assert_eq!(src_refused.side, Some("source"));
+    let dst_refused =
+        Failed::call("target", &refused("transfer.path: \"x\" is not in the manifest"));
+    assert_eq!(dst_refused.code, "rpc_error");
+    assert_eq!(dst_refused.side, Some("target"));
+    let unavailable = Failed::call(
+        "target",
+        &CallError::Refused {
+            code: "agent_transfer.unavailable".into(),
+            message: "this daemon has no acpmux".into(),
+            details: Value::Null,
+        },
     );
+    assert_eq!(unavailable.code, "agent_transfer.unavailable");
+    assert_eq!(unavailable.side, Some("target"));
+    let lost = Failed::call("source", &CallError::Lost("closed".into()));
+    assert_eq!(lost.code, "source_unreachable");
+    assert_eq!(lost.side, Some("source"));
 }
 
 #[test]

@@ -124,13 +124,6 @@ pub(crate) fn is_dev_bundle(bundle_id: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
-/// Whether `exe` sits in a DEV build's app bundle.
-pub(crate) fn in_dev_bundle(exe: &Path) -> bool {
-    containing_app_bundle(exe)
-        .and_then(|bundle| bundle_id(&bundle))
-        .is_some_and(|id| is_dev_bundle(&id))
-}
-
 /// Whether `bundle_id` is any cmux app's (`com.cmuxterm.app[.<channel>]`).
 pub(crate) fn is_cmux_bundle(bundle_id: &str) -> bool {
     bundle_id
@@ -639,9 +632,7 @@ impl Owner {
     fn alive(&self) -> bool {
         #[cfg(unix)]
         {
-            // SAFETY: signal 0 only checks that the process exists.
-            let r = unsafe { libc::kill(self.pid as libc::pid_t, 0) };
-            if r == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+            if cmux_process::pid::gone(self.pid) {
                 return false;
             }
             match (self.start, super::owner_exit::process_start(self.pid)) {

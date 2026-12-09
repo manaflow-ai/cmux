@@ -1,3 +1,4 @@
+public import Foundation
 @preconcurrency public import Sparkle
 
 /// Opt-in background installs for hosts that never prompt (cmux-next): found updates download
@@ -243,5 +244,29 @@ extension UpdateController {
     public var prepareUpdate: (@MainActor () async -> Void)? {
         get { driver.prepareUpdate }
         set { driver.prepareUpdate = newValue }
+    }
+}
+
+/// Appcast item metadata handed to ``UpdateController/verifyUpdateItem`` before download (CMUX-2531).
+public nonisolated struct UpdateVerificationTarget: Sendable, Equatable {
+    public let version: String
+    public let fileURL: URL?
+    public let contentLength: Int?
+    public let edSignature: String?
+
+    public init(version: String, fileURL: URL?, contentLength: Int?, edSignature: String?) {
+        self.version = version
+        self.fileURL = fileURL
+        self.contentLength = contentLength
+        self.edSignature = edSignature
+    }
+}
+
+extension UpdateController {
+    /// Optional async pre-download security verifier for a found appcast item (CMUX-2531).
+    /// Returning a non-nil refusal reason dismisses the update before download or prompt.
+    public var verifyUpdateItem: (@MainActor (UpdateVerificationTarget) async -> String?)? {
+        get { driver.verifyUpdateItem }
+        set { driver.verifyUpdateItem = newValue }
     }
 }

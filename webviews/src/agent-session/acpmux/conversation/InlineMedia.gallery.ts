@@ -25,6 +25,7 @@ const PALETTE = `${ROOT}/shots/palette-before-after-together.png`;
 const CLIP = "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/49596/tool-burst-clean-send-x1.mp4";
 const AUDIO = `${ROOT}/out/notification.wav`;
 const REEL = "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/nightly-next/3969193/reel.mp4";
+const ELSEWHERE_CLIP = "https://media.example.test/recordings/login-flow.mp4";
 const MP4 = `data:video/mp4;base64,${LOGIN_TESTS_MP4}`;
 
 const svg = (markup: string) => `data:image/svg+xml;base64,${btoa(markup)}`;
@@ -76,11 +77,13 @@ const HOST: ChipHostFixture = {
     [PALETTE]: svg(sampleChart()),
   },
   media: { [VIDEO]: MP4, [VIDEO_BEFORE]: MP4, [VIDEO_AFTER]: MP4, [REEL]: MP4, [CLIP]: MP4, [AUDIO]: silentWav() },
-  // As the host answers it: raw.githubusercontent.com loads without a click (AgentPaneSafeFetch.clickFreeImageHosts).
+  // As the host answers it: raw.githubusercontent.com loads without a click (AgentPaneSafeFetch.clickFreeImageHosts),
+  // and so do a PR's clips and GitHub user attachments (AgentPaneSafeFetch.clickFreeMediaSources).
   policy: {
     outsideRoots: "confirm",
     remoteImages: "click",
     clickFreeImageHosts: ["raw.githubusercontent.com"],
+    clickFreeMediaSources: ["https://raw.githubusercontent.com/", "https://github.com/user-attachments/assets/"],
   },
 };
 
@@ -237,12 +240,36 @@ export default agentPaneEntry({
     // Leo, 2026-11-22: "is there a way we can just watch the .mp4s in the app? i want that. in-app video
     // player." and "shouldn't these, like the in-app videos, and probably gifs, be rendered in the app?"
     "video-in-sentence": {
-      note: "A PR clip's address and a local recording in a sentence stay links there; both play under the paragraph, the web one in its reserved 16:9 box with Load (images.remote = click).",
+      note: "A PR clip's address and a local recording in a sentence stay links there; both play under the paragraph, each its poster frame at its own shape, with no click (a PR clip is a click-free source).",
       chipHost: HOST,
       snapshot: reply(
         "Did the burst send get smoother?",
         `Yes: ${CLIP} is the clean send at 1x, and the local run is \`${VIDEO}\`.`,
       ),
+    },
+    // Lawrence, 2026-12-04, of a PR clip that drew as an empty card with only its site, the link and
+    // Load video: "can we handle videos better".
+    "video-link-in-sentence": {
+      note: "A subagent report's [clip](PR clip) inside a sentence: the sentence stays whole with its link, and the clip plays under it at once, its first frame as the poster.",
+      chipHost: HOST,
+      snapshot: reply(
+        "Did the column fix land?",
+        `**Shots and clip:** the PR body has a before/after table and a [clip](${CLIP}), captured on the build host. Host names are blacked out.`,
+      ),
+    },
+    "video-elsewhere": {
+      note: "A clip on any other site keeps the click (it would tell that site the chat was read): one line with its name, its site and Load video, never an empty card.",
+      chipHost: { ...HOST, media: { ...HOST.media, [ELSEWHERE_CLIP]: MP4 } },
+      snapshot: reply("Where is the recording?", `The [login flow recording](${ELSEWHERE_CLIP}) shows the fix.`),
+    },
+    "video-elsewhere-unavailable": {
+      note: "Load on a clip the host could not fetch (gone, unreachable): the same line says Unavailable, keeps the link, and Load tries again.",
+      chipHost: HOST,
+      snapshot: reply("Where is the recording?", `The [login flow recording](${ELSEWHERE_CLIP}) shows the fix.`),
+      play: async (ctx) => {
+        await ctx.click({ selector: ".cv-media.is-remote .cv-image-placeholder__load" });
+        await ctx.waitFor(() => ctx.document.querySelector(".cv-media.is-remote[data-failed]"));
+      },
     },
     "video-pair": {
       note: "A before/after pair of clips on their own lines: side by side, captioned, with Compare under them.",

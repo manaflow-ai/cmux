@@ -64,28 +64,32 @@
 }
 
 .acpmux-add-project-search:has(.acpmux-add-project-scope) {
-  gap: var(--ds-space-2);
+  /* Align the scope chip's leading glyph directly onto the rows' icon column
+     (`--add-project-list-inset + --add-project-trailing`). */
+  padding-inline-start: calc(var(--add-project-list-inset) + var(--add-project-trailing) - var(--ds-space-3));
+  gap: var(--ds-space-3);
 }
 
 .acpmux-add-project-search .acpmux-add-project-scope.ui-btn {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 40%;
-  height: calc(var(--text-caption--line-height) + 2 * var(--ds-space-2));
+  height: var(--add-project-row);
   padding-inline: var(--ds-space-3);
   gap: var(--ds-space-2);
-  border-radius: var(--ds-radius-control);
+  border-radius: var(--add-project-corner);
   font-size: var(--text-caption);
 }
 
 .acpmux-add-project-scope > :first-child {
   display: inline-flex;
   flex: none;
+  color: var(--ds-color-muted);
 }
 
 .acpmux-add-project-scope svg {
-  width: var(--ds-icon-14);
-  height: var(--ds-icon-14);
+  width: var(--add-project-icon);
+  height: var(--add-project-icon);
 }
 
 .acpmux-add-project-palette :is(.acpmux-menu-label, .acpmux-source-status, .acpmux-add-project-scope-label, .acpmux-add-project-message) {
