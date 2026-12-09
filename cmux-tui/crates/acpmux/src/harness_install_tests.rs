@@ -5,17 +5,18 @@ fn only_the_known_agents_install() {
     assert_eq!(agent("claude").unwrap().0, "Claude Code");
     assert_eq!(agent("codex").unwrap().0, "Codex");
     assert_eq!(agent("antigravity").unwrap().0, "Antigravity CLI");
+    assert_eq!(agent("kiro").unwrap().0, "Kiro");
     let err = agent("gemini").unwrap_err().to_string();
-    assert!(err.contains("installs claude, codex, antigravity, opencode, pi"), "{err}");
+    assert!(err.contains("installs claude, codex, antigravity, opencode, pi, kiro"), "{err}");
     let err = agent("aider").unwrap_err().to_string();
-    assert!(err.contains("installs claude, codex, antigravity, opencode, pi"), "{err}");
+    assert!(err.contains("installs claude, codex, antigravity, opencode, pi, kiro"), "{err}");
 }
 
 /// Every supported harness the model picker offers an Install for has one here (lifecycle audit
 /// part 1: opencode and pi had none, so `acpmux harness install` refused them).
 #[test]
 fn every_picker_harness_installs() {
-    for id in ["claude", "codex", "antigravity", "opencode", "pi"] {
+    for id in ["claude", "codex", "antigravity", "opencode", "pi", "kiro"] {
         assert!(agent(id).is_ok(), "{id}");
     }
 }
@@ -79,6 +80,9 @@ fn every_host_an_install_dials_is_listed_in_the_privacy_doc() {
         CLAUDE_INSTALLER,
         // Antigravity's installer script (200, no redirect; 2026-11-30)
         ANTIGRAVITY_INSTALLER,
+        // Kiro CLI's installer script (200, no redirect) and its release archive host
+        KIRO_INSTALLER,
+        "https://prod.download.cli.kiro.dev/stable/3.9.0/kirocli-universal-darwin.tar.gz",
         // OpenCode's installer and where it redirects (307, measured 2026-11-30)
         OPENCODE_INSTALLER,
         "https://raw.githubusercontent.com/anomalyco/opencode/refs/heads/v1/install",

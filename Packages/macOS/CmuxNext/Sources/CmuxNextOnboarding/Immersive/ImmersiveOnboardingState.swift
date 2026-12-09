@@ -104,7 +104,8 @@ public extension ImmersiveOnboardingHost {
     }
 }
 
-/// The 7 stages matching the 7 pagination dots at the bottom of the experience.
+/// Onboarding stages. Base cases preserve raw values 0...6; feature-flagged stages sit at 7...9
+/// and are spliced into `ImmersiveOnboardingState.activeStages` in their presentation order.
 public enum ImmersiveStage: Int, CaseIterable, Sendable, Identifiable {
     case splash = 0
     case tour = 1
@@ -113,6 +114,9 @@ public enum ImmersiveStage: Int, CaseIterable, Sendable, Identifiable {
     case importData = 4
     case personalize = 5
     case welcomeCard = 6
+    case mobileQR = 7
+    case pricingWall = 8
+    case cloud = 9
 
     public var id: Int { rawValue }
 
@@ -125,19 +129,9 @@ public enum ImmersiveStage: Int, CaseIterable, Sendable, Identifiable {
         case .importData: "Import"
         case .personalize: "Make Yours"
         case .welcomeCard: "Card"
-        }
-    }
-
-    public init?(name: String) {
-        switch name.lowercased() {
-        case "splash", "welcome", "0": self = .splash
-        case "tour", "1": self = .tour
-        case "agents", "2": self = .agents
-        case "permissions", "computeruse", "computer_use", "3": self = .permissions
-        case "import", "importdata", "import_data", "browser", "browsers", "history", "4": self = .importData
-        case "personalize", "makeityours", "make_it_yours", "look", "5": self = .personalize
-        case "card", "welcomecard", "welcome_card", "finale", "6": self = .welcomeCard
-        default: return nil
+        case .mobileQR: "iPhone"
+        case .pricingWall: "Plans"
+        case .cloud: "Cloud"
         }
     }
 }
@@ -172,29 +166,14 @@ public enum TourBeat: Int, CaseIterable, Sendable, Identifiable {
     }
 }
 
-/// Server-backed feature flags exposed to the immersive onboarding UI (`cmux.onboarding.state`).
-public nonisolated struct OnboardingFeatureFlags: Equatable, Sendable, Encodable {
-    /// Shows the Pricing Wall after Make cmux yours.
-    public var pricingWall: Bool
-    /// Shows the iOS QR screen (TestFlight) after Computer Use.
-    public var mobileQR: Bool
-    /// Shows the cmux Cloud onboarding flow.
-    public var cloud: Bool
-
-    public init(pricingWall: Bool = false, mobileQR: Bool = false, cloud: Bool = false) {
-        self.pricingWall = pricingWall
-        self.mobileQR = mobileQR
-        self.cloud = cloud
-    }
-}
-
-/// Observable state machine driving all 6 stages, real models, gated interactive steps, audio cues,
+/// Observable state machine driving all onboarding stages, real models, gated interactive steps, audio cues,
 /// and the quick-iteration Dev HUD.
 @MainActor
 @Observable
 public final class ImmersiveOnboardingState {
     public var stage: ImmersiveStage = .splash
     public var featureFlags = OnboardingFeatureFlags()
+    public var isSignedInToCmux = false
     public var tourBeat: TourBeat = .chat
     public var isExpandingFromSplash = false
     /// Flips true only once the REAL 3-pane `webapp` showcase window has laid out and painted
@@ -266,6 +245,10 @@ public final class ImmersiveOnboardingState {
     @ObservationIgnored public var onRunCalculatorDemo: (() async -> Bool)?
     @ObservationIgnored public var onScrubSplashTransition: ((Bool, Bool, Double, Double, Double, Int) -> Void)?
     @ObservationIgnored public var onRequestClose: ((Bool) -> Void)?
+    @ObservationIgnored public var onRefreshFeatureFlags: (@MainActor () -> Void)?
+    @ObservationIgnored public var onRecordFeatureFlagExposure: (@MainActor (ImmersiveStage) -> Void)?
+    @ObservationIgnored public var onOpenBilling: (@MainActor (String?) -> Void)?
+    @ObservationIgnored public var onSignInToCmux: (@MainActor () -> Void)?; @ObservationIgnored public var onTrackAnalyticsEvent: (@MainActor (String, [String: String]) -> Void)?
 
     @ObservationIgnored private var tourTask: Task<Void, Never>?
     @ObservationIgnored private var splashPreviewTask: Task<Void, Never>?
@@ -433,6 +416,7 @@ public final class ImmersiveOnboardingState {
             }
         }
 
+        recordStageTransition(to: stage, isStart: true)
         onStageChange?(stage, tourBeat)
     }
 
@@ -566,7 +550,7 @@ public final class ImmersiveOnboardingState {
         tourStatusHint = nil
         nudgeMessage = nil
         sound.play(.tourBeat1)
-        onStageChange?(.tour, .chat)
+        recordStageTransition(to: .tour, isStart: false); onStageChange?(.tour, .chat)
 
         expansionTask = Task { [weak self] in
             guard let self else { return }
@@ -645,7 +629,9 @@ public final class ImmersiveOnboardingState {
     public func goTo(stage target: ImmersiveStage, beat: TourBeat? = nil, playSound: Bool = true) {
         guard classicImport.phase != .importing else { return }
         if target != .splash { ensureDeferredModelsStarted() }
-        let movingForward = target.rawValue >= stage.rawValue
+        let currentPos = Self.presentationIndex(of: stage)
+        let targetPos = Self.presentationIndex(of: target)
+        let movingForward = targetPos >= currentPos
         let wasTour = (stage == .tour)
         expansionTask?.cancel(); expansionTask = nil
         tourTask?.cancel(); tourTask = nil
@@ -703,6 +689,7 @@ public final class ImmersiveOnboardingState {
             splashPreviewTask = nil
         }
 
+        recordStageTransition(to: target, isStart: false)
         onStageChange?(stage, tourBeat)
     }
 
@@ -749,11 +736,7 @@ public final class ImmersiveOnboardingState {
                 return
             }
         }
-        if let next = ImmersiveStage(rawValue: stage.rawValue + 1) {
-            goTo(stage: next)
-        } else {
-            finish(completed: true)
-        }
+        goToNextStage()
     }
 
     /// True when the current Tour beat's primary `Continue` / `Next` button is visible and ready
@@ -821,7 +804,7 @@ public final class ImmersiveOnboardingState {
                 return
             }
         }
-        if let prev = ImmersiveStage(rawValue: stage.rawValue - 1) {
+        if let prev = previousActiveStage(before: stage) {
             goTo(stage: prev)
         }
     }
@@ -940,7 +923,7 @@ public final class ImmersiveOnboardingState {
         expansionTask?.cancel(); expansionTask = nil
         tourTask?.cancel(); tourTask = nil
         if completed { sound.play(.finale) }
-        onRequestClose?(completed)
+        recordFinish(completed: completed); onRequestClose?(completed)
     }
 
     private func runCurrentTourBeat(playEntrySound: Bool = true) {

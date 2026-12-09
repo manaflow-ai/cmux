@@ -93,9 +93,9 @@ jobs:
     if: github.event_name != 'pull_request'
     name: PagedList under load (iPhone simulator)
     # No secret in this job: the lab's mock data drives the list.
-    # CI v2 (RFD 0106 steps 8/9): the job names only what it needs, one simulator, 6 cores and 16 GiB, and its
-    # own per-run label; the CI controller grants an owned Mac with that much free a one-job runner carrying it.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g"]', github.run_id, github.run_attempt)) }}
+    # Request one simulator, 6 cores and 16 GiB on a Mac with the Xcode required by Select Xcode.
+    # A simulator slot alone can still be on a host with only Xcode 26.6.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g","xcode-27.2"]') }}
     timeout-minutes: 150
     steps:
       - name: Checkout
@@ -105,13 +105,25 @@ jobs:
           persist-credentials: false
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
-      # The step builds CmuxMobileLinkFFI.xcframework itself when no cache has it.
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
+      - name: Enable the iOS FFI cache
+        # The simulator driver otherwise skips the FFI cache on GitHub runners. Give it a
+        # root so either suite can restore the input-matched framework from the shared seed.
+        run: printf 'CMUX_CI_CACHE_DIR=%s\n' "${CMUX_CI_CACHE_DIR:-$RUNNER_TEMP/cmux-ci-cache}" >> "$GITHUB_ENV"
+      # The pinned XcodeGen, never `brew install`: fleet Macs run CI as separate users, and a job's user may not own
+      # /opt/homebrew ("Permission denied ... homebrew/locks" failed this step on such a user, 2026-12-09).
+      # scripts/ci/fetch-xcodegen.sh takes the fleet tools copy or this user's cached, sha256-checked download;
+      # the pin equals scripts/ci/cmux-next-ios-sim.sh's and first-user-journey-ios.yml's.
       - name: Install xcodegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XCODEGEN_VERSION: 2.46.0
+          XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
         run: |
           set -euo pipefail
-          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen="$(bash scripts/ci/fetch-xcodegen.sh "$XCODEGEN_VERSION" "$XCODEGEN_SHA256" "$RUNNER_TEMP/xcodegen")"
+          dirname "$xcodegen" >> "$GITHUB_PATH"
           xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
       # One phone, so runs compare: iPhone 17 Pro on the newest runtime that has it (a host's newest
       # runtime is not always one with the phone: iOS 27.2's iPhone19,4 runtime lists only the

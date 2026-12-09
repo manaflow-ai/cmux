@@ -11,7 +11,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { reducedMotion } from "../threadMinimap/scrollMotion";
-import { DragReorderHaptics } from "../../../ui/dragReorderHaptics";
 
 /// How far the pointer moves before a press becomes a drag; less is a click (open, remove).
 export const DRAG_SLOP_PX = 4;
@@ -208,8 +207,6 @@ export function useStripReorder(
           pointer: number;
           moved: boolean;
           dragged: boolean;
-          // The trackpad tick each time the chips slide aside for a new place (ui/dragReorderHaptics.ts).
-          haptics: DragReorderHaptics<number>;
         }
       | undefined;
     const canReorder = () => Boolean(live.current.onReorder) && live.current.ids.length > 1;
@@ -249,7 +246,6 @@ export function useStripReorder(
         pointer: event.pointerId,
         moved: false,
         dragged: false,
-        haptics: new DragReorderHaptics<number>(),
       };
     };
     const move = (event: PointerEvent) => {
@@ -294,14 +290,12 @@ export function useStripReorder(
         const left = chip ? chip.getBoundingClientRect().left : press.x;
         ride.current = { id: press.id, pointerX: event.clientX, grab: press.x - left };
         setDragging(press.id);
-        press.haptics.update(live.current.ids.indexOf(press.id)); // the lift's own place: quiet
       }
       const drag = ride.current;
       if (drag) drag.pointerX = event.clientX;
       const { ids: order, onReorder: reorder } = live.current;
       const rtl = getComputedStyle(strip).direction === "rtl";
       const index = dropIndex(event.clientX, centers(press.id), rtl);
-      press.haptics.update(index);
       if (order.indexOf(press.id) !== index && reorder) {
         // Where every chip sits before the move, so the re-laid strip slides them from there.
         before.current = slotLefts(chipsById(strip, order));

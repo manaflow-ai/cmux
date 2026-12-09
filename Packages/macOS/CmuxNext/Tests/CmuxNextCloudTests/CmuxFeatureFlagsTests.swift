@@ -136,4 +136,115 @@ struct CmuxFeatureFlagsTests {
         #expect(exposures?.first?["key"] as? String == pricingKey)
         cont.finish()
     }
+
+    @Test func liveToggleNotifiesObserversAndFlipsBackAndForth() async {
+        let defaults = freshDefaults()
+        let pricingKey = CmuxFeatureFlag.onboardingPricingWall.key
+        let qrKey = CmuxFeatureFlag.onboardingMobileQR.key
+        let cloudKey = CmuxFeatureFlag.onboardingCloud.key
+        let remoteOn = Mutex<Bool>(false)
+        let transport = CmuxFeatureFlagsTransport { req in
+            let on = remoteOn.withLock { $0 }
+            let json = """
+            {
+              "env": "production",
+              "etag": "\\"\(on ? "rev2" : "rev3")\\"",
+              "evaluatedAt": "2026-12-08T05:00:00Z",
+              "ttlSeconds": 300,
+              "flags": {
+                "\(pricingKey)": { "key": "\(pricingKey)", "value": \(on), "reason": "fallthrough", "revision": \(on ? 2 : 3) },
+                "\(qrKey)": { "key": "\(qrKey)", "value": \(on), "reason": "fallthrough", "revision": \(on ? 2 : 3) },
+                "\(cloudKey)": { "key": "\(cloudKey)", "value": \(on), "reason": "fallthrough", "revision": \(on ? 2 : 3) }
+              }
+            }
+            """
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(json.utf8), resp)
+        }
+        let store = CmuxFeatureFlagsStore(
+            apiBaseURL: { URL(string: "https://cloud-api.cmux.dev") },
+            telemetryAllowed: { false },
+            channel: "nightly",
+            appVersion: "2.0.0",
+            defaults: defaults,
+            environment: [:],
+            transport: transport
+        )
+        var updates = 0
+        let unsub = store.observeUpdates { updates += 1 }
+        defer { unsub() }
+
+        #expect(await store.refresh())
+        #expect(store.peekBool(.onboardingPricingWall) == false)
+        #expect(updates == 1)
+
+        remoteOn.withLock { $0 = true }
+        #expect(await store.refresh())
+        #expect(store.peekBool(.onboardingPricingWall) == true)
+        #expect(store.peekBool(.onboardingMobileQR) == true)
+        #expect(store.peekBool(.onboardingCloud) == true)
+        #expect(updates == 2)
+
+        remoteOn.withLock { $0 = false }
+        #expect(await store.refresh())
+        #expect(store.peekBool(.onboardingPricingWall) == false)
+        #expect(store.peekBool(.onboardingMobileQR) == false)
+        #expect(store.peekBool(.onboardingCloud) == false)
+        #expect(updates == 3)
+    }
+
+    @Test func productEventsAndExposuresCarrySentryCorrelationAndBearerToken() async throws {
+        let defaults = freshDefaults()
+        let pricingKey = CmuxFeatureFlag.onboardingPricingWall.key
+        let (stream, cont) = AsyncStream<URLRequest>.makeStream()
+        let transport = CmuxFeatureFlagsTransport { req in
+            if req.url?.path == "/v1/flags/evaluate" {
+                let json = """
+                {
+                  "env": "production",
+                  "etag": "\\"e9\\"",
+                  "evaluatedAt": "2026-12-08T12:00:00Z",
+                  "ttlSeconds": 300,
+                  "flags": {
+                    "\(pricingKey)": { "key": "\(pricingKey)", "value": true, "reason": "rule_match", "revision": 5 }
+                  }
+                }
+                """
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (Data(json.utf8), resp)
+            }
+            cont.yield(req)
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 202, httpVersion: nil, headerFields: nil)!
+            return (Data("{\"accepted\":1}".utf8), resp)
+        }
+        let store = CmuxFeatureFlagsStore(
+            apiBaseURL: { URL(string: "https://cloud-api.cmux.dev") },
+            accessToken: { "tok_verified_123" },
+            telemetryAllowed: { true },
+            crashInstallID: "11111111-2222-3333-4444-555555555555",
+            commit: "abcdef0123456789deadbeef",
+            channel: "nightly",
+            appVersion: "2.0.0",
+            defaults: defaults,
+            environment: [:],
+            transport: transport
+        )
+
+        #expect(await store.refresh())
+        #expect(store.effectiveBooleanFlags().map(\.key) == [pricingKey])
+        store.trackEvent(CmuxFlagAnalyticsEvent.onboardingStageViewed.rawValue, properties: ["stage": "pricing_wall", "active_stage_count": "8"])
+
+        var iter = stream.makeAsyncIterator()
+        let req = try #require(await iter.next())
+        #expect(req.url?.path == "/v1/flags/events")
+        #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer tok_verified_123")
+        let body = try #require(try JSONSerialization.jsonObject(with: req.httpBody!) as? [String: Any])
+        #expect(body["crashInstallId"] as? String == "11111111-2222-3333-4444-555555555555")
+        #expect(body["commit"] as? String == "abcdef012345")
+        let flags = try #require(body["flags"] as? [String: Any])
+        #expect(flags[pricingKey] as? Bool == true)
+        let events = try #require(body["events"] as? [[String: Any]])
+        #expect(events.first?["event"] as? String == "onboarding_stage_viewed")
+        cont.finish()
+    }
 }

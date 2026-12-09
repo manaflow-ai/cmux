@@ -466,7 +466,7 @@ export class Bridge {
     const kept = keptHarnesses(this.o.statePath, this.o.baseUrl);
     let live: HarnessInfo[];
     try {
-      live = await this.t.span("harnesses", () => this.client.harnesses());
+      live = await this.t.span("harnesses", () => this.client.harnesses(undefined, this.defaultSize()));
     } catch (e) {
       this.log(`harnesses: ${(e as Error).message}`);
       return otherwise ?? kept;

@@ -5,7 +5,7 @@ import type { CategoryCard } from "./categories";
 import rawLayout from "./phase1Layout.json";
 
 export type Phase1LeadWidget = "updateHero" | "textSize" | "backgroundShelf";
-export type Phase1CustomRowKey = "general.storage" | "general.resetAll" | "updates.changelog";
+export type Phase1CustomRowKey = "general.storage" | "general.resetAll" | "updates.changelog" | "keyboard.shortcuts";
 
 export type Phase1ConditionalSpec = {
   parent: string;
@@ -45,10 +45,26 @@ export const PHASE1_CUSTOM_ROW_KEYS: ReadonlySet<string> = new Set<Phase1CustomR
   "general.storage",
   "general.resetAll",
   "updates.changelog",
+  "keyboard.shortcuts",
 ]);
 
 export function isPhase1CustomRowKey(key: string): key is Phase1CustomRowKey {
   return PHASE1_CUSTOM_ROW_KEYS.has(key);
+}
+
+const customRowSections: Record<string, string> = {};
+for (const [pageId, page] of Object.entries(PHASE1_LAYOUT.pages)) {
+  for (const section of page.sections) {
+    for (const row of section.rows) {
+      if (isPhase1CustomRowKey(row.key)) {
+        customRowSections[row.key] = pageId;
+      }
+    }
+  }
+}
+
+export function phase1CustomRowSection(key: string): string | null {
+  return customRowSections[key] ?? null;
 }
 
 export type Phase1SectionSpec = {
@@ -75,6 +91,22 @@ for (const [pageId, page] of Object.entries(PHASE1_LAYOUT.pages)) {
       if (row.summary) summariesMap[row.key] = row.summary;
     }
   }
+}
+
+const CHIEF_SUMMARIES: Readonly<Record<string, string>> = {
+  "home.chiefBubbleStyle": "Choose iMessage or theme colors for Chief chat bubbles.",
+  "home.feedInChief": "Include workspace activity updates inside Chief chat.",
+  "home.bubbleColors.sent": "Background color for messages you send to the Chief.",
+  "home.bubbleColors.sentText": "Text color for messages you send to the Chief.",
+  "home.bubbleColors.received": "Background color for the Chief's reply bubbles.",
+  "home.bubbleColors.receivedText": "Text color for the Chief's reply bubbles.",
+  "chief.permissionMode": "Set what the Chief may run without asking for approval.",
+  "chief.reactionsCanWake": "Let emoji reactions on messages trigger a Chief reply.",
+  "chief.autoRouteSubagents": "Automatically pick the best agent for delegated tasks.",
+};
+
+for (const [key, summary] of Object.entries(CHIEF_SUMMARIES)) {
+  if (!summariesMap[key]) summariesMap[key] = summary;
 }
 
 export const PHASE1_PAGES: Readonly<Record<string, readonly Phase1SectionSpec[]>> = pagesMap;
@@ -106,7 +138,7 @@ export const PHASE1_CARDS: Readonly<
     trail: ["agentCustomization", "agentSkills", "agentTools", "worktreeSetup"],
     actions: [],
   },
-  cloud: { lead: ["cloudModels", "environmentVault", "cloudCompute"], trail: [], actions: [] },
+  cloud: { lead: ["cloudModels"], trail: ["cloudCompute"], actions: [] },
   projects: { lead: ["cloudEnvironments"], trail: [], actions: [] },
   computerUse: { lead: ["computerUse"], trail: [], actions: [] },
   models: { lead: ["models"], trail: [], actions: [] },

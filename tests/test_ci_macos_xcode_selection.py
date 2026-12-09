@@ -80,7 +80,7 @@ EXEMPT = {
         "as the nightly and release callers always have; pinning it would "
         "change published artifacts",
     ("relay-publish-npm.yml", "smoke"): "npm package smoke test; no Xcode",
-    ("stable-next.yml", "perf-budgets"):
+    ("stable-next.yml", "perf-budgets-fleet"):
         "only submits the perf budgets to the build fleet (cmux-ci run, exclusive measure step); "
         "builds nothing here",
     ("stable-next.yml", "smoke-27"): "launches the signed cmux NEXT Stable DMG; builds nothing, no Xcode",
