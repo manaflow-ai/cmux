@@ -145,7 +145,14 @@ if [ ! -x "$cargo_bin/rustup" ]; then
   # A system rustc/cargo on PATH makes rustup-init refuse ("cannot install while Rust is installed"); skip that check.
   RUSTUP_INIT_SKIP_PATH_CHECK=yes "$CI_TOOLS/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path
 fi
-"$cargo_bin/rustup" toolchain install 1.94.0 --profile minimal --component clippy,rustfmt
+rust_version=1.94.0
+# Use a complete pinned toolchain on a warm runner without syncing the release channel.
+# Disable the probe's implicit installation so a cold runner still takes the minimal install below.
+if ! components="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$rust_version" --installed 2>/dev/null)" \
+  || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$components" \
+  || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$components"; then
+  "$cargo_bin/rustup" toolchain install "$rust_version" --profile minimal --component clippy,rustfmt
+fi
 mkdir -p "$CI_TOOLS/bin"
 for tool in rustup cargo rustc rustdoc rustfmt cargo-fmt cargo-clippy clippy-driver; do
   ln -sf "$cargo_bin/$tool" "$CI_TOOLS/bin/$tool"
@@ -324,8 +331,13 @@ run = "python3 scripts/cmux-next/check-linux-export-sources.py"
 # pull request red until cmux 6b9c53cd declared them. CI only warned (ci-guards.yml --advisory). This fails the pull
 # request that adds such a name, a runs-on variable or single-host label, judging only what the change adds against
 # its base (HEAD^1 of the merge commit). Offline, a few seconds.
+# land_gate (2026-12-06): a landing head ran only ci-workflow-shape-guards' --advisory scan, which warns, so #75617
+# (CMUX_TUI_NIGHTLY_RUNNER, CMUX_TUI_PUBLISH_RUNNER) and the CI_OVERFLOW_LINUX_L/_XL workflows merged undeclared and
+# the build-fleet runner label policy test went red on 83 feat-cmux-next runs-on lines. The controller's land-gates
+# check now runs this strict scan too.
 [step.runs-on-fallbacks-declared]
 job = "linux"
+land_gate = true
 timeout = 180
 title = "New runs-on names declare a fallback"
 about = "a runs-on variable, single-host label, nightly label or nightly picker output this change adds is declared in .github/single-host-fallbacks.json"
@@ -566,6 +578,7 @@ inputs = [
   "tests/test_ci_linux_single_size.py",
   "tests/test_ci_no_single_size_pins.py",
   "tests/test_ci_workflow_file_size.py",
+  "scripts/ci/new_red_only.sh",
 ]
 run = '''
 # At once: each reads the whole workflow tree (about 20 s alone); one after another they took 2.5 min.
@@ -580,8 +593,16 @@ done
 python3 scripts/cmux-next/check-single-host-fallbacks.py --advisory > "$CI_TOOLS/shape-fallbacks.log" 2>&1 &
 pids+=("$!:fallbacks")
 status=0
+# A red guard runs again through new_red_only.sh, one at a time: it fails only on a red the base lacks, the same base
+# comparison python-tests-reading-changes makes, so a base red never blocks an unrelated pull request (12-08: the
+# no_shallow_dev_fetch red at base 6dc02c050769 failed every .github change's land gates).
 for p in "${pids[@]}"; do
-  if ! wait "${p%%:*}"; then status=1; echo "::error title=workflow shape guard red::${p#*:}"; cat "$CI_TOOLS/shape-${p#*:}.log"; fi
+  t="${p#*:}"
+  wait "${p%%:*}" && continue
+  if [[ "$t" == fallbacks ]]; then
+    status=1; echo "::error title=workflow shape guard red::$t"; cat "$CI_TOOLS/shape-$t.log"; continue
+  fi
+  scripts/ci/new_red_only.sh "workflow shape guard $t" -- python3 "tests/test_ci_$t.py" || status=1
 done
 exit "$status"
 '''
@@ -724,6 +745,7 @@ inputs = [
   "tests/test_outbound_hosts.py",
   "tests/test_network_allowlist.py",
   "tests/test_egress_gate.py",
+  "tests/allowlist_json.py",
   "tests/test_egress_seeded.py",
   "tests/test_classic_cloud_routes.py",
   "scripts/ci/egress_scan_guards.sh",
@@ -928,6 +950,7 @@ inputs = [
   "scripts/cmux-next/test-shim-file-dialog-cpp.sh",
   "scripts/cmux-next/test-shim-helper-signals-cpp.sh",
   "scripts/cmux-next/test-shim-webstore-cpp.sh",
+  "scripts/cmux-next/test-shim-cookie-import-cpp.sh",
   "scripts/cmux-next/test-shim-frame-identifier-cpp.sh",
   "scripts/cmux-next/lib/cxx.sh",
   "tests/test_cmux_next_shim_cpp_linux.py",
@@ -952,6 +975,7 @@ rc=0
 ./scripts/cmux-next/test-shim-file-dialog-cpp.sh || rc=1
 ./scripts/cmux-next/test-shim-helper-signals-cpp.sh || rc=1
 ./scripts/cmux-next/test-shim-webstore-cpp.sh || rc=1
+./scripts/cmux-next/test-shim-cookie-import-cpp.sh || rc=1
 ./scripts/cmux-next/test-shim-frame-identifier-cpp.sh || rc=1
 exit "$rc"
 '''
@@ -3709,9 +3733,9 @@ inputs = [
   "cmux-tui/crates/acpmux/src/hub/workflow_activity/*",
   "cmux-tui/crates/acpmux/src/hub/worktree_care/*",
   "cmux-tui/crates/acpmux/src/hypervisor/*",
-  "cmux-tui/crates/acpmux/src/linux_sandbox/*",
-  "cmux-tui/crates/acpmux/src/linux_sandbox/bwrap/*",
-  "cmux-tui/crates/acpmux/src/linux_sandbox/supervisor/*",
+  "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/*",
+  "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/bwrap/*",
+  "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/supervisor/*",
   "cmux-tui/crates/acpmux/src/live_models/*",
   "cmux-tui/crates/acpmux/src/login_env/*",
   "cmux-tui/crates/acpmux/src/mcp_pool/*",
@@ -3763,6 +3787,7 @@ inputs = [
   "cmux-tui/crates/acpmux/tests/auto_journey/*",
   "cmux-tui/crates/acpmux/tests/auto_machine/*",
   "cmux-tui/crates/acpmux/tests/auto_session/*",
+  "cmux-tui/crates/acpmux/tests/deny_tests/*",
   "cmux-tui/crates/acpmux/tests/durable_agents/*",
   "cmux-tui/crates/acpmux/tests/durable_watch_lifecycle/*",
   "cmux-tui/crates/acpmux/tests/fixtures/*",
@@ -3782,6 +3807,7 @@ inputs = [
   "cmux-tui/crates/acpmux/tests/peer_integration/*",
   "cmux-tui/crates/acpmux/tests/request_stack/*",
   "cmux-tui/crates/acpmux/tests/sim/*",
+  "cmux-tui/crates/acpmux/tests/stand_in_tests/*",
   "cmux-tui/crates/acpmux/tests/support/*",
   "cmux-tui/crates/acpmux/tests/transfer_cli/*",
   "cmux-tui/crates/acpmux/tests/windows_daemon/*",
@@ -4008,6 +4034,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/app/skew/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/share/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/version/*",
   "cmux-tui/crates/cmux-tui/src/cli/app_commands/*",
   "cmux-tui/crates/cmux-tui/src/cli/app_focus/*",

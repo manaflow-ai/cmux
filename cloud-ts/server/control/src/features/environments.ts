@@ -13,7 +13,7 @@ import {
 } from "@cloud-ts/protocol/ext/env";
 import type { RepoEnsureResult, RepoThreadRequest } from "@cloud-ts/protocol/ext/repo";
 import { visibleTo } from "../control.ts";
-import { sealed, type Sealed } from "../seal.ts";
+import { type Sealed, sealed } from "../seal.ts";
 import { type ResolvedRepo, ensureOnMachine, gitCredential, note, resolveRepo, runOnMachine, sessionEnvHooks, threadRepo } from "./repos.ts";
 import { snapshotMachine } from "./snapshot-hooks.ts";
 import type { Feature, FeatureCtx, Routes } from "./types.ts";
@@ -60,6 +60,33 @@ type Build = Omit<EnvironmentBuild, "logBytes"> & { specHash: string };
 
 class BadRequest extends Error {}
 
+// Shell/runtime and cmux-internal variables that must never be overridden by an environment record
+// (mirrors cmux-platform src/server/environments/Secrets.ts).
+const UNSAFE_ENV_NAMES = new Set([
+  "PATH", "HOME", "SHELL", "ZDOTDIR", "GCONV_PATH", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_EXEC_PATH",
+  "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "IFS", "PROMPT_COMMAND", "PS4", "NODE_OPTIONS", "NODE_PATH",
+  "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONWARNINGS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
+  "JDK_JAVA_OPTIONS", "RUBYOPT", "RUBYLIB", "PERL5OPT", "PERL5LIB", "PERL5DB",
+]);
+const UNSAFE_ENV_PREFIX = /^(LD_|DYLD_|BASH_FUNC_|GIT_CONFIG_|CMUX_|ACPMUX_)/;
+const SECRET_ENV_SUFFIX = /(^|_)(API_KEY|APIKEY|TOKEN|SECRET|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD|PASSWD)$/i;
+const SECRET_EXACT_WORDS = new Set(["KEY", "KEYS", "PASS", "PRIVATE", "AUTH", "DSN", "COOKIE", "COOKIES", "SESSION", "SIGNING", "SALT", "CERT", "CERTS"]);
+const SECRET_PREFIX_WORDS = ["APIKEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "CREDENTIAL"];
+const SECRET_URL_MARKERS = ["DATABASE", "DB", "POSTGRES", "MYSQL", "REDIS", "MONGO", "AMQP"];
+
+function looksSecretEnvName(name: string): boolean {
+  const upper = name.toUpperCase();
+  if (SECRET_ENV_SUFFIX.test(upper)) return true;
+  if (upper.split("_").some((word) => SECRET_EXACT_WORDS.has(word) || SECRET_PREFIX_WORDS.some((prefix) => word.startsWith(prefix)))) return true;
+  return upper.endsWith("_URL") && SECRET_URL_MARKERS.some((marker) => upper.includes(marker));
+}
+
+function assertPlainEnvEntry(field: "env" | "setEnv", k: string, v: unknown): asserts v is string {
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) || typeof v !== "string") throw new BadRequest(`${field}.${k} must be a string with a valid name`);
+  if (UNSAFE_ENV_NAMES.has(k) || UNSAFE_ENV_PREFIX.test(k)) throw new BadRequest(`${field}.${k} is reserved`);
+  if (looksSecretEnvName(k)) throw new BadRequest(`${field}.${k} looks like a secret; store secrets in the vault instead of plain environment variables`);
+}
+
 function fnv(s: string, seed: number) {
   let h = seed;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
@@ -100,7 +127,10 @@ class Envs {
    */
   private gitTokens = new Map<string, string>();
   private tokenStore: Sealed<string>;
-  /** When CLOUD_TS_SEAL_KEY is set, environment variable values are sealed rather than stored in plain SQLite. */
+  /**
+   * Environment variable values live in memory (or AES-256-GCM sealed when CLOUD_TS_SEAL_KEY is set).
+   * They are NEVER written to plain SQLite (`env_environments.json` always stores `env: {}`).
+   */
   private envVars = new Map<string, Record<string, string>>();
   private envStore: Sealed<Record<string, string>>;
 
@@ -117,9 +147,33 @@ class Envs {
     this.envStore = sealed<Record<string, string>>(ctx, "env.vars");
   }
 
-  /** After a restart: builds that were running are over, spares whose machine is gone are forgotten, and any legacy plaintext gitToken rows are scrubbed. */
-  recover(): Promise<void> | void {
+  /** After a restart: load sealed env/tokens, scrub any legacy plaintext rows, mark interrupted builds failed, and drop orphan spares. */
+  async recover() {
     const { sql, control } = this.ctx;
+    if (this.tokenStore.on) {
+      for (const [id, tok] of await this.tokenStore.load()) this.gitTokens.set(id, tok);
+    }
+    if (this.envStore.on) {
+      for (const [id, vars] of await this.envStore.load()) this.envVars.set(id, vars);
+    }
+    for (const r of sql.all<{ id: string; json: string }>("SELECT id, json FROM env_environments")) {
+      const stored = JSON.parse(r.json) as Env;
+      const hasLegacyEnv = stored.env && Object.keys(stored.env).length > 0;
+      const hasLegacyToken = !!stored.gitToken;
+      if (hasLegacyEnv || hasLegacyToken) {
+        if (hasLegacyToken && stored.gitToken) {
+          this.gitTokens.set(r.id, stored.gitToken);
+          this.tokenStore.put(r.id, stored.gitToken);
+        }
+        if (hasLegacyEnv) {
+          const envCopy = { ...stored.env };
+          this.envVars.set(r.id, envCopy);
+          this.envStore.put(r.id, envCopy);
+        }
+        const scrubbed: Env = { ...stored, env: {}, gitToken: null };
+        sql.run("UPDATE env_environments SET json = ? WHERE id = ?", JSON.stringify(scrubbed), r.id);
+      }
+    }
     for (const r of sql.all<{ json: string }>("SELECT json FROM env_builds")) {
       const b = JSON.parse(r.json) as Build;
       if (b.status === "ready" || b.status === "failed") continue;
@@ -127,43 +181,13 @@ class Envs {
     }
     for (const r of sql.all<{ machine_id: string }>("SELECT machine_id FROM env_spares"))
       if (!control.getMachine(r.machine_id)) sql.run("DELETE FROM env_spares WHERE machine_id = ?", r.machine_id);
-    // Scrub any legacy plaintext gitToken (and env vars when sealing is enabled) stored in env_environments.
-    for (const r of sql.all<{ id: string; team_id: string | null; name: string; json: string }>("SELECT id, team_id, name, json FROM env_environments")) {
-      const e = JSON.parse(r.json) as Env;
-      let dirty = false;
-      if (e.gitToken) {
-        this.gitTokens.set(e.id, e.gitToken);
-        this.tokenStore.put(e.id, e.gitToken);
-        dirty = true;
-      }
-      let persistedEnv = e.env;
-      if (this.envStore.on && e.env && Object.keys(e.env).length > 0) {
-        this.envVars.set(e.id, e.env);
-        this.envStore.put(e.id, e.env);
-        persistedEnv = {};
-        dirty = true;
-      }
-      if (dirty) {
-        const scrubbed: Env = { ...e, env: persistedEnv, gitToken: null };
-        sql.run("INSERT OR REPLACE INTO env_environments (id, team_id, name, json) VALUES (?, ?, ?, ?)", r.id, r.team_id, r.name, JSON.stringify(scrubbed));
-      }
-    }
-    if (!this.tokenStore.on && !this.envStore.on) return;
-    return (async () => {
-      if (this.tokenStore.on) {
-        for (const [id, tok] of await this.tokenStore.load()) if (!this.gitTokens.has(id)) this.gitTokens.set(id, tok);
-      }
-      if (this.envStore.on) {
-        for (const [id, vars] of await this.envStore.load()) if (!this.envVars.has(id)) this.envVars.set(id, vars);
-      }
-    })();
   }
 
   // ---------- records ----------
 
   private hydrate(raw: Env): Env {
     const gitToken = this.gitTokens.get(raw.id) ?? null;
-    const env = this.envStore.on ? (this.envVars.get(raw.id) ?? raw.env) : raw.env;
+    const env = { ...(this.envVars.get(raw.id) ?? {}) };
     return { ...raw, env, gitToken };
   }
 
@@ -195,15 +219,16 @@ class Envs {
       this.gitTokens.delete(e.id);
       this.tokenStore.del(e.id);
     }
-    let persistedEnv = e.env;
-    if (this.envStore.on) {
-      this.envVars.set(e.id, e.env);
-      this.envStore.put(e.id, e.env);
-      // Do not write secret env values in plaintext SQLite when a sealing key is configured.
-      persistedEnv = {};
+    const envCopy = { ...e.env };
+    if (Object.keys(envCopy).length > 0) {
+      this.envVars.set(e.id, envCopy);
+      this.envStore.put(e.id, envCopy);
+    } else {
+      this.envVars.delete(e.id);
+      this.envStore.del(e.id);
     }
-    // NEVER store gitToken in plain SQLite.
-    const safe: Env = { ...e, env: persistedEnv, gitToken: null };
+    // NEVER store env values or gitToken in plain SQLite.
+    const safe: Env = { ...e, env: {}, gitToken: null };
     this.ctx.sql.run("INSERT OR REPLACE INTO env_environments (id, team_id, name, json) VALUES (?, ?, ?, ?)", e.id, e.teamId, e.name, JSON.stringify(safe));
   }
 
@@ -319,14 +344,12 @@ class Envs {
     }
     if (b.env !== undefined) {
       if (!b.env || typeof b.env !== "object" || Array.isArray(b.env)) throw new BadRequest("env must be an object of strings");
-      for (const [k, v] of Object.entries(b.env))
-        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) || typeof v !== "string") throw new BadRequest(`env.${k} must be a string with a valid name`);
+      for (const [k, v] of Object.entries(b.env)) assertPlainEnvEntry("env", k, v);
       e.env = { ...b.env };
     }
     if (b.setEnv !== undefined) {
       if (!b.setEnv || typeof b.setEnv !== "object" || Array.isArray(b.setEnv)) throw new BadRequest("setEnv must be an object of strings");
-      for (const [k, v] of Object.entries(b.setEnv))
-        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) || typeof v !== "string") throw new BadRequest(`setEnv.${k} must be a string with a valid name`);
+      for (const [k, v] of Object.entries(b.setEnv)) assertPlainEnvEntry("setEnv", k, v);
       e.env = { ...e.env, ...b.setEnv };
     }
     if (b.removeEnv !== undefined) {

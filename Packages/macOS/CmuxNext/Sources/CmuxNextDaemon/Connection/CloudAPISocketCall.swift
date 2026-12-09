@@ -31,7 +31,7 @@ public struct CloudAPISocketCall {
     /// which takes an idempotency key and answers its body in `value` (`ResourceOperation::is_mutation`).
     public static let reads: Set<String> = [
         "artifacts.read", "machine.chat_access", "owner.github_app", "owner.github_list", "owner.github_repos",
-        "owner.handoff_wait", "owner.handoffs", "owner.harness_login_copy", "owner.turns", "vm.domains",
+        "owner.handoff_wait", "owner.handoffs", "owner.harness_login_copy", "owner.turns", "runs.wait", "vm.domains",
         "vm.firewall_get", "vm.firewall_list", "vm.networks", "vm.publication_api_keys", "vm.publications",
     ]
 
