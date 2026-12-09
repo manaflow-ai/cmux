@@ -27,7 +27,10 @@ extension CEFEngine {
         guard cookies else { return }
         try await CEFRuntime.shared.start(layout: layout, trigger: "clearBrowsingData")
         try await clearCookies(profile, since: since)
-        CEFStoreBackup.forgetCookies(profileDirectory: directory.lastPathComponent, root: CEFRuntime.shared.storage.root)
+        guard since == nil else { return }
+        let (name, root) = (directory.lastPathComponent, CEFRuntime.shared.storage.root)
+        // task-owner: one-shot removal of the profile's cookie copies, off the main thread
+        Task.detached(priority: .utility) { CEFStoreBackup.forgetCookies(profileDirectory: name, root: root) }
     }
 
     /// Chromium's caches in a profile directory: what the engine can fetch or build again. They go

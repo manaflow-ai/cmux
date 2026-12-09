@@ -23,8 +23,8 @@ import Testing
         #expect(Self.copies(support).count == 2)
     }
 
-    /// A loss noticed days and several nightlies later still has its copy; a month on, the newest 3 are left. A folder
-    /// this type did not name is never removed.
+    /// A loss noticed days and several nightlies later still has its copy; a month on, the newest 3 are left, also
+    /// when no new version came. A folder this type did not name is never removed.
     @Test func copiesStayTwoWeeksAndTheNewestThreeStayLonger() throws {
         let (support, root) = try Self.support()
         defer { try? FileManager.default.removeItem(at: support) }
@@ -34,24 +34,34 @@ import Testing
         let start = Date(timeIntervalSince1970: 1_800_000_000), day: TimeInterval = 86400
         for index in 0 ..< 6 { _ = CEFStoreBackup.takeOnVersionChange(root: root, version: "n\(index)", now: start + Double(index) * day) }
         #expect(Self.copies(support).count == 6)
-        _ = CEFStoreBackup.takeOnVersionChange(root: root, version: "n6", now: start + 40 * day)
-        #expect(Self.copies(support).map { $0.components(separatedBy: "-before-")[1] } == ["n4", "n5", "n6"])
+        #expect(CEFStoreBackup.takeOnVersionChange(root: root, version: "n5", now: start + 40 * day) == .sameVersion)
+        #expect(Self.copies(support).map { $0.components(separatedBy: "-before-")[1] } == ["n3", "n4", "n5"])
         #expect(FileManager.default.fileExists(atPath: mine.path))
     }
 
-    /// A copy that cannot finish leaves no folder and no version mark: the next launch copies again.
+    /// A copy that cannot finish leaves no folder and no version mark: the next launch copies again. A folder of the
+    /// same name that is already there is never removed.
     @Test func aFailedCopyLeavesNoFolder() throws {
         let (support, root) = try Self.support()
         defer { try? FileManager.default.removeItem(at: support) }
         _ = try Self.store(root, "Profile-1", rows: [:])
+        let locked = try Self.store(root, "Profile-2", rows: [:])
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let taken = support.appending(path: "Chromium Backups/\(now.formatted(Self.stamp))-before-1/Profile-1")
-        try FileManager.default.createDirectory(at: taken, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: taken.appending(path: "Cookies").path, contents: Data())
+        let other = support.appending(path: "Chromium Backups/\(now.formatted(Self.stamp))-before-1/Profile-9")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         #expect(CEFStoreBackup.takeOnVersionChange(root: root, version: "1", now: now) == .failed)
-        #expect(Self.copies(support).isEmpty)
-        #expect(CEFStoreBackup.takeOnVersionChange(root: root, version: "1", now: now + 1) != .sameVersion)
-        #expect(Self.copies(support).count == 1)
+        #expect(FileManager.default.fileExists(atPath: other.path))
+        try FileManager.default.removeItem(at: other.deletingLastPathComponent())
+        // An unreadable store file fails the copy halfway: no folder is left.
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: locked.path) }
+        if getuid() != 0 {
+            #expect(CEFStoreBackup.takeOnVersionChange(root: root, version: "1", now: now + 1) == .failed)
+            #expect(Self.copies(support).isEmpty)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: locked.path)
+        #expect(CEFStoreBackup.takeOnVersionChange(root: root, version: "1", now: now + 2) == .copied(
+            folder: (now + 2).formatted(Self.stamp) + "-before-1", files: 2))
     }
 
     /// 0700 folders; cleared cookies and a deleted profile leave the copies; other files and profiles stay.

@@ -42,12 +42,16 @@ nonisolated enum CEFStoreBackup {
     static var appVersion: String { Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "" }
 
     /// On the first launch of `version`, copies every profile's stores into `<UTC time>-before-<version>`. The version
-    /// is recorded only after its copy finished; a failed copy leaves no folder and is tried again next launch.
+    /// is recorded only after its copy finished; a failed copy leaves no folder of its own and is tried again next
+    /// launch. Every launch removes the copies past their keep.
     static func takeOnVersionChange(root: URL, version: String, now: Date = Date()) -> Outcome {
         let files = FileManager.checked
         let parent = folder(root: root), marker = parent.appending(path: "last-version")
         guard files.fileExists(atPath: root.appending(path: "Local State").path) else { return .freshProfile }
-        if files.contents(atPath: marker.path).flatMap({ String(data: $0, encoding: .utf8) }) == version { return .sameVersion }
+        if files.contents(atPath: marker.path).flatMap({ String(data: $0, encoding: .utf8) }) == version {
+            prune(parent: parent, now: now)
+            return .sameVersion
+        }
         guard let profiles = try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey]) else {
             return .failed
         }
@@ -58,6 +62,12 @@ nonisolated enum CEFStoreBackup {
         var copied = 0
         do {
             try files.createDirectory(at: parent, withIntermediateDirectories: true, attributes: privateFolder)
+            // Not intermediate: a folder of the same name that is already there fails here and is never removed below.
+            try files.createDirectory(at: target, withIntermediateDirectories: false, attributes: privateFolder)
+        } catch {
+            return .failed
+        }
+        do {
             for profile in profiles where (try? profile.blockingResourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
                 for source in storeFiles.flatMap({ file in sidecars.map { profile.appending(path: file + $0) } })
                     where files.fileExists(atPath: source.path) {
@@ -74,12 +84,16 @@ nonisolated enum CEFStoreBackup {
             logger.error("store backup: \(name, privacy: .public) not finished")
             return .failed
         }
-        guard copied > 0 else { return .freshProfile }
+        guard copied > 0 else {
+            try? files.removeItem(at: target)
+            return .freshProfile
+        }
         logger.notice("store backup: \(copied, privacy: .public) files before \(version, privacy: .public)")
         return .copied(folder: name, files: copied)
     }
 
-    /// Removes `profileDirectory`'s cookie files from every copy (Clear Browsing Data's cookies).
+    /// Removes `profileDirectory`'s cookie files from every copy (Clear Browsing Data's cookies for all time; a shorter
+    /// range keeps the copies, whose older cookies the live store keeps too).
     static func forgetCookies(profileDirectory: String, root: URL) {
         let files = FileManager.checked, parent = folder(root: root)
         for name in (try? files.contentsOfDirectory(atPath: parent.path)) ?? [] where stampDate(name) != nil {
