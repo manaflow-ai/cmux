@@ -18,9 +18,11 @@ says() {
 
 pair="$dir/screen-share-vs-pair.sh"
 # A good name passes the name check and stops at the next one (a bad partner-ip=).
-for name in cmux17 cmux14.local cmuxs-Mac-mini.local self; do  # self: host and viewer on this Mac (loopback)
+for name in cmux17 cmux14.local cmuxs-Mac-mini.local; do
   says "partner-ip= is an IPv4 address" "$pair" mode=probe "partner=$name" partner-ip=nope
 done
+# partner=self (host and viewer on this Mac) passes too.
+says "partner-ip= is an IPv4 address" "$pair" mode=probe partner=self partner-ip=nope
 for name in "" .local "bad_name" "a b" "x;y"; do
   says "partner= is a fleet Mac name" "$pair" mode=probe "partner=$name"
 done
