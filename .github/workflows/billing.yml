@@ -691,7 +691,7 @@ jobs:
         if: ${{ !cancelled() && env.STOREKIT_KIND != '' }}
         # A project's XcodeGen is the pinned one, never `brew install`: fleet Macs run CI as separate users, and a
         # job's user may not own /opt/homebrew. scripts/ci/fetch-xcodegen.sh takes the fleet tools copy or this
-        # user's cached, sha256-checked download; tests/test_workflow_fleet_mac_brew.py keeps the pin in step.
+        # user's cached, sha256-checked download; tests/test_ci_workflow_fleet_mac_brew.py keeps the pin in step.
         env:
           GH_TOKEN: ${{ github.token }}
           XCODEGEN_VERSION: 2.46.0
