@@ -1325,7 +1325,7 @@ jobs:
         run: |
           set -euo pipefail
           for feed in appcast-arm64.xml appcast-x86_64.xml appcast-universal.xml appcast.xml; do
-            python3 scripts/ci/upload-r2-object.py --file "nightly-out/$feed" --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET }}" --key "${RELEASE_TAG}/$feed" --content-type application/xml --cache-control 'no-cache, no-store, must-revalidate'
+            python3 scripts/ci/upload-r2-object.py --file "nightly-out/$feed" --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" --key "${RELEASE_TAG}/$feed" --content-type application/xml --cache-control 'no-cache, no-store, must-revalidate'
           done
 
       - name: Mint release tag token
@@ -1574,7 +1574,7 @@ jobs:
             python3 scripts/ci/upload-r2-object.py \
               --file "$feed" \
               --endpoint-url "$R2_ENDPOINT" \
-              --bucket "${{ vars.R2_BINARIES_BUCKET }}" \
+              --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
               --key "${RELEASE_TAG}/$name" \
               --content-type application/xml \
               --cache-control 'no-cache, no-store, must-revalidate'

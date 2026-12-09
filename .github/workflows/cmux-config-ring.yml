@@ -84,7 +84,7 @@ jobs:
             [[ $rc == 0 ]] || exit "$rc"
             python3 scripts/cmux-next/web-ota-pointer.py sign --payload "$dir/$ring.payload.json" \
               --key "$dir/key.pem" --keys "$keys" --out "$dir/$ring.json"
-            python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET }}" \
+            python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
               --cache-control "public, max-age=60" --content-type application/json \
               --file "$dir/$ring.json" --key "$object"
             echo "published $object at seq $seq"

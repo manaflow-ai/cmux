@@ -2833,7 +2833,7 @@ jobs:
       CARGO_NET_RETRY: "10"
       CARGO_HTTP_TIMEOUT: "120"
       CARGO_HTTP_MULTIPLEXING: "false"
-      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT }}
+      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT || 'cmux-ci-cache-next' }}
     permissions:
       contents: read
       # The superseded re-check reads a pin's pull request and the key's
@@ -3841,7 +3841,7 @@ jobs:
           # manifest finding the key written keeps the first (write-once, 75 = kept).
           status=0
           python3 scripts/ci/upload-r2-object.py --write-once --conflict-exit-code 75 \
-            --file "$BUNDLE" --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET }}" \
+            --file "$BUNDLE" --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
             --key "cmux-tui-attestations/sha256-$digest.sigstore.json" \
             --content-type application/json \
             --cache-control "public, max-age=31536000, immutable" || status=$?
@@ -3932,7 +3932,7 @@ jobs:
             fetch_published() { # <name> [optional]
               local status=0
               CMUX_R2_UPLOAD_ATTEMPTS=2 CMUX_R2_UPLOAD_RETRY_DELAY=5 CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS=90 \
-              python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET }}" \
+              python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
                 --key "$prefix/$1" --download-to "$directory/$1" || status=$?
               [[ "$status" == 0 ]] && return 0
               if [[ "$status" == 22 && "${2:-}" == optional ]]; then
@@ -4011,7 +4011,7 @@ jobs:
             python3 scripts/ci/upload-r2-object.py ${upload_args[@]+"${upload_args[@]}"} \
               --file "$file" \
               --endpoint-url "$R2_ENDPOINT" \
-              --bucket "${{ vars.R2_BINARIES_BUCKET }}" \
+              --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
               --key "$prefix/$(basename "$file")" \
               --cache-control "$cache"
           }
@@ -4277,7 +4277,7 @@ jobs:
               python3 scripts/ci/upload-r2-object.py ${upload_args[@]+"${upload_args[@]}"} \
                 --file "$file" \
                 --endpoint-url "$R2_ENDPOINT" \
-                --bucket "${{ vars.R2_BINARIES_BUCKET }}" \
+                --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
                 --key "$prefix/$(basename "$file")" \
                 --cache-control "$cache"
             }
@@ -4298,7 +4298,7 @@ jobs:
               python3 scripts/ci/upload-r2-object.py \
                 --file "$file" \
                 --endpoint-url "$R2_ENDPOINT" \
-                --bucket "${{ vars.R2_BINARIES_BUCKET }}" \
+                --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
                 --key "$prefix/$(basename "$file")" \
                 --cache-control "$cache"
             done
@@ -4368,7 +4368,7 @@ jobs:
             python3 scripts/ci/upload-r2-object.py \
               --file "$1" \
               --endpoint-url "$R2_ENDPOINT" \
-              --bucket "${{ vars.R2_BINARIES_BUCKET }}" \
+              --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
               --key "cmux-tui-windows/latest/$(basename "$1")" \
               --cache-control "no-cache, no-store, must-revalidate"
           }
@@ -4907,7 +4907,7 @@ jobs:
           done
           upload() { # <file> <key> <content type>
             python3 scripts/ci/upload-r2-object.py --write-once --file "$1" --endpoint-url "$R2_ENDPOINT" \
-              --bucket "${{ vars.R2_BINARIES_BUCKET }}" --key "$2" --content-type "$3" \
+              --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" --key "$2" --content-type "$3" \
               --cache-control "public, max-age=31536000, immutable"
           }
           export -f upload
@@ -4915,7 +4915,7 @@ jobs:
             digest="$(sha256sum assets/cmux-tui/manifest.json | awk '{print $1}')"
             status=0
             python3 scripts/ci/upload-r2-object.py --write-once --conflict-exit-code 75 --file "$BUNDLE" \
-              --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET }}" --key "cmux-tui-attestations/sha256-$digest.sigstore.json" \
+              --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" --key "cmux-tui-attestations/sha256-$digest.sigstore.json" \
               --content-type application/json --cache-control "public, max-age=31536000, immutable" || status=$?
             [[ "$status" == 0 || "$status" == 75 ]] || exit "$status"
           fi
@@ -4931,10 +4931,10 @@ jobs:
           manifest_key="cmux-tui/$GITHUB_SHA/manifest.json"
           status=0
           python3 scripts/ci/upload-r2-object.py --write-once --conflict-exit-code 75 --file assets/cmux-tui/manifest.json \
-            --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET }}" --key "$manifest_key" --content-type application/json \
+            --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" --key "$manifest_key" --content-type application/json \
             --cache-control "public, max-age=31536000, immutable" || status=$?
           if [[ "$status" == 75 ]]; then
-            python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET }}" \
+            python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
               --key "$manifest_key" --download-to "$RUNNER_TEMP/published-manifest.json"
             if ! python3 scripts/ci/adopt_cmux_tui_commit.py same-publication \
                 assets/cmux-tui/manifest.json "$RUNNER_TEMP/published-manifest.json"; then
@@ -5644,13 +5644,13 @@ jobs:
                 mkdir -p "${kept%/*}"
                 same_as_published "$object" "$kept" ||
                   CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS=120 python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" \
-                    --bucket "${{ vars.R2_BINARIES_BUCKET }}" --key "$object" --download-to "$kept" || return $?
+                    --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" --key "$object" --download-to "$kept" || return $?
               fi
               cp "$kept" "$2"
               return 0
             fi
             CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS=120 python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" \
-              --bucket "${{ vars.R2_BINARIES_BUCKET }}" --key "$object" --download-to "$2"
+              --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" --key "$object" --download-to "$2"
           }
           # Each companion of one commit prefix at once (they were read one
           # after another: 1.6 min a key in run 40804446248). Every read is
@@ -5818,7 +5818,7 @@ jobs:
             ${completion_args[@]+"${completion_args[@]}"} \
             --uploader scripts/ci/upload-r2-object.py \
             --endpoint-url "$R2_ENDPOINT" \
-            --bucket "${{ vars.R2_BINARIES_BUCKET }}" \
+            --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
             --conflict-exit-code 75 || status=$?
           if [[ "$status" == 75 ]]; then
             echo "Another run is publishing tree $KEY; waiting for its completion.json."
@@ -6068,7 +6068,7 @@ jobs:
             --channel feat-cmux-next \
             --uploader scripts/ci/upload-r2-object.py \
             --endpoint-url "$R2_ENDPOINT" \
-            --bucket "${{ vars.R2_BINARIES_BUCKET }}"
+            --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}"
 
   # The Windows pass of publish-tree (the same steps): adds this commit's
   # Windows daemon to the tree the first pass published, with its own
@@ -6553,7 +6553,7 @@ jobs:
           out="$RUNNER_TEMP/hot-keys.json"
           python3 scripts/cmux-next/hot-apply.py keys "$GITHUB_SHA" --repo . > "$out"
           cat "$out"
-          python3 scripts/ci/upload-r2-object.py --write-once --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET }}" \
+          python3 scripts/ci/upload-r2-object.py --write-once --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
             --cache-control "public, max-age=31536000, immutable" --file "$out" \
             --key "cmux-next/hot-keys/$GITHUB_SHA.json" --content-type application/json
 

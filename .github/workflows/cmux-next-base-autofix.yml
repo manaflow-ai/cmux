@@ -572,7 +572,7 @@ jobs:
     # NEXT's cache writer (feat-cmux-next only), for judge-action-exports.sh --publish, as the Mac job had it.
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     env:
-      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT }}
+      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT || 'cmux-ci-cache-next' }}
     steps:
       # git before the checkout, or it downloads a tarball the script cannot move to the newest tip.
       - name: Install git, python3 and curl
@@ -793,7 +793,7 @@ jobs:
     # the pull requests on the commit they were made at (judge-action-exports.sh --publish).
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     env:
-      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT }}
+      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT || 'cmux-ci-cache-next' }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
     steps:

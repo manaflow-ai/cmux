@@ -689,7 +689,7 @@ jobs:
           [[ "$archive" =~ ^web-bundles-[0-9a-f]{64}\.tar\.gz$ && -f "$dir/$archive" ]]
           published() { [[ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 60 "https://files.cmux.com/cmux-next-web/$KEY/manifest.json?verify=$GITHUB_RUN_ID-$1" || true)" == 200 ]]; }
           if published a; then echo "key $KEY was published meanwhile; nothing to do"; exit 0; fi
-          up() { python3 scripts/ci/upload-r2-object.py --write-once --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET }}" \
+          up() { python3 scripts/ci/upload-r2-object.py --write-once --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
                    --cache-control "public, max-age=31536000, immutable" --file "$1" --key "cmux-next-web/$KEY/$2" --content-type "$3"; }
           up "$dir/$archive" "$archive" application/gzip
           up "$dir/manifest.json" manifest.json application/json || published b
@@ -718,7 +718,7 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/web-cas"
           read -r manifest pack < <(python3 -c 'import json,re,sys; c=json.load(open(sys.argv[1])); ids=[c["manifest"],c["pack"]]; assert all(re.fullmatch("[0-9a-f]{64}", i) for i in ids); print(*ids)' "$dir/cas.json")
-          up() { python3 scripts/ci/upload-r2-object.py --write-once --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET }}" \
+          up() { python3 scripts/ci/upload-r2-object.py --write-once --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
                    --cache-control "public, max-age=31536000, immutable" --file "$1" --key "$2" --content-type "$3" "${@:4}"; }
           up "$dir/objects/p/$pack.pack" "cmux-next-web/cas/p/$pack.pack" application/octet-stream
           up "$dir/objects/p/$pack.idx" "cmux-next-web/cas/p/$pack.idx" application/json
@@ -808,7 +808,7 @@ jobs:
           # commit never lands over a newer one between the read and the write. The pointer is read
           # from R2 itself, not files.cmux.com (cached up to 60 s), so the swap compares what is there.
           object="cmux-next-web/ota/$CHANNEL.json"
-          r2() { python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET }}" --key "$object" "$@"; }
+          r2() { python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" --key "$object" "$@"; }
           for attempt in 1 2 3 4 5; do
             rm -f "$dir/current.json"
             rc=0
@@ -859,7 +859,7 @@ jobs:
           read -r head base <<<"$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); assert m["key"]==sys.argv[2] and (m.get("pr")==int(sys.argv[3]) if sys.argv[3] else m.get("ref")==sys.argv[4]); print(m["head"], m["base"])' "$layer" "$KEY" "$PR" "$REF")"
           [[ "$head" =~ ^[0-9a-f]{40}$ && "$base" =~ ^[0-9a-f]{40}$ ]]
           if [[ -n "$PR" ]]; then folder="pr/$PR"; else folder="ref/${REF//\//--}"; fi
-          up() { python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET }}" \
+          up() { python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
                    --cache-control "$2" --file "$layer" --key "cmux-next-web/$folder/$1" --content-type application/json; }
           up "$head-$base.json" "public, max-age=31536000, immutable"
           up latest.json "public, max-age=30, must-revalidate"

@@ -544,7 +544,7 @@ jobs:
         id: mint
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID || '0c1675e0def6de1ab3a50a4e17dc5656' }}
           TAG: ${{ needs.bake.outputs.revision }}
         run: |
           set -euo pipefail
@@ -585,7 +585,7 @@ jobs:
       - name: Revoke the export's token
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID || '0c1675e0def6de1ab3a50a4e17dc5656' }}
           TOKEN_ID: ${{ needs.qcow2-grant.outputs.token_id }}
         run: python3 scripts/ci/r2-ephemeral-token.py revoke --id "$TOKEN_ID"
 

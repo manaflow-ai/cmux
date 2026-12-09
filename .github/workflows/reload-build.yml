@@ -1350,7 +1350,7 @@ jobs:
           mkdir -p "$work" && chmod 700 "$work"
           # The zip first, so the signed file never names bytes that are not there. A zip already there is kept
           # only if it is these bytes (an earlier attempt that died before signing); other bytes are an error.
-          timeout 600 python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET }}" \
+          timeout 600 python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
             --cache-control "public, max-age=31536000, immutable" --file "$zip" \
             --key "cmux-tui/$COMMIT/mac-app-release.zip" --content-type application/zip --write-once
           python3 scripts/ci/cmux-machine-channel.py payload --purpose mac-app --commit "$COMMIT" --zip "$zip" \

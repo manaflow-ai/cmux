@@ -151,7 +151,7 @@ jobs:
       name: ${{ steps.lookup.outputs.name }}
       sha: ${{ steps.ref.outputs.sha }}
     env:
-      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT }}
+      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT || 'cmux-ci-cache-next' }}
       CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
       CI_CACHE_R2_NAMESPACE: goldens
     steps:
@@ -292,7 +292,7 @@ jobs:
     timeout-minutes: 20
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     env:
-      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT }}
+      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT || 'cmux-ci-cache-next' }}
       CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
       CI_CACHE_R2_NAMESPACE: goldens
     steps:

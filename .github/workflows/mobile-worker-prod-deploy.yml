@@ -129,7 +129,7 @@ jobs:
         id: deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID || '0c1675e0def6de1ab3a50a4e17dc5656' }}
         run: |
           set -o pipefail
           # The wrangler pinned in bun.lock (wrangler 4), not a fresh download.
@@ -150,7 +150,7 @@ jobs:
         id: health
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID || '0c1675e0def6de1ab3a50a4e17dc5656' }}
           DEPLOYED_VERSION: ${{ steps.deploy.outputs.version }}
         run: |
           if [ -z "$DEPLOYED_VERSION" ] || [ "$DEPLOYED_VERSION" = unknown ]; then
@@ -184,7 +184,7 @@ jobs:
         if: failure() && steps.deploy.outcome == 'success' && steps.deploy.outputs.version != 'unknown' && steps.health.outcome == 'failure'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID || '0c1675e0def6de1ab3a50a4e17dc5656' }}
         run: |
           # With no version id, wrangler rolls back to the version deployed before this one.
           bunx wrangler rollback --env prod --message "mobile-worker-prod-deploy: health check failed at $GITHUB_SHA"

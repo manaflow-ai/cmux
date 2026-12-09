@@ -217,7 +217,7 @@ jobs:
           rm -f "$cold/deletes.json"
           for name in deletes.p7m queue.json; do
             python3 scripts/ci/upload-r2-object.py --file "$cold/$name" --endpoint-url "$R2_ENDPOINT" \
-              --bucket "${{ vars.R2_BINARIES_BUCKET }}" --key "cold-queue/$name" --cache-control "no-cache, no-store, must-revalidate"
+              --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" --key "cold-queue/$name" --cache-control "no-cache, no-store, must-revalidate"
           done
 
   r2-census-binaries:
@@ -243,7 +243,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CF_R2_ACCOUNT_ID) }}
-          BUCKETS: ${{ vars.R2_BINARIES_BUCKET }} cmux-fleet-artifacts
+          BUCKETS: ${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }} cmux-fleet-artifacts
         run: |
           set -euo pipefail
           args=(--endpoint-url "$R2_ENDPOINT" --json-out "$RUNNER_TEMP/r2-census-binaries.json")

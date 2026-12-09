@@ -37,7 +37,7 @@ env:
   # A push that changes a package input still seeds at once (the due check's inputs field), or within the coalesce
   # job's 30-minute window (on by default; vars.NEXT_FAST_TIER_SEED_COALESCE '0' turns it off).
   SEED_INTERVAL_MINUTES: "240"
-  CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT }}
+  CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT || 'cmux-ci-cache-next' }}
   CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
 
 jobs:

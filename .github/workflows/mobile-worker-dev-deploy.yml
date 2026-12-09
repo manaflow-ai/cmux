@@ -168,7 +168,7 @@ jobs:
       - name: Deploy to dev
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID || '0c1675e0def6de1ab3a50a4e17dc5656' }}
         run: |
           set -o pipefail
           # The wrangler pinned in bun.lock (wrangler 4), not a fresh download.

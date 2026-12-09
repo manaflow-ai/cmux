@@ -273,7 +273,7 @@ jobs:
             exit 0
           fi
           if [[ "$VERDICT" == pass ]]; then
-            python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET }}" \
+            python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket "${{ vars.R2_BINARIES_BUCKET || 'cmux-binaries' }}" \
               --cache-control "public, max-age=60, must-revalidate" --file "$dir/over.json" \
               --key cmux-tui/channels/cloud-machine-proven.json --content-type application/json
             echo "Cloud machine channel proven at ${GITHUB_SHA:0:12}" | tee -a "$GITHUB_STEP_SUMMARY"
