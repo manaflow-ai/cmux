@@ -75,8 +75,26 @@ export function isProviderFault(error: unknown): boolean {
   );
 }
 
-/** Machines one run may ask for before a provider fault is reported as the red. */
-export const REACHABILITY_MACHINE_ATTEMPTS = 3;
+/**
+ * Machines one run may ask for before a provider fault is reported as the red.
+ * Three machines 30 s and 60 s apart gave up inside 8 min in run 48223928125
+ * (main, 12-09 03:51Z): all three met 429 INFRASTRUCTURE_OVERLOADED. Five
+ * machines from a 60 s wait span about half an hour of provider capacity.
+ */
+export const REACHABILITY_MACHINE_ATTEMPTS = 5;
+export const REACHABILITY_FIRST_WAIT_MS = 60_000;
+
+/**
+ * The red line for a run that ends in `error`. A provider that never gave a
+ * machine says nothing about the image, so it is not called UNREACHABLE.
+ */
+export function failureLine(error: unknown, attempts = REACHABILITY_MACHINE_ATTEMPTS): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (isProviderFault(error)) {
+    return `PROVIDER_UNAVAILABLE: the provider failed ${attempts} machines, no answer about the image either way: ${message}`;
+  }
+  return `UNREACHABLE: ${message}`;
+}
 
 /**
  * Run `attempt` (one machine: start, check, delete) until it passes, fails for
@@ -86,7 +104,7 @@ export const REACHABILITY_MACHINE_ATTEMPTS = 3;
 export async function onFreshMachines<T>(
   attempt: (n: number) => Promise<T>,
   attempts = REACHABILITY_MACHINE_ATTEMPTS,
-  firstWaitMs = 30_000,
+  firstWaitMs = REACHABILITY_FIRST_WAIT_MS,
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 ): Promise<T> {
   for (let n = 1, waitMs = firstWaitMs; ; n += 1, waitMs *= 2) {
@@ -210,12 +228,11 @@ async function main(): Promise<void> {
   try {
     await onFreshMachines(checkOneMachine);
   } catch (error) {
-    failure = error instanceof Error ? error.message : String(error);
-    if (isProviderFault(error)) failure = `the provider failed ${REACHABILITY_MACHINE_ATTEMPTS} machines, no answer about the image: ${failure}`;
+    failure = failureLine(error);
   }
 
   if (failure) {
-    console.error(`UNREACHABLE: ${failure}`);
+    console.error(failure);
     process.exit(1);
   }
   console.log(`REACHABLE ${kind}/${size} ${target} in ${elapsed()}`);

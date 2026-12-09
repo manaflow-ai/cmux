@@ -27,7 +27,7 @@ name: nightly-next launch smoke
 # in-flight). A scheduled run keeps every job on our fleet, never Blacksmith (Leo,
 # 2026-10-31: "FOR OUR NIGHTLIES ARE THEY END TO END ON OUR FLEET? WE CAN'T BE RELYING ON
 # BLACKSMITH THAT CUTS OUT"): the smoke on the nightly slot (a Mac), and pick, crashed and
-# record, which need no Mac, on the one-job cmux-gcp-nightly-jit-x64 VM. A dispatch or a pull
+# record, which need no Mac, on the one-job cmux-need-secret-nightly VM. A dispatch or a pull
 # request's smoke takes the side label, then MACOS_RUNNER_26 or Blacksmith macOS 26. A cannot-run is cached
 # for the rest of its UTC hour only, so a build the infrastructure could not
 # smoke is tried again at most an hour later. A crash is not cached, so it is
@@ -75,7 +75,7 @@ env:
 jobs:
   pick:
     if: github.repository == 'manaflow-ai/cmux' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    # A scheduled run (re-runs included) takes the one-job cmux-gcp-nightly-jit-x64 VM: this job reads the feed
+    # A scheduled run (re-runs included) takes the one-job cmux-need-secret-nightly VM: this job reads the feed
     # and a cache, which needs no Mac (it held a nightly mini's slot ~200 min a day, mostly in checkout). No
     # secrets and no environment: GITHUB_TOKEN reads only, so it takes the owned Linux pool (cmux-linux), no
     # one-job VM label.
@@ -334,8 +334,8 @@ jobs:
     concurrency:
       group: nightly-next-launch-crash-${{ needs.pick.outputs.build }}
       cancel-in-progress: false
-    # A scheduled run's on the pick's one-job VM (cmux-gcp-nightly-jit-x64).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    # A scheduled run's on the pick's one-job VM (cmux-need-secret-nightly).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     timeout-minutes: 20
     permissions:
       actions: write # dispatch nightly-next-rollback.yml
@@ -550,7 +550,7 @@ jobs:
     needs: [pick, smoke]
     if: always() && github.event_name == 'schedule' && (needs.smoke.outputs.verdict == 'pass' || needs.smoke.outputs.verdict == 'cannot-run')
     # The owned Linux pool, as the pick.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions: {}
     steps:

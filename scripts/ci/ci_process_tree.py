@@ -77,7 +77,7 @@ def terminate(
         strays.append(process.pid)
     try:
         os.killpg(process.pid, first_signal)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         pass
     for pid in strays:
         signal_pid(pid, first_signal)
@@ -87,7 +87,7 @@ def terminate(
         pass
     try:
         os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         pass
     for pid in strays:
         signal_pid(pid, signal.SIGKILL)

@@ -195,7 +195,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(checkout["ref"], "${{ github.workflow_sha }}")
         self.assertFalse(checkout["persist-credentials"])
         self.assertEqual(checkout["sparse-checkout"].split(), ["scripts/ci/merge_receipt.py", "scripts/ci/pr_status.py"])
-        text = WORKFLOW.read_text(encoding="utf-8")
+        # The one allowed mention is runs-on's fork-head routing operand, which only
+        # sends a fork head's receipt to a GitHub-hosted runner (test_ci_fork_runner_routing).
+        text = WORKFLOW.read_text(encoding="utf-8").replace(
+            "github.event.pull_request.head.repo.full_name != github.repository", "")
         self.assertNotIn("pull_request.head", text)
 
     def test_writes_spend_the_cmux_bot_pool_and_fall_back_to_the_job_token(self):

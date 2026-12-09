@@ -34,9 +34,10 @@ class FakeAPI:
         self.remaining = None
 
     def artifact_pages(self, name, size=2):
-        """Like the API: newest first in pages of `size`, yielded from the last page back."""
+        """Like the API: newest first in pages of `size`, yielded from the last page back (None: every name)."""
         self.listed.append(name)
-        newest = sorted(self.by_name.get(name, []), key=prune.created, reverse=True)
+        listed = [a for arts in self.by_name.values() for a in arts] if name is None else self.by_name.get(name, [])
+        newest = sorted(listed, key=prune.created, reverse=True)
         pages = [newest[i:i + size] for i in range(0, len(newest), size)] or [[]]
         for page in reversed(pages):
             self.pages_read[name] = self.pages_read.get(name, 0) + 1
@@ -47,6 +48,8 @@ class FakeAPI:
 
     def delete(self, artifact_id):
         self.deleted.append(artifact_id)
+        for arts in self.by_name.values():
+            arts[:] = [a for a in arts if a["id"] != artifact_id]
         if self.remaining is not None:
             self.remaining -= 1
 
@@ -74,11 +77,21 @@ class Prune(unittest.TestCase):
         self.assertEqual(sorted(api.deleted), [2, 3])
         self.assertEqual(summary["kept_release"], 1)
 
-    def test_unlisted_names_and_expired_artifacts_are_never_touched(self):
-        api = FakeAPI([art(1, "app-host-products-v1-abc", 50), art(2, "npm-packages", 50, expired=True)])
+    def test_expired_artifacts_are_never_touched(self):
+        api = FakeAPI([art(2, "npm-packages", 50, expired=True)])
         prune.prune(api, NOW, delete=True, max_deletes=10)
         self.assertEqual(api.deleted, [])
+
+    def test_any_other_artifact_lives_7_days(self):
+        # The org's artifact storage quota (2026-12-04): 234 GiB of artifacts older than 7 days.
+        api = FakeAPI([art(1, "app-host-products-v1-abc", 50), art(2, "nightly-next-dsyms-abc", 8),
+                       art(3, "gallery-health-1", 6), art(4, "cmux-classic-testflight-upload", 40),
+                       art(5, "cmux-nightly-notarization-recovery-arm64-abc", 9, run=77)], release_runs=[77])
+        summary = prune.prune(api, NOW, delete=True, max_deletes=10)
+        self.assertEqual(sorted(api.deleted), [1, 2])
+        self.assertEqual(summary["kept_release"], 1)
         self.assertNotIn("app-host-products-v1-abc", api.listed)
+        self.assertIn(None, api.listed)
 
     def test_the_cap_deletes_the_oldest_first_and_says_it_stopped(self):
         api = FakeAPI([art(i, "npm-packages", 4 + i) for i in range(1, 6)])

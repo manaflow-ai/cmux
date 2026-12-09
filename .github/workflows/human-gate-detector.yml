@@ -35,11 +35,13 @@ jobs:
       statuses: read
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # One rules read per branch plus one status read for each of 15 pull requests; the budget wait below may hold
-    # up to 20 minutes on a spent API hour.
-    timeout-minutes: 30
+    # up to a whole API hour. 2026-12-07 and 2026-12-08 13:44Z: the shared token hour was spent (core 0 of 5000) with
+    # its reset ~38 min away, past the old 20-minute cap, so gh_budget_wait failed the first rules read at once and
+    # NOW showed human-gates red for two days with no verdict. A once-a-day read can wait for the reset.
+    timeout-minutes: 75
     env:
       GH_TOKEN: ${{ github.token }}
-      GH_BUDGET_WAIT_MAX_SECONDS: "1200"
+      GH_BUDGET_WAIT_MAX_SECONDS: "3600"
     steps:
       - name: Check out the GitHub API budget wait
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

@@ -48,7 +48,7 @@ on:
           - blacksmith-6vcpu-macos-26
           - blacksmith-12vcpu-macos-26
           - blacksmith-6vcpu-macos-latest
-          - glaeda-std-xcode-26.6
+          - glaeda-std-xcode-27.2
 
 # run-name and the concurrency group cannot read job outputs, so they spell
 # `auto` as the 6vcpu default even when the runner job routes the run to
@@ -91,7 +91,7 @@ jobs:
     # job lengths, whatever Blacksmith's wait, as for pull requests. A job an owned Mac leaves queued or refuses is re-run by
     # ci-owned-pool-rescue.yml, and every re-run attempt of build or test takes
     # retry_label (Blacksmith) instead, so a busy Mac never strands a run.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 5
     # Reads the queue janitor's pool snapshot and the runs created since it
     # (four or five API calls; see e2e_runner_pool.py for the budget), and the
@@ -387,11 +387,12 @@ jobs:
           if [ "$test_target" = "cmuxUITests" ] && [ "$RECORD_VIDEO_INPUT" = "true" ]; then
             record_video_effective="true"
           fi
-          # Owned Macs (glaeda-*) keep SIP on, so the workflow cannot grant
-          # screen capture through the TCC database the way it does on
-          # Blacksmith. Their tests run without video rather than fail on it.
+          # Owned Macs (glaeda-*, or glaeda's version-free mac-* labels) keep
+          # SIP on, so the workflow cannot grant screen capture through the
+          # TCC database the way it does on Blacksmith. Their tests run
+          # without video rather than fail on it.
           case "$RUNNER_LABEL" in
-            glaeda-*)
+            glaeda-*|mac-*)
               if [ "$record_video_effective" = "true" ]; then
                 echo "::notice::No video on owned Mac $RUNNER_LABEL; the tests still run."
               fi

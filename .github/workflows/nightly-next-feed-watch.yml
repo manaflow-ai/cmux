@@ -43,7 +43,12 @@ jobs:
     # It mints the cmux bot App token (below), so no variable picks its machine: the nightly JIT VM, then
     # Blacksmith Linux, both literals (#50923). CI_CONTROL_RUNNER may name a reused machine, and a job
     # holding a secret never follows it (tests/test_ci_fork_runner_routing.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
+    # Leo, 2026-12-08: "why cant we just use more blacksmith and namepsace to unstuck these NOW". On 2026-12-08 both
+    # JIT labels starved (43 jobs queued, oldest 24 min) and no tick started from 04:02Z while a golden commit
+    # waited. The owned JIT VM stays the first attempt; a re-run now takes Blacksmith 2 vCPU instead of the secret
+    # JIT VM, which starves with it. Namespace is not offered: these jobs hold the App key, and only Blacksmith and
+    # our JIT VMs are ephemeral labels for key-holding jobs (tests/test_ci_fork_runner_routing.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'blacksmith-2vcpu-ubuntu-2404' }}
     timeout-minutes: 5
     permissions:
       actions: write # read runs and dispatch continuation/starvation builds
@@ -79,6 +84,9 @@ jobs:
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
+
+      - name: Set the GitHub API wait deadline
+        run: bash scripts/ci/job_deadline.sh --set 5
 
       # A scheduled job's calls on the job token share the repository's per-hour installation pool with
       # every other workflow; spent, the call ends "HTTP 403: API rate limit exceeded for installation" and
