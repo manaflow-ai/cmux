@@ -30,7 +30,7 @@ import Testing
         #expect(said(plain, plainClock, turns).filter { $0 == Self.notice }.count == 3, "SETUP: a refused attach says the notice")
         // In restart: the notice 0 times, and every turn says what a restoring view says.
         let clock = ManualClock(), host = TerminalHostView(clock: clock)
-        host.showRestartInFlight(true)
+        host.restartInFlight = true
         let words = said(host, clock, turns)
         #expect(words.filter { $0 == Self.notice }.count == 0)
         let restoringClock = ManualClock(), restoring = TerminalHostView(clock: restoringClock)
@@ -39,10 +39,10 @@ import Testing
 
     @Test func aRestartThatFailedLeavesTheDeadLook() {
         let clock = ManualClock(), host = TerminalHostView(clock: clock)
-        host.showRestartInFlight(true)
+        host.restartInFlight = true
         _ = said(host, clock, [.restoring, Self.refused])
         // The restart failed. The view's "exited" comes one hop later: no notice in between.
-        host.showRestartInFlight(false)
+        host.restartInFlight = false
         #expect(host.statusText != Self.notice, "the notice between the restart's end and the view's next status")
         host.showHostLoss(.restartFailed, cause: nil)
         #expect(host.statusText != Self.notice)
@@ -52,10 +52,10 @@ import Testing
 
     @Test func aRefusalAfterTheRestartLandedIsSaid() {
         let clock = ManualClock(), host = TerminalHostView(clock: clock)
-        host.showRestartInFlight(true)
+        host.restartInFlight = true
         _ = said(host, clock, [.restoring, Self.refused])
         // The restart landed; the view attaches again and that attach is refused past its quiet tries.
-        host.showRestartInFlight(false)
+        host.restartInFlight = false
         #expect(host.statusText != Self.notice)
         #expect(said(host, clock, [.restoring, Self.refused]).last == Self.notice, "a refusal after the restart is the true state")
     }

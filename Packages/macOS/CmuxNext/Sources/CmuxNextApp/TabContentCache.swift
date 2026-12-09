@@ -191,8 +191,6 @@ final class TabContentCache {
                          resizes: resizes, visible: visible, gate: gate, creatingInput: gate.flatMap { gate in daemon.creatingInput(tab.terminalID) { gate.isResolved } }, remoteShell: !daemon.isLocal, uploadsPasteboardFiles: daemon.machineID != "local",
                          burstTrace: pageRequests.services?.burstTrace, policyBlocked: daemon.policyBlock.check, endpoint: { try await daemon.attachEndpoint() })
     }
-    var focusedTerminalTabs: [String] { terminals.filter { $0.value.session.model.isFocused }.map(\.key).sorted() }
-    func tabKey(for session: TerminalSession) -> String? { guestTerminals[ObjectIdentifier(session)]?.tab ?? terminals.first { $0.value.session === session }?.key }
 
     // MARK: Browsers
 

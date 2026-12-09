@@ -267,12 +267,6 @@ public final class TerminalHostView: NSView {
         if syncRestartButton() || changed { needsLayout = true }
     }
 
-    /// The app restarts this terminal's tab, or that restart ended (``TerminalSession/restartInFlight``).
-    func showRestartInFlight(_ inFlight: Bool) {
-        statusLabel.restartInFlight = inFlight
-        if statusLabel.show(shownStatus, hostLoss: hostLoss, cause: hostLossCause, stall: shellStall) { needsLayout = true }
-    }
-
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")

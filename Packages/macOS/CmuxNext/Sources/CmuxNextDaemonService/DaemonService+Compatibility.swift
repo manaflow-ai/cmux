@@ -63,6 +63,15 @@ extension DaemonService {
         let capability = DaemonCapability.profiles.rawValue
         return supports(capability) && !startup.isUnavailable ? RefusalStrings.personalStateLoading : missingCapabilityMessage(capability)
     }
+
+    /// The failures that only an explicit reconnect retries for a link-following service: an
+    /// incompatible daemon answers the same until someone updates it.
+    nonisolated static func needsExplicitReconnect(_ failure: DaemonError?) -> Bool {
+        switch failure {
+        case .unsupportedProtocol?, .appTooOld?, .missingCapabilities?: true
+        default: false
+        }
+    }
 }
 
 /// The compatibility a daemon last derived, by identity and `notNeeded`. The sidebar asks for every machine on every

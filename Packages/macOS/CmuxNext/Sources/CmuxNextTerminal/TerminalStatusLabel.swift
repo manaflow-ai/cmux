@@ -35,12 +35,22 @@ final class TerminalStatusLabel {
     /// From then until the first other status after it ended, an attach the session refused reads as
     /// restoring: the app knows the terminal is on its way, so "Disconnected: could not attach" would be a
     /// false state. The view's status comes one hop after the restart's end, so the end alone does not lift it.
-    var restartInFlight = false { didSet { if restartInFlight { readsRefusedAsRestoring = true } } }
+    /// A change shows the last status again; the host lays the label out when its view changed.
+    var restartInFlight = false {
+        didSet {
+            guard restartInFlight != oldValue else { return }
+            if restartInFlight { readsRefusedAsRestoring = true }
+            if let last, show(last.told, hostLoss: last.hostLoss, cause: last.cause, stall: last.stall) { didReveal() }
+        }
+    }
     private var readsRefusedAsRestoring = false
+    /// What the label was last asked to show.
+    private var last: (told: TerminalConnectionStatus, hostLoss: TerminalHostLoss?, cause: TerminalHostLossCause?, stall: TerminalShellStall?)?
     private let clock: RevealClock
     /// Adds a newly built label to the host.
     private let install: (TerminalStatusBanner) -> Void
-    /// Called when the label appeared after its wait (the host lays it out).
+    /// Called when the label's view changed by itself: it appeared after its wait, or the restart's flag
+    /// changed what it says (the host lays it out).
     private let didReveal: () -> Void
 
     /// - Parameters:
@@ -77,6 +87,7 @@ final class TerminalStatusLabel {
     @discardableResult
     func show(_ told: TerminalConnectionStatus, hostLoss: TerminalHostLoss?, cause: TerminalHostLossCause?,
               stall: TerminalShellStall?) -> Bool {
+        last = (told, hostLoss, cause, stall)
         let refused = told == .disconnected(.attachFailed, reconnecting: false)
         if !refused, !restartInFlight { readsRefusedAsRestoring = false }
         let status: TerminalConnectionStatus = refused && readsRefusedAsRestoring ? .restoring : told

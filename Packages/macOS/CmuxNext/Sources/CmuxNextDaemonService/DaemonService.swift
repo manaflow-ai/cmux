@@ -519,15 +519,6 @@ public final class DaemonService {
         }
     }
 
-    /// The failures that only an explicit reconnect retries for a link-following service: an
-    /// incompatible daemon answers the same until someone updates it.
-    nonisolated static func needsExplicitReconnect(_ failure: DaemonError?) -> Bool {
-        switch failure {
-        case .unsupportedProtocol?, .appTooOld?, .missingCapabilities?: true
-        default: false
-        }
-    }
-
     /// The link reported connected again or its process exited: wakes the waiting attempt, at most
     /// ``linkWakeLimit`` times until a connection comes up or a person reconnects.
     /// A link process that keeps coming up and exiting before the daemon's handshake would otherwise
