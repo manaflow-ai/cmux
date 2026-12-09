@@ -1,6 +1,6 @@
 """The hosted light-job credential guard (scripts/ci/hosted_light_policy.py), RFD 0106 row R3.
 
-These tests moved here unchanged from the deleted test_runner_routing_table.py so the guard keeps its coverage.
+These tests moved here unchanged from the deleted routing-table test so the guard keeps its coverage.
 """
 
 from __future__ import annotations
