@@ -862,7 +862,7 @@
     "setting.labs.chatMultiplayer": false,
     "setting.labs.commentThreads": false,
     "setting.labs.connectionsUpcoming": false,
-    "setting.labs.hostsSidebar": false,
+    "setting.labs.hostsSidebar": true,
     "setting.labs.liveCode": false,
     "setting.labs.liveTree": false,
     "setting.labs.machineJoin": false,
