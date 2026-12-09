@@ -52,4 +52,27 @@ import Testing
         defaults.set(false, forKey: "socketControlEnabled")
         #expect(ControlService.classicStoredMode(defaults) == "off")
     }
+
+    /// Classic's and older cmux.json's `disabled`/`restricted` keep their
+    /// meaning instead of falling through to the broader `.automation`.
+    @Test func legacyDisabledAndRestrictedModesMap() {
+        #expect(ControlService.parseAccessMode("disabled") == .off)
+        #expect(ControlService.parseAccessMode("restricted") == .cmuxOnly)
+        #expect(ControlService.resolveAccessMode(explicit: nil, environment: [:], configured: "disabled") == .off)
+        #expect(ControlService.resolveAccessMode(explicit: nil, environment: [:], configured: "restricted") == .cmuxOnly)
+        #expect(ControlService.resolveAccessMode(explicit: nil, environment: [:], configured: nil,
+                                                 classic: "restricted") == .cmuxOnly)
+        // A blank environment value is not a mode; it leaves cmux.json to decide.
+        #expect(ControlService.resolveAccessMode(explicit: nil, environment: ["CMUX_NEXT_SOCKET_MODE": "  "],
+                                                 configured: "off") == .off)
+    }
+
+    /// An unrecognized value is reported by `resolveAccessMode` rather than
+    /// mapped, and it leaves the documented default in place; an explicit mode
+    /// still wins.
+    @Test func unrecognizedModeIsReportedNotMapped() {
+        #expect(ControlService.parseAccessMode("restircted") == nil)
+        #expect(ControlService.resolveAccessMode(explicit: nil, environment: [:], configured: "restircted") == .automation)
+        #expect(ControlService.resolveAccessMode(explicit: .off, environment: [:], configured: "restircted") == .off)
+    }
 }
