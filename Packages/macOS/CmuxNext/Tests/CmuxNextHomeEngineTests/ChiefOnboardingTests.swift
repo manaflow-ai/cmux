@@ -143,6 +143,11 @@ import Testing
         #expect(!onboarding.shows)
         #expect(onboarding.startedThisLaunch, "it stays true after Meet Chief ends: the old welcome must not play then")
         #expect(defaults.string(forKey: ChiefOnboarding.stateKey) == "done")
+        // The rules library the app links may still name the older card's later steps: they show the one conversation.
+        onboarding.reopen(step: ChiefOnboardingStep.harness.rawValue)
+        #expect(onboarding.shows && onboarding.step == .meet && !onboarding.canGoBack && onboarding.isLast)
+        onboarding.next()
+        #expect(!onboarding.shows)
     }
 
     /// A permission pick shows at once and is written as the person's setting.

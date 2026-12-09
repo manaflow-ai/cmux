@@ -30,18 +30,19 @@ public final class ChiefOnboarding {
     public var shows: Bool { now.shows }
     /// Whether this launch decided if Meet Chief shows (``begin(freshInstall:)`` ran, or an earlier launch started it).
     public var decided: Bool { now.decided }
-    /// The step on screen.
-    public var step: ChiefOnboardingStep { now.step }
+    /// The step on screen: one of ``steps``. A step name of the older three step card (the rules library the app
+    /// links may still go to it) shows as the one conversation.
+    public var step: ChiefOnboardingStep { steps.contains(now.step) ? now.step : .meet }
     /// Shown again by ``reopen(step:)``: on any Chief chat, until a next message there or its end.
     public var reopened: Bool { now.reopened }
     /// The last settings write failed: the step says so, and shows the setting's value again.
     public var writeFailed: Bool { now.writeFailed }
-    /// The step's place, from 0.
-    public var index: Int { now.index }
+    /// The step's place in ``steps``, from 0.
+    public var index: Int { steps.firstIndex(of: step) ?? 0 }
     /// Whether Back has a step to go to.
-    public var canGoBack: Bool { now.canGoBack }
+    public var canGoBack: Bool { index > 0 }
     /// Whether the step is the last one (its primary button starts the chat).
-    public var isLast: Bool { now.isLast }
+    public var isLast: Bool { index >= steps.count - 1 }
     /// Whether Chief's welcome and the Set Up cmux card wait: Meet Chief shows, or the launch has not decided yet.
     public var holdsWelcome: Bool { now.holdsWelcome }
     /// Whether Meet Chief showed at any time since this launch: Chief's own greeting then stands in for the old
@@ -97,8 +98,8 @@ public final class ChiefOnboarding {
     /// of an older three step card decode to it).
     public var steps: [ChiefOnboardingStep] { [.meet] }
 
-    /// The primary button: the next step, or on the last one, the end.
-    public func next() { apply("next") }
+    /// The primary button: the next step, or on the last one (always, with one step), the end.
+    public func next() { apply(isLast ? "finish" : "next") }
 
     /// Back: the step before; nothing on the first.
     public func back() { apply("back") }
