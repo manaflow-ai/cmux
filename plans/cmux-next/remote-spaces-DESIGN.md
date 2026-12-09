@@ -311,9 +311,18 @@ streams with their own acknowledgement, so reattach sends only what the client l
   loopback address is refused on both ends. A remote computer's page cannot reach this Mac's
   loopback or private networks.
 - One cookie and storage partition per (browser profile, computer).
-- The host learns which ports listen for a terminal from the operating system for that
-  terminal's own process group where the platform allows it, and from the URL the program
-  printed for the exact address to open.
+- **Finding the port is never required.** Three ways, in order of how often they are used:
+  a click on the URL the program printed; the port mark, read from the same printed text and
+  confirmed by a connection test; and typing `localhost:PORT` in the address bar of a tab of
+  that computer, which always works because the tab's computer decides the route. No
+  process scan is used.
+- **Things that are not a cmux browser tab** (a database client, another browser, a phone on
+  the LAN, a webhook into a dev server) use an explicit forward: a person names the port, in
+  either direction (a port on this Mac that reaches the host, or a port on the host that
+  reaches this Mac). A forward is listed with its state, survives a reconnect, binds to
+  loopback unless the person asks for more, and closes with its Space or by hand. The
+  address then differs from the service's own name, so a service that checks its host name
+  or certificate may refuse; the tab path has no such limit.
 - Until the engine change ships, the existing in-app loopback proxy stays as the path. It is
   removed in the same release that ships the engine change.
 - A tab on the system web engine cannot do this today; a loopback link from a remote
