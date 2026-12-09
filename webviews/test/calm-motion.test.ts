@@ -51,7 +51,7 @@ await requireBrowserLane("calm-motion.test.ts", async () => {
   test("under Reduce Motion a live transcript row, new text and a highlighted code card still fade in", async () => {
     const p = await page(
       `:root{--agent-motion-in:${MOTION_MS.micro}ms}${desktop}${conversation}`,
-      `<div class="cv-enter">reply</div><div class="acpmux-row--enter">tool</div><span class="cv-fresh">new text</span>` +
+      `<div class="cv-enter">reply</div><div class="acpmux-row--enter">tool</div><span class="cv-fresh" data-enter-play>new text</span>` +
         `<div class="cv-code-handoff is-fading"><div class="cv-code-handoff__real">code</div></div>`,
       "reduce",
     );

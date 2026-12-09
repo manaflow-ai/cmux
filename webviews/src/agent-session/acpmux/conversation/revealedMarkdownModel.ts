@@ -5,25 +5,14 @@ import { MOTION_MS } from "../../../motion/scale.generated";
 import { motionToken } from "../../../ui/motion/motionTokens";
 import { lineEdge, type StreamingStyle } from "./streamingStyle";
 
-/// The display frames the reveal runs on, its clock, and the timer the clock falls back on (tests drive
-/// their own).
+/// The display frames the reveal runs on, and its clock (tests drive their own). Text a held-back frame
+/// has not shown yet is no blank: newly shown text's fade (`.cv-fresh`) rests visible until a frame
+/// starts it (entranceClock.ts `enterOnFrame`).
 export const revealFrames = {
   request: (callback: (now: number) => void): number => requestAnimationFrame(callback),
   cancel: (handle: number): void => cancelAnimationFrame(handle),
   now: (): number => performance.now(),
-  later: (callback: () => void, ms: number): unknown => setTimeout(callback, ms),
-  clear: (handle: unknown): void => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
-
-/// How long the reveal clock waits for a display frame before it does that frame's work on a timer.
-/// Newly shown text draws in `.cv-fresh` spans, whose fade starts from `color: transparent`, and only
-/// this clock takes the spans away. WebKit can hold back a page's display frames, and its animations with
-/// them, while the page still reads visible (`pageAway()` false). A short reply is one block, all of it
-/// in those spans, so every such reply kept its height and painted nothing while calls and prompts,
-/// which never fade, still drew (Leo, 2026-12-08: "this chat your messages unloaded for some reason even
-/// though your tool calls were kept"). With the backstop a fade outlives its frames by at most this
-/// long, and a held last word shows too. When frames come they do the work, and the timer finds none.
-export const REVEAL_BACKSTOP_MS = 250;
 
 const reducedMotion = () =>
   typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
@@ -82,10 +71,6 @@ export const revealClock = {
   /// Which requested frame is the clock's: a frame callback the clock no longer waits for (cancelled,
   /// or superseded) does nothing when it runs.
   frame: 0,
-  /// The timer that does the frame's work when no frame comes (REVEAL_BACKSTOP_MS), and when the work
-  /// last ran.
-  backstop: undefined as unknown,
-  ranAt: -Infinity,
   /// Runs `tick` from the next display frame on, until it returns false or is removed.
   add(tick: RevealTick): void {
     this.rows.add(tick);
@@ -104,33 +89,17 @@ export const revealClock = {
     this.handle = revealFrames.request((now) => {
       if (frame === this.frame) revealFrame(now);
     });
-    this.armBackstop(REVEAL_BACKSTOP_MS);
-  },
-  /// One timer for the whole clock, not one a frame: while frames do the work it waits out what is left
-  /// of REVEAL_BACKSTOP_MS again; once none has for that long, it does the work itself.
-  armBackstop(wait: number): void {
-    if (this.backstop !== undefined) return;
-    this.backstop = revealFrames.later(() => {
-      this.backstop = undefined;
-      if (!this.rows.size) return;
-      const idle = revealFrames.now() - this.ranAt;
-      if (idle < REVEAL_BACKSTOP_MS) this.armBackstop(REVEAL_BACKSTOP_MS - idle);
-      else revealFrame(revealFrames.now());
-    }, wait);
   },
   stop(): void {
     if (this.handle) revealFrames.cancel(this.handle);
     this.handle = 0;
     this.frame += 1;
-    if (this.backstop !== undefined) revealFrames.clear(this.backstop);
-    this.backstop = undefined;
   },
 };
 
 function revealFrame(now: number): void {
   const clock = revealClock;
   clock.handle = 0;
-  clock.ranAt = revealFrames.now();
   fadeMs = freshFadeMs();
   try {
     // A row that throws leaves the clock (as its own loop stopped before); the rows after it stay on it.

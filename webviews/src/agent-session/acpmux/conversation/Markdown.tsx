@@ -35,7 +35,7 @@ import { imageOnlyItems, proseImages, videoPair, type ThumbItem } from "./inline
 import { acpmuxPerf } from "../perf";
 import { useStartedMentions } from "../started/startedSessionCardModel";
 import { entranceAllowed } from "../../shared/pageReveal";
-import { watchStalledEntrances } from "./entranceClock";
+import { enterOnFrameUnder } from "./entranceClock";
 
 import { type MdBlock, parseMarkdown, footnoteOrder, MAX_REPLY_DATA_URLS, dataUrlsOverBudget } from "./markdownModel";
 import { ReplyScan } from "./replyScan";
@@ -592,10 +592,12 @@ export function Markdown({
   // came while the user was away: it never enters (WebKit would play its suspended entrance on
   // return, shared/pageReveal.ts). It still hands its code over like any live block.
   const away = streaming && !entranceAllowed();
-  // A streamed block's entrance (`.cv-enter`) that WebKit never plays is finished, not left at
-  // opacity 0 (entranceClock.ts). One timer per page, armed only while a reply streams.
+  // A streamed block's entrance (`.cv-enter`) and its newest words' fade (`.cv-fresh`) rest visible
+  // until the page renders a frame, which starts them before it paints (entranceClock.ts
+  // `enterOnFrame`): a page whose frames never come still draws the reply. A selector query, no style read.
+  const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (streaming) watchStalledEntrances();
+    if (streaming) enterOnFrameUnder(root.current);
   });
   const draw = (entry: KeyedBlock, index: number) => {
     if (!artifactRevisions.current.has(entry.block)) artifactRevisions.current.set(entry.block, artifactRevision);
@@ -634,7 +636,7 @@ export function Markdown({
   const trailingIndex = notes.at(-1)?.index ?? blocks.length - 1;
   return (
     <ReplyFoldersContext.Provider value={folders}>
-      <div className={`cv-md selectable ${className}`}>
+      <div ref={root} className={`cv-md selectable ${className}`}>
         {blocks.map((entry, index) => (entry.block.type === "footnote" ? null : draw(entry, index)))}
         {notes.length > 0 && (
           <section className="cv-footnotes" role="doc-endnotes">

@@ -71,11 +71,43 @@ export function followActionsWidth(field: HTMLElement): (() => void) | undefined
 
 // The frames a length change waits for a pending growth to start (fieldGrowth.ts waits two for the edit).
 const PENDING_FRAMES = 6;
+// And the most time it waits for them: WebKit can hold a visible page's frames back and not give them
+// again, and a wait on frames alone then never decided the change (Leo, 2026-12-09, on the same wait in
+// fieldGrowth.ts: "Give unsettle a timer fallback."). Six frames are 100 ms at 60 Hz; the bound is past
+// them on a busy main thread too, so where frames run they decide and the timer is cleared.
+export const PENDING_BOUND_MS = 400;
+
+export type PendingClock = {
+  frame: (run: () => void) => number;
+  cancelFrame: (handle: number) => void;
+  later: (run: () => void, ms: number) => unknown;
+  clear: (handle: unknown) => void;
+};
+
+const windowPendingClock = (): PendingClock | undefined =>
+  typeof requestAnimationFrame === "function"
+    ? {
+        frame: (run) => requestAnimationFrame(() => run()),
+        cancelFrame: (handle) => cancelAnimationFrame(handle),
+        later: (run, ms) => setTimeout(run, ms),
+        clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+      }
+    : undefined;
 
 /** Marks `field` scrolling when its draft's length changes while it overflows; returns the cleanup. */
-export function flashThumbOnLength(field: HTMLElement): () => void {
+export function flashThumbOnLength(
+  field: HTMLElement,
+  clock: PendingClock | undefined = windowPendingClock(),
+): () => void {
   let length = -1;
   let waiting = 0;
+  let bound: unknown;
+  const stopWaiting = () => {
+    if (waiting) clock?.cancelFrame(waiting);
+    waiting = 0;
+    if (bound !== undefined) clock?.clear(bound);
+    bound = undefined;
+  };
   const observer = new ResizeObserver(() => {
     const now = field.scrollHeight;
     const first = length < 0;
@@ -94,19 +126,28 @@ export function flashThumbOnLength(field: HTMLElement): () => void {
       if (pastCap()) markScrolling(field);
       return;
     }
-    if (typeof requestAnimationFrame !== "function") return;
-    if (waiting) cancelAnimationFrame(waiting);
+    if (!clock) return;
+    stopWaiting();
     let frames = 0;
-    const decide = () => {
+    // `timedOut`: the bound ran out, frames or not: decided as the last of PENDING_FRAMES is.
+    const onFrame = () => {
       waiting = 0;
-      if (!field.isConnected) return;
-      if (growthPending(field) && ++frames < PENDING_FRAMES) {
-        waiting = requestAnimationFrame(decide);
+      decide();
+    };
+    const decide = (timedOut = false) => {
+      if (!timedOut && growthPending(field) && ++frames < PENDING_FRAMES && field.isConnected) {
+        waiting = clock.frame(onFrame);
         return;
       }
+      stopWaiting();
+      if (!field.isConnected) return;
       if (pastCap()) markScrolling(field);
     };
-    waiting = requestAnimationFrame(decide);
+    waiting = clock.frame(onFrame);
+    bound = clock.later(() => {
+      bound = undefined;
+      decide(true);
+    }, PENDING_BOUND_MS);
   });
   observer.observe(field);
   const watchText = () => {
@@ -117,7 +158,7 @@ export function flashThumbOnLength(field: HTMLElement): () => void {
   const children = typeof MutationObserver === "function" ? new MutationObserver(watchText) : undefined;
   children?.observe(field, { childList: true });
   return () => {
-    if (waiting) cancelAnimationFrame(waiting);
+    stopWaiting();
     observer.disconnect();
     children?.disconnect();
   };

@@ -9,8 +9,7 @@ import React, {
 } from "react";
 import { LOAD_FADE_CLASS } from "../../shared/loadFade";
 import { rowFrameStyle } from "../conversation/settledRowSkip";
-import { sendPopEnabled } from "../chatDisplay";
-import { holdEntranceForFirstFrame, watchStalledEntrances } from "../conversation/entranceClock";
+import { holdEntranceForFirstFrame } from "../conversation/entranceClock";
 import { markRecapEntrance } from "../conversation/turnEndFold";
 import { NEXT_STEP } from "../conversation/turns";
 import { type AcpmuxRow, type StatusEdge, rowFrameKey, isLineRow, SINCE_DIVIDER } from "../model";
@@ -367,18 +366,14 @@ export const RowFrame = React.memo(function RowFrame({
     if (arrived) onEntered(rowFrameKey(row));
   });
   useLayoutEffect(() => enterOnMount(), []);
-  // A generic row's entrance starts on the frame that first draws it, not at this commit: WebKit
-  // starts its clock here, and a busy main thread drew the row only after its fade had ended, whole
-  // at once (conversation/entranceClock.ts). A sent prompt's pop (conversation.css SEND-POP, when
-  // Pop In Sent Prompts is on) waits for its first frame the same way; other messages keep their own send clock.
+  // A row's entrance starts on the frame that first draws it, not at this commit: WebKit starts its
+  // clock here, and a busy main thread drew the row only after its fade had ended, whole at once
+  // (conversation/entranceClock.ts). Until that frame it rests at its end, visible: a page whose frames
+  // never come still draws it. A message's entrance is on its presentation wrapper and bubble (a sent
+  // prompt's pop, conversation.css SEND-POP; a reply's fade), so its subtree's are held.
   const holdEntranceOnMount = useEffectEvent(() => {
     if (!entering || !ref.current) return undefined;
-    // An entrance WebKit never plays is finished, never left at opacity 0 (entranceClock.ts).
-    watchStalledEntrances(ref.current.ownerDocument);
-    if (messageEntering)
-      return row.kind === "user" && sendPopEnabled()
-        ? holdEntranceForFirstFrame(ref.current, undefined, true)
-        : undefined;
+    if (messageEntering) return holdEntranceForFirstFrame(ref.current, undefined, true);
     // Only the recap card has an entrance to mark: no other entering row reads the DOM for it.
     if (row.kind === NEXT_STEP) markRecapEntrance(ref.current);
     return holdEntranceForFirstFrame(ref.current);
