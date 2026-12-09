@@ -13,7 +13,7 @@ impl Hub {
     /// is the peer route's (`Hub::resolve_remote`); one several sessions share, here or on
     /// peers, is refused with their names. A miss is the plain `no session matches`
     /// (`Hub::unknown_session` adds the close names where a caller is told). A key with a `/`
-    /// never matches by short name here: `HOST/NAME` stays a host's (`own_host.rs`).
+    /// never matches by short name here: `HOST/NAME` stays a host's.
     pub(crate) fn resolve_here(&self, key: &str) -> Result<Arc<Session>, RpcError> {
         // The chats `key` may name that left memory come back first (`evict.rs`).
         self.rehydrate_named(key);
@@ -153,7 +153,7 @@ impl Hub {
     }
 
     /// The one session here whose last name segment is the bare `key` (`HOST/SHORT` with this
-    /// machine as `HOST`, `own_host.rs`): None when none is; refused when several are. Closed
+    /// machine as `HOST`): None when none is; refused when several are. Closed
     /// sessions count only when none is live, as in `key_route` and `resolve_here`.
     pub(crate) fn resolve_short_here(&self, key: &str) -> Option<Result<Arc<Session>, RpcError>> {
         if key.contains('/') {
