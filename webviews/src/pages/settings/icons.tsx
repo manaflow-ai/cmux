@@ -89,15 +89,6 @@ const paths: Record<string, ReactNode> = {
       <path d="M3.1 13.4c.7-2.4 2.5-3.7 4.9-3.7s4.2 1.3 4.9 3.7" />
     </>
   ),
-  // Browser Profiles: clean two-person silhouette matching the 16x16 stroke style.
-  "person.2": (
-    <>
-      <circle cx="6.2" cy="5.4" r="2.2" />
-      <path d="M2.2 13.2c.6-2.1 2-3.2 4-3.2s3.4 1.1 4 3.2" />
-      <circle cx="11.1" cy="6" r="1.7" />
-      <path d="M10.4 10.2c1.6.2 2.8 1.2 3.4 3" />
-    </>
-  ),
   // Keys / Developer API: Codex-style diagonal key.
   key: (
     <>

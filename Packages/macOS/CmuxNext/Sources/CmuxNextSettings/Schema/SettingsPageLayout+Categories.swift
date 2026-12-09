@@ -33,13 +33,11 @@ extension SettingsPageLayout {
     /// such as Appearance's Looks gallery (`card.looksGallery`, which the What's New tour opens; before
     /// this the action refused it, "no setting card.looksGallery in Settings").
     public static func cardRoute(_ setting: String?) -> String? {
-        guard let setting else { return nil }
-        let body = setting.hasPrefix("card.") ? String(setting.dropFirst("card.".count)) : setting
-        guard let name = body.split(separator: ".", maxSplits: 1).first,
+        guard let setting, setting.hasPrefix("card."),
+              let name = setting.dropFirst("card.".count).split(separator: ".", maxSplits: 1).first,
               let card = Card(rawValue: String(name)),
               let category = sidebarSections.flatMap(\.categories)
                   .first(where: { $0.lead.contains(card) || $0.trail.contains(card) }) else { return nil }
-        let focus = setting.hasPrefix("card.") ? setting : "card.\(setting)"
-        return "#/settings/\(category.id)?focus=\(focus)"
+        return "#/settings/\(category.id)?focus=\(setting)"
     }
 }

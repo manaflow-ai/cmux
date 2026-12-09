@@ -3033,16 +3033,13 @@ export class MockSettingsProvider {
       profiles.map((profile) => (profile.id === id ? { ...profile, ...patch } : profile));
     let next = profiles;
     if (action === "browserProfile.new") {
-      const name = typeof args.name === "string" && args.name.trim() ? args.name.trim() : `Profile ${profiles.length + 1}`;
-      const color = typeof args.color === "string" && args.color ? args.color : null;
-      const icon = typeof args.icon === "string" && args.icon ? args.icon : null;
       next = [
         ...profiles,
         {
           id: `p-${profiles.length + 1}`,
-          name,
-          color,
-          icon,
+          name: `Profile ${profiles.length + 1}`,
+          color: null,
+          icon: null,
           is_default: false,
           source: null,
         },
@@ -3050,15 +3047,8 @@ export class MockSettingsProvider {
     } else if (action === "browserProfile.rename") next = edit({ name: String(args.name) });
     else if (action === "browserProfile.setColor") next = edit({ color: String(args.color) });
     else if (action === "browserProfile.clearColor") next = edit({ color: null });
-    else if (action === "browserProfile.setIcon") {
-      if (typeof args.icon === "string" && args.icon.trim()) next = edit({ icon: args.icon.trim() });
-    }
+    else if (action === "browserProfile.setIcon") next = edit({ icon: String(args.icon) });
     else if (action === "browserProfile.clearIcon") next = edit({ icon: null });
-    else if (action === "browserProfile.setProxy") {
-      next = edit({
-        proxy: { scheme: String(args.scheme), host: String(args.host), port: Number(args.port) },
-      });
-    } else if (action === "browserProfile.clearProxy") next = edit({ proxy: null });
     else if (action === "browserProfile.delete") next = profiles.filter((profile) => profile.id !== id);
     else return;
     this.setHost({ ...this.host, browser_profiles: next });

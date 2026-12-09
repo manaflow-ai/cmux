@@ -143,13 +143,6 @@ export type MachineAutoCloud = {
 };
 
 /** One browser profile row. */
-export type BrowserProfileProxy = {
-  scheme: string;
-  host: string;
-  port: number;
-  bypass?: string[];
-};
-
 export type BrowserProfile = {
   id: string;
   name: string;
@@ -157,8 +150,6 @@ export type BrowserProfile = {
   icon: string | null;
   is_default: boolean;
   source: string | null;
-  open_tabs?: number;
-  proxy?: BrowserProfileProxy | null;
 };
 
 /** One row of Settings > Devices. */
@@ -3276,9 +3267,6 @@ export const settingsPageActions = [
   "browserProfile.manageExtensions",
   "browserProfile.delete",
   "browserProfile.clearBrowsingData",
-  "browserProfile.newTab",
-  "browserProfile.setProxy",
-  "browserProfile.clearProxy",
   "reloadConfiguration",
   "palette.computerUse.setup",
   "palette.computerUse.restart",

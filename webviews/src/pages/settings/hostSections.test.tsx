@@ -28,7 +28,7 @@ test("SpacesSection lists the spaces and Browser the browser profiles, with no o
   expect(page.container.textContent).toContain("Work");
   expect(page.container.querySelectorAll('[data-card="rooms"] [data-host-row]').length).toBe(2);
   page.unmount();
-  const browser = await renderPage({ path: "/settings/profiles" });
+  const browser = await renderPage({ path: "/settings/browser" });
   const text = browser.container.textContent ?? "";
   expect(text).toContain("Browser Profiles");
   expect(text).toContain("Google Chrome · Work");
@@ -131,7 +131,7 @@ test("a machine row draws its icon in the row's mark: an emoji, a stored image, 
 });
 
 test("browser profile edits run the profile's actions with its target", async () => {
-  const page = await renderPage({ path: "/settings/profiles" });
+  const page = await renderPage({ path: "/settings/browser" });
   const row = page.container.querySelector<HTMLElement>('[data-profile="p-work"]')!;
   await act(async () => row.querySelector<HTMLButtonElement>(".host-toggle")!.click());
   await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="grey"]')!.click());
@@ -144,10 +144,7 @@ test("browser profile edits run the profile's actions with its target", async ()
   });
   expect(page.provider.host.browser_profiles.find((profile) => profile.id === "p-work")!.color).toBe("grey");
 
-  // New Profile opens the creation form so the user can name it and choose color/icon before creating.
   await act(async () => page.container.querySelector<HTMLButtonElement>("[data-new-profile]")!.click());
-  expect(page.container.querySelector("[data-create-profile-form]")).not.toBeNull();
-  await act(async () => page.container.querySelector<HTMLButtonElement>("[data-create-profile-submit]")!.click());
   await settle();
   expect(page.container.querySelectorAll("[data-profile]").length).toBe(3);
   // The default profile offers no delete.
@@ -195,7 +192,7 @@ test("name-derived Settings marks keep their first grapheme and existing whitesp
         ? await renderCard(<SpacesSection />, { setup })
         : surface === "machines"
           ? await renderCard(<MachinesSection title="Machines" />, { setup })
-          : await renderPage({ path: "/settings/profiles", setup });
+          : await renderPage({ path: "/settings/browser", setup });
     const card = surface === "browser" ? "browserProfiles" : surface;
     expect(
       Array.from(page.container.querySelectorAll(`[data-card="${card}"] .host-avatar`), (mark) => mark.textContent),
@@ -220,7 +217,7 @@ test("a space and a browser profile with a stored image or SVG icon draw it from
   expect(room.textContent).not.toContain("svg:");
   general.unmount();
 
-  const browser = await renderPage({ path: "/settings/profiles" });
+  const browser = await renderPage({ path: "/settings/browser" });
   await act(async () => {
     const profiles = browser.provider.host.browser_profiles.map((profile) =>
       profile.id === "p-work" ? { ...profile, icon: asset } : profile,

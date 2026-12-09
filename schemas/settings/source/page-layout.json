@@ -314,17 +314,9 @@
             {"group": "settings.group.memory"},
             {"group": "settings.group.remote"}
           ],
+          "trail": ["browserProfiles"],
           "actions": ["browser"],
           "aliases": ["browser"]
-        },
-        {
-          "id": "profiles",
-          "title": {"key": "settings.category.browserProfiles", "text": "Browser Profiles"},
-          "symbol": "person.2",
-          "note": "Dedicated Browser Profiles manager: create, customize name/color/icon, configure proxy, manage extensions, clear browsing data, and delete profiles.",
-          "groups": [],
-          "lead": ["browserProfiles"],
-          "legacy_ids": ["browserProfiles"]
         }
       ]
     },

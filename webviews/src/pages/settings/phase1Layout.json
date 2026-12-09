@@ -5,57 +5,27 @@
     {
       "id": "personal",
       "label": "Personal",
-      "categories": [
-        "general",
-        "accounts",
-        "privacy",
-        "devices",
-        "mobile"
-      ]
+      "categories": ["general", "accounts", "privacy", "devices", "mobile"]
     },
     {
       "id": "look",
       "label": "Look and Feel",
-      "categories": [
-        "appearance",
-        "sidebar",
-        "tabs",
-        "chat"
-      ]
+      "categories": ["appearance", "sidebar", "tabs", "chat"]
     },
     {
       "id": "tools",
       "label": "Tools",
-      "categories": [
-        "terminal",
-        "editor",
-        "browser",
-        "profiles"
-      ]
+      "categories": ["terminal", "editor", "browser"]
     },
     {
       "id": "ai",
       "label": "AI & Cloud",
-      "categories": [
-        "agents",
-        "chief",
-        "models",
-        "cloud",
-        "projects",
-        "computerUse"
-      ]
+      "categories": ["agents", "chief", "models", "cloud", "projects", "computerUse"]
     },
     {
       "id": "system",
       "label": "System",
-      "categories": [
-        "notifications",
-        "keyboard",
-        "import",
-        "developer",
-        "development",
-        "updates"
-      ]
+      "categories": ["notifications", "keyboard", "import", "developer", "development", "updates"]
     }
   ],
   "conditionals": {
@@ -476,11 +446,7 @@
           ]
         }
       ],
-      "cut": [
-        "updates.daemon",
-        "updates.liveWebReload",
-        "card:webUpdates"
-      ]
+      "cut": ["updates.daemon", "updates.liveWebReload", "card:webUpdates"]
     },
     "appearance": {
       "sections": [
@@ -1652,9 +1618,7 @@
     },
     "accounts": {
       "sections": [],
-      "cut": [
-        "home.server"
-      ]
+      "cut": ["home.server"]
     },
     "notifications": {
       "sections": [
@@ -1779,9 +1743,7 @@
           ]
         }
       ],
-      "cut": [
-        "notifications.quietHours"
-      ]
+      "cut": ["notifications.quietHours"]
     },
     "keyboard": {
       "sections": [
@@ -2030,10 +1992,6 @@
           ]
         }
       ],
-      "cut": []
-    },
-    "profiles": {
-      "sections": [],
       "cut": []
     }
   }

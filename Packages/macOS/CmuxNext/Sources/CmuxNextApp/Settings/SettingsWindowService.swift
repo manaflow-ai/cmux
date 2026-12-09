@@ -73,18 +73,17 @@ final class SettingsWindowService: InternalPageProvider {
         if services.cloud.isSignedIn { billingUsage.prewarm() }
         let modelRoute = setting.flatMap { DeepLink.modelSettingsRoute(focus: $0) }
         let place = setting.flatMap(SettingsPageAnchor.init(key:))
-        let layoutCardRoute = pageRoute == nil && modelRoute == nil && place == nil ? setting.flatMap(SettingsPageLayout.cardRoute) : nil
-        let anchor = modelRoute == nil && place == nil && layoutCardRoute == nil ? setting.flatMap(SettingsAnchor.init(key:)) : nil
-        if let setting, modelRoute == nil, place == nil, layoutCardRoute == nil, anchor == nil { throw ActionFailure.invalidTarget(RefusalStrings.noSuchSettingsEntry(setting)) }
+        let anchor = modelRoute == nil && place == nil ? setting.flatMap(SettingsAnchor.init(key:)) : nil
+        if let setting, modelRoute == nil, place == nil, anchor == nil { throw ActionFailure.invalidTarget(RefusalStrings.noSuchSettingsEntry(setting)) }
         let target = anchor?.section ?? section
-        if modelRoute == nil, layoutCardRoute == nil, target == .keyboard {
+        if modelRoute == nil, target == .keyboard {
             let invocation = ActionInvocation(origin: focus ? .user : .cli)
             guard services.registry.perform("keybindings.open", invocation: invocation) else {
                 throw ActionFailure(message: RefusalStrings.noWindowOpen)
             }
             return
         }
-        let route = place?.route ?? pageRoute ?? layoutCardRoute ?? modelRoute ?? SettingsDeepLink.route(section: target, setting: setting)
+        let route = place?.route ?? pageRoute ?? modelRoute ?? SettingsDeepLink.route(section: target, setting: setting)
         let asPage = services.settings.map { SettingsPresentationSetting().opensAsPage(in: $0.snapshot.root) } ?? false
         // A look's `window.settingsPresentation` "page", or a user run in a window with no pane to hold a tab (an empty
         // workspace, or Home; nxdog70: Cmd-, there showed nothing), shows Settings as the window's top page.
@@ -194,14 +193,9 @@ final class SettingsWindowService: InternalPageProvider {
     }
 
     var browserProfiles: [SettingsBrowserProfileRow] {
-        let profileService = services.browserProfiles
-        let tabs = services.machines.allWorkspaces.flatMap { $0.0.screens.flatMap(\.panes).flatMap(\.tabs) }
-        let tabCounts = tabs.reduce(into: [String: Int]()) { counts, tab in
-            if tab.kind == .browser, tab.isFrontendOwned, !services.cache.browserTabs.isIncognitoTab(tab.id) { counts[profileService.profileID(ofTab: tab), default: 0] += 1 }
-        }
-        return profileService.ordered.map { r in
-            SettingsBrowserProfileRow(id: r.id, name: r.name, color: r.color, icon: r.icon, isDefault: r.isDefault, source: r.source?["display_name"],
-                                      openTabs: tabCounts[r.id, default: 0], proxy: r.proxy.map { .init(scheme: $0.scheme.rawValue, host: $0.host, port: $0.port, bypass: $0.bypass) })
+        services.browserProfiles.ordered.map { record in
+            SettingsBrowserProfileRow(id: record.id, name: record.name, color: record.color, icon: record.icon,
+                                      isDefault: record.isDefault, source: record.source?["display_name"])
         }
     }
 }

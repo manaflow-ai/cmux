@@ -19,8 +19,7 @@ enum WindowHandlers {
         context.services.pages.register(context.services.settingsWindow)
         context.services.pages.register(context.services.debugSettings)
         registry.bind("openSettings", run: { invocation in
-            let link = SettingsDeepLink(invocation)
-            let cardRoute = SettingsPageLayout.cardRoute(link.setting) ?? link.route
+            let link = SettingsDeepLink(invocation), cardRoute = link.route ?? (link.anchor == nil ? SettingsPageLayout.cardRoute(link.setting) : nil)
             try context.services.settingsWindow.show(section: link.section, setting: cardRoute == nil ? link.setting : nil, focus: invocation.allowsViewChange, route: cardRoute)
         })
         // DEV and NIGHTLY only: the descriptor is `isDebugOnly` (`DevTools`).

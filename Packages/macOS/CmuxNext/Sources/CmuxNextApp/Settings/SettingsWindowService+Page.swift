@@ -41,9 +41,13 @@ extension SettingsWindowService {
             // This Mac's one-line join consent (labs.machineJoin): null unless joined.
             section("devices_join") { ["devices_join": $0.services.joinConsent.pageData().flatMap { try? JSONValue.parse($0) } ?? .null] },
             section("browser_profiles") { window in
-                // Re-resolve color fills when the app theme changes so contrast stays accurate.
-                _ = window.services.themeStore.generation
-                return ["browser_profiles": .array(window.browserProfiles.map(\.hostJSON)),
+                ["browser_profiles": .array(window.browserProfiles.map { profile in
+                    [
+                        "id": .string(profile.id), "name": .string(profile.name),
+                        "color": profile.color.map(JSONValue.string) ?? .null, "icon": profile.icon.map(JSONValue.string) ?? .null,
+                        "is_default": .bool(profile.isDefault), "source": profile.source.map(JSONValue.string) ?? .null,
+                    ]
+                }),
                  "profile_colors": .array(GroupColor.allCases.map { color in
                      // Opaque colors only (hex drops alpha).
                      ["name": .string(color.rawValue), "swatch": .string(SettingsListRow.hex(color.markColor)), "fill": .string(SettingsListRow.hex(color.chipFill))]

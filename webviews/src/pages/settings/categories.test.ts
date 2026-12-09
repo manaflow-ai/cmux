@@ -81,7 +81,6 @@ test("the categories are the approved ones, in order", () => {
     "terminal",
     "editor",
     "browser",
-    "profiles",
     "chat",
     "agents",
     "chief",
