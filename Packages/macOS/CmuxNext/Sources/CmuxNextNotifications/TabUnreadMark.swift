@@ -7,7 +7,8 @@ package import CmuxNextDaemonService
 /// shows it as the tab's unread dot (and the workspace row's dot); a client
 /// clears it when the person views the tab (``entered(_:previous:)``).
 @MainActor
-package enum TabUnreadMark {
+package struct TabUnreadMark {
+    package init() {}
     /// What a toggle does to a tab.
     package enum Step: Equatable {
         /// The tab shows unread (a notification, the mark, or both): read it.
