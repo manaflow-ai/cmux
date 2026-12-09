@@ -79,12 +79,12 @@ jobs:
         run: |
           set -euo pipefail
           command -v bun >/dev/null 2>&1 || curl -fsSL https://bun.sh/install | bash
-          command -v postgres >/dev/null 2>&1 || brew install postgresql@16 || true
+          command -v postgres >/dev/null 2>&1 || perl -e 'alarm shift; exec @ARGV' 900 brew install postgresql@16 || true
           # idb_companion lives in the facebook/fb tap, not core (bare
           # "idb-companion" => "No available formula"). The python `idb` client
           # auto-spawns it from the hardcoded /usr/local/bin/idb_companion, but
           # arm64 brew installs to /opt/homebrew/bin, so symlink it there.
-          command -v idb_companion >/dev/null 2>&1 || brew install facebook/fb/idb-companion || true
+          command -v idb_companion >/dev/null 2>&1 || perl -e 'alarm shift; exec @ARGV' 900 brew install facebook/fb/idb-companion || true
           COMP="$(command -v idb_companion || true)"
           if [ -n "$COMP" ] && [ ! -e /usr/local/bin/idb_companion ]; then
             sudo mkdir -p /usr/local/bin && sudo ln -sf "$COMP" /usr/local/bin/idb_companion || \
@@ -95,7 +95,7 @@ jobs:
           # python3 may be too new (3.14). Install it into a dedicated venv on a
           # pinned Python and put that venv's bin on PATH for later steps, so `idb`
           # resolves deterministically regardless of the system python.
-          brew install python@3.12 || true
+          perl -e 'alarm shift; exec @ARGV' 900 brew install python@3.12 || true
           PY312="$(brew --prefix python@3.12 2>/dev/null)/bin/python3.12"
           [ -x "$PY312" ] || PY312="$(command -v python3.12 || true)"
           [ -x "$PY312" ] || PY312="$(command -v python3.11 || true)"
