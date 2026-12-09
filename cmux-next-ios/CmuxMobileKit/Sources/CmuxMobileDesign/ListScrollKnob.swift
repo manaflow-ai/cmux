@@ -170,7 +170,7 @@ public final class ListScrollKnob: NSObject {
         view.isHidden = false
         view.isUserInteractionEnabled = true
         place()
-        UIView.animate(withDuration: 0.1, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { self.view.alpha = 1 }
+        move(0.1) { self.view.alpha = 1 }
     }
 
     fileprivate func stay() {
@@ -200,7 +200,7 @@ public final class ListScrollKnob: NSObject {
             view.isHidden = true
             return
         }
-        UIView.animate(withDuration: Self.fade, delay: 0, options: [.beginFromCurrentState]) { self.view.alpha = 0 } completion: { [weak self] _ in
+        move(Self.fade) { self.view.alpha = 0 } completion: { [weak self] _ in
             guard let self, !isShown else { return }
             view.isHidden = true
         }
@@ -226,7 +226,7 @@ public final class ListScrollKnob: NSObject {
             list.panGestureRecognizer.isEnabled = true
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             grabbed?()
-            UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState]) { self.place() }
+            move(0.15) { self.place() }
         case .changed:
             guard let grab = drag?.grab else { return }
             let top = min(max(y - grab, ListPlaceGeometry.pad), ListPlaceGeometry.pad + geometry.travel)
@@ -237,7 +237,7 @@ public final class ListScrollKnob: NSObject {
             guard drag != nil else { return }
             drag = nil
             released?()
-            UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState]) { self.place() }
+            move(0.15) { self.place() }
             fadeLater()
         default:
             break
@@ -279,6 +279,16 @@ extension ListScrollKnob: UIGestureRecognizerDelegate {
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         other === list?.panGestureRecognizer
+    }
+
+    /// A change of the indicator's own look, animated unless Reduce Motion is on (then it is made at once).
+    private func move(_ seconds: TimeInterval, _ change: @escaping () -> Void, completion: ((Bool) -> Void)? = nil) {
+        guard !UIAccessibility.isReduceMotionEnabled else {
+            change()
+            completion?(true)
+            return
+        }
+        UIView.animate(withDuration: seconds, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: change, completion: completion)
     }
 }
 #endif
