@@ -1,5 +1,5 @@
 name: Save a cache
-description: Save a cache to the store the repository selects. Main-branch seed jobs only.
+description: Save a cache to the store the repository selects. Main-branch seed jobs only. R2 prefix caches keep a rotating newest generation by default.
 
 inputs:
   path:

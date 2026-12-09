@@ -193,23 +193,36 @@ output_of save "$WORK/src" repair-one >/dev/null
 [[ "$(cat "$NS/latest/repair-")" == "repair-one" ]] || fail "an existing archive must repair a missing pointer"
 echo "PASS: an existing archive repairs failed pointer publication"
 
-# A later-finishing older run must not replace a newer run's pointer.
-GITHUB_RUN_ID=30 output_of save "$WORK/src" order-new >/dev/null
-GITHUB_RUN_ID=20 output_of save "$WORK/src" order-old >/dev/null
+# A later-finishing older run must not replace a newer run's pointer. The
+# explicit opt-out keeps this exact-generation preservation case covered while
+# the default below exercises the rotating supply's upload-time pruning.
+CI_CACHE_R2_SKIP_SUPERSEDED=0 GITHUB_RUN_ID=30 output_of save "$WORK/src" order-new >/dev/null
+CI_CACHE_R2_SKIP_SUPERSEDED=0 GITHUB_RUN_ID=20 output_of save "$WORK/src" order-old >/dev/null
 [[ "$(cat "$NS/latest/order-")" == "order-new" ]] || fail "an older run regressed a newer pointer"
 # An existing object retains its original generation on a later retry.
-GITHUB_RUN_ID=40 output_of save "$WORK/src" order-old >/dev/null
+CI_CACHE_R2_SKIP_SUPERSEDED=0 GITHUB_RUN_ID=40 output_of save "$WORK/src" order-old >/dev/null
 [[ "$(cat "$NS/latest/order-")" == "order-new" ]] || fail "an old archive was promoted by a later retry"
 echo "PASS: out-of-order saves cannot regress pointers"
+
+# By default, a superseded save is skipped before its archive is created or uploaded.
+unset CI_CACHE_R2_SKIP_SUPERSEDED
+GITHUB_RUN_ID=30 output_of save "$WORK/src" rotate-new >/dev/null
+GITHUB_RUN_ID=20 output_of save "$WORK/src" rotate-old >/dev/null
+[[ "$(cat "$NS/latest/rotate-")" == "rotate-new" ]] || fail "the rotating pointer regressed"
+if compgen -G "$NS/objects/rotate-old.tar.*" >/dev/null; then
+  fail "a superseded generation must not be uploaded"
+fi
+grep -q "already names a newer save" "$WORK/log" || fail "a superseded save must explain that the rotating entry is still newer"
+echo "PASS: superseded saves rotate without orphan archives"
 
 # Two workflows write the same prefix (nightly.yml and seed-derived-data.yml).
 # Their run numbers are separate counters, so a newer seed from the younger
 # workflow must still replace a pointer the older, higher-numbered one wrote.
-GITHUB_RUN_NUMBER=5872 GITHUB_RUN_ID=35950000000 output_of save "$WORK/src" cross-nightly >/dev/null
-GITHUB_RUN_NUMBER=38 GITHUB_RUN_ID=35960000000 output_of save "$WORK/src" cross-seeder >/dev/null
+CI_CACHE_R2_SKIP_SUPERSEDED=0 GITHUB_RUN_NUMBER=5872 GITHUB_RUN_ID=35950000000 output_of save "$WORK/src" cross-nightly >/dev/null
+CI_CACHE_R2_SKIP_SUPERSEDED=0 GITHUB_RUN_NUMBER=38 GITHUB_RUN_ID=35960000000 output_of save "$WORK/src" cross-seeder >/dev/null
 [[ "$(cat "$NS/latest/cross-")" == "cross-seeder" ]] || fail "a newer run of another workflow was ignored"
 grep -q "pointer cross- names a newer save" "$WORK/log" && fail "the newer save reported itself as older"
-GITHUB_RUN_NUMBER=5873 GITHUB_RUN_ID=35955000000 output_of save "$WORK/src" cross-late >/dev/null
+CI_CACHE_R2_SKIP_SUPERSEDED=0 GITHUB_RUN_NUMBER=5873 GITHUB_RUN_ID=35955000000 output_of save "$WORK/src" cross-late >/dev/null
 [[ "$(cat "$NS/latest/cross-")" == "cross-seeder" ]] || fail "an older run of another workflow regressed the pointer"
 grep -q "pointer cross- names a newer save" "$WORK/log" || fail "a pointer left in place must say so"
 echo "PASS: pointers order saves across workflows"

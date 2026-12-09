@@ -516,10 +516,13 @@ save() {
   work="$(mktemp -d)"
   url="${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/$namespace/objects/$key.$extension"
   status="$(request --head --dump-header "$work/headers" "$url")" || status=000
-  # CI_CACHE_R2_SKIP_SUPERSEDED=1: a newer run already saved under this key's deepest prefix, so every
-  # pointer would be "left as is" and the archive would never be restored by prefix. Skip archiving and
-  # uploading it (the cmux-tui workspace delta: minutes on the publish path for an orphan object).
-  if [[ "$status" == 404 && "${CI_CACHE_R2_SKIP_SUPERSEDED:-}" == 1 && "$key" == *-* ]]; then
+  # A newer run already saved under this key's deepest prefix, so every pointer would be "left as is"
+  # and the archive would never be restored by prefix. Skip archiving and uploading it (the cmux-tui
+  # workspace delta: minutes on the publish path for an orphan object). The default keeps a rotating
+  # supply of the newest good entry without filling the bucket with generations no reader can select.
+  # CI_CACHE_R2_SKIP_SUPERSEDED=0 is an escape hatch for a cache whose exact historical generations are
+  # intentionally consumed; ordinary prefix caches should leave the default on.
+  if [[ "$status" == 404 && "${CI_CACHE_R2_SKIP_SUPERSEDED:-1}" == 1 && "$key" == *-* ]]; then
     local newest
     if [[ "$(request --head --dump-header "$work/latest" \
       "${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/$namespace/latest/${key%-*}-")" == 200 ]]; then
