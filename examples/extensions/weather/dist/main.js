@@ -1979,38 +1979,6 @@
         scope: "team:read",
         class: "read"
       },
-      "team.cloud.session.archive": {
-        scope: "team:write",
-        class: "mutation"
-      },
-      "team.cloud.session.follow": {
-        scope: "team:write",
-        class: "mutation"
-      },
-      "team.cloud.session.get": {
-        scope: "team:read",
-        class: "read"
-      },
-      "team.cloud.session.list": {
-        scope: "team:read",
-        class: "read"
-      },
-      "team.cloud.session.publish": {
-        scope: "team:write",
-        class: "mutation"
-      },
-      "team.cloud.session.reassign": {
-        scope: "team:write",
-        class: "mutation"
-      },
-      "team.cloud.session.remove": {
-        scope: "team:write",
-        class: "mutation"
-      },
-      "team.cloud.session.viewing": {
-        scope: "team:write",
-        class: "mutation"
-      },
       "team.device.compliance": {
         scope: "team:read",
         class: "read"
@@ -2357,7 +2325,6 @@
       "cloud.machine.fork",
       "cloud.machine.io",
       "cloud.machine.link_token",
-      "cloud.machine.place",
       "cloud.machine.resize",
       "cloud.machine.setup_desktop",
       "cloud.machine.share_chat",
