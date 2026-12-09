@@ -14,6 +14,7 @@ import UIKit
 public struct TabsView<Source: TabsDataSource>: View {
     let source: Source
     let isShowingOverview: Binding<Bool>?
+    let isRequestingCloseAll: Binding<Bool>?
     @Environment(\.tabsKitTheme) private var theme
     /// UIKit's room for the window's top-leading corner (`onLeadingCornerRoomChange`); nil until read.
     @State private var cornerRoom: CGFloat?
@@ -23,9 +24,13 @@ public struct TabsView<Source: TabsDataSource>: View {
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
     /// kit sets it when the user opens or closes the grid.
-    public init(source: Source, isShowingOverview: Binding<Bool>? = nil) {
+    /// `isRequestingCloseAll`: a host that draws the grid's More itself (a host bar's menu,
+    /// `TabsKitTheme.Metrics.hostBar`) sets it to ask Close All Tabs; the kit asks to confirm, as from
+    /// its own More, and sets it back to false.
+    public init(source: Source, isShowingOverview: Binding<Bool>? = nil, isRequestingCloseAll: Binding<Bool>? = nil) {
         self.source = source
         self.isShowingOverview = isShowingOverview
+        self.isRequestingCloseAll = isRequestingCloseAll
     }
 
     public var body: some View {
@@ -41,7 +46,7 @@ public struct TabsView<Source: TabsDataSource>: View {
                     // Under a host bar the safe area's top is the bar's bottom; the kit's row is in
                     // the bar's row, so it lays out against the window's own top (the status bar).
                     let hostBarTop = theme.metrics.hostBar && theme.metrics.barEdge == .top ? windowTop : nil
-                    TabsScreen(source: source, isShowingOverview: isShowingOverview, size: full.size,
+                    TabsScreen(source: source, isShowingOverview: isShowingOverview, isRequestingCloseAll: isRequestingCloseAll, size: full.size,
                                safeTop: hostBarTop.map { min($0, outer.safeAreaInsets.top) } ?? outer.safeAreaInsets.top,
                                safeBottom: outer.safeAreaInsets.bottom,
                                safeLeading: outer.safeAreaInsets.leading, safeTrailing: outer.safeAreaInsets.trailing,
@@ -73,6 +78,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
     let source: Source
     let isShowingOverview: Binding<Bool>?
+    let isRequestingCloseAll: Binding<Bool>?
     let size: CGSize
     let safeTop: CGFloat
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -248,6 +254,17 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     Button("Cancel", role: .cancel) {}
                 } message: { confirmation in
                     Text(confirmation.message)
+                }
+                .onChange(of: isRequestingCloseAll?.wrappedValue == true) { _, asked in
+                    guard asked else { return }
+                    isRequestingCloseAll?.wrappedValue = false
+                    if !tabs.isEmpty { confirmingCloseAll = CloseAllConfirmation(ids: tabs.map(\.id)) }
+                }
+                .background {
+                    // A host bar's Back and Tabs fade with the kit's top row, on its animation.
+                    if theme.metrics.hostBar, theme.metrics.barEdge == .top {
+                        HostNavigationBarAlpha(alpha: chrome.editing ? 0 : chrome.drawerChrome)
+                    }
                 }
 
             if chrome.swiping, showsStrip {
@@ -798,8 +815,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
                    ? theme.motion.resolve(theme.motion.reflow) : nil, value: tabs.map(\.id))
         .accessibilityHidden(!settled)
         .tabsKitStatusBarStyle(overviewVisible ? nil : activeTab?.statusBarStyle)
-        .preference(key: TabsKitTopRowCoveredPreferenceKey.self,
-                    value: !overviewVisible && (chrome.menuOpen || chrome.drawerOpen || chrome.editing))
     }
 
     /// The active tab's card in the grid's content coordinates.

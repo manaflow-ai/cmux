@@ -91,10 +91,19 @@ final class WorkspacePushToolbarMorphUITests: XCTestCase {
                 let reading = "\(reached ? "REACHED" : "SWALLOWED") at \(Int(frame.midX)),\(Int(frame.midY)) before[\(before)] after[\(after)]"
                 attach(app, "\(step)-4-strip-tap \(reading)")
                 XCTAssertTrue(reached, "\(step): a tap on the strip under the bar did not reach it: \(reading)")
+                // The drawer covers the bar's row as it covered the kit's own Back and Tabs: the bar
+                // fades with the kit's row (to nothing, taking no touch) and comes back as it closes.
+                if reached {
+                    let barBackHittable = systemBack(app).exists && systemBack(app).isHittable
+                    let barTabsHittable = tabs.exists && tabs.isHittable
+                    attach(app, "\(step)-4b-drawer-bar back=\(barBackHittable) tabs=\(barTabsHittable)")
+                    XCTAssertFalse(barBackHittable || barTabsHittable, "\(step): the bar's Back or Tabs over the open drawer")
+                }
                 if reached {
                     let close = app.descendants(matching: .any)["tabs.tabDrawer.close"]
                     if close.exists { close.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap() }
                     _ = drawer.waitForNonExistence(timeout: 5)
+                    XCTAssertTrue(tabs.waitForExistence(timeout: 3) && tabs.isHittable, "\(step): Tabs did not come back after the drawer")
                 }
             }
 
@@ -105,6 +114,10 @@ final class WorkspacePushToolbarMorphUITests: XCTestCase {
             attach(app, "\(step)-5-grid")
             print("CMUX_PUSH_MORPH \(step) grid: back=\(systemBack(app).exists) title=\(gridTitle.exists ? gridTitle.label : "none")")
             XCTAssertTrue(systemBack(app).exists, "\(step): the grid lost Back")
+            // The grid's More is the bar's own item (so a pop morphs it), alone in the top row.
+            let barMore = app.navigationBars.buttons["tabs.overview.more"]
+            XCTAssertTrue(barMore.waitForExistence(timeout: 5), "\(step): the grid's More is not in the bar\n\(app.debugDescription)")
+            XCTAssertEqual(app.buttons.matching(identifier: "tabs.overview.more").count, 1, "\(step): a second More beside the bar's")
 
             // Back from the grid leaves the workspace (as the old grid header's Back did).
             // The bar's Back; on a build whose page draws its own (the base, for a before recording),

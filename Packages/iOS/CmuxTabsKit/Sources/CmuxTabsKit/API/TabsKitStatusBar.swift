@@ -45,23 +45,6 @@ extension View {
     }
 }
 
-/// Whether a menu of the kit's own (the page menu, the tab drawer, the address field) covers its top
-/// row: a host bar (`TabsKitTheme.Metrics.hostBar`) hides its Back and Tabs then, as the kit's own
-/// circles fade out under them. Any true in the tree wins.
-struct TabsKitTopRowCoveredPreferenceKey: PreferenceKey {
-    static let defaultValue = false
-    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
-}
-
-extension View {
-    /// Host side: whether a menu of the kit's covers its top row (`TabsKitTopRowCoveredPreferenceKey`).
-    public func onTabsKitTopRowCoveredChange(_ action: @escaping @MainActor (Bool) -> Void) -> some View {
-        onPreferenceChange(TabsKitTopRowCoveredPreferenceKey.self) { value in
-            MainActor.assumeIsolated { action(value) }
-        }
-    }
-}
-
 /// A hosting controller that applies the status bar style the tabs ask
 /// for. Use it as (or under) the window's root view controller; SwiftUI's
 /// own root controller does not read the preference.

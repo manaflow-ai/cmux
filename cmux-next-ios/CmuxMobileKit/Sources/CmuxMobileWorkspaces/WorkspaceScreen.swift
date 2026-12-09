@@ -76,6 +76,8 @@ public struct WorkspaceScreen: View {
     @State private var holder = SourceHolder()
     private let makeSource: @MainActor () -> WorkspaceTabsSource
     @State private var showsGrid: Bool
+    /// The host bar's grid More asked for Close All Tabs (`TabsView`'s isRequestingCloseAll).
+    @State private var requestsCloseAll = false
     @State private var renameText = ""
     @State private var renameID: String?
     @State private var renamePlaceholder = "Name"
@@ -143,7 +145,7 @@ public struct WorkspaceScreen: View {
     private var hostBar: Bool { splitDetail == nil }
 
     public var body: some View {
-        TabsView(source: source, isShowingOverview: $showsGrid)
+        TabsView(source: source, isShowingOverview: $showsGrid, isRequestingCloseAll: $requestsCloseAll)
             .tabsKitTheme(tabsTheme)
             .overlay(alignment: .top) {
                 // Select Tabs puts its Close | More where Back is.
@@ -170,7 +172,7 @@ public struct WorkspaceScreen: View {
             }
             .background(theme.colors.bg.color.ignoresSafeArea())
             .navigationBarOwned(hostBar ? .visible : .hidden)
-            .modifier(WorkspaceHostBar(source: source, shown: hostBar, showsGrid: $showsGrid))
+            .modifier(WorkspaceHostBar(source: source, shown: hostBar, showsGrid: $showsGrid, requestsCloseAll: $requestsCloseAll))
             // The back swipe: from the leading edge only, ahead of the page's own drags there.
             .background(WorkspaceBackSwipe())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
@@ -427,9 +429,7 @@ struct WorkspaceHostBar: ViewModifier {
     let source: WorkspaceTabsSource
     let shown: Bool
     @Binding var showsGrid: Bool
-    /// The kit's page menu, tab drawer or address field covers its top row: Back and Tabs step
-    /// aside, as the kit's own circles fade under them (the drawer's close sits where Back is).
-    @State private var covered = false
+    @Binding var requestsCloseAll: Bool
 
     func body(content: Content) -> some View {
         if shown {
@@ -444,18 +444,26 @@ struct WorkspaceHostBar: ViewModifier {
                 // The strip, and the grid's More, sit in the bar's row: the bar keeps only its own
                 // controls' touches while this page is on top (`NavigationBarPassThrough`).
                 .background(NavigationBarPassThroughMarker())
-                .navigationBarBackButtonHidden((showsGrid && source.isSelectingTabs) || covered)
-                .onTabsKitTopRowCoveredChange { value in
-                    withAnimation(.easeOut(duration: 0.18).unlessReduceMotion) { covered = value }
-                }
+                .navigationBarBackButtonHidden(showsGrid && source.isSelectingTabs)
                 .toolbar {
-                    if covered {
-                        // Nothing over the kit's menu.
-                    } else if showsGrid {
+                    if showsGrid {
                         ToolbarItem(placement: .principal) {
                             WorkspaceGridTitle(source: source, shown: true)
                         }
                         .sharedBackgroundVisibility(.hidden)
+                        // The grid's More is the bar's own item, so a pop from the grid morphs it into
+                        // the list's filter and compose, as Back morphs into its sidebar button (Aziz,
+                        // 2026-12-08). Select Tabs draws its own Close | More and Done.
+                        if !source.isSelectingTabs {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Menu {
+                                    Button("Close All Tabs", systemImage: "xmark", role: .destructive) { requestsCloseAll = true }
+                                } label: {
+                                    Label("More", systemImage: "ellipsis")
+                                }
+                                .accessibilityIdentifier("tabs.overview.more")
+                            }
+                        }
                     } else {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button {

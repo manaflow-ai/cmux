@@ -147,6 +147,9 @@ struct NavigationBarPassThroughMarker: UIViewControllerRepresentable {
         private func unmark() {
             guard let bar = marked else { return }
             NavigationBarPassThrough.set(false, on: bar)
+            // A page left with its bar faded (TabsKit's drawer or address field over it) gives the
+            // next page, or the list, its bar back whole.
+            bar.alpha = 1
             marked = nil
         }
     }
