@@ -877,10 +877,16 @@ private final class Run {
 
     func letterKeyboard(_ name: String) {
         if onEmoji {
-            let letters = NSPredicate(format: "label IN {'ABC', 'abc', 'Next keyboard', 'Next Keyboard'}")
-            let candidates = [keyboard.buttons.matching(letters).firstMatch, keyboard.keys.matching(letters).firstMatch,
-                              app.buttons.matching(letters).firstMatch]
-            if let key = candidates.first(where: { $0.exists && $0.isHittable }) ?? emojiToggle {
+            // "ABC", then the key labelled "Emoji" (it shows "ABC" on the emoji keyboard), and the globe
+            // ("Next keyboard") last: with his second keyboard on, the globe goes on to Arabic, not back
+            // to the letters.
+            let abc = NSPredicate(format: "label IN {'ABC', 'abc'}")
+            let globe = NSPredicate(format: "label IN {'Next keyboard', 'Next Keyboard'}")
+            let candidates = [keyboard.buttons.matching(abc).firstMatch, keyboard.keys.matching(abc).firstMatch,
+                              app.buttons.matching(abc).firstMatch,
+                              keyboard.buttons["Emoji"], keyboard.keys["Emoji"], app.buttons["Emoji"],
+                              keyboard.buttons.matching(globe).firstMatch, app.buttons.matching(globe).firstMatch]
+            if let key = candidates.first(where: { $0.exists && $0.isHittable }) {
                 key.tap()
                 onEmoji = false
                 placeholderMayLag = true
@@ -1171,9 +1177,10 @@ private final class SystemKeyboardSettings {
     /// nothing (until 2026-12-09 every run tapped it, so no keyboard was ever added or read).
     private func showKeyboardsList() -> Bool {
         let inCell = settings.cells.staticTexts["Keyboards"].firstMatch
-        let row = inCell.exists ? inCell : settings.cells.matching(NSPredicate(format: "label BEGINSWITH 'Keyboards'")).firstMatch
         var tries = 0
-        while !(row.exists && row.isHittable), tries < 5 { settings.swipeDown(); tries += 1 }
+        while !(inCell.exists && inCell.isHittable), tries < 5 { settings.swipeDown(); tries += 1 }
+        // Scrolled up first, then the fallback: a cell whose own label starts with the row's name.
+        let row = inCell.exists ? inCell : settings.cells.matching(NSPredicate(format: "label BEGINSWITH 'Keyboards'")).firstMatch
         guard row.exists else { log.append("no Keyboards row"); return false }
         row.tap()
         let add = settings.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")).firstMatch
@@ -1216,8 +1223,14 @@ private final class SystemKeyboardSettings {
             if settings.cells.count > 0 { settings.cells.element(boundBy: 0).tap() }
             done.tap()
         }
-        let added = settings.cells.containing(NSPredicate(format: "label BEGINSWITH %@", language)).firstMatch.waitForExistence(timeout: 5)
-            || settings.staticTexts[language].exists
+        // Back on the Keyboards list (its "Add New Keyboard" row), not still on the search results,
+        // which list the language too.
+        let addRow = NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")
+        let backOnList = settings.cells.containing(addRow).firstMatch.waitForExistence(timeout: 5)
+            || settings.cells.matching(addRow).firstMatch.exists
+        let added = backOnList
+            && (settings.cells.containing(NSPredicate(format: "label BEGINSWITH %@", language)).firstMatch.exists
+                || settings.staticTexts[language].exists)
         log.append("added \(language): \(added)")
         settings.terminate()
         return added
