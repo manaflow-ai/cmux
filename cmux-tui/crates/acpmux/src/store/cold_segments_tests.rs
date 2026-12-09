@@ -336,7 +336,7 @@ fn a_full_disk_while_archiving_keeps_the_segment_and_the_next_pass_moves_it() {
 
 /// A segment holding a line longer than a chunk's old limit (a prompt with an image inline,
 /// megabytes) goes cold and reads back whole, and so do the segments after it. Before, its archive
-/// failed its own read-back and every pass stopped at it: a 10.6 GB chat on cosmic-gray had 28 of
+/// failed its own read-back and every pass stopped at it: a 10.6 GB chat had 28 of
 /// its 1,176 segments compressed (2026-12-09).
 #[test]
 fn a_segment_with_a_line_of_megabytes_goes_cold_and_the_next_ones_follow() {
