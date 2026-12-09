@@ -85,9 +85,11 @@ fn a_worktree_shares_its_main_checkouts_fetches() {
 
 /// Ten agents' worktrees of one clone, each on its own branch tracking `origin/main` (what
 /// `git worktree add -b agentN PATH origin/main` makes), fetch the same remote together: one
-/// remote read answers all ten, and each gets its own FETCH_HEAD.
+/// remote read answers all ten, and each gets its own FETCH_HEAD. This is the bench's path
+/// (`scripts/measure/collate-agents.py`): real worktrees, the key `classify` builds, the fetch the
+/// shim runs, and reads counted by the remote.
 #[test]
-fn ten_worktrees_on_their_own_branches_fetching_one_remote_make_one_read() {
+fn ten_worktrees_on_their_own_branches_fetching_one_remote_within_50_ms_make_one_read() {
     let root = tempfile::tempdir().unwrap();
     let r = root.path();
     let git = |at: &std::path::Path, args: &[&str]| {
@@ -145,29 +147,15 @@ fn ten_worktrees_on_their_own_branches_fetching_one_remote_make_one_read() {
     }
     let state = r.join("state");
     std::fs::create_dir(&state).unwrap();
-    // The ten ask while the repository's fetch is taken (as when they come within a moment of
-    // each other): the next run answers every one of them.
-    let common = intents[0].1.clone();
-    let lock_file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(state.join(format!("fetch-{}.lock", shared::hex32(&common.to_string_lossy()))))
-        .unwrap();
-    let held = cmux_file_lock::FileLock::take_within(
-        lock_file,
-        cmux_file_lock::Kind::Exclusive,
-        Duration::from_secs(5),
-        Duration::from_millis(20),
-    )
-    .unwrap();
     let path_env = std::env::var("PATH").unwrap_or_default();
     let handles: Vec<_> = intents
         .into_iter()
-        .map(|(wt, common, git_dir, key)| {
+        .enumerate()
+        .map(|(i, (wt, common, git_dir, key))| {
             let (state, path_env) = (state.clone(), path_env.clone());
             std::thread::spawn(move || {
+                // They ask within 50 ms of each other, as agents polling together do.
+                std::thread::sleep(Duration::from_millis(5 * i as u64));
                 let code = shared::fetch(
                     &state,
                     "git",
@@ -182,8 +170,6 @@ fn ten_worktrees_on_their_own_branches_fetching_one_remote_make_one_read() {
             })
         })
         .collect();
-    std::thread::sleep(Duration::from_millis(100));
-    drop(held);
     for h in handles {
         let (code, head) = h.join().unwrap();
         assert_eq!(code, 0);

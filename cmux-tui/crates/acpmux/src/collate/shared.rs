@@ -32,7 +32,7 @@ fn hex(key: &str) -> String {
 }
 
 /// The first 32 hex digits of `hex(key)`: a short, stable file-name key.
-pub(super) fn hex32(key: &str) -> String {
+fn hex32(key: &str) -> String {
     hex(key).chars().take(32).collect()
 }
 
@@ -47,6 +47,11 @@ fn lock(path: &Path, wait: Duration) -> Option<FileLock> {
         .open(path)
         .ok()?;
     FileLock::take_within(file, Kind::Exclusive, wait, Duration::from_millis(20)).ok()
+}
+
+/// The gather window in milliseconds: [`GATHER_ENV`], else 100.
+pub fn gather_ms() -> u64 {
+    env_u64(GATHER_ENV, DEFAULT_GATHER_MS)
 }
 
 /// A row in the ledger (best effort).
@@ -197,6 +202,17 @@ pub fn single_read(
             json!({"kind": kind, "outcome": outcome.as_str(), "waitMs": wait_ms, "exit": kept.exit}),
         );
         return (kept, outcome);
+    }
+    // Callers that ask within the gather window of this one's ask share its run: they come in
+    // while it waits here, so its run begins after they asked. Without it, agents asking a few
+    // milliseconds apart (a poll that fires for all of them) made two runs in turn, the second
+    // waiting for the whole first one. A caller that already waited for the lock has passed it.
+    if held.is_some() {
+        let until = asked.saturating_add(gather_ms());
+        let now = now_ms();
+        if until > now {
+            std::thread::sleep(Duration::from_millis(until - now));
+        }
     }
     let start_ms = now_ms();
     let (exit, out, err) = run();
