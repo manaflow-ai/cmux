@@ -94,6 +94,13 @@ mimalloc-v2 = ["mimalloc/v2", "mimalloc-gnu"]
 # Bench only: musl's own malloc (mallocng) in place of mimalloc on a musl build, for the musl allocator A/B of
 # scripts/measure/alloc-musl-ab.sh. Never in a shipped build (RFD 0156: musl's malloc kept freed pages).
 musl-malloc = []
+# Internal fleet tooling only, never in a shipped build (Leo, 2026-12-09: "im pretty darn concerned about
+# the security ramifications of remote hands.so we should just have that as internal tooling for now"):
+# remote hands (src/hands/, `acpmux run-on`, the `hands_call` machine call and `_acpmux/hands_call`).
+# scripts/ci/acpmux-build-features.sh never prints it (machine_call_service_tests.rs
+# `shipped_build_has_no_remote_hands` checks); only our
+# fleet hosts' own acpmux builds turn it on. Without it a daemon answers `hands_call` method_not_found.
+fleet-hands = []
 
 [target.'cfg(unix)'.dependencies]
 signal-hook-registry = "1.4"

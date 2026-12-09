@@ -182,7 +182,8 @@ pub fn registry() -> Vec<MethodDecl> {
     use permission::*;
     use process::*;
     use session::*;
-    vec![
+    #[allow(unused_mut)]
+    let mut decls = vec![
         // Standard ACP.
         acp_keyed::<params::InitializeParams>(method::INITIALIZE, Request),
         acp(method::AUTHENTICATE, Request),
@@ -510,7 +511,6 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_COMPUTER_USE_MACHINES, Request),
         untyped(method::MUX_COMPUTER_USE_STATE, Request),
         untyped(method::MUX_MACHINE_FILES_CALL, Request),
-        untyped(crate::hands::link::METHOD, Request),
         untyped(method::MUX_MACHINE_PORTS_CALL, Request),
         untyped(method::MUX_KEYS_MINT, Request),
         untyped(method::MUX_PERSON_PROVE, Request),
@@ -775,7 +775,11 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_ADMISSION_WAITING, Notification),
         untyped(crate::hub::AdoptShown::METHOD, Notification),
         untyped(method::MUX_DISCONNECTED, ClientLocal),
-    ]
+    ];
+    // Remote hands: internal fleet tooling, never in a shipped build's protocol (`fleet-hands`).
+    #[cfg(feature = "fleet-hands")]
+    decls.push(untyped(crate::hands::link::METHOD, Request));
+    decls
 }
 
 /// The registry as the IR document: `{version, methods[], types{}}`. Each

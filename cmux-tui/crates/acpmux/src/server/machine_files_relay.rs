@@ -64,6 +64,7 @@ pub(super) async fn call(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
 
 /// `_acpmux/hands_call` `{machine, action, params, bound_ms?}`: one remote hands call
 /// (`hands/link.rs`) sent on from this machine's own socket, under the same rule as a files call.
+#[cfg(feature = "fleet-hands")]
 pub(super) async fn hands_call(
     hub: &Arc<Hub>,
     conn: &Conn,

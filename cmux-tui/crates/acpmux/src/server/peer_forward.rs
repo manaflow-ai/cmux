@@ -177,7 +177,9 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
     method::MUX_COMPUTER_USE_CALL,
     method::MUX_COMPUTER_USE_MACHINES,
     method::MUX_COMPUTER_USE_STATE,
-    crate::hands::link::METHOD,
+    method::MUX_MACHINE_FILES_CALL,
+    // Remote hands (`fleet-hands`, `hands/link.rs` METHOD): names a machine, never a chat.
+    "_acpmux/hands_call",
     method::MUX_MACHINE_PORTS_CALL,
 ];
 

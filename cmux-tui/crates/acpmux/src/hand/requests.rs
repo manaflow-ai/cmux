@@ -196,11 +196,15 @@ where
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             // `spill`: a big stream stays here in a file (`hands/target.rs`).
+            #[cfg(feature = "fleet-hands")]
             let spill = p
                 .get("spill")
                 .and_then(Value::as_bool)
                 .unwrap_or(false)
                 .then(crate::hands::target::spill_dir);
+            // A shipped build has no remote hands: never a spill file.
+            #[cfg(not(feature = "fleet-hands"))]
+            let spill: Option<std::path::PathBuf> = None;
             exec::run_spilling(&argv, &path, p.get_u64("timeout_ms"), spill.as_deref()).await
         }
         "agent.start" => {

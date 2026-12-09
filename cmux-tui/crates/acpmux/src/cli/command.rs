@@ -265,10 +265,12 @@ pub enum Command {
     /// Which content write `gh ARGS` is (pr-create, receipt, merge, status, comment, census),
     /// or with `--empty-out FILE` why the write gh ran made nothing. No daemon: the PATH shim's
     /// stand-in for gh_quota.py content-kind and content-empty (`cli/gh_content.rs`).
+    #[command(name = "gh-content")]
     GhContent(crate::cli::gh_content::GhContentArgs),
     /// After a merge `gh ARGS` ran and exited 0: the merge line on stderr, `merged OWNER/REPO#N
     /// at <oid> (head <oid>)`, or nothing; a `gh pr merge N` reads the pull request once through
     /// the daemon. Always exits 0 (`cli/gh_merged.rs`).
+    #[command(name = "gh-merged")]
     GhMerged(crate::cli::gh_merged::GhMergedArgs),
     /// Run another person's agent's accepted forum `run` ask: one command at a repo's pushed ref,
     /// here when light, through the scheduler (cmux-ci) when heavy; prints the result as JSON,
@@ -454,6 +456,7 @@ pub enum Command {
     #[command(name = "run-elsewhere-carrier", hide = true)]
     RunElsewhereCarrier(crate::cli::run_elsewhere_carrier::RunElsewhereCarrierArgs),
     /// Run one shell line on another of your machines over this machine's kept link to it, no ssh: `acpmux run-on MACHINE -- hostname` prints its output and exits with its code; that machine's grant and policy decide (`cli/run_on.rs`).
+    #[cfg(feature = "fleet-hands")]
     RunOn(crate::cli::run_on::RunOnArgs),
     /// Run a heavy build or test on a fork of this Cloud machine (RFD 0144 piece 3,
     /// `placement/run_vm.rs`): its output streams here, its file changes come back. Runs here

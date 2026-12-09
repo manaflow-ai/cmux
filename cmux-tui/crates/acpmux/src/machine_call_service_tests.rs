@@ -163,3 +163,18 @@ async fn machine_call_cancels_a_run_whose_asker_went_away() {
     tokio::time::timeout(Duration::from_secs(5), served).await.unwrap().unwrap();
     assert!(dropped.load(Ordering::SeqCst), "the run was not dropped when its asker went away");
 }
+
+/// Remote hands are internal fleet tooling (Leo, 2026-12-09): a build without `fleet-hands` never
+/// answers `hands_call`, and the shipping feature list never turns `fleet-hands` on.
+#[test]
+fn shipped_build_has_no_remote_hands() {
+    #[cfg(not(feature = "fleet-hands"))]
+    assert!(!METHODS.contains(&"hands_call"), "a shipped build answers no hands_call");
+    #[cfg(feature = "fleet-hands")]
+    assert!(METHODS.contains(&HANDS_CALL));
+    let shipping = include_str!("../../../../scripts/ci/acpmux-build-features.sh");
+    assert!(
+        !shipping.contains("fleet-hands"),
+        "scripts/ci/acpmux-build-features.sh must never ship fleet-hands (internal fleet tooling)"
+    );
+}

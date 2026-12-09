@@ -201,6 +201,7 @@ pub mod github_status;
 pub mod goal;
 pub mod hand;
 /// Remote hands: a chat's file and shell calls on another of the person's machines (`hands/`).
+#[cfg(feature = "fleet-hands")]
 pub mod hands;
 pub mod happy_dial;
 pub mod harness_admin;
