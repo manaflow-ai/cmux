@@ -69,6 +69,8 @@ def persons_app(app: Path, info: dict) -> str:
 PROMPT = "Reply with exactly: ok"
 LONG_PROMPT = ("Run `sleep 45` in the shell, then reply with exactly: slept. Do nothing else.")
 SEND_S = 300
+# A lap's reply here: the stub answers in under a second, so a turn past this is stuck, not slow (run 48251194150).
+LAP_SEND_S = int(os.environ.get("CMM_LAP_SEND_S", "90"))
 MOVE_S = 1500
 LARGE_MIB = int(os.environ.get("CMM_LARGE_MIB", "360"))  # under the 384 MiB carry cap
 
@@ -334,10 +336,10 @@ class Scenario:
             probe["vm"] = {"machine": machine, "exit": code, "out": text[-3000:]}
         self.row.setdefault("acpmux_probe", []).append(probe)
 
-    def send(self, on: str, prompt: str = PROMPT, label: str = "") -> dict:
+    def send(self, on: str, prompt: str = PROMPT, label: str = "", wait_s: int = SEND_S) -> dict:
         t0 = time.monotonic()
-        code, ans, text = self.cli(["chat", "send", self.session, "--on", on, "--wait", "--timeout", f"{SEND_S}s",
-                                    "--json", prompt], SEND_S + 60, f"send-{'cloud' if on != 'here' else 'here'}")
+        code, ans, text = self.cli(["chat", "send", self.session, "--on", on, "--wait", "--timeout", f"{wait_s}s",
+                                    "--json", prompt], wait_s + 60, f"send-{'cloud' if on != 'here' else 'here'}")
         ms = round((time.monotonic() - t0) * 1000)
         if code != 0:
             err = ans.get("error") if isinstance(ans.get("error"), dict) else error_of(text)
@@ -350,6 +352,10 @@ class Scenario:
         ok = code == 0 and isinstance(first, int)
         self.step(label or f"first reply {'on cloud' if on != 'here' else 'here'}", ok, ms, first_output_ms=first,
                   reply=reply[:160], **({} if ok else {"why": why(ans, text) or "no turn_ms.first_output"}))
+        if not ok:
+            # What the chat shows when its turn never ended (run 48251194150: no request reached the stub after a
+            # Bring Back): its own transcript, kept beside the send's answer.
+            self.cli(["chat", "read", self.session, "--json"], 60, "read-after-failed-send")
         return {"ok": ok, "reply": reply}
 
     def send_nowait(self, prompt: str) -> None:
@@ -419,14 +425,21 @@ def sc_dirty_refused(s):
 def laps(s, n: int) -> None:
     """N round trips of one chat: move to Cloud, Bring Back Local, a stub reply here. Lap 1 moves a chat Cloud has
     never held (no agent home there); later laps move one it holds. The folder is a small clean repo, counted in the
-    move (upload_folder, apply_folder). No turn runs in Cloud: the stub answers on this Mac only."""
+    move (upload_folder, apply_folder). No turn runs in Cloud: the stub answers on this Mac only.
+    A failed lap is counted and the next one runs (the table's n and failed, Leo's rows), while the chat is still
+    here to move: a refused move leaves it here, and a reply that never ended is interrupted by the next move."""
+    stuck = False
     for k in range(1, n + 1):
-        went = s.move(s.machine, label=f"move to cloud #{k}")
+        went = s.move(s.machine, *(["--interrupt"] if stuck else []), label=f"move to cloud #{k}")
         if not went["ok"]:
+            # Where a failed move left the chat is not always said (a Cloud v2 dry run names no machine): a Bring Back
+            # answers `already` for a chat that stayed here. Labelled apart, so the Bring Back rows do not count it.
+            if not s.move("here", label=f"recover after failed move #{k}")["ok"]:
+                return
+            continue
+        if not s.move("here", label=f"bring back #{k}")["ok"] and not s.move("here", label=f"bring back #{k} again")["ok"]:
             return
-        if not s.move("here", label=f"bring back #{k}")["ok"]:
-            return
-        s.send("here", label=f"first reply here #{k}")
+        stuck = not s.send("here", label=f"first reply here #{k}", wait_s=LAP_SEND_S)["ok"]
 
 
 def sc_twice(s): laps(s, 2)
