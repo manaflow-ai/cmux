@@ -176,9 +176,10 @@ final class AgentHarnessCenter {
         try await call(.list)["harnesses"]?.objectValue.map { Array($0.keys) } ?? []
     }
 
-    /// `_acpmux/harness/health` (cx-ny85): the daemon's last check of every harness.
-    func health() async throws -> [JSONValue] {
-        try await call(.health)["harnesses"]?.arrayValue ?? []
+    /// `_acpmux/harness/health` (cx-ny85): the daemon's last check of every harness, or a new check with `refresh`
+    /// (a sign-in made outside cmux shows only in a new one).
+    func health(refresh: Bool = false) async throws -> [JSONValue] {
+        try await call(.health, refresh ? ["refresh": true] : [:])["harnesses"]?.arrayValue ?? []
     }
 
     private func call(_ method: AcpmuxHarnessMethod, _ params: [String: any Sendable] = [:]) async throws -> JSONValue {

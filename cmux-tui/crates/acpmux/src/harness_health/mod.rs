@@ -588,6 +588,9 @@ impl HealthService {
             }
             row.auth = Auth::SignedIn;
             row.auth_detail = Some(detail);
+            // The source named the old state ("Not signed in"): the next read names it
+            // again for the new one (`rebind_cached_logins`).
+            row.auth_source = None;
             row.checked_at = now_ms();
             if let Some(path) = cache.as_deref() {
                 save(path, rows);

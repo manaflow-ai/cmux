@@ -199,7 +199,7 @@ final class HomeChiefPickerRows: NSView {
     /// Whether any row can be picked.
     var hasChoices: Bool { views.contains(where: \.isSelectable) }
     private(set) var rows: [HomeChiefPickerRow] = []
-    private var views: [HomeChiefPickerRowView] = []
+    private(set) var views: [HomeChiefPickerRowView] = []
     private(set) var highlighted: String?
     private var pressed: String?
     private var ink = HomeChiefOnboardingInk.dark
@@ -224,6 +224,7 @@ final class HomeChiefPickerRows: NSView {
                 let view = HomeChiefPickerRowView(row: row, metrics: metrics)
                 view.applyInk(ink)
                 view.isKeyboardActive = isKeyboardActive
+                view.isHighlighted = row.id == highlighted  // new views: the highlight is drawn again
                 view.onPress = { [weak self, weak view] in
                     guard let self, let view else { return }
                     onPick(view.row)

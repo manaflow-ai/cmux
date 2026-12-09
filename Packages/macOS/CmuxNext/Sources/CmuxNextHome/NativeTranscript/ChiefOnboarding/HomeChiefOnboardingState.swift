@@ -98,7 +98,9 @@ public struct HomeChiefOnboardingState: Sendable, Equatable {
         guard let harness else { return nil }
         if harness == HomeChiefOnboardingEngine.particle { return HomeChiefOnboardingStrings.particleLine(receipt: receipt) }
         let name = HomeChiefOnboardingStrings.harnessName(harness)
-        return harness == setup.winner
+        // "By default" only while the check's own pick runs: the same harness with another model is a change.
+        let isDefault = harness == setup.winner && (engine?.model == nil || setup.winnerModelID == nil || engine?.model == setup.winnerModelID)
+        return isDefault
             ? HomeChiefOnboardingStrings.defaultLine(model: modelName, harness: name, receipt: receipt)
             : HomeChiefOnboardingStrings.changedLine(model: modelName, harness: name, receipt: receipt)
     }

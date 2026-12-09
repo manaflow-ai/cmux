@@ -193,9 +193,11 @@ final class HomeChiefOnboardingCard: NSView {
 
     // MARK: The picker and the DEV bar
 
-    /// The ink the model picker draws in: the chat's own, or the DEV bar's fixed stage; nil before the chat's
-    /// colours arrived.
-    var pickerInk: HomeChiefOnboardingInk? { colors.map(look)?.ink }
+    /// The ink the model picker draws in: the chat's own, or the DEV bar's fixed stage while Meet Chief shows; nil
+    /// before the chat's colours arrived.
+    var pickerInk: HomeChiefOnboardingInk? { isHidden ? colors?.ink : colors.map(look)?.ink }
+    /// The DEV bar fixed the look (Light or Dark) while Meet Chief shows: the picker paints its own card in it.
+    var pickerIsSolid: Bool { !isHidden && stage != .system }
 
     /// The DEV bar picked a layout: the picker opens in it, so two layouts compare in two clicks.
     private func choose(_ style: HomeChiefPickerStyle) {

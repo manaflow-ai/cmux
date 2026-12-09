@@ -236,7 +236,7 @@ final class OnboardingService {
         guard services.agentTabs.canHost(on: services.daemon), services.windows.active?.shownTopPage == nil,
               OnboardingWindowPresenter.claimFirstChat(isFirstRun: isFirstRun, steps: services.environment.launchSteps,
                                                        terminalFirst: terminalFirst, defaults: defaults) else { return nil }
-        // Meet Chief already landed the person in Chief with the composer focused — never yank them into a new workspace.
+        // Meet Chief already put the person in Chief with the composer focused: no new workspace opens over it.
         if metChief { return nil }
         var spawn = WorkspaceSpawn(cwd: nil)
         spawn.firstChat = AgentPaneSeed()

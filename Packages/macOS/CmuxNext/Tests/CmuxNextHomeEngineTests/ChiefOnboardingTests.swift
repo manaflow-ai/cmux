@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextHome
+@testable import CmuxNextHomeEngine
 import CmuxNextHomeModel
 import CmuxNextSettings
 import CmuxNextTestSupport
@@ -331,6 +332,48 @@ import Testing
         state.engine?.model = "gpt-6.2-sol"
         #expect(state.engineLine == HomeChiefOnboardingStrings.changedLine(model: "GPT-6.2 Sol", harness: "Codex", receipt: nil))
         #expect(Self.state(setup: .checking, engine: nil).greeting.count == 2, "no engine line before the check answers")
+    }
+
+    /// The model picker under the header's name pill has its values after Meet Chief ended (the state Meet Chief
+    /// itself shows is nil then), so the pill opens the picker on a Chief the person already uses. A mode picked
+    /// inside a DEV preview shows there and is not the saved one.
+    @Test func thePickerHasItsValuesAfterMeetChiefEnded() {
+        let (defaults, suite) = Self.isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let onboarding = ChiefOnboarding(defaults: defaults, settings: FakeSettings())
+        #expect(onboarding.begin(freshInstall: true))
+        onboarding.finish()
+        #expect(!onboarding.shows && HomeChiefOnboardingState(onboarding) == nil)
+        let state = onboarding.pickerState(engine: Self.engine, setup: Self.ready)
+        #expect(state.setup == Self.ready && state.engine == Self.engine && state.mode == onboarding.mode)
+        #expect(HomeChiefPickerContext(state).harness == "claude")
+        let other = ChiefPermissionMode.allCases.first { $0 != onboarding.mode }
+        #expect(onboarding.pickerState(engine: Self.engine, setup: Self.ready, previewMode: other).mode == other)
+        #expect(onboarding.mode != other, "a preview's mode is not written")
+    }
+
+    /// "By default" is true only while the check's own model runs: another model of the same harness is a change.
+    @Test func anotherModelOfTheDefaultHarnessIsAChange() {
+        var state = Self.state(setup: Self.ready)
+        state.engine?.harness = "claude"
+        state.engine?.model = "claude-opus-5-5"
+        #expect(state.engineLine == HomeChiefOnboardingStrings.defaultLine(model: "Claude Opus 5.5", harness: "Claude Code",
+                                                                           receipt: "Claude subscription \u{00B7} api.anthropic.com"))
+        state.engine?.model = "claude-sonnet-5-5"
+        state.engine?.modelTitle = "Sonnet 5.5"
+        #expect(state.engineLine == HomeChiefOnboardingStrings.changedLine(model: state.modelName, harness: "Claude Code",
+                                                                           receipt: "Claude subscription \u{00B7} api.anthropic.com"))
+    }
+
+    /// A list that makes its rows again (a search) draws the highlight on the row that keeps it.
+    @Test func theHighlightSurvivesARebuiltList() {
+        _ = NSApplication.shared
+        let list = HomeChiefPickerRows()
+        list.setRows([HomeChiefPickerRow(id: "a", title: "A"), HomeChiefPickerRow(id: "b", title: "B")])
+        list.highlight("b")
+        list.setRows([HomeChiefPickerRow(id: "b", title: "B")])
+        #expect(list.highlighted == "b")
+        #expect(list.views.first { $0.row.id == "b" }?.isHighlighted == true)
     }
 
     /// The picker's rows: a model of the running harness is one write, a model of another harness changes both, a

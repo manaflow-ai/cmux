@@ -300,6 +300,9 @@ class HomeChiefPickerContentView: NSView, ReduceTransparencyFollower {
 
     nonisolated override var isFlipped: Bool { true }
 
+    /// The layout paints its opaque card whatever the glass under it: a DEV stage fixed to light or dark, whose ink
+    /// the theme's glass was not measured for. Read at the next ``refresh()``.
+    var isSolid = false
     /// The surface's corner radius; every shape inside is concentric with it.
     var cornerRadius: CGFloat { 16 }
     /// The panel's size for what the layout shows now.
@@ -317,8 +320,9 @@ class HomeChiefPickerContentView: NSView, ReduceTransparencyFollower {
     /// Builds the layout's rows from ``context`` and paints it in ``ink``. Layouts call `super` first.
     func refresh() {
         layer?.cornerRadius = cornerRadius // radius-allow: the picker's surface radius, set by each layout
-        // Reduce Transparency: an opaque card under the content, where the glass would be.
-        layer?.backgroundColor = (ReduceTransparency.shared.isEnabled ? ink.card : .clear).cgColor
+        // Reduce Transparency, or a look fixed whatever the theme: an opaque card under the content, in the ink's own
+        // look, where the glass would be.
+        layer?.backgroundColor = (ReduceTransparency.shared.isEnabled || isSolid ? ink.card : .clear).cgColor
         for line in hairlines { line.layer?.backgroundColor = ink.separator.cgColor }
         for caption in captions { caption.textColor = ink.secondary }
         more.applyInk(.init(text: ink.secondary, hoverText: ink.text, hoverFill: ink.hover, pressedFill: ink.selection))

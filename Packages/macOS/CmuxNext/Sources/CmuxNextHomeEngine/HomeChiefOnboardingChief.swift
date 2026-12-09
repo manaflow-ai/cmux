@@ -1,6 +1,6 @@
 public import CmuxNextHome
 public import CmuxNextDaemon
-import CmuxNextHomeModel
+public import CmuxNextHomeModel
 import Foundation
 public import Observation
 
@@ -32,6 +32,13 @@ public final class HomeChiefOnboardingChief {
     public private(set) var held: String?
     /// The last rename did not take.
     public private(set) var renameFailed = false
+    /// The permission mode picked inside a DEV preview: shown, never written; nil outside a preview.
+    public var previewMode: ChiefPermissionMode?
+    /// The harness health read new, not the daemon's last answer: the person may have signed in since
+    /// (``refresh(fresh:)``). Nil reads the last answer.
+    @ObservationIgnored public var freshHealth: (@MainActor () async -> [JSONValue]?)?
+    /// A fresh check is under way: a second one waits for the next ask.
+    @ObservationIgnored private var rechecking = false
     @ObservationIgnored private let source: any HomeChiefEngineSource
     @ObservationIgnored private let catalogs: @MainActor () async -> JSONValue?
     @ObservationIgnored private let healths: @MainActor () async -> [JSONValue]?
@@ -89,14 +96,21 @@ public final class HomeChiefOnboardingChief {
     }
 
     /// Reads the engine again and runs the startup check; the task ends once both answered.
+    /// - Parameter fresh: The daemon checks the harnesses again (the person came back, perhaps from a sign-in);
+    ///   false reads its last answer. One fresh check runs at a time.
     @discardableResult
-    public func refresh() -> Task<Void, Never> {
+    public func refresh(fresh: Bool = false) -> Task<Void, Never> {
+        if fresh, rechecking, let check { return check }
+        let asksFresh = fresh && freshHealth != nil
+        if asksFresh { rechecking = true }
         let read = run { source async throws(HomeChiefEngineError) -> HomeChiefSnapshot in try await source.read() }
         // task-owner: one startup check (two daemon reads); ends with their answers
         let task = Task { [weak self] in
             guard let self else { return }
+            defer { if asksFresh { rechecking = false } }
             let models = await catalogs()
-            let health = await healths()
+            let health: [JSONValue]?
+            if asksFresh, let freshHealth { health = await freshHealth() } else { health = await healths() }
             await read.value
             catalog = models ?? catalog
             resolve(health)
@@ -219,6 +233,7 @@ public final class HomeChiefOnboardingChief {
     public func simulate(_ simulation: HomeChiefOnboardingSimulation) {
         self.simulation = simulation
         simulated = Picks()
+        previewMode = nil
         show()
     }
 

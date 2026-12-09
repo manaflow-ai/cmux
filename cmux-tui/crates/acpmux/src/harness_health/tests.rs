@@ -150,7 +150,7 @@ fn successful_acp_auth_updates_health_without_a_cli_probe() {
         new_codex_models: None,
         auth: Auth::Unknown,
         auth_detail: None,
-        auth_source: None,
+        auth_source: Some("Not signed in".into()),
         endpoint: None,
         login: Some("muse login".into()),
         update: None,
@@ -166,6 +166,7 @@ fn successful_acp_auth_updates_health_without_a_cli_probe() {
     assert_eq!(row.auth, Auth::SignedIn);
     assert_eq!(row.auth_detail.as_deref(), Some("ACP session/new authenticated the harness"));
     assert!(feed.has_changed().unwrap(), "the inventory feed sees the new sign-in");
+    assert_eq!(row.auth_source, None, "the signed-out source does not outlive the sign-in");
 
     // A later check that reads the harness signed out drops the evidence.
     let mut checked = service.rows();

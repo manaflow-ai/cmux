@@ -29,16 +29,16 @@ extension HomeNativeTranscriptView {
     }
 
     /// What the picker can open with: its values once the startup check answered, and the chat's ink.
-    private var chiefPickerLook: (context: HomeChiefPickerContext, ink: HomeChiefOnboardingInk)? {
+    private var chiefPickerLook: (context: HomeChiefPickerContext, ink: HomeChiefOnboardingInk, solid: Bool)? {
         guard let state = chiefPickerState, state.setup.phase != .checking, let ink = chiefOnboarding.pickerInk else { return nil }
-        return (HomeChiefPickerContext(state), ink)
+        return (HomeChiefPickerContext(state), ink, chiefOnboarding.pickerIsSolid)
     }
 
     /// An open picker takes the newest values and ink, or closes when there are none.
     func refreshChiefPicker() {
         guard chiefPicker.isOpen else { return }
         guard let look = chiefPickerLook else { return chiefPicker.close() }
-        chiefPicker.update(context: look.context, ink: look.ink)
+        chiefPicker.update(context: look.context, ink: look.ink, solid: look.solid)
     }
 
     /// The name pill's click, and the click of the pill in Meet Chief's messages: the picker opens under the
@@ -47,14 +47,14 @@ extension HomeNativeTranscriptView {
     @discardableResult
     public func toggleChiefPicker() -> Bool {
         guard let look = chiefPickerLook, window != nil, !namePill.isHiddenOrHasHiddenAncestor else { return false }
-        chiefPicker.toggle(from: namePill, style: .current, context: look.context, ink: look.ink)
+        chiefPicker.toggle(from: namePill, style: .current, context: look.context, ink: look.ink, solid: look.solid)
         return true
     }
 
     /// Opens the picker in layout `style` (the DEV bar, Control-Option-1 to 4), in the old one's place.
     func openChiefPicker(in style: HomeChiefPickerStyle) {
         guard let look = chiefPickerLook, window != nil, !namePill.isHiddenOrHasHiddenAncestor else { return }
-        chiefPicker.open(from: namePill, style: style, context: look.context, ink: look.ink)
+        chiefPicker.open(from: namePill, style: style, context: look.context, ink: look.ink, solid: look.solid)
     }
 
     /// Whether the picker is on screen.

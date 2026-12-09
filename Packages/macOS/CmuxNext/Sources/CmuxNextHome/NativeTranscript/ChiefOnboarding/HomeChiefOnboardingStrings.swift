@@ -94,11 +94,6 @@ enum HomeChiefOnboardingStrings {
         default: ChiefBackend(id: id)?.title ?? id
         }
     }
-    /// What Particle-1 is, where the picker names it.
-    static var particleDetail: String {
-        String(localized: "home.chiefOnboarding.particle.detail", defaultValue: "Free hosted inference, non-ZDR, shared for training",
-               bundle: .localizedModule)
-    }
     /// The Particle-1 option on a Mac with nothing connected, and the line under it.
     static var startParticle: String {
         String(localized: "home.chiefOnboarding.particle.start", defaultValue: "Start free with Particle-1", bundle: .localizedModule)

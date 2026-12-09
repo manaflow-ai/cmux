@@ -4,6 +4,9 @@ import CmuxNextDesign
 /// The model picker's window: a floating panel over the cmux window, so the chat's scroll view never clips it and
 /// opening or closing it moves nothing in the chat (the chat's layout never hears of it). It takes the keys only
 /// while cmux is active (``ActiveAppKeyPanel``); a click anywhere else, or Esc, closes it.
+///
+/// Its surface is the app's one popup glass (`Glass.makeMenuPanel`: Liquid Glass on macOS 26, the material before
+/// it, opaque under Reduce Transparency), as every cmux popover's is.
 final class HomeChiefPickerPanel: ActiveAppKeyPanel {
     /// The panel lost the keys (the event that took them, if a click did) or Esc was pressed.
     var onDismiss: ((NSEvent?) -> Void)?
@@ -11,15 +14,22 @@ final class HomeChiefPickerPanel: ActiveAppKeyPanel {
     var onKeyEquivalent: ((NSEvent) -> Bool)?
     let fade = PopupFade()
 
-    init(card: NSView, size: NSSize) {
+    /// - Parameters:
+    ///   - content: The layout, set edge to edge on the glass.
+    ///   - size: The card's size.
+    ///   - cornerRadius: The card's corner radius (the layout's shapes are concentric with it).
+    init(content: NSView, size: NSSize, cornerRadius: CGFloat) {
         super.init(contentRect: PopupStyle.standard.windowFrame(forCard: NSRect(origin: .zero, size: size)),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         isFloatingPanel = true
         level = .floating
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
+        let card = Glass.makeMenuPanel(content: content, cornerRadius: cornerRadius)
+        card.translatesAutoresizingMaskIntoConstraints = true
         card.frame = NSRect(origin: .zero, size: size)
-        adoptPopupStyle(card: card)
+        let host = adoptPopupStyle(card: card)
+        host.cornerRadius = cornerRadius
         onKeyElsewhere = { [weak self] in self?.onDismiss?(nil) }
     }
 
@@ -48,9 +58,9 @@ final class HomeChiefPickerPanel: ActiveAppKeyPanel {
 /// from what is on screen: the old panel finishes leaving under the new one. With Reduce Motion the card only
 /// fades; with animation off it shows and leaves at once.
 ///
-/// The glass is the system's alone (`NSGlassEffectView` on macOS 26, the regular material before it), with no theme
-/// tint, drawn in the appearance the ink was measured for: text keeps its contrast in the light and the dark look.
-/// Under Reduce Transparency the layout paints an opaque card over it (``HomeChiefPickerContentView/refresh()``).
+/// The glass is the panel's (``HomeChiefPickerPanel``): the app's popup glass in the chat's theme. Under Reduce
+/// Transparency, and on a DEV stage that fixes the look whatever the theme (`solid`), the layout paints its own
+/// opaque card over it (``HomeChiefPickerContentView/refresh()``), so text keeps its contrast.
 final class HomeChiefPickerController {
     var onAction: (HomeChiefOnboardingAction) -> Void = { _ in }
     var onKeyEquivalent: (NSEvent) -> Bool = { _ in false }
@@ -73,29 +83,29 @@ final class HomeChiefPickerController {
     private(set) var style: HomeChiefPickerStyle?
 
     /// Opens the picker under `anchor` (the header's name pill), or closes it when it is open.
-    func toggle(from anchor: NSView, style: HomeChiefPickerStyle, context: HomeChiefPickerContext, ink: HomeChiefOnboardingInk) {
+    func toggle(from anchor: NSView, style: HomeChiefPickerStyle, context: HomeChiefPickerContext, ink: HomeChiefOnboardingInk,
+                solid: Bool = false) {
         if isOpen { return close() }
         // The press that just closed it (a click on either pill took the keys from the panel) does not open it
         // again, whether the pill acts on the press or on its release.
         if let closingPress, let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .leftMouseUp,
            event.eventNumber == closingPress { return }
-        open(from: anchor, style: style, context: context, ink: ink)
+        open(from: anchor, style: style, context: context, ink: ink, solid: solid)
     }
 
-    func open(from anchor: NSView, style: HomeChiefPickerStyle, context: HomeChiefPickerContext, ink: HomeChiefOnboardingInk) {
+    /// - Parameter solid: The layout paints its opaque card (a DEV stage fixed to light or dark over any theme).
+    func open(from anchor: NSView, style: HomeChiefPickerStyle, context: HomeChiefPickerContext, ink: HomeChiefOnboardingInk,
+              solid: Bool = false) {
         guard let parent = anchor.window else { return }
         close()
         let content = Self.make(style, context: context, ink: ink)
+        content.isSolid = solid
         content.onAction = { [weak self] action in self?.onAction(action) }
         content.onClose = { [weak self] in self?.close() }
         content.onResize = { [weak self] animated in self?.resize(animated: animated) }
         content.refresh()
         let size = content.preferredSize
-        let glass = Glass.makePanel(content: content, style: .regular, cornerRadius: content.cornerRadius)
-        glass.tintColor = nil
-        glass.translatesAutoresizingMaskIntoConstraints = true
-        let panel = HomeChiefPickerPanel(card: glass, size: size)
-        (panel.contentView as? PopupHostView)?.cornerRadius = content.cornerRadius
+        let panel = HomeChiefPickerPanel(content: content, size: size, cornerRadius: content.cornerRadius)
         panel.appearance = NSAppearance(named: ink.isDark ? .darkAqua : .aqua)
         panel.onDismiss = { [weak self, weak panel] event in
             guard let self, let panel, panel === self.panel else { return }
@@ -191,9 +201,10 @@ final class HomeChiefPickerController {
     }
 
     /// New values while it is open (a pick answered) or a new ink.
-    func update(context: HomeChiefPickerContext, ink: HomeChiefOnboardingInk) {
+    func update(context: HomeChiefPickerContext, ink: HomeChiefOnboardingInk, solid: Bool = false) {
         guard isOpen, let content, let panel else { return }
         panel.appearance = NSAppearance(named: ink.isDark ? .darkAqua : .aqua)
+        content.isSolid = solid
         content.apply(context, ink: ink)
     }
 

@@ -33,8 +33,10 @@ extension ChiefOnboarding {
             switch action {
             case .next, .skip: finish()
             case .back: back()
-            case .choose(let mode): choose(mode)
-            case .autoRoute(let on): chooseAutoRoute(on)
+            // A DEV preview changes nothing real: its permission mode is kept on `chief` and never written.
+            case .choose(let mode):
+                if let chief, chief.setup.simulated { chief.previewMode = mode } else { choose(mode) }
+            case .autoRoute(let on): if chief?.setup.simulated != true { chooseAutoRoute(on) }
             case .harness(let id): chief?.pickHarness(id)
             case .model(let value): chief?.pickModel(value)
             case .engine(let harness, let model): chief?.pick(harness: harness, model: model)
@@ -49,7 +51,7 @@ extension ChiefOnboarding {
                 }
                 chief.send(text) { [weak transcript] held in transcript?.sendChiefOnboardingHeld(held) }
             case .connect(let harness): connect(harness)
-            case .recheck: _ = chief?.refresh()
+            case .recheck: _ = chief?.refresh(fresh: true)
             case .simulate(let simulation): chief?.simulate(simulation)
             case .moreSettings: settings()
             }
@@ -70,6 +72,7 @@ extension ChiefOnboarding {
                       summary.participants.contains(where: { $0.agentClass == .chief }) else { return nil }
                 let others = HomeArchivedChiefs(archivedChiefs(), me: store.me?.id).otherChiefs(than: id, in: store.rows)
                 var state = shows ? HomeChiefOnboardingState(self) : nil
+                if let mode = chief?.previewMode { state?.mode = mode }
                 state?.engine = chief?.engine
                 state?.setup = chief?.setup ?? HomeChiefOnboardingSetup(phase: .ready)
                 state?.held = chief?.held
@@ -77,22 +80,36 @@ extension ChiefOnboarding {
                 state?.chiefName = summary.participants.first(where: { $0.agentClass == .chief })?.displayName ?? ""
                 // The model picker under the header's name pill shows the same engine, check and mode whether or
                 // not Meet Chief shows; a Chief with no engine here has none.
-                var picker = chief == nil ? nil : state ?? HomeChiefOnboardingState(self)
-                picker?.engine = chief?.engine
-                picker?.setup = chief?.setup ?? HomeChiefOnboardingSetup(phase: .ready)
+                let picker = chief.map { self.pickerState(engine: $0.engine, setup: $0.setup, previewMode: $0.previewMode) }
                 return (summary.lastSeq, others, state, picker, reopened)
             }) {
                 guard let self, let transcript else { return }
                 let spot = seen.map { self.place(chatAt: $0.lastSeq, shownAt: shownAt, otherChiefs: $0.others) } ?? .hidden
                 if spot == .ends { finish() }
                 shownAt = spot == .shows ? shownAt ?? seen?.lastSeq : nil
-                chief?.writesDefault = spot == .shows
+                // Meet Chief opened again from the palette is over a Chief the person already uses: no default then.
+                chief?.writesDefault = spot == .shows && seen?.reopened != true
                 // A DEV preview belongs to Meet Chief: once it is off screen the picker shows this Mac's own again.
                 if spot != .shows, chief?.setup.simulated == true { chief?.simulate(.live) }
                 transcript.showChiefOnboarding(spot == .shows ? seen?.state : nil)
-                transcript.showChiefPicker(spot == .shows ? seen?.state : seen?.picker)
+                transcript.showChiefPicker(seen?.picker)
             }
         }
+    }
+
+    /// What the Chief's model picker shows (the panel under the header's name pill): the engine, the startup
+    /// check's answer and the permission mode. It does not depend on Meet Chief showing: the picker opens on a
+    /// Chief chat long after Meet Chief ended (`HomeChiefOnboardingState(self)` is nil then).
+    /// - Parameters:
+    ///   - engine: The Chief's engine, nil until it answers.
+    ///   - setup: The startup check's answer.
+    ///   - previewMode: The mode picked inside a DEV preview, shown in place of the saved one.
+    func pickerState(engine: HomeChiefOnboardingEngine?, setup: HomeChiefOnboardingSetup,
+                     previewMode: ChiefPermissionMode? = nil) -> HomeChiefOnboardingState {
+        var state = HomeChiefOnboardingState(step: step, index: 0, count: 1, mode: previewMode ?? mode, canChooseMode: canChooseMode,
+                                             modeManaged: modeManaged, autoRoute: autoRoute, writeFailed: writeFailed, engine: engine)
+        state.setup = setup
+        return state
     }
 
     /// Meet Chief in the palette (`home.meetChief`): shows the card again from its first step and brings the Chief

@@ -275,6 +275,10 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             guard let service else { return .noConnection }
             return await service.renameChief(conversation: id.rawValue, to: name)
         })
+        meetChief.freshHealth = { [weak services] () async -> [CmuxNextDaemon.JSONValue]? in
+            guard let services else { return nil }
+            do { return try JSONDecoder().decode([CmuxNextDaemon.JSONValue].self, from: JSONEncoder().encode(try await services.agentHarnesses.health(refresh: true))) } catch { return nil }
+        }
         chiefOnboardingWatch = onboarding.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, registry: services.registry,
                                                  chief: meetChief, settings: { [weak services] in
             try? services?.settingsWindow.show(section: nil, focus: true, route: "#/settings/chief")
@@ -577,6 +581,7 @@ extension HomeHostView {
     /// computer's live view goes (the next turn brings it back).
     private func closeChiefSurfaces() {
         card.close()
+        transcript.closeChiefPicker()
         computerPopup?.follow(working: false)
         computerPopup?.removeFromSuperview()
         computerPopup = nil

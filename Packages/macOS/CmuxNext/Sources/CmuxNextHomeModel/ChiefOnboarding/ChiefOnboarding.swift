@@ -6,9 +6,9 @@ import CmuxNextCompat
 /// it does for them and what it may do on this Mac before they start (David Beyer's first run, 2026-11-20: "who is
 /// Chief, what permissions does it have, what does it do for me" was the moment he would have left).
 ///
-/// Three steps, simplest first (``ChiefOnboardingStep``): who Chief is with what it does (agents, memory,
-/// follow-ups); the harness and model of its turns, and whether it routes subagents; then its name, photo and
-/// ``ChiefPermissionMode``. Cloud and the app store are not on a first run. Skip ends it at any step.
+/// One step (``ChiefOnboardingStep``), a conversation: who Chief is and what it does, what it runs on (the harness
+/// and model the startup check found), where the model changes, and prompts to try. Its ``ChiefPermissionMode`` is
+/// in the model picker. Cloud and the app store are not on a first run.
 ///
 /// It starts once per install, on a fresh one only (``begin(freshInstall:)``), and ends for good when the person
 /// finishes or skips it; a relaunch while it is pending shows it again from the first step. Until the launch decided

@@ -135,7 +135,7 @@ final class HomeChiefPickerSplit: HomeChiefPickerContentView {
         harnesses.applyInk(ink)
         particle.applyInk(ink)
         let lines = context.receiptLines(shown)
-        accountLines.stringValue = shown == HomeChiefOnboardingEngine.particle ? lines + "\n" + HomeChiefOnboardingStrings.particleDetail : lines
+        accountLines.stringValue = shown == HomeChiefOnboardingEngine.particle ? lines + "\n" + HomeChiefOnboardingStrings.particleSubtitle : lines
         modes.setItems(context.modeRows.map { (value: String($0.id.dropFirst("mode:".count)), title: $0.title) })
         modes.selected = context.mode.rawValue
         modes.isEnabled = context.canChooseMode

@@ -264,6 +264,41 @@
     "class": "technical",
     "source": "Non-ZDR"
   },
+  "home.chiefOnboarding.harness.claude.title": {
+    "class": "brand",
+    "source": "Claude Code"
+  },
+  "home.chiefOnboarding.harness.codex.title": {
+    "class": "brand",
+    "source": "Codex"
+  },
+  "home.chiefOnboarding.harness": {
+    "source": "Harness",
+    "identityLocales": {
+      "de": "Harness is the borrowed developer noun for an agent harness (the CLI that runs the model, such as Claude Code or Codex); German developer UIs keep the English word, as home.chiefOnboarding.harness.title (Harness auswählen) does.",
+      "fr": "Harness is the borrowed developer noun for an agent harness (the CLI that runs the model, such as Claude Code or Codex); French developer UIs keep the English word, as home.chiefOnboarding.harness.title (Choisir un harness) does.",
+      "es": "Harness is the borrowed developer noun for an agent harness (the CLI that runs the model, such as Claude Code or Codex); Spanish developer UIs keep the English word, as home.chiefOnboarding.harness.title (Elige un harness) does.",
+      "zh-Hans": "Harness is the borrowed developer noun for an agent harness (the CLI that runs the model, such as Claude Code or Codex); Chinese developer UIs keep the English word, as home.chiefOnboarding.harness.title (选择 harness) does.",
+      "zh-Hant": "Harness is the borrowed developer noun for an agent harness (the CLI that runs the model, such as Claude Code or Codex); Chinese developer UIs keep the English word, as home.chiefOnboarding.harness.title (選擇 harness) does.",
+      "bs": "Harness is the borrowed developer noun for an agent harness (the CLI that runs the model, such as Claude Code or Codex); Bosnian developer UIs keep the English word, as home.chiefOnboarding.harness.title (Odaberite harness) does.",
+      "da": "Harness is the borrowed developer noun for an agent harness (the CLI that runs the model, such as Claude Code or Codex); Danish developer UIs keep the English word, as home.chiefOnboarding.harness.title (Vælg en harness) does.",
+      "it": "Harness is the borrowed developer noun for an agent harness (the CLI that runs the model, such as Claude Code or Codex); Italian developer UIs keep the English word, as home.chiefOnboarding.harness.title (Scegli un harness) does.",
+      "km": "Harness is the borrowed developer noun for an agent harness (the CLI that runs the model, such as Claude Code or Codex); Khmer developer UIs keep the English word, as home.chiefOnboarding.harness.title (ជ្រើស harness) does.",
+      "nb": "Harness is the borrowed developer noun for an agent harness (the CLI that runs the model, such as Claude Code or Codex); Norwegian developer UIs keep the English word, as home.chiefOnboarding.harness.title (Velg en harness) does.",
+      "pl": "Harness is the borrowed developer noun for an agent harness (the CLI that runs the model, such as Claude Code or Codex); Polish developer UIs keep the English word, as home.chiefOnboarding.harness.title (Wybierz harness) does.",
+      "pt-BR": "Harness is the borrowed developer noun for an agent harness (the CLI that runs the model, such as Claude Code or Codex); Portuguese developer UIs keep the English word, as home.chiefOnboarding.harness.title (Escolha um harness) does.",
+      "th": "Harness is the borrowed developer noun for an agent harness (the CLI that runs the model, such as Claude Code or Codex); Thai developer UIs keep the English word, as home.chiefOnboarding.harness.title (เลือก harness) does.",
+      "tr": "Harness is the borrowed developer noun for an agent harness (the CLI that runs the model, such as Claude Code or Codex); Turkish developer UIs keep the English word, as home.chiefOnboarding.harness.title (Bir harness seçin) does.",
+      "vi": "Harness is the borrowed developer noun for an agent harness (the CLI that runs the model, such as Claude Code or Codex); Vietnamese developer UIs keep the English word, as home.chiefOnboarding.harness.title (Chọn harness) does."
+    }
+  },
+  "home.chiefOnboarding.account": {
+    "source": "Account",
+    "identityLocales": {
+      "de": "Account is the German word Apple's macOS uses for a user account, spelled as in English (as argument.sidebar.builtin.account).",
+      "it": "Account is the standard Italian word for a user account, spelled as in English (as argument.sidebar.builtin.account)."
+    }
+  },
   "cloud.welcome.title.eyebrow": {
     "class": "brand",
     "source": "cmux cloud"
