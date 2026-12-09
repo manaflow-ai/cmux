@@ -740,7 +740,9 @@ def late_attempt_failure(workflow, name, job, runs_on, labels, side):
         # workflow_dispatch only (setup=kernel-free): no bot re-run ladder, the owned light label is its one route
         # (tests/test_ci_fast_checks_kernel_free.py pins it), and the cmux-ci client's fallback leaves the minis.
         return None
-    if any(str(item).startswith("glaeda-") for item in labels):
+    # The side lane is the owned pool's own late route (CI v2 R5, #75070 folded CI_SIDE_LANE_RUNNER into the
+    # expressions): a late attempt on it is the owned pool route the nightly jobs above already pin, not a picked mini.
+    if any(str(item).startswith("glaeda-") and item != side for item in labels):
         return f"{name}'s last attempt still takes a mini: {labels}"
     return None
 
@@ -1249,8 +1251,9 @@ class Wiring(unittest.TestCase):
                 pattern = (r"run_attempt <= ?[4-9]" if path.name in MINIS_FIRST_THROUGH_ATTEMPT_3
                            else r"run_attempt (?:<= ?[3-9]|== ?[3-9])")
                 self.assertIsNone(re.search(pattern, text))
-        self.assertIn("(github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor))",
-                      load("ci-macos.yml")["jobs"]["late-placement"]["if"])
+        # ci-macos.yml's late-placement job, whose `if` this once pinned, went with the placement pickers
+        # (ci-v2 R2, #75170).
+        self.assertNotIn("late-placement", load("ci-macos.yml")["jobs"])
         # The guard reaches owned jobs at all: attempts 1 and 2 of the main lanes take the fleet.
         owned = {(workflow, job) for workflow, job, on_fleet in checked if on_fleet}
         self.assertTrue({("ci-macos.yml", "macos-compile-admission"), ("ci-macos.yml", "cli-product-tests"),
