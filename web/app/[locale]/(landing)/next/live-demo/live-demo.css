@@ -1108,137 +1108,320 @@
 }
 
 /* ---------- Browser Pane (Screenshots 2 & 3) ---------- */
-.cmux-demo .cm-browser-bar {
-  height: 33px;
+/* cmux NEXT's browser toolbar row (BrowserPane and NewTabPane), measured off a dark capture of the
+   real app (1100x720) with the rest from OmnibarStyle / OmnibarMetrics on feat-cmux-next. The row is
+   the tab strip's own surface (no band of its own, no hairline, no dividers) and 32 px tall: 30 px
+   square buttons 3 px apart (buttonSize, buttonSpacing), a 30 px omnibar a tonal step over the
+   chrome with a tab's 10 px corners, More's center 24 px from the pane's edge. */
+.cmux-demo .cm-browser-bar,
+.cmux-demo .cm-nt-omnibar {
+  height: 32px;
   flex: none;
-  padding: 0 6px;
+  box-sizing: border-box;
+  padding: 0 9px 0.5px 4.5px;
   display: flex;
   align-items: center;
-  gap: 4px;
-  background: #0e0e10;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.cmux-demo .cm-window.is-monet .cm-browser-bar {
-  background: #000000;
-  border-bottom-color: rgba(255, 255, 255, 0.08);
-}
-
-.cmux-demo .cm-browser-nav {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.cmux-demo .px-ic {
-  display: block;
-  background: currentColor;
-  -webkit-mask-size: 100% 100%;
-  mask-size: 100% 100%;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-  flex: none;
-}
-
-.cmux-demo .cm-bar-ic {
-  color: #d6d9e0;
-}
-
-.cmux-demo .cm-bar-ic.dim {
-  color: #5d616a;
-}
-
-.cmux-demo .cm-omnibar {
-  flex: 1;
-  min-width: 0;
-  height: 25px;
-  padding: 0 2px 0 6px;
-  border-radius: 7px;
   background: transparent;
-  display: flex;
-  align-items: center;
-  gap: 7px;
 }
 
-.cmux-demo .cm-omni-ic {
-  color: #aeb2ba;
+.cmux-demo .cm-nt-omnibar {
+  position: relative;
+  z-index: 16;
 }
 
-.cmux-demo .cm-omni-star {
-  color: #c6cad2;
-  margin-left: -6px;
-  margin-right: -3px;
-}
-
-.cmux-demo .cm-omni-url {
-  flex: 1;
-  min-width: 0;
-  padding-right: 14px;
-  font-size: 11.4px;
-  letter-spacing: -0.014em;
-  color: #e6e8ee;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: clip;
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
-  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
-}
-
-.cmux-demo .cm-omni-right {
-  display: flex;
-  align-items: center;
-  flex: none;
-}
-
+.cmux-demo .cm-browser-nav,
 .cmux-demo .cm-browser-trail {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   flex: none;
 }
 
-.cmux-demo .cm-shield-ext {
-  position: relative;
+.cmux-demo .cm-bar-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #f1f5fa;
   display: inline-grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  flex: none;
+  cursor: pointer;
+  transition: background-color 110ms ease-out;
 }
 
-.cmux-demo .cm-shield-badge {
+.cmux-demo .cm-bar-btn:hover {
+  background: rgba(255, 255, 255, 0.085);
+}
+
+/* Disabled buttons: the same ink at 35% (toolbarDisabledAlpha), and no hover plate. */
+.cmux-demo .cm-bar-btn.dim > svg {
+  opacity: 0.35;
+}
+
+.cmux-demo .cm-bar-btn.dim:hover {
+  background: transparent;
+  cursor: default;
+}
+
+.cmux-demo .cm-omnibar,
+.cmux-demo .cm-nt-omni-anchor {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  margin: 0 5px 0 4.5px;
+  display: flex;
+  align-items: center;
+}
+
+/* At rest a tonal step over the toolbar: the capture's bar is the chrome +9 in each channel. */
+.cmux-demo .cm-omnibar {
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.037);
+  transition: background-color 110ms ease-out;
+}
+
+.cmux-demo .cm-omnibar:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* Page-info chip: a 24 px plate whose 16.5 px glyph sits on a tab icon's column, 0.75 px under the
+   bar's center line (chipCenterShift). */
+.cmux-demo .cm-bar-btn.cm-omni-chip {
   position: absolute;
-  right: -2px;
-  bottom: 0;
-  min-width: 12px;
-  height: 10px;
-  padding: 0 2px;
-  border-radius: 3px;
-  background: #5c5f66;
-  color: #fff;
-  font-size: 7.5px;
-  font-weight: 700;
-  line-height: 10px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
+  left: 4px;
+  top: 3.75px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
 }
 
-.cmux-demo .cm-ext-ic {
-  margin: 0 -4px;
+/* The URL starts on the tab title's column, 31 px into the bar, in the tab title's 14 px. */
+.cmux-demo .cm-omni-url {
+  flex: 1;
+  min-width: 0;
+  padding: 0 60px 0 31px;
+  font-size: 14px;
+  line-height: 30px;
+  color: #f5f8fe;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 78px), transparent calc(100% - 60px));
+  mask-image: linear-gradient(to right, #000 calc(100% - 78px), transparent calc(100% - 60px));
 }
-.cmux-demo .cm-more-ic {
-  margin-left: -3px;
+
+/* Annotate and the star: 26 px plates (starPlateSize, the bar less 2 px each side) at the bar's end. */
+.cmux-demo .cm-omni-right {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  display: flex;
+  gap: 0.5px;
+}
+
+.cmux-demo .cm-bar-btn.cm-omni-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6.5px;
+}
+
+.cmux-demo .cm-bar-btn.cm-omni-btn:hover {
+  background: rgba(255, 255, 255, 0.128);
 }
 
 .cmux-demo .cm-profile-badge {
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
-  color: #d8dae0;
-  font-size: 9.5px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #d5d9df;
+  font-size: 11px;
   font-weight: 600;
+  line-height: 1;
   display: grid;
   place-items: center;
+  transition: background-color 110ms ease-out, color 110ms ease-out;
+}
+
+.cmux-demo .cm-bar-btn.cm-profile-btn:hover {
+  background: transparent;
+}
+
+.cmux-demo .cm-profile-btn:hover .cm-profile-badge {
+  background: rgba(255, 255, 255, 0.14);
+  color: #f4f6fa;
+}
+
+/* New Tab: half-muted ink (Palette.newTabMutedInk), back and forward at 32% and reload at 40%
+   (toolbarDisabledAlpha), a clear omnibar with the search glyph where the page-info chip sits. */
+.cmux-demo .cm-nt-omnibar .cm-bar-btn {
+  color: #9da1a6;
+}
+
+.cmux-demo .cm-nt-omnibar .cm-bar-btn.dim > svg {
+  opacity: 0.32;
+}
+
+.cmux-demo .cm-nt-omnibar .cm-bar-btn.cm-reload > svg {
+  opacity: 0.4;
+}
+
+.cmux-demo .cm-nt-omnibar .cm-profile-badge {
+  color: #9da1a6;
+}
+
+.cmux-demo .cm-nt-omni-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 12px 0 31px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  cursor: text;
+  transition: background-color 110ms ease-out;
+}
+
+.cmux-demo .cm-nt-omni-field:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.cmux-demo .cm-nt-search-ic {
+  position: absolute;
+  left: 8px;
+  top: 7.75px;
+  color: #9da1a6;
+}
+
+.cmux-demo .cm-nt-omni-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #f5f8fe;
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+
+.cmux-demo .cm-nt-omni-input::placeholder {
+  color: #9da1a6;
+}
+
+/* The open card is the bar grown downward (cardSideOutset 0, the bar's corners): its first row is
+   the field, then 30 px rows inset 4 px with concentric 6 px corners (rowSideInset, rowCornerRadius). */
+.cmux-demo .cm-nt-omni-pop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 30;
+  border-radius: 10px;
+  background: #1d1f21;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.11),
+    0 18px 44px rgba(0, 0, 0, 0.72),
+    0 4px 12px rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+  animation: cm-pop-in 120ms var(--cm-ease) both;
+}
+
+.cmux-demo .cm-nt-omni-pop-head {
+  position: relative;
+  height: 30px;
+  padding: 0 12px 0 31px;
+  display: flex;
+  align-items: center;
+}
+
+.cmux-demo .cm-nt-omni-pop-ic {
+  position: absolute;
+  left: 8px;
+  top: 7.75px;
+  color: #c9ccd1;
+}
+
+.cmux-demo .cm-nt-omni-pop-val {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.cmux-demo .cm-nt-omni-typed {
+  color: #f5f8fe;
+}
+
+.cmux-demo .cm-nt-omni-suffix {
+  background: rgba(255, 255, 255, 0.17);
+  color: #e2e5ec;
+  padding: 1.5px 2px 1.5px 1px;
+  border-radius: 2px;
+}
+
+.cmux-demo .cm-omni-caret {
+  height: 16px;
+}
+
+.cmux-demo .cm-nt-omni-ph {
+  color: #9da1a6;
+}
+
+.cmux-demo .cm-nt-omni-list {
+  padding: 0 4px 4px;
+  display: flex;
+  flex-direction: column;
+}
+
+.cmux-demo .cm-nt-omni-row {
+  width: 100%;
+  height: 30px;
+  flex: none;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #f5f8fe;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.cmux-demo .cm-nt-omni-row:hover,
+.cmux-demo .cm-nt-omni-row.on {
+  background: rgba(255, 255, 255, 0.095);
+}
+
+/* Suggestion glyphs: Chrome's results-icon tone, the primary text at 83%. */
+.cmux-demo .cm-nt-omni-row-ic {
+  color: #c9ccd1;
+}
+
+.cmux-demo .cm-nt-omni-row-txt {
+  min-width: 0;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmux-demo .cm-nt-omni-row-domain {
+  color: #82868f;
 }
 
 .cmux-demo .cm-browser-viewport {
@@ -1770,58 +1953,6 @@
 }
 
 /* ---------- New Tab Pane (Screenshots 4, 5, 6) ---------- */
-.cmux-demo .cm-nt-omnibar {
-  height: 32px;
-  flex: none;
-  padding: 0 10px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.cmux-demo .nt-dim {
-  color: #8f939b;
-  opacity: 0.34;
-}
-
-.cmux-demo .nt-dim-reload {
-  color: #8f939b;
-  opacity: 0.44;
-}
-
-.cmux-demo .cm-nt-omni-field {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.cmux-demo .cm-nt-search-ic {
-  color: #8f939b;
-  opacity: 0.62;
-}
-
-.cmux-demo .cm-nt-omni-input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: #d6d9e0;
-  font: inherit;
-  font-size: 12.5px;
-  outline: none;
-}
-
-.cmux-demo .cm-nt-omni-input::placeholder {
-  color: #858890;
-}
-
-.cmux-demo .nt-trail-dim {
-  color: #8f939b;
-  opacity: 0.65;
-}
-
 .cmux-demo .nt-profile {
   background: transparent;
   color: #969aa2;
@@ -4887,213 +5018,6 @@
 }
 
 
-/* ---------- Slim Browser Toolbar (6.37.29 PM) + Floating Omnibar Popup (6.36.11 / 6.36.19 PM) ---------- */
-.cmux-demo .cm-browser-bar {
-  height: 32px;
-  padding: 0 8px 0 10px;
-  gap: 8px;
-  background: #09090b;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.065);
-}
-
-.cmux-demo .cm-browser-nav {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  flex: none;
-}
-
-.cmux-demo .cm-bar-ic {
-  color: #aeb2ba;
-  flex: none;
-}
-
-.cmux-demo .cm-bar-ic.dim {
-  color: #4f535b;
-}
-
-.cmux-demo .cm-bar-sep {
-  width: 1px;
-  height: 13px;
-  flex: none;
-  background: rgba(255, 255, 255, 0.13);
-}
-
-.cmux-demo .cm-omnibar {
-  padding: 0 2px;
-  gap: 8px;
-}
-
-.cmux-demo .cm-omni-ic {
-  color: #8f949e;
-  flex: none;
-}
-
-.cmux-demo .cm-omni-url {
-  font-size: 12px;
-  font-weight: 430;
-  letter-spacing: -0.01em;
-  color: #e6e8ee;
-}
-
-.cmux-demo .cm-omni-right {
-  gap: 11px;
-  margin-left: auto;
-}
-
-.cmux-demo .cm-browser-trail {
-  gap: 10px;
-}
-
-.cmux-demo .cm-trail-ic {
-  color: #989ca6;
-}
-
-.cmux-demo .cm-profile-badge {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.06);
-  color: #9a9ea6;
-  font-size: 9.5px;
-  font-weight: 600;
-}
-
-.cmux-demo .cm-nt-omnibar {
-  position: relative;
-  z-index: 16;
-  height: 32px;
-  padding: 0 10px;
-  gap: 10px;
-}
-
-.cmux-demo .cm-nt-omni-anchor {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  display: flex;
-  align-items: center;
-}
-
-.cmux-demo .cm-nt-omni-field {
-  flex: 1;
-  min-width: 0;
-  height: 24px;
-  padding: 0 7px;
-  border-radius: 7px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  cursor: text;
-}
-
-.cmux-demo .cm-nt-omni-pop {
-  position: absolute;
-  left: -2px;
-  right: -2px;
-  top: 2px;
-  z-index: 30;
-  border-radius: 10px;
-  background: #1d1f21;
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
-    0 18px 44px rgba(0, 0, 0, 0.72),
-    0 4px 12px rgba(0, 0, 0, 0.42);
-  overflow: hidden;
-  animation: cm-pop-in 120ms var(--cm-ease) both;
-}
-
-.cmux-demo .cm-nt-omni-pop-head {
-  height: 30px;
-  padding: 0 10px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.cmux-demo .cm-nt-omni-pop-ic {
-  color: #8f949e;
-  flex: none;
-}
-
-.cmux-demo .cm-nt-omni-pop-val {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  font-size: 12.2px;
-  line-height: 1;
-  white-space: nowrap;
-  overflow: hidden;
-}
-
-.cmux-demo .cm-nt-omni-typed {
-  color: #f0f2f6;
-}
-
-.cmux-demo .cm-nt-omni-suffix {
-  background: rgba(255, 255, 255, 0.17);
-  color: #e2e5ec;
-  padding: 1.5px 2px 1.5px 1px;
-  border-radius: 2px;
-}
-
-.cmux-demo .cm-omni-caret {
-  height: 14px;
-}
-
-.cmux-demo .cm-nt-omni-ph {
-  color: #7c8088;
-}
-
-.cmux-demo .cm-nt-omni-list {
-  padding: 2px 5px 5px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.cmux-demo .cm-nt-omni-row {
-  width: 100%;
-  height: 28px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6.5px;
-  background: transparent;
-  color: #d8dce4;
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-}
-
-.cmux-demo .cm-nt-omni-row:hover,
-.cmux-demo .cm-nt-omni-row.on {
-  background: rgba(255, 255, 255, 0.095);
-  color: #f4f6fa;
-}
-
-.cmux-demo .cm-nt-omni-row-ic {
-  color: #90949d;
-  flex: none;
-}
-
-.cmux-demo .cm-nt-omni-row-txt {
-  min-width: 0;
-  flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.cmux-demo .cm-nt-omni-row-domain {
-  color: #82868f;
-}
-
 /* ---------- Photorealistic X Dark v2 (6.36.45 PM) — shared by Hero & Showcase 3 ---------- */
 :is(.cmux-demo, .cmux-demo-embed) .x-page.x-v2 {
   height: 100%;
@@ -6291,100 +6215,7 @@
 }
 
 
-/* ---------- Omnibar Hover States (7.13.26 PM), Equal Trail Icon Sizes (7.13.43 PM), Aligned Sidebar Titlebar (7.14.30 PM), Ghostty Prompt (7.12.48 PM) ---------- */
-.cmux-demo .cm-browser-bar {
-  padding: 0 6px 0 6px;
-  gap: 5px;
-}
-
-.cmux-demo .cm-browser-nav,
-.cmux-demo .cm-browser-trail,
-.cmux-demo .cm-omni-right {
-  gap: 2px;
-}
-
-.cmux-demo .cm-omnibar {
-  height: 25px;
-  padding: 0 3px;
-  gap: 4px;
-  border-radius: 7px;
-  transition: background-color 110ms ease-out;
-}
-
-.cmux-demo .cm-omnibar:hover {
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.cmux-demo .cm-nt-omni-field {
-  height: 25px;
-  padding: 0 7px;
-  border-radius: 7px;
-  cursor: text;
-  transition: background-color 110ms ease-out;
-}
-
-.cmux-demo .cm-nt-omni-field:hover {
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.cmux-demo .cm-bar-btn {
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: #aeb2ba;
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  cursor: pointer;
-  transition: background-color 110ms ease-out, color 110ms ease-out;
-}
-
-.cmux-demo .cm-bar-btn.dim {
-  color: #545861;
-}
-
-.cmux-demo .cm-bar-btn.cm-omni-btn {
-  color: #8f949e;
-}
-
-.cmux-demo .cm-bar-btn:hover {
-  background: rgba(255, 255, 255, 0.085);
-  color: #f0f2f6;
-}
-
-.cmux-demo .cm-bar-btn.dim:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: #8d929c;
-}
-
-/* Equal visual size for Extensions puzzle (14.5px), D badge (15px), and 3-dots (14.5px) */
-.cmux-demo .cm-profile-badge {
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.09);
-  color: #b4b8c2;
-  font-size: 8.5px;
-  font-weight: 650;
-  line-height: 1;
-  display: grid;
-  place-items: center;
-  transition: background-color 110ms ease-out, color 110ms ease-out;
-}
-
-.cmux-demo .cm-profile-btn:hover .cm-profile-badge {
-  background: rgba(255, 255, 255, 0.16);
-  color: #f4f6fa;
-}
-
-.cmux-demo .cm-nt-omnibar {
-  padding: 0 6px;
-  gap: 5px;
-}
-
+/* ---------- Aligned Sidebar Titlebar (7.14.30 PM), Ghostty Prompt (7.12.48 PM) ---------- */
 /* Sidebar collapse motion; with the sidebar hidden, the lights and the toggle keep their places in the strip. */
 .cmux-demo .cm-sidebar {
   overflow: hidden;
