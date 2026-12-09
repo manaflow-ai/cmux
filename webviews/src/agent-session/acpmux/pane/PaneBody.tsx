@@ -1425,11 +1425,11 @@ export function drawPaneBody({
                       status={shellCardUnder ? "" : header.status}
                       detail={shellCardUnder ? undefined : header.detail}
                     >
-                      {!inTabRow && !nativeHeaderTools && !showNewTab && snapshot.sessionId && (
+                      {!inTabRow && !nativeHeaderTools && !showNewTab && (snapshot.chatKey ?? snapshot.sessionId) && (
                         <span className="acpmux-header-status-content">
                           {!shellCardUnder && (
                             <ThreadTitle
-                              key={snapshot.sessionId}
+                              key={snapshot.chatKey ?? snapshot.sessionId}
                               title={heading.title}
                               onRename={heading.renamable ? renameFromTitle : undefined}
                               trail={heading.renamable ? titleTrail : undefined}
@@ -1456,7 +1456,11 @@ export function drawPaneBody({
                     style={headerToolsWait ? { visibility: "hidden" } : undefined}
                   >
                     {liveTreeEnabled && snapshot.sessionId && (
-                      <LiveTreePill key={snapshot.sessionId} cwd={snapshot.summary?.cwd} readStatus={readLiveTree} />
+                      <LiveTreePill
+                        key={snapshot.chatKey ?? snapshot.sessionId}
+                        cwd={snapshot.summary?.cwd}
+                        readStatus={readLiveTree}
+                      />
                     )}
                     <LivePresenceStack
                       sessionId={snapshot.sessionId ?? snapshot.summary?.sessionId}
@@ -1468,7 +1472,7 @@ export function drawPaneBody({
                           is here. */}
                     {snapshot.sessionId && !showNewTab && hasNativeHost() && (
                       <ShareDialogHost
-                        key={snapshot.sessionId}
+                        key={snapshot.chatKey ?? snapshot.sessionId}
                         sessionId={snapshot.sessionId}
                         chat={chatName}
                         open={shareOpen}
@@ -1643,7 +1647,7 @@ export function drawPaneBody({
                 )}
                 {underHeader.peerCopy && snapshot.peerCopy && (
                   <PeerCopyBanner
-                    key={`${snapshot.sessionId ?? ""}:${snapshot.peerCopy.peer}`}
+                    key={`${snapshot.chatKey ?? snapshot.sessionId ?? ""}:${snapshot.peerCopy.peer}`}
                     copy={snapshot.peerCopy}
                     machine={peerMachine.state}
                     onResume={peerMachine.resume}
@@ -1757,11 +1761,13 @@ export function drawPaneBody({
                     // Sandboxed can't run here now: the person says how the message goes instead.
                     {...(sandboxRetryable(sandboxView) ? { onPersistent: () => sandbox.setMode("persistent") } : {})}
                   />
-                ) : freshView && !premountsChatView ? (
+                ) : freshView && !(showNewTab && premountsChatView) ? (
                   <EmptyState
                     {...(projectName(composerSnapshot.summary?.cwd) && tourOffer ? { tour: tourOffer } : {})}
                     // Once per chat: the empty state remounted by this chat (picker, reconnect) is at rest.
-                    entranceKey={snapshot.sessionId ?? "new-chat"}
+                    // The chat, not its session: a harness or account pick moves an empty chat to a new session
+                    // (chatLineage.ts), which must not play the entrance again.
+                    entranceKey={snapshot.chatKey ?? snapshot.sessionId ?? "new-chat"}
                   />
                 ) : (
                   <AgentTonesContext.Provider value={chatTones}>
@@ -1819,7 +1825,7 @@ export function drawPaneBody({
             </ChatViewParked.Provider>
           )}
           {/* The spare's warm-up: the hidden chat view above has no rows to run the row code on (spareRehearsal.tsx). */}
-          {premountsChatView && !showsChatView && <SpareRehearsal />}
+          {showNewTab && premountsChatView && !showsChatView && <SpareRehearsal />}
         </div>
         {!harnessesOpen &&
           !showNewTab &&

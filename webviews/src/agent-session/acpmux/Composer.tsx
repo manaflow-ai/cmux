@@ -3530,7 +3530,7 @@ function ComposerFrame({
       {/* The bottom stack's queue slot (bottomStack.css): above the strip, in the layout flow. */}
       <ComposerQueue
         // One per chat: a long queue keeps its fold state across chat switches.
-        key={snapshot.summary?.sessionId || sessionId}
+        key={snapshot.chatKey || snapshot.summary?.sessionId || sessionId}
         chat={snapshot.summary?.sessionId || sessionId}
         queue={snapshot.queue}
         paused={snapshot.summary?.queuePaused === true}

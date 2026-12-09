@@ -72,6 +72,7 @@ impl Hub {
             // waits for startup, as the daemon's own does (`run_health`).
             self.wait_startup().await;
             rows = self.health.check(self.health_subjects().await, check_latest).await;
+            self.reprobe_signed_in_failures(&rows);
         } else {
             // Even a persisted health snapshot needs the current profile's login command:
             // account-home changes are not reflected in the cached row.
@@ -83,8 +84,11 @@ impl Hub {
             let hub = self.clone();
             tokio::spawn(async move { hub.auto_update_harnesses().await });
         }
-        // Each row with its one verdict, which the picker, Settings and onboarding read.
-        Ok(json!({"harnesses": crate::harness_health::verdict::with_verdicts(&rows)}))
+        // Each row with its one verdict, which the picker, Settings and onboarding read; a probe that named a
+        // sign-in marks the row signed out first, so the verdict reads it.
+        Ok(
+            json!({"harnesses": crate::harness_health::verdict::with_verdicts(&self.with_probe_sign_in(rows))}),
+        )
     }
 
     /// `_acpmux/harness/update {ids?}` (Update Everything, cx-1mbnu): checks
@@ -271,9 +275,34 @@ impl Hub {
         loop {
             every.tick().await;
             // Nobody waits on it: its CLIs go through the background CLI slots (`background_cli`).
-            self.health.check_in_background(self.health_subjects().await).await;
+            let rows = self.health.check_in_background(self.health_subjects().await).await;
+            self.reprobe_signed_in_failures(&rows);
             self.announce_harnesses().await;
             self.auto_update_harnesses().await;
         }
+    }
+
+    /// `rows` with a model probe's sign-in refusal shown as signed out: a harness whose own check
+    /// could not tell (`Auth::Unknown`: `agy` keeps its sign-in where no file check reads it) but
+    /// whose probe was refused for a sign-in ("Authentication required") offers its Log In, not a
+    /// bare "Unavailable" (Leo Int 2026-12-08: the Antigravity tab said Unavailable with nothing to
+    /// pick or sign in to). A sign-in clears the probe error (`changed_acp_fingerprints`), and so this.
+    pub(super) fn with_probe_sign_in(
+        &self,
+        mut rows: Vec<crate::harness_health::HarnessHealth>,
+    ) -> Vec<crate::harness_health::HarnessHealth> {
+        let errors = self.probe_errors.lock().unwrap_or_else(|e| e.into_inner());
+        for row in &mut rows {
+            if row.auth != crate::harness_health::Auth::Unknown || row.login.is_none() {
+                continue;
+            }
+            if let Some(error) =
+                errors.get(&row.id).filter(|e| crate::harness_health::names_sign_in(e))
+            {
+                row.auth = crate::harness_health::Auth::SignedOut;
+                row.auth_detail = Some(error.clone());
+            }
+        }
+        rows
     }
 }

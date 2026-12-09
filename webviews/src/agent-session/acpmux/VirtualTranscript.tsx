@@ -788,6 +788,7 @@ function TranscriptView({
   loadPromptIndex,
   loadTurnPreview,
   sessionId,
+  chatKey,
   onToggleActivity,
   onLoadFold,
   onOpenDiff,
@@ -864,6 +865,8 @@ function TranscriptView({
   /// Reads the start of the reply to the prompt at `seq` for the rail's card (direct.ts `loadTurnPreview`).
   loadTurnPreview?: (seq: number) => Promise<string | undefined>;
   sessionId?: string;
+  /// The chat the rail keys on (`AcpmuxSnapshot.chatKey`, chatLineage.ts); `sessionId` when not given.
+  chatKey?: string;
   /// Where the transcript opens instead of the latest message, when that row is loaded.
   openAt?: ScrollAnchor;
   /// Where it rests after each settled scroll (null at the latest message).
@@ -7953,6 +7956,7 @@ function TranscriptView({
     loadPromptIndex,
     loadTurnPreview,
     sessionId,
+    chatKey,
     room,
     railBox,
     paneWidth,

@@ -3011,10 +3011,14 @@ export function paneSnapshotEffect({
                 .then((reply) => reply?.ticket)
                 .catch(() => undefined)
             : undefined;
-          const forked = await client.forkTo({
-            harness: String(harness),
-            ...(typeof model === "string" && model ? { model } : {}),
-          });
+          // The fork is this chat in a new session: the pane keeps its views (chatLineage.ts).
+          const forked = await client.forkTo(
+            {
+              harness: String(harness),
+              ...(typeof model === "string" && model ? { model } : {}),
+            },
+            (from, to) => harnessSwitch.continued(from, to),
+          );
           // l10n-allow: the composer's promise only; it keeps the text and never shows this.
           if (client.selectedSession !== forked) throw new Error("the fork is not shown");
           // Persist the tab's new session and apply held mode/effort/Fast in parallel before the first

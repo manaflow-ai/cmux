@@ -83,7 +83,7 @@ export type QuickMenu = {
     find(query: string): QuickModel[];
     /// Lands `model`; true when the pick instead sets its harness up (installs it or signs it in), whose
     /// progress the columns menu shows, so it stays open (QuickModelColumns.tsx).
-    pick(model: QuickModel): boolean | void;
+    pick(model: QuickModel): PickResult;
   };
   /// When the search field shows (gallery versions): `always` (the default), `typed` (only once
   /// a key is typed), or `long` (when the list holds more than LONG_LIST models, or once typed).
@@ -369,7 +369,16 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
   // current chat is already running on Gemini CLI.
   const hasWorkingAntigravity =
     tab.key === GEMINI_TAB && tab.routes.some((route) => route.id !== "gemini" && listsModels(route));
-  const preferredRoutes = hasWorkingAntigravity ? tab.routes.filter((route) => route.id !== "gemini") : tab.routes;
+  // Antigravity installed here leads the tab even while it lists nothing it can run yet (a failed or stale model
+  // probe, a sign-in): the tab is Antigravity's (Leo 2026-12-08: "agy is what gemini has. antigravity"), so its
+  // rows are agy's and a pick starts agy, never Gemini CLI's list under Antigravity's name. Gemini CLI stays its
+  // own route, and leads only while the chat runs on it.
+  const antigravityHere =
+    tab.key === GEMINI_TAB
+      ? tab.routes.find((route) => route.id !== "gemini" && !route.launch && !route.notInstalled)
+      : undefined;
+  const preferredRoutes =
+    hasWorkingAntigravity || antigravityHere ? tab.routes.filter((route) => route.id !== "gemini") : tab.routes;
   // Coming back to a family opens on the route last picked in it (after a turn on OpenCode, the
   // Claude Code route the person ran before, not the tab's first), while that route still lists models.
   const recent = lastHarnessOf(preferredRoutes.filter(listsModels).map((route) => route.id));
@@ -377,6 +386,7 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
     tab.routes.find((route) => route.id === running && !route.unavailable && !route.notInstalled) ??
     (recent !== undefined ? preferredRoutes.find((route) => route.id === recent) : undefined) ??
     preferredRoutes.find(listsModels) ??
+    antigravityHere ??
     tab.routes.find(listsModels) ??
     named ??
     runningRoute ??
@@ -410,12 +420,16 @@ export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | unde
 /// (UsedMark): `glyph` ships; `dot` and `caption` are the gallery's other versions.
 export type UsedLook = "glyph" | "dot" | "caption";
 
+/// What a pick did: landed (void or false), set its harness up (true), or took no effect and said why ("refused").
+export type PickResult = boolean | "refused" | void;
+
 export type QuickFamilies = {
   list: QuickFamily[];
   /// The chat's harness: its tab opens first, and only it shows Effort and Account.
   current?: string;
-  /// Lands `model`; true when the pick instead sets its harness up, as `search.pick`.
-  onPick(model: QuickModel): boolean | void;
+  /// Lands `model`; true when the pick instead sets its harness up, as `search.pick`; "refused" when it took
+  /// no effect (the picker said why): the menu then checks nothing for it.
+  onPick(model: QuickModel): PickResult;
   /// Add harness…, the last item in the harness strip.
   onAddHarness?(): void;
   onLaunch?(id: string): void;

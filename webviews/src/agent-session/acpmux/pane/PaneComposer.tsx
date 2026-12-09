@@ -1065,7 +1065,7 @@ export function drawPaneComposer({
         {!goalAtFoot && goalNode}
         {!approvedPlanAtFoot && approvedPlanNode}
         <HatQuestions
-          key={shownSessionId}
+          key={snapshot.chatKey ?? shownSessionId}
           questions={hatShows(hatQuestionList) ? hatQuestionList : NO_HAT_QUESTIONS}
           actions={hatQuestionActions}
         />
