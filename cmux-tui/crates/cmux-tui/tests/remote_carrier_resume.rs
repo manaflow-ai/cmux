@@ -1298,8 +1298,9 @@ fn run_scenario(lanes: &str, link: Link, download: usize, mode: Mode) -> Report 
             }
         }
     }
-    // The same with a key typed as the carrier goes silent: the send's own answer deadline
-    // (in-band ack), not the heartbeat, finds it. The key reaches the shell once.
+    // The same with a key typed as the carrier goes silent: how long a person who acts on a
+    // silent path waits for a new link (today the heartbeat finds it), and the key reaches the
+    // shell once.
     if report.silent_detect_ms.is_finite() {
         // An echo first: the redial above committed with every lane's link up, so a link
         // started after the key is the typed phase's own, not a late sibling of that redial.

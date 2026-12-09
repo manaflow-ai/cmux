@@ -22,7 +22,6 @@ use crate::observability::{ClientConnectionSnapshot, ConnectionState};
 use crate::provider::{LinkGroup, LinkRequest, ProviderError, lane_bindings};
 use crate::session::{ReceivedFrame, ReliableSession, SessionError, SessionLimits, TunnelReplay};
 
-mod ack_deadline;
 mod backoff;
 mod error;
 mod handshake;
@@ -34,7 +33,6 @@ use backoff::jittered_delay;
 pub use error::ConnectionError;
 use error::{failure_with_cause, reconnectable_session_error, retryable_connection_error};
 
-use ack_deadline::{AckClock, run_ack_deadline};
 use handshake::{Established, establish_physical_links};
 pub(crate) use handshake::{LinkRejected, send_link_ready, send_link_rejection};
 use heartbeat::run_heartbeat;
@@ -349,8 +347,6 @@ pub struct ClientConnection {
     /// True while the gate said asleep and nothing acted since: the link
     /// sends nothing. An application send clears it.
     quiet: watch::Sender<bool>,
-    /// Each send's answer deadline ([`ack_deadline`]).
-    ack_clock: AckClock,
 }
 
 #[derive(Clone, Debug)]
@@ -554,7 +550,6 @@ impl ClientConnection {
             sleep_gate: StdMutex::new(None),
             last_action: StdMutex::new(Instant::now()),
             quiet: watch::channel(false).0,
-            ack_clock: AckClock::default(),
         });
         Self::spawn_heartbeat(&connection);
         Ok(connection)
@@ -589,7 +584,6 @@ impl ClientConnection {
         *self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
             Instant::now();
         self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, false));
-        self.ack_clock.sent();
     }
 
     /// The gate's look time while the link has had no application send for
@@ -1166,11 +1160,7 @@ impl ClientConnection {
         let Some(interval) = connection.config.reconnect.heartbeat_interval else { return };
         let timeout = connection.config.reconnect.heartbeat_timeout;
         let weak = Arc::downgrade(connection);
-        // One task: both end when the connection closes.
-        let deadlines = run_ack_deadline(weak.clone());
-        tokio::spawn(async move {
-            tokio::join!(deadlines, run_heartbeat(weak, interval, timeout));
-        });
+        tokio::spawn(run_heartbeat(weak, interval, timeout));
     }
 
     async fn recover(&self, observed_generation: u64) -> Result<(), ConnectionError> {
