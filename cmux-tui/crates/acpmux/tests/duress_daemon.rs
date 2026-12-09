@@ -862,7 +862,12 @@ impl Daemon {
                 let weight = acpmux::daemon_priority::UNIT_WEIGHT;
                 c.args(["--user", "--scope", "--quiet", "-p", &format!("MemoryHigh={high}")])
                     .arg(format!("--slice={}", daemon_slice()))
-                    .args(["-p", &format!("CPUWeight={weight}"), "-p", &format!("IOWeight={weight}")])
+                    .args([
+                        "-p",
+                        &format!("CPUWeight={weight}"),
+                        "-p",
+                        &format!("IOWeight={weight}"),
+                    ])
                     .arg("--")
                     .arg(pinned_bin());
                 daemon_env::apply(&mut c, scratch, daemon_env::Agents::StandIn, &[]);

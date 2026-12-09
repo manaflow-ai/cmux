@@ -88,7 +88,10 @@ fn the_daemon_s_slice_outranks_its_sessions_slices_where_they_meet() {
         crate::agent_host::scope::HELPER_SLICE,
     ] {
         assert_ne!(DAEMON_SLICE, work);
-        assert!(!work.trim_end_matches(".slice").contains('-'), "{work}: a sibling of the daemon's");
+        assert!(
+            !work.trim_end_matches(".slice").contains('-'),
+            "{work}: a sibling of the daemon's"
+        );
     }
     assert!(UNIT_WEIGHT as u64 > crate::session_budget::SESSION_CLASS_WEIGHT);
     assert!(UNIT_WEIGHT as u64 > crate::session_budget::CPU_WEIGHT);
@@ -99,10 +102,15 @@ fn the_daemon_s_slice_outranks_its_sessions_slices_where_they_meet() {
     assert!(!raise_slice_at_runtime(&unit, Some("1000\n")), "asked at an earlier start");
     assert!(!raise_slice_at_runtime(&unit, None), "no cpu controller: nothing to ask");
     let old = format!("{home}/app.slice/acpmux.service");
-    assert!(!raise_slice_at_runtime(&old, Some("100")), "never app.slice, shared with the user's apps");
-    let other = format!("{home}/{DAEMON_SLICE}/other.service");
-    assert!(!raise_slice_at_runtime(&other, Some("100")), "only acpmux's own unit");
+    assert!(
+        !raise_slice_at_runtime(&old, Some("100")),
+        "never app.slice, shared with the user's apps"
+    );
+    let bench = format!("{home}/{DAEMON_SLICE}/run-r42.scope");
+    assert!(raise_slice_at_runtime(&bench, Some("100")), "the duress bench's daemon scope");
     assert!(!raise_slice_at_runtime(&format!("{home}/x/{DAEMON_SLICE}"), Some("100")));
+    let nested = format!("{home}/{DAEMON_SLICE}/acpmux.service/sub");
+    assert!(!raise_slice_at_runtime(&nested, Some("100")), "only a unit directly in the slice");
 }
 
 #[test]

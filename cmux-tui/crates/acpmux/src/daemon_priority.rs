@@ -146,14 +146,16 @@ pub fn raise_weight_at_runtime(cgroup: &str, cpu_weight: Option<&str>) -> bool {
     in_unit && below
 }
 
-/// Whether the daemon asks the user manager for [`UNIT_WEIGHT`] on its slice at start: it runs in
-/// `acpmux.service` directly in [`DAEMON_SLICE`], whose cgroup reads below it. A slice systemd
-/// makes for `Slice=` without a unit file weighs systemd's 100, the same as `app.slice` and the
-/// sessions' slice it must outrank; the runtime property lasts until the user manager stops, and
-/// each start asks again.
+/// Whether the daemon asks the user manager for [`UNIT_WEIGHT`] on its slice at start: its unit
+/// (`acpmux.service`, or the duress bench's scope) runs directly in [`DAEMON_SLICE`], whose
+/// cgroup reads below it. A slice systemd makes for `Slice=` without a unit file weighs systemd's
+/// 100, the same as `app.slice` and the sessions' slice it must outrank; the runtime property
+/// lasts until the user manager stops, and each start asks again.
 pub fn raise_slice_at_runtime(cgroup: &str, slice_weight: Option<&str>) -> bool {
     let mut parts = cgroup.rsplit('/');
-    let in_slice = parts.next() == Some(UNIT) && parts.next() == Some(DAEMON_SLICE);
+    let leaf = parts.next().unwrap_or("");
+    let unit = leaf.ends_with(".service") || leaf.ends_with(".scope");
+    let in_slice = unit && parts.next() == Some(DAEMON_SLICE);
     let below =
         slice_weight.and_then(|w| w.trim().parse::<u32>().ok()).is_some_and(|w| w < UNIT_WEIGHT);
     in_slice && below
@@ -245,8 +247,7 @@ mod imp {
     pub(super) fn thread_start() {}
 
     /// `systemctl --user set-property --runtime UNIT CPUWeight=… IOWeight=…` (the daemon's unit or
-    /// its slice), within
-    /// [`super::SET_PROPERTY_BOUND`]: the user manager applies it to the running cgroup, restarts
+    /// its slice), within [`super::SET_PROPERTY_BOUND`]: the user manager applies it to the running cgroup, restarts
     /// nothing and keeps it until the user manager stops (a reboot), so each start asks again.
     fn set_unit_weight(unit: &str) -> bool {
         let weight = super::UNIT_WEIGHT;
