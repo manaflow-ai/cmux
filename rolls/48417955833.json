@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48417955833",
+  "recorded_at": "2026-12-09T23:05:01Z",
+  "reason": "image inputs changed in 2e92e202b633559527852c97f0a4b98ebf0d3e0b..d867fd778c9e7041b7bee0b43734c354a3f4c0c9; cmux-tui 6b11dddd8f66, the commit the Cloud machine channel serves (pinned 54d7d4776130)",
+  "dry_run": false,
+  "cmux_tui": "6b11dddd8f66f361771199a05f93bd89cc06a880",
+  "fixes": [
+    {
+      "sha": "d867fd778c9e7041b7bee0b43734c354a3f4c0c9",
+      "mergedAt": "2026-12-09T22:14:06Z",
+      "subject": "base red: pr pipeline / linux green again (here-strings, bake secrets test, relock PR body, lock snapshot date) (#78345)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-09T23:05:01Z",
+    "snapshot_id": "sh-9eded0bed2ea46b4b391e74bebc342d0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48417955833): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8dcb3283c38d4bcc169ab3e2d9c6f920281dff66",
+    "image": "cloud-native-auto-6b11dddd-48417955833-1",
+    "revision": "ci-48417955833-1",
+    "at": "2026-12-09T23:05:01Z"
+  },
+  "rolled_back": false
+}
