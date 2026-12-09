@@ -206,6 +206,18 @@ pub fn join_trace_line(moved: bool, before: Option<&str>, after: Option<&str>) -
     format!("{word} {} {}\n", before.unwrap_or("-"), after.unwrap_or("-"))
 }
 
+/// The join under a cgroup2 mount at `root`: both cgroups' `cpu.weight`, [`join_target`], then
+/// `0` into the daemon's `cgroup.procs`. Any read or the write failing (no lingering user
+/// manager, a cgroup gone since the daemon recorded it, a tree the user may not write) is
+/// `false` and nothing else: the call carries on where it started.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn join_at(root: &std::path::Path, own: &str, daemon: &str) -> bool {
+    let at = |cgroup: &str, file: &str| root.join(cgroup.trim_start_matches('/')).join(file);
+    let read = |cgroup: &str| std::fs::read_to_string(at(cgroup, "cpu.weight")).ok();
+    join_target(own, read(own).as_deref(), daemon, read(daemon).as_deref())
+        && std::fs::write(at(daemon, "cgroup.procs"), b"0").is_ok()
+}
+
 /// This process's cgroup v2 path (Linux; None elsewhere), which the daemon records in its lock.
 pub fn own_cgroup() -> Option<String> {
     imp::own_cgroup()
@@ -322,10 +334,7 @@ mod imp {
         let (Some(own), Some(daemon)) = (own_cgroup(), crate::daemon::holder_cgroup(&lock)) else {
             return false;
         };
-        let read =
-            |path: &str| std::fs::read_to_string(format!("/sys/fs/cgroup{path}/cpu.weight")).ok();
-        super::join_target(&own, read(&own).as_deref(), &daemon, read(&daemon).as_deref())
-            && std::fs::write(format!("/sys/fs/cgroup{daemon}/cgroup.procs"), b"0").is_ok()
+        super::join_at(std::path::Path::new("/sys/fs/cgroup"), &own, &daemon)
     }
 
     pub(super) fn os_knobs() -> Vec<(&'static str, Knob)> {

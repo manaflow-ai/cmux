@@ -114,3 +114,24 @@ fn a_cli_calls_join_trace_names_both_cgroups_the_kernel_reported() {
     // No unified cgroup (macOS, cgroup v1): a dash, so the line still has three fields.
     assert_eq!(join_trace_line(false, None, None), "stayed - -\n");
 }
+
+#[test]
+fn a_cli_call_stays_put_when_the_daemons_cgroup_cannot_be_reached() {
+    let root = tempfile::tempdir().unwrap();
+    let agent = "/user.slice/user-1000.slice/user@1000.service/app.slice/acpmux-s1.scope";
+    let unit = "/user.slice/user-1000.slice/user@1000.service/app.slice/acpmux.service";
+    let dir = |c: &str| root.path().join(c.trim_start_matches('/'));
+    std::fs::create_dir_all(dir(agent)).unwrap();
+    std::fs::write(dir(agent).join("cpu.weight"), "50\n").unwrap();
+    // No lingering user manager: the cgroup the daemon recorded is gone.
+    assert!(!join_at(root.path(), agent, unit));
+    // Its weight readable but its cgroup.procs not writable (here a directory): it stays.
+    std::fs::create_dir_all(dir(unit).join("cgroup.procs")).unwrap();
+    std::fs::write(dir(unit).join("cpu.weight"), "1000\n").unwrap();
+    assert!(!join_at(root.path(), agent, unit));
+    // Reachable: the call writes itself in.
+    std::fs::remove_dir(dir(unit).join("cgroup.procs")).unwrap();
+    std::fs::write(dir(unit).join("cgroup.procs"), "").unwrap();
+    assert!(join_at(root.path(), agent, unit));
+    assert_eq!(std::fs::read_to_string(dir(unit).join("cgroup.procs")).unwrap(), "0");
+}
