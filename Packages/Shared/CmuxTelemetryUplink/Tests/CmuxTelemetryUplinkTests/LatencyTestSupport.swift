@@ -19,7 +19,13 @@ final class Sink: Sendable {
     private let held = OSAllocatedUnfairLock(initialState: [TelemetryRecord]())
     var records: [TelemetryRecord] { held.withLock { $0 } }
     var submit: @Sendable (TelemetryRecord) -> Void { { [self] record in held.withLock { $0.append(record) } } }
-    func take() -> [TelemetryRecord] { held.withLock { defer { $0 = [] }; return $0 } }
+    func take() -> [TelemetryRecord] {
+        held.withLock { records in
+            let taken = records
+            records = []
+            return taken
+        }
+    }
 }
 
 extension TelemetryRecord {
