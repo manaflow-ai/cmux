@@ -363,10 +363,13 @@ pub(crate) fn object_data(e: &mut RpcError) -> bool {
 }
 
 /// The typed keys of an annotated error, for a turn record (`turn_error`, `turn_result`).
+/// `signIn` is the sign-in step a signed-out failure names (`codex_device_sign_in::action`): a
+/// client that sees only the transcript (a phone on the Cloud carrier, whose prompt errors carry
+/// a code and no data) still learns which step its card may start.
 pub fn fields(e: &RpcError) -> Map<String, Value> {
     let mut out = Map::new();
     if let Some(data) = e.data.as_ref().and_then(Value::as_object) {
-        for key in ["errorKind", "recovery", "details"] {
+        for key in ["errorKind", "recovery", "details", "signIn"] {
             if let Some(v) = data.get(key) {
                 out.insert(key.into(), v.clone());
             }

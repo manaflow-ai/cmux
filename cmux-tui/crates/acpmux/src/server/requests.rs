@@ -1101,7 +1101,7 @@ async fn handle_request_unstamped(
         return agent_credentials_update(hub, conn, &params).await;
     }
     if super::agent_login::METHODS.contains(&m) {
-        super::agent_login::authorize(conn, &params)?;
+        super::agent_login::authorize(hub, conn, m, &params)?;
     }
     let received = tokio::time::Instant::now();
     let checks = heap(|| prepare_request(hub, conn, m, params, sender_token));

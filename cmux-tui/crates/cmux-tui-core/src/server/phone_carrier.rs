@@ -31,6 +31,10 @@ const COMMANDS: &[&str] = &[
     "agent-session-cancel",
     "agent-session-detach",
     "agent-session-context",
+    // Codex's device code sign-in on the person's own machine, and nothing else of the sign-in
+    // surface: the handler holds it to that shape, the owner's signed role and an attached chat
+    // (`agent_session_attach.rs` `phone_device_step`; cmux-next-ios/SECURITY.md).
+    "agent-session-login",
 ];
 
 /// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
