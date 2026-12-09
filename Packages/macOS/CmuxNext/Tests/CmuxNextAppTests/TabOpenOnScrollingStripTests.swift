@@ -65,7 +65,10 @@ import Testing
         let id = TabID("tab\(selected)")
         let rig = TabCloseMotionTests.rig(TabCloseMotionTests.tabs(count), selected: id)
         let strip = rig.strip
-        strip.reveal(id, animated: false)
+        // Shown as by a scroll from the strip's start: a tab past the view's end stands at the view's end, the tabs
+        // after it past that end. (As the rig makes it, a selected tab from the middle stands at the view's start.)
+        strip.scrollOffset = 0
+        strip.relayout(animated: false, keepsSelectedInView: true)
         rig.pane.layoutSubtreeIfNeeded()
         try #require(strip.result.isOverflowing, "SETUP: \(count) tabs do not overflow the strip (\(strip.viewportWidth) pt)")
         try #require(TabCloseMotionTests.moveKeys(strip).isEmpty, "SETUP: a strip move runs before the add")
