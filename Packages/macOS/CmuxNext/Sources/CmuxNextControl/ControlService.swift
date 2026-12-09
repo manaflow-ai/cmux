@@ -26,6 +26,7 @@ public final class ControlService {
     public let server: ControlSocketServer
     public let router: ControlRouter
     public let bridge: RegistryControlBridge
+    private var listenerAccessMode: (@MainActor () -> ControlAccessMode)?
 
     init(server: ControlSocketServer, router: ControlRouter, bridge: RegistryControlBridge) {
         self.server = server
@@ -67,9 +68,11 @@ public final class ControlService {
         sessionConsent: SessionConsentResponder? = nil,
         classicMode: String? = ControlService.classicStoredMode(.standard)
     ) throws -> ControlService {
-        let configuredMode = settings?.snapshot.root.value(at: ["automation", "socketControlMode"])?.stringValue
-        let mode = resolveAccessMode(explicit: explicitMode, environment: environment, configured: configuredMode,
-                                     classic: classicMode)
+        let listenerAccessMode: @MainActor () -> ControlAccessMode = {
+            let configuredMode = settings?.snapshot.root.value(at: ["automation", "socketControlMode"])?.stringValue
+            return Self.resolveAccessMode(explicit: explicitMode, environment: environment, configured: configuredMode,
+                                          classic: classicMode)
+        }
         let identity = ControlIdentity(
             version: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
             build: bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0",
@@ -80,11 +83,11 @@ public final class ControlService {
             appCLIPath: bundle.resourceURL.map { $0.appendingPathComponent("bin/cmux").path }
                 .flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
         )
-        return try start(
+        let service = try start(
             registry: registry,
             settingsStore: settings?.file,
             settingsWriter: settings,
-            configuration: ControlSocketServer.Configuration(path: launch.socketPath, accessMode: mode,
+            configuration: ControlSocketServer.Configuration(path: launch.socketPath, accessMode: listenerAccessMode(),
                                                              protectStateDirectory: protectsStateDirectory(launch),
                                                              trustedExecutables: bundledExecutables(bundle, environment: environment),
                                                              compatibilityLink: launch.compatibilityLink),
@@ -93,6 +96,8 @@ public final class ControlService {
             watchdog: watchdog,
             sessionConsent: sessionConsent
         )
+        service.listenerAccessMode = listenerAccessMode
+        return service
     }
 
     /// Starts with an explicit configuration (tests, demos).
@@ -122,10 +127,14 @@ public final class ControlService {
         bridge.detach()
     }
 
-    /// Binds the control socket again (Restart CLI Listener): open
-    /// connections close; the router and its methods stay.
+    /// Closes open connections and applies the loaded access mode to the listener.
+    /// The router and its methods stay registered.
     public func restartListener() throws {
-        try server.restart()
+        if let listenerAccessMode {
+            try server.restart(accessMode: listenerAccessMode())
+        } else {
+            try server.restart()
+        }
     }
 
     /// The mode when nothing chooses one. The socket file is 0600 in a
