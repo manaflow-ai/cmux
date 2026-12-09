@@ -19,9 +19,12 @@
 //! Three waivers, each only where a caller's rules allow it ([`ParkRules`]):
 //! - an idle Claude Code or Codex TUI whose session a respawn resumes (the agent roster: idle or
 //!   done, with a harness session id) parks with its shell's children
-//!   (`workspaces.freeing.agents`, on by default);
-//! - a running command parks with its shell when the person chose
-//!   `workspaces.freeing.runningCommands: relaunch` (the freed shell offers it again);
+//!   (`workspaces.freeing.agents`, on by default); an ended agent with a command after it
+//!   (`claude`, `/exit`, `vim`) is not the program, so the command's own rule decides;
+//! - a quiet running command parks with its shell when the person chose
+//!   `workspaces.freeing.runningCommands: relaunch` (the freed shell offers it again); an
+//!   interactive one (`in_use`: vim, ssh, a REPL) never does, since relaunching it loses its buffer
+//!   or session;
 //! - `park-tabs` alone also parks a shell nobody used yet that has not drawn its first prompt
 //!   (no client input, no command seen, no child): the classic migration parks the workspaces it
 //!   brings over right after their shells start.
@@ -82,6 +85,8 @@ pub(crate) struct ParkFacts {
     pub(crate) program_reported: bool,
     /// A command runs (OSC 133 `C` seen, its `D` not yet).
     pub(crate) command_running: bool,
+    /// That command is interactive (`in_use`: it took the terminal, like vim, ssh or a REPL).
+    pub(crate) interactive_command: bool,
     /// When its shell drew the prompt it sits at (Unix ms); `None`: a command runs or the shell
     /// sends no OSC 133.
     pub(crate) prompt_since_ms: Option<u64>,
@@ -93,6 +98,8 @@ pub(crate) struct ParkFacts {
     pub(crate) shell: bool,
     /// An agent TUI is idle in it with a session a respawn resumes (the agent roster).
     pub(crate) resumable_agent: bool,
+    /// That agent's session ended (`Done`): it no longer runs in the terminal.
+    pub(crate) agent_ended: bool,
 }
 
 /// The waivers a caller allows (module docs).
@@ -100,7 +107,7 @@ pub(crate) struct ParkFacts {
 pub(crate) struct ParkRules {
     /// An idle agent TUI with a resumable session parks (`workspaces.freeing.agents`).
     pub(crate) agents: bool,
-    /// A running command parks with its shell (`workspaces.freeing.runningCommands: relaunch`).
+    /// A quiet running command parks with its shell (`workspaces.freeing.runningCommands: relaunch`).
     pub(crate) running_commands: bool,
     /// A shell nobody used that has not drawn its first prompt parks (`park-tabs` only).
     pub(crate) unused_before_prompt: bool,
@@ -127,14 +134,16 @@ pub(crate) fn park_refusal(facts: &ParkFacts, rules: ParkRules) -> Option<ParkRe
         return Some(ParkRefusal::StateNotSaved);
     }
     // The agent path: the respawn resumes the session, so the agent (the shell's child) may end.
-    if rules.agents && facts.resumable_agent {
+    // An ended agent with a command after it is not that child: resuming it would replace the command.
+    if rules.agents && facts.resumable_agent && !(facts.agent_ended && facts.command_running) {
         return None;
     }
     if facts.program_reported {
         return Some(ParkRefusal::ProgramStatus);
     }
     if facts.command_running {
-        return (!rules.running_commands).then_some(ParkRefusal::CommandRunning);
+        return (!rules.running_commands || facts.interactive_command)
+            .then_some(ParkRefusal::CommandRunning);
     }
     match facts.children {
         None => return Some(ParkRefusal::ChildrenUnknown),
