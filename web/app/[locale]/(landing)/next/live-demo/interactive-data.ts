@@ -67,13 +67,22 @@ export type ChatWorkingState = {
   activities: string[];
 };
 
+export type ChatMention = {
+  kind: "computer-use" | "browser-use" | "chat";
+  label?: string;
+  provider?: "claude" | "openai" | "gemini" | "opencode";
+};
+
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   text: string;
+  mention?: ChatMention;
   codeChip?: string;
   afterChip?: string;
   workedLabel?: string;
+  workingLabel?: string;
+  workingActivity?: string;
   steps?: ChatToolStep[];
   working?: ChatWorkingState;
   permissionCard?: {

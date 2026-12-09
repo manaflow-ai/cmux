@@ -1,6 +1,7 @@
 import { withNextEditionName } from "@/app/lib/next-edition";
-import { DesktopStage } from "./desktop-stage";
-import { StageWindows, type StageWindow } from "./stage-windows";
+import { CMUX_SCENES } from "./scenes/scene-registry";
+import { UseAgentSwitcher } from "./scenes/use-agent-switcher";
+import "./scenes/scenes.css";
 
 type Point = { title: string; body: string };
 
@@ -12,7 +13,7 @@ type DemoCopy = {
 };
 
 export type NextDemosCopy = {
-  split: DemoCopy;
+  split?: DemoCopy;
   chief: DemoCopy;
   use: Omit<DemoCopy, "label"> & {
     browserLabel: string;
@@ -21,101 +22,135 @@ export type NextDemosCopy = {
   sessions: DemoCopy;
 };
 
-// The painted desktop behind each demo (DesktopStage), from #78178.
-const WALLPAPERS = {
-  split: ["/next/live/bierstadt-storm-rockies.avif", "center 52%"],
-  chief: ["/next/live/monet-cliff-pourville.avif", "center 40%"],
-  use: ["/next/live/dahl-cloud-study.avif", "center 45%"],
-  sessions: ["/next/live/bierstadt-storm-rockies.avif", "center 30%"],
-} as const;
-
-// One recording fills the 920x540 window space; two share it, Computer Use
-// in the top-left corner and Browser Use in the bottom-right.
-const single = (name: string, label: string): StageWindow[] => [
-  { name, label, x: 30, y: 0, width: 860, height: 540 },
+const DIFF_VIEWER_POINTS: Point[] = [
+  {
+    title: "Last-turn diffs",
+    body: ": switch between changes from the latest turn or the full branch",
+  },
+  {
+    title: "Inline file cards",
+    body: ": jump to any edit, preview it, or undo right from the chat turn",
+  },
+  {
+    title: "Collapsed context",
+    body: ": unmodified lines fold away so you only scan what changed",
+  },
 ];
 
-/**
- * One demo row: what the recording shows on the side (a title, one line and
- * the features it points out, in the home page's "Title: body" list style)
- * beside a painted macOS desktop whose windows are real cmux NEXT recordings
- * you can drag around and bring to the front.
- */
-function DemoRow({
-  copy,
-  wallpaper,
-  label,
-  windows,
+function ChapterPoints({
+  points,
+  columns = 1,
 }: {
-  copy: Omit<DemoCopy, "label">;
-  wallpaper: readonly [string, string];
-  label: string;
-  windows: StageWindow[];
+  points: Point[];
+  columns?: 1 | 2 | 3 | 4;
 }) {
+  if (points.length === 0) return null;
   return (
-    <section className="grid gap-5 lg:grid-cols-[18rem_minmax(0,1fr)] lg:gap-10">
-      <div className="lg:sticky lg:top-24 lg:self-start lg:pt-1">
-        <h3 className="text-[17px] font-semibold tracking-tight text-foreground">
-          {copy.title}
-        </h3>
-        <p className="mt-2 text-[15px] text-muted text-pretty" style={{ lineHeight: 1.5 }}>
-          {copy.body}
-        </p>
-        <ul className="mt-4 space-y-2 text-[14px]" style={{ lineHeight: 1.4 }}>
-          {Object.entries(copy.points).map(([key, point]) => (
-            <li key={key} className="flex gap-2.5">
-              <span className="shrink-0 text-muted">-</span>
-              <span>
-                <strong className="font-medium text-foreground">{point.title}</strong>
-                <span className="text-muted">{point.body}</span>
-              </span>
-            </li>
-          ))}
-        </ul>
-      </div>
-      <div className="min-w-0">
-        <DesktopStage wallpaper={wallpaper[0]} wallpaperPos={wallpaper[1]} label={label} windows>
-          <StageWindows windows={windows} />
-        </DesktopStage>
-      </div>
-    </section>
+    <ul className={`next-ch-points is-cols-${columns}`}>
+      {points.map((point) => (
+        <li key={point.title}>
+          <strong>{point.title}</strong>
+          <span>{point.body}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
-/** The /next demos: real cmux NEXT recordings, each with the features it shows. */
+/**
+ * Five spaced, varied architectural chapters built from real cmux NEXT UI components:
+ * 1. Centered flagship (Chief)
+ * 2. Asymmetric copy-left split (Tab groups, screens, and rings)
+ * 3. Reversed asymmetric visual-left split (Built-in diff viewer)
+ * 4. Interactive full-width switcher stage (Browser Use / Computer Use)
+ * 5. Split-header wide closer (Linked chats)
+ */
 export function NextDemos({ copy }: { copy: NextDemosCopy }) {
   const { split, chief, use, sessions } = copy;
   const name = withNextEditionName;
+  const ChiefComponent = CMUX_SCENES.chief.Component;
+  const GroupsScreensComponent = CMUX_SCENES["groups-screens"].Component;
+  const DiffViewerComponent = CMUX_SCENES["diff-viewer"].Component;
+  const LinkedChatsComponent = CMUX_SCENES["linked-chats"].Component;
+
+  const groupPoints = split
+    ? [split.points.splits, split.points.columns, split.points.rings, split.points.terminals].filter(
+        Boolean,
+      )
+    : [];
+
   return (
-    <div className="space-y-16 sm:space-y-20">
-      <DemoRow
-        copy={split}
-        wallpaper={WALLPAPERS.split}
-        label={name(split.label)}
-        windows={single("demo", name(split.label))}
-      />
-      <DemoRow
-        copy={chief}
-        wallpaper={WALLPAPERS.chief}
-        label={name(chief.label)}
-        windows={single("chief", name(chief.label))}
-      />
-      <DemoRow
-        copy={use}
-        wallpaper={WALLPAPERS.use}
-        label={`${name(use.browserLabel)}; ${name(use.computerLabel)}`}
-        windows={[
-          // Back to front: Computer Use sits on top.
-          { name: "browser-use", label: name(use.browserLabel), x: 280, y: 138, width: 640, height: 402 },
-          { name: "computer-use", label: name(use.computerLabel), x: 0, y: 0, width: 640, height: 402 },
-        ]}
-      />
-      <DemoRow
-        copy={sessions}
-        wallpaper={WALLPAPERS.sessions}
-        label={name(sessions.label)}
-        windows={single("sessions", name(sessions.label))}
-      />
+    <div className="next-chapters">
+      {/* Chapter 1: Centered editorial flagship */}
+      <section className="next-ch next-ch-centered">
+        <div className="next-ch-centered-head">
+          <h3 className="next-ch-title is-display">{chief.title}</h3>
+          <p className="next-ch-body">{chief.body}</p>
+        </div>
+        <ChiefComponent label={name(chief.label)} />
+        <ChapterPoints points={Object.values(chief.points)} columns={4} />
+      </section>
+
+      {/* Chapter 2: Asymmetric split (copy left, oversized 3D macro right) */}
+      <section className="next-ch next-ch-split next-ch-divided">
+        <div className="next-ch-split-copy">
+          <h3 className="next-ch-title">{split ? "Tab groups, screens, and rings" : "Tab groups"}</h3>
+          <p className="next-ch-body">
+            Cluster tabs and workspaces by color, switch horizontal screens, and spot finished runs
+            with notification rings.
+          </p>
+          <ChapterPoints points={groupPoints} columns={1} />
+        </div>
+        <div className="next-ch-split-media">
+          <GroupsScreensComponent
+            label={name(
+              "cmux NEXT colored tab groups, workspace groups, horizontal screens, and notification rings",
+            )}
+          />
+        </div>
+      </section>
+
+      {/* Chapter 3: Reversed asymmetric split (oversized 3D macro left, copy right) */}
+      <section className="next-ch next-ch-split is-reverse">
+        <div className="next-ch-split-media">
+          <DiffViewerComponent
+            label={name(
+              "cmux NEXT built-in diff viewer beside an agent chat with inline edited file cards",
+            )}
+          />
+        </div>
+        <div className="next-ch-split-copy">
+          <h3 className="next-ch-title">Built-in diff viewer</h3>
+          <p className="next-ch-body">
+            Review every agent edit per turn beside your chat with inline undo, folded unmodified
+            lines, and syntax-highlighted hunks.
+          </p>
+          <ChapterPoints points={DIFF_VIEWER_POINTS} columns={1} />
+        </div>
+      </section>
+
+      {/* Chapter 4: Interactive full-width switcher stage */}
+      <div className="next-ch-divided">
+        <UseAgentSwitcher
+          title={use.title}
+          body={use.body}
+          browserLabel={name(use.browserLabel)}
+          computerLabel={name(use.computerLabel)}
+          points={Object.values(use.points)}
+        />
+      </div>
+
+      {/* Chapter 5: Split-header wide closer */}
+      <section className="next-ch next-ch-bookend next-ch-divided">
+        <div className="next-ch-bookend-head">
+          <h3 className="next-ch-title is-display">{sessions.title}</h3>
+          <div className="next-ch-bookend-right">
+            <p className="next-ch-body">{sessions.body}</p>
+          </div>
+        </div>
+        <LinkedChatsComponent label={name(sessions.label)} />
+        <ChapterPoints points={Object.values(sessions.points)} columns={3} />
+      </section>
     </div>
   );
 }

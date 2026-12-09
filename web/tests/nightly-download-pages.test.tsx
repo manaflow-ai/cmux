@@ -1,5 +1,4 @@
 import { describe, expect, mock, test } from "bun:test";
-import { existsSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createTranslator } from "use-intl/core";
 import { locales, type Locale } from "../i18n/routing";
@@ -73,24 +72,37 @@ describe("nightly download pages", () => {
     expect(html).not.toContain("cmux-nightly-macos.dmg");
   });
 
-  test("/next demos are real cmux NEXT recordings, each with a phone encode and poster", () => {
+  test("/next showcases render live component scenes with visible feature points instead of MP4 videos", () => {
     const html = render(NextNightlyPage, "en");
-    const names = [...new Set([...html.matchAll(/src="\/next\/([\w-]+?)(?:-1032)?\.mp4"/g)].map((m) => m[1]))];
-    expect(names).toEqual(["demo", "chief", "browser-use", "computer-use", "sessions"]);
-    for (const name of names) {
-      expect(html).toContain(`src="/next/${name}-1032.mp4" type="video/mp4" media="(max-width: 640px)"`);
-      expect(html).toContain(`poster="/next/${name}-poster.webp"`);
-      for (const file of [`${name}.mp4`, `${name}-1032.mp4`, `${name}-poster.webp`]) {
-        expect(existsSync(new URL(`../public/next/${file}`, import.meta.url))).toBe(true);
-      }
+    expect(html).not.toContain("<video");
+
+    const { chief, use, sessions } = enMessages.next.landing.showcases;
+    // Five varied chapters: Chief, Groups/Screens, Diff Viewer, Browser/Computer Switcher, Linked Chats.
+    for (const label of [chief.label, use.browserLabel, use.computerLabel, sessions.label]) {
+      expect(html).toContain(`aria-label="${withNextEditionName(label)}"`);
     }
-    // Muted and inline; the server never autoplays or downloads a clip.
-    expect(html.match(/<video[^>]*\bmuted\b[^>]*\bplaysInline\b[^>]*preload="none"/g)?.length).toBe(5);
-    expect(html).not.toMatch(/<video[^>]*autoPlay/);
-    // Each demo sits beside the features it shows; Browser Use and Computer
-    // Use share one section.
-    for (const demo of Object.values(enMessages.next.landing.showcases)) {
-      expect(html).toContain(`>${demo.title}</h3>`);
+    expect(html).toContain(`>${chief.title}</h3>`);
+    expect(html).toContain(">Tab groups, screens, and rings</h3>");
+    expect(html).toContain(">Built-in diff viewer</h3>");
+    expect(html).toContain(`>${use.title}</h3>`);
+    expect(html).toContain(`>${sessions.title}</h3>`);
+
+    // Concentrated real-app component keyframes render directly in SSR HTML.
+    for (const token of [
+      "Fix /next contrast",
+      "release notes",
+      "Last Turn",
+      "github.com/manaflow-ai/cmux/pull/418",
+      "Calculator: 9 + 10",
+      "Schema Audit",
+      "Gemini 4 Neon",
+    ]) {
+      expect(html).toContain(token);
+    }
+
+    // All feature points render directly without collapsed details toggles.
+    expect(html).not.toContain("next-showcase-details");
+    for (const demo of [chief, use, sessions]) {
       for (const point of Object.values(demo.points)) {
         expect(html).toContain(`>${point.title}</strong>`);
       }
@@ -126,7 +138,7 @@ describe("nightly download pages", () => {
     const html = render(NextNightlyPage, "en");
     const landing = enMessages.next.landing;
     const order = [
-      landing.showcases.split.title,
+      landing.showcases.chief.title,
       landing.showcases.sessions.title,
       landing.faqTitle,
     ].map((title) => html.indexOf(`>${title}<`));

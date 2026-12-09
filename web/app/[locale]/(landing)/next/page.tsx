@@ -295,12 +295,10 @@ export default function NextLandingPage() {
           </Link>
         </p>
 
-        {/* The interactive cmux NEXT tour (#78178) and the demos bleed wider
-            than the text column but stay inside the viewport with a 1.5rem
-            gutter, like the home page screenshot. */}
-        <div className="next-hero-stage relative left-1/2 mt-12 w-[min(84rem,100vw_-_3rem)] -translate-x-1/2 rounded-[14px]">
+        {/* The interactive cmux NEXT tour (#78178) floats over a softly feathered
+            painterly wash that dissolves into the page canvas on all four edges. */}
+        <div className="next-hero-stage relative left-1/2 mt-6 w-screen -translate-x-1/2">
           <div className="next-hero-art" aria-hidden="true" />
-          <div className="next-hero-art-bottom" aria-hidden="true" />
           <div className="next-hero-window-wrap">
             <LiveDemo label={withNextEditionName(t("landing.heroAlt"))} />
             <noscript>

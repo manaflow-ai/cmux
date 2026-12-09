@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ClaudeMark, GeminiMark, OpenAIMark, OpenCodeMark, TerminalGlyph } from "./brand-marks";
+import { ClaudeMark, GeminiMark, HarnessTabIcon, OpenAIMark, OpenCodeMark, TerminalGlyph } from "./brand-marks";
+import { CmuxMentionPill } from "../scenes/cmux-ui-kit";
 import { Globe, Plus } from "./icons";
 import {
   type ChatMessage,
@@ -209,7 +210,11 @@ export function ChatPane({
       {!embedded && (
         <div className="cm-tabbar">
           <div className="cm-tab on">
-            <ClaudeMark size={12} fill="currentColor" className="cm-tab-ic cm-tab-spark" />
+            <HarnessTabIcon
+              provider={selectedModel.provider}
+              size={12}
+              className="cm-tab-ic cm-tab-spark"
+            />
             <span className="cm-tab-title">{tabTitle}</span>
           </div>
           <button type="button" className="cm-tab-plus" aria-label="New tab" onClick={onOpenNewTab}>
@@ -261,7 +266,19 @@ export function ChatPane({
           if (msg.role === "user") {
             return (
               <div key={msg.id} className="cm-msg-user-row">
-                <div className="cm-msg-user-bubble">{msg.text}</div>
+                <div className="cm-msg-user-bubble">
+                  {msg.mention && (
+                    <>
+                      <CmuxMentionPill
+                        kind={msg.mention.kind}
+                        label={msg.mention.label}
+                        provider={msg.mention.provider}
+                        compact
+                      />{" "}
+                    </>
+                  )}
+                  {msg.text}
+                </div>
               </div>
             );
           }
@@ -273,6 +290,27 @@ export function ChatPane({
                   working={msg.working}
                   onComplete={onCompleteWorking}
                 />
+              </div>
+            );
+          }
+          if (msg.workingLabel) {
+            return (
+              <div key={msg.id} className="cm-msg-assistant">
+                <div className="cm-working-wrap">
+                  <div className="cm-worked-rule">
+                    <div className="cm-working-head">
+                      <span className="cm-working-shimmer">{msg.workingLabel}</span>
+                      <StepChevron open={Boolean(msg.workingActivity)} />
+                    </div>
+                  </div>
+                  {msg.workingActivity && (
+                    <div className="cm-worked-step cm-working-activity">
+                      <StepTerminalIcon />
+                      <span className="cm-step-label">{msg.workingActivity}</span>
+                      <StepChevron />
+                    </div>
+                  )}
+                </div>
               </div>
             );
           }

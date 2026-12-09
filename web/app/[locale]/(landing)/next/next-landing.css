@@ -434,74 +434,97 @@
   }
 }
 
-/* Scenic painterly stage framing the floating interactive cmux NEXT window */
+/* Full-bleed painterly wash dissolving softly into the page on all four sides */
 .next-hero-stage {
   position: relative;
-  overflow: hidden;
-  margin-top: 24px;
-  padding: 16px 20px 28px;
+  overflow: visible;
+  padding: 28px 24px 44px;
 }
 
 @media (min-width: 640px) {
   .next-hero-stage {
-    margin-top: 28px;
-    padding: 18px 44px 34px;
+    padding: 36px 40px 56px;
   }
 }
 
 @media (min-width: 1024px) {
   .next-hero-stage {
-    padding: 20px 68px 38px;
+    padding: 44px 64px 68px;
   }
 }
 
 .next-hero-art {
   position: absolute;
-  inset: 0;
+  left: 50%;
+  top: -36px;
+  bottom: -24px;
+  width: min(104rem, 100vw);
+  transform: translateX(-50%);
   z-index: 0;
-  background: url("/next/live/bierstadt-storm-rockies.avif") center 58% / cover no-repeat;
-  /* Eased top dissolve so the painting melts cleanly into the hero canvas while staying full behind the window */
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.14) 5%,
-    rgba(0, 0, 0, 0.52) 12%,
-    rgba(0, 0, 0, 0.88) 22%,
-    #000 32%
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.14) 5%,
-    rgba(0, 0, 0, 0.52) 12%,
-    rgba(0, 0, 0, 0.88) 22%,
-    #000 32%
-  );
+  background: url("/next/live/bierstadt-storm-rockies.avif") center 54% / cover no-repeat;
+  opacity: 0.9;
+  /* Soft 4-edge atmospheric dissolve: zero hard box corners or container edges */
+  -webkit-mask-image:
+    linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0) 0%,
+      rgba(0, 0, 0, 0.22) 9%,
+      rgba(0, 0, 0, 0.78) 20%,
+      #000 30%,
+      #000 72%,
+      rgba(0, 0, 0, 0.65) 84%,
+      rgba(0, 0, 0, 0) 100%
+    ),
+    linear-gradient(
+      to right,
+      rgba(0, 0, 0, 0) 0%,
+      rgba(0, 0, 0, 0.42) 8%,
+      #000 19%,
+      #000 81%,
+      rgba(0, 0, 0, 0.42) 92%,
+      rgba(0, 0, 0, 0) 100%
+    );
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0) 0%,
+      rgba(0, 0, 0, 0.22) 9%,
+      rgba(0, 0, 0, 0.78) 20%,
+      #000 30%,
+      #000 72%,
+      rgba(0, 0, 0, 0.65) 84%,
+      rgba(0, 0, 0, 0) 100%
+    ),
+    linear-gradient(
+      to right,
+      rgba(0, 0, 0, 0) 0%,
+      rgba(0, 0, 0, 0.42) 8%,
+      #000 19%,
+      #000 81%,
+      rgba(0, 0, 0, 0.42) 92%,
+      rgba(0, 0, 0, 0) 100%
+    );
+  mask-composite: intersect;
   pointer-events: none;
 }
 
 .dark .next-hero-art {
-  filter: brightness(0.68) contrast(1.08) saturate(0.95);
-}
-
-/* Subtle bottom vignette so the floating scene pills always read cleanly over the meadow */
-.next-hero-art-bottom {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 110px;
-  z-index: 1;
-  background: linear-gradient(to top, rgba(8, 10, 12, 0.42) 0%, rgba(8, 10, 12, 0) 100%);
-  pointer-events: none;
+  opacity: 0.76;
+  filter: brightness(0.72) contrast(1.06) saturate(0.92);
 }
 
 .next-hero-window-wrap {
   position: relative;
   z-index: 2;
   width: 100%;
-  max-width: 1060px;
+  max-width: 1100px;
   margin: 0 auto;
+}
+
+.next-hero-stage .cm-tour-hint {
+  color: var(--muted);
+  text-shadow: none;
 }
 
 /* On the painterly backdrop, keep the scene pills crisp frosted glass in both themes */
