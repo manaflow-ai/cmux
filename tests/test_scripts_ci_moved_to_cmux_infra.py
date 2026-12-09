@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""scripts/ci/** and the CI guard tests are a copy of manaflow-ai/cmux-infra's cmux/ folder: edit them there.
+"""scripts/ci/** is a copy of manaflow-ai/cmux-infra's cmux/scripts/ci: edit it there.
 
 Leo, 2026-12-07: "i merged all those things. those 99% feel like infra/ci. so idk why it's still going in the
-monorepo." CI code is edited and landed in manaflow-ai/cmux-infra (cmux/scripts/ci, cmux/tests); its
-cmux/sync_to_cmux.py (the pin bump) writes this repository's copy with .github/ci-infra.manifest (sha256 and path per
-file) and .github/ci-infra.pin (the cmux-infra sha). This test refuses any other change to that copy: a new file under
+monorepo." CI code is edited and landed in manaflow-ai/cmux-infra (cmux/scripts/ci); its cmux/sync_to_cmux.py (the
+pin bump) writes this repository's copy with .github/ci-infra.manifest (sha256 and path per file) and
+.github/ci-infra.pin (the cmux-infra sha). This test refuses any other change to that copy: a new file under
 scripts/ci/, an edited or deleted file the manifest lists. GitHub reads workflows only from this repository, so
 .github/workflows/ stays here and is edited here.
+
+The tests that guard those workflows (tests/test_*) live here, beside what they read, and are edited here. Leo,
+2026-12-09: "please stop having these jobs have so much duplication". One copy of each guard test: cmux-infra's
+cmux-guards runs this repository's tests at the checked-out ref with its scripts/ci laid over them, the same tree
+cmux's own CI runs (cmuxterm-hq docs/design/cmux-ci-live-infra-ref.md), so the manifest lists scripts/ci only.
 """
 from __future__ import annotations
 
@@ -30,13 +35,17 @@ WHERE = ("edit it in manaflow-ai/cmux-infra (cmux/{path}) and land it there; its
          "(cmux/sync_to_cmux.py) brings it here")
 
 
-def manifest() -> dict[str, str]:
+def parse(text: str) -> dict[str, str]:
     out = {}
-    for line in MANIFEST.read_text().splitlines():
+    for line in text.splitlines():
         if line and not line.startswith("#"):
             digest, _, path = line.partition("  ")
             out[path] = digest
     return out
+
+
+def manifest() -> dict[str, str]:
+    return parse(MANIFEST.read_text())
 
 
 def digest(p: Path) -> str:
@@ -80,9 +89,16 @@ class CopyOfCmuxInfra(unittest.TestCase):
                 raise RuntimeError("CI copy check needs the pull request merge commit and both parents")
             base = merge[1]
         cls.changed = changed_since(base) if base else None
-        # The exporter can change which paths the manifest owns. Check its entire copy and pin together.
-        if cls.changed and cls.changed & {".github/ci-infra.manifest", ".github/ci-infra.pin"}:
+        # A pin bump rewrites the whole copy: check its entire copy and pin together.
+        if cls.changed and ".github/ci-infra.pin" in cls.changed:
             cls.changed = None
+        # A manifest change without a pin move (one that only drops paths, as when the tests left it) is checked
+        # for what it changes: each path it adds or gives a new digest, beside the files the change touches.
+        elif cls.changed and ".github/ci-infra.manifest" in cls.changed:
+            old = subprocess.run(["git", "-C", str(ROOT), "show", f"{base}:.github/ci-infra.manifest"],
+                                 capture_output=True, text=True)
+            before = parse(old.stdout) if old.returncode == 0 else {}
+            cls.changed |= {p for p, d in cls.listed.items() if before.get(p) != d}
 
     def test_pin_is_a_sha(self) -> None:
         self.assertRegex(PIN.read_text().strip(), r"^[0-9a-f]{40}$",
@@ -110,12 +126,13 @@ class CopyOfCmuxInfra(unittest.TestCase):
         self.assertEqual(bad, [], "\n".join(bad))
 
     def test_manifest_lists_only_ci_paths(self) -> None:
-        other = [p for p in self.listed if not re.match(r"^(scripts/ci/|tests/(?:[^/]+|fixtures/[^/]+)$)", p)]
-        self.assertEqual(other, [], f"{GUARD} the manifest owns scripts/ci/**, tests/ guards and their fixtures only")
+        other = [p for p in self.listed if not re.match(r"^scripts/ci/", p)]
+        self.assertEqual(other, [], f"{GUARD} the manifest owns scripts/ci/** only; tests/ are edited here")
 
-    def test_manifest_accepts_owned_test_fixtures(self) -> None:
-        self.listed = {"tests/test_ci_example.py": "0" * 64, "tests/fixtures/example.log": "0" * 64}
-        self.test_manifest_lists_only_ci_paths()
+    def test_a_listed_test_is_refused(self) -> None:
+        self.listed = {"scripts/ci/example.py": "0" * 64, "tests/test_ci_example.py": "0" * 64}
+        with self.assertRaises(AssertionError):
+            self.test_manifest_lists_only_ci_paths()
 
 
 class ChangedSince(unittest.TestCase):
