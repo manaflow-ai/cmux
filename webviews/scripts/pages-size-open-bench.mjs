@@ -33,6 +33,7 @@ const json = (file, value) => writeFile(path.join(output, file), JSON.stringify(
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const variants = ["baseline", "candidate"];
 const pages = [
+  "add-device",
   "apps",
   "artifacts",
   "bookmarks",
@@ -42,6 +43,7 @@ const pages = [
   "chief-usage",
   "chief-views",
   "cloud",
+  "cloud-pricing",
   "debug-settings",
   "feed",
   "files",

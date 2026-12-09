@@ -3,8 +3,8 @@ import Foundation
 import Testing
 @testable import CmuxMobileBrowserStream
 
-/// The streamed page's top color (`BrowserVideoDecoder.topColor(of:)`): what fills the screen above
-/// the page, under the toolbar, frame by frame.
+/// The color along a decoded picture's top (`BrowserVideoDecoder.topColor(of:)`): read once per page
+/// load for a Mac that does not say the page's background (PageBackgroundTests has the rule).
 @Suite struct TopColorTests {
     /// A 4:2:0 bi-planar video-range picture of one Y'CbCr color, with `marks` columns of the
     /// top rows in another (a logo or a word along the page's top).
@@ -59,16 +59,7 @@ import Testing
         #expect(Self.close(color.red, 1) && Self.close(color.green, 0) && Self.close(color.blue, 0))
     }
 
-    /// The quantized key the toolbar listens on: the same for a one-step change, new for a new color.
-    @Test func theKeyChangesOnlyForANewColor() {
-        let a = BrowserVideoDecoder.TopColor(red: 0.5, green: 0.5, blue: 0.5)
-        let b = BrowserVideoDecoder.TopColor(red: 0.505, green: 0.5, blue: 0.5)
-        let c = BrowserVideoDecoder.TopColor(red: 0.9, green: 0.5, blue: 0.5)
-        #expect(a.key == b.key)
-        #expect(a.key != c.key)
-    }
-
-    /// A format the decoder does not make has no top color (the edge keeps its last one).
+    /// A format the decoder does not make has no top color (the page keeps its last one).
     @Test func otherFormatsHaveNone() throws {
         var created: CVPixelBuffer?
         CVPixelBufferCreate(nil, 32, 8, kCVPixelFormatType_32BGRA, nil, &created)

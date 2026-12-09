@@ -120,7 +120,11 @@ html[data-cmux-page="files"] body {
   cursor: default;
 }
 
-/* Markdown Preview | Source buttons (no enclosing track, subtle active fill) */
+/* Markdown Preview | Source buttons (no enclosing track, subtle active fill): ui/Tabs, whose root
+   lays out nothing (the toggle is its list) */
+.fv-md-tabs {
+  display: contents;
+}
 .fv-md-toggle {
   display: inline-flex;
   align-items: center;
@@ -323,6 +327,12 @@ html[data-cmux-page="files"] body {
   width: 5px;
   cursor: col-resize;
   z-index: var(--layer-raised, 5);
+}
+
+/* The page's tooltips (ui/Tooltip) portal to its end: their positioner takes the tooltip layer, where
+   the title tooltips they replace drew (desktop.css .ui-title-tooltip), above this resize edge. */
+html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
+  z-index: var(--layer-tooltip);
 }
 
 .fv-sb-head {
@@ -896,11 +906,12 @@ html[data-cmux-page="files"] body {
   position: relative;
   display: inline-flex;
 }
+/* The More menu (ui/Menu) and the path's tooltip portal to the page's end: their positioner places
+   them (More's menu under it, trailing edges aligned, 6 px down) on the dropdown layer. */
+html[data-cmux-page="files"] .ui-positioner {
+  z-index: var(--layer-dropdown);
+}
 .fv-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: var(--layer-dropdown, 100);
   width: 214px;
   padding: 5px;
   border-radius: 10px;
@@ -924,8 +935,13 @@ html[data-cmux-page="files"] body {
   text-align: left;
   cursor: default;
 }
-.fv-menu-item:hover {
+/* The row the menu highlights (the pointer's, or the arrow keys'): the hover fill. */
+.fv-menu-item[data-highlighted] {
   background: var(--page-hover);
+}
+/* A checked row keeps its check at the trailing end (.fv-menu-meta), not in ui/Menu's leading column. */
+.fv-menu-item .ui-menu-check {
+  display: none;
 }
 .fv-menu-meta {
   font-size: 11.5px;
