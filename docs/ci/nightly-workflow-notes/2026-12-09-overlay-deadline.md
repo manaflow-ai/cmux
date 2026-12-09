@@ -16,3 +16,5 @@ Now:
 
 The same change in cmux-infra's generated form: cmux-infra `cmux/ci_infra_overlay.sh`, detector
 `cmux/test_live_ref_steps.py`.
+
+`bounded CAP WHAT CMD...` runs CMD under a perl alarm for at most CAP seconds and never past the step deadline; it logs each call to stderr, and exit 142 means the alarm cut it. stderr passes through, so a caller redirect such as `2> "$work/lsr.err"` still catches git's own error.
