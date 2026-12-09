@@ -72,6 +72,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
