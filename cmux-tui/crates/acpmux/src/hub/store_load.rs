@@ -1,6 +1,7 @@
 //! Metadata loading after the listener starts. Exact-id reads install just that chat; names
 //! and operations over the whole session set wait for the index, never for the chat logs.
 use super::*;
+use crate::agent_host;
 
 pub(super) struct StoreLoad {
     pub ready: tokio::sync::watch::Sender<bool>,
