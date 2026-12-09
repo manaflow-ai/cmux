@@ -9,7 +9,7 @@ set -u
 patch=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 root=$(git rev-parse --show-toplevel) || exit 2
 cd "$root/cmux-tui" || exit 2
-out=$(mktemp -d "${TMPDIR:-/tmp}/stamp-version-parity.XXXXXX")
+out=$(mktemp -d "${TMPDIR:-/tmp}/stamp-version-parity.XXXXXX") || exit 2
 mkdir -p "$out/home"
 versions() {
   local arm=$1 set=$2 bin=target/debug
