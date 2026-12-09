@@ -6791,9 +6791,11 @@ extension BrowserPanel {
     }
 
     /// Opens a link to a local Markdown file in a Markdown viewer tab when
-    /// `app.openMarkdownInCmuxViewer` is on, and returns whether it did.
+    /// `app.openMarkdownInCmuxViewer` is on and local files are allowed, and
+    /// returns whether it did.
     func openLinkInMarkdownViewer(url: URL) -> Bool {
         guard url.isFileURL,
+              BrowserURLAllowlistPolicy(defaults: .standard).allowsTrustedInternalURL(url),
               FileRouteSettingsStore(defaults: .standard).shouldRouteMarkdown(path: url.path),
               let appDelegate = AppDelegate.shared,
               let target = appDelegate.browserActionTarget(for: self) else {
@@ -6815,9 +6817,11 @@ extension BrowserPanel {
             browserPresentExternalNavigationFailure(for: url, in: webView)
             return
         case .notConfigured:
-            if !openLinkInMarkdownViewer(url: url) {
-                openLinkInNewTab(url: url)
+            if webView.url?.isFileURL == true,
+               openLinkInMarkdownViewer(url: url) {
+                return
             }
+            openLinkInNewTab(url: url)
         }
     }
 

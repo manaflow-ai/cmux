@@ -767,11 +767,15 @@ import WebKit
         }
 
         // The user's click on a link to a local Markdown file opens it in the
-        // Markdown viewer, like a link in a Markdown panel. The page's own
-        // clicks, and tabs a browser REPL session drives, keep loading it here.
+        // Markdown viewer, like a link in a Markdown panel. Only links from a
+        // local file document qualify (web origins cannot open local files). The
+        // page's own clicks, subframe-targeted navigations, and tabs a browser
+        // REPL session drives keep loading it here.
         if navigationAction.navigationType == .linkActivated,
+           navigationAction.targetFrame?.isMainFrame != false || shouldOpenInNewTab,
            navigationAction.browserReplIsUserInitiated,
            replAttachment == nil,
+           navigationAction.browserReplSourceDocument?.local != nil,
            let url = navigationAction.request.url,
            openLinkInMarkdownViewer?(url) == true {
 #if DEBUG

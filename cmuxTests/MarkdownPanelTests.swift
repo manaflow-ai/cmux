@@ -387,6 +387,8 @@ final class MarkdownPanelTests: XCTestCase {
         try """
         <a id="same-tab" href="note.md">note</a>
         <a id="new-tab" href="note.md" target="_blank">note</a>
+        <a id="subframe" href="note.md" target="preview">subframe</a>
+        <iframe name="preview" onload="window.__subframeLoads = (window.__subframeLoads || 0) + 1"></iframe>
         """.write(to: pageURL, atomically: true, encoding: .utf8)
 
         let routeKey = AppCatalogSection().openMarkdownInCmuxViewer.userDefaultsKey
@@ -442,6 +444,36 @@ final class MarkdownPanelTests: XCTestCase {
         XCTAssertEqual(browser.webView.url?.standardizedFileURL, pageURL.standardizedFileURL)
         XCTAssertEqual(workspace.panels.values.compactMap { $0 as? BrowserPanel }.count, 1)
 
+        // A link targeting a subframe stays in that subframe instead of opening
+        // another Markdown tab.
+        _ = try await evaluateJavaScript(
+            "window.__subframeLoads = 0; document.getElementById('subframe').click()",
+            in: browser.webView,
+            describedAs: "click subframe link"
+        )
+        let subframeDeadline = Date().addingTimeInterval(10)
+        var subframeLoaded = false
+        while Date() < subframeDeadline {
+            if let loads = try await evaluateJavaScript(
+                "window.__subframeLoads || 0",
+                in: browser.webView,
+                describedAs: "read subframe loads"
+            ) as? NSNumber, loads.intValue >= 1 {
+                subframeLoaded = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertTrue(subframeLoaded, "Subframe-targeted link should load in the subframe")
+        XCTAssertEqual(noteTabs().count, clicks.count + 1)
+        XCTAssertEqual(browser.webView.url?.standardizedFileURL, pageURL.standardizedFileURL)
+
+        // Non-local file hosts must not open in the Markdown viewer.
+        var remoteHostComponents = URLComponents(url: noteURL, resolvingAgainstBaseURL: false)
+        remoteHostComponents?.host = "remote.example"
+        let remoteHostFileURL = try XCTUnwrap(remoteHostComponents?.url)
+        XCTAssertFalse(browser.openLinkInMarkdownViewer(url: remoteHostFileURL))
+
         // A page that clicks the link on its own, with no user gesture, still
         // loads note.md in the browser instead of opening another tab.
         let autoClickURL = directoryURL.appendingPathComponent("auto-click.html")
@@ -451,6 +483,36 @@ final class MarkdownPanelTests: XCTestCase {
         let loadedInBrowser = try await waitUntil { browser.webView.url?.standardizedFileURL == noteURL.standardizedFileURL }
         XCTAssertTrue(loadedInBrowser, "The page's own click should load note.md in the browser")
         XCTAssertEqual(noteTabs().count, clicks.count + 1)
+
+        // Turning app.openMarkdownInCmuxViewer off lets clicked links load in
+        // the browser instead of opening a Markdown tab.
+        browser.webView.loadFileURL(pageURL, allowingReadAccessTo: directoryURL)
+        let reloadedPage = try await waitUntil {
+            browser.webView.url?.standardizedFileURL == pageURL.standardizedFileURL && !browser.webView.isLoading
+        }
+        XCTAssertTrue(reloadedPage, "index.html should reload before testing disabled route")
+        UserDefaults.standard.set(false, forKey: routeKey)
+        _ = try await evaluateJavaScript(
+            "document.getElementById('same-tab').click()",
+            in: browser.webView,
+            describedAs: "click same-tab with Markdown route disabled"
+        )
+        let loadedWithRouteOff = try await waitUntil {
+            browser.webView.url?.standardizedFileURL == noteURL.standardizedFileURL
+        }
+        XCTAssertTrue(loadedWithRouteOff, "Disabled Markdown route should load note.md in the browser")
+        XCTAssertEqual(noteTabs().count, clicks.count + 1)
+        UserDefaults.standard.set(true, forKey: routeKey)
+
+        // A web origin must not route file:// links into the Markdown viewer.
+        let remoteBaseURL = try XCTUnwrap(URL(string: "https://example.com/"))
+        browser.webView.loadHTMLString("<a id=\"remote\" href=\"\(noteURL.absoluteString)\">note</a>", baseURL: remoteBaseURL)
+        let remoteLoaded = try await waitUntil {
+            browser.webView.url?.host == "example.com" && !browser.webView.isLoading
+        }
+        XCTAssertTrue(remoteLoaded, "Remote HTML fixture should load")
+        browser.openContextMenuLinkInNewTab(url: noteURL)
+        XCTAssertEqual(noteTabs().count, clicks.count + 1, "Context menu on a web origin should not open a local Markdown tab")
     }
 
     func testOpenMarkdownPanelReloadsWhenFileChangesOnDisk() async throws {
