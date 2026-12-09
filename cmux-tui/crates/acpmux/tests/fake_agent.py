@@ -197,6 +197,7 @@ failed_once = set()
 goals = {}
 cap_failures = {}
 capacity_inner_loops = set()
+codex_502_failures = set()
 failed_digest = set()
 # Sessions whose "net-down" prompt cut the connection for good (auto-resume tests).
 net_down = set()
@@ -555,6 +556,21 @@ def codex_prompt(rid, params):
             return
         codex_turns[sid] = [rid]
     update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "turn: " + text}})
+    # "codex-502-once: X" reports a terminal Codex stream failure with the HTTP
+    # status nested in codexErrorInfo, then succeeds when acpmux resumes the turn.
+    # The generic text is intentional: continuation must preserve the structured
+    # 502 rather than relying on user-facing wording.
+    if text.startswith("codex-502-once:") and sid not in codex_502_failures:
+        codex_502_failures.add(sid)
+        update(sid, {"sessionUpdate": "session_info_update", "_meta": {"codex": {"error": {
+            "message": "stream disconnected", "willRetry": False,
+            "additionalDetails": "upstream request failed",
+            "codexErrorInfo": {"responseStreamDisconnected": {"httpStatusCode": 502}}
+        }}}})
+        with lock:
+            ids = codex_turns.pop(sid)
+        send({"jsonrpc": "2.0", "id": ids[-1], "result": {"stopReason": "end_turn"}})
+        return
     # "slow-stop": the turn runs until session/cancel (bounded), then takes 5 s
     # to stop; a prompt in that time joins it and is answered for it.
     if text == "slow-stop":
