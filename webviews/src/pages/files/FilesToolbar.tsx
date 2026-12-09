@@ -1,14 +1,22 @@
 // Top 38px toolbar for the Files surface: Back/Forward navigation, active filename, Markdown
 // Preview|Source toggle, overflow menu, quick-open search popover, and right-sidebar toggle.
+// The ui/ parts own the keys and focus: More is a ui/Menu (its rows, outside press, Escape), the
+// toggle ui/Tabs, the quick-open list a ui/DrivenList, the buttons ui/Button and the path a ui/Tooltip.
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { FileIcon } from "../../file-icons";
+import { Button } from "../../ui/Button";
+import { DrivenList, DrivenRow } from "../../ui/DrivenList";
 import { focusRoute } from "../../ui/focusRoute";
+import { Menu, MenuButton, MenuCheckboxItem, MenuItem, MenuPopup } from "../../ui/Menu";
+import { Tabs, TabsList, TabsTrigger } from "../../ui/Tabs";
+import { Tooltip, TooltipProvider } from "../../ui/Tooltip";
 import { SearchHitRow } from "./FilesHome";
 import { ArrowLeftIcon, ArrowRightIcon, DotsIcon, SearchIcon, SidebarToggleIcon } from "./FilesIcons";
 import type { ReadingPrefs } from "./MarkdownFilePane";
 import type { ActiveFileState, SearchHit } from "./store";
 import { isMarkdownPath, type MarkdownViewMode } from "./types";
 
+/** The More menu's rows; ui/Menu closes it after a row's action (the checks and reading settings keep it open). */
 function ToolbarOverflowMenu({
   activeFile,
   isMd,
@@ -16,7 +24,6 @@ function ToolbarOverflowMenu({
   wordWrap,
   minimap,
   reading,
-  onClose,
   onSave,
   onToggleWordWrap,
   onToggleMinimap,
@@ -34,7 +41,6 @@ function ToolbarOverflowMenu({
   wordWrap: boolean;
   minimap: boolean;
   reading: ReadingPrefs;
-  onClose(): void;
   onSave(): void;
   onToggleWordWrap(): void;
   onToggleMinimap(): void;
@@ -48,30 +54,14 @@ function ToolbarOverflowMenu({
 }) {
   if (!activeFile) {
     return (
-      <div className="ui-glass ui-popup fv-menu" role="menu">
-        <button
-          type="button"
-          role="menuitem"
-          className="fv-menu-item"
-          onClick={() => {
-            onClose();
-            onNewFile();
-          }}
-        >
+      <>
+        <MenuItem className="fv-menu-item" onSelect={() => onNewFile()}>
           <span>New File</span>
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          className="fv-menu-item"
-          onClick={() => {
-            onClose();
-            onRefresh();
-          }}
-        >
+        </MenuItem>
+        <MenuItem className="fv-menu-item" onSelect={() => onRefresh()}>
           <span>Refresh Files</span>
-        </button>
-      </div>
+        </MenuItem>
+      </>
     );
   }
 
@@ -79,43 +69,23 @@ function ToolbarOverflowMenu({
   const showReadingPrefs = !activeFile.binary && isMd && mdMode === "preview";
 
   return (
-    <div className="ui-glass ui-popup fv-menu" role="menu">
+    <>
       {activeFile.dirty ? (
-        <button
-          type="button"
-          role="menuitem"
-          className="fv-menu-item"
-          onClick={() => {
-            onClose();
-            onSave();
-          }}
-        >
+        <MenuItem className="fv-menu-item" onSelect={() => onSave()}>
           <span>Save</span>
           <span className="fv-menu-meta">⌘S</span>
-        </button>
+        </MenuItem>
       ) : null}
       {showEditorToggles ? (
         <>
-          <button
-            type="button"
-            role="menuitemcheckbox"
-            aria-checked={wordWrap}
-            className="fv-menu-item"
-            onClick={onToggleWordWrap}
-          >
+          <MenuCheckboxItem className="fv-menu-item" checked={wordWrap} onCheckedChange={() => onToggleWordWrap()}>
             <span>Word Wrap</span>
             <span className="fv-menu-meta">{wordWrap ? "✓" : ""}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitemcheckbox"
-            aria-checked={minimap}
-            className="fv-menu-item"
-            onClick={onToggleMinimap}
-          >
+          </MenuCheckboxItem>
+          <MenuCheckboxItem className="fv-menu-item" checked={minimap} onCheckedChange={() => onToggleMinimap()}>
             <span>Minimap</span>
             <span className="fv-menu-meta">{minimap ? "✓" : ""}</span>
-          </button>
+          </MenuCheckboxItem>
         </>
       ) : null}
       {showReadingPrefs ? (
@@ -129,78 +99,46 @@ function ToolbarOverflowMenu({
                 ["mono", "Mono"],
               ] as const
             ).map(([value, label]) => (
-              <button
+              <Button
+                bare
                 key={value}
-                type="button"
                 className={reading.font === value ? "is-active" : undefined}
                 onClick={() => onChangeReading({ ...reading, font: value })}
               >
                 {label}
-              </button>
+              </Button>
             ))}
           </div>
           <span className="fv-rs-label">Size</span>
           <div className="fv-rs-row">
             {([14, 15, 17] as const).map((size) => (
-              <button
+              <Button
+                bare
                 key={size}
-                type="button"
                 className={reading.size === size ? "is-active" : undefined}
                 onClick={() => onChangeReading({ ...reading, size })}
               >
                 {size}px
-              </button>
+              </Button>
             ))}
           </div>
         </div>
       ) : null}
       <div className="fv-menu-sep" />
-      <button
-        type="button"
-        role="menuitem"
-        className="fv-menu-item"
-        onClick={() => {
-          onClose();
-          onOpenInTab();
-        }}
-      >
+      <MenuItem className="fv-menu-item" onSelect={() => onOpenInTab()}>
         <span>Open in Own Tab</span>
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        className="fv-menu-item"
-        onClick={() => {
-          onClose();
-          onCopyRelative();
-        }}
-      >
+      </MenuItem>
+      <MenuItem className="fv-menu-item" onSelect={() => onCopyRelative()}>
         <span>Copy Relative Path</span>
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        className="fv-menu-item"
-        onClick={() => {
-          onClose();
-          onCopyFull();
-        }}
-      >
+      </MenuItem>
+      <MenuItem className="fv-menu-item" onSelect={() => onCopyFull()}>
         <span>Copy Full Path</span>
-      </button>
+      </MenuItem>
       <div className="fv-menu-sep" />
-      <button
-        type="button"
-        role="menuitem"
-        className="fv-menu-item"
-        onClick={() => {
-          onClose();
-          onGoHome();
-        }}
-      >
+      <MenuItem className="fv-menu-item" onSelect={() => onGoHome()}>
         <span>Back to Files Home</span>
-      </button>
-    </div>
+      </MenuItem>
+    </>
   );
 }
 
@@ -248,7 +186,7 @@ function ToolbarQuickOpen({
           onKeyDown={onSearchKeyDown}
         />
       </label>
-      <div className="fv-quick-list" role="listbox" aria-label="Quick open matches">
+      <DrivenList kind="listbox" label="Quick open matches" className="fv-quick-list">
         {searchQuery.trim() ? (
           searchHits.length === 0 ? (
             <div className="fv-search-empty">No matches</div>
@@ -263,13 +201,13 @@ function ToolbarQuickOpen({
           recents.map((path) => {
             const name = path.slice(path.lastIndexOf("/") + 1);
             return (
-              <button
+              <DrivenRow
                 key={path}
-                type="button"
-                role="option"
+                kind="option"
+                tabbable
                 aria-selected={false}
                 className="fv-home-row"
-                onClick={() => {
+                onPick={() => {
                   onClose();
                   onOpenRecent(path);
                 }}
@@ -278,13 +216,13 @@ function ToolbarQuickOpen({
                   <FileIcon path={name} />
                 </span>
                 <span className="fv-home-row-label">{name}</span>
-              </button>
+              </DrivenRow>
             );
           })
         ) : (
           <div className="fv-search-empty">Type to search files</div>
         )}
-      </div>
+      </DrivenList>
     </div>
   );
 }
@@ -294,9 +232,9 @@ function SaveStatusChip({ file, onSave }: { file: ActiveFileState | null; onSave
   if (file.saving) return <span className="fv-save-state">Saving…</span>;
   if (file.dirty) {
     return (
-      <button type="button" className="fv-save-chip" onClick={onSave}>
+      <Button bare className="fv-save-chip" onClick={() => onSave()}>
         Save
-      </button>
+      </Button>
     );
   }
   return null;
@@ -374,22 +312,18 @@ export function FilesToolbar({
   onToggleSidebar(): void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement | null>(null);
   const quickRef = useRef<HTMLDivElement | null>(null);
 
   const handleCloseQuick = useEffectEvent(() => onCloseQuickOpen());
 
+  // Quick open closes on a press outside it and on Escape; the More menu's own are ui/Menu's.
   useEffect(() => {
-    if (!menuOpen && !quickOpen) return;
+    if (!quickOpen) return;
     const onDown = (event: PointerEvent) => {
-      if (menuOpen && menuRef.current && !menuRef.current.contains(event.target as Node)) setMenuOpen(false);
-      if (quickOpen && quickRef.current && !quickRef.current.contains(event.target as Node)) handleCloseQuick();
+      if (quickRef.current && !quickRef.current.contains(event.target as Node)) handleCloseQuick();
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setMenuOpen(false);
-        handleCloseQuick();
-      }
+      if (event.key === "Escape") handleCloseQuick();
     };
     document.addEventListener("pointerdown", onDown);
     document.addEventListener("keydown", onKey);
@@ -397,141 +331,137 @@ export function FilesToolbar({
       document.removeEventListener("pointerdown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [menuOpen, quickOpen]);
+  }, [quickOpen]);
 
   const isMd = activeFile ? isMarkdownPath(activeFile.path) : false;
 
   return (
-    <header className="fv-toolbar">
-      <div className="fv-tb-left">
-        <button type="button" className="fv-icon-btn" aria-label="Back" disabled={!canGoBack} onClick={onGoBack}>
-          <ArrowLeftIcon />
-        </button>
-        <button
-          type="button"
-          className="fv-icon-btn"
-          aria-label="Forward"
-          disabled={!canGoForward}
-          onClick={onGoForward}
-        >
-          <ArrowRightIcon />
-        </button>
-        {activeFile ? (
-          <span className="fv-tb-title" title={activeFile.path}>
-            {activeFile.path.includes("/") ? (
-              <>
-                <span className="fv-tb-crumb-dir">{activeFile.path.slice(0, activeFile.path.lastIndexOf("/"))}</span>
-                <span className="fv-tb-crumb-sep" aria-hidden="true">
-                  ›
-                </span>
-                <span className="fv-tb-crumb-file">{activeFile.name}</span>
-              </>
-            ) : (
-              activeFile.name
-            )}
-          </span>
-        ) : null}
-        <SaveStatusChip file={activeFile} onSave={onSave} />
-      </div>
+    // The path's tooltip waits the app's hover delay, as the title tooltip it replaces did.
+    <TooltipProvider>
+      <header className="fv-toolbar">
+        <div className="fv-tb-left">
+          <Button bare className="fv-icon-btn" aria-label="Back" disabled={!canGoBack} onClick={() => onGoBack()}>
+            <ArrowLeftIcon />
+          </Button>
+          <Button
+            bare
+            className="fv-icon-btn"
+            aria-label="Forward"
+            disabled={!canGoForward}
+            onClick={() => onGoForward()}
+          >
+            <ArrowRightIcon />
+          </Button>
+          {activeFile ? (
+            <Tooltip label={activeFile.path}>
+              <span className="fv-tb-title">
+                {activeFile.path.includes("/") ? (
+                  <>
+                    <span className="fv-tb-crumb-dir">{activeFile.path.slice(0, activeFile.path.lastIndexOf("/"))}</span>
+                    <span className="fv-tb-crumb-sep" aria-hidden="true">
+                      ›
+                    </span>
+                    <span className="fv-tb-crumb-file">{activeFile.name}</span>
+                  </>
+                ) : (
+                  activeFile.name
+                )}
+              </span>
+            </Tooltip>
+          ) : null}
+          <SaveStatusChip file={activeFile} onSave={onSave} />
+        </div>
 
-      <div className="fv-tb-right">
-        {activeFile && !activeFile.binary && isMd ? (
-          <div className="fv-md-toggle" role="tablist" aria-label="Markdown view">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mdMode === "preview"}
-              className={mdMode === "preview" ? "is-active" : undefined}
-              onClick={() => onSetMdMode("preview")}
+        <div className="fv-tb-right">
+          {activeFile && !activeFile.binary && isMd ? (
+            <Tabs className="fv-md-tabs" value={mdMode} onValueChange={(mode: MarkdownViewMode) => onSetMdMode(mode)}>
+              <TabsList className="fv-md-toggle" aria-label="Markdown view">
+                <TabsTrigger value="preview" className={mdMode === "preview" ? "is-active" : undefined}>
+                  Preview
+                </TabsTrigger>
+                <TabsTrigger value="source" className={mdMode === "source" ? "is-active" : undefined}>
+                  Source
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          ) : null}
+
+          <Menu
+            open={menuOpen}
+            onOpenChange={(open) => {
+              if (open) onCloseQuickOpen();
+              setMenuOpen(open);
+            }}
+          >
+            <MenuButton
+              className={`fv-icon-btn${menuOpen ? " is-active" : ""}`}
+              label="More options"
+              aria-haspopup="menu"
             >
-              Preview
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mdMode === "source"}
-              className={mdMode === "source" ? "is-active" : undefined}
-              onClick={() => onSetMdMode("source")}
+              <DotsIcon />
+            </MenuButton>
+            {/* Under More, its trailing edge on More's, 6 px down, as before; the rows are the popup's own children. */}
+            <MenuPopup side="bottom" align="end" scroll={false} className="fv-menu">
+              <ToolbarOverflowMenu
+                activeFile={activeFile}
+                isMd={isMd}
+                mdMode={mdMode}
+                wordWrap={wordWrap}
+                minimap={minimap}
+                reading={reading}
+                onSave={onSave}
+                onToggleWordWrap={onToggleWordWrap}
+                onToggleMinimap={onToggleMinimap}
+                onChangeReading={onChangeReading}
+                onOpenInTab={onOpenInTab}
+                onCopyRelative={onCopyRelative}
+                onCopyFull={onCopyFull}
+                onGoHome={onGoHome}
+                onNewFile={onNewFile}
+                onRefresh={onRefresh}
+              />
+            </MenuPopup>
+          </Menu>
+
+          <div className="fv-pop-anchor" ref={quickRef}>
+            <Button
+              bare
+              className={`fv-icon-btn${quickOpen ? " is-active" : ""}`}
+              aria-label="Search files"
+              onClick={() => {
+                setMenuOpen(false);
+                if (!activeFile) onFocusHomeSearch();
+                else onToggleQuickOpen();
+              }}
             >
-              Source
-            </button>
+              <SearchIcon size={14} />
+            </Button>
+            {quickOpen ? (
+              <ToolbarQuickOpen
+                searchQuery={searchQuery}
+                searchIndex={searchIndex}
+                searchHits={searchHits}
+                recents={recents}
+                onSearchChange={onSearchChange}
+                onSearchKeyDown={onSearchKeyDown}
+                onPickHit={onPickHit}
+                onClose={onCloseQuickOpen}
+                onOpenRecent={onOpenRecent}
+              />
+            ) : null}
           </div>
-        ) : null}
 
-        <div className="fv-pop-anchor" ref={menuRef}>
-          <button
-            type="button"
-            className={`fv-icon-btn${menuOpen ? " is-active" : ""}`}
-            aria-label="More options"
-            aria-expanded={menuOpen}
-            onClick={() => {
-              onCloseQuickOpen();
-              setMenuOpen((open) => !open);
-            }}
+          <Button
+            bare
+            className="fv-icon-btn"
+            aria-label={sidebarOpen ? "Hide file sidebar" : "Show file sidebar"}
+            aria-pressed={sidebarOpen}
+            onClick={() => onToggleSidebar()}
           >
-            <DotsIcon />
-          </button>
-          {menuOpen ? (
-            <ToolbarOverflowMenu
-              activeFile={activeFile}
-              isMd={isMd}
-              mdMode={mdMode}
-              wordWrap={wordWrap}
-              minimap={minimap}
-              reading={reading}
-              onClose={() => setMenuOpen(false)}
-              onSave={onSave}
-              onToggleWordWrap={onToggleWordWrap}
-              onToggleMinimap={onToggleMinimap}
-              onChangeReading={onChangeReading}
-              onOpenInTab={onOpenInTab}
-              onCopyRelative={onCopyRelative}
-              onCopyFull={onCopyFull}
-              onGoHome={onGoHome}
-              onNewFile={onNewFile}
-              onRefresh={onRefresh}
-            />
-          ) : null}
+            <SidebarToggleIcon open={sidebarOpen} />
+          </Button>
         </div>
-
-        <div className="fv-pop-anchor" ref={quickRef}>
-          <button
-            type="button"
-            className={`fv-icon-btn${quickOpen ? " is-active" : ""}`}
-            aria-label="Search files"
-            onClick={() => {
-              setMenuOpen(false);
-              if (!activeFile) onFocusHomeSearch();
-              else onToggleQuickOpen();
-            }}
-          >
-            <SearchIcon size={14} />
-          </button>
-          {quickOpen ? (
-            <ToolbarQuickOpen
-              searchQuery={searchQuery}
-              searchIndex={searchIndex}
-              searchHits={searchHits}
-              recents={recents}
-              onSearchChange={onSearchChange}
-              onSearchKeyDown={onSearchKeyDown}
-              onPickHit={onPickHit}
-              onClose={onCloseQuickOpen}
-              onOpenRecent={onOpenRecent}
-            />
-          ) : null}
-        </div>
-
-        <button
-          type="button"
-          className="fv-icon-btn"
-          aria-label={sidebarOpen ? "Hide file sidebar" : "Show file sidebar"}
-          aria-pressed={sidebarOpen}
-          onClick={onToggleSidebar}
-        >
-          <SidebarToggleIcon open={sidebarOpen} />
-        </button>
-      </div>
-    </header>
+      </header>
+    </TooltipProvider>
   );
 }

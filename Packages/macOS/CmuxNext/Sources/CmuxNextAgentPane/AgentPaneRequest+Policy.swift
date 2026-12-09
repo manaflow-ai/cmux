@@ -82,8 +82,6 @@ extension AgentPaneRequest {
         case "agentAvatar": self = .agentAvatar(text("sessionId"))
         case "setAgentAvatar": self = .setAgentAvatar(text("sessionId"))
         case "removeAgentAvatar": self = .removeAgentAvatar(text("sessionId"))
-        case "miniSubject": self = .miniSubject
-        case "showInMini": self = .showInMini(a["sessionId"] as? String)
         case "chiefFace": self = .chiefFace(text("chief"))
         case "projectIcon": self = .projectIcon(text("cwd"))
         case "openChat": self = .openChat(text("key"))

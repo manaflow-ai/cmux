@@ -252,7 +252,7 @@ class SwiftPackagesLinuxExecutionTests(unittest.TestCase):
         # #70818 (linux-pickers-gone): our runs wait on cmux-linux and hand each row to the build fleet as a Mac
         # step; no repository variable moves the job back to a Mac runner.
         self.assertTrue(mac["runs-on"].rstrip().endswith("|| 'cmux-linux' }}"), mac["runs-on"])
-        self.assertNotIn("vars.", mac["runs-on"])
+        self.assertTrue(mac["runs-on"].rstrip().endswith("vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"), mac["runs-on"])
         handoff = next(s for s in jobs[JOB]["steps"] if s.get("id") == "handoff")
         self.assertIn("env.MAC_FALLBACK == '1'", handoff["if"])
         self.assertIn("::warning title=linux-fallback::", handoff["run"])

@@ -187,8 +187,9 @@ enum SessionWire {
         }
 
         /// When the terminal's running shell command that took the terminal for interaction started
-        /// (`extra.activity` in state `in_use`: htop, vim, a REPL), which `busySinceMs` leaves out. Only
-        /// the close's question reads it: such a command is a program the close must ask about.
+        /// (`extra.activity` in state `in_use`: htop, vim, a REPL), which `busySinceMs` leaves out. The
+        /// close's question and `TabModel.runningCommandSinceMs` (auto-archive, hibernation, parking, the dock)
+        /// read it; the spinner and keep-awake do not (it is never work in progress).
         var inUseSinceMs: UInt64? {
             guard case .object(let activity)? = extra?["activity"], activity["state"]?.stringValue == "in_use" else { return nil }
             return activity["since_ms"]?.stringValue.flatMap { UInt64($0, radix: 10) }

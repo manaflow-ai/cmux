@@ -19,6 +19,13 @@ final class PaletteKeycapsView: NSView {
 
     nonisolated override var isFlipped: Bool { true }
 
+    /// Plates as a 1 pt outline with no fill: Raycast's foot keys, on the glass pill (Lucas 2026-12-08). Off in rows.
+    var outlined = false {
+        didSet { if outlined != oldValue { needsDisplay = true } }
+    }
+    /// The outline's ink alpha (Raycast's foot keys: 16 % over the pill).
+    static let outlineAlpha: CGFloat = 0.16
+
     /// The line the legends center on, in this view's coordinates; nil is the view's middle. A foot button sets it
     /// to the foot's middle: the view's frame snaps to the window's pixel grid, which on a 1x screen moves the plate
     /// half a point off the label's line when the foot and the plate differ in parity.
@@ -130,9 +137,16 @@ final class PaletteKeycapsView: NSView {
                 let legendRect = NSRect(x: x, y: (legendMidY ?? bounds.midY) - size / 2, width: width, height: size)
                 switch piece {
                 case .cap(let legend):
-                    // The quaternary fill of the muted ink (KeyGlyphs' `.quaternary`): the count badge's fill.
-                    Palette.badgeFill.setFill()
-                    NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+                    if outlined {
+                        Palette.textPrimary.withAlphaComponent(Self.outlineAlpha).setStroke()
+                        let plate = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
+                        plate.lineWidth = 1
+                        plate.stroke()
+                    } else {
+                        // The quaternary fill of the muted ink (KeyGlyphs' `.quaternary`): the count badge's fill.
+                        Palette.badgeFill.setFill()
+                        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+                    }
                     let attributes = attributes
                     (legend as NSString).draw(with: NSRect(origin: baseline(of: legend, in: legendRect, attributes: attributes), size: .zero),
                                               options: [], attributes: attributes)
