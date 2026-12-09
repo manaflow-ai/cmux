@@ -74,42 +74,6 @@ impl Hub {
         self.history_folded(session, limit)
     }
 
-    /// Lists the temporary folders of sessions this daemon no longer has
-    /// (`agent/session_tmp.rs`) and removes them on a thread of their own.
-    /// The daemon calls it after metadata loads and before startup releases spawns.
-    #[cfg(unix)]
-    pub fn sweep_session_tmp(&self) {
-        let mut metas: Vec<(String, SessionStatus)> = self
-            .sessions()
-            .iter()
-            .map(|session| session.read_meta(|m| (m.id.clone(), m.status)))
-            .collect();
-        // An evicted chat keeps its folder as it did in memory (`evict.rs`).
-        metas.extend(self.evicted.rows().iter().map(|row| (row.keys.id.clone(), row.keys.status)));
-        let known: std::collections::HashSet<&str> =
-            metas.iter().map(|(id, _)| id.as_str()).collect();
-        let closed: std::collections::HashSet<&str> = metas
-            .iter()
-            .filter(|(_, status)| *status == SessionStatus::Closed)
-            .map(|(id, _)| id.as_str())
-            .collect();
-        // A session whose record did not list still has its folder.
-        let stored = |id: &str| {
-            known.contains(id) || self.store.session_path(id).is_some_and(|d| d.exists())
-        };
-        // The index is still loading and new spawns have yet to be released. A durable host
-        // can outlive this process, so keep its launch files until it exits.
-        if let Some(live) = Self::read_live_host_sessions() {
-            crate::agent::copilot_auth::sweep_inactive(&live);
-        }
-        let stale = crate::agent::session_tmp::stale_for_daemon(&stored, &|id| closed.contains(id));
-        if stale.is_empty() {
-            return;
-        }
-        tracing::info!(count = stale.len(), "removing temporary folders of forgotten sessions");
-        std::thread::spawn(move || crate::agent::session_tmp::remove_all(&stale));
-    }
-
     /// Sets `session`'s status. A stopped (closed) session stays closed: only a close writes
     /// Closed, and only [`Self::reopen`] leaves it. `acpmux session stop` cancels the turn and its
     /// asks and closes the session while that turn's task, its asks and an agent start are still
