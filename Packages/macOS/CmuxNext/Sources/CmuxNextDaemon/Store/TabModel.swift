@@ -83,6 +83,8 @@ public final class TabModel: Identifiable {
     @ObservationIgnored private var pendingMarkedUnreadSeq: UInt64 = 0
     /// True while ``TabReads`` is driving `pendingMarkedUnread` to the daemon.
     @ObservationIgnored private var markedUnreadWriteInFlight = false
+    /// The value ``TabReads``'s writer is sending now (nil between sends).
+    @ObservationIgnored private var sendingMarkedUnread: Bool?
 
     /// Shows `marked` now, before the daemon's `tab.update` answers: the
     /// round trip (hundreds of ms on a busy daemon) is never on the visible
@@ -109,10 +111,14 @@ public final class TabModel: Identifiable {
         if pendingMarkedUnreadSeq == seq { markedUnreadWriteInFlight = true }
     }
 
+    /// ``TabReads``'s writer sends `marked` now, or (nil) its send ended.
+    public func noteMarkedUnreadSending(_ marked: Bool?) { sendingMarkedUnread = marked }
+
     /// Marks `seq` answered by the daemon; settles `pendingMarkedUnread` when the record already echoes it.
     public func finishMarkedUnreadWrite(seq: UInt64) {
         guard pendingMarkedUnreadSeq == seq else { return }
         markedUnreadWriteInFlight = false
+        sendingMarkedUnread = nil
         if pendingMarkedUnread == recordMarkedUnread { pendingMarkedUnread = nil }
     }
 
@@ -124,6 +130,7 @@ public final class TabModel: Identifiable {
         holdKeyReads()
         pendingMarkedUnread = nil
         markedUnreadWriteInFlight = false
+        sendingMarkedUnread = nil
         publishMarkedUnread()
     }
 
@@ -444,9 +451,19 @@ public final class TabModel: Identifiable {
         if pendingAttentionClear != record.attention { pendingAttentionClear = nil }
         let shownAttention = pendingAttentionClear == nil ? record.attention : nil
         if attention != shownAttention { attention = shownAttention }
-        if recordMarkedUnread != record.markedUnread { resumeKeyReads() }
+        let markChanged = recordMarkedUnread != record.markedUnread
+        if markChanged { resumeKeyReads() }
         recordMarkedUnread = record.markedUnread
-        if !markedUnreadWriteInFlight, pendingMarkedUnread == record.markedUnread { pendingMarkedUnread = nil }
+        // While a write is in flight, an unchanged record still carries the pre-toggle value and settles nothing. A record
+        // that changes to the pending value settles it, unless the write being sent carries the other value (that older
+        // write lands after and the newer pending value must still be sent). A daemon that never answers the write
+        // otherwise keeps the pending value forever and hides every later mark of the record.
+        if pendingMarkedUnread == record.markedUnread,
+           !markedUnreadWriteInFlight || markChanged && (sendingMarkedUnread == nil || sendingMarkedUnread == record.markedUnread) {
+            pendingMarkedUnread = nil
+            markedUnreadWriteInFlight = false
+            sendingMarkedUnread = nil
+        }
         publishMarkedUnread()
         if backURLs != record.back { backURLs = record.back }
         if forwardURLs != record.forward { forwardURLs = record.forward }

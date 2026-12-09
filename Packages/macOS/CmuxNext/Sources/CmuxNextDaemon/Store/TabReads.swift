@@ -148,6 +148,8 @@ import Foundation
                         return
                     }
                     do {
+                        tab.noteMarkedUnreadSending(pending.marked)
+                        defer { if tab.currentPendingMarkedUnread?.seq != pending.seq { tab.noteMarkedUnreadSending(nil) } }
                         try await activeDriver.write(pending.marked)
                         let afterDriver = self.markedUnreadSlots[key]?.driver ?? activeDriver
                         guard afterDriver.alive(), afterDriver.current() else {
