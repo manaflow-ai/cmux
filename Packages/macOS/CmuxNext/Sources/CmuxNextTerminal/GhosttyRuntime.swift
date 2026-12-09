@@ -222,11 +222,6 @@ public final class GhosttyRuntime {
         loadThemeDefault(into: config)
         loadKeybindDefaults(into: config)
         GhosttyUnfocusedSplit.loadDefault(into: config)
-        // Program output needs consent before it can replace the Mac clipboard.
-        let clipboardWriteDefault = "clipboard-write = ask"
-        clipboardWriteDefault.withCString {
-            ghostty_config_load_string(config, $0, UInt(clipboardWriteDefault.utf8.count), "cmux-next")
-        }
         if let path = configFile ?? ProcessInfo.processInfo.environment[configOverrideKey], !path.isEmpty {
             ghostty_config_load_file(config, path)
         } else {
@@ -292,6 +287,7 @@ public final class GhosttyRuntime {
         }
         ghostty_config_finalize(config)
         loadImageStorageDefaultIfUnset(into: config)
+        loadClipboardWriteDefaultIfUnset(into: config)
         let count = ghostty_config_diagnostics_count(config)
         for index in 0..<count {
             let diagnostic = ghostty_config_get_diagnostic(config, index)

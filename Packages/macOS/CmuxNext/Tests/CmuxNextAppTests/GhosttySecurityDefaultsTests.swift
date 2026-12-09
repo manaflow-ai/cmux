@@ -35,6 +35,10 @@ struct GhosttySecurityDefaultsTests {
         #expect(try resolvedString("clipboard-write", configText: "", themeText: "clipboard-write = deny\n") == "deny")
     }
 
+    @Test func themeClipboardWriteAllowStaysAllowed() throws {
+        #expect(try resolvedString("clipboard-write", configText: "", themeText: "clipboard-write = allow\n") == "allow")
+    }
+
     @Test func cmuxUsesABoundedViewerImageDefault() throws {
         #expect(try resolvedUInt32("image-storage-limit", configText: "") == 5_000_000)
     }
