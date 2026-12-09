@@ -211,16 +211,6 @@ def python_imports(text: str) -> set[str]:
 PY_MODULE_DIRS = ("scripts/", "tests/")  # where tests import modules from (scripts/ci, tests/ helpers)
 
 
-def python_modules(root: Path) -> dict[str, list[str]]:
-    """Module stem -> the tracked scripts/ and tests/ .py paths of that stem, from git's listing alone (no file read):
-    what test_reads() needs to find a test's helpers, so a sparse checkout without scripts/ derives the same reads."""
-    modules: dict[str, list[str]] = {}
-    for path in tracked(root, "scripts") + tracked(root, "tests"):
-        if path.endswith(".py") and "/node_modules/" not in path:
-            modules.setdefault(Path(path).stem, []).append(path)
-    return modules
-
-
 class PythonImports:
     """Which Python tests import a repo script or test helper module, directly or through others.
     Tests reach scripts by `sys.path.insert(0, ".../scripts/ci")` and `import affected_tests`,
@@ -229,7 +219,10 @@ class PythonImports:
     name; two scripts with the same stem both count, which only runs more."""
 
     def __init__(self, root: Path):
-        modules = python_modules(root)
+        modules: dict[str, list[str]] = {}
+        for path in tracked(root, "scripts") + tracked(root, "tests"):
+            if path.endswith(".py") and "/node_modules/" not in path:
+                modules.setdefault(Path(path).stem, []).append(path)
         self.modules = modules
         self.importers: dict[str, set[str]] = {}
         for stem, paths in modules.items():
@@ -417,9 +410,8 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
     exists: dict[str, bool] = {}
     cache: dict[str, set[str]] = {}
     # Only what git tracks: a path on disk alone (a `.build/` folder, `.git/HEAD` where `.git` is a folder, a file a
-    # local tool wrote) differs between a CI checkout, a lane's worktree and a laptop, so the derived read map
-    # (python_tests_reading_changes.derived_inputs) drifted by the machine (cmux-next checks, Companion workflows,
-    # 2026-12-01). No git: what is on disk.
+    # local tool wrote) differs between a CI checkout, a lane's worktree and a laptop, so ci/test-reads.txt derived from
+    # it drifted by the machine (cmux-next checks, Companion workflows, 2026-12-01). No git: what is on disk.
     listing = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True)
     files = {p for p in listing.stdout.split("\0") if p} if listing.returncode == 0 else None
     folders = {str(parent) for f in files or () for parent in Path(f).parents if str(parent) != "."}
