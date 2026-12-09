@@ -31,7 +31,14 @@
 #           CmuxMobileLinkFFI.xcframework, xcodegen, and an unsigned Release app
 #           for generic iOS Simulator, without injected DEBUG or demo conditions.
 #           Compile only: no simulator runtime, install, launch or publication.
-#           Takes no further arguments; retains build logs and evidence.zip.
+#           Takes no further arguments but sign=adhoc; retains build logs and evidence.zip.
+#   release-build sign=adhoc
+#           The same Release app signed ad hoc (CODE_SIGN_IDENTITY=-), so the linker
+#           embeds project.yml's simulator entitlements (App/CmuxMobileApp-Simulator.entitlements:
+#           keychain and app groups). An unsigned app has none, and in a simulator its keychain
+#           writes fail (errSecMissingEntitlement, -34018): the sign-in and the phone's pairing
+#           identity are never kept, so every pairing ask is refused. An always-on simulator rig
+#           installs this one.
 #   ui-build config=debug|demo
 #           Build once, test on many hosts (Leo, 2026-11-27: "potentially the build/test
 #           dichotomy that xcode sometimes have too"): CmuxMobileLinkFFI.xcframework, xcodegen
@@ -464,8 +471,13 @@ if [[ "$mode" == open-live || ( ( "$mode" == pair-e2e || "$mode" == shots ) && $
   mode=pair-e2e
 fi
 case "$mode" in build|release-build|test|bench|all|pair-e2e|screen-proof|shots|clips|chief-live-perf|chief-live-perf-baseline|listperf|energy|handoff|try|theme-relaunch|ui-build) ;; *) echo "cmux-next-ios-sim.sh: MODE is build, release-build, ui-build, test, bench, all, pair-e2e, screen-proof, shots, clips, chief-live-perf, chief-live-perf-baseline, listperf, energy, handoff, try or theme-relaunch, got '$mode'" >&2; exit 2 ;; esac
+release_sign=""
+if [[ "$mode" == release-build && $# -eq 2 && "$2" == sign=adhoc ]]; then
+  release_sign=adhoc
+  set -- "$1"
+fi
 if [[ ( "$mode" == release-build || "$mode" == try ) && $# -ne 1 ]]; then
-  echo "cmux-next-ios-sim.sh: $mode takes no further arguments" >&2; exit 2
+  echo "cmux-next-ios-sim.sh: $mode takes no further arguments$([[ $mode == release-build ]] && echo ' but sign=adhoc')" >&2; exit 2
 fi
 if [[ "$mode" == screen-proof ]]; then
   [[ $# -eq 1 && "${GITHUB_ACTIONS:-}" == true ]] || {
@@ -1463,6 +1475,8 @@ build_settings=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOB
 if [[ "$mode" == release-build ]]; then
   configuration=Release
   build_settings=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO)
+  # sign=adhoc: the command's CODE_SIGN_IDENTITY=- signs it, with the simulator entitlements linked in.
+  [[ "$release_sign" == adhoc ]] && build_settings=()
 fi
 build_settings+=(${family_settings[@]+"${family_settings[@]}"})
 if [[ "$mode" == handoff && -n "$handoff_nightly" ]]; then
@@ -1579,7 +1593,7 @@ build_command=(xcodebuild -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme
 if [[ "$mode" == release-build ]]; then
   printf '%q ' "${build_command[@]}" >"$out/build-command.txt"
   printf '\n' >>"$out/build-command.txt"
-  note "- configuration: Release; destination: generic/platform=iOS Simulator; signing: disabled"
+  note "- configuration: Release; destination: generic/platform=iOS Simulator; signing: ${release_sign:-disabled}"
   note "- compilation conditions: Release defaults; no injected DEBUG or CMUX_MOBILE_DEMO"
 fi
 # The UI tests' own build (test ui=SUITE, $ui_config in dd-ui). Only for plain UI suites (no cold suites,
