@@ -170,11 +170,16 @@
   background: rgba(255, 255, 255, 0.1);
 }
 
-/* ---------- Sidebar (exact Screenshots 2-6 proportions) ---------- */
+/* ---------- Sidebar ----------
+ * cmux NEXT's sidebar at the Default density (feat-cmux-next DensityPreset reference: sidebarRowHeight 28,
+ * sidebarTitleSize 14, rowCornerRadius 9, sidebarIconColumn 16.5, sidebarIconGap 7; SidebarRowTokens: list
+ * rows 28 + space1 = 30 pt tall, 2 pt apart, inset 7 from the sidebar edge, titles 8 in from the fill), with
+ * the window chrome measured on the app's own 1x captures (hero-dark, spaces-dark: sidebar 227 wide, lights 14
+ * on a 23 pitch at y 21, toolbar glyphs on y 21, Chief row from y 44, footer marks 20 above the bottom). */
 .cmux-demo .cm-sidebar {
   position: relative;
   z-index: 2;
-  width: 196px;
+  width: 227px;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -187,23 +192,27 @@
 }
 
 .cmux-demo .cm-sb-titlebar {
-  height: 36px;
+  position: relative;
+  height: 44px;
   flex: none;
-  display: flex;
-  align-items: center;
-  padding: 0 10px 0 12px;
-  gap: 10px;
 }
 
 .cmux-demo .cm-lights {
   display: flex;
   align-items: center;
-  gap: 7.5px;
+  gap: 9px;
+  flex: none;
+}
+
+.cmux-demo .cm-sb-titlebar .cm-lights {
+  position: absolute;
+  left: 14px;
+  top: 14px;
 }
 
 .cmux-demo .cm-lights span {
-  width: 11.5px;
-  height: 11.5px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
 }
 
@@ -217,31 +226,53 @@
   background: #28c840;
 }
 
+/* Sidebar toggle, back and forward on x 102.5 / 134.5 / 166.5 (22 pt hit boxes, 10 apart). */
 .cmux-demo .cm-sb-controls {
+  position: absolute;
+  left: 91.5px;
+  top: 10px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-left: 4px;
-  color: #8b8f97;
+  gap: 10px;
 }
 
-.cmux-demo .cm-sb-ctrl {
-  display: grid;
-  place-items: center;
-}
-
-.cmux-demo .cm-sb-ctrl.dim {
-  opacity: 0.48;
-}
-
-.cmux-demo .cm-sb-plus {
-  margin-left: auto;
+.cmux-demo .cm-sb-ctrl-btn {
   width: 22px;
   height: 22px;
+  padding: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #9a9ea6;
+  color: #9a9ea4;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  cursor: pointer;
+  transition: background-color 110ms ease-out, color 110ms ease-out;
+}
+
+/* Forward with no history: the app's disabled glyph. */
+.cmux-demo .cm-sb-ctrl-btn.dim {
+  color: #74787e;
+}
+
+.cmux-demo .cm-sb-ctrl-btn:hover {
+  background: rgba(255, 255, 255, 0.085);
+  color: #f0f2f6;
+}
+
+/* New workspace +, centred on x 207.5 (20 in from the sidebar's right edge). */
+.cmux-demo .cm-sb-plus {
+  position: absolute;
+  right: 8.5px;
+  top: 10px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #9ca0a6;
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -257,31 +288,33 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 1px 7px 6px;
+  padding: 0 7px 6px;
   display: flex;
   flex-direction: column;
-  gap: 1.5px;
+  gap: 2px;
   scrollbar-width: none;
 }
 .cmux-demo .cm-sb-list::-webkit-scrollbar {
   display: none;
 }
 
+/* Chief: the house in the 16.5 pt icon column, its title 7 pt after (x 38.5). */
 .cmux-demo .cm-sb-chief {
-  height: 27px;
+  height: 30px;
   flex: none;
   border: 0;
-  border-radius: 7.5px;
+  border-radius: 9px;
   background: transparent;
   padding: 0 8px;
   display: flex;
   align-items: center;
-  gap: 7px;
-  color: #d4d6dc;
+  gap: 0;
+  color: #d6dbe0;
   font: inherit;
-  font-size: 12.5px;
-  font-weight: 450;
-  letter-spacing: -0.01em;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0;
   cursor: pointer;
   text-align: left;
   transition: background-color 120ms ease-out, color 120ms ease-out;
@@ -294,20 +327,21 @@
 
 .cmux-demo .cm-sb-row {
   position: relative;
-  height: 25.5px;
+  height: 30px;
   flex: none;
   border: 0;
-  border-radius: 7.5px;
+  border-radius: 9px;
   background: transparent;
-  padding: 0 8.5px;
+  padding: 0 8px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  color: #cfd2d8;
+  gap: 0;
+  color: #d6dbe0;
   font: inherit;
-  font-size: 12.3px;
-  font-weight: 430;
-  letter-spacing: -0.012em;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0;
   text-align: left;
   cursor: pointer;
   transition: background-color 120ms ease-out, color 120ms ease-out, box-shadow 150ms ease-out;
@@ -318,74 +352,54 @@
   color: #f2f4f8;
 }
 
+/* The selection fill: (29, 35, 40) over the app's (13, 17, 22) ground. */
 .cmux-demo .cm-sb-row.selected {
-  background: rgba(255, 255, 255, 0.085);
-  color: #f3f5f8;
+  background: rgba(255, 255, 255, 0.07);
+  color: #eef1f4;
 }
 
 .cmux-demo .cm-window.is-monet .cm-sb-row.selected {
   background: rgba(255, 255, 255, 0.115);
 }
 
-/* Persistent workspace colors matched pixel-for-pixel to Lucas's 5.41.44 PM screenshot */
-.cmux-demo .cm-sb-row.glow-unread {
-  margin: 0.5px 0;
-  border-radius: 8px;
-  background: linear-gradient(180deg, rgba(136, 122, 226, 0.2) 0%, rgba(106, 92, 200, 0.14) 100%);
-  box-shadow:
-    inset 0 0 0 1px rgba(154, 140, 242, 0.42),
-    inset 0 1px 0 rgba(204, 194, 255, 0.12);
-  color: #e4e5f4;
+/* "Needs you" glow (WorkspaceRowView+NeedsYouGlow): the mark's color at 16% under the row, a 1 pt border at
+ * 45%, on the row's own corner; unread rows take statusUnread (systemBlue), waiting rows statusAttention. A
+ * selected row never glows: it draws the plain selection. */
+.cmux-demo .cm-sb-row.glow-unread:not(.selected) {
+  background: rgba(10, 132, 255, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(10, 132, 255, 0.45);
 }
 
-.cmux-demo .cm-sb-row.glow-unread:hover {
-  background: linear-gradient(180deg, rgba(146, 132, 238, 0.28) 0%, rgba(116, 102, 212, 0.21) 100%);
-  box-shadow:
-    inset 0 0 0 1px rgba(170, 156, 252, 0.58),
-    inset 0 1px 0 rgba(212, 204, 255, 0.18);
+.cmux-demo .cm-sb-row.glow-unread:not(.selected):hover {
+  background: rgba(10, 132, 255, 0.22);
 }
 
-.cmux-demo .cm-sb-row.glow-unread.selected {
-  background: linear-gradient(180deg, rgba(150, 136, 244, 0.48) 0%, rgba(114, 100, 212, 0.36) 100%);
-  box-shadow:
-    inset 0 0 0 1px rgba(190, 178, 255, 0.78),
-    inset 0 1px 0 rgba(232, 226, 255, 0.24);
-  color: #f8f8ff;
+.cmux-demo .cm-sb-row.glow-waiting:not(.selected) {
+  background: rgba(224, 180, 70, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(224, 180, 70, 0.45);
 }
 
-.cmux-demo .cm-sb-row.glow-waiting {
-  margin: 1px 0;
-  border-radius: 8px;
-  background: linear-gradient(180deg, rgba(208, 164, 54, 0.2) 0%, rgba(172, 128, 34, 0.14) 100%);
-  box-shadow:
-    inset 0 0 0 1px rgba(224, 180, 70, 0.48),
-    inset 0 1px 0 rgba(255, 224, 134, 0.14);
-  color: #efe5ce;
-}
-
-.cmux-demo .cm-sb-row.glow-waiting:hover {
-  background: linear-gradient(180deg, rgba(220, 176, 66, 0.28) 0%, rgba(186, 142, 46, 0.2) 100%);
-  box-shadow:
-    inset 0 0 0 1px rgba(238, 194, 84, 0.64),
-    inset 0 1px 0 rgba(255, 230, 148, 0.2);
-}
-
-.cmux-demo .cm-sb-row.glow-waiting.selected {
-  background: linear-gradient(180deg, rgba(226, 180, 64, 0.44) 0%, rgba(186, 140, 38, 0.34) 100%);
-  box-shadow:
-    inset 0 0 0 1px rgba(250, 210, 102, 0.8),
-    inset 0 1px 0 rgba(255, 238, 172, 0.26);
-  color: #fff8e6;
+.cmux-demo .cm-sb-row.glow-waiting:not(.selected):hover {
+  background: rgba(224, 180, 70, 0.22);
 }
 
 @keyframes cm-amber-breath {
   0%,
   100% {
-    box-shadow: inset 0 0 0 1px rgba(224, 178, 68, 0.48);
+    box-shadow: inset 0 0 0 1px rgba(224, 180, 70, 0.45);
   }
   50% {
-    box-shadow: inset 0 0 0 1px rgba(224, 178, 68, 0.72);
+    box-shadow: inset 0 0 0 1px rgba(224, 180, 70, 0.7);
   }
+}
+
+/* A row's icon in the 16.5 pt icon column, ink at the content inset, the title 7 pt after the column. */
+.cmux-demo .cm-sb-row-icbox {
+  width: 16.5px;
+  margin-right: 7px;
+  flex: none;
+  display: flex;
+  align-items: center;
 }
 
 .cmux-demo .cm-sb-row-ic {
@@ -403,23 +417,25 @@
   -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 16px), transparent 100%);
 }
 
+/* Footer: the account avatar (17 pt, centre x 22.5) and Search (centre x 209), 20 and 18.5 above the bottom. */
 .cmux-demo .cm-sb-footer {
-  height: 36px;
+  position: relative;
+  height: 40px;
   flex: none;
-  padding: 0 10px 0 11px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
 }
 
 .cmux-demo .cm-sb-avatar {
+  position: absolute;
+  left: 14px;
+  bottom: 11.5px;
   width: 17px;
   height: 17px;
   border-radius: 50%;
-  background: #e2e4e8;
+  background: #dcdfe4;
   color: #0e0e10;
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 700;
+  line-height: 1;
   display: grid;
   place-items: center;
 }
@@ -457,12 +473,16 @@
 }
 
 .cmux-demo .cm-sb-search-btn {
+  position: absolute;
+  right: 6px;
+  bottom: 6.5px;
   width: 24px;
   height: 24px;
+  padding: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #90949c;
+  color: #9a9ea4;
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -2670,7 +2690,7 @@
 
 /* ---------- Sidebar live status indicators (Chief + active workspace screenshots) ---------- */
 .cmux-demo .cm-sb-chief.selected {
-  background: rgba(255, 255, 255, 0.085);
+  background: rgba(255, 255, 255, 0.07);
   color: #f3f5f8;
 }
 
@@ -2678,9 +2698,9 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #3b82f6;
+  background: #0a84ff;
   flex: none;
-  margin-left: auto;
+  margin-left: 6px;
 }
 
 .cmux-demo .cm-sb-spinner {
@@ -2691,7 +2711,7 @@
   border-top-color: #9ea3ad;
   border-right-color: #9ea3ad;
   flex: none;
-  margin-left: auto;
+  margin-left: 6px;
   animation: cm-spin 1.15s linear infinite;
 }
 
@@ -6177,9 +6197,8 @@
   gap: 5px;
 }
 
-/* Pixel-matched Sidebar Titlebar Alignment (7.14.30 PM) + Smooth Toggle Collapse */
+/* Sidebar collapse motion; with the sidebar hidden, the lights and the toggle keep their places in the strip. */
 .cmux-demo .cm-sidebar {
-  width: 196px;
   overflow: hidden;
   transition:
     width 220ms var(--cm-ease),
@@ -6193,71 +6212,22 @@
   pointer-events: none;
 }
 
-.cmux-demo .cm-sb-titlebar {
-  height: 36px;
-  padding: 0 8px 0 13px;
-  display: flex;
-  align-items: center;
-  gap: 0;
-}
-
-.cmux-demo .cm-lights {
-  gap: 8px;
-  flex: none;
-}
-
-.cmux-demo .cm-lights span {
-  width: 11.5px;
-  height: 11.5px;
-}
-
-.cmux-demo .cm-sb-controls {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 10px;
-}
-
-.cmux-demo .cm-sb-ctrl-btn {
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: #969aa3;
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  cursor: pointer;
-  transition: background-color 110ms ease-out, color 110ms ease-out;
-}
-
-.cmux-demo .cm-sb-ctrl-btn.dim {
-  color: #545861;
-}
-
-.cmux-demo .cm-sb-ctrl-btn:hover {
-  background: rgba(255, 255, 255, 0.085);
-  color: #f0f2f6;
-}
-
 .cmux-demo .cm-collapsed-chrome {
   position: absolute;
   left: 0;
   top: 0;
-  height: 36px;
-  padding: 0 8px 0 13px;
+  height: 42px;
+  padding: 0 0 0 14px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 17.5px;
   z-index: 12;
 }
 
 .cmux-demo .cm-workspace-area.is-sb-collapsed > .cm-pane > .cm-tabbar,
 .cmux-demo .cm-workspace-area.is-sb-collapsed > .cm-split-node.is-row > .cm-split-child:first-child > .cm-pane > .cm-tabbar,
 .cmux-demo .cm-workspace-area.is-sb-collapsed > .cm-split-node.is-row > .cm-split-child:first-child > .cm-split-node > .cm-split-child:first-child > .cm-pane > .cm-tabbar {
-  padding-left: 106px;
+  padding-left: 120px;
 }
 
 /* Delayed 1s tool-call activity fade-in */
@@ -6773,22 +6743,17 @@
 }
 
 
-/* ---------- Chief Home Icon Alignment (8.31.47 PM) ---------- */
-.cmux-demo .cm-sb-chief {
-  gap: 8px;
-  line-height: 1;
-}
-
+/* ---------- Chief Home Icon (11 pt of ink at x 15, the app's dimmer glyph ink) ---------- */
 .cmux-demo .cm-sb-house-ic {
   flex: none;
   display: block;
-  transform: translateY(-0.5px);
-  color: rgba(212, 214, 220, 0.86);
+  margin: 0 10.6px 0 -0.9px;
+  color: #878b91;
 }
 
 .cmux-demo .cm-sb-chief:hover .cm-sb-house-ic,
 .cmux-demo .cm-sb-chief.selected .cm-sb-house-ic {
-  color: #f3f5f8;
+  color: #c9cdd3;
 }
 
 /* ---------- GitHub Dark v2 Interactive Hover, Focus & Full PR Timeline ---------- */
