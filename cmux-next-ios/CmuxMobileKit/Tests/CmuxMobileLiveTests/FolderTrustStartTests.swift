@@ -227,7 +227,10 @@ import Testing
     /// chat started from its first message (the acpmux channel of a Mac without the app tab's trust).
     @Test func aTrustFolderTheMacWontRecordSaysWhy() async throws {
         for (refusal, words) in [("trust.remote", AgentStartCopy.trustNotRecordedFullAccess("Mac")),
-                                 ("path.invalid", AgentStartCopy.trustNotRecorded("Mac"))] {
+                                 ("path.invalid", AgentStartCopy.trustNotRecorded("Mac")),
+                                 // The Mac's own home rule (cmux#78002), for a folder the phone placed otherwise.
+                                 ("trust.above_home", AgentStartCopy.aboveHome("/Users/me/app")),
+                                 ("trust.home_unconfirmed", AgentStartCopy.homeDeclined)] {
             let seen = NoFolderAgentStartTests.Seen()
             let (backend, _) = try await connected(seen, reason: "trust.pending", trustRefusal: refusal)
             let records: [@MainActor () async throws -> Void] = [
@@ -279,5 +282,23 @@ import Testing
         try await backend.trustFolder("/Users/me/app", on: "m")
         #expect(seen.acpmuxCalls.filter { $0.0 == "acp.trust.set" }.compactMap { $0.1["cwd"] as? String }
                 == ["/Users/me", "/Users/me/app"])
+    }
+
+    /// acpmux's own home rule (cmux#78002) refuses Trust Folder for the home folder itself from a
+    /// phone unless `homeConfirmed: true` says the person chose it. The phone sends it with the home
+    /// folder the person chose, and only there: not without that choice, and never for another
+    /// folder, even after "Start in your home folder?" said yes. An acpmux without the rule reads
+    /// `cwd` and `level` only.
+    @Test func theHomeFolderThePersonChoseCarriesTheirChoice() async throws {
+        let seen = NoFolderAgentStartTests.Seen()
+        let (backend, _) = try await connected(seen, reason: "trust.pending")
+        try await backend.trustAppTabFolder("/Users/me", tabID: "s11", macID: "m", homeConfirmed: true)
+        try await backend.trustAppTabFolder("/Users/me/web", tabID: "s11", macID: "m", homeConfirmed: true)
+        try await backend.trustAppTabFolder("/Users/me/web", tabID: "s11", macID: "m")
+        try await backend.trustFolder("/Users/me/app", on: "m")
+        let sets = seen.acpmuxCalls.filter { $0.0 == "acp.trust.set" }.map(\.1)
+        #expect(sets.compactMap { $0["cwd"] as? String } == ["/Users/me", "/Users/me/web", "/Users/me/web", "/Users/me/app"])
+        #expect(sets.map { $0["homeConfirmed"] as? Bool } == [true, nil, nil, nil])
+        #expect(sets.allSatisfy { $0["level"] as? String == "trusted" })
     }
 }

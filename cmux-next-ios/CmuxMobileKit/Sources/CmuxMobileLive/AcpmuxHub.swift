@@ -606,8 +606,13 @@ public final class AcpmuxHub {
     /// Records the person's Trust Folder for `cwd` (acpmux `acp.trust.set`, level `trusted`), the
     /// answer to the trust question the Mac's pane asks before an agent starts in a folder nobody
     /// answered for. The phone answers it itself (T45); a refusal the Mac sends is thrown as it comes.
-    public func trustFolder(_ cwd: String) async throws {
-        _ = try await request("acp.trust.set", .object(["cwd": .string(cwd), "level": .string("trusted")]))
+    /// `homeConfirmed`: the person chose the home folder itself as the chat's folder ("Start in your
+    /// home folder?"), sent only then; acpmux refuses the home folder without it
+    /// (`trust.home_unconfirmed`), and one that predates that rule reads `cwd` and `level` only.
+    public func trustFolder(_ cwd: String, homeConfirmed: Bool = false) async throws {
+        var params: [String: JSONValue] = ["cwd": .string(cwd), "level": .string("trusted")]
+        if homeConfirmed { params["homeConfirmed"] = .bool(true) }
+        _ = try await request("acp.trust.set", .object(params))
     }
 
     /// Whether the person marked `cwd` Don't Trust (acpmux `acp.trust.get`: its own decision,

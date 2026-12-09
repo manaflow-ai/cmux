@@ -18,21 +18,35 @@ extension LiveWorkspaceCreationBackend {
     /// (T45 review of #75803: it showed as "Something went wrong"). With this iPhone's Full access
     /// off the Mac serves it as a web page, which never records a folder's trust (`trust.remote`).
     /// Never for `/`, a folder above the Mac's home folder, or the home folder itself unless the
-    /// person chose it (`homeConfirmed`): acpmux doesn't check that, the Mac's pane and daemon do.
+    /// person chose it (`homeConfirmed`, sent along for acpmux's own home rule): as the Mac's pane
+    /// and daemon refuse them; an acpmux without that rule doesn't check.
     func recordTrust(_ folder: String, on acpmux: AcpmuxHub, homeConfirmed: Bool = false) async throws {
-        switch Self.trustPlace(of: folder, known: Set((sync.tree?.directories ?? [:]).values)) {
+        let place = Self.trustPlace(of: folder, known: Set((sync.tree?.directories ?? [:]).values))
+        switch place {
         case .aboveHome: throw WorkspaceCreationError(AgentStartCopy.aboveHome(folder), isForPerson: true)
         case .home where !homeConfirmed: throw WorkspaceCreationError(AgentStartCopy.homeDeclined, isForPerson: true)
         case .home, .other, .unknown: break
         }
         do {
-            try await acpmux.trustFolder(folder)
+            // The person's choice goes along for the home folder only (one the phone can't place may be it).
+            try await acpmux.trustFolder(folder, homeConfirmed: homeConfirmed && place != .other)
         } catch let refusal as AcpmuxConnection.RPCError {
             creationLog.error("acp.trust.set refused: \(refusal.message, privacy: .public)")
-            let mac = link.target?.name ?? "Mac"
-            throw WorkspaceCreationError(refusal.reason == "trust.remote" ? AgentStartCopy.trustNotRecordedFullAccess(mac)
-                                                                          : AgentStartCopy.trustNotRecorded(mac),
-                                         isForPerson: true)
+            throw WorkspaceCreationError(Self.trustRefused(refusal.reason, folder: folder), isForPerson: true)
+        }
+    }
+
+    /// The person's words for the Mac's refusal of their Trust Folder (acpmux `acp.trust.set`):
+    /// above the home folder and an unchosen home folder as the phone says them itself (the Mac's
+    /// own home rule, which can know a folder the phone can't place), Full access off
+    /// (`trust.remote`), else that the Mac didn't record it.
+    func trustRefused(_ reason: String?, folder: String) -> String {
+        let mac = link.target?.name ?? "Mac"
+        switch reason {
+        case "trust.above_home": return AgentStartCopy.aboveHome(folder)
+        case "trust.home_unconfirmed": return AgentStartCopy.homeDeclined
+        case "trust.remote": return AgentStartCopy.trustNotRecordedFullAccess(mac)
+        default: return AgentStartCopy.trustNotRecorded(mac)
         }
     }
 
