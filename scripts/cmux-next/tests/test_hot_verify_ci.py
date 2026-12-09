@@ -547,6 +547,7 @@ class Workflow(unittest.TestCase):
             src.mkdir()
             git_fixture_env.init_repo(src, "-b", "feat-cmux-next", env=env)
             git(src, "config", "uploadpack.allowFilter", "true")
+            git(src, "config", "uploadpack.allowReachableSHA1InWant", "true")
             for n in range(5):
                 (src / "f").write_text(f"{n}\n")
                 git(src, "add", "f")
@@ -557,7 +558,6 @@ class Workflow(unittest.TestCase):
             git(src, "add", "g")
             git(src, "commit", "-q", "-m", "change")
             head = git(src, "rev-parse", "HEAD")
-            git(src, "update-ref", "refs/pull/7/head", head)
             git(src, "checkout", "-q", "feat-cmux-next")
             clone = root / "clone"
             clone.mkdir()
@@ -567,7 +567,7 @@ class Workflow(unittest.TestCase):
             git(clone, "fetch", "-q", "--no-tags", "--depth=1", "origin",
                 "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next")
             subprocess.run(["bash", "-euo", "pipefail", "-c", fetch], cwd=clone, check=True, capture_output=True,
-                           env={**env, "BASE_REF": "feat-cmux-next", "PR": "7"})
+                           env={**env, "BASE_REF": "feat-cmux-next", "PR": "7", "HEAD_SHA": head})
             self.assertEqual(git(clone, "merge-base", "refs/remotes/pr/head", "refs/remotes/origin/feat-cmux-next"),
                              fork)
 

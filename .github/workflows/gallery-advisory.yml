@@ -733,11 +733,11 @@ jobs:
         run: |
           set -euo pipefail
           test -f scripts/ci/gallery_select.py || exit 0  # a base before this workflow change
-          # A run that finished after a newer push leaves the section to that push's run. The head is
-          # read with git (no API call); the REST pull request read is the fallback.
-          live=$(git ls-remote origin "refs/pull/$PR/head" 2>/dev/null | cut -f1 || true)
+          # A run that finished after a newer push leaves the section to that push's run. Read the head by SHA
+          # from the API first so a just-opened pull request does not depend on refs/pull/N/head publication.
+          live=$(GH_TOKEN="${READ_TOKEN:-$GH_TOKEN}" gh api "repos/$REPOSITORY/pulls/$PR" --jq .head.sha 2>/dev/null || true)
           if ! [[ "$live" =~ ^[0-9a-f]{40}$ ]]; then
-            live=$(GH_TOKEN="${READ_TOKEN:-$GH_TOKEN}" gh api "repos/$REPOSITORY/pulls/$PR" --jq .head.sha)
+            live=$(git ls-remote origin "refs/pull/$PR/head" 2>/dev/null | cut -f1 || true)
           fi
           if [ "$live" != "$HEAD_SHA" ]; then
             echo "#$PR moved to ${live:0:7}; its own run writes the gallery section"
