@@ -100,7 +100,7 @@ impl Hub {
         gate: Option<(Arc<Notify>, crate::protocol::session::RetryReason)>,
     ) {
         if let Some(e) = self.phone_as_app_ended(cut.control, cut.device) {
-            return self.phone_continuation_ended(session, &cut, attempt, &e);
+            return self.phone_continuation_ended(session, &cut, attempt, &e, false);
         }
         let cause = super::super::turn_errors::resume_cause(cut.error, cut.error);
         let rate = (cause == Some("rate_limit")).then(|| cut.turn_id.to_owned());
@@ -129,13 +129,16 @@ impl Hub {
     /// compaction or a fold, so none of its words goes into another's turn; logged as its
     /// dispatch logs a refusal. A rate-limit hold it waited on stays, to its reset or, parked,
     /// until a retry or the person's prompt (`rate_hold.rs` `RateHold::alone`): what the Mac app
-    /// and agents queued waits for it, and runs without the continuation's words.
+    /// and agents queued waits for it, and runs without the continuation's words. With `due` the
+    /// reset came (`Hub::auto_resume`, also for a compaction's turn, which is not the hold's):
+    /// the hold ends now, as the continuation's fold would have ended it.
     pub(super) fn phone_continuation_ended(
         &self,
         session: &Session,
         cut: &CutTurn<'_>,
         attempt: usize,
         e: &RpcError,
+        due: bool,
     ) {
         if self.take_pending(session, cut.turn_id) {
             let id = format!("{}{}{attempt}", cut.prompt_id, super::SUFFIX);
@@ -147,6 +150,8 @@ impl Hub {
         }
         if session.rate_hold.alone(cut.turn_id) {
             self.lift_rate_hold_of(session, cut.turn_id, "reset");
+        } else if due {
+            self.lift_rate_hold(session, "reset");
         }
     }
 

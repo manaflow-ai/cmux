@@ -1862,7 +1862,7 @@ impl Hub {
         };
         // Again: a compaction's continuation comes here straight, and nothing awaits to the fold.
         if let Some(e) = self.phone_as_app_ended(cut.control, cut.device) {
-            return self.phone_continuation_ended(session, &cut, attempt, &e);
+            return self.phone_continuation_ended(session, &cut, attempt, &e, rate);
         }
         let fired_gen = match self.fire_pending(session, cut_turn) {
             Ok(fired_gen) => fired_gen,
