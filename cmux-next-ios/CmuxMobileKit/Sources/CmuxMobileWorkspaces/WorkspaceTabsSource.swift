@@ -6,6 +6,7 @@ import CmuxMobileDesign
 import CmuxMobileLinkFFI
 import CmuxMobileModel
 import CmuxMobileScreenSharing
+import CmuxTelemetryUplink
 import Observation
 import QuartzCore
 import OSLog
@@ -30,8 +31,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
     var selectedTabID: String? {
         // Every path that changes the active tab while the grid shows (a tap, the active
         // tab closed there, a Mac publish dropping it): the new one holds its frame too.
-        didSet { if freezesStreams, selectedTabID != oldValue { freezeStreams(true) } }
+        didSet {
+            if freezesStreams, selectedTabID != oldValue { freezeStreams(true) }
+            if selectedTabID != oldValue { noteUsage() }
+        }
     }
+    /// Which feature this screen shows now, for usage counters (WorkspaceTabsSource+Usage.swift).
+    @ObservationIgnored let usageSlot = FeatureUsage.Slot()
+    @ObservationIgnored var usageOnScreen = false
     /// From the published tabs (`tabs`), not the workspace: a Mac publish
     /// that changes nothing the kit shows does not re-run the tabs screen.
     public var activeTabID: String? {
@@ -39,7 +46,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         return openingTabID
     }
     /// The workspace's opening tab as of the last `refreshTabs()`.
-    private var openingTabID: String?
+    private(set) var openingTabID: String?
     /// The selected tab as last published, and where: kept on screen through a Mac publish that
     /// leaves it out (WorkspaceTabsSource+StickySelection.swift).
     @ObservationIgnored var heldTab: (tab: WorkspaceTab, index: Int)?
@@ -49,6 +56,21 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Tabs this screen itself removed (closed, moved, archived, closed by the Mac's group close):
     /// never held.
     @ObservationIgnored var removedHere: Set<String> = []
+    /// What closed on the Mac under this screen, said once over the page (+ClosedUnderYou).
+    var closeNotice: CloseNotice?
+    /// The notice's clock: it runs only while the notice can be read (`armCloseNoticeClock`).
+    @ObservationIgnored var closeNoticeClock: Task<Void, Never>?
+    /// The workspace closed (or nothing of it is left): the screen is going back to Workspaces.
+    @ObservationIgnored var leavingClosed = false
+    /// Tabs this phone asked the Mac to close, until it answers: their close events are this
+    /// phone's own, said nothing about (the Mac's events can come before its answer).
+    @ObservationIgnored var closingHere: Set<String> = []
+    /// Lets the keyboard go (the closed page's field); kit tests have no app to ask.
+    @ObservationIgnored var dismissKeyboard: @MainActor () -> Void = {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+    /// The workspace missing from a linked Mac's list without a close: its grace (+ClosedUnderYou).
+    @ObservationIgnored var missingWorkspaceTask: Task<Void, Never>?
     /// New tabs opened here before their Mac made them (WorkspaceTabsSource+NewTabNow.swift), by
     /// local id, in the order they opened.
     @ObservationIgnored var newTabsNow: [String: NewTabNow] = [:]
@@ -76,6 +98,25 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored let clock: any Clock<Duration>
     /// Leaves the workspace (back to the list).
     @ObservationIgnored public var exit: @MainActor () -> Void = {}
+    /// Set while the page is the detail of the Workspaces split view, with the list beside it
+    /// (a regular-width window: iPhone Duo's inner display): Back, All Workspaces and Reveal in
+    /// Workspaces List show or hide the list there, as the Mac's sidebar toggle does, and the
+    /// page stays. Nil on a pushed page, where they `exit`.
+    @ObservationIgnored public var listBeside: (@MainActor (ListRequest) -> Void)?
+
+    /// What a way back asks of the list beside the page (``listBeside``).
+    public enum ListRequest: Sendable {
+        /// Back: hide the list when it shows, show it when hidden.
+        case toggle
+        /// All Workspaces, Reveal in Workspaces List: show it.
+        case show
+    }
+
+    /// Back to the list: closes a pushed page (unless a close is already taking it back:
+    /// `exitAsked`), or shows (or toggles) the list beside a split's.
+    func leaveForList(_ request: ListRequest) {
+        if let listBeside { listBeside(request) } else { exitAsked() }
+    }
     @ObservationIgnored var surfaces: [String: AgentChatSurface] = [:]
     /// Each chat tab's composer draft, kept across rebuilds and launches (nil: not kept).
     @ObservationIgnored var drafts: ComposerDraftStore? = .shared
@@ -99,7 +140,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored var newTabNowOn: @MainActor () -> Bool = { WorkspaceTabsSource.opensNewTabsNowInSettings() }
     /// Created with their tabs (never during a view update); each model is
     /// itself observable, so toolbar state follows the page.
-    @ObservationIgnored private var browsers: [String: BrowserTabModel] = [:]
+    @ObservationIgnored var browsers: [String: BrowserTabModel] = [:]
     /// Streamed browser tabs while linked to a Mac.
     @ObservationIgnored let streamed: StreamedBrowserDirectory
     /// Browser tabs this iPhone shows itself instead of the Mac's page (Open on iPhone).
@@ -123,6 +164,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// The screen appeared (`opened()`): a tab requested after that replaces a tab that
     /// vanished (a new workspace's first tab, once the Mac creates it; `refreshTabs`).
     @ObservationIgnored private var hasAppeared = false
+    var hasAppearedOnScreen: Bool { hasAppeared }
 
     public init(store: AppStore, workspaceID: String, terminal: any TerminalTabContent = PlaceholderTerminalTabContent(),
                 sessions: AgentSessionDirectory = .shared, creator: WorkspaceCreator? = nil,
@@ -176,11 +218,16 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// keyboard on the next page shown).
     public func opened() {
         hasAppeared = true
+        usageOnScreen = true
+        noteUsage()
         // Only a listed choice is remembered: a stand-in shown while the chosen tab is missing
         // (a partial list after a lag) would replace it for good.
         if let selectedTabID, selectedTabID != Self.screenSharingTabID, isListed(selectedTabID) {
             store.noteOpened(tabID: selectedTabID, in: workspaceID)
         }
+        store.workspaceOnScreen = store.resolvedWorkspaceID(workspaceID)
+        // Back from a page pushed over this one: a notice's clock runs again.
+        armCloseNoticeClock()
         // `init` already opened on the requested tab: the next open starts where this screen is left.
         store.takeRequestedTab(workspaceID)
         _ = store.takeFocusOnOpen(workspaceID)
@@ -303,9 +350,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
         let generation = listGeneration
         let (published, opening, linked) = withObservationTracking {
             let workspace = store.workspace(id: workspaceID)
-            // The link is read too: the held tab (`holdSelectedTab`) is let go only while it is up.
+            // A close the Mac said (`AppStore.noteClosed`) lands what shows at once.
+            _ = store.closedRevision
+            // The link is read too: the held tab (`holdSelectedTab`) is let go only while it is up,
+            // and a missing workspace (+ClosedUnderYou) only once its Mac is linked.
+            let macID = workspace?.macID ?? workspaceSnapshot?.macID
             return (workspace, workspace.flatMap { store.openingTab(for: $0)?.id },
-                    workspace.map { store.macConnection[$0.macID] == .connected } ?? false)
+                    macID.map { store.macConnection[$0] == .connected } ?? false)
         } onChange: { [weak self] in
             // The store is main-actor isolated: its changes, and so this call, run on main.
             MainActor.assumeIsolated {
@@ -318,6 +369,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
             }
         }
         if openingTabID != opening { openingTabID = opening }
+        // What shows closed on the Mac: the page lands, or the screen leaves (+ClosedUnderYou).
+        guard landIfClosed(published, linked: linked) else { return }
+        // A notice waiting under the connection's line gets its clock when the Mac is back.
+        syncCloseNoticeClock()
         // A request that arrives while the screen is up is taken here only when the tab on screen
         // is gone (a new workspace's placeholder tab became the Mac's real one). Otherwise it is
         // for the next screen of this workspace, which opens on it and takes it in `opened()`. A
@@ -368,6 +423,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if next != listedTabs { listedTabs = next }
         if isSingleTab != (next.count == 1) { isSingleTab = next.count == 1 }
         if preparingCards { prepareTerminalCards(workspace.tabs) }
+        noteUsage()
     }
 
     /// Builds one tab's kit fields, observing its live inputs (only).
@@ -580,6 +636,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // Safari's short label: the host, or a local file's name (a file: URL has no host,
             // and its full path overflowed the collapsed pill).
             let host = url.map(TabsKitAddress.displayLabel(for:)) ?? ""
+            // A streamed page's own background (`rb.page` `background`, one steady color).
+            let streamedColor = (model as? StreamedBrowserModel)?.topColor
             return TabsKitTab(
                 id: tab.id, kind: .web, title: Self.browserTitle(model?.title, fallback: tab.title, url: url, label: host),
                 subtitle: host, systemImage: tab.isPinned ? "pin.fill" : "globe",
@@ -590,10 +648,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
                                                    canGoBackInPage: model?.canGoBack ?? false),
                 // With the horizontal tabs the bottom row (`BrowserBottomRow`) has the page's ‹ ›.
                 features: [.web, .accessoryHistory],
+                // The status bar sits over a streamed page's background: its clock reads over it.
+                statusBarStyle: streamedColor.map { TabsKitStatusBarStyle(over: UIColor(cgColor: $0)) },
                 // The page's own top color runs up under the horizontal tabs' bar.
                 pageColor: (model as? BrowserTabModel)?.topColor.map { Color(uiColor: $0) }
-                    // A streamed page's, sampled from its frames.
-                    ?? (model as? StreamedBrowserModel)?.topColor.map { Color(cgColor: $0) }
+                    // A streamed page's background, as the Mac reads it from the page.
+                    ?? streamedColor.map { Color(cgColor: $0) }
             )
         case .simulator:
             // A Mac phone tab: no address or page history; Back leaves the workspace.
@@ -673,7 +733,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Closes what of this workspace is over its page, as leaving the page would: a pushed page
     /// (Screens, Panes, a group's page, the Chats list) with its own questions, and every sheet,
     /// alert and dialog `sheetCoversPage` counts. Each is cancelled, never confirmed.
-    private func closeCovers() {
+    func closeCovers() {
         if route != nil { route = nil }
         if renamingScreen != nil { renamingScreen = nil }
         if pendingLayoutUndo != nil { pendingLayoutUndo = nil }
@@ -748,6 +808,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     private func closeConfirmed(_ tab: WorkspaceTab, in workspace: Workspace) async -> Bool {
         let id = tab.id
+        closingHere.insert(id)
+        defer { closingHere.remove(id) }
         guard let creator else {
             show("Connect to \(macName) first.")
             CmuxMobileTheme.standard.haptics.error()
@@ -856,7 +918,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     static let programPrefetchInterval: Duration = .milliseconds(2500)
     static var uptime: Double { ProcessInfo.processInfo.systemUptime }
     /// The app is in the foreground (`sceneActiveChanged`).
-    @ObservationIgnored private var sceneActive = true
+    @ObservationIgnored private(set) var sceneActive = true
     /// Whether the grid shows to a person (and so may ask the Mac anything).
     private var gridLive: Bool { gridShown && sceneActive }
 
@@ -922,12 +984,18 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// (`TabNotice`). `WorkspaceScreen` draws it as a `cmuxMobileDismissibleToast` above the
     /// bottom chrome; it clears after `ToastDismissal.lifetime(for:)`, on a swipe or on a tap.
     public private(set) var toastText: String?
+    /// The symbol before ``toastText``: the warning triangle for a tab that could not be opened,
+    /// closed or moved (most of what it says), a checkmark or an info circle for a line that
+    /// reports what was done ("Moved “zsh” to “cmux”.") or a plain fact (T64).
+    public private(set) var toastSymbol = ToastSymbol.warning
     /// TabsKit's own toast is never used: it draws at the top, over the title and Back
     /// (upstream request U6), so the kit always sees no notice.
     public var notice: String? { nil }
     public func clearNotice() { toastText = nil }
 
-    func show(_ text: String) {
+    /// `symbol`: ``ToastSymbol/warning`` unless the line reports something done or a plain fact.
+    func show(_ text: String, symbol: String = ToastSymbol.warning) {
+        toastSymbol = symbol
         toastText = text
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: ToastDismissal.lifetime(for: text))
@@ -939,6 +1007,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// `-cmux-mobile-toast-demo`: a workspace toast that stays until dismissed (placement and
     /// gesture captures). Never a refusal: a refused tab shows no toast (I37).
     func showDemoToast() {
+        toastSymbol = ToastSymbol.done
         toastText = "Opened in a new tab."
     }
     #endif
@@ -1023,7 +1092,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         // One tab at a time; a second request says so instead of doing nothing (full verify D8).
         if let pending = pendingTabTitle {
             tabsLog.info("tab request \(option.id, privacy: .public) while \(pending, privacy: .public) is opening")
-            show("Still opening \(pending). Try again once it's open.")
+            show(Self.stillOpening(pending))
             return nil
         }
         tabsLog.info("tab request \(option.id, privacy: .public) on \(self.macName, privacy: .public)")
@@ -1037,8 +1106,17 @@ public final class WorkspaceTabsSource: TabsDataSource {
         return nil
     }
 
-    /// The new-tab option being created on the Mac ("New Claude Chat"), or nil.
-    public internal(set) var pendingTabTitle: String?
+    /// The new-tab option being created on the Mac ("New Claude Chat"), or nil. When it ends, opened
+    /// or refused, the "Still opening" toast a second request got while it waited is withdrawn: it
+    /// no longer holds, and a refused tab shows no toast (I37).
+    public internal(set) var pendingTabTitle: String? {
+        didSet {
+            if pendingTabTitle == nil, let oldValue, toastText == Self.stillOpening(oldValue) { clearNotice() }
+        }
+    }
+
+    /// The toast a request gets while `pending` opens: one tab at a time (full verify D8).
+    static func stillOpening(_ pending: String) -> String { "Still opening \(pending). Try again once it's open." }
     /// A tab the Mac just created and this phone made active: the screen leaves the
     /// grid for it, then clears this.
     public var openedTab: TabsKitTab.ID?
@@ -1267,7 +1345,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if !streamed.isLive, browsers[opened.id] == nil { browsers[opened.id] = BrowserTabModel(url: opened.url) }
             if streamed.isLive { placeNewBrowserTab(opened, announce: !request.opensInBackground) }
             if request.opensInBackground {
-                show("Opened in a new tab.")
+                show("Opened in a new tab.", symbol: ToastSymbol.done)
             } else {
                 activate(opened.id)
                 openedTab = opened.id
@@ -1377,7 +1455,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
     /// One tab listed (TabsKit draws its card larger).
     private(set) var isSingleTab = false
-    @ObservationIgnored private var gridShown = false
+    @ObservationIgnored var gridShown = false
     @ObservationIgnored private var gridScrolling = false
     /// Cards follow their chats only while the grid rests (settled and still,
     /// `overviewIdleChanged`), never in a scroll or zoom frame.
@@ -1452,6 +1530,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     private func setCardsFollow(shown: Bool? = nil, scrolling: Bool? = nil) {
         if let shown { gridShown = shown }
         if let scrolling { gridScrolling = scrolling }
+        if shown != nil { noteUsage() }
         let open = Set(workspaceSnapshot?.tabs.map(\.id) ?? [])
         for id in cardFeeds.keys where !open.contains(id) {
             if let feed = cardFeeds.removeValue(forKey: id) { rasterizer.drop(feed) }
@@ -1618,7 +1697,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 feed, colorScheme: template.colorScheme, page: template.page, visibleHeight: template.visibleHeight,
                 topInset: lastInsets.top + 8,
                 bottomInset: WorkspaceTabPage.bottomInset(surface: surface(tab.id)),
-                scale: template.scale, textSize: template.textSize)
+                scale: template.scale, layoutScale: template.layoutScale, textSize: template.textSize)
             if !rasterizer.isDone(feed, key) { return (feed, key) }
         }
         return nil
@@ -1630,7 +1709,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// when it is removed with the grid up, and the streamed models outlive this source
     /// (the shared directory), so the next screen of the tab must not find it frozen.
     public func screenDisappeared() {
+        usageOnScreen = false
+        noteUsage()
         freezeStreams(false)
+        closedScreenGone()
     }
 
     public func sceneActiveChanged(_ active: Bool) {
@@ -1647,6 +1729,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             programCache = TabProgramCache()
             followCards(false)
         }
+        // A close notice's time counts while it can be read (+ClosedUnderYou).
+        armCloseNoticeClock()
     }
 
     public func overviewScrollingChanged(_ scrolling: Bool) {
@@ -1694,7 +1778,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if let tab = workspaceTab(id), tab.kind == .browser, browser(tab).canGoBack {
             browser(tab).goBack()
         } else {
-            exit()
+            leaveForList(.toggle)
         }
     }
 
@@ -1705,7 +1789,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     // MARK: Page history (TabsKitHistoryStyle: the Thumb Dock ships)
 
     /// Back under a style that keeps it for leaving: the workspace list, whatever the page's history.
-    public func leave(_ id: TabsKitTab.ID) { exit() }
+    public func leave(_ id: TabsKitTab.ID) { leaveForList(.toggle) }
 
     public func goBackInPage(_ id: TabsKitTab.ID) {
         if let tab = workspaceTab(id), tab.kind == .browser, browser(tab).canGoBack { browser(tab).goBack() }
@@ -1881,7 +1965,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             return
         }
         if let pending = pendingTabTitle {
-            show("Still opening \(pending). Try again once it's open.")
+            show(Self.stillOpening(pending))
             return
         }
         let title = WorkspaceTabsSource.option(.browser).title
@@ -2011,6 +2095,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if workspace.isHome, destinationID == nil { return show("Home's tabs stay in Home.") }
         let destination = destinationID.flatMap { store.workspace(id: $0) }
         if destinationID != nil, destination == nil { return show("That workspace is no longer on \(macName).") }
+        // The Mac's events for it can come before its answer: this phone's own, nothing to say.
+        closingHere.insert(id)
+        defer { closingHere.remove(id) }
         do {
             let landed = try await creator.backend.moveTab(tab, from: workspace, toWorkspace: destination)
             if landed?.id == workspaceID { return }
@@ -2022,9 +2109,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
             }
             surfaces[id] = nil
             if selectedTabID == id { selectedTabID = next?.id }
-            show("Moved \(tab.title) to \(landed?.title ?? destination?.title ?? "a new workspace").")
+            show("Moved \(tab.title) to \(landed?.title ?? destination?.title ?? "a new workspace").", symbol: ToastSymbol.done)
             CmuxMobileTheme.standard.haptics.success()
-            if self.workspace?.tabs.isEmpty ?? true { exit() }
+            if self.workspace?.tabs.isEmpty ?? true { exitOnce() }
         } catch let error as WorkspaceCreationError where error.isForPerson {
             show(named(error.message))
             CmuxMobileTheme.standard.haptics.error()
@@ -2061,6 +2148,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
         }
         let before = workspace.tabs
         if edit == .ungroup || edit == .close || edit == .remove, let group = tab.group { groupsEmptiedHere.insert(group.id) }
+        // Close Tab Group: its tabs' close events are this phone's own, nothing to say.
+        let closing = edit == .close ? Set(before.filter { $0.group?.id == tab.group?.id && tab.group != nil }.map(\.id)) : []
+        closingHere.formUnion(closing)
+        defer { closingHere.subtract(closing) }
         apply(edit, to: tab)
         refreshTabs()
         do {
@@ -2070,11 +2161,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
             }
             if case .moveToWorkspace(let destination) = edit, let group = tab.group {
                 route = nil
-                show("Moved \(group.displayName) to \(store.workspace(id: destination)?.title ?? "the workspace").")
+                show("Moved \(group.displayName) to \(store.workspace(id: destination)?.title ?? "the workspace").", symbol: ToastSymbol.done)
                 CmuxMobileTheme.standard.haptics.success()
             } else if edit == .moveToNewWorkspace, let group = tab.group {
                 route = nil
-                show("Moved \(group.displayName) to a new workspace.")
+                show("Moved \(group.displayName) to a new workspace.", symbol: ToastSymbol.done)
                 CmuxMobileTheme.standard.haptics.success()
             }
         } catch {
@@ -2106,7 +2197,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         // The neighbour of the tab that went (Safari's close), not the first tab: that is often a browser.
         // Only a closed choice moves: one only missing for now (a partial list) comes back when listed.
         if selectedTabID.map(ids.contains) ?? true { selectedTabID = Self.neighbour(at: shownIndex ?? 0, in: workspace?.tabs ?? [])?.id }
-        if workspace?.tabs.isEmpty ?? true { exit() }
+        if workspace?.tabs.isEmpty ?? true { exitOnce() }
     }
 
     /// What an edit does to this phone's copy before the Mac lists it.
@@ -2159,11 +2250,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     /// Fork Conversation… from inside the chat (its composer's picker): the tab menu's question of
-    /// where the copy opens; a tab this phone may not change says why instead.
+    /// where the copy opens; while the Mac is not connected it says so instead.
     func askForkDestination(_ id: TabsKitTab.ID) {
         guard let tab = workspaceTab(id), tab.kind == .agent else { return }
         guard canEditTabs else {
-            show("\(macName) doesn't let this phone change its tabs.")
+            show("Connect to \(macName) first.")
             return
         }
         forkingTab = tab
@@ -2271,6 +2362,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Archive: the chat is archived on the Mac (its sidebar's Archived list) and its tab closes.
     public func archive(_ id: TabsKitTab.ID) async {
         guard let workspace, let creator, let tab = workspaceTab(id), tab.kind == .agent else { return }
+        // Its tab's close can come before the Mac's answer: this phone's own, nothing to say.
+        closingHere.insert(id)
+        defer { closingHere.remove(id) }
         do {
             try await creator.backend.archiveAgentChat(tab, in: workspace)
         } catch {
@@ -2281,7 +2375,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         dropDraft(id)
         surfaces[id] = nil
         if selectedTabID == id || selectedTabID == nil { selectedTabID = next?.id }
-        if self.workspace?.tabs.isEmpty ?? true { exit() }
+        if self.workspace?.tabs.isEmpty ?? true { exitOnce() }
     }
 
     // MARK: Agent chats (Search Agent Chats, Open Chat Folder in Terminal)

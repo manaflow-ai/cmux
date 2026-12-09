@@ -6,6 +6,8 @@
 
 #[path = "durable_agents/adopted_overload.rs"]
 mod adopted_overload;
+#[path = "durable_agents/adopted_shell_reads.rs"]
+mod adopted_shell_reads;
 #[path = "durable_agents/adoption_unlogged_tail.rs"]
 mod adoption_unlogged_tail;
 #[path = "durable_agents/ancestor_answer.rs"]

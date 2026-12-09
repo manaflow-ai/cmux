@@ -13,20 +13,40 @@ import Foundation
 /// `silent`: the link carries nothing until a session suspects it (a path that roamed and died,
 /// Aziz's phone on 2026-12-04). A channel opened on the dead path stays dead; one opened after the
 /// session suspected the link (the link redialed) answers.
+///
+/// `pane`: a Mac whose pane has a grid of its own and shares it with the phone's claims as the
+/// daemon's sizing does, with a full-screen app redrawing at the grid (`MockMacPane`).
 @MainActor public final class MockMacTerminals {
-    public enum Link: String, Sendable { case answers, silent }
+    public enum Link: String, Sendable { case answers, silent, pane }
 
     private let daemon: Daemon
     private var surfaces: [String: Int] = [:]
+    #if os(iOS)
+    private let pane: MockMacPane?
+    #endif
 
     public init(link: Link) {
         daemon = Daemon(silent: link == .silent)
+        #if os(iOS)
+        pane = link == .pane ? MockMacPane() : nil
+        #endif
     }
 
     /// The tab's session: a surface number of its own, attached through the mock Mac.
     public func session(tabID: String, programName: String) -> DaemonTerminalSession {
         let surface = surfaces[tabID] ?? 100 + surfaces.count
         surfaces[tabID] = surface
+        #if os(iOS)
+        if let pane {
+            let session = DaemonTerminalSession(
+                surface: surface, programName: programName,
+                clientInfo: ["name": "demo iPhone", "kind": "ios", "device_kind": "iphone", "device_name": "demo iPhone"],
+                open: { DaemonClient(channel: pane.open()) }
+            )
+            session.macName = "Demo Mac"
+            return session
+        }
+        #endif
         let daemon = self.daemon
         let session = DaemonTerminalSession(surface: surface, programName: programName, open: {
             let silent = daemon.isSilent

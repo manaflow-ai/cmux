@@ -99,7 +99,6 @@ public final class AgentUnsentDrafts {
         model.tabKey = { key() }
         let slotted = { [weak self] in self?.slot(key(), machine: machine()) ?? key() }
         model.onUnsentDraft = { [weak self] text in self?.typed(text, for: slotted()) }
-        model.onCloudStartQueue = { [weak self] text in self?.queue(text, for: slotted()) }
         model.onNewChatLeftover = { [weak self] text in
             guard let self, let window = window(ofSlot: slotted()) else { return }
             leave(text, inWindow: window)

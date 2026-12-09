@@ -29,7 +29,7 @@ struct CloudV2ToolRoutesTests {
             daemon.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: "ws-mac", name: "Mac", screens: [screen])]))
             daemon.store.noteHandshake(DaemonIdentity(capabilities: [DaemonCapability.frontendBrowserTabs.rawValue], generation: "v2-routes"))
             pane = try #require(daemon.store.workspaces.first?.screens.first?.panes.first)
-            services.agentTabs.frontedChats.openToolOverride = { [unowned self] browser, chat, _, _ in
+            services.agentTabs.cloudOpenToolOverride = { [unowned self] browser, chat, _, _ in
                 opened.append(Opened(browser: browser, machine: chat.machine, key: chat.key)); return true
             }
         }
@@ -85,7 +85,7 @@ struct CloudV2ToolRoutesTests {
     @Test(arguments: ["newSurface", "openBrowser", "splitLeft"])
     func aMachineTerminalOfAClosedChatOpensNothing(_ id: String) throws {
         let f = try Fixture()
-        f.services.agentTabs.frontedChats.openToolOverride = nil
+        f.services.agentTabs.cloudOpenToolOverride = nil
         f.services.agentTabs.cloudTerminals.mark(f.surface, chat: (machine: f.local, key: "gone-chat"))
         let before = f.pane.tabs.count
         let refusal = f.services.registry.capturingRefusal { _ = f.services.registry.perform(ActionID(rawValue: id), invocation: ActionInvocation(target: ActionTargetRef(kind: .pane, id: f.pane.id), origin: .user)) }

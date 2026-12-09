@@ -8,7 +8,6 @@ ci-web.yml: webviews-test-durations: Save the duration manifest
 cmux-next-perf-budgets.yml: blacksmith-mac: Save the warm cache
 cmux-next-web.yml: coalesce: Record this push as the last covered one
 cmux-next.yml: cmux-scheme-compile: Save the DEV compile cache (Blacksmith)
-cmux-next.yml: web-bundles: Cache the web bundles under this source key
 cmux-tui-sdks.yml: conformance: Save the headless cmux-tui build
 first-user-journey-ios.yml: journey: Save the framework for later runs
 ios-reliability-matrix.yml: ios: Save the framework for later runs
@@ -18,7 +17,6 @@ nightly.yml: build-nightly-app: Restore the acpmux and OptChat Chief dependency 
 nightly.yml: build-nightly-app: Save Swift packages
 nightly.yml: build-nightly-app: Save Xcode compilation cache
 nightly.yml: build-nightly-app: Save the OptChat Chief cache
-nightly.yml: build-nightly-ghostty-cli-helper: Cache Zig packages
 nightly.yml: build-nightly-ghostty-cli-helper: Cache the Ghostty CLI helper
 nightly.yml: nightly-next-one: Cache the Ghostty CLI helper
 nightly.yml: nightly-next-one: Save the OptChat Chief cache

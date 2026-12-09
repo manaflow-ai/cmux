@@ -1,11 +1,12 @@
 #if DEBUG
 import Foundation
 
-/// Mock mode's Macs' folders: one small home folder per Mac, with the locks a real Mac reports
-/// (`~/.ssh` private, Documents protected without Full Disk Access), and this iPhone's grant on
+/// Mock mode's Macs' folders: one small home folder per Mac, with the lock a real Mac reports
+/// (Documents protected without Full Disk Access; `~/.ssh` and Library open, T45), and this iPhone's grant on
 /// each Mac as hostd records it. Launch arguments pick the Mac's side: `-cmux-mobile-folders-off`
 /// (Let iPhones Browse Folders is off), `-cmux-mobile-folders-older` (a Mac from before folder
-/// browsing), `-cmux-mobile-folders-full-disk` (cmux has Full Disk Access). Its refusals carry only
+/// browsing), `-cmux-mobile-folders-full-disk` (cmux has Full Disk Access), `-cmux-mobile-folders-slow`
+/// (each answer takes 5 s, so the browser's loading state can be seen). Its refusals carry only
 /// the Mac's close code; ``MacFolderBrowsing`` words them with the Mac's name.
 public final class MockMacFolderHost {
     public static let home = "/Users/aziz"
@@ -17,6 +18,9 @@ public final class MockMacFolderHost {
     public private(set) var revokes: [String] = []
     public var support: MacFolderSupport
     public var fullDisk: Bool
+    /// How long the Mac takes to answer each request: a moment, or long enough to see the loading
+    /// state (`-cmux-mobile-folders-slow`).
+    public var latency: Duration
 
     public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         if arguments.contains("-cmux-mobile-folders-off") {
@@ -27,6 +31,7 @@ public final class MockMacFolderHost {
             support = .serves
         }
         fullDisk = arguments.contains("-cmux-mobile-folders-full-disk")
+        latency = arguments.contains("-cmux-mobile-folders-slow") ? .seconds(5) : .milliseconds(150)
     }
 
     /// The Mac forgot every grant (its switch turned off and on).
@@ -61,9 +66,7 @@ public final class MockMacFolderHost {
             .map { entry -> MacFolderListing.Entry in
                 var entry = entry
                 let full = (path == "/" ? "" : path) + "/" + entry.name
-                if Self.privateTrees.contains(full) {
-                    entry.locked = .private
-                } else if Self.protectedTrees.contains(full), !fullDisk {
+                if Self.protectedTrees.contains(full), !fullDisk {
                     entry.locked = .privacy
                 }
                 return entry
@@ -91,8 +94,6 @@ public final class MockMacFolderHost {
         MacFolderListing.Entry(name: name, kind: .file, size: size, modifiedMs: now - days * day, hidden: name.hasPrefix("."))
     }
 
-    /// Credential and settings folders: shown, never opened.
-    static let privateTrees: Set<String> = ["\(home)/.ssh", "\(home)/Library", "\(home)/.aws", "\(home)/.config"]
     /// Folders macOS protects: open only with Full Disk Access.
     static let protectedTrees: Set<String> = ["\(home)/Desktop", "\(home)/Documents", "\(home)/Downloads"]
 
@@ -108,6 +109,13 @@ public final class MockMacFolderHost {
             file(".zshrc", 2_140, ago: 5), file("notes.md", 8_712, ago: 1),
         ],
         "\(home)/.oh-my-zsh": [folder("themes", ago: 30), file("oh-my-zsh.sh", 5_120, ago: 30)],
+        "\(home)/.ssh": [file("config", 412, ago: 12), file("known_hosts", 2_906, ago: 12)],
+        "\(home)/.config": [folder("git", ago: 2)],
+        "\(home)/.config/git": [],
+        "\(home)/.aws": [file("config", 96, ago: 20)],
+        "\(home)/Library": [folder("Application Support", ago: 0), folder("Preferences", ago: 0)],
+        "\(home)/Library/Application Support": [],
+        "\(home)/Library/Preferences": [],
         "\(home)/.oh-my-zsh/themes": [],
         "\(home)/Developer": [folder("cmux", ago: 0), folder("cmux-next-ios", ago: 0), folder("dotfiles", ago: 14), folder("website", ago: 6)],
         "\(home)/Developer/cmux": [
@@ -160,7 +168,7 @@ extension MockWorkspaceCreationBackend: MacFolderBackend {
 
     /// A short wait, as a Mac's answer takes, so the loading state shows in captures.
     private func folderLatency() async throws {
-        try await Task.sleep(for: .milliseconds(150))
+        try await Task.sleep(for: folderHost.latency)
     }
 }
 #endif

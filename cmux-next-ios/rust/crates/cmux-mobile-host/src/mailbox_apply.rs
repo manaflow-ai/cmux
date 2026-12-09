@@ -239,6 +239,15 @@ async fn reply_to_notification_with_exposure(
 ) -> Result<(), Rejection> {
     let policy = DaemonPolicy::new(phone);
     let mut lines = Lines::connect(daemon_socket).await?;
+    // The reply acts for the phone: its connection is the phone's remote lane before anything is
+    // asked, so the daemon keeps an incognito workspace's notifications and terminals off it, as
+    // on the phone's own `daemon` channel (services.rs `mark_remote`).
+    lines
+        .call_daemon(
+            &policy,
+            &json!({"id": crate::services::REMOTE_MARK_ID, "cmd": "set-client-info", "remote": true, "device_id": phone}),
+        )
+        .await?;
     let ledger =
         lines.call_daemon(&policy, &json!({"id": "mailbox-ledger", "cmd": "list-notifications"})).await?;
     let row = ledger_row(&ledger, notification).ok_or(Rejection::NotPending)?;
@@ -948,8 +957,10 @@ mod live_notification_exposure_tests {
             let (read, mut write) = socket.into_split();
             let mut lines = BufReader::new(read).lines();
             let mut commands = Vec::new();
+            let mut first = None;
             while let Some(line) = lines.next_line().await.unwrap() {
                 let request: Value = serde_json::from_str(&line).unwrap();
+                first.get_or_insert_with(|| request.clone());
                 let cmd = request["cmd"].as_str().unwrap().to_owned();
                 commands.push(cmd.clone());
                 let data = match cmd.as_str() {
@@ -969,7 +980,7 @@ mod live_notification_exposure_tests {
                 let answer = json!({"id":request["id"],"ok":true,"data":data});
                 write.write_all(format!("{answer}\n").as_bytes()).await.unwrap();
             }
-            commands
+            (commands, first)
         });
         let (_tx, exposure) = tokio::sync::watch::channel(crate::control::SessionExposure {
             configured: true,
@@ -992,8 +1003,16 @@ mod live_notification_exposure_tests {
         assert_eq!(result["ok"], false);
         assert_eq!(result["error_code"], "refused");
         assert!(result["error"].as_str().unwrap().contains("not exposed"));
-        let commands =
+        let (commands, first) =
             tokio::time::timeout(std::time::Duration::from_secs(5), backend).await.unwrap().unwrap();
+        // T45: the reply's connection is the phone's remote lane before the ledger is read, so the
+        // daemon keeps an incognito workspace's notifications and terminals off it.
+        assert_eq!(
+            first,
+            Some(
+                json!({"id": crate::services::REMOTE_MARK_ID, "cmd": "set-client-info", "remote": true, "device_id": "phone"})
+            )
+        );
         assert!(commands.iter().any(|cmd| cmd == "list-agents"));
         assert!(!commands.iter().any(|cmd| cmd == "send"));
     }

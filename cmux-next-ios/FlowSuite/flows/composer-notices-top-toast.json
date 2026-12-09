@@ -27,7 +27,7 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/GhosttyTerminalTabContent.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+PageNotices.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
-    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ConversationsHome.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefHome.swift",
     "cmux-next-ios/UITests/ComposerNoticesToastUITests.swift"
   ]
 }

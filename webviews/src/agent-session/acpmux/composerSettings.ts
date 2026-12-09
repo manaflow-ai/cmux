@@ -5,19 +5,17 @@
 // composer's button row offers Show. The page sets the value at once and asks the host to write it
 // (`pane.showContextUsage`, `pane.showDictation`), which pushes it back, also on the next launch.
 // `agentPane.attachmentView` rides the same event as `attachmentView`: how pictures and files show
-// in every composer and in sent messages, "strip" (in a row over the text, the default: one place for
-// an attachment, Leo 2026-11-25) or "inline" (in the text where each was added, chosen from the
-// composer's right-click). "both" (text and row, which showed each attachment twice) reads as "strip".
-// It is only a look: a draft's text, its attachment marks and their order are the same in every
-// view, so switching never changes what is sent. Anything else reads as "strip".
-// One value, three writers, no precedence: Settings' Attachment View, the composer's right-click
-// (composer/attachmentViewMenu.ts) and a sent prompt's right-click (Swift AgentPaneContextMenu
-// `attachmentViewRows`, `chat.menu.attachmentView`) each write `agentPane.attachmentView`, so the
-// last pick wins and every composer, New Tab and every sent message follow it at once. No view
-// keeps one per message. Each view puts an attachment in one place (Leo, 2026-11-27: inline was
-// showing "inline + top bar"): "inline", in the text where it was placed, and one with no recorded
-// place at the end of its message, never in a row over it; "strip", in the row over the text and
-// never in it. A message of attachments alone draws them alone in either.
+// in every composer and in sent messages, "inline" (in the text where each was added, the default)
+// or "strip" (in a row over the text, chosen in Settings). "both" (text and
+// row, which showed each attachment twice) reads as "inline". It is only a look: a draft's text,
+// its attachment marks and their order are the same in every view, so switching never changes what
+// is sent. Anything else reads as "inline".
+// One writer: Settings' Attachment View (General > Agent Chat; the right-click menus no longer offer
+// it, #76346) writes `agentPane.attachmentView`, and every composer, New Tab and every sent message
+// follow it at once. No view keeps one per message. Each view puts an attachment in one place
+// (Leo, 2026-11-27: inline was showing "inline + top bar"): "inline", in the text where it was
+// placed, and one with no recorded place at the end of its message, never in a row over it; "strip",
+// in the row over the text and never in it. A message of attachments alone draws them alone in either.
 // `agentPane.composerVimKeys` (`composerVimKeys`) is off by default: on, the chat's prompt takes the minimal
 // modal vim of composer/vimKeys.ts (Esc for normal mode); off, the composer never reads those keys.
 // `agentPane.scrollToBottomOnSend` is on by default and preserves the existing send-to-latest
@@ -108,7 +106,7 @@ export const DEFAULT_COMPOSER: ComposerSettings = {
   dictationShortcut: "",
   spellChecking: false,
   composerVimKeys: false,
-  attachmentView: "strip",
+  attachmentView: "inline",
   scrollToBottomOnSend: true,
   reasoningSlider: false,
   reasoningSliderStyle: "accent",
@@ -142,8 +140,8 @@ export function readComposerSettings(value: unknown): ComposerSettings {
   const flag = (key: ComposerFlag) => (typeof raw[key] === "boolean" ? raw[key] : DEFAULT_COMPOSER[key]);
   const reasoningSliderStyle: ReasoningSliderStyle = raw.reasoningSliderStyle === "minimal" ? "minimal" : "accent";
   // "both" drew every attachment twice, in the text and in the tray (Leo, 2026-11-25: "why are there
-  // both"): it reads as the tray.
-  const attachmentView: AttachmentView = raw.attachmentView === "inline" ? "inline" : "strip";
+  // both"): it reads as the default inline view, one place only.
+  const attachmentView: AttachmentView = raw.attachmentView === "strip" ? "strip" : "inline";
   return {
     showContextUsage: flag("showContextUsage"),
     showDictation: flag("showDictation"),

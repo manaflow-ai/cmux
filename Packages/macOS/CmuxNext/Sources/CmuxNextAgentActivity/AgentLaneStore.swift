@@ -26,6 +26,8 @@ public final class AgentLaneStore {
             return storage
         }
         set {
+            let before = stateWatchers.isEmpty ? [:] : storage
+            defer { if !stateWatchers.isEmpty { tellStates(from: before) } }
             if storage != newValue { revision &+= 1 }
             // This write tells every whole-map reader: a pending step notice has nothing left to tell.
             if stepNoticePending {
@@ -99,6 +101,35 @@ public final class AgentLaneStore {
             let touched = nameIndex.move(session, from: nameBefore, to: lane.map { ($0.name, $0.createdAt) })
             for name in touched { syncName(name) }
         }
+        if before?.state != lane?.state { for watcher in stateWatchers.values { watcher(session) } }
+    }
+
+    /// Calls `watcher` with each session whose state changed (a turn started or ended, it waits on the person, its
+    /// lane came or went), inside the write, until ``removeStateWatcher(_:)``. For a reader that keeps one value per
+    /// session's state (the session tree's roll-up of a workspace): it updates that one value and reads ``state(of:)``,
+    /// with no observation that re-runs over every session. The watcher only updates its own value; it never writes
+    /// a lane.
+    public func watchStates(_ watcher: @escaping @MainActor (String) -> Void) -> UInt64 {
+        stateWatcherID &+= 1
+        stateWatchers[stateWatcherID] = watcher
+        return stateWatcherID
+    }
+
+    public func removeStateWatcher(_ id: UInt64) { stateWatchers[id] = nil }
+
+    /// The state of `session`'s lane now, not observed: for a ``watchStates(_:)`` watcher and for a reader that
+    /// follows the states through one.
+    public func state(of session: String) -> AgentActivityLane.State? { storage[session]?.state }
+
+    @ObservationIgnored private var stateWatchers: [UInt64: @MainActor (String) -> Void] = [:]
+    @ObservationIgnored private var stateWatcherID: UInt64 = 0
+
+    /// Tells the state watchers of each session whose state differs from `before` (a whole-map write).
+    private func tellStates(from before: [String: AgentActivityLane]) {
+        var changed: [String] = []
+        for (session, lane) in storage where before[session]?.state != lane.state { changed.append(session) }
+        for session in before.keys where storage[session] == nil { changed.append(session) }
+        for session in changed { for watcher in stateWatchers.values { watcher(session) } }
     }
 
     /// How long a whole-map reader of ``lanes`` may lag a step of a session's output (`set` with ``sameShape(_:_:)``):
@@ -226,6 +257,11 @@ public final class AgentLaneStore {
     /// What links `session` to its folder, its pull requests and the chat that started it, and its
     /// state, observing only that: a new step of the session does not notify the reader.
     public func links(_ session: String) -> AgentLaneLinks? { cell(session).links }
+
+    /// ``links(_:)`` without the state (it reads `.idle` always), observing only that: a turn that starts or ends does
+    /// not notify the reader. With ``watchStates(_:)`` for the states, a reader of every session's links re-runs only
+    /// when a session's folder, pull requests or parent change.
+    public func ties(_ session: String) -> AgentLaneLinks? { cell(session).ties }
 
     /// The chat key for `session`, observing only the chat binding. A turn-state update leaves
     /// this value alone, so chat-history projections do not re-scan every tab while an agent works.

@@ -57,6 +57,7 @@ pub const COMPUTER_USE_STATE: &str = "computer_use_state";
 pub const FILES_CALL: &str = "files_call";
 /// One remote hands call here (`hands/target.rs`): a `hands.*` action, run as the files call
 /// it translates to, under the same gate and policy.
+#[cfg(feature = "fleet-hands")]
 pub const HANDS_CALL: &str = "hands_call";
 /// The TCP ports listening here, numbers only (`listening_ports.rs`); reads, never changes.
 pub const PORTS_LIST: &str = "ports_list";
@@ -64,8 +65,13 @@ pub const PORTS_LIST: &str = "ports_list";
 /// (`server/mesh_direct.rs`): answered only with `meshRelay.directSend` on here.
 pub const MESH_SEND: &str = crate::server::mesh_direct::METHOD;
 /// Every method the service answers.
+#[cfg(feature = "fleet-hands")]
 pub const METHODS: &[&str] =
     &[COMPUTER_USE_CALL, COMPUTER_USE_STATE, FILES_CALL, HANDS_CALL, MESH_SEND, PORTS_LIST];
+/// Every method the service answers (a shipped build: no remote hands, `fleet-hands`).
+#[cfg(not(feature = "fleet-hands"))]
+pub const METHODS: &[&str] =
+    &[COMPUTER_USE_CALL, COMPUTER_USE_STATE, FILES_CALL, MESH_SEND, PORTS_LIST];
 
 /// The longest request line: a tool's name and arguments, or one file's new text.
 const MAX_REQUEST_BYTES: usize = 16 << 20;
@@ -278,6 +284,7 @@ pub struct ConfiguredGate {
 impl ConfiguredGate {
     pub fn new(hub: &Arc<Hub>) -> Self {
         // Remote hands calls from this daemon go straight to the carrier (`hands/link.rs`).
+        #[cfg(feature = "fleet-hands")]
         crate::hands::link::install(hub);
         Self { hub: Arc::downgrade(hub) }
     }
@@ -289,7 +296,7 @@ impl MachineCallGate for ConfiguredGate {
         let hub =
             self.hub.upgrade().ok_or_else(|| ServiceRefusal::new("service.off", "stopping"))?;
         // Defense in depth beside the carrier's handshake, as for a workspace circuit.
-        let Some(host) = hub.mesh_book_machine_fresh(from).await else {
+        let Some(host) = hub.mesh_book_machine_settled(from).await else {
             return Err(ServiceRefusal::new(
                 "machine.unlisted",
                 "this machine's hub book does not list the asking machine for its account yet; \
@@ -313,6 +320,7 @@ impl MachineCallGate for ConfiguredGate {
             let from = from.clone();
             async move {
                 // A hands call is the files call it translates to, under the same gate below.
+                #[cfg(feature = "fleet-hands")]
                 let (method, params) = if method == HANDS_CALL {
                     (FILES_CALL.to_owned(), crate::hands::target::to_files_call(&params)?)
                 } else {

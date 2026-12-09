@@ -64,6 +64,11 @@ settings:
     # ".prod", Release, TestFlight, TestFlightStaging and AppStore send none either.
     CMUX_MOBILE_DEV_TAG: ""
     CMUX_MOBILE_SOURCE_COMMIT: ""
+    # The DSN of the iPhone app's Sentry project (Info.plist CmuxSentryDSN; docs/OBSERVABILITY.md, "Sentry").
+    # Empty is Sentry OFF: the app links the SDK but never starts it. Never commit a real DSN: the build
+    # supplies it (testflight-build.sh passes the CMUX_SENTRY_DSN environment value as a build setting). A
+    # DSN set in an xcconfig must be written `https:/$()/key@host/id`: a bare `//` starts a comment there.
+    CMUX_SENTRY_DSN: ""
     # Whether the app's Info.plist asks for the microphone and speech recognition and declares the
     # `audio` background mode (CmuxMobileApp's "Voice purpose strings" phase). Only the DEV builds
     # (Debug and Demo, which define DEBUG) compile voice in; every other configuration compiles it
@@ -261,6 +266,11 @@ targets:
         product: CmuxMobileAuth
       - package: CmuxMobileKit
         product: CmuxMobileModel
+      # Crashes, app hangs and out-of-memory terminations to Sentry, only with a DSN and the policy's say-so.
+      - package: CmuxMobileKit
+        product: CmuxMobileSentry
+      - package: CmuxMobileKit
+        product: CmuxMobileResources
       - package: CmuxMobileKit
         product: CmuxMobileTerminal
       - package: CmuxMobileKit
@@ -412,6 +422,8 @@ targets:
         # The commit an archive was built from (testflight-build.sh sets it;
         # --from-archive refuses an archive of another commit).
         CmuxMobileSourceCommit: $(CMUX_MOBILE_SOURCE_COMMIT)
+        # The iPhone Sentry project's DSN; empty (every build that was given none) starts no Sentry.
+        CmuxSentryDSN: $(CMUX_SENTRY_DSN)
         CmuxMobilePush: $(CMUX_MOBILE_PUSH)
         CmuxMobileAppleSignIn: $(CMUX_MOBILE_APPLE_SIGN_IN)
         # The App Group the notification content extension shares (when signed with it).
@@ -442,7 +454,7 @@ targets:
           - CFBundleURLName: dev.cmux.mobile.link
             CFBundleURLSchemes: [cmux, cmux-nightly, cmux-rc, cmux-dev]
         NSPhotoLibraryAddUsageDescription: Save images from your sessions to Photos.
-        NSPhotoLibraryUsageDescription: Attach photos to messages for Chief and your agents.
+        NSPhotoLibraryUsageDescription: Attach photos and videos to messages for Chief and your agents.
         # No NSMicrophoneUsageDescription, NSSpeechRecognitionUsageDescription or UIBackgroundModes
         # audio here: Release builds link no recording or speech API (I56). DEV builds get them
         # from the "Voice purpose strings" phase below.

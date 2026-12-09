@@ -11,6 +11,7 @@ scripts/ios-live/ios-live shot                # screenshot of your slot -> ./ios
 scripts/ios-live/ios-live swift               # your Swift edits, live, no rebuild or relaunch (~2 s)
 scripts/ios-live/ios-live swap                # anything else: warm rebuild + reinstall + relaunch
 scripts/ios-live/ios-live test test only=SUITE ui=UISUITE video   # a proof run on your slot's Mac, no fleet queue
+scripts/ios-live/ios-live test --runtime 23F77 test ...   # the same on iOS 26.5 (a runtime build the host has)
 scripts/ios-live/ios-live lease release
 ```
 
@@ -24,7 +25,8 @@ each other and signed in to the staging agent account. It is up before you ask. 
 scripts/ios-live/ios-live pair                 # take a pair (yours again, else a free one) -> ios-live-pair/phone.png, mac.png
 scripts/ios-live/ios-live pair swap            # your change into the phone app, warm, still paired
 scripts/ios-live/ios-live pair up              # your change into both apps (incremental), then they pair again
-scripts/ios-live/ios-live pair tap X Y | type TEXT | tree | video [SECONDS]
+scripts/ios-live/ios-live pair tap X Y | tap --label TEXT | tap --id ID   # HID to the phone: no window, no focus
+scripts/ios-live/ios-live pair type TEXT | tree | video [SECONDS]
 scripts/ios-live/ios-live pair list            # every pair: up, base, holder, reservation
 scripts/ios-live/ios-live pair release         # free it; it goes back to the tip on its own
 ```
@@ -42,6 +44,19 @@ scripts/ios-live/ios-live pair release         # free it; it goes back to the ti
   the hold ends, launchd starts a new one, and the apps pair again. A crash or a reboot heals itself, and the
   supervisor keeps the phone's app running in between. NOW pages when a pair is down for more than 5 min
   (leo-workspace `tools/now_ios_pairs_source.py`, `machines/ios-live-pairs.json`).
+- Every slot's and pair's phone is an iPhone 17 Pro on the newest iOS runtime that has one (host.sh `device_pick`;
+  with none, the newest runtime's last one-screen iPhone, said in the log). An agent slot's build (`up`, `swap`) and
+  `pair up` (also the keeper's rebuild at the tip) make a phone of another model or runtime again, and delete the set's
+  devices whose runtime is gone. `pair up` does it after the Mac build, as the hold restarts and pairs the new phone,
+  so the running pair keeps its phone through the build. `pair swap`, `shot`, `tap` and
+  `tree` take the phone as it is. A person's phone and the host's default device are never made again.
+- `tap`, `type` and `tree` drive the phone in its own device set through AXe with `devset.dylib` inserted (host.sh
+  `axe_set`; plain AXe reads only the default set and found no slot's or pair's phone). The host builds it at the first
+  use, or at `pair setup` and every `pair up`, under `~/ios-live/tools/axe-devset-VERSION-KEY/`. Taps are HID events
+  to the simulator: no Simulator window, no focus taken on the host.
+- `pair setup` and every `pair up` set `"pressure_sim_runtimes": false` in the host's `~/.config/glaeda/disk-policy.json`
+  (host.sh `keep_pair_runtimes`). glaeda-disk's pressure pass deletes the runtimes no booted simulator uses on a host
+  no CI simulator job reaches, and it reads only the default device set, so it deleted the runtime under running pairs.
 - Setting up a pair is one command from a Mac with `gh`: `ios-live pair setup HOST/N`. It signs the host in (below)
   if it isn't yet, builds both apps at the tip and starts the agent. The first Mac build is cold, about 20 to 40 min
   on a fleet M4 Pro.
@@ -69,7 +84,21 @@ whose app you never touched, without the rebuild at the base that `lease release
 
 The run is on an iPhone 17 Pro, on the newest runtime that has one (iOS 27.2), unless you pass `device=NAME`
 (`device=iPhone,16e`) or a scene that picks its own (`appstore=iphone-6.9`). `ios-live test` prints the device
-first (`ios-live: device iPhone 17 Pro, iOS 27.2 (24B8117) (the default; device=NAME for another)`). With no device
+first (`ios-live: device iPhone 17 Pro, iOS 27.2 (24B8117) (the default; device=NAME for another)`).
+
+`--runtime BUILD` runs it on that iOS runtime build instead (`xcrun simctl list runtimes`; 23F77 is iOS 26.5):
+
+```bash
+scripts/ios-live/ios-live test --runtime 23F77 test only=SUITE ui=UISUITE video
+# ios-live: device iPhone 17 Pro, iOS 26.5 (23F77) (the default; device=NAME for another) (runtime 23F77, as asked)
+```
+
+The client sends it as `CMUX_CI_IOS_SIM_RUNTIME`, which `cmux-next-ios-sim.sh` (`scripts/ci/ios_sim_runtime.py`)
+takes as the only runtime the step may boot; the step's SUMMARY.md says it (`- simulator: iPhone-17-Pro on
+iOS-26-5`). A host that lacks the build starts no run and says which runtimes it has (`ios-live: no test run here:
+iOS runtime 23F77 is not on this host; it has iOS 27.2 (24B8117)`): take a slot on a host that has it. Before, the
+client sent no runtime, and host.sh called with `CMUX_CI_IOS_SIM_RUNTIME=23F77` booted iOS 26.5 while its device
+line said iOS 27.2 (2026-12-06). With no device
 named, cmux-next-ios-sim.sh took the newest runtime's first iPhone, which on cmux10s-mac-mini was the two-display
 iPhone Duo (its iOS 27.2 iPhone19,4 runtime lists only that, 2026-12-04).
 
@@ -229,6 +258,10 @@ One device with one driver made agents queue, so the default is slots:
   tip (`IOS_LIVE_WARM_SLOTS` 2, `IOS_LIVE_WARM_EVERY` 1800 s, which the env may lower and lengthen but not raise or
   shorten; a held slot is never touched): every slot every 600 s was six cold builds at once on aws-m4pro-1 (2026-12-04).
   `IOS_LIVE_PREVIEW_HOSTS=0` gives the old default: the ios pool alone.
+- A build controller member's Mac (its member directory exists; such a Mac runs only trusted signing work, nothing
+  untrusted beside the member's secrets) takes no slot, starts no test run and
+  warms nothing, whatever list names it: `ios-live: HOST: signing_only: ...; no slot here` (exit 3), and a take goes on
+  to the next host.
 - `ios-live lease take` holds the first free slot on any host (your own first, so a second take
   renews it) and prints `HOST/SLOT`. Every other command then drives that slot. The client
   remembers it in `~/.cache/ios-live/held-OWNER`.
@@ -286,7 +319,11 @@ held (a swap in progress):
   device and never quits Simulator.
 - **App not running**: relaunch it with the slot's launch environment, then re-apply the newest
   live code patch (`swift` patches are cumulative, kept in `live-patches/`), so a crash does not
-  lose your edits. `swap`, `up` and `undo --all` clear that stack.
+  lose your edits. `swap`, `up` and `undo --all` clear that stack. "Running" is read from the host's
+  process list (the app's executable under this device's UDID folder, in about 0.1 s); the device's
+  `launchctl list` (over 20 s on some hosts) is asked only when that shows no app, and a listing
+  that times out or fails skips the relaunch for that pass (`supervise.log`: `cannot tell whether the
+  app runs (...); no relaunch this pass`).
 - It never erases a device.
 - Each restart is recorded in `state.json` `restarts` (time, cause, what it did, ms to back);
   `ios-live status` shows the last few and the device's RSS (its `launchd_sim` tree). Memory per

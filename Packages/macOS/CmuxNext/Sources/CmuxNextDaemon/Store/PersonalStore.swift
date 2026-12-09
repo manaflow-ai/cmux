@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 public import Observation
 
@@ -68,8 +69,16 @@ public final class PersonalStore {
             for (position, row) in workspaceOrder.enumerated() { positions[row.sessionID, default: []].append(position) }
             workspacePositionsBySession = positions
             orderMemos = [:]
+            refreshChoices(workspaceIndex)
         }
     }
+    /// Each workspace's choices besides its place, one observed cell per workspace (PersonalStore+Choices.swift).
+    @ObservationIgnored let choiceCells = ObservedMap<PersonalWorkspaceAddress, PersonalWorkspaceChoices>()
+    /// The workspaces `choiceCells` holds, and each one's own theme, as of the last list set.
+    @ObservationIgnored var choiceAddresses: Set<PersonalWorkspaceAddress> = []
+    @ObservationIgnored var workspaceThemes: [PersonalWorkspaceAddress: String] = [:]
+    /// Moves only when some workspace's own theme was set, changed or cleared (PersonalStore+Choices.swift).
+    public internal(set) var workspaceThemesRevision: UInt64 = 0
     /// Per-terminal themes, keyed `session_id` then terminal key.
     public internal(set) var terminalThemes: [String: [String: String]] = [:]
     /// Browser profile records (`browser-profiles-v1`), in order.

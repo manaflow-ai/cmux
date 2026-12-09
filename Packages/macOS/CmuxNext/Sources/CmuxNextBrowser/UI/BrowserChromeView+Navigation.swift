@@ -25,12 +25,12 @@ extension BrowserChromeView {
 
     /// Pins the navigation group at the toolbar's leading inset, and the field after it, or at the inset without it.
     func installNavigation(_ navigation: NSStackView, scale: @escaping @MainActor () -> CGFloat) {
-        let afterNavigation = density.bind(addressBar.leadingAnchor.constraint(equalTo: navigation.trailingAnchor)) { OmnibarStyle.barMargin(scale: scale()) }
+        let afterNavigation = density.bind(addressBar.leadingAnchor.constraint(equalTo: navigation.trailingAnchor)) { [weak self] in self.map { OmnibarStyle.toolbarZoneMargin(for: $0, scale: scale()) } ?? OmnibarStyle.barMargin(scale: scale()) }
         let atInset = density.bind(addressBar.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor)) { [weak self] in self?.hosted.rowField.leading ?? OmnibarStyle.fieldInset(scale: scale()) }
         (hosted.fieldAfterNavigation, hosted.fieldAtInset) = (afterNavigation, atInset)
         let shows = showsNavigation
         NSLayoutConstraint.activate([
-            density.bind(navigation.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor)) { [weak self] in self?.hosted.rowField.navigationLeading ?? OmnibarStyle.toolbarInset },
+            density.bind(navigation.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor)) { [weak self] in self?.hosted.rowField.navigationLeading ?? OmnibarStyle.navigationLeadingInset(scale: scale()) },
             navigation.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
             shows ? afterNavigation : atInset,
         ])
@@ -40,7 +40,7 @@ extension BrowserChromeView {
     /// Shows or hides Back, Forward and Reload (``BrowserTabRowField/changeNavigation(animated:_:)``).
     public func setShowsNavigation(_ shows: Bool, animated: Bool) {
         guard shows != showsNavigation else { return }
-        hosted.rowField.changeNavigation(animated: animated) { showsNavigation = shows }
+        hosted.rowField.changeNavigation(animated: animated) { showsNavigation = shows }; siteChrome.refreshDividers()
     }
 }
 
@@ -116,5 +116,19 @@ extension AddressBarView {
         for view in [chip, field as NSView] {
             view.layer?.add(move.additive("position.x", from: offset, to: 0), forKey: key)
         }
+    }
+}
+
+extension NSView {
+    /// True when this view sits inside a New Tab page's toolbar row (excluding a pane's compact tab-row field).
+    @MainActor var isInNewTabRow: Bool {
+        var current: NSView? = self
+        while let view = current {
+            if let chrome = view as? BrowserChromeView {
+                return chrome.hosted.rowField.isNewTabRow && !chrome.hosted.rowField.fieldOnly
+            }
+            current = view.superview
+        }
+        return false
     }
 }

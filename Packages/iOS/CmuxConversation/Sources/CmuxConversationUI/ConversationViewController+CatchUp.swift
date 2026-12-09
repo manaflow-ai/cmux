@@ -149,7 +149,7 @@ extension ConversationViewController {
     /// The unread count of every other conversation, shown in the back button.
     public func setBackUnreadCount(_ count: Int) {
         backUnreadCount = count
-        if let info = store.info { header.configure(info: info, meID: store.meID, unreadCount: count) }
+        if let info = store.info { header.configure(info: info, meID: store.meID, unreadCount: count) } else { configureHeaderPlaceholder() }
     }
 }
 #endif

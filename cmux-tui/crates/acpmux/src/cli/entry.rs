@@ -4,6 +4,7 @@
 //! daemon is started with (`<current exe> <prefix…> daemon run`).
 
 use crate::cli::command::{Cli, Command, aliases, flatten};
+use crate::cli::command_daemon::DaemonRunArgs;
 use crate::cli::errors;
 #[cfg(test)]
 use crate::cli::one_shot::ONE_SHOT_WORKERS;
@@ -499,20 +500,23 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             crate::tui_entry::run(client, None).await
         }
         Some(Command::DaemonRun {
-            listen,
-            token,
-            insecure_network_listen,
-            memory,
-            log,
-            ready_fd,
-            person_key_fd,
-            allow_dev_origin,
-            dev,
-            take_over,
-            handoff_lock_fd,
-            handoff_unix_fd,
-            handoff_ws_fd,
-            handoff_count,
+            args:
+                DaemonRunArgs {
+                    listen,
+                    token,
+                    insecure_network_listen,
+                    memory,
+                    log,
+                    ready_fd,
+                    person_key_fd,
+                    allow_dev_origin,
+                    dev,
+                    take_over,
+                    handoff_lock_fd,
+                    handoff_unix_fd,
+                    handoff_ws_fd,
+                    handoff_count,
+                },
         }) => {
             // Any of them: this start is a restart's exec in place (`daemon/handoff.rs`).
             let handoff = (handoff_lock_fd.is_some()
@@ -885,6 +889,7 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             }
         }
         // No daemon: what this binary serves (`capabilities.rs`).
+        #[cfg(feature = "fleet-hands")]
         Some(Command::RunOn(args)) => crate::cli::run_on::main(args).await,
         Some(Command::RunElsewhereCarrier(args)) => {
             // The bg task's shell reads the far run's own exit code.

@@ -29,7 +29,7 @@ await requireBrowserLane("agent-pane-messages-presentation.test.ts", async () =>
 
   async function pick(page: Page, name: string) {
     await page.getByRole("button", { name: "Chat actions" }).click();
-    await page.getByRole("menuitem", { name: "Transcript view", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Transcript View", exact: true }).click();
     const choice = page.getByRole("menuitemradio", { name, exact: true });
     await choice.focus();
     await page.keyboard.press("Enter");
@@ -56,7 +56,7 @@ await requireBrowserLane("agent-pane-messages-presentation.test.ts", async () =>
       await page.locator(".cv-tools").first().waitFor();
       expect(await page.locator(".cv-assistant-bubble").count()).toBe(0);
       await page.getByRole("button", { name: "Chat actions" }).click();
-      await page.getByRole("menuitem", { name: "Transcript view", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Transcript View", exact: true }).click();
       expect(await page.getByRole("menuitemradio", { name: "Verbose", exact: true }).getAttribute("aria-checked")).toBe(
         "true",
       );

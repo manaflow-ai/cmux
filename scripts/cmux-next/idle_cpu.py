@@ -107,6 +107,18 @@ def _urls(args) -> list:
 BROWSER_THREADS = ("CrBrowserMain", "Chrome_IOThread")
 
 
+def show_chat_page(client, workspace: str | None, settle_s: float = 5.0) -> dict:
+    """--show-chat: brings `workspace` (a chat made by --chats) to the front, as a person leaves the app on a chat,
+    and waits `settle_s` for its page to draw and its prompt to take focus. Returns what was shown, or why not."""
+    if not workspace:
+        return {"error": "no chat workspace to show"}
+    shown = client.action("goToWorkspace", workspace=workspace)
+    if isinstance(shown, dict) and (shown.get("error") or shown.get("code")):
+        return {"workspace": workspace, "error": str(shown)}
+    time.sleep(settle_s)  # test script: the shown chat page draws and its prompt takes focus before the idle
+    return {"workspace": workspace}
+
+
 @contextlib.contextmanager
 def host_load(count: int):
     """`count` busy-loop processes (children of this bench) while the block runs, each ended after it: a busy Mac,
@@ -1070,6 +1082,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Chromium's own startup trace for this many seconds (30-600; a ring buffer of "
                              f"{CEF_TRACE_BUFFER_KB >> 10} MiB in a temporary folder removed after): tasks per second for "
                              "each thread and the place that posted them, the first 30 s (startup) left out")
+    parser.add_argument("--show-chat", action="store_true",
+                        help="with --chats: show the last chat's page before the idle (goToWorkspace), so the idle "
+                             "is measured with an agent page shown and its prompt focused, as a person leaves it; "
+                             "without it a fresh launch ends on whichever page it restored, shown on some runs only")
     parser.add_argument("--host-load", type=int, default=0,
                         help="busy-loop processes run through the measured windows (0-64): the daemons' wakeups on "
                              "a busy Mac, where every timer wakes late")
@@ -1081,6 +1097,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def check_args(args: argparse.Namespace) -> None:
     parser = args.parser
+    if args.show_chat and args.chats < 1:
+        parser.error("--show-chat needs --chats 1 or more (a chat page to show)")
     if not 0 <= args.host_load <= 64:
         parser.error("--host-load must be 0 to 64 loops")
     if args.cef_trace != 0 and not 30 <= args.cef_trace <= 600:
@@ -1132,6 +1150,8 @@ def main(argv: list[str] | None = None) -> int:
                 verdict.update(status=3, why=f"only {made} of {args.chats} chats were made")
                 return []
         result["chats_made"] = made
+        if args.show_chat:
+            result["shown_chat"] = show_chat_page(client, state.get("chat_workspace"))
         if args.peer_rows:
             return idle_with_owed_restart(process, bundle, client, env)
         log(f"idle-cpu: idle {args.minutes:g} min from now, no call into the app")

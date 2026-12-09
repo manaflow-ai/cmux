@@ -176,6 +176,10 @@ import SwiftUI
         #expect(ChiefSettingsView.errorText(refused, doing: .change) == refused.description)
         let avatar = ChiefControlError(code: "invalid_avatar", reason: nil, message: "avatar too long: 17")
         #expect(ChiefSettingsView.errorText(avatar, doing: .change) == "Use an emoji or one or two letters.")
+        // T45: a Mac's refusal reads as the Mac's own words; the phone adds no rule of its own.
+        let forbidden = ChiefControlError(code: "origin.forbidden", reason: nil, message: "Chief's settings are locked on this Mac.")
+        #expect(ChiefSettingsView.errorText(forbidden, doing: .change) == "Chief's settings are locked on this Mac.")
+        #expect(!forbidden.description.contains("phone"))
     }
 
     /// F4: the pin's bubble and label lose Markdown like the rows.

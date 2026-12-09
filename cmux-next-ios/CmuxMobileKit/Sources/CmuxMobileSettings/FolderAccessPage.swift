@@ -7,7 +7,7 @@ private let theme = CmuxMobileTheme.standard
 
 /// Settings → Folders on Macs: whether this iPhone may browse each Mac's folders (`MacFolderAccess`).
 /// Allow All Macs on top (onboarding's "Access all folders on your Macs"), then one row per Mac
-/// with its choice (Ask, Allow, Don't Allow), as iOS Settings > Privacy & Security lists each
+/// with its choice (Default, Allow, Don't Allow), as iOS Settings > Privacy & Security lists each
 /// app's access. The Mac keeps its own record and switch; the Mac's page says what it allows.
 struct FolderAccessPage: View {
     let store: AppStore
@@ -44,7 +44,7 @@ struct FolderAccessPage: View {
             } header: {
                 Text("Macs")
             } footer: {
-                Text("This iPhone can browse the folders cmux can open on a Mac and start a workspace in one. Folders with keys and settings, such as .ssh and Library, never show. On each Mac, Let iPhones Browse Folders must be on in cmux Settings > Mobile.")
+                Text("This iPhone can browse the folders cmux can open on a Mac and start a workspace in one. On each Mac, Let iPhones Browse Folders must be on in cmux Settings > Mobile.")
             }
         }
         .settingsPage("Folders on Macs")
@@ -58,7 +58,7 @@ struct FolderAccessPage: View {
     }
 }
 
-/// Settings → Folders on Macs → one Mac: Ask, Allow or Don't Allow, and whether the Mac lets
+/// Settings → Folders on Macs → one Mac: Default, Allow or Don't Allow, and whether the Mac lets
 /// iPhones browse its folders at all.
 struct FolderAccessMacPage: View {
     let macID: String

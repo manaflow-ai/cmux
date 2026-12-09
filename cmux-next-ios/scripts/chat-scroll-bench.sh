@@ -10,13 +10,21 @@
 # (`edge`), jump times, turns in memory and on disk, memory and CPU.
 #
 # Usage:
-#   chat-scroll-bench.sh [--no-swap] [--history N] [--timeout SECONDS] [--env KEY=VALUE]...
+#   chat-scroll-bench.sh [--no-swap] [--history N] [--timeout SECONDS] [--dashboard HOST[:PORT]] [--env KEY=VALUE]...
 #
 #   --no-swap        run the app that is on the slot again (no rebuild)
 #   --video          also record the simulator's screen for the whole run (a 540 px wide, 30 fps H.264 .mp4 beside the
 #                    numbers). Recording loads the host, so read frame times from a run without it.
 #   --history N      earlier turns in the chat (CMUX_MOBILE_STRESS_HISTORY, default 200)
 #   --timeout S      the longest wait for `CHATBENCH done` (default 360)
+#   --dashboard HOST[:PORT]  also send the run to the live performance dashboard (scripts/perf-dashboard.py): the app's
+#                    sampler posts memory, CPU, frames and each bench step once a second to http://HOST:PORT/ingest
+#                    (PORT default 17350; a `.ts.net` HOST over https). HOST is as the simulator sees it, on the
+#                    slot's Mac: a private address or plain name of the collector's Mac, or, when that Mac cannot be
+#                    reached from the slot's, 127.0.0.1 and a port forwarded to it
+#                    (`ssh -N -R 17351:127.0.0.1:17350 SLOT_HOST`, then `--dashboard 127.0.0.1:17351`). App Transport
+#                    Security refuses plain http to a 100.64.0.0/10 tailnet address. The sampler's own work is in
+#                    the numbers, so compare runs made the same way.
 #   --env KEY=VALUE  one more launch environment line (CMUX_MOBILE_CHAT_BENCH_SPEED=8000,
 #                    CMUX_MOBILE_CHAT_BENCH_EDGE_S=45, CMUX_MOBILE_CHAT_BENCH_PASSES=idle,stream,
 #                    CMUX_MOBILE_STRESS_MOCK_SPEED=1)
@@ -36,13 +44,15 @@ top="$(git -C "$here" rev-parse --show-toplevel)"
 live="$top/scripts/ios-live/ios-live"
 die() { echo "chat-scroll-bench: $*" >&2; exit 1; }
 
-swap=1; history=200; timeout=360; extra=(); video=0
+swap=1; history=200; timeout=360; extra=(); video=0; dashboard=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-swap) swap=0; shift ;;
     --video) video=1; shift ;;
     --history) history="${2:?--history N}"; shift 2 ;;
     --timeout) timeout="${2:?--timeout SECONDS}"; shift 2 ;;
+    --dashboard) dashboard="${2:?--dashboard HOST[:PORT]}"; shift 2
+      [[ "$dashboard" =~ ^[A-Za-z0-9._-]{1,64}(:[0-9]{1,5})?$ ]] || die "--dashboard HOST[:PORT] (letters, digits, . _ -)" ;;
     --env) [[ "${2:-}" == [A-Z_]*=* ]] || die "--env KEY=VALUE"; extra+=("$2"); shift 2 ;;
     -h|--help) awk 'NR > 1 && /^set -/ {exit} NR > 1' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument $1 (--help)" ;;
@@ -138,6 +148,8 @@ envs=(
   CMUX_MOBILE_STRESS_STREAM=0
   CMUX_MOBILE_CHAT_BENCH=1
 )
+# The dashboard's collector, for this launch only (the app stores nothing; PerfDashboardSampler.launchVariable).
+[[ -z "$dashboard" ]] || envs+=("CMUX_MOBILE_PERF_DASHBOARD=$dashboard")
 envs+=(${extra[@]+"${extra[@]}"})
 find_log="find ~/$root/sims -path '*/Documents/chat-bench.log' -newer ~/$root/launch.env 2>/dev/null | head -n 1"
 cleanup() { on_host "rm -f ~/$root/launch.env" >/dev/null 2>&1 || true; }

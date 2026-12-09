@@ -15,6 +15,7 @@ export function InferenceConsentDialog({
   onClose,
   onAgreed,
   warn = false,
+  failed: failedBefore = false,
 }: {
   view: Extract<ConsentView, { show: true }>;
   port: ConsentPort;
@@ -25,11 +26,13 @@ export function InferenceConsentDialog({
   /** Settings' "Zero data retention" switch turned off: the same sheet as a warning, its buttons named for what
    *  each does ("Keep zero data retention", "Turn off and share data"), with the two modes' usage side by side. */
   warn?: boolean;
+  /** The agreement made in the app's dialog could not be recorded: the sheet opens saying so. */
+  failed?: boolean;
 }) {
   const t = useT();
   const notNow = useRef<HTMLButtonElement | null>(null);
   const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState(failedBefore);
   const agree = () => {
     if (pending) return;
     // The press's tickets are taken inside this handler, before any await (agreeToSharedData).
@@ -55,14 +58,16 @@ export function InferenceConsentDialog({
       <DialogTitle>
         {warn
           ? t("inferenceConsent.warnTitle")
-          : view.multiplier !== null
-            ? t("inferenceConsent.titleMore", { times: view.multiplier })
-            : t("inferenceConsent.title", { provider: view.provider })}
+          : view.free
+            ? t("inferenceConsent.titleFree", { provider: view.provider })
+            : view.multiplier !== null
+              ? t("inferenceConsent.titleMore", { times: view.multiplier })
+              : t("inferenceConsent.title", { provider: view.provider })}
       </DialogTitle>
       {/* The ask is one short paragraph: who may keep the data, and where it is turned off. The warning from
           Settings' switch keeps the full list, with the two modes' usage side by side. */}
       <DialogDescription>
-        {t("inferenceConsent.lead", { provider: view.provider })}
+        {t(view.free ? "inferenceConsent.leadFree" : "inferenceConsent.lead", { provider: view.provider })}
         {!warn && ` ${t("inferenceConsent.revoke")}`}
       </DialogDescription>
       {!warn && view.models.length > 0 && (

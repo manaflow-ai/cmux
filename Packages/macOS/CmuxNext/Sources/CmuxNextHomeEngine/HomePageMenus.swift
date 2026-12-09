@@ -17,8 +17,8 @@ public enum HomePageMenus {
     public static func backgroundMenu(registry: ActionRegistry) -> NSMenu {
         let menu = NSMenu()
         for (id, symbol) in composeItems {
-            // Invite to Team needs a signed-in account with a team (its reason says why not).
-            if id == "home.inviteToTeam", registry.unavailableReason(for: id) != nil { continue }
+            // Skip actions disabled by Debug Settings or missing prerequisites (e.g. Invite to Team, New Chief).
+            if registry.unavailableReason(for: id) != nil { continue }
             guard let title = registry.descriptor(for: id)?.title else { continue }
             menu.addItem(HomeMenuTarget.item(title: title, symbol: symbol) {
                 _ = registry.perform(id, invocation: ActionInvocation(origin: .user))

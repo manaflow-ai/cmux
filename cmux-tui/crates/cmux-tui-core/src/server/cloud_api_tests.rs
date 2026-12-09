@@ -197,10 +197,10 @@ fn a_classic_vm_call_is_refused_at_once_and_sends_nothing() {
 }
 
 #[test]
-fn a_run_is_the_daemons_own_and_sends_nothing_to_the_api() {
+fn a_run_is_retired_and_sends_nothing_to_the_api() {
     let (origin, seen) = fake(|_| (200, r#"{"run":{"id":"r1"},"receipt":null}"#.into()));
     let daemon = Daemon::start("runs");
-    let (code, _, details) = daemon
+    let (code, _, _) = daemon
         .send(
             "cloud.runs.wait",
             params(&origin, "owner", json!({"id": "run_nope", "timeoutMs": 1})),
@@ -208,47 +208,7 @@ fn a_run_is_the_daemons_own_and_sends_nothing_to_the_api() {
         )
         .unwrap_err();
     assert_eq!(code, "operation.failed");
-    let failure = &details["extra"]["failure"];
-    assert_eq!(failure["status"], 404);
-    assert_eq!(failure["code"], "run_not_found");
-    let (_, _, details) = daemon
-        .send(
-            "cloud.runs.create",
-            params(&origin, "owner", json!({"task": "hi", "idempotencyKey": "k", "image": "img"})),
-            Some("run-1"),
-        )
-        .unwrap_err();
-    assert_eq!(details["extra"]["failure"]["code"], "run_image_invalid");
     assert!(seen.lock().unwrap().is_empty(), "no Run call goes over HTTP");
-}
-
-/// Classic Cloud's Runs are deleted on the branch: a wait or cancel of a Run the daemon never made
-/// is `run_not_found`, and an incognito create is refused, even when an older app still sends its
-/// classic session beside the call. Nothing goes to `/api/runs`.
-#[test]
-fn no_run_call_goes_to_classic_cloud() {
-    let (origin, seen) = fake(|_| (200, r#"{"run":{"id":"r-old","status":"succeeded"}}"#.into()));
-    let daemon = Daemon::start("no-classic-runs");
-    let classic = |args: Value| {
-        let mut args = args;
-        args["classicApi"] = json!(origin);
-        args["classicTeam"] = json!("team_stack");
-        params("https://owner.invalid", "owner", args)
-    };
-    let (_, _, details) = daemon
-        .send("cloud.runs.wait", classic(json!({"id": "r-old", "timeoutMs": 1})), None)
-        .unwrap_err();
-    assert_eq!(details["extra"]["failure"]["code"], "run_not_found", "{details}");
-    let (_, _, details) = daemon
-        .send("cloud.runs.cancel", classic(json!({"id": "r-old"})), Some("no-drain-cancel"))
-        .unwrap_err();
-    assert_eq!(details["extra"]["failure"]["code"], "run_not_found", "{details}");
-    let args = json!({"task": "private", "agent": "codex", "timeoutMs": 30_000,
-        "idempotencyKey": "k-private", "incognito": true,
-        "expectedAccount": {"user_id": "u1", "team_id": "team_1"}});
-    let (_, _, details) = daemon.send("cloud.runs.create", classic(args), Some("c-1")).unwrap_err();
-    assert_eq!(details["extra"]["failure"]["code"], "run_incognito_unavailable", "{details}");
-    assert!(seen.lock().unwrap().is_empty(), "nothing went to classic Cloud");
 }
 
 #[test]
@@ -261,6 +221,39 @@ fn an_owner_read_sends_only_authorization_and_the_team() {
     assert!(seen[0].line.starts_with("GET /v1/handoffs?limit=100 "));
     assert_eq!(seen[0].header("x-cmux-team").as_deref(), Some("team_1"));
     assert_eq!(seen[0].header("x-stack-refresh-token"), None);
+}
+
+/// The app's `CloudAccountAPI` through the daemon: the route under Cloud's mount, the session in
+/// both of its headers, and a refusal answered as its status and body (the app reads it).
+#[test]
+fn an_account_route_answers_its_status_and_body_through_the_daemon() {
+    let (origin, seen) = fake(|seen| {
+        if seen.line.starts_with("PUT ") {
+            (403, r#"{"error":{"code":"inference.team_admin_required","message":"no"}}"#.into())
+        } else {
+            (200, r#"{"state":"included"}"#.into())
+        }
+    });
+    let daemon = Daemon::start("account");
+    let api = format!("{origin}/v1/cloud/v2");
+    let read = json!({"method": "GET", "path": "v1/model-route/inference"});
+    let result = daemon.send("cloud.owner.account", params(&api, "owner", read), Some("acct-1"));
+    assert_eq!(result.unwrap()["value"], json!({"status": 200, "body": r#"{"state":"included"}"#}));
+    let write = json!({"method": "PUT", "path": "v1/model-route/retention",
+        "body_json": r#"{"team_enabled":true}"#});
+    let result = daemon.send("cloud.owner.account", params(&api, "owner", write), Some("acct-2"));
+    let refused = r#"{"error":{"code":"inference.team_admin_required","message":"no"}}"#;
+    assert_eq!(result.unwrap()["value"], json!({"status": 403, "body": refused}));
+    let seen = seen.lock().unwrap();
+    assert!(seen[0].line.starts_with("GET /v1/cloud/v2/v1/model-route/inference "));
+    assert!(seen[1].line.starts_with("PUT /v1/cloud/v2/v1/model-route/retention "));
+    assert_eq!(seen[1].body, br#"{"team_enabled":true}"#);
+    for request in seen.iter() {
+        assert_eq!(request.header("authorization").as_deref(), Some("Bearer secret-access"));
+        assert_eq!(request.header("x-cmux-account-token").as_deref(), Some("secret-access"));
+        assert_eq!(request.header("x-cmux-team").as_deref(), Some("team_1"));
+        assert_eq!(request.header("x-stack-refresh-token"), None);
+    }
 }
 
 #[test]

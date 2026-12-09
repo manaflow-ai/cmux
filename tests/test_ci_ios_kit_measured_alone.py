@@ -54,8 +54,7 @@ class SourcesTest(unittest.TestCase):
     def test_every_gated_ios_only_file_gives_its_tests(self) -> None:
         for path in sorted(mod.TESTS.glob("*/**/*.swift")):
             text = path.read_text(encoding="utf-8", errors="replace")
-            first = next((line.strip() for line in text.splitlines() if line.strip()), "")
-            if mod.GATE not in text or first != "#if os(iOS)":
+            if mod.GATE not in text or not mod.ios_only(text):
                 continue
             gated = sum(1 for line in text.splitlines() if mod.GATE in line and "environment" in line)
             ids = mod.file_ids(path.relative_to(mod.TESTS).parts[0], text)
@@ -100,6 +99,14 @@ struct WholeSuiteTests {
             "T/Plain/Inner/deep()",
         ])
 
+    def test_a_comment_above_the_ios_guard_keeps_the_file_ios_only(self) -> None:
+        # AgentCardOpenGeometryTests.swift opens with a comment line above its `#if os(iOS)`: a gated test there was
+        # skipped by the main run and never selected here.
+        text = ('// These run in the iOS simulator test pass.\n#if os(iOS)\nimport Testing\n@Suite struct S {\n'
+                '    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1", "why"),\n'
+                '          arguments: [(1, 1), (3, 4)])\n    func f(a: Int, b: Int) {}\n}\n#endif\n')
+        self.assertEqual(mod.file_ids("T", text), ["T/S/f(a:b:)"])
+
     def test_a_file_that_builds_for_macos_too_is_not_this_pass(self) -> None:
         text = 'import Testing\n@Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1"))\nfunc f() {}\n'
         self.assertEqual(mod.file_ids("T", text), [])
@@ -134,6 +141,10 @@ def tree(result: str) -> dict:
 
 class RunTest(unittest.TestCase):
     def run_helper(self, result: str, *filters: str, xcodebuild_exit: int = 0) -> tuple[int, str, dict]:
+        # The fake result tree holds the scroll-in test alone: a run with no -only-testing of its own picks it, not
+        # every measured test the real tree has (each would read as not run).
+        if not any(f.startswith(mod.ONLY) for f in filters):
+            filters = (mod.ONLY + "CmuxMobileLiveTests/FeedWebEngineBoundTests", *filters)
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp) / "bin"
             bin_dir.mkdir()

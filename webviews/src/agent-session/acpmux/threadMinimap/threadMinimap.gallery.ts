@@ -151,7 +151,6 @@ export default agentPaneEntry({
   covers: [
     "agent-session/acpmux/VirtualTranscript.tsx#VirtualTranscript",
     "agent-session/acpmux/threadMinimap/ThreadMinimap.tsx#ThreadMinimap",
-    "agent-session/acpmux/threadMinimap/ScrollMap.tsx#ScrollMap",
     "agent-session/acpmux/threadMinimap/BookmarkIcon.tsx#BookmarkIcon",
     "agent-session/acpmux/threadMinimap/PreviewCard.tsx#PreviewCard",
   ],
@@ -234,12 +233,11 @@ export default agentPaneEntry({
       snapshot: chat(rows, { title: "Thread minimap first paint" }),
     },
     rest: {
-      note: "At rest mid-thread. Compact (the default, the wave): every unbookmarked tick stays a quiet 6 px and the prompts on screen are brighter; only a bookmarked prompt has a white dot. Full height: the rail spans the transcript, each prompt a longer tick and each reply a shorter one set in, at its place in the chat, under a bar for the view. Off: no minimap, the left edge empty.",
+      note: "At rest mid-thread. Compact (the default, the wave): every unbookmarked tick stays a quiet 6 px and the prompts on screen are brighter; only a bookmarked prompt has a white dot. Off: no minimap, the left edge empty.",
       snapshot: chat(rows, { title: "Thread minimap at rest" }),
       play: async (ctx) => {
         if (!ctx.document.querySelector('[data-tick="8"]')) return;
         await ctx.scroll({ selector: ".acpmux-scroll" }, 700);
-        if (ctx.document.querySelector(".acpmux-scrollmap")) return;
         await ctx.waitFor(() => ctx.document.querySelector('[data-tick="4"][aria-current="true"]'));
       },
     },
@@ -254,12 +252,11 @@ export default agentPaneEntry({
       },
     },
     "seventy-prompts": {
-      note: "Seventy prompts. Full height: all 70 prompts and their replies fit the rail, the bar a sliver near the top after scrolling 4000 px. Compact: the rail holds 70% of the window's height and scrolls the rest, with 2.5rem fades.",
+      note: "Seventy prompts. Compact: the rail holds 70% of the window's height and scrolls the rest, with 2.5rem fades.",
       snapshot: chat(long, { title: "Thread minimap, a long chat" }),
       play: async (ctx) => {
         if (!ctx.document.querySelector('[data-tick="40"]')) return;
         await ctx.scroll({ selector: ".acpmux-scroll" }, 4000);
-        if (ctx.document.querySelector(".acpmux-scrollmap")) return;
         // The rail has scrolled to keep the band in view: rows past both of its edges.
         await ctx.waitFor(() => ctx.document.querySelector(".acpmux-minimap__list[data-fade-top][data-fade-bottom]"));
       },
@@ -271,7 +268,6 @@ export default agentPaneEntry({
         if (!ctx.document.querySelector('[data-tick="40"]')) return;
         await ctx.scroll({ selector: ".acpmux-scroll" }, 4000);
         await ctx.scroll({ selector: ".acpmux-scroll" }, 1_000_000);
-        if (ctx.document.querySelector(".acpmux-scrollmap")) return;
         await ctx.waitFor(
           () =>
             !!ctx.document.querySelector('[data-tick="69"][aria-current="true"]') &&

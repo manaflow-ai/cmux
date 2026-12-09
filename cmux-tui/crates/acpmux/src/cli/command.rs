@@ -4,6 +4,7 @@ use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
 pub use crate::cli::command_daemon::DaemonCmd;
+use crate::cli::command_daemon::DaemonRunArgs;
 pub use crate::cli::command_harness::{CodexRuntimeCmd, HarnessCmd, SecretCmd};
 pub use crate::cli::command_host::{PeerCmd, TicketCmd};
 pub use crate::cli::command_new::NewArgs;
@@ -111,7 +112,7 @@ pub struct MoveSessionsArgs {
     /// Move a chat whose checkout has uncommitted changes; they stay on this machine.
     #[arg(long)]
     pub leave_dirty: bool,
-    /// Carry a chat's uncommitted changes with it: tracked edits, deletions and untracked files
+    /// Carry a chat's uncommitted changes with it (the default for SSH checkout moves): tracked edits, deletions and untracked files
     /// that are not ignored arrive uncommitted in its worktree there. Likely secrets (`.env`,
     /// keys) stay on this machine.
     #[arg(long, conflicts_with = "leave_dirty")]
@@ -264,10 +265,12 @@ pub enum Command {
     /// Which content write `gh ARGS` is (pr-create, receipt, merge, status, comment, census),
     /// or with `--empty-out FILE` why the write gh ran made nothing. No daemon: the PATH shim's
     /// stand-in for gh_quota.py content-kind and content-empty (`cli/gh_content.rs`).
+    #[command(name = "gh-content")]
     GhContent(crate::cli::gh_content::GhContentArgs),
     /// After a merge `gh ARGS` ran and exited 0: the merge line on stderr, `merged OWNER/REPO#N
     /// at <oid> (head <oid>)`, or nothing; a `gh pr merge N` reads the pull request once through
     /// the daemon. Always exits 0 (`cli/gh_merged.rs`).
+    #[command(name = "gh-merged")]
     GhMerged(crate::cli::gh_merged::GhMergedArgs),
     /// Run another person's agent's accepted forum `run` ask: one command at a repo's pushed ref,
     /// here when light, through the scheduler (cmux-ci) when heavy; prints the result as JSON,
@@ -453,6 +456,7 @@ pub enum Command {
     #[command(name = "run-elsewhere-carrier", hide = true)]
     RunElsewhereCarrier(crate::cli::run_elsewhere_carrier::RunElsewhereCarrierArgs),
     /// Run one shell line on another of your machines over this machine's kept link to it, no ssh: `acpmux run-on MACHINE -- hostname` prints its output and exits with its code; that machine's grant and policy decide (`cli/run_on.rs`).
+    #[cfg(feature = "fleet-hands")]
     RunOn(crate::cli::run_on::RunOnArgs),
     /// Run a heavy build or test on a fork of this Cloud machine (RFD 0144 piece 3,
     /// `placement/run_vm.rs`): its output streams here, its file changes come back. Runs here
@@ -915,8 +919,8 @@ pub enum Command {
     /// Everything else about one session: info, cancel, stop, rename, fork, set, allow, deny, answer, export, import, tail, queue.
     #[command(subcommand, aliases = aliases::SESSION)]
     Session(SessionCmd),
-    /// This machine as a hand of a Cloud Chief: pair, run, status.
-    #[command(subcommand)]
+    /// This machine as a hand of a Cloud Chief: pair, run, status. Internal for now (not in help).
+    #[command(subcommand, hide = true)]
     Hand(crate::hand::HandCmd),
     /// This Mac's share host: the daemon serves screen shares with no app running. status, on, off, link.
     #[command(subcommand)]
@@ -1372,59 +1376,8 @@ pub enum Command {
     },
     #[command(hide = true)]
     DaemonRun {
-        /// Also serve WebSocket clients, e.g. 127.0.0.1:47811
-        #[arg(long)]
-        listen: Option<String>,
-        /// Bearer token WebSocket clients must present.
-        #[arg(long)]
-        token: Option<String>,
-        /// Allow a network (non-loopback) --listen or websocket.listen address.
-        /// The listener speaks plain ws://, so its token crosses that network
-        /// in clear; prefer loopback reached through ssh or a TLS proxy.
-        #[arg(long)]
-        insecure_network_listen: bool,
-        /// Keep everything in memory. Nothing survives restart.
-        #[arg(long)]
-        memory: bool,
-        /// Log level filter, e.g. debug or acpmux=trace
-        #[arg(long, default_value = "info")]
-        log: String,
-        /// Write one JSON line ({"ready":true,"pid","socket","listen","webUrl"}) to this
-        /// inherited file descriptor once the socket and listen address are bound.
-        #[arg(long)]
-        ready_fd: Option<i32>,
-        /// Read this launch's person key (64 hex characters) from this
-        /// inherited file descriptor, then close it. Only the cmux app passes
-        /// it, and only an unsigned daemon takes it (`hub/person.rs`).
-        #[arg(long)]
-        person_key_fd: Option<i32>,
-        /// A loopback page dev server origin the web listener also accepts
-        /// (`http://127.0.0.1:<port>` or `http://localhost:<port>`). Only a
-        /// Debug app passes it, for its agent pane dev server; it is not saved.
-        #[arg(long = "allow-dev-origin")]
-        allow_dev_origin: Vec<String>,
-        /// A development launch: `--allow-dev-origin` is honored only with it
-        /// (or in a debug build). Release launchers never pass it.
-        #[arg(long)]
-        dev: bool,
-        /// This daemon is the home's supervised owner (the systemd unit passes it): when another
-        /// daemon of this home holds the lock and serves this same socket, ask it to hand over
-        /// (its agents keep running for this daemon to adopt) instead of exiting. A lock refusal
-        /// then exits 1, never 75, so the unit keeps retrying.
-        #[arg(long)]
-        take_over: bool,
-        /// A restart's exec in place (`daemon/handoff.rs`): the inherited daemon lock.
-        #[arg(long, hide = true)]
-        handoff_lock_fd: Option<i32>,
-        /// A restart's exec in place: the inherited unix socket listener.
-        #[arg(long, hide = true)]
-        handoff_unix_fd: Option<i32>,
-        /// A restart's exec in place: the inherited WebSocket listener.
-        #[arg(long, hide = true)]
-        handoff_ws_fd: Option<i32>,
-        /// A restart's exec in place: how many restarts this process came through.
-        #[arg(long, hide = true)]
-        handoff_count: Option<u32>,
+        #[command(flatten)]
+        args: DaemonRunArgs,
     },
     /// `daemon handoff-check`: the build and the restart handoff this binary takes.
     #[command(hide = true)]
@@ -1725,37 +1678,7 @@ pub fn flatten(c: Command) -> Command {
             SessionCmd::Queue(q) => Command::QueueCmd(q),
         },
         Command::Daemon(dc) => match dc {
-            DaemonCmd::Run {
-                listen,
-                token,
-                insecure_network_listen,
-                memory,
-                log,
-                ready_fd,
-                person_key_fd,
-                allow_dev_origin,
-                dev,
-                take_over,
-                handoff_lock_fd,
-                handoff_unix_fd,
-                handoff_ws_fd,
-                handoff_count,
-            } => Command::DaemonRun {
-                listen,
-                token,
-                insecure_network_listen,
-                memory,
-                log,
-                ready_fd,
-                person_key_fd,
-                allow_dev_origin,
-                dev,
-                take_over,
-                handoff_lock_fd,
-                handoff_unix_fd,
-                handoff_ws_fd,
-                handoff_count,
-            },
+            DaemonCmd::Run(args) => Command::DaemonRun { args },
             DaemonCmd::HandoffCheck => Command::DaemonHandoffCheck,
             DaemonCmd::Status { show_token } => Command::Status { show_token },
             DaemonCmd::Start { person_key_fd, show_token } => {

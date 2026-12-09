@@ -44,7 +44,7 @@ pub const IR_VERSION: &str = "1";
 /// Additive changes are announced by `features` and `capabilities` instead. A peer that sends no
 /// `abi` is read as 0 ([`peer_abi`]): an older build that degrades, never an error.
 /// `protocol::tests::abi_is_the_compat_files_newest_revision` keeps the two equal.
-pub const ABI: u32 = 4;
+pub const ABI: u32 = 5;
 
 /// The ABI a peer's initialize reply or hello names in `_meta.acpmux.abi`; 0 when it names none
 /// (a build from before the field), so callers degrade instead of failing.
@@ -182,7 +182,8 @@ pub fn registry() -> Vec<MethodDecl> {
     use permission::*;
     use process::*;
     use session::*;
-    vec![
+    #[allow(unused_mut)]
+    let mut decls = vec![
         // Standard ACP.
         acp_keyed::<params::InitializeParams>(method::INITIALIZE, Request),
         acp(method::AUTHENTICATE, Request),
@@ -318,7 +319,6 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_TEAM_AUDIT, Request),
         untyped(method::MUX_WORKSPACE_PURGE, Request),
         untyped(method::MUX_REVIEW_QUEUE, Request),
-        untyped(method::MUX_REVIEW_BRIEF, Request),
         untyped(method::MUX_REVIEW_VERDICT, Request),
         untyped(method::MUX_AUDIT, Request),
         untyped(method::MUX_GITHUB_ACTION, Request),
@@ -511,7 +511,6 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_COMPUTER_USE_MACHINES, Request),
         untyped(method::MUX_COMPUTER_USE_STATE, Request),
         untyped(method::MUX_MACHINE_FILES_CALL, Request),
-        untyped(crate::hands::link::METHOD, Request),
         untyped(method::MUX_MACHINE_PORTS_CALL, Request),
         untyped(method::MUX_KEYS_MINT, Request),
         untyped(method::MUX_PERSON_PROVE, Request),
@@ -776,7 +775,11 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_ADMISSION_WAITING, Notification),
         untyped(crate::hub::AdoptShown::METHOD, Notification),
         untyped(method::MUX_DISCONNECTED, ClientLocal),
-    ]
+    ];
+    // Remote hands: internal fleet tooling, never in a shipped build's protocol (`fleet-hands`).
+    #[cfg(feature = "fleet-hands")]
+    decls.push(untyped(crate::hands::link::METHOD, Request));
+    decls
 }
 
 /// The registry as the IR document: `{version, methods[], types{}}`. Each

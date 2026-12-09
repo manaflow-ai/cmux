@@ -80,7 +80,7 @@ extension WorkspaceTabsSource {
         // Hidden (UnfinishedFeature, v1): no route opens it, a stale menu option included.
         guard teams.feature.isEnabled(in: featureDefaults) else { return }
         guard let workspace, let chatsBackend, pendingTabTitle == nil else {
-            if let pending = pendingTabTitle { show("Still opening \(pending). Try again once it's open.") }
+            if let pending = pendingTabTitle { show(Self.stillOpening(pending)) }
             return
         }
         let current = selectedTabID.flatMap { workspaceTab($0) }

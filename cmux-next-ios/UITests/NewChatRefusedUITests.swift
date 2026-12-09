@@ -3,10 +3,13 @@ import XCTest
 /// A new chat the Mac refuses (I17, Aziz 2026-12-03: "I found the app hanging here"). The new chat
 /// opens at once with its composer up (+NewTabNow) and the Mac is asked for it. Before, a refusal
 /// put a card over the page that the composer and keyboard covered, and a prompt sent meanwhile
-/// waited in the queue for good: it looked hung. Aziz then asked for no card, alert or toast for a
-/// refused new tab (I37). Now nothing is drawn over the chat: what was sent comes back to the
-/// composer with the Mac's reason on the chat's line over it (as a failed start on the Mac's New
-/// Tab page keeps its draft), and Send asks the Mac again.
+/// waited in the queue for good: it looked hung. Aziz then asked for no card or alert for a refused
+/// new tab (I37). What was sent comes back to the composer (as a failed start on the Mac's New Tab
+/// page keeps its draft), and Send asks the Mac again. The Mac's reason is the chat's top toast
+/// (`agentChat.clientError`, under the top bar), not a line over the composer: #75014 moved every
+/// chat notice there (Aziz, 2026-12-04: "no reconnecting or mini-notifications should appear here in
+/// the composer bar, move everything to the top overlaying toast"), and this test kept looking for
+/// the old line until it was moved too.
 final class NewChatRefusedUITests: XCTestCase {
     static let refusal = "The Mac is busy."
     static let prompt = "fix the failing test"
@@ -49,29 +52,37 @@ final class NewChatRefusedUITests: XCTestCase {
         shot(app, "\(tag)-0-sent-while-asking")
         let sentBefore = Date().timeIntervalSince(asked)
 
-        // The refusal: the prompt comes back to the composer, with the Mac's reason over it.
-        let line = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", Self.refusal)).firstMatch
-        let refused = line.waitForExistence(timeout: 15)
-        pause(0.6)
+        // The refusal: the prompt comes back to the composer, and the Mac's reason is the top toast.
+        let toast = app.descendants(matching: .any)["agentChat.clientError"].firstMatch
+        let refused = toast.waitForExistence(timeout: 15)
+        pause(0.6) // the toast fades in: its frame shows it settled
         shot(app, "\(tag)-1-refused")
         let back = (field.value as? String) ?? ""
         let failureCard = app.descendants(matching: .any)["newTabNow.failure"]
-        // Everything that says the Mac's reason is the line itself: no toast or card says it too.
-        let lineFrame = line.frame.insetBy(dx: -2, dy: -2)
-        let elsewhere = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", Self.refusal))
-            .allElementsBoundByIndex.filter { !lineFrame.contains($0.frame) }.count
+        let toastFrame = refused ? toast.frame : .null
+        let window = app.windows.firstMatch.frame
+        // Everything that says the Mac's reason is the toast (its own text inside it): no line over
+        // the composer, card or second toast says it too.
+        let saying = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", Self.refusal))
+            .allElementsBoundByIndex
+        let inToast = saying.filter { toastFrame.insetBy(dx: -2, dy: -2).contains($0.frame) }.count
+        let elsewhere = saying.count - inToast
         let couldnt = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Couldn't open")).count
-        record("CMUX_REFUSED_CHAT \(tag) sentBeforeAnswer=\(sentBefore < 8) refusedLine=\(refused) draftBack=\(back.contains("failing")) "
-            + "card=\(failureCard.exists) alerts=\(app.alerts.count) reasonElsewhere=\(elsewhere) couldntOpen=\(couldnt) "
-            + "line=\(line.frame) field=\(field.frame)")
+        record("CMUX_REFUSED_CHAT \(tag) sentBeforeAnswer=\(sentBefore < 8) refusedToast=\(refused) draftBack=\(back.contains("failing")) "
+            + "card=\(failureCard.exists) alerts=\(app.alerts.count) reasonInToast=\(inToast) reasonElsewhere=\(elsewhere) "
+            + "couldntOpen=\(couldnt) toast=\(toastFrame) field=\(field.frame) window=\(window)")
         XCTAssertTrue(sentBefore < 8, "the prompt was sent before the Mac answered")
         XCTAssertFalse(failureCard.exists, "no card over the chat")
         XCTAssertEqual(app.alerts.count, 0, "no alert")
         XCTAssertEqual(couldnt, 0, "no \"Couldn't open\" toast")
-        XCTAssertTrue(refused, "the Mac's reason on the chat's line\n\(app.debugDescription)")
-        XCTAssertEqual(elsewhere, 0, "the reason only on the chat's line, not also in a toast")
+        XCTAssertTrue(refused, "the Mac's reason is the chat's top toast\n\(app.debugDescription)")
+        XCTAssertGreaterThan(inToast, 0, "the toast says the Mac's reason\n\(toast.debugDescription)")
+        XCTAssertEqual(elsewhere, 0, "the reason only in the top toast, not also over the composer or in a card")
         XCTAssertTrue(back.contains("failing"), "the prompt is back in the composer, not stuck in the queue: \(back)")
-        if refused, field.exists { XCTAssertLessThanOrEqual(line.frame.maxY, field.frame.minY + 1, "the line sits over the composer") }
+        if refused, field.exists {
+            XCTAssertLessThan(toastFrame.minY, window.minY + window.height / 3, "the toast sits at the top of the screen")
+            XCTAssertLessThan(toastFrame.maxY, field.frame.minY, "the toast sits above the composer, not in its dock")
+        }
 
         // Send again: the Mac is asked again and its chat takes over (the mock refuses once).
         if !focused(field), field.exists { field.tap() }

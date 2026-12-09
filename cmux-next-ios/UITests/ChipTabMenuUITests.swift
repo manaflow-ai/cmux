@@ -63,7 +63,7 @@ final class ChipTabMenuUITests: XCTestCase {
             // The chip sits in the middle of the screen once active.
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY)).tap()
             // The tab's menu, the drawer out of the chip. Every kind's menu has the tab's own rows
-            // (Command Palette…, Panes, Copy Tab ID…). The app's hidden Command Palette key has
+            // (Command Palette…, Copy Tab ID…). The app's hidden Command Palette key has
             // no size.
             let opened = waitFor(4) { self.menuRow(app) != nil }
             // The strip's trace says whether the tap ran ("menu drawer").

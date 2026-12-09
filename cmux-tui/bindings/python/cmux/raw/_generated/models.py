@@ -4591,6 +4591,7 @@ class MoveTabToSplitRequest:
     pane: Id
     edge: str
     keep_focus: Union[bool, MissingType] = field(default=MISSING)
+    pane_id: Union[str, None, MissingType] = field(default=MISSING)
     ratio: Union[float, None, MissingType] = field(default=MISSING)
     respawn: Union[SplitRespawn, None, MissingType] = field(default=MISSING)
     sizing: Union[SplitSizingPolicy, None, MissingType] = field(default=MISSING)
@@ -5592,6 +5593,7 @@ class ShutdownDaemonRequest:
     generation: str
     force: Union[bool, MissingType] = field(default=MISSING)
     end_terminals: Union[bool, MissingType] = field(default=MISSING)
+    hand_listener_to: Union[str, None, MissingType] = field(default=MISSING)
     if_idle: Union[bool, MissingType] = field(default=MISSING)
     keep_layout: Union[bool, MissingType] = field(default=MISSING)
     restart: Union[bool, None, MissingType] = field(default=MISSING)

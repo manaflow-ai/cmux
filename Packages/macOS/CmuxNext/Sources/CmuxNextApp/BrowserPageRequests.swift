@@ -50,7 +50,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
             openers.inheritsFromOpener = { [weak self] child, opener, foreground in
                 guard let services = self?.services, let tab = services.locateTab(surface: opener) else { return }
                 if foreground, let made = services.locateTab(surface: child), let pane = services.locateTab(model: made)?.1 { services.paneController(for: pane)?.state?.selection.closeRule.linkOpened(in: pane.id) } // no close opener (TabCloseSelection.linkOpened)
-                CloudFrontedChats.inheritBoundTab(child: child, openerTabID: tab.id, services: services)
+                CloudChatFocus.inheritBoundTab(child: child, openerTabID: tab.id, services: services)
                 guard services.cache.agentDrivenTabs.contains(tab.id) else { return }
                 services.cache.markAgentDriven(surface: child, session: services.cache.agentMarks.sessions[tab.id]) // its visits name its opener's session
                 if let key = services.locateTab(surface: child)?.id, services.cache.existingBrowser(key) != nil {
@@ -185,7 +185,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
         // A page's new tabs stay in its browser profile (its cookies, and the
         // store an engine-made child page already uses).
         let profile = services.cache.tabModel(key).map(services.browserProfiles.profileID(ofTab:))
-        if CloudFrontedChats.handleBoundIntent(intent, openerKey: key, page: page, services: services, place: { [weak self] url, disposition, child in
+        if CloudChatFocus.handleBoundIntent(intent, openerKey: key, page: page, services: services, place: { [weak self] url, disposition, child in
             guard let self else { return child.close() }
             if disposition == .linkPlacement { self.openOnRight(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, from: pane, opener: openerTab.surface) }
             else { self.open(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab) }
@@ -309,7 +309,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
         guard BrowserNewTabPage.isNewTabPage(page.state.url), let (key, pane) = home(of: page) else { return false }
         return pane.tabs.last?.id == key
     }
-    private func home(of page: any BrowserTab) -> (String, PaneModel)? { services.flatMap { services in services.cache.key(of: page).flatMap { key in services.locateTabOnAnyMachine(key).map { (key, $0.1) } } } } // `page`'s tab key and the pane that lists it: the one lookup of both typed-navigation rules
+    private func home(of page: any BrowserTab) -> (String, PaneModel)? { services.flatMap { services in services.cache.key(of: page).flatMap { key in services.locateTab(key).map { (key, $0.1) } } } } // `page`'s tab key and the pane that lists it: the one lookup of both typed-navigation rules
 
     /// The omnibar's modified commit (Cmd-Return, Shift-Cmd-Return,
     /// Option-Return, Shift-Return, a modified suggestion click) takes the
@@ -490,7 +490,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
     private func mount(_ tab: TabModel) {
         guard let services, tab.kind == .browser else { return }
         titleAttention.awaitsFirstTitle(tab.id)
-        _ = services.cache.browser(for: tab)
+        _ = services.cache.browser(for: tab, loadInBackground: true)
     }
 
     /// Selects the live browser tab of `pane` that ``BrowserTabMatch`` picks for `url` (#17444); never for a background open.

@@ -358,7 +358,12 @@ const WRITERS: Record<string, { module: string; files: string[] }> = {
     module: "lastNewChatPlace",
     files: ["App.tsx", "newtab/NewTabScreen.tsx", "pane/PaneComposer.tsx"],
   },
-  rememberNewChatMode: { module: "newChatMode", files: ["cloudModePick.ts", "pane/ComposerChips.tsx"] },
+  // ComposerPickers writes only a pick on the Mode chip of a started chat holding another harness's model
+  // (harnessAccess.ts `pickForkMode`): a click, for the harness that pick starts, never a chat being shown.
+  rememberNewChatMode: {
+    module: "newChatMode",
+    files: ["cloudModePick.ts", "pane/ComposerChips.tsx", "ComposerPickers.tsx"],
+  },
 };
 
 test("only New Tab picks and Where picks import New Tab's remembered-start writers", () => {

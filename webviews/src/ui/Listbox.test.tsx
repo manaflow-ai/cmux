@@ -15,7 +15,11 @@ const saved = new Map<string, unknown>();
 let dom: JSDOM | null = null;
 let root: Root | null = null;
 
-function mount(ran: string[], items = [{ id: "recent", title: "Recent file" }]) {
+function mount(
+  ran: string[],
+  items = [{ id: "recent", title: "Recent file" }],
+  renderGroupHeader?: (item: { id: string; title: string }, index: number) => string | undefined,
+) {
   dom = new JSDOM('<!doctype html><html><body><main id="root"></main></body></html>', {
     url: "http://localhost/",
   });
@@ -46,6 +50,7 @@ function mount(ran: string[], items = [{ id: "recent", title: "Recent file" }]) 
         getKey={(item) => item.id}
         textValue={(item) => item.title}
         renderItem={(item) => item.title}
+        renderGroupHeader={renderGroupHeader}
         label="Recent files"
         autoFocus={false}
         onOpen={(item) => ran.push(item.id)}
@@ -170,4 +175,47 @@ test("Vim: l opens the highlighted row", () => {
 
 test("Vim: Esc is not the list's, so it goes on to the popup that closes on it", () => {
   expect(styled("vim", ["Escape"]).last?.defaultPrevented).toBe(false);
+});
+
+test("group headers render outside options and primary press preserves focus without opening", () => {
+  const ran: string[] = [];
+  mount(ran, FILES, (_, index) => (index === 0 ? "First" : index === 2 ? "Second" : undefined));
+  const list = dom!.window.document.querySelector<HTMLElement>('[role="listbox"]')!;
+  const headers = [...list.querySelectorAll<HTMLElement>("[data-listbox-header]")];
+  expect(headers.map((header) => header.textContent)).toEqual(["First", "Second"]);
+  for (const header of headers) {
+    expect(header.closest('[role="option"]')).toBeNull();
+    expect(header.nextElementSibling?.getAttribute("role")).toBe("option");
+  }
+  const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+  act(() => {
+    headers[0]!.dispatchEvent(press);
+  });
+  expect(press.defaultPrevented).toBe(true);
+  expect(ran).toEqual([]);
+});
+
+test("hovering a section's first row does not yank scrollTop while keyboard navigation reveals the header", () => {
+  const ran: string[] = [];
+  mount(ran, FILES, (_, index) => (index === 0 ? "First" : index === 2 ? "Second" : undefined));
+  const list = dom!.window.document.querySelector<HTMLElement>('[role="listbox"]')!;
+  Object.defineProperty(list, "scrollHeight", { value: 240, configurable: true });
+  Object.defineProperty(list, "clientHeight", { value: 100, configurable: true });
+  list.scrollTop = 40;
+  const rows = [...list.querySelectorAll<HTMLElement>('[role="option"]')];
+  const headers = [...list.querySelectorAll<HTMLElement>("[data-listbox-header]")];
+  const scrolled: string[] = [];
+  for (const node of [...headers, ...rows]) {
+    node.scrollIntoView = () => scrolled.push(node.textContent ?? "");
+  }
+  act(() => {
+    rows[2]!.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+  });
+  expect(scrolled).toEqual([]);
+  expect(list.scrollTop).toBe(40);
+  act(() => {
+    list.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+  });
+  expect(list.scrollTop).toBe(0);
+  expect(scrolled).toContain("alpha");
 });

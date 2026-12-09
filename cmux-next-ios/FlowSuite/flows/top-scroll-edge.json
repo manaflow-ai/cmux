@@ -1,6 +1,6 @@
 {
   "id": "top-scroll-edge",
-  "title": "Under the top toolbar each tab shows its own system scroll edge (chat, Chief, lists, terminal, web page), a streamed page's top color frame by frame, and only the terminal's background behind a full-screen app; no drawn band",
+  "title": "Under the top toolbar each tab shows its own system scroll edge (chat, Chief, lists, terminal, web page), a streamed page's own background (one held color), and only the terminal's background behind a full-screen app; no drawn band",
   "source": ["pr:74024"],
   "kit": ["CmuxMobileBrowserStreamTests/TopColorTests"],
   "ui": ["TopScrollEdgeUITests"],

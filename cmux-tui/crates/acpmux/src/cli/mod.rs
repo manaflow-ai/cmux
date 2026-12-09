@@ -43,7 +43,6 @@ pub mod handoff;
 pub mod harness;
 pub mod harness_folder;
 pub mod harness_login;
-pub mod harness_login_cloud;
 pub mod harness_registry;
 pub mod harness_run;
 pub mod harness_secret;
@@ -125,6 +124,7 @@ pub(crate) mod resume_report;
 pub mod retry;
 pub mod run;
 pub mod run_elsewhere_carrier;
+#[cfg(feature = "fleet-hands")]
 pub mod run_on;
 pub mod search_all;
 pub(crate) mod select;

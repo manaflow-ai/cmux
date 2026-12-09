@@ -12,7 +12,7 @@ import SwiftUI
 ///   to the Workspaces tab", 2026-12-04).
 /// - `nav-route-mid-push`: a row's push of `ws-web` is still animating when the route to `ws-cmux` comes.
 /// - `nav-route-mid-pop`: Back from `ws-web` is still animating when the route to `ws-cmux` comes.
-/// - `nav-route-new-task`: New Task's one workspace (`startedTask`) opens from the Home tab.
+/// - `nav-route-new-task`: New Task's one workspace (`startedTask`) opens from the Chief tab.
 /// - `nav-route-pop-mid-push`: a row's push of `ws-web` is cut short by code emptying the path
 ///   50 ms in (a team switch's `closeTeamScreens` while a page opens), then the route to `ws-cmux`.
 /// - `nav-route-offscreen-pop`: `ws-web` open, then Home, then the Workspaces stack emptied while it
@@ -30,7 +30,7 @@ extension DemoDriver {
         let target = NotificationTarget.workspace(id: "ws-cmux", tabID: nil)
         switch name {
         case "nav-route-stall":
-            shell.tab = .home
+            shell.tab = .chief
             await pause(1.0)
             navRouteLog("stall start")
             Self.holdMainThread(1.5)
@@ -56,7 +56,7 @@ extension DemoDriver {
             navRouteLog("route while the pop animates")
             shell.open(target: target)
         case "nav-route-new-task":
-            shell.tab = .home
+            shell.tab = .chief
             await pause(1.0)
             guard let ws = shell.store.workspace(id: "ws-cmux") else { return }
             shell.startedTask([ws])
@@ -78,20 +78,20 @@ extension DemoDriver {
             await pause(1.5)
             switch name {
             case "nav-route-offscreen-pop":
-                shell.tab = .home
+                shell.tab = .chief
                 await pause(1.0)
                 navRouteLog("Workspaces emptied off screen")
                 shell.closeTeamScreens()
                 await pause(1.0)
                 shell.tab = .workspaces
             case "nav-route-offscreen-replace":
-                shell.tab = .home
+                shell.tab = .chief
                 await pause(1.0)
                 shell.open(target: target)
             default:
                 shell.open(target: .chief(conversationID: nil))
                 await pause(2.0)
-                shell.homePath = NavigationPath()
+                shell.chiefPath = NavigationPath()
                 await pause(1.0)
                 shell.tab = .workspaces
             }

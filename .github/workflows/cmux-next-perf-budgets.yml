@@ -351,7 +351,7 @@ jobs:
       deployment: false
     name: perf cron plan
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && inputs.tip_sha == '' && inputs.linux_matrix == '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     permissions:
       actions: read
       contents: read
@@ -386,7 +386,7 @@ jobs:
       # never a persistent pool runner), not cmux-linux: a pool VM runs four slots of whatever CI is queued, and run
       # 45901305500's parts there read the bench's calibration canary at 102-191 ms across measurements against 55-58 ms
       # on blacksmith-8vcpu. vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER names another label without a code change.
-      linux_runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER || 'cmux-gcp-perf-jit-x64' }} # owned-pool-unfit: a bench needs its VM to itself
+      linux_runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER || 'cmux-need-quiet-m' }} # owned-pool-unfit: a bench needs its VM to itself
     steps:
       # The branch tip with the trees of its recent commits (the cmux-tui tree key of each candidate)
       # and no blobs beyond the scripts.
@@ -623,13 +623,14 @@ jobs:
             echo "the Mac pass in flight; its result starts a new run of this workflow."; } >> "$GITHUB_STEP_SUMMARY"
 
   linux:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: perf cron part (Linux) ${{ matrix.part }}
     needs: plan
     # A tick's parts (the plan's linux_matrix), or the one long part of a run of its own (inputs.linux_matrix, with
     # linux_sha and linux_runner: the plan job is skipped there, hence !cancelled()).
     if: ${{ !cancelled() && ((inputs.linux_matrix != '' && inputs.linux_sha != '' && inputs.linux_runner != '' && inputs.tip_sha == '' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next') || (needs.plan.result == 'success' && needs.plan.outputs.action == 'part' && needs.plan.outputs.linux_matrix != '' && needs.plan.outputs.linux_matrix != '[]')) }}
     # The plan's linux_runner expression, inline: github context and vars only, so the label needs no picker job.
-    runs-on: ${{ inputs.linux_runner || (github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER || 'cmux-gcp-perf-jit-x64') }} # owned-pool-unfit: a bench needs its VM to itself
+    runs-on: ${{ inputs.linux_runner || (github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER || 'cmux-need-quiet-m') }} # owned-pool-unfit: a bench needs its VM to itself
     permissions:
       contents: read
       # The cloud-claim part lists the production Cloud journey's runs and downloads their probe.json artifacts.
@@ -672,10 +673,27 @@ jobs:
         run: bun install --frozen-lockfile
 
       # The web UI benches drive headless Chromium and WebKit (the measured commit's Playwright).
+      - name: Cache Playwright's apt packages
+        if: ${{ startsWith(matrix.part, 'web-ui') }}
+        uses: ./.github/actions/playwright-apt-cache
+        with:
+          engines: webkit
+
       - name: Install Playwright browsers
         if: ${{ startsWith(matrix.part, 'web-ui') }}
         working-directory: webviews
-        run: ./node_modules/.bin/playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
+        run: |
+          set -euo pipefail
+          # Perf runners keep the browser libraries in their image and do not grant sudo. Avoid
+          # --with-deps in that case: it needlessly enters apt and fails before the bench starts.
+          # The probe remains the source of truth for this decision.
+          missing="$($GITHUB_WORKSPACE/scripts/ci/playwright-apt-deps.sh missing webkit)"
+          if [[ -n "$missing" ]]; then
+            ./node_modules/.bin/playwright install --with-deps webkit
+          else
+            ./node_modules/.bin/playwright install webkit
+          fi
+          "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
 
       # The measured commit's own benches; the perf cron script from the branch tip judges them.
       - name: Fetch the perf cron script of the branch tip
@@ -722,7 +740,7 @@ jobs:
     name: perf cron report
     needs: [plan, measure, linux]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     permissions:
       actions: write  # read the state, start the frame-pacing bench, and start the next tick at once
       contents: read

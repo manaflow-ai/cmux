@@ -212,9 +212,11 @@ public struct ChiefControlError: Error, Sendable, Equatable, CustomStringConvert
     public var reason: String?
     public var message: String
 
+    /// The Mac's own words for anything but the states the phone names itself; an
+    /// `origin.forbidden` is the Mac's refusal, never a phone rule (T45, Aziz: "Everything
+    /// should be allowed by default.").
     public var description: String {
         switch (code, reason) {
-        case ("origin.forbidden", _): return String(localized: "This Mac does not let a phone change Chief.")
         case (_, "not_configured"?): return String(localized: "Chief isn't running on this Mac. Open Home in cmux on the Mac to start it.")
         case (_, "unavailable"?): return String(localized: "Chief isn't answering on this Mac.")
         default: return message.isEmpty ? code : message

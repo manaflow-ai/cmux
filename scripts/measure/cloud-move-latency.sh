@@ -71,7 +71,9 @@ cleanup() {
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
   [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
-  if [[ -n "$build_at" ]]; then . scripts/measure/remove-scratch.sh; measure_remove_scratch "$work"; else rm -rf "$work"; fi
+  # Always measure_remove_scratch: with build-at= the folder holds a build (read-only Go cache), and the helper
+  # is a plain rm -rf otherwise (scripts/measure/tests/build-tree-removal.test.py).
+  . "$root/scripts/measure/remove-scratch.sh"; measure_remove_scratch "$work"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
