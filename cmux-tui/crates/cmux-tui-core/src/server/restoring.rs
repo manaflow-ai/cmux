@@ -220,6 +220,8 @@ impl SessionSlot {
     /// Attach the session and serve every parked connection (an answering
     /// thread hands its connection over within `ANSWER_READ_SLICE`).
     fn attach(&self, session: ServedSession) {
+        #[cfg(unix)]
+        super::takeover::trace::mark("attached");
         let parked = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             match std::mem::replace(&mut *state, SlotState::Served(session.clone())) {

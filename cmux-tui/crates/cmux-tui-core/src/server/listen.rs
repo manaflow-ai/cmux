@@ -565,6 +565,7 @@ pub fn take_over_session_socket(
     };
     match super::takeover::receive_listener(&socket, path.is_none(), from) {
         Ok(Some((listener, side))) => {
+            super::takeover::trace::mark("listener-received");
             return Ok(BoundSocket {
                 listener,
                 file: SocketFile { path: socket, owned: true },

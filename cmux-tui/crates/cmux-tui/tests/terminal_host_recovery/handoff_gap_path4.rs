@@ -257,6 +257,32 @@ fn replace_owner(harness: &mut RecoveryHarness, n: usize) -> (u64, u64) {
     (old, new)
 }
 
+/// Per take-over, when each phase the owners reported (`takeover-phase NAME UNIX_MS` on stderr)
+/// came, in ms after the old owner's `request` (the shutdown-daemon arriving): reserve, snapshot
+/// of the reservation (`begun`), `committed`, `fd-passed`, the new owner's `listener-received`
+/// and `attached`.
+fn phases(stderr: &Path) -> serde_json::Value {
+    let text = fs::read_to_string(stderr).unwrap_or_default();
+    let mut all: Vec<serde_json::Value> = Vec::new();
+    let mut start = 0u64;
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("cmux-tui: takeover-phase ") else { continue };
+        let mut words = rest.split_whitespace();
+        let (Some(name), Some(at)) = (words.next(), words.next().and_then(|at| at.parse().ok()))
+        else {
+            continue;
+        };
+        if name == "request" {
+            start = at;
+            all.push(serde_json::json!({}));
+        }
+        if let Some(last) = all.last_mut() {
+            last[name] = serde_json::json!(at.saturating_sub(start));
+        }
+    }
+    serde_json::Value::Array(all)
+}
+
 fn wait_running(socket: &Path, terminals: &[String], n: usize) -> bool {
     let deadline = Instant::now() + test_timeout(Duration::from_secs(60));
     let mut pending: Vec<&String> = terminals.iter().collect();
@@ -384,6 +410,8 @@ fn handoff_gap_path4_across_owner_replacements_under_load() {
         "rewinds": seen.rewinds, "holes": seen.holes, "failures": seen.failures, "unrecovered": unrecovered,
         "gaps_ms": gaps, "all_running_ms": ready_ms,
     });
+    let mut result = result;
+    result["phases_ms"] = phases(&harness.dir.join("daemon.stderr"));
     println!("HANDOFF_GAP_PATH4 {result}");
     if let Some(dir) = std::env::var_os("ACPMUX_HANDOFF_GAP_OUT") {
         let dir = PathBuf::from(dir);
