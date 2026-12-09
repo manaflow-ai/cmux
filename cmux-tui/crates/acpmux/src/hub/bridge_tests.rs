@@ -126,6 +126,42 @@ fn fake_claude_answering(
     (count, got)
 }
 
+/// A stand-in for the cmux session daemon used when Claude Code has no inbox: it resolves the
+/// terminal, records each typed prompt, and appends Claude's user and answer lines to the watch.
+#[cfg(unix)]
+fn fake_terminal_daemon(socket: &std::path::Path, transcript: PathBuf) -> Arc<Mutex<Vec<Value>>> {
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let kept = sent.clone();
+    std::thread::spawn(move || {
+        for connection in listener.incoming() {
+            let Ok(mut connection) = connection else { continue };
+            let mut line = String::new();
+            std::io::BufReader::new(&mut connection).read_line(&mut line).unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            let data = match request["cmd"].as_str().unwrap() {
+                "resolve-terminal" => json!({"surface": 7}),
+                "send" => {
+                    kept.lock().unwrap().push(request.clone());
+                    let text = request["text"].as_str().unwrap();
+                    let user =
+                        json!({"type": "user", "message": {"role": "user", "content": text}});
+                    let answer = json!({"type": "assistant", "message": {"role": "assistant",
+                        "stop_reason": "end_turn", "content": [{"type": "text", "text": "PONG"}]}});
+                    let mut file =
+                        std::fs::OpenOptions::new().append(true).open(&transcript).unwrap();
+                    writeln!(file, "{user}\n{answer}").unwrap();
+                    json!({})
+                }
+                command => panic!("unexpected terminal daemon command: {command}"),
+            };
+            writeln!(connection, "{}", json!({"id": request["id"], "ok": true, "data": data}))
+                .unwrap();
+        }
+    });
+    sent
+}
+
 /// The whole loop: a prompt to a watched Claude chat goes into the app's inbox, the app's
 /// transcript line shows as that prompt (under its id, with its text, not the app's wrapper),
 /// its answer as the turn's answer, and the prompt's call answers when the turn ends.
@@ -1279,6 +1315,90 @@ async fn a_codex_chat_its_terminal_drives_takes_prompts_into_that_terminals_queu
     let err = hub.prompt_with(&session, blocks, "test", false, PromptOptions::default()).await;
     assert!(err.unwrap_err().message.contains("watch.read_only"));
     assert_eq!(added.lock().unwrap().len(), 1, "nothing more reached the terminal");
+}
+
+/// A live terminal Claude Code session without an inbox receives a chat reply through the typed
+/// terminal queue, and its watched transcript answers the bridge without taking over the chat.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_live_terminal_claude_reply_uses_the_typed_terminal_queue() {
+    crate::claude_peers::TEST_ENABLED.store(true, std::sync::atomic::Ordering::SeqCst);
+    let config = scratch("typed-terminal");
+    let transcript = config.join("sid-typed.jsonl");
+    std::fs::write(&transcript, "").unwrap();
+    let socket = config.join("cmux.sock");
+    let sent = fake_terminal_daemon(&socket, transcript.clone());
+    let pid = std::process::id();
+    let started = crate::adopt_live::pid_start_ms(pid);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    let entry = json!({"pid": pid, "sessionId": "sid-typed", "cwd": "/w", "entrypoint": "cli",
+        "startedAt": u64::try_from(now.as_millis()).unwrap()});
+    std::fs::write(config.join(format!("sessions/{pid}.json")), entry.to_string()).unwrap();
+
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let mut cfg: Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake",
+    }))
+    .unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let hub = Hub::new(cfg, Box::new(MemoryStore::default()));
+    hub.set_terminal_chat_writable(true).await;
+    let session = hub
+        .new_session(crate::hub::NewRequest { cwd: Some(config.clone()), ..Default::default() })
+        .await
+        .unwrap();
+    {
+        let mut meta = session.meta.lock().unwrap();
+        meta.agent_session_id = Some("sid-typed".into());
+        meta.watching = Some(Watching {
+            family: "claude".into(),
+            file: transcript,
+            terminal: Some(crate::store::TerminalDriver {
+                pid,
+                started,
+                store: config.clone(),
+                input: Some(crate::store::TerminalInput {
+                    socket,
+                    terminal_id: "terminal-7".into(),
+                }),
+            }),
+            ..Default::default()
+        });
+    }
+    hub.save_meta(&session);
+    hub.start_watch(&session);
+
+    let started_at = std::time::Instant::now();
+    let reply = tokio::time::timeout(
+        Duration::from_secs(5),
+        hub.prompt_with(
+            &session,
+            vec![json!({"type": "text", "text": "from the chat"})],
+            "test",
+            false,
+            PromptOptions { prompt_id: Some("p-typed-terminal".into()), ..Default::default() },
+        ),
+    )
+    .await
+    .expect("typed terminal reply within seconds")
+    .unwrap();
+
+    assert_eq!(reply["_meta"]["acpmux"]["answered"], true, "{reply}");
+    assert!(started_at.elapsed() < Duration::from_secs(5), "reply took {:?}", started_at.elapsed());
+    let sent = sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "typed once");
+    assert_eq!(sent[0]["cmd"], "send");
+    assert_eq!(sent[0]["text"], "from the chat");
+    assert_eq!(sent[0]["expect_agent"]["session"], "sid-typed");
+    assert!(session.read_meta(|m| m.watching.is_some()), "the chat stayed watched");
+    let events = hub.store.events(&session.id, 0, usize::MAX).unwrap();
+    assert!(events.iter().all(|event| event.kind != "watch_taken_over"));
+    let user = events.iter().find(|event| event.kind == "user_message").expect("the prompt shows");
+    assert_eq!(user.msg["promptId"], "p-typed-terminal");
+    assert_eq!(user.msg["text"], "from the chat");
+    assert!(events.iter().any(|event| event.kind == "agent_message_chunk"
+        && event.msg.pointer("/params/update/content/text") == Some(&json!("PONG"))));
 }
 
 /// What Claude Code writes when the provider refuses a turn on the account's rate limit
