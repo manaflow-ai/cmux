@@ -168,7 +168,8 @@ RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubun
 # no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
 # nightly-only route instead (test_nightly_trusted_routing.py).
 NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "published-build")
-PARALLEL_DECIDE_ROUTE = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+PARALLEL_DECIDE_ROUTE = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                         "github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || 'glaeda-nightly-only-m4pro' }}")
 NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
 # The macOS matrix's secret-free control jobs take the same route as the credentialed pinned ones: the reserved nightly
 # label on the first run, then decide's nightly-only minis. The matrix cells themselves (macos-matrix-vm and its
@@ -537,7 +538,7 @@ class OwnedWorkdirSteps(unittest.TestCase):
             subprocess.run(["/bin/bash", "-e", "-c", run], check=True,
                            env={"PATH": "/usr/bin:/bin", "HOME": temp, "RUNNER_NAME": runner,
                                 "RUNNER_OS": runner_os,
-                                "GITHUB_WORKSPACE": str(ws), "RUNNER_TEMP": str(tmp)})
+                                "GITHUB_WORKSPACE": str(ws), "RUNNER_TEMP": str(tmp)}, stdin=subprocess.DEVNULL)
             return {p.name for p in ws.iterdir()}, {p.name for p in tmp.iterdir()}
 
     def run_claim_gate(self, runner: str, runner_os: str, claim: str = "") -> tuple[subprocess.CompletedProcess, str]:
@@ -548,7 +549,7 @@ class OwnedWorkdirSteps(unittest.TestCase):
             if claim:
                 env["GLAEDA_JOB_CLAIM"] = claim
             result = subprocess.run(["/bin/bash", "-e", "-c", str(steps("publish-nightly")[0]["run"])],
-                                    capture_output=True, text=True, env=env)
+                                    capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
             return result, output.read_text() if output.exists() else ""
 
     def test_claim_gate_does_not_treat_a_linux_shared_path_as_owned(self) -> None:
@@ -631,7 +632,7 @@ class ToolInstallersWorkOnAMac(unittest.TestCase):
             for tool in present:
                 stub(bin_dir, tool, "exit 0")
             result = subprocess.run(["/bin/bash", str(ROOT / script)], capture_output=True, text=True,
-                                    env={"PATH": str(bin_dir), "HOME": temp})
+                                    env={"PATH": str(bin_dir), "HOME": temp}, stdin=subprocess.DEVNULL)
             return result, log.read_text() if log.exists() else ""
 
     def test_ensure_gh_installs_with_brew(self) -> None:
@@ -675,7 +676,7 @@ class ToolInstallersWorkOnAMac(unittest.TestCase):
                                 capture_output=True, text=True,
                                 env={"PATH": str(bin_dir), "HOME": str(temp), "RUNNER_TEMP": str(runner_temp),
                                      "GITHUB_PATH": str(gh_path), "GH_PIN_URL": f"https://example.invalid/{name}.tar.gz",
-                                     "GH_PIN_SHA256": sha256 if sha256 is not None else digest})
+                                     "GH_PIN_SHA256": sha256 if sha256 is not None else digest}, stdin=subprocess.DEVNULL)
         return (result, log.read_text() if log.exists() else "",
                 gh_path.read_text() if gh_path.exists() else "", runner_temp)
 

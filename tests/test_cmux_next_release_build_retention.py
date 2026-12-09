@@ -98,7 +98,7 @@ touch "$1/compiled.o"
         }
         env.update(overrides)
         result = subprocess.run(["/bin/bash", "-eu", "-c", "\n".join(lines)], cwd=self.workspace,
-                                env=env, text=True, capture_output=True)
+                                env=env, text=True, capture_output=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return Path((self.root / "path").read_text().strip()), (self.root / "mode").read_text().strip()
 

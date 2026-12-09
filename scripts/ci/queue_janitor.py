@@ -105,6 +105,10 @@ RESCUE_ACTORS = frozenset({"github-actions[bot]", "cmux-bot[bot]"})
 # Statuses a run can hold runner demand in. `pending` is a run parked behind a
 # concurrency group, which is how a label-triggered CI rerun waits.
 IN_FLIGHT_RUN_STATUSES = ("queued", "in_progress", "pending")
+# GitHub can finish a run as cancelled while one of its runner jobs remains
+# queued in the scheduler. Keep those jobs in the orphan sweep until Actions
+# settles them, otherwise a cancelled run can leave a dead label occupied.
+ORPHAN_RUN_STATUSES = IN_FLIGHT_RUN_STATUSES + ("completed",)
 QUEUED_JOB_STATUSES = frozenset({"queued", "waiting", "pending", "requested"})
 RUNNING_JOB_STATUSES = frozenset({"in_progress"})
 # Environment approval leaves a job in `waiting` without asking a runner for
@@ -1176,7 +1180,9 @@ def find_orphans(
 
     orphans: list[Orphan] = []
     for run in runs:
-        if run.get("status") not in IN_FLIGHT_RUN_STATUSES:
+        if run.get("status") not in ORPHAN_RUN_STATUSES:
+            continue
+        if run.get("status") == "completed" and run.get("conclusion") != "cancelled":
             continue
         jobs = jobs_by_run.get(run["id"]) or ()
         running = sum(1 for job in jobs if job.get("status") in RUNNING_JOB_STATUSES)

@@ -60,7 +60,7 @@ cells from recent admissions, `backtest` replays them in time order, and
 warm_model_refit.py runs both daily and proposes a drifted model as a pull
 request. The model is scripts/ci/warm-distance-model.json; refit all of it with
 
-    python3 scripts/ci/warm_distance.py collect cmux14 cmux8s-mac-mini ... > data.jsonl
+    python3 scripts/ci/warm_distance.py collect HOST1 HOST2 ... > data.jsonl
     python3 scripts/ci/warm_distance.py fit data.jsonl --out scripts/ci/warm-distance-model.json
 """
 from __future__ import annotations

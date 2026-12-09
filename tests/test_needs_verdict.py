@@ -383,7 +383,7 @@ class Summaries(unittest.TestCase):
             with self.subTest(protocol=protocol, ios=ios), tempfile.TemporaryDirectory() as tmp:
                 done = subprocess.run(["bash", "-e", "-c", body], cwd=tmp, capture_output=True, text=True,
                                       env={**os.environ, "GITHUB_STEP_SUMMARY": str(Path(tmp) / "s"),
-                                           "PROTOCOL_RESULT": protocol, "IOS_RESULT": ios})
+                                           "PROTOCOL_RESULT": protocol, "IOS_RESULT": ios}, stdin=subprocess.DEVNULL)
                 self.assertEqual(done.returncode, code, done.stdout + done.stderr)
                 self.assertEqual("::error::no verdict: " in done.stdout, code == 3)
 

@@ -105,7 +105,7 @@ def run_script(dmg_bytes: bytes, tested_digest: str, feed: dict[str, bytes]) -> 
     env = dict(os.environ, CHANNEL_DMG_PREFIX="cmux-nightly-next", NIGHTLY_BUILD="123", NIGHTLY_NEXT_R2_BUCKET="b",
                NIGHTLY_NEXT_R2_PREFIX="nightly-next/", R2_ENDPOINT="https://example.invalid", PUBLISH_TOOLING="x",
                FEED_FILES=str(tmp / "feed"), TESTED=str(tmp / "tested"), OUT=str(tmp / "out"), R2_DOWNLOAD=str(fake))
-    result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True)
+    result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     result.out = tmp / "out"  # type: ignore[attr-defined]
     return result
 

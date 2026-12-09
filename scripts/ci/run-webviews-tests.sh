@@ -15,7 +15,7 @@
 # CMUX_WEB_TEST_TIMEOUT_MS: one test's default limit (bun's own default is 5000); a test or file
 # that sets its own (setDefaultTimeout, a per-test timeout) keeps it. 30000 by default: on a fleet
 # worker that also runs GitHub runner jobs, a render-heavy jsdom test that takes 0.5 s alone took
-# 5-23 s with six files beside it (cmuxs-Mac-mini-3, step 7a7920f90018502137c79111: 110 files over
+# 5-23 s with six files beside it (a fleet mini, step 7a7920f90018502137c79111: 110 files over
 # 5 s), and each of those files passed alone on the same worker.
 # CMUX_WEB_TEST_RETRIES: files that fail run once more, one at a time, after every
 # file has run (default 60 files; 0 turns it off). A file that passes alone is reported as a retry
@@ -501,8 +501,8 @@ fi
 # No bun, no verdicts: a runner whose toolchain setup failed stops here, before any file starts, and writes no
 # CMUX_WEB_TEST_RESULTS, so the base history records nothing for it. Without this every file "failed" in a second
 # (`timeout: failed to run command 'bun'`) as a file-level red with no test name: post-merge batch 46040477174
-# attempt 2 shard 4 (hetzner-2-28, setup-bun `EACCES: mkdir '/home/runner/.bun/bin'`) wrote 628 such reds, tick
-# 46023562151 shards 6-7 (hetzner-1-13, -11) 1,032 a shard, and those reds read as real ones to the history's flake,
+# attempt 2 shard 4 (a Linux host, setup-bun `EACCES: mkdir '/home/runner/.bun/bin'`) wrote 628 such reds, tick
+# 46023562151 shards 6-7 (two more Linux hosts) 1,032 a shard, and those reds read as real ones to the history's flake,
 # known-red and held-red answers. Detector: tests/test_webviews_tests_per_file.py (no bun on PATH).
 if ! command -v bun > /dev/null 2>&1; then
   echo "::error::run-webviews-tests.sh: no bun on PATH (did Setup Bun fail on this runner?); ran none of the $count files and recorded no verdicts"

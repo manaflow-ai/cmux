@@ -157,12 +157,25 @@ def scan(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tuple[i
     def names(node: ast.AST) -> set[str]:
         return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
 
-    def in_repo(node: ast.AST, seen: frozenset[str]) -> bool:
-        # A path built from __file__ (ROOT, HERE, SCRIPT ...) names a repository file; one built from a temporary
-        # folder names a copy, which no other test imports.
-        if "__file__" in names(node):
-            return True
-        return any(in_repo(value, seen | {name}) for name in names(node) - seen for value in assigns.get(name, []))
+    repo_path_names: set[str] | None = None
+
+    def in_repo(node: ast.AST) -> bool:
+        nonlocal repo_path_names
+        if repo_path_names is None:
+            # Follow assignments backwards from __file__ so each reachable name is visited once,
+            # including when multiple assignments or cycles lead to the same path.
+            dependents: dict[str, set[str]] = collections.defaultdict(set)
+            for target, values in assigns.items():
+                for value in values:
+                    for name in names(value):
+                        dependents[name].add(target)
+            repo_path_names = {"__file__"}
+            pending = collections.deque(repo_path_names)
+            while pending:
+                for target in dependents[pending.popleft()] - repo_path_names:
+                    repo_path_names.add(target)
+                    pending.append(target)
+        return not repo_path_names.isdisjoint(names(node))
 
     def file_name(node: ast.AST, seen: frozenset[str] = frozenset()) -> str | None:
         for n in ast.walk(node):
@@ -243,7 +256,7 @@ def scan(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tuple[i
             if target is None:
                 continue
             name = file_name(target)
-            if name and in_repo(target, frozenset()) and IDENTIFIER.fullmatch(Path(name).stem):
+            if name and in_repo(target) and IDENTIFIER.fullmatch(Path(name).stem):
                 loads.append((node.lineno, called, Path(name).stem))
     return imported, loads, unread
 

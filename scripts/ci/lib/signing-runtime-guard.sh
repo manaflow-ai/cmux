@@ -23,7 +23,7 @@ cmux_signing_keychain_state_dir() {
 
 # The signing keychain's name for this job. A runner runs one job at a time,
 # so a name per runner is a name per live job: two signing jobs packed on one
-# Mac (glaeda SIGNING_PACK) never share, create over or delete each other's
+# Mac (the host runner's SIGNING_PACK) never share, create over or delete each other's
 # keychain. Run 48218940652 (2026-12-09, a signer runner): sign-live-code-variant's
 # signing-runner-claim.sh deleted nightly-next-one's build.keychain as a
 # leftover 8 s before its codesign. CMUX_SIGNING_KEYCHAIN overrides; outside a

@@ -32,7 +32,7 @@ class NewReds(unittest.TestCase):
                         results = {"_cmux_complete": False, **results}
                     path.write_text(json.dumps(results))
                 paths.append(str(path))
-            return subprocess.run([sys.executable, str(SCRIPT), *paths], capture_output=True, text=True)
+            return subprocess.run([sys.executable, str(SCRIPT), *paths], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def run_flaky(self, head, base, flaky):
         with tempfile.TemporaryDirectory() as tmp:
@@ -45,7 +45,7 @@ class NewReds(unittest.TestCase):
             if flaky is not None:
                 listed.write_text("".join(f"{name}\n" for name in flaky))
             return subprocess.run([sys.executable, str(SCRIPT), "--label", "Webview test", "--flaky", str(listed), *paths],
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_a_new_red_that_flips_on_the_base_is_a_warning(self):
         # agent-pane-suggested-tasks' sent image failed now and then on the base and passed its one
@@ -109,7 +109,7 @@ class NewReds(unittest.TestCase):
                     path.write_text(json.dumps(results))
                 paths.append(str(path))
             return subprocess.run([sys.executable, str(SCRIPT), "--label", "Webview test", *extra,
-                                   "--head-rerun", paths[2], paths[0], paths[1]], capture_output=True, text=True)
+                                   "--head-rerun", paths[2], paths[0], paths[1]], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_a_head_red_that_passes_alone_on_the_head_is_a_warning(self):
         # #27710 (run 41525196343): three gallery-frame timeouts on long head shards with no retry budget left,
@@ -164,7 +164,7 @@ class NewReds(unittest.TestCase):
                     path.write_text(json.dumps(results))
                 extra += ["--base-again", str(path)]
             mode = ["--new-files"] if new_files else ["--label", "Webview test"]
-            return subprocess.run([sys.executable, str(SCRIPT), *mode, *extra, *paths], capture_output=True, text=True)
+            return subprocess.run([sys.executable, str(SCRIPT), *mode, *extra, *paths], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_a_red_that_fails_on_another_base_replay_is_flaky_not_the_changes(self):
         # cmux#41254 (run 43006460063): the head failed the webkit stream-row overlap test twice (overlapFrames 2), the
@@ -253,11 +253,11 @@ class NewReds(unittest.TestCase):
             base.write_text(json.dumps({"test/b.test.ts": False}))
             flaky.write_text("test/c.test.ts > z\n")
             done = subprocess.run([sys.executable, str(SCRIPT), "--new-files", "--flaky", str(flaky), str(head), str(base)],
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertEqual(done.stdout.splitlines(), ["test/a.test.ts", "test/d.test.ts"])
             done = subprocess.run([sys.executable, str(SCRIPT), "--new-files", str(Path(tmp) / "none.json"), str(base)],
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual((done.returncode, done.stdout), (0, ""))
 
     def test_a_step_red_only_on_the_head_fails(self):
@@ -301,24 +301,24 @@ class NewReds(unittest.TestCase):
             base.write_text(json.dumps({f"{reached} > a": True}))
             head_path.write_text(json.dumps(head))
             marked = subprocess.run([sys.executable, str(ROOT / "scripts/ci/webviews_test_results.py"), "--mark-unreached",
-                                     str(files), str(base)], capture_output=True, text=True)
+                                     str(files), str(base)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(marked.returncode, 0, marked.stdout + marked.stderr)
             self.assertIn(f"  {cut}", marked.stdout)
             self.assertEqual(json.loads(base.read_text())["_cmux_unreached"], [cut])
             done = subprocess.run([sys.executable, str(SCRIPT), "--label", "Webview test", str(head_path), str(base)],
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
             self.assertIn(f"webview test red step (new): {reached} > a", done.stdout)
             self.assertIn(f"webview test red step (unknown): {cut} > b", done.stdout)
             self.assertIn(f"webview test red step (unknown): {cut}", done.stdout)
             self.assertNotIn(f"(new): {cut}", done.stdout)
             listed = subprocess.run([sys.executable, str(SCRIPT), "--new-files", str(head_path), str(base)],
-                                    capture_output=True, text=True)
+                                    capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(listed.stdout.splitlines(), [reached])
             # A replay that reached every file is left as it was.
             base.write_text(json.dumps({f"{reached} > a": True, cut: True}))
             subprocess.run([sys.executable, str(ROOT / "scripts/ci/webviews_test_results.py"), "--mark-unreached",
-                            str(files), str(base)], check=True, capture_output=True)
+                            str(files), str(base)], check=True, capture_output=True, stdin=subprocess.DEVNULL)
             self.assertNotIn("_cmux_unreached", json.loads(base.read_text()))
 
     def test_the_first_base_replay_never_stops_before_the_head_reds(self):
@@ -330,7 +330,7 @@ class NewReds(unittest.TestCase):
 
         def stop_at(*args):
             done = subprocess.run([sys.executable, str(ROOT / "scripts/ci/webviews_test_results.py"),
-                                   "--first-replay-stop-at", *map(str, args)], capture_output=True, text=True)
+                                   "--first-replay-stop-at", *map(str, args)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             return done.stdout.strip()
 
@@ -383,7 +383,7 @@ class RedStepsForTheBaseRerun(unittest.TestCase):
             path = Path(tmp) / "head.json"
             if head is not None:
                 path.write_text(json.dumps(head))
-            return subprocess.run([sys.executable, str(SCRIPT), "--red-steps", str(path)], capture_output=True, text=True)
+            return subprocess.run([sys.executable, str(SCRIPT), "--red-steps", str(path)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_each_red_step_once_with_its_checks_folded_in(self):
         done = self.red({"lint": False, "ok": True, "wired :: a": False, "wired :: b": False, "wired": False,
@@ -412,7 +412,7 @@ class TipAndRedStepLines(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "head.json"
             path.write_text(json.dumps(head))
-            return subprocess.run([sys.executable, str(SCRIPT), "--tip", str(path)], capture_output=True, text=True)
+            return subprocess.run([sys.executable, str(SCRIPT), "--tip", str(path)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_every_red_step_at_the_tip_fails(self):
         done = self.run_tip({"lint": False, "wired": True, "fleet": False})
@@ -477,7 +477,7 @@ class OneCheckCannotMaskAnother(unittest.TestCase):
                 path = Path(tmp) / f"{name}.json"
                 path.write_text(json.dumps(results))
                 paths.append(str(path))
-            return subprocess.run([sys.executable, str(SCRIPT), *paths], capture_output=True, text=True)
+            return subprocess.run([sys.executable, str(SCRIPT), *paths], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_every_check_runs_after_an_earlier_one_fails(self):
         head = self.results(["hosted", "fleet"])
@@ -538,7 +538,7 @@ class ANewItemInABaseRedStepIsTheChanges(unittest.TestCase):
                 if side == "base" and not base_failures:
                     run_ci_guards.failures_path(path).unlink()
                 paths.append(str(path))
-            return subprocess.run([sys.executable, str(SCRIPT), *paths], capture_output=True, text=True)
+            return subprocess.run([sys.executable, str(SCRIPT), *paths], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def outputs(self, unwired: list[str], seed: str) -> dict[str, str]:
         found = {self.WIRED: (

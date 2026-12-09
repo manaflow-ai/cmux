@@ -361,7 +361,7 @@ for line in blocks.get("build-nightly-app", "").splitlines():
         check(line.rstrip().endswith(BUILD_SHA), f"build-nightly-app cache key must use build_sha: {line.strip()}")
 
 test = ROOT / "scripts/cmux-next/tests/pin-cmux-tui-resolve-newest.test.sh"
-result = subprocess.run(["bash", str(test)], capture_output=True, text=True)
+result = subprocess.run(["bash", str(test)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 check(result.returncode == 0, f"{test.name} failed:\n{result.stdout}{result.stderr}")
 
 if failures:

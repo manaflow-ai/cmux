@@ -120,6 +120,14 @@ class WorkflowRatchet(unittest.TestCase):
         self.assertNotIn("apt-get update", text)
         self.assertIn("scripts/ci/apt-retry.sh", text)
 
+    def test_ensure_swift_updates_only_through_the_retrying_script(self) -> None:
+        # Its own bounded `apt-get update` loop never moved off a stalled archive: 5 of 9 mobile-core-linux runs on
+        # feat-cmux-next failed "could not install libcurl4-openssl-dev" in 255 s with no apt line (2026-12-09).
+        text = (ROOT / "scripts" / "ci" / "ensure-swift.sh").read_text(encoding="utf-8")
+        code = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+        self.assertFalse([line for line in code if "apt-get update" in line], "ensure-swift.sh runs its own apt-get update")
+        self.assertTrue(any('apt-retry.sh"' in line for line in code), "ensure-swift.sh does not call apt-retry.sh")
+
 
 def write_stub(directory: Path, name: str, body: str) -> None:
     path = directory / name
@@ -157,7 +165,7 @@ exit 0
             write_stub(stubs, "dpkg", "exit 0\n")  # never the host's own dpkg
             env = {**os.environ, "PATH": f"{stubs}:/usr/bin:/bin", "APT_RETRY_PAUSE_S": "0"}
             result = subprocess.run(["bash", str(SCRIPT), "-y", "python3"], env=env, text=True,
-                                    capture_output=True, check=False)
+                                    capture_output=True, check=False, stdin=subprocess.DEVNULL)
             return result.returncode, int(state.read_text()), installs.read_text()
 
     def run_rootless(self, installed: bool, *args: str) -> tuple[int, str, str]:
@@ -366,9 +374,9 @@ class PreCheckoutGitInstall(unittest.TestCase):
         for step in steps:
             loop = next(line for line in step.splitlines() if "for try in" in line)
             tries = len(re.search(r"for try in ([\d ]+);", loop).group(1).split())
-            configure = re.search(r"timeout (\d+) dpkg --configure -a", loop)
+            configure = re.search(r"timeout (\d+) (?:sudo -n )?dpkg --configure -a", loop)
             self.assertIsNotNone(configure, f"a retry must finish a dpkg run the bound cut, bounded: {loop}")
-            per_try = sum(int(n) for n in re.findall(r"timeout (\d+) apt-get", loop))
+            per_try = sum(int(n) for n in re.findall(r"timeout (\d+) (?:sudo -n )?apt-get", loop))
             between = int(configure.group(1)) + sum(int(n) for n in re.findall(r"\bsleep (\d+)", loop))
             budget = int(re.search(r"timeout-minutes: (\d+)", step).group(1)) * 60
             worst = tries * per_try + (tries - 1) * between

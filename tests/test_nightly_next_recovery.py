@@ -199,7 +199,7 @@ def check_manifest(directory: Path, **overrides):
     return subprocess.run(
         [sys.executable, str(FINDER), "check-manifest", str(path), "--run-id", "498",
          "--channel", "nightly", "--release-tag", "nightly-next", "--dmg-dir", str(directory)],
-        capture_output=True, text=True,
+        capture_output=True, text=True, stdin=subprocess.DEVNULL
     )
 
 
@@ -216,7 +216,7 @@ class CheckManifestTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         values = subprocess.run(
             ["bash", "-c", result.stdout + '\nprintf "%s|" "$BUILD" "$BUILD_SHA" "$APP_NAME" "$IMMUTABLE_NAME" "$SUBMISSION_ID"'],
-            capture_output=True, text=True, check=True,
+            capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL
         ).stdout
         self.assertEqual(
             values,
@@ -255,7 +255,7 @@ def run_select(**env: str) -> dict[str, str]:
         output = Path(temp) / "output"
         output.touch()
         full_env = dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_ENV=str(Path(temp) / "env"), **env)
-        result = subprocess.run(["bash", "-c", script], env=full_env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", script], env=full_env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         if result.returncode != 0:
             raise AssertionError(result.stderr)
         return dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
@@ -639,7 +639,7 @@ def run_recheck(build: int, next_builds: tuple, legacy_builds: tuple = (), class
             GITHUB_RUN_ATTEMPT=str(attempt),
             PUBLISH_TOOLING=str(ROOT / "scripts"),
         )
-        result = subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         result.output = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)  # type: ignore[attr-defined]
         publication = work / "published-build"
         if result.returncode == 0 and result.output.get("already_published") != "true":
@@ -842,7 +842,7 @@ def run_continue_step(notary: str) -> subprocess.CompletedProcess[str]:
             SIGN_CHANNEL="next",
             CHANNEL_RELEASE_TAG="nightly-next",
         )
-        result = subprocess.run(["bash", "-c", script], cwd=work, env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", script], cwd=work, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         result.output = (work / "output").read_text()  # type: ignore[attr-defined]
         return result
 
@@ -925,7 +925,7 @@ def run_gate(variables: dict, *, token: str = "app-token", track: str = "nightly
             NIGHTLY_KNOWN_BAD_LIST_FILE=str(work / "known-bad.json"),
         )
         (work / "known-bad.json").write_text('{"pairs": []}')
-        result = subprocess.run(["bash", "-c", gate["run"]], cwd=ROOT, env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", gate["run"]], cwd=ROOT, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         result.output = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)  # type: ignore[attr-defined]
         return result
 
@@ -1033,7 +1033,8 @@ class ShellSnippetTests(unittest.TestCase):
         self.assertEqual(len(snippets), 4, snippets)
         outputs = []
         for snippet in snippets:
-            result = subprocess.run(["bash", "-c", snippet], input=self.CANDIDATES, capture_output=True, text=True)
+            result = subprocess.run(["bash", "-c", snippet], input=self.CANDIDATES, capture_output=True, text=True,
+                                    timeout=60)
             self.assertEqual(result.returncode, 0, f"{snippet}\n{result.stderr}")
             outputs.append(result.stdout)
         self.assertIn("- run 498 build 49801\n", outputs)

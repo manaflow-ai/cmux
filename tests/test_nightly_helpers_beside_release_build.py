@@ -185,7 +185,7 @@ class WorkflowStructureTests(unittest.TestCase):
                    "HOME": str(work / "home"), "CMUX_CEF_FLEET_CACHE_PARENT": str(work / "no-fleet-cache")}
             (work / "temp").mkdir()
             started = subprocess.run(["bash", "-e", "-c", self.step(CEF)["run"]], cwd=work, env=env,
-                                     capture_output=True, text=True)
+                                     capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(started.returncode, 0, started.stderr)
             join = subprocess.run(["bash", "-e", "-c", self.step(CEF_JOIN)["run"]], cwd=work, env=env,
                                   capture_output=True, text=True, timeout=60)
@@ -405,10 +405,10 @@ class NightlyInputsTests(unittest.TestCase):
 
     def test_no_hand_off_exits_3_so_the_step_builds_here(self):
         result = subprocess.run([sys.executable, str(INPUTS), "install-web", str(self.handoff)],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
         result = subprocess.run([sys.executable, str(INPUTS), "install-notices", str(self.handoff)],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
 
     def test_notices_are_taken_only_from_this_commit(self):
@@ -452,7 +452,7 @@ class MobileHostFallbackTests(unittest.TestCase):
     def fallback(self, appcast):
         env = {**os.environ, "RUNNER_TEMP": str(self.base),
                "CMUX_MOBILE_HOST_FALLBACK_APPCAST": appcast}
-        return subprocess.run(["bash", str(FALLBACK), "arm64", str(self.out)], env=env, capture_output=True, text=True)
+        return subprocess.run(["bash", str(FALLBACK), "arm64", str(self.out)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_no_published_dmg_fails(self):
         appcast = self.base / "appcast.xml"

@@ -199,7 +199,7 @@ class VerdictTests(unittest.TestCase):
 
             def said(*extra: str) -> str:
                 return subprocess.run([sys.executable, smoke.__file__, *extra], capture_output=True, text=True,
-                                      check=True).stdout.strip()
+                                      check=True, stdin=subprocess.DEVNULL).stdout.strip()
 
             self.assertEqual(said("verdict", "--dir", tmp), smoke.CANNOT_RUN)
             self.assertEqual(said("attempt", "--dir", tmp, "--number", "2"), smoke.CANNOT_RUN)
@@ -537,7 +537,7 @@ class NothingWaitsOnTheSmokeTests(unittest.TestCase):
         self.assertIsNotNone(cells, "smoke: runs-on has a matrix value nothing resolves")
         self.assertEqual(len(cells), 1, cells)
         runs_on = cells[0]
-        self.assertTrue(runs_on.rstrip(" }").endswith("(vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26)"))
+        self.assertTrue(runs_on.rstrip(" }").endswith("vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26"))
         self.assertLess(runs_on.index("CI_SIDE_LANE_RUNNER"), runs_on.rindex("fromJSON(vars.RUNNER_POOLS).macos_26"))
         for label in re.findall(r"'(macos-[^']+)'", runs_on):
             self.assertIn(f"github.repository_owner != 'manaflow-ai' && '{label}'", runs_on)
@@ -708,9 +708,10 @@ class GateScriptTests(unittest.TestCase):
 
     def run_gate(self, plan: list[str], attempt_seconds: str = "60", stale: dict | None = None,
                  stale_folder: bool = False, summary: str = "summary.md",
-                 soak: int | None = 0) -> tuple[int, str, Path]:
+                 soak: int | None = 0, mounted: bool = False) -> tuple[int, str, Path]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            self.calls = root / "calls.log"
             ci = root / "scripts" / "ci"
             (ci / "nightly-steps").mkdir(parents=True)
             (ci / "frame-pacing").mkdir()
@@ -725,6 +726,7 @@ class GateScriptTests(unittest.TestCase):
             # refuses a call that does not ask for both arms.
             (ci / "fresh_home_launch_smoke.py").write_text(
                 "import json, os, signal, sys, time\n"
+                "open(os.environ['STUB_CALLS'], 'a').write('smoke ' + ' '.join(sys.argv[1:3]) + '\\n')\n"
                 "out = sys.argv[sys.argv.index('--out') + 1]\n"
                 "if sys.argv[sys.argv.index('--arms') + 1:][:1] != ['empty,seeded']:\n    sys.exit(2)\n"
                 "n = int(out.rsplit('-', 1)[1])\n"
@@ -801,8 +803,9 @@ class GateScriptTests(unittest.TestCase):
             # The stub acpmux soak (acpmux_soak.py) exits SOAK; None: the tooling has no soak.
             if soak is not None:
                 (ci / "acpmux_soak.py").write_text(
-                    "import sys\n"
-                    "assert sys.argv[1] == '--dmg' and '--out' in sys.argv, sys.argv\n"
+                    "import os, sys\n"
+                    "assert sys.argv[1] in ('--dmg', '--mounted-app') and '--out' in sys.argv, sys.argv\n"
+                    "open(os.environ['STUB_CALLS'], 'a').write('soak ' + ' '.join(sys.argv[1:3]) + '\\n')\n"
                     f"sys.exit({soak})\n")
             dmg = root / "app.dmg"
             dmg.write_bytes(b"dmg")
@@ -815,10 +818,17 @@ class GateScriptTests(unittest.TestCase):
                 (root / "runner" / "launch-smoke" / "attempt-1" / "report.json" / "kept").mkdir(parents=True)
             env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": str(root / "runner"), "STUB_PLAN": ",".join(plan),
                    "LAUNCH_SMOKE_ATTEMPT_SECONDS": attempt_seconds, "LAUNCH_SMOKE_KILL_GRACE": "1",
-                   "GITHUB_STEP_SUMMARY": str(root / summary)}
+                   "GITHUB_STEP_SUMMARY": str(root / summary), "STUB_CALLS": str(self.calls)}
+            if mounted:
+                # The job's one mount of this DMG (final-dmg-mount.sh): the stub names the app in it.
+                (ci / "nightly-steps" / "final-dmg-mount.sh").write_text(
+                    '[ "$1" = app ] && [ "$2" = "$STUB_DMG" ] && echo "$CMUX_FINAL_DMG_MOUNT/cmux.app"\n')
+                env.update(CMUX_FINAL_DMG_MOUNT=str(root / "mnt"), STUB_DMG=str(dmg))
             result = subprocess.run(["bash", str(ci / "nightly-steps" / GATE.name), str(dmg)], env=env,
                                     capture_output=True, text=True, timeout=60)
             cleaned = (root / "runner" / "launch-smoke" / "attempt-1" / "cleaned").exists()
+            self.call_lines = self.calls.read_text().splitlines() if self.calls.exists() else []
+            self.root = root
             self.summary = (root / summary).read_text() if (root / summary).exists() else ""
             return result.returncode, result.stdout + result.stderr, cleaned
 
@@ -981,7 +991,18 @@ class GateScriptTests(unittest.TestCase):
     def test_the_gate_asks_the_harness_for_both_homes_in_its_one_call(self) -> None:
         text = GATE.read_text()
         self.assertEqual(text.count("fresh_home_launch_smoke.py\" \\\n"), 1)  # one call: no second launch step
-        self.assertIn('--dmg "$dmg" --out "$out" --arms empty,seeded --daemon &', text)
+        self.assertIn('"${source_args[@]}" --out "$out" --arms empty,seeded --daemon &', text)
+        self.assertIn('source_args=(--dmg "$dmg")', text)
+
+    def test_the_job_s_one_mount_of_the_dmg_is_read_and_never_attached_again(self) -> None:
+        # Without a shared mount the harness and the soak attach the DMG themselves, as before.
+        self.assertEqual(self.run_gate(["pass"])[0], 0)
+        dmg = str(self.root / "app.dmg")
+        self.assertEqual(self.call_lines, [f"smoke --dmg {dmg}", f"soak --dmg {dmg}"])
+        # With one, both copy the app out of it (run 47706480801: a second attach beside the smoke's was refused).
+        self.assertEqual(self.run_gate(["crash", "pass"], mounted=True)[0], 0)
+        app = str(self.root / "mnt" / "cmux.app")
+        self.assertEqual(self.call_lines, [f"smoke --app {app}", f"smoke --app {app}", f"soak --mounted-app {app}"])
 
     def test_what_could_not_run_never_holds_the_build(self) -> None:
         status, output, _ = self.run_gate(["cannot-run"])
