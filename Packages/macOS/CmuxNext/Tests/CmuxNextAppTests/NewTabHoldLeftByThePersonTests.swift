@@ -22,6 +22,9 @@ import Testing
 /// The scene has the product's own omnibar row over the page, so the address field, its edit and its card are the
 /// product's. The row is attached by the call the pane makes when it shows an agent page's tab
 /// (`AgentPaneView.attachOmnibarRow`): the tab of this rig is a plain tab of a fixed tree, for which the pane attaches none.
+///
+/// Each expectation reads a value made before it: an expectation that names the scene prints the whole scene at a
+/// failure (the app's services and every model under them).
 @MainActor @Suite(.serialized)
 struct NewTabHoldLeftByThePersonTests {
     private actor NoHost: AgentPaneHostProviding {
@@ -47,6 +50,13 @@ struct NewTabHoldLeftByThePersonTests {
         func pageIsReadyAndFocusSettles() {
             input.acknowledge(token, in: window)
             router.focusDidSettle(controller.focus.state, in: window)
+        }
+
+        /// What comes before the address field takes the keyboard, at a click as at Focus Location: its pane gets the
+        /// focus (sent as Focus Location's own path sends it, `NewTabPage.open`). While the focus model names another
+        /// pane, a field that takes the keyboard by itself does not keep it, and no click is dispatched here.
+        func theFieldsPaneGetsTheFocus() {
+            controller.focus.send(.focusPane(pane.paneKey, source: .intent))
         }
 
         /// The address field has the keyboard: the window's first responder is its editor.
@@ -153,41 +163,54 @@ struct NewTabHoldLeftByThePersonTests {
     @Test func cmdLAfterTheNewTabKeyKeepsTheKeyboardInTheAddressField() async throws {
         try await Self.withAnOpenHold { scene in
             scene.pane.focusLocation(ActionInvocation(origin: .user))
-            try #require(scene.fieldHasKeyboard, "setup: Cmd-L did not give the address field the keyboard (first responder \(scene.has))")
+            let tookAtCmdL = scene.fieldHasKeyboard, hadAtCmdL = scene.has
+            try #require(tookAtCmdL, "setup: Cmd-L did not give the address field the keyboard (first responder \(hadAtCmdL))")
             let before = scene.bar.debugSnapshot
-            try #require(scene.bar.isEditing && before.phase != "idle", "setup: the omnibar's card is not open after Cmd-L (phase \(before.phase))")
+            let cardOpen = scene.bar.isEditing && before.phase != "idle"
+            try #require(cardOpen, "setup: the omnibar's card is not open after Cmd-L (phase \(before.phase))")
 
             scene.pageIsReadyAndFocusSettles()
 
-            let after = scene.bar.debugSnapshot
-            #expect(scene.fieldHasKeyboard, "the address field lost the keyboard to \(scene.has) when the page was ready: \(scene.input.log)")
-            #expect(scene.bar.isEditing && after.phase == before.phase, "the omnibar's card closed when the page was ready (phase \(before.phase) to \(after.phase)): \(scene.input.log)")
-            #expect(after.fieldText == before.fieldText, "the address field's text changed from \(before.fieldText) to \(after.fieldText)")
-            #expect(after.fieldSelection == before.fieldSelection, "the address field's selection changed from \(String(describing: before.fieldSelection)) to \(String(describing: after.fieldSelection))")
-            #expect(!scene.input.isHolding(in: scene.window), "a hold still waits after the person moved the keyboard: \(scene.input.log)")
-            #expect(!scene.input.log.contains { $0.hasPrefix("drained to field") }, "the hold drained to the page's field: \(scene.input.log)")
-            #expect(scene.input.log.contains { $0.hasPrefix("release: the person moved the keyboard") }, "the hold did not end as left by the person: \(scene.input.log)")
+            let after = scene.bar.debugSnapshot, log = scene.input.log, has = scene.has
+            let keeps = scene.fieldHasKeyboard, cardStays = scene.bar.isEditing && after.phase == before.phase
+            let sameText = after.fieldText == before.fieldText, sameSelection = after.fieldSelection == before.fieldSelection
+            let holds = scene.input.isHolding(in: scene.window)
+            let drained = log.contains { $0.hasPrefix("drained to field") }, left = log.contains { $0.hasPrefix("release: the person moved the keyboard") }
+            #expect(keeps, "the address field lost the keyboard to \(has) when the page was ready: \(log)")
+            #expect(cardStays, "the omnibar's card closed when the page was ready (phase \(before.phase) to \(after.phase)): \(log)")
+            #expect(sameText, "the address field's text changed from \(before.fieldText) to \(after.fieldText)")
+            #expect(sameSelection, "the address field's selection changed from \(String(describing: before.fieldSelection)) to \(String(describing: after.fieldSelection))")
+            #expect(!holds, "a hold still waits after the person moved the keyboard: \(log)")
+            #expect(!drained, "the hold drained to the page's field: \(log)")
+            #expect(left, "the hold did not end as left by the person: \(log)")
         }
     }
 
-    /// A click of the person into the address field. AppKit makes the field the first responder while the click is
-    /// dispatched, and the window's responder gate tells the hold (`ResponderMoveGate.moved(to:)`). No click is
-    /// dispatched here, so the gate of a click is made by hand around the move.
+    /// A click of the person into the address field. The field's pane gets the focus, AppKit makes the field the first
+    /// responder while the click is dispatched, and the window's responder gate tells the hold
+    /// (`ResponderMoveGate.moved(to:)`). No click is dispatched here, so the pane's focus and the gate of a click are
+    /// made by hand around the move.
     @Test func aClickIntoTheAddressFieldAfterTheNewTabKeyKeepsTheKeyboardThere() async throws {
         try await Self.withAnOpenHold { scene in
+            scene.theFieldsPaneGetsTheFocus()
+            let waits = scene.input.isHolding(in: scene.window), logAtTheFocus = scene.input.log
+            try #require(waits, "setup: the hold ended when the field's pane got the focus: \(logAtTheFocus)")
             let click = ResponderMoveGate(window: scene.window, log: nil, inInputEvent: true, focusModelApplies: false)
             scene.bar.focus()
-            try #require(scene.fieldHasKeyboard, "setup: the address field did not take the keyboard (first responder \(scene.has))")
+            let tookAtTheClick = scene.fieldHasKeyboard, hadAtTheClick = scene.has
+            try #require(tookAtTheClick, "setup: the address field did not take the keyboard (first responder \(hadAtTheClick))")
             click.moved(to: scene.window.firstResponder)
             let before = scene.bar.debugSnapshot
 
             scene.pageIsReadyAndFocusSettles()
 
-            let after = scene.bar.debugSnapshot
-            #expect(scene.fieldHasKeyboard, "the field the person clicked lost the keyboard to \(scene.has) when the page was ready: \(scene.input.log)")
-            #expect(scene.bar.isEditing && after.phase == before.phase, "the omnibar's card closed when the page was ready (phase \(before.phase) to \(after.phase)): \(scene.input.log)")
-            #expect(!scene.input.isHolding(in: scene.window), "a hold still waits after the person moved the keyboard: \(scene.input.log)")
-            #expect(!scene.input.log.contains { $0.hasPrefix("drained to field") }, "the hold drained to the page's field: \(scene.input.log)")
+            let after = scene.bar.debugSnapshot, log = scene.input.log, has = scene.has
+            let keeps = scene.fieldHasKeyboard, cardStays = scene.bar.isEditing && after.phase == before.phase
+            let holds = scene.input.isHolding(in: scene.window), drained = log.contains { $0.hasPrefix("drained to field") }
+            #expect(keeps, "the field the person clicked lost the keyboard to \(has) when the page was ready: \(log)")
+            #expect(cardStays, "the omnibar's card closed when the page was ready (phase \(before.phase) to \(after.phase)): \(log)")
+            #expect(!holds, "a hold still waits after the person moved the keyboard: \(log)")
+            #expect(!drained, "the hold drained to the page's field: \(log)")
         }
     }
 
@@ -196,19 +219,25 @@ struct NewTabHoldLeftByThePersonTests {
     @Test func aMoveThatIsNotThePersonsLeavesTheHold() async throws {
         try await Self.withAnOpenHold { scene in
             let window = scene.window
+            scene.theFieldsPaneGetsTheFocus()
             scene.bar.focus()
-            try #require(scene.fieldHasKeyboard, "setup: the address field did not take the keyboard (first responder \(scene.has))")
+            let tookAtSetup = scene.fieldHasKeyboard, hadAtSetup = scene.has
+            try #require(tookAtSetup, "setup: the address field did not take the keyboard (first responder \(hadAtSetup))")
             ResponderMoveGate(window: window, log: nil, inInputEvent: false, focusModelApplies: false).moved(to: window.firstResponder)
             ResponderMoveGate(window: window, log: nil, inInputEvent: true, focusModelApplies: true).moved(to: window.firstResponder)
             ResponderMoveGate(window: window, log: nil, inInputEvent: true, focusModelApplies: false,
                               route: FocusRoute(.system, "a test's system move")).moved(to: window.firstResponder)
             ResponderMoveGate(window: window, log: nil, inInputEvent: true, focusModelApplies: false).moved(to: scene.page.webView)
-            try #require(window.makeFirstResponder(nil) && !scene.fieldHasKeyboard, "setup: the address field kept the keyboard")
+            let gaveUp = window.makeFirstResponder(nil) && !scene.fieldHasKeyboard, waits = scene.input.isHolding(in: window), logAtSetup = scene.input.log
+            try #require(gaveUp, "setup: the address field kept the keyboard")
+            try #require(waits, "setup: the hold ended before the page's readiness: \(logAtSetup)")
 
             scene.input.acknowledge(scene.token, in: window)
 
-            #expect(window.firstResponder === scene.page.webView, "the page's field did not take the keyboard at its readiness (first responder \(scene.has)): \(scene.input.log)")
-            #expect(scene.input.log.contains { $0.hasPrefix("drained to field") }, "the hold did not drain to the page's field: \(scene.input.log)")
+            let pageHas = window.firstResponder === scene.page.webView, has = scene.has, log = scene.input.log
+            let drained = log.contains { $0.hasPrefix("drained to field") }
+            #expect(pageHas, "the page's field did not take the keyboard at its readiness (first responder \(has)): \(log)")
+            #expect(drained, "the hold did not drain to the page's field: \(log)")
         }
     }
 
@@ -218,10 +247,13 @@ struct NewTabHoldLeftByThePersonTests {
         try await Self.withAnOpenHold { scene in
             scene.input.acknowledge(scene.token, in: scene.window)
 
-            #expect(scene.window.firstResponder === scene.page.webView, "the page's field did not take the keyboard at its readiness (first responder \(scene.has)): \(scene.input.log)")
-            #expect(!scene.input.isHolding(in: scene.window), "the hold did not end at the page's readiness: \(scene.input.log)")
-            #expect(scene.input.log.contains { $0.hasPrefix("drained to field") }, "the hold did not drain to the page's field: \(scene.input.log)")
-            #expect(scene.controller.focus.state.pane == scene.pane.paneKey, "the focus model does not name the page's pane")
+            let pageHas = scene.window.firstResponder === scene.page.webView, has = scene.has, log = scene.input.log
+            let holds = scene.input.isHolding(in: scene.window), drained = log.contains { $0.hasPrefix("drained to field") }
+            let namesThePane = scene.controller.focus.state.pane == scene.pane.paneKey
+            #expect(pageHas, "the page's field did not take the keyboard at its readiness (first responder \(has)): \(log)")
+            #expect(!holds, "the hold did not end at the page's readiness: \(log)")
+            #expect(drained, "the hold did not drain to the page's field: \(log)")
+            #expect(namesThePane, "the focus model does not name the page's pane")
         }
     }
 
@@ -233,20 +265,27 @@ struct NewTabHoldLeftByThePersonTests {
         try await Self.withAnOpenHold { scene in
             let window = scene.window
             for event in [try Self.key("h", keyCode: 4, in: window), try Self.key("i", keyCode: 34, in: window)] {
-                #expect(scene.router.interceptKeyDown(event, in: window), "the hold did not take \(event.characters ?? "")")
+                let taken = scene.router.interceptKeyDown(event, in: window), typed = event.characters ?? ""
+                #expect(taken, "the hold did not take \(typed)")
             }
-            #expect(!scene.input.capture(try Self.key("l", keyCode: 37, command: true, in: window), in: window), "the hold took Cmd-L")
-            #expect(!scene.input.isHolding(in: window), "the hold kept its keys behind Cmd-L: \(scene.input.log)")
-            #expect(scene.input.log.contains { $0.hasPrefix("release: chord, keys to") }, "the typed keys did not go on before Cmd-L: \(scene.input.log)")
+            let tookCmdL = scene.input.capture(try Self.key("l", keyCode: 37, command: true, in: window), in: window)
+            let holdsBehindCmdL = scene.input.isHolding(in: window), logAtCmdL = scene.input.log
+            let wentOn = logAtCmdL.contains { $0.hasPrefix("release: chord, keys to") }
+            #expect(!tookCmdL, "the hold took Cmd-L")
+            #expect(!holdsBehindCmdL, "the hold kept its keys behind Cmd-L: \(logAtCmdL)")
+            #expect(wentOn, "the typed keys did not go on before Cmd-L: \(logAtCmdL)")
             scene.pane.focusLocation(ActionInvocation(origin: .user))
-            try #require(scene.fieldHasKeyboard, "setup: Cmd-L did not give the address field the keyboard (first responder \(scene.has))")
+            let tookAtCmdL = scene.fieldHasKeyboard, hadAtCmdL = scene.has
+            try #require(tookAtCmdL, "setup: Cmd-L did not give the address field the keyboard (first responder \(hadAtCmdL))")
             let before = scene.bar.debugSnapshot
 
             scene.pageIsReadyAndFocusSettles()
 
-            #expect(scene.fieldHasKeyboard, "the address field lost the keyboard to \(scene.has) when the page was ready: \(scene.input.log)")
-            #expect(scene.bar.isEditing, "the omnibar's card closed when the page was ready: \(scene.input.log)")
-            #expect(before.fieldText.isEmpty && scene.bar.debugSnapshot.fieldText.isEmpty, "keys typed before Cmd-L went into the address field: \(scene.bar.debugSnapshot.fieldText)")
+            let keeps = scene.fieldHasKeyboard, has = scene.has, log = scene.input.log, editing = scene.bar.isEditing
+            let text = scene.bar.debugSnapshot.fieldText, noText = before.fieldText.isEmpty && text.isEmpty
+            #expect(keeps, "the address field lost the keyboard to \(has) when the page was ready: \(log)")
+            #expect(editing, "the omnibar's card closed when the page was ready: \(log)")
+            #expect(noText, "keys typed before Cmd-L went into the address field: \(text)")
         }
     }
 }
