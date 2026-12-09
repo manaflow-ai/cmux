@@ -527,7 +527,8 @@ final class AppServices {
     /// Web links open on the computer of the program that printed them, and terminals show the ports their programs listen on (MachineLinks).
     private(set) lazy var machineLinks = MachineLinks(localhost: remoteLocalhost, chromiumUnavailable: { [weak self] in self?.cache.browserTabs.cefUnavailableReason() },
         newTabPage: { [weak self] in self.flatMap { URL(string: $0.newTabAddress(for: .init(engine: .cef))) } }, signIn: chatSignIn,
-        open: { [weak self] url, host, source, page, background, profile in (host as? PaneController).map { self?.linkOpener.openWeb(url, from: $0, sourceTab: source, background: background, adopting: page, profile: profile) == true } ?? false }, refuse: { [weak self] in self?.registry.refuse($0) }, reroute: { [weak self] in self?.cache.reroute($0, to: $1) })
+        open: { [weak self] url, host, source, page, background, profile in (host as? PaneController).map { self?.linkOpener.openWeb(url, from: $0, sourceTab: source, background: background, adopting: page, profile: profile) == true } ?? false }, refuse: { [weak self] in self?.registry.refuse($0) }, reroute: { [weak self] in self?.cache.reroute($0, to: $1) },
+        origin: { [weak self] tab, home in self?.remoteTerminals.origin(of: tab, home: home) ?? .home })
     /// Which machines run browser tabs there, and their runtimes (cx-2cob slice 2).
     private(set) lazy var machineBrowserHosts = MachineBrowserHosts(machines: machines, localhost: remoteLocalhost)
     var chromiumLikelyObservations: [Task<Void, Never>] = []

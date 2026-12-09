@@ -12,7 +12,8 @@ import Foundation
 /// (``RemoteSpaceCoordinator``: `default_session_id` + `set-profile-follows`).
 @MainActor
 final class RemoteSpaceWiring {
-    private unowned let services: AppServices
+    /// The app's services, which own this wiring for the app's life (`AppServices.remoteSpaces`).
+    private let services: AppServices
 
     init(services: AppServices) { self.services = services }
 
@@ -51,11 +52,14 @@ final class RemoteSpaceWiring {
 
     /// Set Space Computer… and Set Space Folder… (``SpaceComputerActions``).
     private(set) lazy var computers = SpaceComputerActions(registry: services.registry, coordinator: coordinator, defaults: services.roomDefaults, host: .init(
-        room: { [unowned services] in try AppActionContext(services: services).room($0) },
-        home: { [unowned services] in services.machines.local },
-        hosts: { [unowned self] in self.hosts.choices().map { ActionEnumCase(value: $0.destination, title: $0.title) } },
+        room: { [weak services] in
+            guard let services else { throw CancellationError() }
+            return try AppActionContext(services: services).room($0)
+        },
+        home: { [machines = services.machines] in machines.local },
+        hosts: { [weak self] in self?.hosts.choices().map { ActionEnumCase(value: $0.destination, title: $0.title) } ?? [] },
         destination: { [weak services] in services?.machines.sshSession($0)?.host.destination.description },
-        pickFolder: { [unowned self] in self.pickFolder(on: $0, start: $1, title: $2, chosen: $3) }))
+        pickFolder: { [weak self] in self?.pickFolder(on: $0, start: $1, title: $2, chosen: $3) ?? false }))
 
     /// The cmux picker over `daemon`'s folders: this Mac's, or a remote computer's through its daemon (`fs.list`),
     /// never over SSH from this app. False when the remote computer is offline or does not share its folders.
@@ -89,12 +93,13 @@ final class RemoteSpaceWiring {
 
     /// Which computer each Space runs on.
     private(set) lazy var coordinator = RemoteSpaceCoordinator(host: RemoteSpaceCoordinator.Host(
-        localDaemon: { [unowned services] in services.machines.local },
+        localDaemon: { [machines = services.machines] in machines.local },
         daemonForSession: { [weak services] in services?.machines.daemon(session: $0) },
         daemonForMachine: { [weak services] in services?.machines.daemon(machine: $0) },
         machineName: { [weak services] in services?.machines.machineName($0) },
         machineIDForRecord: { MachineRegistry.machineID(transport: $0.transport) },
-        connectSSH: { [unowned services] destination, offerInstall in
+        connectSSH: { [weak services] destination, offerInstall in
+            guard let services else { throw CancellationError() }
             let session = try services.ssh.connect(destination: destination, session: nil, offerInstall: offerInstall, byPerson: true)
             return RemoteSpaceCoordinator.ConnectedSSH(machineID: session.machineID, label: session.host.label, daemon: session.daemon)
         },

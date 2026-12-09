@@ -18,6 +18,9 @@ package final class MachineLinks {
     /// adopting `page` when one was made for it; false when nothing took it.
     package typealias Open = @MainActor (_ url: URL, _ host: any ChatMachineSignInHost, _ sourceTab: String?, _ page: (any BrowserTab)?,
                                          _ background: Bool, _ profile: String?) -> Bool
+    /// The computer new work beside tab `tab` of a pane homed on `home` starts on: the App's one resolver of every
+    /// create without its own target (`RemoteTerminalService.origin(of:home:)`, remote-spaces-DESIGN.md D3, S13).
+    package typealias Origin = @MainActor (_ tab: TabModel?, _ home: DaemonService) -> WorkOrigin
 
     let localhost: RemoteLocalhostService
     /// The ports terminals' programs listen on, the tabs' port marks.
@@ -27,6 +30,7 @@ package final class MachineLinks {
     private let newTabPage: @MainActor () -> URL?
     private let newPage: @MainActor (BrowserTabConfiguration) async throws -> any BrowserTab
     private let openLink: Open
+    private let origin: Origin?
     let refuse: @MainActor (String) -> Void
     /// Re-makes tab `key`'s Chromium page in the store its route names now and loads the URL there.
     let reroute: @MainActor (_ key: String, _ url: URL?) -> Void
@@ -35,13 +39,15 @@ package final class MachineLinks {
 
     package init(localhost: RemoteLocalhostService, chromiumUnavailable: @escaping @MainActor () -> String?,
                  newTabPage: @escaping @MainActor () -> URL?, signIn: ChatMachineSignInTab, open: @escaping Open,
-                 refuse: @escaping @MainActor (String) -> Void, reroute: @escaping @MainActor (String, URL?) -> Void) {
+                 refuse: @escaping @MainActor (String) -> Void, reroute: @escaping @MainActor (String, URL?) -> Void,
+                 origin: Origin? = nil) {
         self.localhost = localhost
         self.ports = TerminalPortMarks(machines: localhost.machines)
         self.chromiumUnavailable = chromiumUnavailable
         self.newTabPage = newTabPage
         self.newPage = signIn.makePage
         self.openLink = open
+        self.origin = origin
         self.refuse = refuse
         self.reroute = reroute
     }
@@ -228,19 +234,27 @@ package final class MachineLinks {
     /// opens it as before), also for a WebKit tab, which cannot reach another computer's localhost.
     package func newTab(_ url: URL?, engine: String?, source: TabModel?, holder: DaemonService, profile: BrowserProfileID,
                         adopt: @escaping @MainActor (any BrowserTab) -> Bool) -> Bool {
+        // A tab of a computer not connected gets no tab, never one of the pane's own computer instead (D3).
+        if let source, source.kind != .browser, case .notConnected(let name)? = origin?(source, holder) {
+            refuse(LinkMachineStrings.notConnected(name))
+            return true
+        }
         guard engine != CmuxNextDaemon.BrowserEngine.webkit.rawValue, let machine = newTabMachine(source: source, holder: holder) else { return false }
         makePage(url, machine: machine, profile: profile, adopt: adopt)
         return true
     }
 
     /// The computer a new browser tab made from tab `source` (the focused pane's) of `holder`'s tree takes: a
-    /// terminal's or chat's computer, or the machine a bound browser tab reaches; nil keeps the tab its tree's (the
-    /// workspace's home), which is the same computer and no other computer shows in the workspace.
+    /// terminal's or chat's computer (the App's one resolver, ``Origin``, when given), or the machine a bound browser
+    /// tab reaches; nil keeps the tab its tree's (the workspace's home), which is the same computer and no other
+    /// computer shows in the workspace.
     package func newTabMachine(source: TabModel?, holder: DaemonService) -> String? {
         guard let source else { return nil }
         let machine: String?
         if source.kind == .browser {
             machine = localhost.boundTabs[source.id]?.machine
+        } else if let origin {
+            machine = origin(source, holder).remote?.daemon.machineID
         } else {
             machine = daemon(ofProgramIn: source)?.machineID
         }

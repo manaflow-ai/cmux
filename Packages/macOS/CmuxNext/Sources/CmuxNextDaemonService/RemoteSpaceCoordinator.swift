@@ -202,7 +202,7 @@ public final class RemoteSpaceCoordinator {
         bindTasks[space] = nil
         waitTasks[space]?.cancel()
         waitTasks[space] = nil
-        pending[space] = nil
+        if pending[space] != nil { pending[space] = nil } // a quiet write would re-run every observer of `pending`
         host.localDaemon().send("update-profile") { connection in
             _ = try await connection.request(UpdateProfileRequest(profile: space, defaultSessionID: .clear))
             try await connection.clearSpaceComputer(space)
@@ -244,7 +244,7 @@ public final class RemoteSpaceCoordinator {
     public func forget(space: ProfileID) {
         bindTasks.removeValue(forKey: space)?.cancel()
         waitTasks.removeValue(forKey: space)?.cancel()
-        pending[space] = nil
+        if pending[space] != nil { pending[space] = nil }
     }
 
     // MARK: Private

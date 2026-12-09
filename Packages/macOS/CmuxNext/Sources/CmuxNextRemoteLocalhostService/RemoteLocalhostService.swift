@@ -377,12 +377,17 @@ public final class RemoteLocalhostService {
     private func client(for daemon: DaemonService) -> LoopbackForwardClient {
         let key = ObjectIdentifier(daemon)
         if let client = clients[key] { return client }
-        let client = LoopbackForwardClient(epoch: { [weak daemon] in await MainActor.run { daemon?.store.connectionEpoch ?? 0 } }) { [weak daemon] in
+        let client = LoopbackForwardClient(epoch: { [weak daemon] in await RemoteLocalhostService.connectionEpoch(of: daemon) }) { [weak daemon] in
             guard let daemon else { throw DaemonError.notConnected }
             return try await daemon.endpoint()
         }
         clients[key] = client
         return client
+    }
+
+    /// `daemon`'s connection epoch (0 once it is gone), read on the main actor by an awaited call, not a hop.
+    private static func connectionEpoch(of daemon: DaemonService?) -> Int {
+        daemon?.store.connectionEpoch ?? 0
     }
 
     /// The forwarding connection of `machine` (browser runtimes and their

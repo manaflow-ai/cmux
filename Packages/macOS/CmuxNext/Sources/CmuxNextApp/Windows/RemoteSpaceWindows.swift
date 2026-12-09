@@ -6,7 +6,8 @@ import Foundation
 /// picked a remote computer.
 @MainActor
 struct RemoteSpaceWindows {
-    unowned let windows: WindowManager
+    /// Made for one call and dropped (``RemoteSpaceWiring``'s coordinator host), so it holds the manager strongly.
+    let windows: WindowManager
 
     /// Brings a Remote Space online once its computer connects and its binding is saved: the window showing
     /// `space` takes the space's workspaces no other window showing it holds (never another space's), selects

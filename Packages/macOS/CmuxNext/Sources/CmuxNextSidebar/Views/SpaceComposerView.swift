@@ -179,12 +179,12 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
 
     /// Puts the caret in the name field (the page opens ready to type, as Arc's does).
     public func focusName() {
-        window?.makeFirstResponder(nameField)
+        FocusRoute(.person, "the person opened the Create a Space page").moveKeyboard(in: window, to: nameField)
     }
 
     /// Puts the caret in the inline SSH host field (`Add Remote Host…`).
     public func focusRemoteHost() {
-        window?.makeFirstResponder(remoteHostField)
+        FocusRoute(.person, "the person chose Add Remote Host on the Create a Space page").moveKeyboard(in: window, to: remoteHostField)
     }
 
     /// Sets the space name field when the person has not typed one yet.
@@ -255,7 +255,15 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
     private func layoutRemoteHostRow() {
         let h = remoteHostRow.bounds.height, glyphSide: CGFloat = 16
         remoteHostGlyph.frame = NSRect(x: leading, y: ((h - glyphSide) / 2).rounded(), width: glyphSide, height: glyphSide)
-        remoteHostField.font = .systemFont(ofSize: TypeScale.body, weight: .medium)
+        // The name field's font (layoutNameRow runs first) and the colors here, not in updateLayer: a display hook
+        // writes layers only, and this row shows and hides with a layout pass.
+        remoteHostField.font = nameField.font
+        performWithTheme {
+            remoteHostField.textColor = Palette.textPrimary
+            remoteHostField.placeholderAttributedString = NSAttributedString(string: Strings.spaceComposerRemoteHostPlaceholder, attributes: [
+                .foregroundColor: Palette.textTertiary, .font: remoteHostField.font ?? .systemFont(ofSize: TypeScale.body),
+            ])
+        }
         let fieldHeight = ceil(remoteHostField.intrinsicContentSize.height)
         let x = remoteHostGlyph.frame.maxX + 8
         remoteHostField.frame = NSRect(x: x, y: ((h - fieldHeight) / 2).rounded(), width: max(0, remoteHostRow.bounds.width - x - leading), height: fieldHeight)
@@ -287,10 +295,6 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
             nameField.placeholderAttributedString = NSAttributedString(string: Strings.spaceComposerNamePlaceholder, attributes: [
                 .foregroundColor: Palette.textTertiary, .font: NSFont.systemFont(ofSize: TypeScale.body, weight: .medium),
             ])
-            remoteHostField.textColor = Palette.textPrimary
-            remoteHostField.placeholderAttributedString = NSAttributedString(string: Strings.spaceComposerRemoteHostPlaceholder, attributes: [
-                .foregroundColor: Palette.textTertiary, .font: NSFont.systemFont(ofSize: TypeScale.body, weight: .medium),
-            ])
             iconDash.strokeColor = (icon == nil ? Palette.textTertiary : .clear).cgColor
             for label in [computerLabel, profileLabel, themeLabel, backgroundLabel] { label.textColor = Palette.textPrimary }
             for value in [computerValue, profileValue, themeValue, backgroundValue] { value.textColor = Palette.textSecondary }
@@ -303,6 +307,7 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
     override public func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
+        if showsRemoteHostField { needsLayout = true } // the remote host field's colors (layoutRemoteHostRow)
     }
 
     private func applyIcon() {
