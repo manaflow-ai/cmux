@@ -23,7 +23,6 @@ TTY = ("a terminal (a pty or stdin) in a short-lived tool or test: macOS poll() 
        "and the fd is a fresh, low one")
 # path: (uses it keeps, why). A new use in one of these files fails too.
 ALLOWED = {
-    "cmux-next-ios/verify/scripts/sizing_probe.py": (1, NONE),
     "cmux-tui/crates/acpmux-tui/tests/tui_terminal.py": (1, TTY),
     "cmux-tui/crates/cmux-terminal-prediction/examples/echo_traces/capture_echo.py": (2, TTY),
     "cmux-tui/scripts/smoke-attach.py": (2, TTY),

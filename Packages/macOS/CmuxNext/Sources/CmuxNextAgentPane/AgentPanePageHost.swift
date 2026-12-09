@@ -28,7 +28,7 @@ enum AgentPanePageHost {
         }
         let page = PageWebView(descriptor: .agent, root: root, testRoot: testRoot,
                                routes: routes,
-                               documentAttributes: AgentPaneTunables.documentAttributes,
+                               documentAttributes: AgentPaneTunables.pageDocument.attributes,
                                options: PageEngineOptions(fullFrameRate: renderRate != .capped,
                                                                   chromiumAgentChat: AgentPaneTunables.chromium.value),
                                // Granted video and audio, in byte ranges (`__media/`), and the

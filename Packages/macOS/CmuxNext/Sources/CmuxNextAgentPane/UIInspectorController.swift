@@ -1,5 +1,6 @@
 public import AppKit
 public import CmuxNextActions
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextSettings
 
@@ -240,7 +241,7 @@ public final class UIInspectorController {
             guard let window else { self.stop(); return }
             let image = await self.host.capture(window)
             guard self.selectionGeneration == generation else { return }
-            let png = image.flatMap { UIPointerNativePicker.crop($0, rect: element.frame, window: window) }
+            let png: Data? = if let image { await UIPointerNativePicker.crop(image, rect: element.frame, window: window) } else { nil }
             // The pick goes to a chat in the window it was made in, not the first chat of any window.
             let page = self.host.pages().first { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
             self.finish(action: action, name: "UI: \(element.title)", text: text, png: png, preferred: page)
@@ -273,7 +274,7 @@ public final class UIInspectorController {
             _ = try? await page.callPageScript("globalThis.__cmuxUiPointer?.stop?.(); return true;")
             let image = await page.pageSnapshot()
             guard self.selectionGeneration == generation else { return }
-            let png = image.flatMap { Self.cropWeb($0, value: object) }
+            let png = await image.flatMap { Self.cropWeb($0, value: object) }?.pngDataOffMain()
             self.finish(action: action, name: "UI: \(name)", text: text, png: png, preferred: page)
             self.stop()
         }
@@ -295,7 +296,8 @@ public final class UIInspectorController {
         AgentPaneDesignSelection(id: "ui-pointer-" + UUID().uuidString, name: name, text: text, png: png).push(to: target)
     }
 
-    private static func cropWeb(_ image: NSImage, value: [String: Any]) -> Data? {
+    /// The selected element cut from the page snapshot; the caller encodes it off the main thread (hang-watch 3cbda935f7).
+    private static func cropWeb(_ image: NSImage, value: [String: Any]) -> CGImage? {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil), let bounds = value["bounds"] as? [String: Any],
               let x = bounds["x"] as? NSNumber, let y = bounds["y"] as? NSNumber,
               let width = bounds["width"] as? NSNumber, let height = bounds["height"] as? NSNumber,
@@ -308,6 +310,6 @@ public final class UIInspectorController {
                           width: width.doubleValue * scaleX, height: height.doubleValue * scaleY).integral
             .intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
         guard let cut = cg.cropping(to: rect), !rect.isEmpty else { return nil }
-        return UIPointerNativePicker.png(cut)
+        return cut
     }
 }

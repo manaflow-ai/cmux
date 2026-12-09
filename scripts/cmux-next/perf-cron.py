@@ -5631,6 +5631,13 @@ def record_part(cur, part, result, run_url, t=None):
              and setup_failure(result))
     if retry:
         entry["setup_retried"] = retry[:200]  # runs once more on the same commit; a second failure ends it
+    if (not retry and entry["state"] == "failed" and result.get("timed_out") and part != "build"
+            and not is_linux_part(part) and not entry.get("cap_retried")):
+        # A Mac part cancelled at its cap runs once more on the same commit; a second timeout ends it. The first try
+        # often spent the cap on the host's cold bench build, which the second reuses: chat-snappy's step 5813fce8
+        # (2026-11-30, 1b98b229) built for its whole 1800 s, left parts_todo, and the goal row stayed stale behind
+        # the measurement's 14 other Mac parts.
+        retry = entry["cap_retried"] = "ran past its cap"
     infra = (part == "build" and entry["state"] == "failed" and not result.get("timed_out")
              and entry.get("infra_retries", 0) < BUILD_INFRA_RETRIES and build_infra_failure(result))
     if infra:

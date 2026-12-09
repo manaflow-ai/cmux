@@ -183,9 +183,13 @@ class Wiring(unittest.TestCase):
                 self.assertTrue(mint.get("continue-on-error"))
                 self.assertEqual(mint["env"]["CI_POOL_APPS"], "${{ vars.CMUX_CI_POOL_APPS }}")
                 self.assertEqual(mint["env"]["CI_POOL_KEYS"], "${{ secrets.CMUX_CI_POOL_KEYS }}")
-                self.assertEqual(mint["env"]["CI_POOL_TOKENS"],
-                                 "${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}")
-                json.loads(mint["env"]["CI_POOL_PERMISSIONS"])
+                # CI_POOL_TOKEN_1/2 are 9008/9009's own tokens and may write; 3..5 are read handouts
+                # (quota-goblin 9001/9010/9011), so only a mint that asks for reads alone takes them.
+                own = "${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}"
+                reads = own + " ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}"
+                perms = json.loads(mint["env"]["CI_POOL_PERMISSIONS"])
+                read_only = all(v == "read" for v in perms.values())
+                self.assertEqual(mint["env"]["CI_POOL_TOKENS"], reads if read_only else own)
                 token = step(workflow, job, name)["env"]["GH_TOKEN"]
                 self.assertTrue(token.startswith("${{ env.CI_POOL_GH_TOKEN ||"), token)
                 self.assertTrue(token.endswith("github.token }}"), token)

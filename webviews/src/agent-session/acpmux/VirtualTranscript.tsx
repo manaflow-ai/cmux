@@ -232,7 +232,7 @@ import { thumbMotion } from "./conversation/thumbMotion.experiment";
 import { editableTarget, wheelScrollsDown } from "./conversation/wheelChain";
 import { heightLeftAbove, type NewerReserve, newerReserve, rowsReplaced } from "./conversation/newerReserve";
 import { OlderAhead } from "./conversation/olderAhead";
-import { type OlderReserve, olderReserve } from "./conversation/olderReserve";
+import { type OlderReserve, olderReserve, roomWithLeftAbove } from "./conversation/olderReserve";
 import {
   floorEnd,
   HELD_ROOM_QUIET_MS,
@@ -3952,13 +3952,7 @@ function TranscriptView({
     if (last && last.sessionId === sessionId && canLoadNewer && rowsReplaced(last.rows, rows))
       nextOlderRoom = undefined;
     else if (leftAbove > 0 && nextOlderRoom)
-      nextOlderRoom = {
-        ...nextOlderRoom,
-        room: nextOlderRoom.room + leftAbove,
-        end: nextOlderRoom.end + leftAbove,
-        height: nextOlderRoom.height,
-        unseeded: undefined,
-      };
+      nextOlderRoom = roomWithLeftAbove(nextOlderRoom, leftAbove, placed.totalHeight - placedOrigin);
     // Gone until a page lands above the first row (a new first row), then re-estimated from that page's rows.
     const gone =
       canLoadOlder && roomGone && roomGone.sessionId === sessionId && rows[0]?.id === roomGone.firstId

@@ -31,7 +31,7 @@ public struct DaemonChurnFixture {
         }
     }
 
-    private static func identity(_ index: Int) -> DaemonIdentity? {
+    private nonisolated static func identity(_ index: Int) -> DaemonIdentity? {
         try? JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-churn-\#(index)","generation":"g1"}"#.utf8))
     }
 }

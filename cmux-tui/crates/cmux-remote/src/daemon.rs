@@ -29,8 +29,8 @@ use tokio::time::Instant;
 
 use crate::connection::{ConnectionError, LinkRejected, send_link_ready, send_link_rejection};
 use crate::crypto::{
-    AcceptedSecureLink, AuthKind, ConnectionAttemptId, CryptoError, ServiceAuthority,
-    authorize_secure_link, verify_secure_link,
+    AcceptedSecureLink, AuthKind, ConnectionAttemptId, CryptoError, HandshakeRefusal,
+    ServiceAuthority, authorize_secure_link, refusal::refuse_handshake, verify_secure_link,
 };
 pub use crate::crypto::{
     InboundAuthEvidence, NetworkPeer, VerifiedKernelPeer, VerifiedSshPrincipal,
@@ -922,7 +922,14 @@ impl RemoteDaemon {
 
     pub async fn accept(self: &Arc<Self>, inbound: InboundLink) -> Result<(), DaemonError> {
         let (raw, evidence) = inbound.into_parts();
-        let permit = self.handshakes.try_acquire().map_err(|_| DaemonError::HandshakeBusy)?;
+        let Ok(permit) = self.handshakes.try_acquire() else {
+            // Say so rather than drop the link: the client then retries on a named, retryable
+            // refusal instead of "link closed during handshake". No drain: under a handshake
+            // flood this link must not hold a task for longer than one send.
+            let refusal = HandshakeRefusal::retryable(DaemonError::HandshakeBusy.to_string());
+            refuse_handshake(raw, &refusal, &refusal.reason, false).await;
+            return Err(DaemonError::HandshakeBusy);
+        };
         let verified = tokio::time::timeout(
             PREAUTH_HANDSHAKE_TIMEOUT,
             verify_secure_link(raw, &self.auth.identity(), &*self.auth, evidence),

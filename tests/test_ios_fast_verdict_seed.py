@@ -44,7 +44,9 @@ class IosFastVerdictSeed(unittest.TestCase):
         self.assertNotIn("pull_request", on)
         job = self.seed["jobs"]["seed"]
         self.assertFalse(job["concurrency"]["cancel-in-progress"])
-        self.assertIn("'blacksmith-6vcpu-macos-26'", job["runs-on"])  # the pool the verdict overflows to
+        # The pool the verdict overflows to: #68244 retired the blacksmith-6vcpu-macos-26 label, and the seed reads the
+        # macos_26 pool from vars.RUNNER_POOLS (#64547) like every hosted macOS 26 job.
+        self.assertIn("fromJSON(vars.RUNNER_POOLS).macos_26", job["runs-on"])
         save = by_name(self.seed_steps, "Save the seed")
         self.assertIn("refs/heads/feat-cmux-next", save["if"])
         self.assertEqual(save["with"]["backend"], "r2")
@@ -84,6 +86,28 @@ class IosFastVerdictSeed(unittest.TestCase):
         for run in (by_name(self.seed_steps, "Mark the restored CmuxMobileLinkFFI.xcframework as this job's copy")["run"],
                     by_name(self.fast, "Replay the seed's input times")["run"]):
             self.assertIn("touch -h -t 202601010000", run)
+
+    def test_the_due_job_waits_for_this_commits_ffi_before_a_mac_is_held(self):
+        # Seed run 46551785871 required the FFI at 01:17:32Z; ios-link-ffi-cache-seed.yml, building it from the same
+        # push, put it in R2 at 01:18:29Z. The Linux due job now waits for the R2 copy under the seed's key, and a
+        # copy still missing at its bound makes the run not due (green) instead of a red seed.
+        due = self.seed["jobs"]["due"]
+        wait = by_name(due["steps"], "Wait for this commit's CmuxMobileLinkFFI.xcframework in R2")
+        self.assertEqual(wait["id"], "ffi")
+        self.assertIn("steps.due.outputs.due == 'true'", wait["if"])
+        self.assertIn("python3 scripts/ci/ios_link_ffi_key.py", wait["run"])
+        self.assertIn('key="cmux-next-ios-link-ffi-xcf-fleet-v1-${inputs}"', wait["run"])
+        self.assertIn("/v1/any/objects/${key}.${ext}", wait["run"])
+        self.assertIn("ready=false", wait["run"])
+        self.assertIn("steps.ffi.outputs.ready == 'false'", due["outputs"]["due"])
+        sparse = due["steps"][0]["with"]["sparse-checkout"]
+        self.assertIn("scripts/ci/ios_link_ffi_key.py", sparse)
+        # The seed restores the same key the wait looked for.
+        key_step = by_name(self.seed_steps, "Key")
+        self.assertIn('fleet_key=cmux-next-ios-link-ffi-xcf-fleet-v1-${inputs}', key_step["run"])
+        r2 = by_name(self.seed_steps, "Restore the fleet-built CmuxMobileLinkFFI.xcframework from R2")
+        self.assertEqual(r2["env"]["CI_CACHE_R2_NAMESPACE"], "any")
+        self.assertGreaterEqual(due["timeout-minutes"], 30)
 
     def test_the_reader_is_hosted_only_and_ordered(self):
         names = [s.get("name") for s in self.fast]

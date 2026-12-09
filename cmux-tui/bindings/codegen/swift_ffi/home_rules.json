@@ -153,5 +153,13 @@
       "swift": "HomeRules.WatchdogReply",
       "access": "internal"
     }
+  },
+  "codable": {
+    "chief_home::records::Record": {
+      "swift": "HomeChiefRecord"
+    },
+    "compose::directory_flow::Invited": {
+      "swift": "HomeChannelCreation.Invited"
+    }
   }
 }

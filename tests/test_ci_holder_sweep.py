@@ -81,5 +81,73 @@ class SweepDeadHolders(unittest.TestCase):
             self.assertFalse(webviews.parent.parent.exists())
 
 
+class CiScratch(unittest.TestCase):
+    def repo(self, tmp):
+        repo = Path(tmp) / "repo"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        return repo
+
+    def test_scratch_is_in_the_git_common_dir_not_tmpdir(self):
+        scratch = load("ci_scratch")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, clear=False):
+            os.environ.pop("CMUX_CI_SCRATCH", None)
+            os.environ.pop("GITHUB_ACTIONS", None)
+            repo = self.repo(tmp)
+            root = scratch.scratch_root(repo)
+            self.assertEqual(root, (repo / ".git" / scratch.SCRATCH_DIRNAME).resolve())
+            holder = scratch.make_holder("ci-receipt-", repo)
+            self.assertEqual(holder.parent, root)
+            self.assertEqual((holder / ".owner-pid").read_text(), str(os.getpid()))
+
+    def test_env_names_the_scratch_and_actions_keeps_tmpdir(self):
+        scratch = load("ci_scratch")
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"CMUX_CI_SCRATCH": str(Path(tmp) / "named")}):
+                self.assertEqual(scratch.scratch_root(), Path(tmp) / "named")
+            env = {"GITHUB_ACTIONS": "true"}
+            with mock.patch.dict(os.environ, env), mock.patch.object(tempfile, "tempdir", tmp):
+                os.environ.pop("CMUX_CI_SCRATCH", None)
+                self.assertEqual(scratch.scratch_root(), Path(tmp))
+
+    def test_sweep_reaches_another_sessions_dead_holder_in_the_shared_scratch(self):
+        scratch = load("ci_scratch")
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other_tmp, \
+                mock.patch.object(tempfile, "tempdir", other_tmp):
+            repo = self.repo(tmp)
+            with mock.patch.dict(os.environ, clear=False):
+                os.environ.pop("CMUX_CI_SCRATCH", None)
+                os.environ.pop("GITHUB_ACTIONS", None)
+                root = scratch.scratch_root(repo)
+                dead = root / "ci-receipt-dead"
+                (dead / "merge").mkdir(parents=True)
+                (dead / ".owner-pid").write_text(str(dead_pid()))
+                live = root / "ci-receipt-live"
+                live.mkdir()
+                (live / ".owner-pid").write_text(str(os.getpid()))
+                self.assertEqual(scratch.sweep("ci-receipt-", repo), 1)
+                self.assertFalse(dead.exists())
+                self.assertTrue(live.exists())
+
+    def test_sigterm_runs_the_finally_blocks(self):
+        code = (
+            "import sys, os, time, signal\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "import ci_scratch\n"
+            "ci_scratch.term_runs_cleanup()\n"
+            "try:\n"
+            "    print('ready', flush=True); time.sleep(30)\n"
+            "finally:\n"
+            "    open(sys.argv[2], 'w').write('cleaned')\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            mark = Path(tmp) / "mark"
+            child = subprocess.Popen([sys.executable, "-c", code, str(SOURCE / "scripts" / "ci"), str(mark)],
+                                     stdout=subprocess.PIPE, text=True)
+            child.stdout.readline()
+            child.terminate()
+            child.wait(timeout=20)
+            self.assertEqual(mark.read_text(), "cleaned")
+            self.assertEqual(child.returncode, 143)
+
+
 if __name__ == "__main__":
     unittest.main()

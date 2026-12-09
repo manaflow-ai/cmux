@@ -29,6 +29,19 @@ struct CloudSetupTests {
         })
     }
 
+    /// A Cloud Claude start goes on the machine's own login (`.claudeMachineLogin`, the app's `.own` start) only when that
+    /// machine's live sign-in check passed: no live login, no `.own`, so no launch without a model route (2026-11-29).
+    @Test func onlyALiveClaudeLoginChoosesTheMachineLogin() async {
+        let setup = CloudSetup(read: { .init(personal: [], organization: []) })
+        #expect(await setup.launchReadiness(harness: "claude", model: nil, readyClaude: true).choice == .claudeMachineLogin)
+        #expect(await setup.launchReadiness(harness: "claude", model: nil, readyClaude: false).choice != .claudeMachineLogin)
+        setup.claudeMachines = { [CloudMachine(id: "vm_1")] }
+        setup.readClaudeMachineLogin = { _ in false }
+        #expect(await setup.readyClaudeMachines(machine: "vm_1").isEmpty)
+        setup.readClaudeMachineLogin = { _ in true }
+        #expect(await setup.readyClaudeMachines(machine: "vm_1") == ["vm_1"])
+    }
+
     @Test func onlyLiveOwnerLoginsInTheSelectedEnvironmentAreReady() async {
         let setup = CloudSetup(read: { .init(personal: [], organization: []) })
         var wrong = CloudMachine(id: "wrong")

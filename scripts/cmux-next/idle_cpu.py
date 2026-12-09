@@ -690,6 +690,72 @@ def rows_of(procs: dict, spans: list) -> list[dict]:
     return rows
 
 
+def listening_sockets(lsof_out: str) -> list[str]:
+    """The unix socket paths in `lsof -F n` output (a connected end shows as `->0x...`, not a path)."""
+    return [line[1:] for line in lsof_out.splitlines() if line.startswith("n/")]
+
+
+def lsof_sockets(pid: int) -> list[str]:
+    try:
+        out = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-F", "n"], capture_output=True, text=True,
+                             timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return listening_sockets(out)
+
+
+def ask_socket(path: str, method: str, params: dict, timeout: float = 30) -> dict:
+    """One JSON-RPC request on a daemon's unix socket, its reply's `result` (or {"error": ...})."""
+    import socket as socketlib
+    try:
+        with socketlib.socket(socketlib.AF_UNIX, socketlib.SOCK_STREAM) as conn:
+            conn.settimeout(timeout)
+            conn.connect(path)
+            conn.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}) + "\n").encode())
+            data = b""
+            while True:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+                for line in data.split(b"\n")[:-1]:
+                    try:
+                        reply = json.loads(line)
+                    except ValueError:
+                        continue
+                    if reply.get("id") == 1:
+                        return reply["result"] if "result" in reply else {"error": reply.get("error")}
+    except OSError as error:
+        return {"error": f"{path}: {error}"}
+    return {"error": f"{path}: closed with no reply"}
+
+
+def daemon_callers(rows: list[dict], minutes: float, ask=ask_socket) -> list[dict]:
+    """Who asked each acpmux daemon that woke for what over the measured time (`_acpmux/callers` on that daemon's
+    own socket): an idle daemon that wakes because a client asks (both of an idle app's daemons woke in a burst
+    every 30 s, cmux20-bench 2026-12-01) is named by its callers, which no thread trace of the daemon shows."""
+    since = int(math.ceil(minutes * 60)) + 60
+    out = []
+    for row in rows:
+        if row.get("kind") != "acpmux-daemon" or not (row.get("wakeups_per_s") or 0) > 0:
+            continue
+        entry: dict = {"pid": row["pid"]}
+        sockets = lsof_sockets(row["pid"])
+        errors = []
+        for path in sockets:
+            got = ask(path, "_acpmux/callers", {"sinceSecs": since, "top": 30, "by": "requests"})
+            if "error" in got:
+                errors.append(str(got["error"])[:200])
+                continue
+            entry["callers"] = got
+            entry["socket"] = path
+            break
+        if "callers" not in entry:
+            entry["error"] = {"sockets": sockets, "errors": errors}
+        out.append(entry)
+    return out
+
+
 def top_lines(pids: list[int]) -> str:
     """`top` idle wakeups (idlew) and CPU of PIDS over one 5 s sample, as a cross-check."""
     if not pids:
@@ -1099,6 +1165,9 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as error:  # noqa: BLE001 - an older app or a closed socket: the run goes on
             result["health"] = {"error": str(error)}
         log("IDLE-CPU-HEALTH " + json.dumps(result["health"], sort_keys=True)[:4000])
+        result["daemon_callers"] = daemon_callers(rows, args.minutes)
+        for entry in result["daemon_callers"]:
+            log("IDLE-CPU-DAEMON-CALLERS " + json.dumps(entry, sort_keys=True)[:6000])
         result["chromium_dirs"] = chromium_dirs(Path(env["HOME"]))
         log("IDLE-CPU-CHROMIUM-DIRS " + json.dumps(result["chromium_dirs"][:24]))
         for index, groups in enumerate(threads):

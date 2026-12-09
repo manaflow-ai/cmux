@@ -67,7 +67,13 @@ module.exports = async ({github, context, core}) => {
     ? `${appName} published, tag marker stale for ${process.env.HEAD_SHA} (${refName}). Assets, release metadata, and appcasts are available; only the channel completion marker failed to advance.`
     : `${appName} run ${runUrl} failed on ${process.env.HEAD_SHA} (${refName}) in: ${failed.join(', ')}.`;
   const failedLine = failed.length > 0 ? `Failed jobs: ${failed.join(', ')}.` : 'The tag marker update failed after publication completed.';
-  const body = `${publicationLine}\n\n${failedLine}\n\nThe next successful publication will update this incident. Run: ${runUrl}`;
+  // The pull requests since the last published build, the ones reaching the failed steps' inputs first.
+  const repoUrl = `${context.serverUrl}/${owner}/${repo}`;
+  const named = tagStale ? '' : await require('./nightly-suspects.cjs').suspects({
+    github, core, owner, repo, runId: context.runId, baseTag: process.env.CHANNEL_RELEASE_TAG,
+    head: process.env.HEAD_SHA, repoUrl,
+  });
+  const body = `${publicationLine}\n\n${failedLine}${named ? `\n\n${named}` : ''}\n\nThe next successful publication will update this incident. Run: ${runUrl}`;
   try {
     await github.rest.issues.getLabel({ owner, repo, name: label });
   } catch (error) {

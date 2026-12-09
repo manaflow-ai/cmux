@@ -338,6 +338,7 @@ impl Default for ServiceAuthority {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
 pub struct AuthGrant {
     pub device_id: String,
     pub daemon_name: String,
@@ -761,14 +762,14 @@ async fn complete_handshake(
             builder = builder.remote_public_key(&expected).map_err(CryptoError::Noise)?;
             let mut handshake = builder.build_initiator().map_err(CryptoError::Noise)?;
             write_handshake(&*link, &mut handshake, &hello).await?;
-            read_handshake(&*link, &mut handshake).await?;
+            read_first_handshake(&*link, &mut handshake).await?;
             let transport =
                 handshake.into_stateless_transport_mode().map_err(CryptoError::Noise)?;
             return Ok((transport, expected));
         }
         let mut handshake = builder.build_initiator().map_err(CryptoError::Noise)?;
         write_handshake(&*link, &mut handshake, &[]).await?;
-        read_handshake(&*link, &mut handshake).await?;
+        read_first_handshake(&*link, &mut handshake).await?;
 
         let remote_static = handshake_remote_static(&handshake)?;
         if config.expected_daemon.is_some_and(|expected| expected != remote_static) {
@@ -817,62 +818,23 @@ pub(crate) async fn verify_secure_link(
     authenticator: &dyn ServerAuthenticator,
     inbound: InboundAuthEvidence,
 ) -> Result<VerifiedSecureLink, CryptoError> {
-    let prelude_bytes = receive_bytes(&*link).await?;
-    let prelude: ClientPrelude =
-        serde_json::from_slice(&prelude_bytes).map_err(CryptoError::Json)?;
-    if prelude.name != HANDSHAKE_NAME {
-        return Err(CryptoError::BadPrelude("unexpected handshake name".into()));
-    }
-    // hq RFD 0224: a client inside this build's range is served; one outside it gets the typed
-    // `version.incompatible`, naming the side to update, never a bare "bad prelude".
-    cmux_remote_protocol::ProtocolRange::ours()
-        .negotiate(cmux_remote_protocol::ProtocolRange::exactly(prelude.protocol))
-        .map_err(CryptoError::VersionIncompatible)?;
-    validate_lanes(prelude.lane, &prelude.lanes)?;
-
-    let invitation_secret =
-        match prelude.auth {
-            AuthKind::Invitation => {
-                let id = prelude
-                    .invitation_id
-                    .as_deref()
-                    .ok_or_else(|| CryptoError::BadPrelude("invitation id is required".into()))?;
-                Some(authenticator.invitation_secret(id).await?.ok_or_else(|| {
-                    CryptoError::Unauthorized("unknown or expired invitation".into())
-                })?)
+    // Every failure before this side's first Noise write is answered with a refusal frame naming
+    // it (crypto_refusal.rs), so the client fails with the reason, not a bare closed link.
+    let Opened { prelude, pattern, mut handshake, first_payload } =
+        match open_responder(&*link, identity, authenticator).await {
+            Ok(opened) => opened,
+            Err(PreNoiseFailure { error, refusal }) => {
+                if let Some(refusal) = refusal.or_else(|| refusal::refusal_for(&error)) {
+                    refusal::refuse_handshake(link, &refusal, &error.to_string(), true).await;
+                }
+                return Err(error);
             }
-            AuthKind::Enrolled | AuthKind::Carrier | AuthKind::Grant => None,
         };
-
-    let pattern = match (prelude.pattern, invitation_secret.is_some()) {
-        (None, true) => Pattern::XxPsk3,
-        (None, false) => Pattern::Xx,
-        (Some(Pattern::Ik), false) => Pattern::Ik,
-        (Some(other), _) => {
-            return Err(CryptoError::BadPrelude(format!(
-                "pattern {other:?} is not offered for {:?}",
-                prelude.auth
-            )));
-        }
-    };
-    let params: NoiseParams = pattern.noise_name().parse().map_err(CryptoError::Noise)?;
-    let mut builder = snow::Builder::new(params)
-        .prologue(&prelude_bytes)
-        .map_err(CryptoError::Noise)?
-        .local_private_key(identity.private_key())
-        .map_err(CryptoError::Noise)?;
-    if let Some(secret) = &invitation_secret {
-        builder = builder.psk(3, secret).map_err(CryptoError::Noise)?;
-    }
-    let mut handshake = builder.build_responder().map_err(CryptoError::Noise)?;
+    write_handshake(&*link, &mut handshake, &[]).await?;
+    // IK's `-> e es s ss` carried the hello and `<- e ee se` finished it; XX's hello is message 3.
     let hello_payload = if pattern == Pattern::Ik {
-        // `-> e es s ss` carries the hello; `<- e ee se` finishes it.
-        let hello = read_handshake(&*link, &mut handshake).await?;
-        write_handshake(&*link, &mut handshake, &[]).await?;
-        hello
+        first_payload
     } else {
-        read_handshake(&*link, &mut handshake).await?;
-        write_handshake(&*link, &mut handshake, &[]).await?;
         read_handshake(&*link, &mut handshake).await?
     };
     let remote_static = handshake_remote_static(&handshake)?;
@@ -1061,16 +1023,7 @@ async fn read_handshake(
 ) -> Result<Vec<u8>, CryptoError> {
     let message =
         link.receive().await.map_err(CryptoError::LinkError)?.ok_or_else(|| handshake_eof(link))?;
-    if message.len() > NOISE_MAX_MESSAGE {
-        return Err(CryptoError::PayloadTooLarge(message.len()));
-    }
-    let mut payload = vec![0_u8; NOISE_MAX_MESSAGE];
-    let size = handshake.read_message(&message, &mut payload).map_err(CryptoError::Noise)?;
-    if size > HANDSHAKE_PAYLOAD_MAX {
-        return Err(CryptoError::PayloadTooLarge(size));
-    }
-    payload.truncate(size);
-    Ok(payload)
+    read_handshake_message(handshake, &message)
 }
 
 fn handshake_remote_static(handshake: &snow::HandshakeState) -> Result<[u8; 32], CryptoError> {
@@ -1146,6 +1099,9 @@ pub enum CryptoError {
     },
     /// The client's remote protocol is outside this daemon's range (hq RFD 0224).
     VersionIncompatible(cmux_remote_protocol::VersionIncompatible),
+    /// The target refused the handshake before Noise finished and said why
+    /// (crypto_refusal.rs); retryable or not as it marked it.
+    Refused(HandshakeRefusal),
 }
 
 impl fmt::Display for CryptoError {
@@ -1191,11 +1147,26 @@ impl fmt::Display for CryptoError {
                 refusal.code(),
                 refusal.message("the client", "the daemon")
             ),
+            Self::Refused(refusal) => {
+                write!(formatter, "the target refused the handshake: {}", refusal.reason)
+            }
         }
     }
 }
 
 impl std::error::Error for CryptoError {}
+
+#[path = "crypto_open.rs"]
+mod open;
+use open::{Opened, PreNoiseFailure, open_responder, read_first_handshake, read_handshake_message};
+
+#[path = "crypto_refusal.rs"]
+pub(crate) mod refusal;
+pub use refusal::HandshakeRefusal;
+
+#[cfg(test)]
+#[path = "crypto_refusal_tests.rs"]
+mod refusal_tests;
 
 #[path = "crypto_next_step.rs"]
 mod next_step;

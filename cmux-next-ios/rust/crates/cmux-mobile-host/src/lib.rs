@@ -61,6 +61,7 @@ pub mod presence;
 pub mod push_keys;
 pub mod relay_feed;
 pub mod relay_publish;
+pub mod request_bytes;
 pub mod seal;
 pub mod sealed_notify;
 pub mod services;

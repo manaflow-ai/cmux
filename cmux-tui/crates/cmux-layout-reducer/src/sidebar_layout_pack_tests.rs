@@ -1,3 +1,5 @@
+#![allow(clippy::needless_update)]
+
 use super::*;
 use crate::sidebar_layout_engine::{Content, Request, RollUp, respond};
 use serde_json::{Value, json};

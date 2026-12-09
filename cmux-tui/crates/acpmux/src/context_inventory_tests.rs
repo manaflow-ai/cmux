@@ -5,7 +5,7 @@ use crate::config::ContextOverrides;
 fn inventory_preserves_harness_counts_and_marks_cmux_text_editable() {
     let mut meta: SessionMeta = serde_json::from_value(json!({"schema":"acpmux.session.v1","id":"s","name":"s","harness":"claude","cwd":"/repo","status":"idle","createdAt":0,"updatedAt":0})).unwrap();
     meta.context_breakdown = Some(
-        json!({"categories":[{"id":"system_prompt","name":"System prompt","tokens":20,"kind":"used"}],"totalTokens":20,"maxTokens":100}),
+        json!({"categories":[{"id":"system_prompt","name":"System prompt","tokens":20,"kind":"used"}],"totalTokens":20,"maxTokens":100}).into(),
     );
     let mut cfg = Config::default();
     cfg.context_overrides.user = Some("read concurrently".into());
@@ -20,11 +20,14 @@ fn inventory_preserves_harness_counts_and_marks_cmux_text_editable() {
 #[test]
 fn a_remote_viewer_gets_counts_but_no_local_paths_or_cmux_text() {
     let mut meta: SessionMeta = serde_json::from_value(json!({"schema":"acpmux.session.v1","id":"s","name":"s","harness":"claude","cwd":"/Users/me/repo","status":"idle","createdAt":0,"updatedAt":0})).unwrap();
-    meta.context_breakdown = Some(json!({
-        "categories":[{"id":"memory","name":"Memory files","tokens":30,"kind":"used"}],
-        "memoryFiles":[{"path":"/Users/me/.claude/CLAUDE.md","tokens":30}],
-        "totalTokens":30,"maxTokens":100
-    }));
+    meta.context_breakdown = Some(
+        json!({
+            "categories":[{"id":"memory","name":"Memory files","tokens":30,"kind":"used"}],
+            "memoryFiles":[{"path":"/Users/me/.claude/CLAUDE.md","tokens":30}],
+            "totalTokens":30,"maxTokens":100
+        })
+        .into(),
+    );
     let mut cfg = Config::default();
     cfg.context_overrides.user = Some("read concurrently".into());
     meta.cmux_context = Some(snapshot(&cfg, &meta.cwd));
@@ -48,7 +51,7 @@ fn inventory_keeps_snapshot_and_does_not_sum_overlapping_details() {
     meta.cmux_context = Some(snapshot(&cfg, &meta.cwd));
     cfg.context_overrides.set("project", Some(&meta.cwd), Some("future text".into())).unwrap();
     meta.context_breakdown = Some(
-        json!({"categories":[{"id":"skills","name":"Skills","tokens":10}],"skills":[{"name":"reading","tokens":10}],"totalTokens":10}),
+        json!({"categories":[{"id":"skills","name":"Skills","tokens":10}],"skills":[{"name":"reading","tokens":10}],"totalTokens":10}).into(),
     );
     let got = inventory(&meta, &cfg);
     assert_eq!(got.total_tokens, 10);

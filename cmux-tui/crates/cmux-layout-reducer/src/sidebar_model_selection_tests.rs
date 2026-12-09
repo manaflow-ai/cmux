@@ -1,5 +1,7 @@
 //! Parity with `SidebarModel+Selection.swift` and the `SidebarModel.swift` checks this module took.
 
+#![allow(clippy::needless_update)]
+
 use super::*;
 use crate::sidebar_model::{Request, respond};
 use serde_json::json;

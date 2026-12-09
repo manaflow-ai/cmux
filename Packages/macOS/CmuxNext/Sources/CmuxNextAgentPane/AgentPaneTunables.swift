@@ -292,40 +292,13 @@ public nonisolated struct AgentPaneTunables {
 
     @MainActor private static var turnActionsPlacementFollow: Task<Void, Never>?
 
-    /// The page's `<html>` `data-*` attributes from these tunables and the Needs you App Store item.
-    @MainActor static var documentAttributes: [String: String] {
-        attributes(topStripStyle: topStripStyle.value, thoughtHeader: thoughtHeader.value,
-                   thoughtFoldThreshold: thoughtFoldThreshold.value,
-                   needsYou: needsYouStyle(installed: needsYouInstalled(), debug: needsYou.value),
-                   needsYouPill: needsYouPill.value, iconFamily: IconFamily.tunable.value)
-    }
-
-    static func attributes(topStripStyle: AgentPaneTopStripStyle,
-                           thoughtHeader: AgentPaneThoughtHeader = .duration,
-                           thoughtFoldThreshold: AgentPaneThoughtFoldThreshold = .every,
-                           needsYou: AgentPaneNeedsYouStyle = .pinned, needsYouPill: Bool = true,
-                           iconFamily: IconFamily = .pack) -> [String: String] {
-        var attributes: [String: String] = [:]
-        if needsYou != .pinned { attributes["needs-you"] = needsYou.rawValue }
-        if !needsYouPill { attributes["needs-you-pill"] = "off" }
-        if thoughtFoldThreshold != .every { attributes["thought-fold-threshold"] = thoughtFoldThreshold.rawValue }
-        if thoughtHeader != .duration { attributes["thought-header"] = thoughtHeader.rawValue }
-        if topStripStyle != .default { attributes["top-strip"] = topStripStyle.rawValue }
-        // Debug Settings `icons.family`: the page lays the same overlay over its icon pack (iconPack.ts).
-        if let overlay = iconFamily.overlay { attributes["icon-family"] = overlay }
-        return attributes
-    }
-
-    /// `documentAttributes` as a script run at document start, for the pane's own web view. Names
-    /// and values are the fixed lowercase strings above, so they need no escaping.
-    @MainActor static var documentScript: String? {
-        let attributes = documentAttributes
-        guard !attributes.isEmpty else { return nil }
-        let sets = attributes.keys.sorted().map { name in
-            "document.documentElement.setAttribute('data-\(name)', '\(attributes[name] ?? "")');"
-        }.joined(separator: " ")
-        // At document start the parser may not have made <html> yet; the page's scripts run later.
-        return "(() => { const set = () => { \(sets) }; if (document.documentElement) set(); else document.addEventListener('readystatechange', set, { once: true }); })();"
+    /// The page's `<html>` `data-*` attributes from these tunables and the Needs you App Store item,
+    /// and their document-start script: Rust's `agent_pane_document` decides both (+Rust.swift).
+    @MainActor static var pageDocument: Document {
+        document(topStripStyle: topStripStyle.value, thoughtHeader: thoughtHeader.value,
+                 thoughtFoldThreshold: thoughtFoldThreshold.value,
+                 needsYou: needsYouStyle(installed: needsYouInstalled(), debug: needsYou.value),
+                 needsYouPill: needsYouPill.value, iconFamily: IconFamily.tunable.value)
     }
 
     /// The composer's reasoning menu draws a stepped slider from Faster to Smarter instead of its

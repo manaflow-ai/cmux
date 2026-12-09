@@ -1,6 +1,6 @@
 import Foundation
 
-public struct DaemonIdentity: Sendable, Hashable, Decodable {
+public nonisolated struct DaemonIdentity: Sendable, Hashable, Decodable {
     public var app: String
     public var version: String
     public var buildCommit: String?

@@ -45,6 +45,17 @@ class DeviceHubLogs(unittest.TestCase):
         self.assertNotIn("abc", body)
         self.assertNotIn("user 42", body)
 
+    def test_routes_table_hides_ids_and_reads_wall_time(self):
+        dev = "6f1c2a9e-4b7d-4e0a-9c3f-1a2b3c4d5e6f"
+        inv = lambda ms, cpu, status, path: {"timestamp": 1, "$workers": {
+            "eventType": "fetch", "entrypoint": "UserDo", "outcome": "ok", "wallTimeMs": ms, "cpuTimeMs": cpu,
+            "event": {"request": {"url": f"https://hub.example{path}", "method": "GET"}, "response": {"status": status}}}}
+        head, body = self.run_on([inv(15000, 3, 101, "/v1/user/ws"), inv(20, 2, 101, "/v1/user/ws"),
+                                  inv(40, 30, 200, f"/v1/devices/{dev}/mac-screen")])
+        self.assertIn("| UserDo | GET | /v1/user/ws | 101 | ok | 2 | 15000 / 15000 / 15000 | 3 / 3 |", body)
+        self.assertIn("| UserDo | GET | /v1/devices/:id/mac-screen | 200 | ok | 1 |", body)
+        self.assertNotIn(dev, body)
+
 
 if __name__ == "__main__":
     unittest.main()
