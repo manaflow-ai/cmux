@@ -40,7 +40,7 @@ if [[ "$word" == superseded ]]; then
   head=""
   if refs="$(bash scripts/ci/timeout.sh 60 git -c "http.extraHeader=Authorization: Basic $authorization" \
     -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 ls-remote "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "$GITHUB_REF")"; then
-    head="$(awk 'NR==1{print $1}' <<<"$refs")"
+    head="$(awk 'NR==1{print $1}' < <(printf '%s\n' "$refs"))"
   else
     echo "::warning title=Build fleet compile check::could not read the head of $GITHUB_REF (exit $?); not taking the superseded answer"
   fi

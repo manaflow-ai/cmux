@@ -1,12 +1,12 @@
-// Leo 2026-10-22: "why did you guys even remove the fucking harness model picker in the first place
-// down here?", "the harnes picker exists but it's ass and it's not per-account available...?" and
+// Leo 2026-10-22: "why did you guys even remove the harness model picker in the first place
+// down here?", "the harnes picker exists but it's bad and it's not per-account available...?" and
 // "need to be able to switch to different harnesses, can expose as fork". A started chat's model
 // menu keeps the New Tab's harness rail, and each launch configuration is a distinct, readable
 // harness entry rather than a Profile submenu. Leo 2026-11-06: "Everybody wants to see the models"
 // ... "it should only need to necessarily fork when you enter a message on that new model": every
 // harness the chat can fork to lists its models; a pick of one is held (forkHold.ts) and the next
 // message forks. Leo 2026-11-11: "if i switch to a different model in a chat, it should just be able
-// to seamlesly within the same pane do stuff and stop asking so much bullshit ... across any and all
+// to seamlesly within the same pane do stuff and stop asking so much nonsense ... across any and all
 // conditions of workspaces/folders/models/provides/harnesses": that fork happens in the same pane,
 // with no review or question (App.tsx `chat.switchModel`). The real composer, catalog and menu, in JSDOM.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
@@ -254,8 +254,8 @@ async function search(text: string) {
   await settle();
 }
 
-// One tab per model family (Leo 2026-10-31: "FUCKING HELL WHY DO YOU GUYS STILLLLLLLLLLLLLLLLLLLLLL
-// SHOW THESE AS SEPARATE HARNESSES" / "THE FUCKING APP SERVER THE FUCKING SR"): a launch
+// One tab per model family (Leo 2026-10-31: "Hell why do you guys stillllllllllllllllllllll
+// show these as separate harnesses" / "The app server the sr"): a launch
 // configuration or transport of a family is a route on the account card, never a tab.
 const tabNames = () => railTabs().map((tab) => tab.getAttribute("aria-label") ?? "");
 
@@ -695,7 +695,11 @@ test("when no other harness can take the chat, the composer offers no Fork to an
   const snapshot = chat(catalog, 1, { canFork: true, canHandoff: true } as Partial<Snapshot>);
   const calls = await mountChat(snapshot);
   await open();
-  expect(railTabs().map((tab) => tab.getAttribute("aria-label"))).toEqual([STARRED, "Claude Code"]);
+  // Only the chat's own harness is active; every failed-probe or uninstalled harness stays on the rail grayed out.
+  const active = railTabs()
+    .filter((tab) => tab.getAttribute("aria-label") !== STARRED && !tab.hasAttribute("data-off"))
+    .map((tab) => tab.getAttribute("aria-label"));
+  expect(active).toEqual(["Claude Code"]);
   expect(forkRows()).toEqual([]);
   expect(calls.filter((call) => call.method.startsWith("chat."))).toEqual([]);
 });
@@ -972,4 +976,37 @@ test.todo("Return on a launch-only tab reached with the arrow keys starts its ha
   expect(selectedTab()).toBe("Goose (work)");
   await press("Enter");
   expect(switched).toEqual(["goose-work"]);
+});
+
+test("a started chat still lists uninstalled and probe-failed harnesses grayed out on the rail", async () => {
+  const catalog = [
+    { id: "claude", name: "Claude Code", family: "claude", models: [{ id: "claude-opus-5-5", name: "Opus 5.5" }] },
+    { id: "codex", name: "Codex", family: "codex", models: [{ id: "gpt-6.2-sol", name: "GPT-6.2 Sol" }] },
+    {
+      id: "openclaw",
+      name: "OpenClaw",
+      family: "openclaw",
+      unavailable: "probe failed",
+      probeFailed: true,
+      models: [],
+    },
+  ] as Snapshot["catalog"];
+  await mount(2, undefined, "claude", catalog);
+  await open();
+  const names = tabNames();
+  expect(names).toContain("Claude Code");
+  expect(names).toContain("Codex");
+  expect(names).toContain("OpenClaw");
+  expect(names).toContain("OpenCode");
+  expect(names).toContain("Antigravity");
+  const tabFor = (label: string) => railTabs().find((tab) => tab.getAttribute("aria-label") === label);
+  expect(tabFor("Claude Code")?.hasAttribute("data-off")).toBe(false);
+  expect(tabFor("Codex")?.hasAttribute("data-off")).toBe(false);
+  expect(tabFor("OpenClaw")?.hasAttribute("data-off")).toBe(true);
+  expect(tabFor("OpenCode")?.hasAttribute("data-off")).toBe(true);
+  expect(tabFor("Antigravity")?.hasAttribute("data-off")).toBe(true);
+  // Clicking the probe-failed OpenClaw tab does not list stale models or hold a fork.
+  await showTab("OpenClaw");
+  expect(models()).toEqual([]);
+  expect(await heldHarness()).toBeUndefined();
 });

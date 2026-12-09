@@ -46,8 +46,6 @@ extension AppServices {
             BrowserDesignModeController.tempFiles.removeLeftovers(before: LaunchTimesRecorder.processStart)
         }
         DaemonClosedHistory.emptyAgentHomeTrash()
-        CloudMachineUpdates.start(self)
-        cloud.agentCredentials.resendOnNewLinks { [machines = self.machines] in machines.cloud.map { .init(machine: $0.machineID, handshake: CloudMachineUpdates.handshake($0, machines: machines)) } }
         autoArchive.start()
         workspaceHibernation.start()
         ssh.start()
@@ -55,13 +53,9 @@ extension AppServices {
         updater.start()
         let memoryReporter = MemoryPressureReporter(reporter: crashReporting.reporter)
         memoryPressureReporter = memoryReporter
-        memoryPressureReportingObservation = memoryPressure.observe { [weak self] level in
-            guard let reporter = self?.memoryPressureReporter else { return }
-            Task.detached(priority: .utility) {
-                reporter.note(level: level, snapshot: MemoryPressureSnapshot.current())
-            }
-        }
-        memoryPressure.refresh()
+        // Each level once: a reading that repeats it starts no sample and sends no event (MemoryPressureEvents).
+        memoryPressureReportingObservation = memoryReporter.follow(memoryPressure)
+        memoryPressure.refresh() // the level the app runs under now (the kernel sends no event for it)
         if crashRecovery.recovery.likelyOOM, let previous = crashRecovery.recovery.previous {
             Task.detached(priority: .utility) {
                 let current = MemoryPressureSnapshot.current()

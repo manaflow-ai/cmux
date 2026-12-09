@@ -91,18 +91,42 @@ class Reach(unittest.TestCase):
 
     def test_extra_inputs_reach_the_kit_row_and_group(self):
         matrix = reach.matrix_groups(reach.ROOT)
+        rows = {line.split()[0].rstrip("/") for line in (ROOT / reach.LIST).read_text().splitlines()
+                if line.split() and not line.startswith("#")}
         for pkg, prefixes in reach.EXTRA_INPUTS.items():
-            # The matrix groups that test the package (the kit's is ios-kit; CmuxTheme's is mobile-core).
+            # The matrix groups that test the package (the kit's is ios-kit; CmuxTheme's is mobile-core), and its
+            # listed row (CmuxSpinner has only the row).
             own = [g for g, dirs in matrix.items() if g != "listed" and pkg in (d.rstrip("/") for d in dirs)]
-            self.assertTrue(own, f"{pkg} is in no matrix group")
+            self.assertTrue(own or pkg in rows, f"{pkg} is in no matrix group and no listed row")
             for prefix in prefixes:
-                f = prefix + "x.json" if prefix.endswith("/") else prefix
+                # A tracked Swift file under a directory prefix (a made-up file under Packages/Shared/ belongs to no
+                # package, and the plan fails open), else a made-up file there.
+                tracked = sorted((ROOT / prefix).rglob("*.swift"))[:1] if prefix.endswith("/") else []
+                f = tracked[0].relative_to(ROOT).as_posix() if tracked else (prefix + "x.json" if prefix.endswith("/") else prefix)
                 out = reach.reach([f])
-                if pkg == "cmux-next-ios/CmuxMobileKit":
+                if pkg in rows:
                     self.assertIn(pkg, out["listed"].split(), f)
                 for group in own:
                     self.assertIn(group, out["groups"], f)
         self.assertEqual(reach.reach(["cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/lib.rs"])["groups"], [])
+
+    def test_the_spinner_guard_runs_for_a_spinner_added_anywhere_it_reads(self):
+        """test-category: guard why=a-ProgressView-in-the-kit-never-ran-NoSystemSpinnerTests-74353-2026-12-04
+
+        NoSystemSpinnerTests (Packages/Shared/CmuxSpinner) scans the app's sources for a system spinner. #74353
+        added one to the terminal composer; its plan ran the kit's row only, and the guard went red on the base.
+        Every root the guard reads is an EXTRA_INPUTS prefix of its package, read from the Swift source."""
+        pkg = "Packages/Shared/CmuxSpinner"
+        guard = (ROOT / pkg / "Tests/CmuxSpinnerTests/NoSystemSpinnerTests.swift").read_text()
+        m = re.search(r"static let roots = \[(.*?)\]", guard, re.S)
+        self.assertIsNotNone(m, "NoSystemSpinnerTests has no `static let roots = [...]`")
+        roots = re.findall(r'"([^"]+)"', m.group(1))
+        self.assertIn("cmux-next-ios/CmuxMobileKit", roots)
+        for root in roots:
+            self.assertIn(root + "/", reach.EXTRA_INPUTS[pkg], f"NoSystemSpinnerTests reads {root}; name it in EXTRA_INPUTS")
+        out = reach.reach(["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift"])
+        self.assertIn(pkg, out["listed"].split())
+        self.assertIn("cmux-next-ios/CmuxMobileKit", out["listed"].split())
 
     def test_every_file_a_listed_kit_test_reads_outside_the_kit_is_an_extra_input(self):
         """The detector: a listed CmuxMobileKit test target that reads a file outside the kit through `#filePath`
@@ -133,7 +157,9 @@ class Reach(unittest.TestCase):
                             if not rel.startswith(kit + "/"):
                                 found.setdefault(rel, f.relative_to(ROOT).as_posix())
                             break
-        self.assertIn("cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json", found)
+        # The detector finds a read it must (PushPairingTests' seal vectors). The connection contract fixture was
+        # this check until #73277 took its Swift readers out of the kit with the 2026-11-22 reset.
+        self.assertIn("cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json", found)
         prefixes = reach.EXTRA_INPUTS[kit]
         for rel, by in found.items():
             self.assertTrue(rel.startswith(prefixes) or rel + "/" in prefixes,
@@ -155,12 +181,18 @@ class Reach(unittest.TestCase):
 
         entry = find(router)
         push = WORKFLOW.read_text().split("  workflow_dispatch:")[0]
+        push_globs = re.findall(r"^      - (\S+)$", push, re.M)
+
+        def covered(want, globs):
+            # Named, or under a broader `DIR/**` (Packages/** covers Packages/Shared/**).
+            return want in globs or any(g.endswith("/**") and want.startswith(g[:-2]) for g in globs)
+
         for prefixes in reach.EXTRA_INPUTS.values():
             for prefix in prefixes:
                 want = prefix + "**" if prefix.endswith("/") else prefix
-                self.assertIn(want, entry["affects"], f"pr_router.json affects misses {want}")
-                self.assertIn(want, entry["paths"], f"pr_router.json paths misses {want}")
-                self.assertIn(f"      - {want}\n", push, f"{WORKFLOW.name} push paths miss {want}")
+                self.assertTrue(covered(want, entry["affects"]), f"pr_router.json affects misses {want}")
+                self.assertTrue(covered(want, entry["paths"]), f"pr_router.json paths misses {want}")
+                self.assertTrue(covered(want, push_globs), f"{WORKFLOW.name} push paths miss {want}")
 
     def test_a_lost_target_list_fails_open(self):
         with tempfile.TemporaryDirectory() as d:

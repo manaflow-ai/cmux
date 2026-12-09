@@ -195,27 +195,3 @@ private func daemonJSON(_ value: CmuxNextSettings.JSONValue) -> CmuxNextDaemon.J
     case .object(let members): .object(members.mapValues(daemonJSON))
     }
 }
-
-@MainActor // the strings and codes it reads are the module's main-actor ones; every start that throws them runs there
-extension CloudMoveFailure {
-    /// The refusal of a send whose account changed since it began (`asked`), or whose machine list is not the
-    /// server's answer for the account signed in now (`listCurrent`); nil when it may go on. The rule is
-    /// cmux-cloud-start-core `start`'s. A list not read yet may pass later (recover ListUnread: rerun).
-    package static func accountCheck(_ asked: [String?], now: [String?], listCurrent: Bool) -> CloudMoveFailure? {
-        guard let check = CloudStartCore().checkAccount(asked, now: now, listCurrent: listCurrent) else { return nil }
-        return CloudMoveFailure(message: check == .accountChanged ? CloudMoveStrings.startChatAccountChanged : CloudMoveStrings.startChatListUnread, sendAgain: check != .accountChanged)
-    }
-
-    /// The start-path code of an app whose Cloud link is down (cmux-cloud-start-core `Class::AppNotConnected`).
-    package static let appNotConnectedCode = "cloud.app_not_connected"
-
-    /// The refusal of a start whose machine list stayed unread because the daemon answered the list link-down
-    /// (no `credential` provider: "needs the cmux Mac app connected"), or nil for any other unread list, which
-    /// keeps the rerun a list still loading gets. Its code is ``appNotConnectedCode``, which the one recovery
-    /// table (cmux-cloud-start-core `recover`) shows at once: a rerun meets the same refusal until the app's link
-    /// registers again. The card keeps Retry for after that, and names the daemon's words.
-    package static func linkDown(_ last: CloudAppOpFailure?) -> CloudMoveFailure? {
-        guard let last, CloudPageProvider.linkDownCodes.contains(last.code) else { return nil }
-        return CloudMoveFailure(message: CloudMoveStrings.startChatCloudNotConnected(last.description), code: appNotConnectedCode, sendAgain: true)
-    }
-}

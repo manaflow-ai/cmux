@@ -43,6 +43,12 @@ harness = false
 name = "stderr_clean"
 harness = false
 
+# Log bytes and lines a minute under a replayed daemon log, repeat limiter off and on
+# (benches/log_volume.rs).
+[[bench]]
+name = "log_volume"
+harness = false
+
 [features]
 default = ["build-id"]
 # The stamped build id (acpmux-build-id) as the default of `hub::build()`.
@@ -175,7 +181,6 @@ cmux-wallpaper = { path = "../cmux-wallpaper", features = ["schema"] }
 cmux-config.workspace = true
 # Auto mode's shared core (src/auto_session/): the Cloud API's types, the holder's state machine
 # and the Cloud store as a trait.
-cmux-auto-session.workspace = true
 # Auto mode's owner transport (src/auto_session/laptop.rs): the Cloud store's routes as the
 # signed-in person. The tunnel tests also read the NEXT Cloud network list (`vm.networks`)
 # through it.
@@ -226,6 +231,8 @@ anyhow = "1"
 cmux-agent-pane-policy.workspace = true
 # The host CPU/RAM budget (src/host_pressure.rs re-exports it); the macOS app is to link the same crate (cmux-app-ffi).
 cmux-host-budget.workspace = true
+# AutoCloud's per-plan caps at a run VM's start (src/placement/tier_gate.rs, RFD 0172 step 4).
+cmux-tier-caps.workspace = true
 # What kind of device this machine is (`host_health` `device`), for the glyph every machine row draws.
 cmux-device-kind.workspace = true
 cmux-unix-socket.workspace = true
@@ -264,8 +271,6 @@ cmux-tui-util = { workspace = true, features = ["tokio"] }
 cmux-pool-pod.workspace = true
 # Bounded waits (`hub/forward_wait.rs`): every waiting state declares its bound and recovery.
 cmux-bounded = { workspace = true, features = ["tokio"] }
-# One placement cost in dollars (`placement_cost.rs`, RFD 0182 B7).
-cmux-place-cost.workspace = true
 cmux-scope.workspace = true
 # Compressed frames for large messages on a WebSocket (src/frame_compress.rs).
 flate2.workspace = true
@@ -293,6 +298,8 @@ cmux-image-linear.workspace = true
 # NFC tool call paths on macOS, as git shows them (src/path_canon.rs).
 unicode-normalization.workspace = true
 wait-timeout.workspace = true
+# The Linux sandbox, the accept-error rules and the daemon prefix (the acpmux crate split, slice 1).
+acpmux-sandbox = { path = "../acpmux-sandbox" }
 zeroize.workspace = true
 regex = "1"
 # Agent session links (agent_link), shared with the web client's routes.
@@ -364,13 +371,14 @@ acpmux-book = { path = "../acpmux-book", features = ["gate-rounds"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 # The Cloud store in memory, under the real store's rules (tests/auto_session.rs), also behind
 # a fake agent socket (tests/auto_machine/agent.rs).
-cmux-auto-session = { workspace = true, features = ["test-support"] }
 # The simulated crash file system, for the journal store's crash tests.
 cmux-journal = { workspace = true, features = ["sim"] }
 rcgen = "0.14"
 # Paused time for the media handle sweeper's tests (`hub/media_handles_tests.rs`).
 tokio = { version = "1.52", features = ["test-util"] }
 cmux-unix-socket = { workspace = true, features = ["test-support"] }
+# Seeded-secret tests: gated clients send to a local capture server.
+aws-lc-rs.workspace = true
 # `read_timeout_or_ended`: a read timeout for a test socket whose peer can have closed first.
 cmux-tui-platform = { workspace = true, features = ["test-support"] }
 # The deterministic simulation's runtime (tests/sim.rs): hosts on one thread with simulated
@@ -410,6 +418,11 @@ required-features = ["sim"]
 [[test]]
 name = "hub_carrier"
 path = "tests/hub_carrier.rs"
+required-features = ["hub-carrier"]
+
+[[test]]
+name = "handoff_gap_path5"
+path = "tests/handoff_gap_path5.rs"
 required-features = ["hub-carrier"]
 
 [[test]]

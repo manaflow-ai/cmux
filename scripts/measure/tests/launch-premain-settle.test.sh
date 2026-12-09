@@ -71,10 +71,10 @@ assert h["settle_by"] == {"window_usable": 2, "window+6s": 1}, h
 assert x["launch_shell.committed"] is None and x["settle"] == {"median": 7400, "min": 7400, "max": 7400}, x
 assert h["main_start"] == {"median": 50, "min": 40, "max": 60}, h
 PY
-python3 -I "$tmp/check.py" <<<"$table" || fail "settle LP-TABLE: $table"
+python3 -I "$tmp/check.py" < <(printf '%s\n' "$table") || fail "settle LP-TABLE: $table"
 plain="$(lp_table "$tmp/rows.jsonl" 0)"
-grep -qE 'settle|first_window_frame_committed|launch_shell' <<<"$plain" && fail "settle=0 LP-TABLE has settle columns: $plain"
-grep -q '"main_start": {"median": 50' <<<"$plain" || fail "settle=0 LP-TABLE: $plain"
+grep -qE 'settle|first_window_frame_committed|launch_shell' < <(printf '%s\n' "$plain") && fail "settle=0 LP-TABLE has settle columns: $plain"
+grep -q '"main_start": {"median": 50' < <(printf '%s\n' "$plain") || fail "settle=0 LP-TABLE: $plain"
 
 # Root check with a stand-in sudo on PATH: it allows `-n -l CMD` for the commands in FAKE_SUDO_ALLOW and refuses
 # everything else, `sudo -n true` included (as a purge-only sudoers does). Calls go to $tmp/sudo-calls.

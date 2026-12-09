@@ -153,6 +153,19 @@ class Rfd0135GatesTest(unittest.TestCase):
         popen.assert_not_called()
         self.assertIn("not started", gates.cut_why(run))
 
+    def test_another_jobs_deadline_does_not_stop_the_gate(self) -> None:
+        # Run 47076421035 (12-03): an earlier job's deadline left in a reused runner's temp folder cut the move gate
+        # as "not started" (from #73755, superseded by the per-job ledger in job_deadline).
+        with tempfile.TemporaryDirectory() as tmp:
+            now = int(time.time())
+            for stale in (Path(tmp) / "gh-budget-wait", Path(tmp) / "gh-budget-wait" / "job-github_an-earlier-job"):
+                stale.mkdir(parents=True, exist_ok=True)
+                (stale / "deadline").write_text(str(now + 60 if stale.name.startswith("job-") else now - 3600))
+            env = {"RUNNER_TEMP": tmp, "JOB_END_EPOCH": str(now + 3600), "RUNNER_TRACKING_ID": "github_this-job"}
+            with mock.patch.dict(os.environ, env):
+                run = gates.run_bounded("echo started", "move drill", shell=True)
+        self.assertEqual((run.returncode, run.stdout.strip(), gates.cut_why(run)), (0, "started", None))
+
     def test_a_cut_gate_is_not_run_with_the_reason(self) -> None:
         def cut(name: str, env: dict[str, str]):
             run = gates.subprocess.CompletedProcess(["cargo"], 124, "", "")

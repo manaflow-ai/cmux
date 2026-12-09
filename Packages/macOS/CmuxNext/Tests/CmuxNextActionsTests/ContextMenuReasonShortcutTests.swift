@@ -15,20 +15,25 @@ struct ContextMenuReasonShortcutTests {
     }
 
     private func overlapping(_ menu: NSMenu) -> [String] {
-        rows(menu).filter { $0.toolTip != nil && !$0.keyEquivalent.isEmpty }.map(\.title)
+        rows(menu).filter { item in
+            if #available(macOS 14.4, *) {
+                return item.subtitle != nil && !item.keyEquivalent.isEmpty
+            }
+            return false
+        }.map(\.title)
     }
 
-    @Test func aDisabledTabRowShowsItsReasonWithoutItsShortcut() throws {
+    @Test func aDisabledTabRowOmitsProseSubtitleAndKeepsItsShortcut() throws {
         let registry = ActionRegistry.standard()
         registry.bind("closeOtherTabsInPane", invoke: { _ in })
         ActionTargetReasons.set("closeOtherTabsInPane", in: registry) { _ in Self.noOthers }
         let menu = registry.makeContextMenu(for: .tab, target: ActionTargetRef(kind: .tab, id: "t"))
         let row = try #require(rows(menu).first { $0.identifier?.rawValue == "cmux.action.closeOtherTabsInPane" })
         #expect(row.toolTip == Self.noOthers)
-        if #available(macOS 14.4, *) { #expect(row.subtitle == Self.noOthers) }
-        #expect(row.keyEquivalent.isEmpty)
-        #expect(row.keyEquivalentModifierMask.isEmpty)
-        #expect(overlapping(menu).isEmpty, "rows drawing a reason through their shortcut: \(overlapping(menu))")
+        if #available(macOS 14.4, *) { #expect(row.subtitle == nil) }
+        #expect(row.keyEquivalent == "t")
+        #expect(row.keyEquivalentModifierMask == [.option, .command])
+        #expect(overlapping(menu).isEmpty, "rows drawing a subtitle through their shortcut: \(overlapping(menu))")
     }
 
     /// The same row with no reason keeps its shortcut.
@@ -42,15 +47,16 @@ struct ContextMenuReasonShortcutTests {
         #expect(row.keyEquivalentModifierMask == [.option, .command])
     }
 
-    /// A configured row (a workspace group's `contextMenu`) goes through the same decoration.
-    @Test func aConfiguredRowWithAReasonDropsItsShortcut() throws {
+    /// A configured disabled row keeps its tooltip and shortcut without a prose subtitle.
+    @Test func aConfiguredRowWithAReasonOmitsSubtitle() throws {
         let registry = ActionRegistry.standard()
         registry.bind("closeOtherTabsInPane", invoke: { _ in })
         ActionTargetReasons.set("closeOtherTabsInPane", in: registry) { _ in Self.noOthers }
         let row = try #require(registry.makeConfiguredContextItem(for: "closeOtherTabsInPane",
                                                                   target: ActionTargetRef(kind: .tab, id: "t"), title: nil))
         #expect(row.toolTip == Self.noOthers)
-        #expect(row.keyEquivalent.isEmpty)
+        if #available(macOS 14.4, *) { #expect(row.subtitle == nil) }
+        #expect(row.keyEquivalent == "t")
     }
 
     /// A row whose click recovers first (Sign In, then the action) shows that note, so it drops its shortcut too.
@@ -61,5 +67,28 @@ struct ContextMenuReasonShortcutTests {
         ActionTargetTitles.decorate(item, id: ActionRecoveryTests.id, invocation: ActionInvocation(), in: registry)
         #expect(item.toolTip == "signs in first")
         #expect(item.keyEquivalent.isEmpty)
+    }
+
+    /// Bulk workspace close/archive rows stay disabled when they have nothing to act on, without
+    /// adding an extra subtitle descriptor under each row (#66977).
+    @Test func disabledWorkspaceBulkRowsOmitExtraDescriptors() throws {
+        let registry = ActionRegistry.standard()
+        let target = ActionTargetRef(kind: .workspace, id: "ws")
+        let ids: [ActionID] = [
+            "palette.closeOtherWorkspaces",
+            "palette.closeWorkspacesBelow",
+            "workspace.archiveOtherWorkspaces",
+        ]
+        for id in ids {
+            registry.bind(id, invoke: { _ in })
+            ActionTargetReasons.set(id, in: registry) { _ in "There are no workspaces." }
+        }
+        let menu = registry.makeContextMenu(for: .workspaceRow, target: target)
+        for id in ids {
+            let row = try #require(rows(menu).first { $0.identifier?.rawValue == "cmux.action.\(id.rawValue)" })
+            if #available(macOS 14.4, *) { #expect(row.subtitle == nil) }
+            #expect(row.toolTip == nil)
+            #expect(!ActionTargetReasons.canPerform(id, invocation: ActionInvocation(target: target), in: registry))
+        }
     }
 }

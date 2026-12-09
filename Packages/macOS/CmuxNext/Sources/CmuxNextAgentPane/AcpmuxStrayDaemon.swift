@@ -80,6 +80,11 @@ nonisolated enum AcpmuxStrayDaemon {
             return inserted
         }
         guard inserted else { return false }
+        guard daemons.claimAutomaticStop(home: environment.home, pid: pid, why: "at \(path) is not this app's") else {
+            handedOff.withLock { _ = $0.remove(pid) }
+            daemons.mark(home: environment.home, restarting: false)
+            return false
+        }
         logger.info("acpmux \(pid) at \(path, privacy: .public) is not this app's; taking it over")
         // The join's LaunchAgent keeps the daemon alive with no app (remote-screen-share-zero-touch
         // Z1), so it is kept, now running this app's acpmux: `daemon service install` from the

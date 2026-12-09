@@ -22,7 +22,7 @@ extension DemoDriver {
             item.macID = Self.feedDemoMac
             return item
         })
-        shell.tab = .feed
+        shell.showFeedForDemo()
         let echo = { (complete: Bool) in
             let mac = self.shell.store.workspaces.filter { $0.macID == Self.feedDemoMac }
             feed.setOpenTabs(FeedOpenTabs(workspaces: mac, complete: complete), macID: Self.feedDemoMac)
@@ -31,8 +31,9 @@ extension DemoDriver {
         case "feed-closed-before":
             echo(true)
         case "feed-closed-tab":
-            // The cmux-next-ios workspace's Claude tab closed; its build tab stays open.
-            shell.store.removeTab("t-ios-claude", from: "ws-ios")
+            // The cmux workspace's Claude tab closed (its zsh and docs tabs stay open): its rows go,
+            // and its question, still waiting on the person, stays.
+            shell.store.removeTab("t-claude", from: "ws-cmux")
             echo(true)
         case "feed-closed-workspace":
             // The cmux.com workspace closed with its Codex tab: its pending approval stays.
@@ -54,20 +55,18 @@ extension DemoDriver {
             echo(true)
             for item in feed.items where item.needsYou { feed.resolveElsewhere(item.id, text: "Answered") }
         case "feed-closed-tabs":
-            // The recording: everything open, then a tab, a workspace, the rest, the asks answered: the
-            // first after the spec's 2 s opening step, the rest 1.5 s apart, so all four fit the clip's 8 s
-            // (ios-feed-hides-closed-tabs.json).
+            // The recording: everything open, then a tab, a workspace, the rest, the asks answered.
             echo(true)
             await pause(3)
-            shell.store.removeTab("t-ios-claude", from: "ws-ios")
+            shell.store.removeTab("t-claude", from: "ws-cmux")
             echo(true)
-            await pause(1.5)
+            await pause(3)
             shell.store.removeWorkspace("ws-web")
             echo(true)
-            await pause(1.5)
-            shell.store.removeWorkspace("ws-cmux")
+            await pause(3)
+            for workspace in ["ws-cmux", "ws-ios"] { shell.store.removeWorkspace(workspace) }
             echo(true)
-            await pause(1.5)
+            await pause(3)
             for item in feed.items where item.needsYou { feed.resolveElsewhere(item.id, text: "Answered") }
         default:
             break

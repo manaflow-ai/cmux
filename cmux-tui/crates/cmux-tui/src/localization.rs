@@ -15,6 +15,7 @@ mod browser;
 mod cli_connection;
 mod config;
 mod copy_mode;
+mod feedback;
 mod foreign_viewport;
 mod graphics;
 mod host_share;
@@ -45,8 +46,8 @@ mod update_notice;
 pub(crate) use agent_wrapper::AgentWrapperMessages;
 pub(crate) use agents_doctor::AgentsDoctorMessages;
 pub(crate) use app_control::{
-    AppControlMessages, ChatMemoryMessages, NightlyMessages, RecordMessages, ShareMessages,
-    TryMessages, VersionLabels,
+    AppControlMessages, ChatMemoryMessages, NightlyMessages, PerfDoctorMessages, RecordMessages,
+    ShareMessages, TryMessages, VersionLabels,
 };
 pub(crate) use attach::AttachMessages;
 pub(crate) use attention::AttentionMessages;
@@ -58,6 +59,7 @@ pub(crate) use browser::BrowserMessages;
 pub(crate) use cli_connection::CliConnectionMessages;
 pub(crate) use config::ConfigMessages;
 pub(crate) use copy_mode::CopyModeMessages;
+pub(crate) use feedback::FeedbackMessages;
 pub(crate) use foreign_viewport::ForeignViewportMessages;
 pub(crate) use graphics::GraphicsMessages;
 pub(crate) use layout::LayoutMessages;
@@ -169,6 +171,7 @@ pub(crate) struct Catalog {
     pub attach: AttachMessages,
     pub attention: AttentionMessages,
     pub notification_banners: NotificationBannersMessages,
+    pub feedback: FeedbackMessages,
     pub cli_connection: CliConnectionMessages,
     pub sidebar: SidebarMessages,
     pub agent_wrapper: AgentWrapperMessages,
@@ -233,6 +236,7 @@ static ENGLISH: Catalog = Catalog {
     attach: attach::ENGLISH,
     attention: attention::ENGLISH,
     notification_banners: notification_banners::ENGLISH,
+    feedback: feedback::ENGLISH,
     cli_connection: cli_connection::ENGLISH,
     sidebar: sidebar::ENGLISH,
 };
@@ -274,6 +278,7 @@ static JAPANESE: Catalog = Catalog {
     attach: attach::JAPANESE,
     attention: attention::JAPANESE,
     notification_banners: notification_banners::JAPANESE,
+    feedback: feedback::JAPANESE,
     cli_connection: cli_connection::JAPANESE,
     sidebar: sidebar::JAPANESE,
 };

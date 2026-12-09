@@ -1229,3 +1229,260 @@ async fn a_first_unstarted_checkpoint_from_the_copies_matches_a_whole_read() {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+/// A turn adopted after a restart counts its stall from the newest sign its log keeps, the
+/// hub's own records among them (`turn_alive`, `turn_heard`, a retry the API answered), not
+/// from its last logged chunk: one host, 12-01 04:48:20, 26 turns heard at 04:46:02 were
+/// ended "no sign of work for 15m" 5 s after an exe swap. A retry with no answer is no sign.
+#[tokio::test]
+async fn adoption_counts_the_hubs_own_signs_of_work() {
+    for (kind, msg, counts) in [
+        ("turn_alive", json!({"turnId": format!("t{TURNS}")}), true),
+        ("turn_heard", json!({"turnId": format!("t{TURNS}")}), true),
+        (
+            "turn_retrying",
+            json!({"turnId": format!("t{TURNS}"), "attempt": 2, "errorStatus": 429}),
+            true,
+        ),
+        ("turn_retrying", json!({"turnId": format!("t{TURNS}"), "attempt": 2}), false),
+    ] {
+        let mut log = hosted_log();
+        log.push("mux", kind, msg.clone(), false);
+        let sign_at = log.records.last().unwrap().at;
+        let (hub, root) = hub_with(1, &log).await;
+        let session = hub.resolve("chat0").unwrap();
+        let heads = hub.open_work(&session, "inc");
+        let all = hub.open_work_reading(&session, "inc", |_, _, _| true);
+        assert_eq!(work_fields(&heads), work_fields(&all), "{kind} {msg}");
+        if counts {
+            assert_eq!(heads.heard_at, sign_at, "{kind} {msg}");
+        } else {
+            assert!(heads.heard_at < sign_at, "{kind} {msg}: {}", heads.heard_at);
+        }
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    // A closed turn's records leave no clock to an adopted idle chat.
+    let mut closed = hosted_log();
+    let last_start = closed.records.iter().rposition(|r| r.kind == "turn_started").unwrap();
+    closed.records.truncate(last_start);
+    closed.push("mux", "turn_alive", json!({"turnId": "t0"}), false);
+    let (hub, root) = hub_with(1, &closed).await;
+    let session = hub.resolve("chat0").unwrap();
+    assert!(hub.open_work(&session, "inc").turn.is_none());
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A daemon ends a host only when it is the login at the screen now and the host is in another
+/// session: an ended login keeps its graphic access, and an unknown never ends a host.
+#[test]
+fn only_a_daemon_in_the_login_at_the_screen_ends_a_host_of_another_session() {
+    use super::super::login_hosts::ends_for_login;
+    for (daemon, login, host, ends, why) in [
+        (Some(7), Some(7), Some(7), false, "the host is in the login too"),
+        (Some(7), Some(7), Some(9), true, "the host is in another session"),
+        (Some(9), Some(7), Some(9), false, "the daemon is in an ended login"),
+        (None, Some(7), Some(9), false, "the daemon's session is unknown"),
+        (Some(7), None, Some(9), false, "the login at the screen is unknown"),
+        (Some(7), Some(7), None, false, "the host's session is unknown"),
+    ] {
+        assert_eq!(ends_for_login(daemon, login, host), ends, "{why}");
+    }
+}
+
+/// A process that holds `path`'s lock, as a live agent host holds its `.live` lock, until it is
+/// ended. Returned once the lock is held.
+#[cfg(unix)]
+fn hold_live_lock(path: &Path) -> std::process::Child {
+    use std::io::BufRead;
+    let script = "import fcntl, sys, time\nf = open(sys.argv[1], 'a')\nfcntl.flock(f, fcntl.LOCK_EX)\nprint('locked', flush=True)\ntime.sleep(120)";
+    let mut child = std::process::Command::new("python3")
+        .args(["-c", script])
+        .arg(path)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.as_mut().unwrap()).read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "locked");
+    child
+}
+
+/// Whether `host` exits within 10 s.
+#[cfg(unix)]
+fn exits(host: &mut std::process::Child) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        if host.try_wait().unwrap().is_some() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    false
+}
+
+/// A chat `chat0` with a conversation to resume (so adoption reaches its host instead of ending
+/// a cut start) and a live fake host of it in its own hosts folder.
+#[cfg(unix)]
+struct FakeHost {
+    hub: Arc<Hub>,
+    root: std::path::PathBuf,
+    host: std::process::Child,
+    dir: cmux_unix_socket::TestDir,
+    record: agent_host::HostRecord,
+}
+
+#[cfg(unix)]
+impl FakeHost {
+    async fn new() -> Self {
+        let log = Log { records: Vec::new(), host_seq: 0 };
+        let (hub, root) = hub_with_meta(1, &log, json!({"agentSessionId": "own"})).await;
+        let dir = cmux_unix_socket::short_test_dir("acpmux-lh");
+        let host = hold_live_lock(&dir.path().join("chat0.n1.live"));
+        let record = agent_host::HostRecord {
+            // As `agent_host::load_records` reads it back (`readopt`).
+            record_version: agent_host::RECORD_VERSION,
+            session_id: "chat0".into(),
+            incarnation: "inc".into(),
+            host_pid: host.id(),
+            start_nonce: "n1".into(),
+            harness_pid: None,
+            owner_token: "t".into(),
+            caller_token: None,
+            protocol_min: agent_host::PROTOCOL_MIN,
+            protocol_max: agent_host::PROTOCOL_MAX,
+            host_build: "test".into(),
+            socket: agent_host::socket_path(dir.path(), "chat0"),
+            claude_translator: false,
+            host_level: 0,
+            holder: None,
+            local_chatgpt_expiry: None,
+            local_kimi_expiry: None,
+        };
+        agent_host::write_record_atomic(&agent_host::record_path(dir.path(), "chat0"), &record)
+            .unwrap();
+        Self { hub, root, host, dir, record }
+    }
+
+    /// The start's pass over this host, with `reads` as the daemon's session reads.
+    async fn adopt(&self, reads: super::super::login_hosts::LoginReads) {
+        super::super::login_hosts::LOGIN_READS.set(Some(reads));
+        let off = self.hub.off_latch();
+        let missed = self.hub.adopt_record(self.dir.path(), self.record.clone(), &off).await;
+        super::super::login_hosts::LOGIN_READS.set(None);
+        assert!(!missed, "no hello was waited for");
+    }
+
+    fn logged(&self, kind: &str) -> Option<Value> {
+        let events = self.hub.events("chat0", 0, 10_000).unwrap();
+        events.into_iter().find(|e| e.kind == kind).map(|e| e.msg)
+    }
+
+    fn record_kept(&self) -> bool {
+        agent_host::record_path(self.dir.path(), &self.record.session_id).exists()
+    }
+
+    async fn finish(mut self) {
+        let _ = self.host.kill();
+        let _ = self.host.wait();
+        self.hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// The daemon is the login at the screen; every host runs in the ended one.
+#[cfg(unix)]
+fn reads_of_a_new_login() -> super::super::login_hosts::LoginReads {
+    super::super::login_hosts::LoginReads {
+        login_now: || Some((103_876, 103_876)),
+        session_of: |_| Some(100_024),
+    }
+}
+
+/// The daemon came back in a new login (a WindowServer crash ended the old one, 2026-12-03): a
+/// host left in the old session is ended, never adopted, so the chat's next prompt starts one
+/// that can read the keychain.
+#[cfg(unix)]
+#[tokio::test]
+async fn adoption_ends_a_host_left_in_another_login_session() {
+    let mut fake = FakeHost::new().await;
+    fake.adopt(reads_of_a_new_login()).await;
+    let session = fake.hub.resolve("chat0").unwrap();
+    assert!(session.child.lock().await.is_none(), "the host was adopted");
+    assert!(exits(&mut fake.host), "the host ran on");
+    assert_eq!(agent_host::liveness(fake.dir.path(), "chat0", "n1"), Liveness::Dead);
+    assert!(!fake.record_kept(), "record kept");
+    assert_eq!(fake.logged("host_ended"), Some(json!({"reason": "login_ended"})));
+    fake.finish().await;
+}
+
+/// A prompt that reaches the chat before the start's pass (`readopt`) ends that host too, and
+/// the caller then starts a fresh agent.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_prompts_readoption_ends_a_host_left_in_another_login_session() {
+    let mut fake = FakeHost::new().await;
+    let session = fake.hub.resolve("chat0").unwrap();
+    super::super::login_hosts::LOGIN_READS.set(Some(reads_of_a_new_login()));
+    let off = fake.hub.off_latch();
+    let child = fake.hub.readopt_record(&session, fake.dir.path(), &off).await;
+    super::super::login_hosts::LOGIN_READS.set(None);
+    assert!(child.is_none(), "the host was adopted");
+    assert!(exits(&mut fake.host), "the host ran on");
+    assert!(!fake.record_kept(), "record kept");
+    assert_eq!(fake.logged("host_ended"), Some(json!({"reason": "login_ended"})));
+    fake.finish().await;
+}
+
+/// A host of another login whose end fails is not adopted either: the chat says it cannot be
+/// adopted, and the host stays held (`hold_unresolved`) while it may still write a line.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_host_of_another_login_that_does_not_end_is_marked_and_held() {
+    let mut fake = FakeHost::new().await;
+    super::HOST_END_FAILS.set(true);
+    fake.adopt(reads_of_a_new_login()).await;
+    super::HOST_END_FAILS.set(false);
+    let session = fake.hub.resolve("chat0").unwrap();
+    assert!(session.child.lock().await.is_none(), "the host was adopted");
+    assert!(fake.host.try_wait().unwrap().is_none(), "the host was ended");
+    assert!(fake.record_kept(), "record removed");
+    assert_eq!(fake.logged("host_unadoptable"), Some(json!({"reason": "login_ended"})));
+    assert_eq!(fake.logged("host_ended"), None);
+    assert!(fake.hub.family_gate.try_write().is_err(), "the host is not held");
+    fake.finish().await;
+}
+
+/// A host in the daemon's own login goes on to adoption as before: it is not ended. (This fake
+/// host has no socket, so the adoption itself fails after the check.)
+#[cfg(unix)]
+#[tokio::test]
+async fn adoption_leaves_a_host_in_the_same_login_session_running() {
+    use super::super::login_hosts::LoginReads;
+    let mut fake = FakeHost::new().await;
+    fake.adopt(LoginReads { login_now: || Some((7, 7)), session_of: |_| Some(7) }).await;
+    assert!(fake.host.try_wait().unwrap().is_none(), "the host was ended");
+    assert_eq!(agent_host::liveness(fake.dir.path(), "chat0", "n1"), Liveness::Live);
+    assert!(fake.record_kept(), "record removed");
+    assert_eq!(fake.logged("host_ended"), None);
+    fake.finish().await;
+}
+
+/// The real read: a process this test starts runs in the test's own login session, and a pid
+/// that is gone reads nothing (so its host is adopted, never ended on a guess).
+#[cfg(target_os = "macos")]
+#[test]
+fn a_child_reads_its_parents_audit_session_and_a_gone_pid_reads_none() {
+    use crate::daemon::login_session::audit_session_of;
+    let own = audit_session_of(std::process::id());
+    assert!(own.is_some(), "this process's session did not read");
+    let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+    assert_eq!(audit_session_of(child.id()), own);
+    let _ = child.kill();
+    let _ = child.wait();
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let pid = gone.id();
+    gone.wait().unwrap();
+    assert_eq!(audit_session_of(pid), None);
+}

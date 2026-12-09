@@ -241,6 +241,9 @@ class IOSNativeLintAdmissionTests(unittest.TestCase):
             cancelled=cancelled,
         )
 
+    def test_a_pull_request_does_not_build_even_with_full_ci(self):
+        self.assertFalse(self.admitted("ios-simulator-build", event_name="pull_request"))
+
     def test_native_work_waits_for_lint_and_rejects_unsuccessful_lint(self):
         # The Linux package job holds no Mac, so it does not wait on lint; ios-tests gates on both.
         for job in ("ios-simulator-build",):
@@ -361,7 +364,7 @@ class IOSChangeDetectionTests(unittest.TestCase):
         output.write_text("")
         done = subprocess.run(["bash", "-c", script], cwd=work, capture_output=True, text=True,
                               env={**os.environ, "BASE_SHA": base, "HEAD_SHA": head_sha or head, "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": str(temp),
-                                   "GIT_CONFIG_GLOBAL": os.devnull})
+                                   "EVENT_NAME": "pull_request", "GIT_CONFIG_GLOBAL": os.devnull})
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         return dict(line.split("=", 1) for line in output.read_text().splitlines())
 
@@ -413,6 +416,101 @@ class IOSChangeDetectionTests(unittest.TestCase):
     def test_a_checkout_that_is_not_the_pull_requests_merge_runs_everything(self) -> None:
         self.assertEqual(self.detect({"docs/note.md": "x\n"}, head_sha="0" * 40),
                          {"should_run": "true", "should_build": "true", "should_lint": "true"})
+
+
+
+class IOSPushDetectionTests(unittest.TestCase):
+    """A push to feat-cmux-next builds the retired classic app on a Mac only when its tree differs, in an app
+    input, from the tree of the branch's last successful push run (scripts/ci/ios_simulator_inputs.py last-green).
+    The step runs in a depth-1 blobless clone of the pushed head, as actions/checkout leaves it."""
+
+    def detect(self, since_green: dict[str, str], last_green: str | None = "green") -> dict[str, str]:
+        temp = Path(tempfile.mkdtemp(prefix="ios-push-detect."))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(temp)])
+        origin = temp / "origin"
+        origin.mkdir()
+        git(origin, "init", "-q", "-b", "feat-cmux-next")
+        project = origin / "ios/cmux-ios.xcodeproj/project.pbxproj"
+        project.parent.mkdir(parents=True)
+        project.write_text("A = { isa = XCLocalSwiftPackageReference; "
+                           "relativePath = ../Packages/macOS/CmuxPhonePush; };\n")
+        manifest = origin / "Packages/macOS/CmuxPhonePush/Package.swift"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('let package = Package(name: "CmuxPhonePush")\n')
+        git(origin, "add", "-A")
+        git(origin, "commit", "-q", "-m", "green")
+        green = git(origin, "rev-parse", "HEAD")
+        # Several pushes since the green run, as when the push group cancelled the pending ones between.
+        for number, (path, text) in enumerate({**since_green, "docs/later.md": "x\n"}.items()):
+            (origin / path).parent.mkdir(parents=True, exist_ok=True)
+            (origin / path).write_text(text)
+            git(origin, "add", "-A")
+            git(origin, "commit", "-q", "-m", f"push {number}")
+        head = git(origin, "rev-parse", "HEAD")
+
+        work = temp / "work"
+        work.mkdir()
+        git(work, "init", "-q")
+        git(work, "remote", "add", "origin", origin.as_uri())
+        git(work, "fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", "origin", head)
+        git(work, "checkout", "-q", "--detach", "FETCH_HEAD")
+
+        step = next(step for step in yaml.safe_load(WORKFLOW.read_text())["jobs"]["detect-ios-changes"]["steps"]
+                    if step.get("id") == "detect")
+        lookup = "timeout 60 python3 scripts/ci/ios_simulator_inputs.py last-green"
+        self.assertIn(lookup, step["run"])
+        answer = {"green": green, None: ""}.get(last_green, last_green)
+        script = (step["run"].replace(lookup, f"printf '%s\\n' '{answer}'; [ -n '{answer}' ] || false; :")
+                  .replace("${{ (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}", "false")
+                  .replace("python3 scripts/ci/ios_simulator_inputs.py",
+                           f"python3 {ROOT / 'scripts/ci/ios_simulator_inputs.py'}"))
+        self.assertNotIn("${{", script)
+        output = temp / "out"
+        output.write_text("")
+        done = subprocess.run(["bash", "-c", script], cwd=work, capture_output=True, text=True,
+                              env={**os.environ, "EVENT_NAME": "push", "GITHUB_OUTPUT": str(output),
+                                   "RUNNER_TEMP": str(temp), "WORKFLOW_REF": "o/r/.github/workflows/test-ios.yml@refs/heads/x",
+                                   "BRANCH": "feat-cmux-next", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1",
+                                   "GIT_CONFIG_GLOBAL": os.devnull})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+    def test_a_push_without_app_inputs_skips_only_the_mac_build(self) -> None:
+        self.assertEqual(self.detect({"web/app.ts": "x\n", "Packages/macOS/Unlinked/X.swift": "x\n"}),
+                         {"should_run": "true", "should_build": "false", "should_lint": "true"})
+
+    def test_an_app_input_anywhere_since_the_green_run_builds(self) -> None:
+        # The ios/ change is in an earlier push than the head's own commit (docs/later.md).
+        self.assertEqual(self.detect({"ios/App.swift": "x\n"}),
+                         {"should_run": "true", "should_build": "true", "should_lint": "true"})
+        self.assertEqual(self.detect({"Packages/macOS/CmuxPhonePush/Sources/Push.swift": "x\n"}),
+                         {"should_run": "true", "should_build": "true", "should_lint": "true"})
+
+    def test_no_green_run_or_an_unfetchable_one_runs_everything(self) -> None:
+        everything = {"should_run": "true", "should_build": "true", "should_lint": "true"}
+        self.assertEqual(self.detect({"web/app.ts": "x\n"}, last_green=None), everything)
+        self.assertEqual(self.detect({"web/app.ts": "x\n"}, last_green="f" * 40), everything)
+
+    def test_last_green_skips_cancelled_red_pull_request_and_own_runs(self) -> None:
+        spec = _git_fixture_importlib.spec_from_file_location("ios_simulator_inputs", ROOT / "scripts/ci/ios_simulator_inputs.py")
+        module = _git_fixture_importlib.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        runs = [
+            {"id": 9, "run_number": 9, "event": "push", "conclusion": None, "head_sha": "9" * 40},
+            {"id": 8, "run_number": 8, "event": "push", "conclusion": "cancelled", "head_sha": "8" * 40},
+            {"id": 7, "run_number": 7, "event": "push", "conclusion": "failure", "head_sha": "7" * 40},
+            {"id": 6, "run_number": 6, "event": "pull_request", "conclusion": "success", "head_sha": "6" * 40},
+            {"id": 5, "run_number": 5, "event": "push", "conclusion": "success", "head_sha": "5" * 40},
+            {"id": 4, "run_number": 4, "event": "push", "conclusion": "success", "head_sha": "4" * 40},
+        ]
+        self.assertEqual(module.last_green_sha(runs, before_run=9), "5" * 40)
+        self.assertEqual(module.last_green_sha(runs, before_run=5), "4" * 40)
+        self.assertEqual(module.last_green_sha(runs[:4], before_run=0), "")
+        self.assertEqual(module.last_green_sha([{"id": 1, "event": "push", "conclusion": "success", "head_sha": "zz"}], 0), "")
+
+    def test_the_detect_job_may_read_runs(self) -> None:
+        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["detect-ios-changes"]
+        self.assertEqual(job["permissions"], {"actions": "read", "contents": "read"})
 
 
 if __name__ == "__main__":

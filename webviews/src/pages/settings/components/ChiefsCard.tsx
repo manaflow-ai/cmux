@@ -54,23 +54,47 @@ function backendLine(chief: HomeChief, backends: readonly HomeChiefBackend[], st
     .join(" · ");
 }
 
+const MEMORY = "chiefs";
+type Seen = {
+  chiefs: HomeChief[];
+  canCreate: boolean;
+  pictures: ReadonlyMap<string, string>;
+  unavailable: boolean;
+  backends: readonly HomeChiefBackend[];
+};
+
 export function ChiefsCard({ focus = null }: { focus?: string | null }) {
   const store = useStore();
   const host = useMemo(() => new ChiefHost(store.chiefCalls), [store]);
   const strings = useMemo(settingsStrings, []);
   const character = useRowState(CHIEF_PET_MASCOT).value;
   const mascot = chiefPetMascot(character).art;
-  const [chiefs, setChiefs] = useState<HomeChief[] | undefined>();
-  const [pictures, setPictures] = useState<ReadonlyMap<string, string>>(new Map());
-  const [unavailable, setUnavailable] = useState(false);
+  // What the card listed when it was last drawn (a section visited again) draws in the first frame;
+  // the reads below replace it.
+  const [account] = useState(() => store.cardAccount());
+  const [seen] = useState(() => store.recallCard<Seen>(MEMORY));
+  // This visit's own list answered: until then the rows are remembered ones, and Edit or New waits
+  // for it (a draft never starts from a remembered chief).
+  const [fresh, setFresh] = useState(false);
+  const [chiefs, setChiefs] = useState<HomeChief[] | undefined>(seen?.chiefs);
+  const [canCreate, setCanCreate] = useState(seen?.canCreate ?? false);
+  const [pictures, setPictures] = useState<ReadonlyMap<string, string>>(() => seen?.pictures ?? new Map());
+  const [unavailable, setUnavailable] = useState(seen?.unavailable ?? false);
   // The harnesses' model catalogs, for the rows' model names; none yet (or none listed) reads ids.
-  const [backends, setBackends] = useState<readonly HomeChiefBackend[]>([]);
+  const [backends, setBackends] = useState<readonly HomeChiefBackend[]>(seen?.backends ?? []);
+  useEffect(() => {
+    if (chiefs)
+      store.rememberCard(MEMORY, account, { chiefs, canCreate, pictures, unavailable, backends } satisfies Seen);
+  }, [store, account, chiefs, canCreate, pictures, unavailable, backends]);
   const [error, setError] = useState<string | undefined>();
   const [open, setOpen] = useState<Open>(null);
   const load = useCallback(async () => {
     try {
-      const list = await host.list();
+      const { chiefs: list, canCreate: allowed } = await host.listWithPolicy();
       setChiefs(list);
+      setCanCreate(allowed);
+      setFresh(true);
+      if (!allowed) setOpen((current) => (current?.kind === "new" ? null : current));
       setUnavailable(false);
       const read = await Promise.all(
         list
@@ -86,7 +110,9 @@ export function ChiefsCard({ focus = null }: { focus?: string | null }) {
       );
     } catch {
       setChiefs([]);
+      setCanCreate(false);
       setUnavailable(true);
+      setFresh(true);
     }
   }, [host]);
   useEffect(() => {
@@ -115,7 +141,7 @@ export function ChiefsCard({ focus = null }: { focus?: string | null }) {
     [host, load],
   );
   const editing = open?.kind === "edit" ? chiefs?.find((chief) => chief.id === open.id) : undefined;
-  if (open && (open.kind === "new" || editing))
+  if (open && fresh && (open.kind === "new" || editing))
     return (
       <section className="group chiefs-card editing ui-glass ui-glass-content" data-card="chiefs">
         <ChiefPage
@@ -125,6 +151,7 @@ export function ChiefsCard({ focus = null }: { focus?: string | null }) {
           chief={editing}
           picture={editing ? pictures.get(editing.id) : undefined}
           chiefName={(id) => chiefs?.find((chief) => chief.id === id)?.name}
+          allowChiefsTool={canCreate}
         />
         {error && (
           <p className="row-error" role="alert">
@@ -137,17 +164,19 @@ export function ChiefsCard({ focus = null }: { focus?: string | null }) {
     <section className="group chiefs-card ui-glass ui-glass-content" data-card="chiefs">
       <div className="accounts-header">
         <h3 className="group-title m-0 flex-1">{t("chief.settings.title")}</h3>
-        <button
-          type="button"
-          className="button"
-          disabled={unavailable}
-          onClick={() => {
-            setError(undefined);
-            setOpen({ kind: "new" });
-          }}
-        >
-          {t("chief.settings.new")}
-        </button>
+        {canCreate && (
+          <button
+            type="button"
+            className="button"
+            disabled={unavailable}
+            onClick={() => {
+              setError(undefined);
+              setOpen({ kind: "new" });
+            }}
+          >
+            {t("chief.settings.new")}
+          </button>
+        )}
       </div>
       <p className="row-help" data-intro="">
         {t(unavailable ? "chief.settings.unavailable" : "chief.settings.intro")}

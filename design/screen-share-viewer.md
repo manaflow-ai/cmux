@@ -1,7 +1,7 @@
 # Screen-share viewer (Mac first, then iPhone)
 
 Leo, 2026-11-21 07:02Z: "hey speaking of this screen sharing, we need far better ui/ux for our s***! our screen shared
-scren look slike ass... plus most of our vms (if we even have any lanes on freestyle vms yet!?) dont have screns..."
+scren look slike bad... plus most of our vms (if we even have any lanes on freestyle vms yet!?) dont have screns..."
 
 Lane `screen-share-ux` (ask cluster c-9430e81024). The virtual screens on VMs are not covered here. They belong to
 `remote-as-the-route` and `give-lane-vms-screens`.

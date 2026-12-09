@@ -21,6 +21,7 @@ Run: python3 tests/test_ci_api_call_log_blind_spots.py
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -149,6 +150,129 @@ class BlindSpots(unittest.TestCase):
         self.assertEqual(len(named), 2, calls)
         self.assertTrue(all(c[-1].endswith(f"tok={token}]") for c in named), calls)
 
+    def spill_gh(self) -> None:
+        """A gh whose hour depends on the token: the job token is on a 5,000 hour, pool-a has 9000 left, pool-b
+        12000, pool-bad 11000 but answers every call 403. Anything else prints the token it ran with."""
+        self.write_exe("gh", """#!/bin/sh
+            case "$*" in
+              *rate_limit*)
+                if [ -n "$POOL_PROBES" ]; then printf "%s\\n" "$GH_TOKEN" >>"$POOL_PROBES"; fi
+                case "$GH_TOKEN" in
+                  job-token) printf '4990\\t10\\t1795297923\\n' ;;
+                  pool-a) printf '3500\\t9000\\t1795297923\\n' ;;
+                  pool-b) printf '500\\t12000\\t1795297923\\n' ;;
+                  pool-bad) printf '1500\\t11000\\t1795297923\\n' ;;
+                  *) printf '0\\t12500\\t1795297923\\n' ;;
+                esac ;;
+              *)
+                if [ "$GH_TOKEN" = pool-bad ]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi
+                echo "ran with $GH_TOKEN"
+                echo "note on stderr" >&2 ;;
+            esac
+            """)
+
+    def spill_step(self, script: str, pool: str = "pool-a pool-b") -> subprocess.CompletedProcess:
+        return self.step(script, extra_env={"GH_TOKEN": "job-token", "GITHUB_REPOSITORY": "o/r",
+                                            "CI_READ_POOL_TOKENS": pool})
+
+    def test_a_read_on_the_job_token_spills_to_the_pool_token_with_most_left(self) -> None:
+        self.spill_gh()
+        done = self.spill_step("gh api repos/o/r/pulls/1 --jq .x; gh pr view 1 --repo o/r; gh run list -R o/r")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with pool-b"] * 3)
+        self.assertEqual(done.stderr.count("note on stderr"), 3, done.stderr)
+        named = [c for c in self.lines(done) if "gh-bucket" not in c[-1]]
+        self.assertEqual(len(named), 3, named)
+        self.assertTrue(all(" spill=" in c[-1] for c in named), named)
+        self.assertNotIn("pool-b", done.stderr.replace("ran with pool-b", ""))
+
+    def test_spilled_read_paces_against_the_pool_token(self) -> None:
+        self.spill_gh()
+        probes = self.root / "pool-probes"
+        done = self.step("gh api repos/o/r/pulls/1", extra_env={
+            "GH_TOKEN": "job-token",
+            "GITHUB_REPOSITORY": "o/r",
+            "CI_READ_POOL_TOKENS": "pool-b",
+            "API_CALL_LOG_PACE_FROM": "0",
+            "POOL_PROBES": str(probes),
+        })
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), "ran with pool-b")
+        self.assertEqual(probes.read_text().splitlines(), ["job-token", "pool-b", "pool-b", "pool-b"])
+
+    def test_writes_other_repositories_and_unnamed_repos_stay_on_the_job_token(self) -> None:
+        self.spill_gh()
+        done = self.spill_step("gh api -X PATCH repos/o/r/pulls/1 -f title=t; gh api repos/o/r/issues/1/labels -f labels[]=x;"
+                               " gh api repos/other/r/pulls/1; gh pr view 1; gh workflow run x.yml -R o/r;"
+                               " gh api repos/o/r/pulls/1 --input - </dev/null; gh run download 5 -R o/r; gh api graphql -f query=q")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token"] * 8)
+        self.assertFalse(any(" spill=" in c[-1] for c in self.lines(done)))
+
+    def test_compact_overrides_and_non_github_hosts_stay_on_the_job_token(self) -> None:
+        self.spill_gh()
+        done = self.spill_step("gh api repos/o/r/pulls/1 -XPATCH; gh api repos/o/r/pulls/1 -ftitle=t;"
+                               " gh pr view 1 -Rother/r; GH_HOST=example.com gh api repos/o/r/pulls/1")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token"] * 4)
+        self.assertFalse(any(" spill=" in c[-1] for c in self.lines(done)))
+
+    def test_pr_and_issue_reads_spill_only_with_a_number_selector(self) -> None:
+        self.spill_gh()
+        done = self.spill_step(
+            "gh pr view https://github.com/other/r/pull/1 -R o/r;"
+            " gh issue view https://github.com/other/r/issues/1 -R o/r;"
+            " gh pr checks --watch --interval 5 HTTPS://github.com/other/r/pull/1 -R o/r;"
+            " gh pr checks -R o/r;"
+            " gh pr diff branch -R o/r;"
+            " gh issue view '#1' -R o/r"
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token"] * 5 + ["ran with pool-b"])
+
+    def test_only_literal_repository_api_paths_spill(self) -> None:
+        self.spill_gh()
+        done = self.spill_step(
+            "gh api repos/o/r/../other;"
+            " gh api repos/o/r/actions/%2E%2E;"
+            " gh api 'repos/o/r?key=value';"
+            " gh api 'repos/o/r/pulls?state=all'"
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token"] * 2 + ["ran with pool-b"] * 2)
+
+    def test_free_form_search_and_reads_from_stdin_stay_on_the_job_token(self) -> None:
+        self.spill_gh()
+        done = self.spill_step(
+            "gh pr list -R o/r --search queued;"
+            " gh issue list -R o/r -S waiting;"
+            " gh api repos/o/r/pulls -X GET -F state=@- </dev/null;"
+            " gh api repos/o/r/pulls --method=GET --field=state=@- </dev/null"
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token"] * 4)
+
+    def test_a_job_token_on_a_bigger_hour_or_no_pool_never_spills(self) -> None:
+        self.spill_gh()
+        done = self.step("gh api repos/o/r/pulls/1", extra_env={"GH_TOKEN": "app-token", "GITHUB_REPOSITORY": "o/r",
+                                                                 "CI_READ_POOL_TOKENS": "pool-a"})
+        self.assertEqual(done.stdout.splitlines(), ["ran with app-token"])
+        for pool in ("", "   "):
+            done = self.spill_step("gh api repos/o/r/pulls/1", pool=pool)
+            self.assertEqual(done.stdout.splitlines(), ["ran with job-token"], pool)
+        done = self.step("gh api repos/o/r/pulls/1", extra_env={"GH_TOKEN": "job-token", "GITHUB_REPOSITORY": "o/r",
+                                                                 "CI_READ_POOL_TOKENS": "pool-b",
+                                                                 "API_CALL_LOG_READ_POOL": "off"})
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token"])
+
+    def test_a_pool_token_that_fails_runs_the_read_again_on_the_job_token(self) -> None:
+        self.spill_gh()
+        done = self.spill_step("gh api repos/o/r/pulls/1; echo status=$?", pool="pool-a pool-bad")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token", "status=0"])
+        self.assertNotIn("403", done.stderr)
+        self.assertTrue(any(c[-1].startswith("spill-miss") for c in self.lines(done)), self.lines(done))
+
     def test_a_path_without_curl_or_python_still_has_neither(self) -> None:
         # workers/iroh-v2's deploy guard refuses when `command -v curl` fails; a wrapper function named curl made it
         # succeed on a PATH with no curl (PR #49486's iroh-v2 backend job, 2026-11-21). The child bash inherits the
@@ -195,6 +319,186 @@ class BlindSpots(unittest.TestCase):
                 done = self.step("gh api repos/o/r/pulls/1 >/dev/null")
                 self.assertTrue([c for c in self.lines(done) if "pulls" in c[-1]], done.stderr)
                 shutil.rmtree(self.temp / "api-call-log", ignore_errors=True)
+
+
+
+class ReadSpillWiring(unittest.TestCase):
+    """Every workflow that spends the job token and loads the log hands the shim the CI read pool; a
+    pull_request_target workflow never does (it may run a fork's code with this repository's secrets)."""
+
+    def test_job_token_workflows_set_the_read_pool_and_pull_request_target_ones_never(self) -> None:
+        import re
+        import yaml  # noqa: PLC0415
+
+        missing, leaked = [], []
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")):
+            text = path.read_text()
+            doc = yaml.load(text, Loader=yaml.BaseLoader) or {}
+            on = doc.get("on") or {}
+            triggers = [on] if isinstance(on, str) else list(on)
+            env = doc.get("env") if isinstance(doc.get("env"), dict) else {}
+            if "pull_request_target" in triggers:
+                if re.search(r"\b(?:CI_READ_POOL_TOKENS?|CI_POOL_TOKEN_[345])\b", text):
+                    leaked.append(path.name)
+            elif "BASH_ENV" in env and re.search(r"github\.token|secrets\.GITHUB_TOKEN", text) and \
+                    "CI_READ_POOL_TOKENS" not in env:
+                missing.append(path.name)
+        self.assertEqual(leaked, [], "a pull_request_target workflow must not get the CI read pool")
+        self.assertEqual(missing, [], "set the top-level CI_READ_POOL_TOKENS the others set (copy it from ci.yml)")
+
+
+class ShimPace(unittest.TestCase):
+    """The gh shim keeps the GITHUB_TOKEN hour on pace (github_token_pace.py's line): a plain `gh` spent the hour
+    without asking, so it ran dry 16-39 minutes in (ci-token-budget-sampler.yml, 2026-11-30)."""
+
+    def setUp(self) -> None:
+        BlindSpots.setUp(self)  # type: ignore[arg-type]
+        self.probes = self.root / "probes"
+        self.slept = self.root / "slept"
+        # rate_limit answers from $FAKE_POOL ("used remaining reset"); every read is counted.
+        self.write_exe("gh", f"""#!/bin/sh
+            case "$*" in
+              *rate_limit*) echo x >> {self.probes}; set -- $FAKE_POOL; printf '%s\\t%s\\t%s\\n' "$1" "$2" "$3" ;;
+              *) echo ok ;;
+            esac
+            """)
+        self.write_exe("fakesleep", f"""#!/bin/sh
+            echo "$1" >> {self.slept}
+            """)
+
+    write_exe = BlindSpots.write_exe
+    step = BlindSpots.step
+
+    def pool(self, used: int, opened_ago: int) -> dict[str, str]:
+        import time
+        reset = int(time.time()) - opened_ago + 3600
+        # PACE_FROM=0: these tests are about the pace itself, from the job's first call.
+        return {"FAKE_POOL": f"{used} {5000 - used} {reset}", "API_CALL_LOG_PACE_SLEEP": str(self.bin / "fakesleep"),
+                "API_CALL_LOG_PACE_FROM": "0"}
+
+    def sleeps(self) -> list[int]:
+        return [int(x) for x in self.slept.read_text().split()] if self.slept.exists() else []
+
+    def test_ahead_of_pace_sleeps_to_the_line_and_says_so(self) -> None:
+        # 10 minutes in, the line allows 5000 * (0.04 + 0.96 / 6) = 1000; 1100 used is 75 s ahead (80 a minute).
+        done = self.step("gh api repos/o/r/pulls/1", extra_env=self.pool(1100, 600))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), "ok")
+        (slept,) = self.sleeps()
+        self.assertTrue(74 <= slept <= 120, slept)  # 75 s plus 0-30 s of jitter, at most 120
+        pending = self.temp / "api-call-log" / "pending.log"
+        text = done.stderr + (pending.read_text() if pending.exists() else "")
+        self.assertIn("job-token-pace: gh-shim", text)
+        # allowed is 1000 at exactly 10 minutes in, and the line rises 1.33 a second: pin ahead = used - allowed.
+        m = re.search(r"used=1100 allowed=(\d+) ahead=(\d+) waited=\d+ workflow=wf job=job", text)
+        self.assertIsNotNone(m, text)
+        allowed, ahead = int(m.group(1)), int(m.group(2))
+        self.assertTrue(990 <= allowed <= 1010, text)
+        self.assertEqual(allowed + ahead, 1100, text)
+
+    def test_far_ahead_of_pace_does_not_hold_the_runner(self) -> None:
+        # 3000 used 10 minutes in is 25 minutes off the line: 120 s cannot reach it, so the call goes now
+        # (12-03 02:37Z, `merged before its gates went red` slept 120 s for one read and then ran; cmux PR verdicts).
+        done = self.step("gh api repos/o/r/pulls/1", extra_env=self.pool(3000, 600))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), "ok")
+        self.assertEqual(self.sleeps(), [])
+
+    def test_the_reset_inside_120_s_is_waited_for(self) -> None:
+        # Spent with the reset 60 s off: the wait reaches it, so the call does not meet a 403.
+        env = self.pool(5000, 3540)
+        self.step("gh api repos/o/r/pulls/1 >/dev/null", extra_env=env)
+        (slept,) = self.sleeps()
+        self.assertTrue(59 <= slept <= 91, slept)
+
+    def test_on_pace_does_not_sleep(self) -> None:
+        done = self.step("gh pr view 1", extra_env=self.pool(900, 600))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.sleeps(), [])
+
+    def test_reads_the_hour_at_most_every_30_s(self) -> None:
+        env = self.pool(900, 600)
+        done = self.step("for i in 1 2 3 4 5; do gh api repos/o/r/pulls/$i >/dev/null; done", extra_env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        # One read names the token's hour (the log), one is the pace; calls 2-5 ask nothing.
+        self.assertEqual(len(self.probes.read_text().split()), 2)
+
+    def test_a_job_waits_600_s_at_most(self) -> None:
+        env = self.pool(1100, 600)
+        state = self.temp / "api-call-log"
+        done = self.step("gh api repos/o/r/pulls/1 >/dev/null", extra_env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(self.sleeps()), 1)
+        mark = next(state.glob("pace-*"))
+        mark.write_text("0 0 550\n")  # 550 s already spent: 50 s left cannot reach a line 75 s off
+        self.step("gh api repos/o/r/pulls/2 >/dev/null", extra_env=env)
+        self.assertEqual(len(self.sleeps()), 1)
+        mark.write_text("0 0 600\n")
+        self.step("gh api repos/o/r/pulls/3 >/dev/null", extra_env=env)
+        self.assertEqual(len(self.sleeps()), 1)
+
+    def test_graphql_and_off_do_not_ask(self) -> None:
+        env = self.pool(4000, 600)
+        self.step("gh api graphql -f query=q >/dev/null", extra_env=env)
+        self.assertEqual(self.sleeps(), [])
+        env["API_CALL_LOG_PACE"] = "off"
+        self.step("gh api repos/o/r/pulls/1 >/dev/null", extra_env=env)
+        self.assertEqual(self.sleeps(), [])
+
+    def test_an_offline_attestation_verify_is_never_paced(self) -> None:
+        # `gh attestation verify --bundle` asks the GitHub API nothing: NIGHTLY 47225896809 slept 120 s before one.
+        env = self.pool(1100, 600)
+        for argv in ("attestation verify m.json --bundle m.sigstore.json --repo o/r",
+                     "attestation verify m.json --bundle=m.sigstore.json --repo o/r",
+                     "attestation verify m.json -b m.sigstore.json --repo o/r"):
+            done = self.step(f"gh {argv}", extra_env=env)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(done.stdout.strip(), "ok")
+        self.assertEqual(self.sleeps(), [])
+        # The online lookup (no bundle) spends core quota and stays paced.
+        self.step("gh attestation verify m.json --repo o/r >/dev/null", extra_env=env)
+        self.assertEqual(len(self.sleeps()), 1)
+
+    def test_a_job_with_a_few_calls_never_sleeps_or_reads(self) -> None:
+        # Risk evidence slept 120 s of a 162 s job for about ten calls (cmux#70814): a billed runner sleeping for a
+        # handful of calls only moves them later in the same hour.
+        env = self.pool(4000, 600)
+        del env["API_CALL_LOG_PACE_FROM"]
+        done = self.step("for i in $(seq 1 40); do gh api repos/o/r/pulls/$i >/dev/null; done", extra_env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.sleeps(), [])
+        # Only the log's one read of the token's hour; the pace asks nothing.
+        self.assertEqual(len(self.probes.read_text().split()), 1)
+
+    def test_a_bulk_caller_is_paced_from_its_41st_call(self) -> None:
+        # 1100 used 10 minutes in is 75 s off the line: reachable, so the 41st call waits for it.
+        env = self.pool(1100, 600)
+        del env["API_CALL_LOG_PACE_FROM"]
+        done = self.step("for i in $(seq 1 41); do gh api repos/o/r/pulls/$i >/dev/null; done", extra_env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(self.sleeps()), 1)
+
+    def test_a_pre_threshold_state_file_still_reads(self) -> None:
+        # A job mid-run when the shim changes has the old three-field mark: it counts from zero, never breaks.
+        env = self.pool(4000, 600)
+        del env["API_CALL_LOG_PACE_FROM"]
+        self.step("gh api repos/o/r/pulls/1 >/dev/null", extra_env=env)
+        mark = next((self.temp / "api-call-log").glob("pace-*"))
+        mark.write_text("0 0 0\n")
+        done = self.step("gh api repos/o/r/pulls/2 >/dev/null", extra_env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.sleeps(), [])
+        self.assertEqual(mark.read_text().split()[3], "1")
+
+    def test_the_line_is_github_token_pace_line(self) -> None:
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import github_token_pace
+        shim = (LOG / "gh").read_text()
+        self.assertEqual(github_token_pace.BURST_SHARE, 0.04)
+        self.assertEqual(github_token_pace.HOUR, 3600)
+        self.assertEqual(github_token_pace.JITTER, 30)
+        self.assertIn("0.04 + 0.96 * share", shim)
+        self.assertIn("rand() * 30", shim)
 
 
 if __name__ == "__main__":

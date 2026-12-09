@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Combobox } from "../../../ui/Combobox";
 import { Popover } from "../../../ui/Popover";
+import { usePopoverTrigger } from "../../../ui/popoverTrigger";
 import { ThemeBall } from "../../../ui/ThemeBall";
 import type { GhosttyTheme } from "../../../theme/ghosttyTheme";
 import { useSettingsSelector, useStore } from "../context";
@@ -194,6 +195,11 @@ export function ThemePicker({
       if (pickOwner) end(pickOwner);
     });
   };
+  const triggerProps = usePopoverTrigger(open && !disabled, (next) => {
+    if (disabled) return;
+    if (next) setOpen(true);
+    else close();
+  });
   return (
     <>
       <Button
@@ -201,17 +207,17 @@ export function ThemePicker({
         type="button"
         className="button theme-button"
         data-theme-picker=""
+        data-popup-open={open && !disabled ? "" : undefined}
         aria-labelledby={labelId}
-        aria-haspopup="dialog"
-        aria-expanded={open}
         disabled={disabled}
-        onClick={() => setOpen(!open)}
+        {...triggerProps}
       >
         <ThemeBall name={value ?? undefined} colors={value ? colors?.get(value) : configColors} />
         <span className="theme-button-name">{value ? label(value) : configLabel}</span>
         <Icon name="chevron.popup" className="popup-caret" />
       </Button>
       <Popover
+        id={triggerProps["aria-controls"]}
         open={open && !disabled}
         onOpenChange={(next) => (next ? setOpen(true) : close())}
         anchor={anchor}

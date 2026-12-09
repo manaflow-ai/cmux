@@ -6,7 +6,7 @@ import CmuxTheme
 import Testing
 
 /// Leo 2026-11-05: "Why is it just one solid opaque block? Why does it not have any sort of rim at all?", "still
-/// keeping the colors, it's just, like, but just make it glassier", and "this strange f***ing font of the group on the
+/// keeping the colors, it's just, like, but just make it glassier", and "this strange font of the group on the
 /// side". A band header is the shared `group` surface role (`SurfaceRole.group`): its veil tinted by the color raised in
 /// chroma, `GlassRimView`'s rim, its name in the theme's ink at the rows' own size, semibold, and the role's opaque
 /// fallback under Reduce Transparency; the solid bar stays a Debug choice. The palette is unchanged.

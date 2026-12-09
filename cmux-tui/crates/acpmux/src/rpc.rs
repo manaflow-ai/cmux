@@ -441,6 +441,9 @@ pub mod method {
     /// `cmux_host_budget::place::decide`): `{where?, targets: [{place, headroom}]}` ->
     /// `{placement, reason, why, targets}`.
     pub const MUX_PLACE_CHAT: &str = "_acpmux/place_chat";
+    /// Merge-back of a fork's work into its parent's checkout (`server/fork_merge.rs`, RFD 0168
+    /// row 7): `{op: base|pack|apply, sessionId, ...}`.
+    pub const MUX_FORK_MERGE: &str = "_acpmux/fork_merge";
     /// Reconnect one of a Claude Code chat's MCP servers (`hub/tools.rs`):
     /// `{sessionId, server}`.
     pub const MUX_MCP_RECONNECT: &str = "_acpmux/mcp/reconnect";
@@ -827,9 +830,6 @@ pub mod method {
     /// Every ask waiting on the person and the pull requests without a review verdict, here and
     /// on each peer (`hub/review_queue.rs`); the local socket and the app, a peer its own only.
     pub const MUX_REVIEW_QUEUE: &str = "_acpmux/review_queue";
-    /// A chat's review brief: what it set out to do, what it dropped, where it was unsure
-    /// (`review_brief.rs`), kept beside its log; the local socket and the app only.
-    pub const MUX_REVIEW_BRIEF: &str = "_acpmux/review_brief";
     /// A paused machine's file tree and search from its replica and journal, with no wake
     /// (`server/paused_files.rs`, RFD 0144); the person only.
     pub const MUX_PAUSED_FILES: &str = "_acpmux/paused_files";
@@ -863,8 +863,6 @@ pub mod method {
     pub const MUX_AGENT_HOME: &str = "_acpmux/agent_home";
     /// The person's Accept or Drop of carried-memory proposals, one or a batch.
     pub const MUX_AGENT_HOME_RESOLVE: &str = "_acpmux/agent_home_resolve";
-    /// The rewrite of a chat's prompt coach offer, made once (`server/prompt_coach.rs`).
-    pub const MUX_PROMPT_COACH: &str = "_acpmux/prompt_coach";
     /// Person-facing PR chip reads, scoped to the session's checked-out branch.
     pub const MUX_PULL_REQUEST_ACTION: &str = "_acpmux/pull_request_action";
     pub const MUX_ASK: &str = "_acpmux/ask";
@@ -1244,6 +1242,15 @@ pub mod method {
     /// may skip its per-connect prompt for a device hub viewer of this account.
     pub const MUX_CONSENT_SCREEN_AUTO: &str = "_acpmux/consent_screen_auto";
     pub const MUX_MACHINE_CONSENT_GET: &str = "_acpmux/machine_consent_get";
+    /// Read grants and their asks (`server/read_grant.rs`): `{}` -> `{grants, asks}`. The app's
+    /// person-proven local connection only.
+    pub const MUX_READ_GRANTS_GET: &str = "_acpmux/read_grants_get";
+    /// `{machine, name?, folder, expiresAt?}` -> `{grant}`: the person grants a folder here.
+    pub const MUX_READ_GRANT_SET: &str = "_acpmux/read_grant_set";
+    /// `{id, allow, expiresAt?}` -> `{grant?}`: the person's answer to a read or owner ask.
+    pub const MUX_READ_GRANT_ANSWER: &str = "_acpmux/read_grant_answer";
+    /// `{id}` -> `{revoked}`: drops a grant or a pending ask. Any local, non-web caller.
+    pub const MUX_READ_GRANT_REVOKE: &str = "_acpmux/read_grant_revoke";
     /// The share host's status (`share_host/`): `{}` -> `acpmux.share-host.status/1`, what
     /// `acpmux share-host status` prints. Local socket only.
     pub const MUX_SHARE_HOST_STATUS: &str = "_acpmux/share_host_status";
@@ -1285,6 +1292,12 @@ pub mod method {
     /// account signing out, leaves its sign-in join and enrolls the next person, with its retry.
     /// Local socket only.
     pub const MUX_MACHINE_SIGNED_IN: &str = "_acpmux/machine_signed_in";
+    /// A join `acpmux host join` wrote while this daemon ran, taken live
+    /// (`server/machine_enroll.rs`, `acpmux host join --apply`): `{}` -> `{applied, relay, carrier}`.
+    /// The relay and hub carrier start from config.json's join with no restart, so an agent or a
+    /// link this daemon holds (a person's chat starting on a just-claimed Cloud machine) keeps
+    /// running. Local socket only.
+    pub const MUX_MACHINE_JOIN_APPLY: &str = "_acpmux/machine_join_apply";
     /// A browser on the web listener presents its own enrolled device credential
     /// (`server/web_device.rs`): `{credential, nonce?, signature?}` -> `{auth: "webDevice"}`. Once per connection;
     /// the connection's hub reads and prompts then go with that credential only. Web only.

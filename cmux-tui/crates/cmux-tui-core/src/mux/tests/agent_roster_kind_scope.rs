@@ -11,7 +11,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::open_persistent_test_mux;
+use super::{open_persistent_test_mux, stop_test_daemon};
 
 use serde_json::{Value, json};
 
@@ -460,8 +460,7 @@ fn roster_kind_scope_folds_the_same_roster_as_every_record() {
         every.extend(page.records);
     }
     assert_eq!(every.last().unwrap().sequence, head);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     // Every record the scope leaves out is a no-op, wherever it comes.
     let mut roster = AgentRoster::default();
@@ -570,8 +569,7 @@ fn a_parallel_kind_read_matches_one_at_a_time_and_stops_before_a_bad_segment() {
         seals.push(seal_journal(&mux, &format!("kind_parallel_{part}")));
     }
     let head = mux.session_journal_head().unwrap();
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let registry = WorkspaceRegistry::open(&root, session).unwrap();
     let database = registry.session_journal_database_path().unwrap();
@@ -679,15 +677,20 @@ fn the_reducer_record_backfill_requests_a_flush_of_what_it_committed() {
     mux.request_registry_flush();
     assert_eq!(mux.registry_connection.unrequested_commits_for_test(), 0);
 
-    assert!(!mux.backfill_sealed_reducer_records().unwrap(), "one slice backfills this journal");
+    // A slice stops at its 200 ms wall-clock budget, which a loaded test host can spend before
+    // this small journal is done; each slice asks for its flush, the last one included.
+    let mut slices = 1;
+    while mux.backfill_sealed_reducer_records().unwrap() {
+        slices += 1;
+        assert!(slices <= 100, "the backfill finishes this journal");
+    }
     assert!(kept() > 0, "the backfill kept the agent records again");
     assert_eq!(
         mux.registry_connection.unrequested_commits_for_test(),
         0,
         "the backfill's commits wait in the WAL for an unrelated request to flush them"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -750,7 +753,6 @@ fn the_index_backfill_slices_map_and_keep_legacy_segments() {
         512,
     );
     assert!(!read.is_empty(), "the rebuild's read decoded no segment");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }

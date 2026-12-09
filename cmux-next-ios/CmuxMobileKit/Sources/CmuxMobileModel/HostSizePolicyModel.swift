@@ -7,12 +7,12 @@ public struct HostSizePolicyError: LocalizedError, Equatable, Sendable {
 
     public init(message: String) { self.message = message }
 
-    /// The Mac's refusal: `forbidden` (this Mac's cmux lets no phone change
-    /// the policy: a development build without its bundled phone host, or
-    /// the Mac app's own phone splice) reads as that, any other refusal as
-    /// the Mac's text.
+    /// The Mac's refusal: `forbidden` (this Mac's cmux has no lane that takes the
+    /// change: a development build without its bundled phone host, or an older
+    /// Mac app) reads as that, any other refusal as the Mac's text. Never a
+    /// phone rule (T45, Aziz: "Everything should be allowed by default.").
     public static func refused(_ text: String) -> Self {
-        Self(message: text.hasPrefix("forbidden") ? HostSizePolicyModel.phoneRefusedMessage : text)
+        Self(message: text.hasPrefix("forbidden") ? HostSizePolicyModel.notTakenMessage : text)
     }
 
     public var errorDescription: String? { message }
@@ -51,8 +51,8 @@ public final class HostSizePolicyModel {
     /// Mac before either answers with an older policy and is dropped.
     @ObservationIgnored private var saveEpoch = 0
 
-    /// What a Mac that lets no phone change its policy refuses with.
-    public nonisolated static let phoneRefusedMessage = "This Mac's cmux doesn't allow changing it from a phone."
+    /// What a Mac whose cmux has no lane for the change refuses with.
+    public nonisolated static let notTakenMessage = "This Mac's cmux doesn't take sizing changes yet. Update cmux on the Mac."
 
     public init(macID: String, surface: Int? = nil, service: (any TerminalSizingService)?) {
         self.macID = macID
@@ -92,8 +92,7 @@ public final class HostSizePolicyModel {
             }
             load = .loaded(fresh)
         } catch {
-            // The page reads again on its own: the load copy names no Try Again.
-            if info == nil { load = .failed(UserFacingError.message(error, fallback: "Can't reach your Mac right now.")) }
+            if info == nil { load = .failed(Self.message(error)) }
         }
     }
 
@@ -133,8 +132,6 @@ public final class HostSizePolicyModel {
     }
 
     private static func message(_ error: any Error) -> String {
-        // retry-prompt-ok: a failed save of the person's own choice; the page shows what the Mac kept
-        // and the person decides whether to pick it again.
         UserFacingError.message(error, fallback: "Can't reach your Mac right now. Try again in a moment.")
     }
 }

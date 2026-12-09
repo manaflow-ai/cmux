@@ -40,6 +40,9 @@ export type ChatAccounts = {
   /// `routeId` null puts the chat back on its default (workspace, family or global binding, else
   /// the harness login). acpmux restarts the harness on it and resumes the same session.
   set(sessionId: string, routeId: string | null): Promise<void>;
+  /// Makes `routeId` the account every new chat of `family` starts on (acpmux's family binding),
+  /// so a harness comes back on the account picked last on it (cmux#74125).
+  setDefault?(family: string, routeId: string): Promise<void>;
   /// The daemon's in-place sign-in (`_acpmux/account/sign_in`) on this Mac: a new Claude or ChatGPT
   /// account is added only once it signed in (cmux#68911: Add account wrote a route nobody had
   /// signed in to, and nothing happened).

@@ -95,8 +95,12 @@ if [[ -n "$promisor" ]]; then
       git -C "$root" config remote.upl-public.partialclonefilter "$filter"
       promisor=upl-public
     fi
-    git -C "$root" config "remote.$promisor.url" https://github.com/manaflow-ai/cmux.git
-    echo "UPL promisor $gone is gone: lazy fetches go to the public repository"
+    # The controller's git proxy when the worker names it (CMUX_CI_GIT_PROXY): GitHub from the office address stalled
+    # the looks of steps 89f83cfe and 61c58ce4 (2026-12-01); the proxy fetches with the controller's own token.
+    lazy=https://github.com/manaflow-ai/cmux.git
+    [[ -z "${CMUX_CI_GIT_PROXY:-}" ]] || lazy="${CMUX_CI_GIT_PROXY%/}/manaflow-ai/cmux.git"
+    git -C "$root" config "remote.$promisor.url" "$lazy"
+    echo "UPL promisor $gone is gone: lazy fetches go to $lazy"
   fi
 fi
 
@@ -126,7 +130,7 @@ fork="$(measure_merge_base "$root" "$commit" "$head" 2>"$out/fetch.err")" \
   || { echo "UPL cannot fetch $commit and $head with a shared history:"; cat "$out/fetch.err"; exit 3; }
 echo "UPL merge base of the nightly commit and the head: $fork"
 python3 "$hv" plan --source "sha:$head" --app "$app" --json >"$out/plan.json" 2>"$out/plan.err" || { cat "$out/plan.err"; exit 3; }
-read -r carried onto rust <<<"$(python3 -I - "$out/plan.json" "$head" <<'PY'
+read -r carried onto rust < <(printf '%s\n' "$(python3 -I - "$out/plan.json" "$head" <<'PY'
 import json, sys
 plan, head = json.load(open(sys.argv[1])), sys.argv[2]
 swap = {"Swift", "Swift, resources or manifests", "strings"}  # hot-verify.py SWAP_REASONS
@@ -135,7 +139,7 @@ carried = int(bool(plan.get("needs_build")) and set(build) <= swap)
 rust = int("rust" in (plan.get("layers") or []))
 print(carried, plan.get("daemon_from") or head, rust)
 PY
-)"
+)")
 echo "UPL-PLAN $(python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); print("layers=" + (",".join(p["layers"]) or "none"), "build=" + (";".join(p["build"]) or "none"))' "$out/plan.json") onto=$onto"
 [[ "$carried" == 1 ]] || { echo "UPL refused: a swap of the head's Swift does not carry this plan's build (plan.json)"; cat "$out/plan.json"; exit 3; }
 if [[ "$onto" == "$head" ]] && ! git -C "$root" merge-base --is-ancestor "$commit" "$head"; then
@@ -162,8 +166,23 @@ if [[ "$rust" == 1 ]]; then
   command -v cargo >/dev/null || { echo "UPL no cargo on this Mac to build the head's daemon (the plan has a rust layer)"; exit 3; }
   t1=$SECONDS
   git -C "$root" worktree add -q --detach "$work/onto" "$onto" || exit 1
+  # A worktree checks out no submodule, and cmux-tui links libghostty-vt from ghostty-next (crates/ghostty-vt-sys
+  # panics on an empty one: cmux#68944's look, step f92f800e, 2026-12-01). The step's own checkout at the commit
+  # onto pins is used as is; else the submodule goes into the worktree, borrowing that checkout's objects.
+  pin="$(git -C "$root" rev-parse -q --verify "$onto:ghostty-next" 2>/dev/null || true)"
+  ghostty_src=""
+  if [[ -n "$pin" && -f "$root/ghostty-next/build.zig" && "$(git -C "$root/ghostty-next" rev-parse -q HEAD 2>/dev/null)" == "$pin" ]]; then
+    ghostty_src="$root/ghostty-next"
+  else
+    ref_args=()
+    [[ -d "$root/ghostty-next/.git" || -f "$root/ghostty-next/.git" ]] && ref_args=(--reference "$root/ghostty-next")
+    git -C "$work/onto" -c protocol.file.allow=always submodule update --init --depth 1 ${ref_args[@]+"${ref_args[@]}"} ghostty-next \
+      >"$out/ghostty-next.log" 2>&1 || { echo "UPL the onto tree's ghostty-next submodule did not check out:"; tail -20 "$out/ghostty-next.log"; exit 1; }
+    ghostty_src="$work/onto/ghostty-next"
+  fi
+  echo "UPL ghostty-next pin=${pin:-none} src=$ghostty_src"
   target="${CMUX_UI_PROOF_LOOK_TARGET:-$HOME/Library/Caches/cmux-next/ui-proof-look/target}" # warm across runs
-  (cd "$work/onto/cmux-tui" && CARGO_TARGET_DIR="$target" cargo build --release -p cmux-tui --bin cmux-tui) \
+  (cd "$work/onto/cmux-tui" && CMUX_GHOSTTY_SRC="$ghostty_src" CARGO_TARGET_DIR="$target" cargo build --release -p cmux-tui --bin cmux-tui) \
     >"$out/cargo.log" 2>&1 || { tail -30 "$out/cargo.log"; exit 1; }
   cp "$target/release/cmux-tui" "$work/cmux-tui"
   if python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("daemon_from") else 1)' "$out/plan.json"; then

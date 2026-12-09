@@ -10,8 +10,11 @@
 //! cool-down after a failed resume, with the hint's own bounds on top.
 //!
 //! Bounds, so a stray focus cannot keep a machine awake and billing:
-//! - a hint only starts the wake of a `paused` machine; it never touches an awake one, so it
-//!   never extends that machine's idle timer;
+//! - a hint starts the machine whatever status the app last saw (that status lags the platform's:
+//!   a machine its idle window paused still reads `running` here). A start of an awake machine
+//!   changes nothing on the platform; only a machine the app saw `paused` is a wake this ledger
+//!   owns, caps and re-pauses, and any other start that does wake is bounded by the platform's own
+//!   idle window;
 //! - one hint per machine per [`DEBOUNCE_MS`], and at most [`MAX_HINT_WAKES`] hint wakes per
 //!   machine per [`CAP_WINDOW_MS`];
 //! - a machine a hint woke with no input within [`IDLE_BOUND_MS`] pauses again; the wake is
@@ -57,6 +60,8 @@ pub enum Signal {
     Terminal,
     /// The phone unlocked with that machine's chat in front.
     Unlock,
+    /// The person typed in the chat's composer: work starts, never a read.
+    Typing,
     /// A signal this version does not know (a newer client's): skipped.
     #[serde(other)]
     Unknown,
@@ -163,6 +168,7 @@ impl WakeHints {
             loaded: hint.loaded,
             status: hint.status.clone(),
             since_failure_ms: machine.last_failure.map(|at| now_ms.saturating_sub(at)),
+            since_attempt_ms: None,
         };
         if let Prewarm::Skip(reason) = decide::prewarm(&facts) {
             return HintDecision::Skip(reason);
@@ -174,6 +180,11 @@ impl WakeHints {
             return HintDecision::Skip("debounced");
         }
         machine.last_hint = Some(now_ms);
+        // An awake machine (as the app saw it): the start is a no-op there, or a wake the platform's
+        // idle window bounds. Not a wake of this ledger's: no cap, no re-pause.
+        if !decide::prewarm_wakes(hint.status.as_deref()) {
+            return HintDecision::Resume;
+        }
         while machine.wakes.front().is_some_and(|&at| now_ms.saturating_sub(at) >= CAP_WINDOW_MS) {
             machine.wakes.pop_front();
         }

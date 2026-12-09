@@ -575,4 +575,97 @@ fn the_state_round_trips_in_the_wire_shape() {
     assert_eq!(back, hold);
     let empty: CreationHold = serde_json::from_str("{}").unwrap();
     assert_eq!(empty.reply_wait_limit_ns, REPLY_WAIT_BOUND_NS);
+    assert_eq!(empty.awaited_state(), Awaited::None);
+    assert_eq!(empty.phase_label(), "idle");
+}
+
+#[test]
+fn await_surface_after_page_wait_clears_page_wait_mode() {
+    let mut hold = CreationHold::new(T0);
+    let ticket = new_workspace(&mut hold, 1);
+    hold.person_moved_on();
+    hold.resolve(ticket, true, Some("ws-1".into()), false, None, &live());
+
+    hold.await_content("home-page".into(), false, None);
+    assert_eq!(hold.awaited_state(), Awaited::Page("home-page".into()));
+    assert_eq!(hold.awaited_state().phase_label(), "page");
+    assert_eq!(hold.phase_label(), "awaiting_page");
+    assert!(hold.awaits_page);
+    assert!(!hold.passes_on(Some("other")), "page wait keeps keys held");
+
+    hold.await_surface(&lane("term-1"));
+    assert_eq!(hold.awaited_state(), Awaited::Terminal("term-1".into()));
+    assert_eq!(hold.awaited_state().phase_label(), "terminal");
+    assert_eq!(hold.awaited_state().tab(), Some("term-1"));
+    assert_eq!(hold.awaited_tab.as_deref(), Some("term-1"));
+    assert!(!hold.awaits_page, "await_surface must clear prior page-wait mode");
+    assert_eq!(hold.phase_label(), "awaiting_terminal");
+    assert!(hold.passes_on(Some("other")), "keys are no longer trapped by stale awaits_page");
+    assert!(!hold.passes_on(Some("term-1")), "adopted terminal lane still matches its tab");
+
+    // Switching back to a page and then to terminal content via await_content also clears page wait.
+    hold.await_content("second-page".into(), false, None);
+    assert!(hold.awaits_page);
+    hold.await_content("term-2".into(), true, Some("local".into()));
+    assert_eq!(hold.awaited_state(), Awaited::Terminal("term-2".into()));
+    assert!(!hold.awaits_page);
+}
+
+#[test]
+fn cancel_and_failed_new_terminal_resolve_prune_stale_entries() {
+    // Cancelling a pending creation clears all per-ticket tables.
+    let mut hold = CreationHold::new(T0);
+    let ticket = hold
+        .open(
+            Open {
+                tab: Some("pending-ws-term".into()),
+                machine: Some("local".into()),
+                new_workspace: true,
+                new_terminal: true,
+                stand_in_sends: false,
+                press_terminal: Some(lane("press")),
+                ..Open::generation(3)
+            },
+            &live(),
+        )
+        .ticket;
+    // Seed auxiliary per-ticket maps to verify cancel cleans them all.
+    hold.new_terminals.made.insert(ticket);
+    hold.new_terminals.surfaces.insert(ticket, 55);
+    hold.made_workspaces.insert(ticket, "ws-pending".into());
+    hold.closing_tabs.insert(ticket, vec!["pending-ws-term".into()]);
+    hold.every_key_closes.insert(ticket);
+    hold.answering.insert(ticket, vec!["pending-ws-term".into()]);
+    hold.stranded_workspaces.insert(ticket);
+    hold.press_delivered.insert(ticket);
+    key(&mut hold, 99, Some("pending-ws-term"));
+
+    assert!(hold.cancel("pending-ws-term", &live()));
+    assert!(!hold.new_terminals.tickets.contains(&ticket));
+    assert!(!hold.new_terminals.silent_stand_ins.contains(&ticket));
+    assert!(!hold.new_terminals.made.contains(&ticket));
+    assert!(!hold.new_terminals.surfaces.contains_key(&ticket));
+    assert_eq!(hold.new_terminals.phase_label(), "idle");
+    assert!(!hold.workspace_tickets.contains(&ticket));
+    assert!(!hold.made_workspaces.contains_key(&ticket));
+    assert!(!hold.press_lanes.contains_key(&ticket));
+    assert!(!hold.press_delivered.contains(&ticket));
+    assert!(!hold.stranded_workspaces.contains(&ticket));
+    assert!(!hold.closing_tabs.contains_key(&ticket));
+    assert!(!hold.every_key_closes.contains(&ticket));
+    assert!(!hold.answering.contains_key(&ticket));
+    assert!(hold.is_empty());
+
+    // A refused new-terminal resolve prunes silent_stand_ins, made, and surfaces too.
+    let mut refused = CreationHold::new(T0);
+    let nt = new_terminal(&mut refused, Some("stand-in"), false);
+    assert_eq!(refused.new_terminals.phase_label(), "pending");
+    refused.new_terminals.made.insert(nt);
+    refused.new_terminals.surfaces.insert(nt, 88);
+    refused.resolve(nt, false, None, false, None, &live());
+    assert!(refused.new_terminals.tickets.is_empty());
+    assert!(refused.new_terminals.silent_stand_ins.is_empty());
+    assert!(refused.new_terminals.made.is_empty());
+    assert!(refused.new_terminals.surfaces.is_empty());
+    assert_eq!(refused.new_terminals.phase_label(), "idle");
 }

@@ -410,9 +410,7 @@ await requireBrowserLane("ui-a11y.test.ts", async () => {
           const page = await open(browser, `case=markdown${dir}`);
           await page.waitForFunction(() => (window as unknown as { __ready?: boolean }).__ready === true);
           expect(await axe(page, "markdown", log)).toEqual([]);
-          const editButton = page.getByRole("button", { name: md["edit.button"] });
-          expect(await visible(page, ".md-edit-button")).toEqual([md["edit.button"]]);
-          await editButton.click();
+          await page.getByRole("button", { name: md["mode.source"] }).click();
           await untilResult(page, "mode: source");
           expect(await visible(page, ".md-source")).toHaveLength(1);
           await page.getByRole("button", { name: md["mode.rich"] }).click();
@@ -433,7 +431,7 @@ await requireBrowserLane("ui-a11y.test.ts", async () => {
           await page.keyboard.press(inlineEnd);
           expect((await focused(page)).name).toBe(md["nav.forward"]);
           await page.keyboard.press(inlineEnd);
-          expect((await focused(page)).name).toBe(md["edit.button"]);
+          expect((await focused(page)).name).toBe(md["file.rename"]);
           await page.keyboard.press(inlineEnd);
           expect((await focused(page)).name).toBe(md["mode.rich"]);
           await page.keyboard.press(inlineEnd);

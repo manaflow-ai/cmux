@@ -1,6 +1,7 @@
 //! The newest version a channel offers: the npm registry for npm, bun and the
-//! native installers that publish there, the Homebrew API for formulae and
-//! casks. A standalone binary has no source to ask.
+//! native installers that publish there, a vendor installer's own release
+//! manifest (Antigravity's), the Homebrew API for formulae and casks. A
+//! standalone binary has no source to ask.
 
 use super::channel::{Channel, Install};
 use serde_json::Value;
@@ -13,6 +14,9 @@ pub struct Sources {
     pub npm: String,
     /// The Homebrew API's base URL (`https://formulae.brew.sh/api`).
     pub brew: String,
+    /// The Antigravity CLI's release server, which its installer reads
+    /// (`<base>/manifests/<platform>.json`, `{"version", "url", "sha512"}`).
+    pub antigravity: String,
 }
 
 impl Sources {
@@ -20,8 +24,30 @@ impl Sources {
         Self {
             npm: "https://registry.npmjs.org".into(),
             brew: "https://formulae.brew.sh/api".into(),
+            antigravity: ANTIGRAVITY_RELEASES.into(),
         }
     }
+}
+
+/// The release server `https://antigravity.google/cli/install.sh` reads (2026-12-04).
+const ANTIGRAVITY_RELEASES: &str =
+    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app";
+
+/// This machine's platform in the Antigravity installer's manifest names (`darwin_arm64`,
+/// `linux_amd64`, `linux_amd64_musl`), None where it publishes no build.
+pub fn antigravity_platform() -> Option<String> {
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        "linux" => "linux",
+        _ => return None,
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "amd64",
+        _ => return None,
+    };
+    let musl = if cfg!(target_env = "musl") { "_musl" } else { "" };
+    Some(format!("{os}_{arch}{musl}"))
 }
 
 const MAX_BODY_BYTES: usize = 2 << 20;
@@ -33,6 +59,9 @@ const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 pub fn url(install: &Install, sources: &Sources) -> Option<String> {
     let package = install.package.as_deref()?;
     match install.channel {
+        Channel::Native if package == super::channel::ANTIGRAVITY_PACKAGE => {
+            Some(format!("{}/manifests/{}.json", sources.antigravity, antigravity_platform()?))
+        }
         Channel::Npm | Channel::Bun | Channel::Native => {
             Some(format!("{}/{}/latest", sources.npm, package.replace('/', "%2F")))
         }

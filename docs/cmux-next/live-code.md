@@ -196,7 +196,7 @@ RFD 0174 slice 6.
 
 ## The iPhone app in the iOS Simulator
 
-Leo (2026-11-17): "can you just put the f***ing projection of whatever I have on Cosmic Gray just
+Leo (2026-11-17): "can you just put the projection of whatever I have on Cosmic Gray just
 as like a constantly running thing, and then you guys can just keep testing that as you go, just
 like hot swapping or whatever, similar to like how you can do stuff with [a JavaScript hot-reload tool]."
 

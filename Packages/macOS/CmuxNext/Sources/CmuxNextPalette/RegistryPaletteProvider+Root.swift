@@ -10,7 +10,7 @@ extension RegistryPaletteProvider {
         "globalSearch", "find", "findInDirectory", "renameWorkspace", "renameTab",
         "toggleSidebar", "toggleSplitZoom", "equalizeSplits", "openFolder",
         "file.open", "reopenClosedBrowserPanel", "reopenClosedWorkspace", "recentlyClosed", "jumpToUnread",
-        "openDiffViewer", "terminal.setTheme", "appearance.customize", "appearance.changeBackground", "terminal.increaseFontSize",
+        "openDiffViewer", "appearance.customize", "appearance.changeBackground", "terminal.increaseFontSize",
         "terminal.decreaseFontSize", "remote.connect", "workspace.newOnMachine", "newCloudWorkspace", "keybindings.open",
         "palette.checkForUpdates", "palette.toggleSetting", "reloadConfiguration", "closeWindow", "minimizeWindow",
         "zoomWindow", "toggleFullScreen", "focusHistoryBack", "focusHistoryForward", "history.search",

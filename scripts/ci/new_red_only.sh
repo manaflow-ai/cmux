@@ -65,8 +65,9 @@ new_reds() {
 }
 
 out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-out.XXXXXX")"
+[[ "$out" == /* ]] || out="$PWD/$out"
 trap 'rm -f "$out" "${base_out:-}"' EXIT
-"$@" 2>&1 | tee "$out"
+( unset CMUX_NEW_RED_ONLY_HEAD_OUT; "$@" ) 2>&1 | tee "$out"
 rc=${PIPESTATUS[0]}
 (( rc == 0 )) && exit 0
 
@@ -83,8 +84,15 @@ if ! git worktree add --detach "$tree" "$base" >/dev/null 2>&1; then
   exit "$rc"
 fi
 echo "--- $name is red here (exit $rc); the same check on the base ${base:0:12}:"
+# The base run reads what the head run read: a changed-files guard (tests/guard_delta.py) takes its paths from the
+# base's diff to this head, so a change to a rule file scans the whole tree on both sides. Without it the base run
+# saw no diff, scanned nothing and passed, and every red the base had read as this change's own.
+# Also pass CMUX_NEW_RED_ONLY_HEAD_OUT pointing to the head run's captured output so multi-file runners
+# (python_tests_reading_changes.py) can re-run only the files that failed on the head instead of repeating hundreds
+# of passing tests twice inside one step timeout.
+head="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
 base_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-base.XXXXXX")"
-( cd "$tree" && "$@" ) 2>&1 | tee "$base_out"
+( cd "$tree" && CMUX_GUARDS_HEAD_SHA="$head" CMUX_NEW_RED_ONLY_HEAD_OUT="$out" "$@" ) 2>&1 | tee "$base_out"
 base_rc=${PIPESTATUS[0]}
 if (( base_rc != 0 )) && [[ -n "${NEW_RED_ONLY_EXIT_ONLY:-}" ]]; then
   echo "::notice title=$name::compared by exit status only: $NEW_RED_ONLY_EXIT_ONLY"

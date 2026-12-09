@@ -488,6 +488,19 @@ pub(super) fn watch_note(conn: &super::Conn, note: Value) {
     }
 }
 
+/// Whether `a` and `b` are notes of one kind of the harness feed
+/// (`Hub::subscribe_harness_changes`): a model connections note, a start mode change, or
+/// `_acpmux/harnesses_changed`. A later note of a kind carries the whole state, so a page that
+/// was hidden hears only the latest. Peer state notes ride their own feed (`peer_states.rs`).
+pub(super) fn same_note_kind(a: &Value, b: &Value) -> bool {
+    let kind = |note: &Value| {
+        [super::connections::CONNECTIONS_NOTE, crate::hub::start_mode::START_MODE_NOTE]
+            .iter()
+            .position(|key| note.get(*key).is_some())
+    };
+    kind(a) == kind(b)
+}
+
 /// An optional list of ids in `params[key]` (`restart_harness`'s filters): None when absent.
 fn id_set(
     params: &Value,

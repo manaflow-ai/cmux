@@ -116,7 +116,7 @@ extension SidebarStyle {
     /// The step between neighbouring trailing slots' centers: a control and the controls' gap. Slot 0 is the column;
     /// slot 1 (a hovered row's more, a header's more) and slot 2 (a header's +) step left by
     /// this one pitch, so ⋮ ✕ on a hovered row and + ⋮ ⌄ on a group header fall on the same lines (Leo 2026-10-29:
-    /// "I SAID THE SHIT WAS MISALIGNED LAST FUCCKING NIGHT"; a hovered row stepped 22 pt then 20 pt).
+    /// "I said the stuff was misaligned last night"; a hovered row stepped 22 pt then 20 pt).
     static var trailingSlotPitch: CGFloat { trailingSlotSide + trailingControlGap }
 
     /// One tenth of a button between adjacent hover squares.

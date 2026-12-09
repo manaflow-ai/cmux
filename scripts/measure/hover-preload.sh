@@ -19,6 +19,7 @@
 #     [--arg=--arms=OFF,ON,OFF,ON] [--arg=--base-ref=<sha>] [--arg=--engine=chromium]
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+. scripts/measure/arm-derived-data.sh  # before the base is checked out: a base may predate it
 # --arms=OFF,ON,OFF,ON (the default) runs the bench once per arm, in that order, on
 # this mini: OFF launches the base build (or this one) with the setting off, ON this checkout's with it on.
 tag="hoverpre"
@@ -48,7 +49,8 @@ set -- ${bench_args[@]+"${bench_args[@]}"}
 # needs Ghostty's headers and ghostty-next for the bundled cmux-tui.
 build() {
   git submodule update --init --depth 1 ghostty ghostty-next >/dev/null
-  CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$1" ${reload_config[@]+"${reload_config[@]}"} >"$out/reload-$1.log" 2>&1 \
+  CMUX_DERIVED_DATA="$(measure_arm_derived_data "$([[ "$1" == hoverbase ]] && echo base || echo head)")" \
+    CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$1" ${reload_config[@]+"${reload_config[@]}"} >"$out/reload-$1.log" 2>&1 \
     || { tail -n 40 "$out/reload-$1.log" >&2; grep -E "error:|BUILD FAILED" "$out/reload-$1.log" | head -n 60 >&2 || true; return 1; }
   local app
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload-$1.log" | tail -n 1)"
@@ -106,11 +108,11 @@ fi
 app="$(build "$tag")"
 echo "hover-preload: ref $head_sha host $(hostname -s) macOS $(sw_vers -productVersion 2>/dev/null || echo ?)"
 # A fleet step has no LaunchServices session: run the app binary itself (bench_memory.launch).
-IFS=, read -r -a arm_list <<<"$arms"
+IFS=, read -r -a arm_list < <(printf '%s\n' "$arms")
 index=0 failed=0
 for arm in "${arm_list[@]}"; do
   index=$((index + 1))
-  label="$(tr '[:upper:]' '[:lower:]' <<<"$arm")"
+  label="$(tr '[:upper:]' '[:lower:]' < <(printf '%s\n' "$arm"))"
   arm_app="$app" wake=1 desc="head $head_sha, browser.wakeTabsOnHover on"
   if [[ "$label" == off ]]; then
     # OFF is preload off on whichever build it runs: a base build launched with the setting on would make

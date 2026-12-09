@@ -43,12 +43,6 @@ export const resourcesOf = (r: unknown): Resources | null => {
   if (typeof x.cpu !== "number" || typeof x.memory !== "number" || typeof x.storage !== "number") return null
   return { cpu: x.cpu, memory_mb: x.memory, disk_gb: Math.round(x.storage / MIB_PER_GB) }
 }
-export const toFreestyle = (s: Size) => ({
-  ...(s.cpu !== undefined ? { cpu: s.cpu } : {}),
-  ...(s.memory_mb !== undefined ? { memory: s.memory_mb } : {}),
-  ...(s.disk_gb !== undefined ? { storage: s.disk_gb * MIB_PER_GB } : {})
-})
-
 const cents = (x: number) => Math.round(x * 10_000) / 10_000
 /** Dollars per hour while running and while paused or stopped (disk only), at list prices. */
 export const costOf = (r: Resources | null): { running_usd_per_hour: number; paused_usd_per_hour: number } | null => {

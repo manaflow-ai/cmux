@@ -37,12 +37,12 @@ extension WorkspacesList {
                 header.append(item)
             }
         }
-        var children: [UIMenuElement] = [UIMenu(title: menuHeader(ws, macName: macName, offline: status == .offline),
+        var children: [UIMenuElement] = [UIMenu(title: menuHeader(ws, macName: macName, offline: status == .offline, reason: mac(ws.macID)?.offlineReason),
                                                 options: .displayInline, children: header)]
-        // Send Message… (the Mac's row action): a message to the Chief with a link to this workspace.
+        // Mention in Chief… (the Mac's row action): Chief opens with a link to this workspace in its message box.
         if status != .offline, offered("sendMessage"), ChiefMessenger.shared.isAvailable, let subject = ChiefMessageAbout(workspace: ws) {
             children.append(UIMenu(options: .displayInline, children: [
-                action("Send Message…", "paperplane") { ChiefMessenger.shared.messageAbout(subject) },
+                action(ChiefMessageAbout.menuTitle, "paperplane") { ChiefMessenger.shared.messageAbout(subject) },
             ]))
         }
         // The Mac's Copy rows (Copy Workspace Link, Copy Workspace ID, Copy Workspace ID and
@@ -70,7 +70,7 @@ extension WorkspacesList {
             if creator.canDuplicate(ws), offered("duplicate") {
                 manage.append(action(WorkspaceCreator.duplicateTitle, "plus.square.on.square") { creator.duplicate(ws) })
                 // Only a workspace with a page: without one it is the same as Duplicate Workspace.
-                if ws.tabs.contains(where: { $0.kind == .browser }) {
+                if ws.tabStubs.contains(where: { $0.kind == .browser }) {
                     manage.append(action(WorkspaceCreator.duplicateTerminalsOnlyTitle, "terminal") {
                         creator.duplicate(ws, browsers: false)
                     })
@@ -143,7 +143,7 @@ extension WorkspacesList {
         }
         if container.count > 1 {
             for edge in WorkspaceEdge.allCases {
-                let item = action(edge.title(grouped: ws.group != nil), edge == .top ? "arrow.up.to.line" : "arrow.down.to.line") {
+                let item = action(edge.title(grouped: ws.group != nil && !ws.isPinned), edge == .top ? "arrow.up.to.line" : "arrow.down.to.line") {
                     withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.move(ws, to: edge) }
                 }
                 if edge.anchor(of: ws, in: container) == nil { item.attributes.insert(.disabled) }
@@ -281,7 +281,8 @@ extension WorkspacesList {
     /// The Mac's group Options folder: Collapse Others, Collapse All Groups, Expand All Groups,
     /// and Remove All Workspace Colors.
     private func groupOptions(_ group: MacWorkspaceGroup, macID: String) -> UIMenu? {
-        let groups = creator.shownGroups(on: macID)
+        // Empty groups' headers fold too, so they count here as well.
+        let groups = creator.foldableGroups(on: macID)
         var items: [UIMenuElement] = []
         if groups.count > 1, creator.canCollapseOthers(keeping: group, on: macID) {
             items.append(action("Collapse Others", "arrow.down.forward.and.arrow.up.backward") {
@@ -303,8 +304,7 @@ extension WorkspacesList {
         return UIMenu(title: "Options", image: UIImage(systemName: "ellipsis.circle"), children: items)
     }
 
-    /// Remove All Workspace Colors: every workspace of the Mac (the Mac also clears its groups'
-    /// colors; a phone may not, see `WorkspaceCreator.removeAllColors`).
+    /// Remove All Workspace Colors: every workspace and group of the Mac, as the Mac's own.
     private func removeAllColorsAction(_ macID: String) -> UIAction? {
         guard creator.hasColors(on: macID) else { return nil }
         return action("Remove All Workspace Colors", "circle.slash") {

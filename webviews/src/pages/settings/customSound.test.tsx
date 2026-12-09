@@ -57,7 +57,7 @@ test("Custom Sound… imports a file through the host, sets it and previews it",
 
 test("Sound Duration is an editable row for notifications.sounds.maxSeconds", async () => {
   const page = await renderPage({
-    path: "/settings/notifications",
+    path: "/settings/notifications?focus=notifications.sounds.maxSeconds",
     mock: { values: { "notifications.sounds.maxSeconds": 2.5 } },
   });
   const row = rowElement(page.container, "notifications.sounds.maxSeconds");

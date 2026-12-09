@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "browserSignIn.unconfigured" : {
+      "comment" : "Agent pane, browser sign-in: error when the daemon's machine is not joined to a cmux account (signin.unconfigured)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This machine isn't joined to a cmux account, so no browser can sign in to it yet."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "هذا الجهاز غير مرتبط بحساب cmux، لذا لا يمكن لأي متصفح تسجيل الدخول إليه بعد."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ovaj računar nije povezan s cmux računom, pa se nijedan preglednik još ne može prijaviti."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Denne maskine er ikke knyttet til en cmux-konto, så ingen browser kan logge ind på den endnu."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieser Rechner ist mit keinem cmux-Konto verbunden, daher kann sich noch kein Browser anmelden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Esta máquina no está vinculada a una cuenta de cmux, así que ningún navegador puede iniciar sesión todavía."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cette machine n'est liée à aucun compte cmux : aucun navigateur ne peut encore s'y connecter."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Questa macchina non è collegata a un account cmux, quindi nessun browser può ancora accedere."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "このマシンは cmux アカウントに参加していないため、まだブラウザからサインインできません。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ម៉ាស៊ីននេះមិនទាន់ភ្ជាប់ជាមួយគណនី cmux ទេ ដូច្នេះគ្មានកម្មវិធីរុករកណាអាចចូលបានទេ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "이 머신은 cmux 계정에 연결되어 있지 않아 아직 어떤 브라우저도 로그인할 수 없습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Denne maskinen er ikke koblet til en cmux-konto, så ingen nettleser kan logge på ennå."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ta maszyna nie jest połączona z kontem cmux, więc żadna przeglądarka nie może się jeszcze zalogować."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Esta máquina não está vinculada a uma conta cmux, então nenhum navegador pode entrar ainda."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Эта машина не привязана к аккаунту cmux, поэтому браузер пока не может войти."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เครื่องนี้ยังไม่ได้เชื่อมกับบัญชี cmux จึงยังไม่มีเบราว์เซอร์ใดลงชื่อเข้าใช้ได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu makine bir cmux hesabına bağlı değil, bu yüzden henüz hiçbir tarayıcı giriş yapamaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ця машина не прив'язана до облікового запису cmux, тож браузер поки не може увійти."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Máy này chưa liên kết với tài khoản cmux nên chưa trình duyệt nào đăng nhập được."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "此机器尚未加入 cmux 账户，因此暂时无法从浏览器登录。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "此機器尚未加入 cmux 帳號，因此暫時無法從瀏覽器登入。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

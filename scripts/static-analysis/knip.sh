@@ -8,6 +8,7 @@
 # Vite inputs and build scripts: scripts/static-analysis/knip/gen-config.mjs, extra globs in knip/<pkg>.entries); a
 # package's own knip.json wins. Verify every "unused file" by hand before deleting: entries
 # built from shell variables or loaded by Swift are invisible to knip.
+# bash32-parse: skip (static-analysis-daily.yml runs it on Linux, never on a person's Mac (run-all.sh); mapfile)
 set -uo pipefail
 
 KNIP_VERSION="6.45.1"

@@ -15,7 +15,8 @@
 //! - It fills the disk, not the cache. With a content store (the default) the bytes go there
 //!   only, not into `cache/`, so the copy takes no room from the agent's cached reads, and it
 //!   stops at the first file that would take the disk under the store's floor and
-//!   [`BulkOptions::disk_reserve`]. Without one it fills [`BulkOptions::fill`] of the cache's cap.
+//!   [`BulkOptions::disk_reserve`], and at [`disk_cap`] of the disk whatever room is left. Without
+//!   one it fills [`BulkOptions::fill`] of the cache's cap.
 //! - It never evicts. A tree that does not fit stays a projection past what was copied, with the
 //!   cache, replay prefetch and sparse materialisation (RFD 0065, "Where a projection stops").
 //! - It stays out of the way: a pause after every ask, ten times longer when the mount faulted
@@ -29,11 +30,48 @@ use crate::wire;
 
 /// The most bytes in one bulk batch.
 pub const BATCH_BYTES: u64 = 16 * 1024 * 1024;
+/// The fewest bytes a batch is cut down to, and the size of the first ones, before the copy has
+/// measured the link.
+pub const BATCH_FLOOR: u64 = 256 * 1024;
+/// The link time one round of asks in flight may take by default. The Mac writes each answer
+/// whole, so a read the agent waits on sits behind the answers already on the link: at 16 MiB a
+/// batch and four in flight that was 64 MiB, five seconds of a 100 Mbit uplink and half a minute
+/// of a 20 Mbit one, and a link that dropped more often than that never finished a batch.
+pub const BATCH_WINDOW: Duration = Duration::from_millis(750);
+
+/// The most bytes in the next batch: what a link moving `rate` bytes a second carries in
+/// `window`, split between the `inflight` asks, never under [`BATCH_FLOOR`] or over
+/// [`BATCH_BYTES`]. No window is the fixed [`BATCH_BYTES`].
+#[must_use]
+pub fn batch_cap(rate: u64, inflight: usize, window: Option<Duration>) -> u64 {
+    let Some(window) = window else { return BATCH_BYTES };
+    let millis = u64::try_from(window.as_millis()).unwrap_or(u64::MAX);
+    let round = rate.saturating_mul(millis) / 1000;
+    (round / inflight.max(1) as u64).clamp(BATCH_FLOOR, BATCH_BYTES)
+}
 /// Bulk asks in flight at once by default: half the Mac's answer workers, so the agent's faults
 /// always find one free.
 pub const DEFAULT_INFLIGHT: usize = 4;
 /// Free disk the copy leaves above the content store's floor by default.
 pub const DEFAULT_DISK_RESERVE: u64 = 2 * 1024 * 1024 * 1024;
+/// The share of the machine's disk, out of 100, the copy may fill by default: the other half stays
+/// for what the chat itself writes (builds, dependencies, the upper layer, which is never evicted),
+/// which the copy never makes room for.
+pub const DEFAULT_DISK_SHARE: u64 = 50;
+/// The most bytes the copy fills by default, whatever the disk: past it the rest of a big folder
+/// stays a projection read on demand. A chat at a folder of many checkouts pulled about 40 GB in
+/// 2.17 million reads behind its mount while its link kept dropping; 16 GiB is more than an
+/// ordinary repository with its history, and a few minutes of a fast uplink.
+pub const DEFAULT_DISK_CEILING: u64 = 16 * 1024 * 1024 * 1024;
+
+/// The most bytes a copy that fills the disk keeps there: `share` (out of 100) of a disk of `total`
+/// bytes, at most `ceiling`.
+#[must_use]
+pub fn disk_cap(total: u64, share: u64, ceiling: u64) -> u64 {
+    // In u128, multiplied first: dividing first lost up to 99 bytes a percent.
+    let share = u128::from(total) * u128::from(share.min(100)) / 100;
+    u64::try_from(share).unwrap_or(u64::MAX).min(ceiling)
+}
 
 /// How a bulk copy behaves.
 #[derive(Clone, Copy, Debug)]
@@ -49,6 +87,12 @@ pub struct BulkOptions {
     pub to_disk: bool,
     /// The free disk the copy leaves above the content store's floor.
     pub disk_reserve: u64,
+    /// The share of the disk, out of 100, and the most bytes, the copy fills ([`disk_cap`]).
+    pub disk_share: u64,
+    pub disk_ceiling: u64,
+    /// The link time one round of asks in flight may take ([`batch_cap`]); none sends every
+    /// batch at [`BATCH_BYTES`].
+    pub window: Option<Duration>,
 }
 
 impl Default for BulkOptions {
@@ -59,6 +103,9 @@ impl Default for BulkOptions {
             inflight: DEFAULT_INFLIGHT,
             to_disk: true,
             disk_reserve: DEFAULT_DISK_RESERVE,
+            disk_share: DEFAULT_DISK_SHARE,
+            disk_ceiling: DEFAULT_DISK_CEILING,
+            window: Some(BATCH_WINDOW),
         }
     }
 }
@@ -78,6 +125,8 @@ pub struct BulkReport {
     pub away: bool,
     /// It stopped because the rest does not fit its budget (the disk, or the cache).
     pub full: bool,
+    /// That budget was [`disk_cap`], not the disk's room: the disk had room for more.
+    pub capped: bool,
 }
 
 /// One ask of the copy.
@@ -106,9 +155,10 @@ impl Overlay {
         if !self.fetch.cache() {
             return BulkReport::default();
         }
-        let limit = self.bulk_limit(options);
+        let (limit, capped) = self.bulk_limit_capped(options);
         self.sync.bulk.start(limit, Instant::now());
-        let report = self.bulk_copy_to(limit, options, stop);
+        let mut report = self.bulk_copy_to(limit, options, stop);
+        report.capped = report.full && capped;
         self.sync.bulk.end(crate::sync_status::CopyEnd {
             complete: report.complete,
             away: report.away,
@@ -117,18 +167,31 @@ impl Overlay {
         report
     }
 
+    /// Whether the bulk copy stopped because the Mac was away and nothing has resumed it yet:
+    /// true once per stop ([`crate::sync_status::Progress::resume_after_away`]). The caller then
+    /// runs [`Overlay::bulk_copy`] again; it skips what is already local.
+    #[must_use]
+    pub fn bulk_resume_after_away(&self) -> bool {
+        self.sync.bulk.resume_after_away()
+    }
+
     fn bulk_to_disk(&self, options: &BulkOptions) -> bool {
         options.to_disk && self.content.is_some()
     }
 
     /// The bytes the machine may hold for this tree's copy with `options`: what the content store
-    /// holds and the room it has left above its floor and the reserve, or the cache's share.
-    pub(super) fn bulk_limit(&self, options: &BulkOptions) -> u64 {
+    /// holds and the room it has left above its floor and the reserve, at most [`disk_cap`] of
+    /// its disk; or the cache's share. And whether [`disk_cap`] is what holds it.
+    pub(super) fn bulk_limit_capped(&self, options: &BulkOptions) -> (u64, bool) {
         match self.content.as_ref().filter(|_| options.to_disk) {
             Some(content) => {
-                content.bytes().saturating_add(content.room().saturating_sub(options.disk_reserve))
+                let room = content
+                    .bytes()
+                    .saturating_add(content.room().saturating_sub(options.disk_reserve));
+                let cap = disk_cap(content.disk_total(), options.disk_share, options.disk_ceiling);
+                (room.min(cap), cap < room)
             }
-            None => self.cache_max / 100 * options.fill.min(100),
+            None => (self.cache_max / 100 * options.fill.min(100), false),
         }
     }
 
@@ -236,7 +299,14 @@ impl Overlay {
                 }
                 return (false, true);
             }
-            if batch.len() >= wire::MAX_BATCH as usize || batch_bytes + entry.size > BATCH_BYTES {
+            let cap = batch_cap(
+                self.sync.bulk.rate_bytes_per_s(),
+                run.options.inflight,
+                run.options.window,
+            );
+            if batch.len() >= wire::MAX_BATCH as usize
+                || (!batch.is_empty() && batch_bytes + entry.size > cap)
+            {
                 if !send(Job::Batch(std::mem::take(&mut batch))) {
                     return (false, false);
                 }
@@ -348,3 +418,7 @@ pub fn lower_priority() {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "overlay_bulk_tests.rs"]
+pub(super) mod tests;

@@ -19,7 +19,7 @@ import Observation
 /// client-local: it only changes which workspace this window shows.
 final class SidebarBridge {
     let model = SidebarCollapsedSections(defaults: .standard).restoring(SidebarModel()); let machineSections = SidebarMachineSections()
-    let container: SidebarContainerView
+    let container: SidebarContainerView; var spaceComposer: SpaceComposerController? // the Create a Space page (+SpaceComposer)
     unowned let services: AppServices
     /// Weak: a daemon command's `Task` can outlive the window.
     weak var state: WindowState?
@@ -87,15 +87,15 @@ final class SidebarBridge {
         container.sidebarView.onDragOutRemove = { [weak services] id in
             _ = services?.registry.perform("sidebar.item.removeEverywhere", invocation: ActionInvocation(target: ActionTargetRef(kind: .sidebarItem, id: id), origin: .user))
         }
-        // The row the person is likely to open next: the agent chat on screen, or the New Tab spare, reads its chat ahead (HQ#5914), this Mac's chats only.
-        container.sidebarView.onHoverTab = { [weak self] tab in
-            guard let self, let window = self.state, let shown = self.services.windows.controller(for: window.id)?.focusedPane?.stripModel.selectedID else { return }; let tabs = self.services.agentTabs
+        container.sidebarView.onHoverTab = { [weak self] tab in // the row likely opened next: the agent chat on screen or the New Tab spare reads its chat ahead (HQ#5914), this Mac's chats only
+            guard let self, let window = self.state.flatMap({ self.services.windows.controller(for: $0.id) }) else { return }; window.prewarm.noteSidebarTab(tab?.rawValue) // a terminal's attach ahead
+            guard let shown = window.focusedPane?.stripModel.selectedID else { return }; let tabs = self.services.agentTabs
             AgentPaneView.hoverReader(shown: tabs.existingView(shown.rawValue), spare: self.services.newTabSpares.spares.first)?.forwardHover(tab.flatMap { tabs.existingView($0.rawValue) == nil && tabs.daemonForTab($0.rawValue)?.isLocal == true ? tabs.session(of: $0.rawValue) : nil })
         }
         // The pages a row's click would show wake once the pointer rests on it (plans/cmux-next/hover-preload-DESIGN.md).
         container.sidebarView.onHoverWorkspace = { [weak self] id in
             guard let self, let window = self.state?.id else { return }
-            self.services.cache.hibernation?.noteWorkspaceHover(id?.rawValue, window: window)
+            self.services.cache.hibernation?.noteWorkspaceHover(id?.rawValue, window: window); self.services.windows.controller(for: window)?.prewarm.noteRow(id?.rawValue) // and its view, terminals, chats
         }
         container.sidebarView.resourceSource = services.resources
         container.sidebarView.hoverCards = services.hoverCards
@@ -111,7 +111,7 @@ final class SidebarBridge {
         // The React update surfaces: the staged card's highlights popover and the Updated card (cx-urd.61.2).
         container.sidebarView.updateSurfaces = UpdateSurfaceIslands(services: services)
         appSections?.releaseAll()
-        let sections = SidebarAppSections(client: services.apps.client, isPresented: { [weak apps = services.apps] in apps?.client.presence.isPresented($0) == true }, team: { [weak services] in services?.cloudTeam.makeSectionView() })
+        let sections = SidebarAppSections(client: services.apps.client, isPresented: { [weak apps = services.apps] in apps?.client.presence.isPresented($0) == true })
         appSections = sections
         container.sidebarView.appSections = sections
         // Return or Escape in the inline rename field gives the keyboard
@@ -150,11 +150,10 @@ final class SidebarBridge {
         let layout = services.sidebarLayout
         let agentTabs = services.agentTabs
         let notifications = services.notifications
-        let creations = services.cloud.creations
         let services = services
         guard let windowState = state else { return }
         // Decorations go on after the feed: the pass names rows by stub (no title yet), and a patched row is undecorated.
-        let feed = rowFeed, customization = services.sidebarCustomization, faces = faceBuffers
+        let feed = rowFeed, customization = services.sidebarCustomization, faces = faceBuffers, decor = SidebarDecorationCache()
         feed.onChange = { [weak self] changed in
             let decorations = customization.rowDecorations
             self?.rows.patch(changed.map { $0.decorated(by: decorations) })
@@ -170,7 +169,7 @@ final class SidebarBridge {
             // Each listed Chief's face read once per pass (its picture is a rules call): a row's avatar is a lookup.
             let (listed, launching, failed) = Self.passSections(services, window: windowState, feed: feed, faces: faces, rows: feed.laneRowSource(chiefAvatar: { [listedFaces = services.home.chiefFaces] in SidebarChiefAvatar(home: listedFaces[$0]) }))
             // Not the creates' rows (PendingWorkspaceRows): they draw from the press (its redraws below), and a walk reads them as it shows.
-            return ((PendingWorkspaceRows.shared.listing(listed, in: windowState.id, machines: machines, doc: services.sidebarDoc), services.sidebarCustomization.rowDecorations,
+            return ((PendingWorkspaceRows.shared.listing(listed, in: windowState.id, machines: machines, doc: services.sidebarDoc), services.sidebarCustomization.versionedRowDecorations,
                      services.sidebarDoc.store?.shownChanges, services.settings?.snapshot.sidebarSections.projection ?? .defaults), launching, failed, SidebarSpaceBar.profiles(machines.local, window: windowState.id, windows: services.windows), SidebarProfileKey(windowState.profileID.rawValue),
                     SidebarRows.visibleLayout(services, window: windowState))
         }) { [weak self] value in
@@ -178,8 +177,11 @@ final class SidebarBridge {
             guard let self else { return }
             self.model.sectionCustomization = projection
             self.showProfiles(profiles, active: active, launching: launching)
-            BenchSpans.measure("sidebar.pass") { self.show(SidebarSection.decorated(feed.fill(sections), decorations), shownAt: shownAt, layout: shown, launching: launching, failed: failed,
-                                                           creating: PendingWorkspaceRows.shared.rows(in: windowState.id)) }
+            let creating = PendingWorkspaceRows.shared.rows(in: windowState.id).filter { row in
+                windowState.onboardingVisibleWorkspaceIDs.map { $0.contains(row.id) } ?? true
+            }
+            BenchSpans.measure("sidebar.pass") { self.show(decor.decorated(feed.fill(sections), decorations.0, version: decorations.1), shownAt: shownAt, layout: shown, launching: launching, failed: failed,
+                                                           creating: creating) }
             // A grouped create this pass listed loose (and left out) joins its group now: the document's move draws it
             // there on the next pass, its first frame.
             for (id, group) in PendingWorkspaceRows.shared.groupJoins.takeDue(in: windowState.id) {
@@ -197,16 +199,12 @@ final class SidebarBridge {
         }
         PendingWorkspaceRows.shared.redraws.add(self) { [weak self] in
             guard let self, let id = self.state?.id else { return }
-            BenchSpans.measure("sidebar.pendingRow.show") { self.rows.show(creating: (PendingWorkspaceRows.shared.rows(in: id), NewWorkspacePlacements.home(services.machines))) }
+            let creating = PendingWorkspaceRows.shared.rows(in: id).filter { row in
+                self.state?.onboardingVisibleWorkspaceIDs.map { $0.contains(row.id) } ?? true
+            }
+            BenchSpans.measure("sidebar.pendingRow.show") { self.rows.show(creating: (creating, NewWorkspacePlacements.home(services.machines))) }
             self.selectionHold.flush() // a selection waiting on the new row takes it in this turn, as `show` does
             BenchSpans.measure("sidebar.pendingRow.render") { self.container.sidebarView.renderInFrame() } // the model changed in this turn; the list draws the row in its frame
-        }
-        // A chat moving to another machine: its row there, saying the step (``ChatMoves``); a row it shares stays put.
-        sameTurn.observe({ services.cloud.chatMoves.all.values.compactMap { move in
-            move.workspace.map { SidebarChatMove(workspace: WorkspaceID($0), machine: move.travels ? move.machine.map(MachineID.init) : nil, line: move.line, fraction: move.fraction) }
-        }.sorted { $0.workspace.rawValue < $1.workspace.rawValue } }) { [weak self] moves in
-            self?.rows.chatMoves = moves
-            self?.container.sidebarView.renderInFrame()
         }
         // R99: the rows of another space, for the page beside the current one during a swipe.
         model.spaceSections = { [weak windowState, spaceCache] key in
@@ -230,7 +228,7 @@ final class SidebarBridge {
         }
         // One selection: the shown page's top item, else the shown workspace.
         sameTurn.observe({ SidebarNavigation.selectedItem(page: state.page, workspace: state.workspaceID,
-                                                          creationRow: state.cloudCreation.flatMap { creations.creation($0)?.rowID },
+                                                          creationRow: nil,
                                                           layout: SidebarRows.visibleLayout(layout.document), room: state.profileID.rawValue,
                                                           refs: WorkspaceLayoutRefs(machines: machines), home: services.home.dockedHomeID(in: state),
                                                           channels: services.home.dockShowsChannels) }) { [weak self] selected in
@@ -316,13 +314,19 @@ final class SidebarBridge {
                              pageFace: PageFace? = nil) -> ([SidebarRowSection], Bool, Set<MachineID>) {
         let machines = services.machines, layout = services.sidebarLayout, muted = services.notifications.preferences.mutedWorkspaces
         let hidesHome = layout.document.hidesHome // an input of each workspace's listing rule (`SidebarRowFeed.lists`) too
-        feed?.beginPass(inputs: [muted, DesignSettings.shared.attention.showsOnSidebar, hidesHome] as [AnyHashable])
-        let (sections, launching, failed) = liveSections(
-            machines, doc: services.sidebarDoc, registry: services.windows.registry, window: window, creations: services.cloud.creations,
+        let onboardingVisible = window.onboardingVisibleWorkspaceIDs
+        feed?.beginPass(inputs: [muted, DesignSettings.shared.attention.showsOnSidebar, hidesHome, onboardingVisible] as [AnyHashable])
+        let (rawSections, launching, failed) = liveSections(
+            machines, doc: services.sidebarDoc, registry: services.windows.registry, window: window,
             hidesHome: hidesHome, rowNewTabPages: services.agentTabs, muted: muted,
             top: .make(layout, machines: machines, room: window.profileID.rawValue), pageFace: pageFace ?? services.sidebarPageFace,
             tabTitle: tabTitle(services), rows: rows, listing: feed?.listingSource, groupConfig: services.settings?.snapshot.workspaceGroups ?? WorkspaceGroupConfig(),
+            workspaceFilter: { workspace in
+                if let onboardingVisible, !onboardingVisible.contains(workspace.id) { return false }
+                return AgentLaneStore.shared.keepsWorkspace(workspace, turns: AgentTurnStateStore.shared)
+            },
             harnessIcons: { [weak services] in services?.harnessIconLookup ?? .none }, faces: faces)
+        let sections = onboardingVisible.map { SidebarRowSection.filter(rawSections, members: $0) } ?? rawSections
         return (SidebarScreenActions(macs: services.macScreenPages.hub?.macScreenAvailability ?? [:], aliases: DaemonService.screenDeviceAliases(in: services.machines.daemons), sharing: services.macScreenPages.hub?.sharesMacScreen ?? false).applying(to: sections), launching && services.windows.restoresSession(window.id), failed) // a new window shows its own rows (#38128)
     }
 
@@ -331,7 +335,7 @@ final class SidebarBridge {
     /// connection gave up (their launch placeholders end). Rows from the
     /// daemon's launch snapshot, or the last live tree while the session owner restores again, are `.stale` until it answers.
     static func liveSections(_ machines: MachineRegistry, doc: SidebarDocument, registry: WindowRegistryStore,
-                             window: WindowState, creations: CloudCreations? = nil, hidesHome: Bool = true,
+                             window: WindowState, hidesHome: Bool = true,
                              newTabPages: Set<String> = [], rowNewTabPages: AgentTabStore? = nil, muted: Set<String> = [],
                              top: SidebarTopProjection = .legacy, pageFace: @escaping PageFace = { _, _, _ in nil },
                              tabTitle: TabTitle? = nil, rows: SidebarMapping.RowSource? = nil, listing: SidebarMapping.ListingSource? = nil,
@@ -344,13 +348,11 @@ final class SidebarBridge {
                                      pageFace: pageFace, tabTitle: tabTitle, rows: rows, listing: listing, workspaceFilter: workspaceFilter, harnessIcons: harnessIcons, faces: faces)
         // cmux.json `workspaceGroups.byCwd`: a configured group's color and icon.
         sections = WorkspaceGroupConfigLook(config: groupConfig, machines: machines).applying(to: sections)
-        if let creations { sections = CloudCreationRows.adding(creations.shown(in: window.id), to: sections) }
         if machines.local.store.isProvisional || machines.local.recovery.isRestoring { sections = SidebarRowSection.stale(sections) }
         // Debug Settings: sample rows to compare the row badges and the row names.
         sections += SidebarRowSection.debugPreviews()
-        let failed = Set(machines.cloud.filter { $0.daemon.startup.isUnavailable }.map { MachineID($0.daemon.machineID) })
         // Launching until the saved windows are restored, unless the local daemon is unavailable (the connecting view says why).
-        return (sections, registry.isLaunching && !machines.local.startup.isUnavailable, failed)
+        return (sections, registry.isLaunching && !machines.local.startup.isUnavailable, [])
     }
 
     /// This window's sidebar: every machine section, listing only the
@@ -415,9 +417,7 @@ final class SidebarBridge {
                                                tabTitle: tabTitle, notificationText: machines.local.store.notificationText(for:),
                                                iconAsset: groupIcon, rowSource: rows, listing: listing, workspaceFilter: workspaceFilter,
                                                harnessIcons: harnessIcons, faces: faces)
-        let remotes: [(DaemonService, SidebarMachine, Bool, String?)] = machines.cloud.map { ($0.daemon, CloudCreationRows.machine($0, compatibility: machines.compatibility(of: $0.daemon), limits: machines.cloudLimits,
-                                                                                 updates: machines.updates), showsUnread, Strings.untitledTerminal) }
-            + machines.ssh.map { ($0.daemon, sshMachine($0, machines: machines), true, String?.none) }
+        let remotes: [(DaemonService, SidebarMachine, Bool, String?)] = machines.ssh.map { ($0.daemon, sshMachine($0, machines: machines), true, String?.none) }
         for (daemon, header, unread, terminalTitle) in remotes {
             sections += SidebarMapping.shared.sections(PersonalSidebar.sections(of: daemon, room: profile, machines: machines, doc: doc),
                                                 machine: header, showsUnread: unread, muted: NotificationWorkspaceKey.workspaceIDs(muted, machine: daemon.machineID, localMachine: machines.local.machineID, localHolds: localHolds), selectedTab: selectedTab, focusedPane: { selection().focusedPane(in: $0.id) },

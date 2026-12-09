@@ -5,7 +5,9 @@ import * as ts from "typescript";
 
 /**
  * Status-outside-the-dot detector (RFD 0128, "One composer status dot"): the composer's status lives in one
- * place, the dot (ComposerStatusDot.tsx) and its items table (composerStatusModel.ts). Before the dot, every
+ * place, its items table (composerStatusModel.ts). The dot that drew them was removed from the composer
+ * (Leo, 2026-11-30: "why have you not removed this yellow dot green red dot thing yet"); the one place
+ * each status is said is now the ALLOWED row below, and this check still fails a second sentence for it. Before the dot, every
  * status grew its own row with a sentence; the RFD's meta-problem is that nothing made "add a row" the hard
  * path and "add an item" the easy one. This check makes a new row fail.
  *
@@ -34,11 +36,7 @@ const CATALOG = join(SRC, "agent-session/acpmux/Localizable.xcstrings.d");
 const MODEL = join(SRC, "agent-session/acpmux/composerStatusModel.ts");
 
 /** The dot's own files: the only places a `status.<StatusKind>.*` key is named. */
-export const DOT_FILES: ReadonlySet<string> = new Set([
-  "agent-session/acpmux/ComposerStatusDot.tsx",
-  "agent-session/acpmux/composerStatusModel.ts",
-  "agent-session/acpmux/composerStatusCard.tsx",
-]);
+export const DOT_FILES: ReadonlySet<string> = new Set(["agent-session/acpmux/composerStatusModel.ts"]);
 
 /** file -> catalog key -> why these words there are not a second status row. */
 export const ALLOWED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
@@ -47,13 +45,19 @@ export const ALLOWED: Readonly<Record<string, Readonly<Record<string, string>>>>
     "composer.queuePausedWhy": "the queue's note for an acpmux that sends no queuePaused item (cmux#57554)",
   },
   "agent-session/acpmux/Composer.tsx": {
-    "composer.sendingWhenReady": "drawn only while the dot is not mounted (`statusDotMounts`)",
+    "composer.sendingWhenReady":
+      "the held send's one line under the prompt since the status dot was removed (Leo, 2026-11-30)",
   },
   "agent-session/acpmux/newtab/NewTabScreen.tsx": {
     "composer.sendingWhenReady": "the new-tab screen has no chat yet, so no dot; its held send says so here",
   },
   "agent-session/acpmux/HostError.tsx": {
-    "host.restoringSessions": "yields to the dot once mounted (`useDotSaysRecovery`); the host line before it",
+    "host.restoringSessions":
+      "the host line, the restore's one line since the status dot was removed (Leo, 2026-11-30)",
+  },
+  "agent-session/acpmux/machine/machineChipModel.ts": {
+    "machineChip.state.reconnecting":
+      "the machine chip's word for its Cloud machine's link, another object's state (the machine, not the chat's agent service), where the status dot was (Leo, 2026-12-01)",
   },
   "agent-session/acpmux/linkWords.ts": {
     "machineLink.reconnecting": "the link words the dot's own card and the sidebar machine header draw",
@@ -232,7 +236,7 @@ if (import.meta.main) {
   for (const f of findings)
     console.error(
       f.kind === "dot-key"
-        ? `src/${f.file}:${f.line}: dot-key ${f.key} is the status dot's words; send the item and let ComposerStatusDot draw it (RFD 0128)`
+        ? `src/${f.file}:${f.line}: dot-key ${f.key} is the status dot's words; send the item instead (RFD 0128)`
         : `src/${f.file}:${f.line}: dot-words ${f.key} says what the dot's ${f.item} says; add or reuse a StatusKind item instead of a second row (RFD 0128), or add an ALLOWED row in scripts/check-status-outside-dot.ts saying why it is not a status`,
     );
   for (const row of stale)

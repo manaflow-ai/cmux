@@ -11,6 +11,8 @@ import CmuxNextIcons
 public final class BrowserToolbarButtonsView: NSStackView {
     /// A button was pressed. The App maps it to its action.
     public var onPress: ((BrowserToolbarButton) -> Void)?
+    /// Each render's facts, for the omnibar's Annotate Page button (`BrowserChromeView.wireActions`).
+    var onFacts: ((BrowserToolbarFacts) -> Void)?
     /// The display text of an action's shortcut, for the tooltips.
     public var shortcutHint: ((BrowserToolbarButton) -> String?)? { didSet { rebind() } }
     /// The tab's browser profile name, for the profile button's tooltip.
@@ -29,9 +31,10 @@ public final class BrowserToolbarButtonsView: NSStackView {
         let side = ProfileBadgeView.side(forGlyph: OmnibarStyle.toolbarIconSize, limit: OmnibarStyle.buttonSize - 4)
         let avatar = profileAvatar ?? ProfileBadgeView(side: side)
         avatar.setSide(side)
-        avatar.show(profileBadge)
         profileAvatar = avatar
+        // Attach before `show` so `ProfileBadgeView.updateLayer` sees its `BrowserChromeView` ancestor on first paint.
         button.glyphReplacement = avatar
+        avatar.show(profileBadge)
     }
     /// The App's downloads, read while rendering so an observable list
     /// redraws the button as downloads start and end. Set after `bind`, so
@@ -93,9 +96,10 @@ public final class BrowserToolbarButtonsView: NSStackView {
     private var pageURL: URL?
     /// The last facts rendered: zoom and Downloads show only on some.
     private var facts = BrowserToolbarFacts(engine: .webkit, hostsDevTools: false)
-    /// The More menu while it is open on cmux's glass (``presentGlass(_:from:)``): its zoom row
-    /// reads the page's zoom again when the page reports a new one.
+    /// The glass menu open under a toolbar button (``presentGlass(_:from:)``), e.g. More or Profile.
     var openGlassMenu: GlassMenu?
+    /// Which toolbar button opened ``openGlassMenu`` (a second press toggles it closed; another button switches).
+    var openGlassButton: BrowserToolbarButton?
     /// Shows a glass menu under its anchor, trailing edges lined up; false when it cannot show.
     /// Tests replace it: a real one needs a window on a screen.
     var showGlassMenu: (GlassMenu, NSView) -> Bool = { menu, anchor in menu.show(from: anchor, trailing: true) }
@@ -116,7 +120,7 @@ public final class BrowserToolbarButtonsView: NSStackView {
         view.setAccessibilityIdentifier(button.identifier)
         view.rightClickPresses = button.opensMenu
         view.opensOnPress = button.followsPress
-        // One ⋮ in the pane: More draws the tab bar's glyph at its size (Lawrence msg 19627).
+        // One ⋮ in the pane: More draws the tab bar's glyph at Chrome's 20 pt box / 12 pt ink size (Lawrence msg 19627).
         if button == .overflow { view.iconSide = { OverflowButton.paneGlyphSize } }
         let order = BrowserToolbarButton.allCases
         view.tag = order.firstIndex(of: button) ?? 0
@@ -223,7 +227,7 @@ public final class BrowserToolbarButtonsView: NSStackView {
             // Pressed while the menu is open, normal again when it closes (Chrome).
             let pressed = anchor as? ChromeIconButton
             pressed?.isMenuOpen = true
-            self.popUpMenu(menu, CmuxPopoverAnchor.menuPoint(for: menu, in: anchor, gap: 4), anchor)
+            self.popUpMenu(menu, CmuxPopoverAnchor.menuPoint(for: menu, in: anchor, gap: PopupPlacement.defaultGap), anchor)
             pressed?.isMenuOpen = false
         }
     }
@@ -254,11 +258,11 @@ public final class BrowserToolbarButtonsView: NSStackView {
         }
     }
 
-    /// Width of the buttons shown at collapse `level`.
-    func width(collapse level: Int) -> CGFloat {
+    /// Width of the buttons shown at collapse `level`, `button` square and `spacing` apart (the chrome's toolbar
+    /// metrics, on the window's pixels).
+    func width(collapse level: Int, button: CGFloat, spacing: CGFloat) -> CGFloat {
         let count = BrowserToolbarButton.allCases.filter { $0.isShown(at: level, facts, pinned: pinned) }.count
-        let scale = OmnibarStyle.scale(of: self)
-        return CGFloat(count) * OmnibarStyle.buttonSize(scale: scale) + CGFloat(max(0, count - 1)) * OmnibarStyle.buttonSpacing(scale: scale)
+        return CGFloat(count) * button + CGFloat(max(0, count - 1)) * spacing
     }
 
     @objc private func pressed(_ sender: NSButton) {
@@ -274,6 +278,7 @@ public final class BrowserToolbarButtonsView: NSStackView {
             if next != pinned { pinned = next }
         }
         let facts = currentFacts()
+        onFacts?(facts)
         // Which buttons take room at all, whatever the collapse level:
         // leaving 100 % at level 2 may let level 0 fit again.
         let shown = { [pinned] (facts: BrowserToolbarFacts) in BrowserToolbarButton.allCases.filter { $0.isShown(at: 0, facts, pinned: pinned) } }
@@ -335,6 +340,11 @@ public final class BrowserToolbarButtonsView: NSStackView {
     /// button (`pinned`); choosing one calls `toggle`. Rows are disabled
     /// when `enabled` is false (a managed list).
     public func showInToolbarItem(enabled: Bool, toggle: @escaping (BrowserToolbarButton) -> Void) -> NSMenuItem {
+        Self.showInToolbarItem(pinned: pinned.map(\.rawValue), enabled: enabled, toggle: toggle)
+    }
+
+    /// Static variant for toolbars without a `BrowserToolbarButtonsView` instance (e.g. New Tab omnibar).
+    public static func showInToolbarItem(pinned: [String], enabled: Bool, toggle: @escaping (BrowserToolbarButton) -> Void) -> NSMenuItem {
         let item = NSMenuItem(title: BrowserToolbarButton.showInToolbarTitle, action: nil, keyEquivalent: "")
         // Every other More row has its icon; without one this row starts its text an empty icon slot in (Leo 2026-11-22).
         item.image = NSImage.menuSymbol("pin")
@@ -346,7 +356,7 @@ public final class BrowserToolbarButtonsView: NSStackView {
             let row = NSMenuItem(title: button.pinTitle, action: #selector(MenuTrampoline.fire), keyEquivalent: "")
             row.target = trampoline
             row.representedObject = trampoline // the item keeps its target alive
-            row.state = pinned.contains(button) ? .on : .off
+            row.state = pinned.contains(button.rawValue) ? .on : .off
             row.isEnabled = enabled
             submenu.addItem(row)
         }

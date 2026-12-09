@@ -265,6 +265,7 @@ fn moved(machine: Option<String>, url: String, hop: HopState) -> Record {
         filling: None,
         hop: Some(hop),
         snapshot: None,
+        promoted: None,
     }
 }
 

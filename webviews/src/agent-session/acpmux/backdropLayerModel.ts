@@ -5,7 +5,7 @@ import { createContext, use } from "react";
  * ancestor with a backdrop-filter, filter, mask, clip-path, opacity under 1 or a blend mode). Inside
  * one, a popup's own backdrop-filter sees only that root's content: the composer's glass box is one,
  * so the + menu's glass showed the project and machine pills behind the composer through it sharp
- * (Leo, 2026-10-31: "our + button is ass"). The parent of the outermost root inside the pane's shell
+ * (Leo, 2026-10-31: "our + button is bad"). The parent of the outermost root inside the pane's shell
  * (`.acpmux-shell`, which carries the menu's colour tokens; the body on a page without one), or null
  * when there is none (the menu then stays beside its button).
  */

@@ -13,7 +13,7 @@ name: cmux machine channel cargo seed
 # head, then 89 third-party crates and all 252 workspace crates compiled: 12.5 min of cargo in a 15 min job.
 # Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time, period."
 #
-# Cost: at most one seed a SEED_INTERVAL_MINUTES, plus one per push that changes a cargo key input. A seed is skipped
+# Cost: at most one seed a SEED_INTERVAL_MINUTES (180 since 2026-12-07, was 60: the seed builds on a wide runner), plus one per push that changes a cargo key input. A seed is skipped
 # while both legs' newest deltas (whoever saved them) are younger than that, so a channel push build counts as a
 # seed (scripts/ci/machine_channel_cargo_seed_due.py).
 # One group, never cancelled while it runs: a newer push only replaces the waiting one.
@@ -31,13 +31,13 @@ concurrency:
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
-  SEED_INTERVAL_MINUTES: "60"
+  SEED_INTERVAL_MINUTES: "180"
 
 jobs:
   due:
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: is a machine channel cargo seed due
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -76,6 +76,9 @@ jobs:
       CI_CACHE_R2_ACCESS_KEY_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
       CI_CACHE_R2_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
+      CI_POOL_TOKEN_3: ${{ secrets.CI_POOL_TOKEN_3 }}
+      CI_POOL_TOKEN_4: ${{ secrets.CI_POOL_TOKEN_4 }}
+      CI_POOL_TOKEN_5: ${{ secrets.CI_POOL_TOKEN_5 }}
     with:
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
@@ -102,6 +105,9 @@ jobs:
       CI_CACHE_R2_ACCESS_KEY_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
       CI_CACHE_R2_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
+      CI_POOL_TOKEN_3: ${{ secrets.CI_POOL_TOKEN_3 }}
+      CI_POOL_TOKEN_4: ${{ secrets.CI_POOL_TOKEN_4 }}
+      CI_POOL_TOKEN_5: ${{ secrets.CI_POOL_TOKEN_5 }}
     with:
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false

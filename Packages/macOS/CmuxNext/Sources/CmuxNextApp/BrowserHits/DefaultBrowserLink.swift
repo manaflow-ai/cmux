@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextCompat
 
 /// Open Link in Default Browser (cx-k9go): the page's and the terminal's
 /// link rows hand the link to the app macOS opens web links with. While
@@ -19,10 +20,8 @@ enum DefaultBrowserLink {
         return Handler(appURL: app, isCmux: isCmux(app, main: Bundle.main))
     }
 
-    /// Opens the link in the handler app (tests replace it).
-    static var open: @MainActor (URL, URL) -> Void = { url, app in
-        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
-    }
+    /// Opens the link in the handler app (tests replace it; in a test process the open is refused).
+    static var open: @MainActor (URL, URL) -> Void = { _ = NSWorkspace.shared.openInBackground([$0], withApplicationAt: $1) }
 
     /// Whether `app` is this cmux: the running bundle, or a cmux build of the same identifier.
     nonisolated static func isCmux(_ app: URL, main: Bundle) -> Bool {

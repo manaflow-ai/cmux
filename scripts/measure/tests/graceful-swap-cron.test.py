@@ -88,5 +88,21 @@ class ReportAlways(unittest.TestCase):
                                summary={"latency": {"settings-cause": {"cause": "x"}}})
         self.assertNotIn("incomplete", report)
 
+    def test_where_the_fleet_stopped_comes_first(self):
+        # perf cron step 842906877aee (2026-11-30): three "no latency receipt" and "exited 1", no reason.
+        summary = {"stopped": {"stage": "build", "cause": "graceful-swap-fleet: the three panes did not come"},
+                   "latency": {}}
+        report = gsw.report_of([], 1, 20, summary=summary)
+        self.assertEqual(report["incomplete"][:2], ["graceful-swap-fleet.py exited 1",
+                                                    "stopped in build: graceful-swap-fleet: the three panes did not come"])
+        self.assertIn("unfocused: no latency receipt", report["incomplete"])
+
+    def test_a_valid_run_ignores_a_stopped_cause(self):
+        report = gsw.report_of([receipt("focused", "chat-a", 90), receipt("unfocused", "chat-b", 210),
+                                receipt("hidden", "chat-c", 60)], 0, 20,
+                               summary={"stopped": {"stage": "films", "cause": "x"}})
+        self.assertNotIn("incomplete", report)
+
+
 if __name__ == "__main__":
     unittest.main()

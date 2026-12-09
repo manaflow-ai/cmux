@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.agentPane.display.framesPreview.help" : {
+      "comment" : "Settings: the agent chat's and Markdown viewer's display rows",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A floating window over the chat with a live picture of what the agent's turn changes."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "نافذة عائمة فوق الدردشة تعرض صورة حية لما يغيّره دور الوكيل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Plutajući prozor iznad razgovora sa živom slikom onoga što agentov potez mijenja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Et flydende vindue over chatten med et live billede af det, agentens tur ændrer."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ein schwebendes Fenster über dem Chat mit einem Live-Bild dessen, was der Durchgang des Agenten ändert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Una ventana flotante sobre el chat con una imagen en vivo de lo que cambia el turno del agente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Une fenêtre flottante au-dessus du chat avec une image en direct de ce que change le tour de l’agent."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Una finestra mobile sopra la chat con un’immagine dal vivo di ciò che cambia il turno dell’agente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "エージェントのターンが変更する内容をライブで映すフローティングウインドウをチャットの上に表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "បង្អួចអណ្តែតលើការជជែក ដែលបង្ហាញរូបភាពផ្ទាល់នៃអ្វីដែលវេនរបស់ភ្នាក់ងារផ្លាស់ប្តូរ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "에이전트의 턴이 바꾸는 내용을 실시간으로 보여 주는 플로팅 창을 채팅 위에 띄웁니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Et flytende vindu over chatten med et levende bilde av det agentens tur endrer."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Pływające okno nad czatem z obrazem na żywo tego, co zmienia tura agenta."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Uma janela flutuante sobre o chat com uma imagem ao vivo do que o turno do agente muda."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Плавающее окно над чатом с живой картинкой того, что меняет ход агента."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "หน้าต่างลอยเหนือแชตที่แสดงภาพสดของสิ่งที่รอบของเอเจนต์เปลี่ยน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sohbetin üzerinde, ajanın turunun değiştirdiklerinin canlı görüntüsünü gösteren kayan bir pencere."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Плаваюче вікно над чатом із живим зображенням того, що змінює хід агента."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Một cửa sổ nổi trên cuộc trò chuyện với hình ảnh trực tiếp những gì lượt của tác tử thay đổi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "在聊天上方显示一个浮动窗口，实时显示智能体本回合所做的更改。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "在聊天上方顯示一個浮動視窗，即時顯示代理本回合所做的變更。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

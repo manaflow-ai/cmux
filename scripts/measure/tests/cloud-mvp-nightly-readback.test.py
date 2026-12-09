@@ -238,6 +238,13 @@ class ReadTest(unittest.TestCase):
         side = (ROOT / "scripts/cmux-next/side-instance.sh").read_text()
         self.assertIn("--env CMUX_NEXT_ACCESSIBILITY=1", side)
 
+    def test_sentinel_only_models_stop_the_rig_before_the_ui_flow(self):
+        script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
+        self.assertIn("grep -c 'models\\.empty'", script)
+        self.assertIn('cp "$CMUX_SIDE_ROOT/$name/app-health.json" "$out/app-health.json"', script)
+        self.assertIn('status=3', script)
+        self.assertLess(script.index("grep -c 'models\\.empty'"), script.index("cloud-mvp-nightly-readback.py run"))
+
 
 class KeychainLocked(unittest.TestCase):
     """Run 46226940184 (cmux11s): the install token mint answered keychain(-25308) and the missing Runs On control was
@@ -307,6 +314,34 @@ class AppTrustTest(unittest.TestCase):
             rb.lkr.rpc = old
         self.assertNotIn("app_trust", gate)
 
+    def gate_with_plan(self, plan):
+        old_rpc, old_answer = rb.lkr.rpc, rb.plan_answer
+        rb.lkr.rpc = lambda sock, method, timeout=0: {"signed_in": True, "team_id": "t1"} if method == "auth.status" else {"loaded": True, "machines": [{}]}
+        rb.plan_answer = lambda pid: plan
+        try:
+            return rb.cloud_gate("sock")
+        finally:
+            rb.lkr.rpc, rb.plan_answer = old_rpc, old_answer
+
+    def test_the_plan_answer_is_the_apps_last_log_line(self):
+        log = ("t0 plan read failed: offline\n"
+               "t1 [app.cloud] plan: unreadable state=none pays=false\n")
+        self.assertEqual(rb.plan_answer(None, log), {"state": "none", "id": None, "read_error": None})
+        self.assertEqual(rb.plan_answer(None, "t2 plan: pro state=active pays=true\nt3 plan read failed: offline")["read_error"], "offline")
+        self.assertIsNone(rb.plan_answer(None, "t4 plan: pro pays=true"))  # a build before state= in the line
+
+    def test_a_team_with_no_plan_is_the_rigs(self):
+        # Run 46240302232: signed in, list loaded, no Runs On; the page's gate wants plan_state active (autoCloud.ts).
+        gate = self.gate_with_plan({"state": "none", "id": None, "read_error": None})
+        self.assertTrue(gate.get("rig"))
+        self.assertIn("plan_state none", gate["cause"])
+
+    def test_an_active_plan_or_an_unread_one_is_not_the_rigs(self):
+        for plan in ({"state": "active", "id": "pro", "read_error": None},
+                     {"state": "unknown", "id": None, "read_error": "offline"}, None):
+            gate = self.gate_with_plan(plan)
+            self.assertFalse(gate.get("rig"), plan)
+        self.assertIn("assumed, not read", self.gate_with_plan(None)["cause"])
 
 class WindowPickTest(unittest.TestCase):
     """Run 46245369027: Cmd-N and the window shot went to a window that was not the one on screen (an all-white shot,

@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "file_section.rs"]
+mod file_section;
+
 impl Config {
     /// Whether the hub carrier binds its iroh path (`hub_carrier_iroh.rs`): `irohDirect` when it
     /// is set, else on exactly where `directPort` names a port (not 0).
@@ -13,7 +16,7 @@ impl Config {
     /// (`set_permission_mode`), `remote_daemon` (a loopback `host:port`, or `none`),
     /// `remote_pipe.ssh` (`true`/`false`),
     /// `lane_gh_broker` (the broker's socket path, or `none`), `lane_gh_carrier` (owners, comma
-    /// separated, or `none`), `transport.wireguard` (`true`/`false`), else a
+    /// separated, or `none`), `transport.wireguard` (`true`/`false`), `hub_by_name` (`true`/`false`), else a
     /// session resource limit (`set_session_resource`).
     ///
     /// The whole resulting config must pass the daemon's start check
@@ -101,6 +104,17 @@ impl Config {
                 "false" | "off" | "0" => Some(false),
                 "" | "none" | "unset" => None,
                 _ => anyhow::bail!("iroh_direct must be true, false or none"),
+            };
+            return Ok(());
+        }
+        if matches!(
+            key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
+            "hub_by_name" | "hubbyname"
+        ) {
+            self.hub_by_name = match value.trim().to_ascii_lowercase().as_str() {
+                "true" | "on" | "1" => true,
+                "false" | "off" | "0" | "none" | "clear" | "default" => false,
+                _ => anyhow::bail!("hub_by_name must be true or false"),
             };
             return Ok(());
         }
@@ -446,9 +460,20 @@ impl Config {
     /// always win) and sets the automatic Claude fallbacks and preference.
     pub fn join_discovered(&mut self, discovered: BTreeMap<String, HarnessProfile>) {
         let cfg = self;
+        // The built-in cmux models harness (`add_cmux_models`) stands aside for a person's own
+        // cmux models endpoint under any id (Settings' add names it `cmux-models`): one cmux entry.
+        let own_cmux_models = cfg.harnesses.values().any(|profile| {
+            profile
+                .env
+                .get("ANTHROPIC_BASE_URL")
+                .is_some_and(|base| crate::byo_endpoint::is_cmux_models_url(base))
+        });
         // Harnesses found on PATH join the configured ones, so installing an
         // adapter such as pi-acp is enough; configured entries always win.
         for (name, profile) in discovered {
+            if name == super::CMUX_MODELS_PROFILE && own_cmux_models {
+                continue;
+            }
             if !cfg.harnesses.contains_key(&name) {
                 cfg.discovered.insert(name.clone());
                 cfg.harnesses.insert(name, profile);

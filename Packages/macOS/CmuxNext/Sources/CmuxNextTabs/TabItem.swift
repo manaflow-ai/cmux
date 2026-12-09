@@ -49,8 +49,8 @@ public struct TabItem: Identifiable, Hashable, Sendable {
     /// Group this tab belongs to. Ignored for pinned tabs and
     /// for ids missing from `TabStripModel.groups`.
     public var groupID: TabGroupID?
-    /// User color of this tab (screens carry one). Tints the icon; a tab
-    /// with no icon shows a dot of this color instead.
+    /// User color of this tab (screens carry one). The tab draws a glass tint of it over its pill
+    /// (`TabCell+Glass`); its icon keeps the tab's ink, and a pinned tab with no icon shows its pin.
     public var tint: GroupColor?
     /// Shared subagent identity tone; a user-selected tint or icon takes precedence.
     public var agentTone: Int?

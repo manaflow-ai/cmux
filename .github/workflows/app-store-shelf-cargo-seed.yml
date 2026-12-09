@@ -41,7 +41,7 @@ jobs:
     name: Save the App Store shelf cargo build
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     # The shelf jobs' runner, so the workspace path the key hashes matches theirs.
-    runs-on: cmux-linux
+    runs-on: cmux-linux # owned-only: needs a secret that must not reach a vendor runner
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     timeout-minutes: 45
     permissions:

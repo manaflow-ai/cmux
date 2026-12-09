@@ -126,10 +126,11 @@ extension SidebarViewComponents {
         // The selection is not content: `showActiveTopItem` marks its item active (its glyph, accessibility).
         var selectedInfos = model.resolvedItemInfo
         for transient in model.transientTopItems { selectedInfos[transient.item.id] = transient.info }
+        let busyUnread = SidebarBusyUnreadMark.tunable.value
         func content(_ sections: [LayoutSection], metrics shown: SidebarRegionMetrics? = nil) -> SidebarRegionView.Content {
             SidebarRegionView.Content(sections: sections.map(titled), infos: selectedInfos, collapsed: model.collapsedLayoutSections,
                                       look: look, metrics: shown ?? metrics, drawsLines: Borders.drawsLines, appHeights: appHeights(sections, width: width),
-                                      fontSize: SidebarStyle.titleFont.pointSize)
+                                      fontSize: SidebarStyle.titleFont.pointSize, busyUnreadMark: busyUnread)
         }
         if model.docDrag != nil {
             // The sidebar document (one renderer): its sections draw in the list, in document order; the band
@@ -146,7 +147,7 @@ extension SidebarViewComponents {
             let blocks = SidebarListBlocks(sections: Dictionary(docSections.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first }),
                                            infos: selectedInfos.filter { shownIDs.contains($0.key) }, collapsed: model.collapsedLayoutSections, look: look,
                                            metrics: listMetrics,
-                                           drawsLines: Borders.drawsLines, appHeights: appHeights(docSections, width: width))
+                                           drawsLines: Borders.drawsLines, appHeights: appHeights(docSections, width: width), busyUnreadMark: busyUnread)
             let loose = model.placingTransientItems(in: []).map { section in
                 var section = section
                 section.items.removeAll { shownIDs.contains($0.id) }
@@ -289,13 +290,16 @@ extension SidebarViewComponents {
         return cards.isHidden ? 0 : cards.fittingSize.height
     }
 
-    /// A space switch (R99): the list shows the new space's rows at rest in the frame of the switch, as a
-    /// browser shows a tab (Lawrence 2026-11-10: a press on a space "instantly switches"). After a swipe the
-    /// list takes the page's place. Nothing slides: a dot, a key, the wheel, the palette and the CLI all end here.
+    /// A space switch (R99): the list shows the new space's rows in the frame of the switch, as a browser shows
+    /// a tab (Lawrence 2026-11-10: a press on a space "instantly switches"). After a swipe the list takes the
+    /// page's place. A dot, a key, the wheel, the palette and the CLI all end here too: their switch slides the
+    /// old rows' picture out and the new rows in from the new space's side, as in Arc (`prepareSwitchSlide`).
     /// `left` is the space the list showed, `shown` the model's now: a space shown again takes the rows the list
     /// kept for it (`SidebarListView.showSpace`).
     func showSpace(leaving left: ProfileKey?, entering shown: ProfileKey?) {
+        let slide = spacePaging.prepareSwitchSlide(leaving: left, entering: shown)
         spacePaging.modelDidSwitch()
         list.showSpace(leaving: left, entering: shown)
+        slide?()
     }
 }

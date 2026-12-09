@@ -69,7 +69,7 @@ pub fn defaults() -> Vec<(&'static str, Value)> {
         ("fontSmoothing", json!("auto")),
         ("experiments", json!({})),
         ("sidebarSurface", json!("same")),
-        ("chromeStyle", json!("default")),
+        ("chromeStyle", json!("flat")),
         ("toolbarButtonStyle", json!("standard")),
         ("titleAreaContrast", json!(1.0)),
         ("titleAreaTone", json!("oneColor")),

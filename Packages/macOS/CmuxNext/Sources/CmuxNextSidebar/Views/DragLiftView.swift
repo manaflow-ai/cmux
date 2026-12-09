@@ -19,6 +19,8 @@ final class DragLiftView: NSView {
     /// The card is glass (any overlay material but the opaque one).
     var isGlass: Bool { background.material != .opaque }
     private let content: NSView
+    /// The card stands on the overlay material; false: the content alone (a Pin flight's picture of a row).
+    private let hasSurface: Bool
     private var stack: [NSView] = []
     private let countBadge = ChromeLabel(labelWithString: "")
     let badgeBackground = NSView()
@@ -28,9 +30,11 @@ final class DragLiftView: NSView {
     /// A tall group's cut (`cap(to:fade:)`): the fading bottom edge over the content; nil shows it whole.
     private(set) var liftCap: SidebarLiftCap?
 
-    /// `material` pins one overlay material (tests, galleries); nil follows this Mac.
-    init(content: NSView, count: Int, material: OverlayMaterial? = nil) {
+    /// `material` pins one overlay material (tests, galleries); nil follows this Mac. `surface` false: no material,
+    /// the content alone (a picture that already draws its row's fill).
+    init(content: NSView, count: Int, material: OverlayMaterial? = nil, surface: Bool = true) {
         self.content = content
+        hasSurface = surface
         background = OverlaySurfaceView(material: material, interactive: false, cornerRadius: SidebarStyle.rowCornerRadius)
         background.isClear = true
         super.init(frame: .zero)
@@ -52,8 +56,12 @@ final class DragLiftView: NSView {
             stack.append(back)
         }
         addSubview(card)
-        card.addSubview(background)
-        background.contentView.addSubview(content)
+        if surface {
+            card.addSubview(background)
+            background.contentView.addSubview(content)
+        } else {
+            card.addSubview(content)
+        }
         content.autoresizingMask = [.width, .height]
 
         if count > 1 {
@@ -84,7 +92,7 @@ final class DragLiftView: NSView {
         super.layout()
         card.frame = bounds
         background.frame = card.bounds
-        content.frame = background.contentView.bounds
+        content.frame = hasSurface ? background.contentView.bounds : card.bounds
         if let liftCap { liftCap.place(height: bounds.height, width: bounds.width, animated: false) }
         for back in stack {
             let depth = CGFloat(Int(back.identifier?.rawValue ?? "1") ?? 1)

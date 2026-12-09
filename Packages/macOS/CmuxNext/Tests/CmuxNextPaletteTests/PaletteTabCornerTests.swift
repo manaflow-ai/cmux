@@ -4,26 +4,22 @@ import CmuxNextDesign
 import CmuxNextTestSupport
 import Testing
 
-/// Lawrence 2026-11-13: "make cmd shift p roundness same roundness as tabs" (msg 31442), then
-/// "density of selected cmd shift p row needs to be concentric" (msg 31478).
-///
-/// The selected row's highlight is a tab's shape: it rounds with `Metrics.tabCornerRadius`, as a
-/// tab pill and a sidebar workspace row do. The panel holds the rows as a card holds its tabs: its
-/// corner is the row's plus the inset between them (inner = outer - inset), and that inset is the
-/// same on the left, on the right and above the first and below the last row, so the last row's
-/// bottom corners nest inside the panel's. A keycap inside a row is concentric with the row. Every
-/// value comes from the tab corner and the density's tokens, at every density preset, as drawn.
+/// The palette takes Yab's field (outputs/2026-12-07-command-palette/yab-palette-spec.md, Raycast's proportions):
+/// the card's corner is 26, the selected row's highlight 10 (continuous) inside the 8 pt list inset, the same inset
+/// above the first row and below the last, and a key plate's corner 5. Default draws those numbers; every density
+/// draws them times its one size factor, as drawn.
 @MainActor
 @Suite(.serialized, .closesItsWindows)
 struct PaletteTabCornerTests {
     @Test(arguments: DensityPreset.allCases)
-    func selectedRowIsATabConcentricWithThePanel(preset: DensityPreset) {
+    func selectedRowAndCardTakeYabsCorners(preset: DensityPreset) {
         let design = DesignSettings.shared
         let saved = design.densityTokens
         defer { design.densityTokens = saved }
         design.densityTokens = preset.tokens
-        let tab = Metrics.tabCornerRadius
+        let factor = PaletteLayout.sizeScale
         let inset = PaletteLayout.listInset
+        #expect(inset == (PaletteLayout.Spec.inset * factor).rounded(), "\(preset): the list inset is \(inset) pt")
 
         let content = PaletteContentView(model: PaletteModel(persistence: nil))
         content.frame = NSRect(origin: .zero, size: PaletteLayout.windowSize)
@@ -31,7 +27,9 @@ struct PaletteTabCornerTests {
 
         let row = PaletteTableRowView(frame: NSRect(x: 0, y: 0, width: PaletteLayout.width, height: PaletteLayout.rowHeight))
         row.layout()
-        #expect(row.fill.cornerRadius == tab, "\(preset): the selected row is \(row.fill.cornerRadius) pt, a tab \(tab) pt")
+        let rowCorner = PaletteLayout.corner(PaletteLayout.Spec.rowCornerRadius)
+        #expect(row.fill.cornerRadius == rowCorner, "\(preset): the selected row is \(row.fill.cornerRadius) pt, the spec's \(rowCorner) pt")
+        #expect(row.fill.cornerCurve == .continuous, "\(preset): the selected row's corner is continuous")
 
         // The same gap on every side of the rows: left and right of a row's fill, above the first and below the last.
         #expect(row.fill.frame.minX == inset && row.bounds.maxX - row.fill.frame.maxX == inset,
@@ -39,11 +37,33 @@ struct PaletteTabCornerTests {
         #expect(content.listContentInsets.top == inset && content.listContentInsets.bottom == inset,
                 "\(preset): rows sit \(content.listContentInsets) from the list's edges, \(inset) pt at the sides")
 
-        let concentric = Metrics.corners.nested(in: tab, inset: -inset)
-        #expect(content.glass.cornerRadius == concentric,
-                "\(preset): the panel is \(content.glass.cornerRadius) pt; concentric with a \(tab) pt row \(inset) pt in it is \(concentric) pt")
+        let card = PaletteLayout.corner(PaletteLayout.Spec.cornerRadius)
+        #expect(content.glass.cornerRadius == card, "\(preset): the card is \(content.glass.cornerRadius) pt, the spec's \(card) pt")
 
-        #expect(PaletteLayout.keycapCornerRadius == Metrics.corners.nested(in: tab, inset: Metrics.space1),
-                "\(preset): a keycap is not concentric with the row")
+        #expect(PaletteLayout.keycapCornerRadius == PaletteLayout.corner(PaletteLayout.Spec.keyCornerRadius),
+                "\(preset): a key plate's corner is not the spec's")
+    }
+
+    /// At Default the palette draws the spec's numbers exactly.
+    @Test func defaultDrawsTheSpecsNumbers() {
+        let design = DesignSettings.shared
+        let saved = design.densityTokens
+        defer { design.densityTokens = saved }
+        design.densityTokens = DensityPreset.cozy.tokens
+        guard PaletteLayout.sizeScale == 1, PaletteLayout.typeScale == 1 else { return }
+        #expect(PaletteLayout.listWidth == 750)
+        #expect(PaletteLayout.searchHeight == 58)
+        #expect(PaletteLayout.bodyHeight == 417)
+        #expect(PaletteLayout.height == 475)
+        #expect(PaletteLayout.footerHeight == 50)
+        #expect(PaletteLayout.rowHeight == 38)
+        #expect(PaletteLayout.cornerRadius == 26)
+        #expect(PaletteLayout.rowCornerRadius == 10)
+        #expect(PaletteLayout.gutter == 16 && PaletteLayout.iconBox == 22 && PaletteLayout.iconGap == 12)
+        #expect(PaletteLayout.keycapSize == 20 && PaletteLayout.keycapCornerRadius == 5 && PaletteLayout.keycapGap == 2)
+        #expect(PaletteLayout.footPillHeight == 34 && PaletteLayout.footInset == 8)
+        #expect(PaletteLayout.actionsMenuWidth == 350 && PaletteLayout.actionsMenuCornerRadius == 18)
+        #expect(PaletteLayout.actionsMenuRowHeight == 36 && PaletteLayout.actionsMenuSearchHeight == 48)
+        #expect(PaletteLayout.fieldFont.pointSize == 20 && PaletteLayout.rowFont.pointSize == 13.5 && PaletteLayout.headerFont.pointSize == 12)
     }
 }

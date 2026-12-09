@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudIncluded.settings.zdrOnMore" : {
+      "comment" : "Settings > Cloud > Included models: under the Zero data retention switch while it is on, with what turning it off gives ({times} is a number like 7.5).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オン。モデルの提供元はプロンプトや出力を保存しません。オフにすると提供元とデータを共有し、利用枠が {times} 倍になります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs. Turning this off shares data with the provider and gives {times}× more included usage."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

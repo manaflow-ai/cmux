@@ -21,6 +21,10 @@ thread_local! {
     /// Tests: a log's close on this thread whose sync failed stops right before it notes the
     /// failure in `sync_failed`.
     pub(crate) static HOLD_BEFORE_CLOSE_NOTE: HoldSlot = const { std::cell::RefCell::new(None) };
+    /// Tests: an append's close on this thread whose sync runs after the writers' lock
+    /// (`Closing`) stops right before that sync.
+    pub(crate) static HOLD_BEFORE_DEFERRED_CLOSE_SYNC: HoldSlot =
+        const { std::cell::RefCell::new(None) };
     /// Tests: this thread says so, once, right before it waits for the syncs of the store's
     /// files under way on other threads (`SyncsUnderWay::wait_for_those_under_way`).
     pub(crate) static NOTE_BEFORE_SYNCS_WAIT: Note = const { std::cell::RefCell::new(None) };
@@ -207,7 +211,9 @@ impl LocalStore {
     pub(super) fn close_sync_failed(&self) -> bool {
         #[cfg(test)]
         note(&NOTE_BEFORE_CLOSE_NOTE_READ, "takes the writers' lock");
-        let _writers = self.writers.lock_or_recover();
+        drop(self.writers.lock_or_recover());
+        // An append's close syncs after the writers' lock (`store/segment_writer.rs`, `Closing`).
+        self.closes.wait_for(None);
         self.sync_failed.load(std::sync::atomic::Ordering::SeqCst)
     }
 
@@ -238,6 +244,8 @@ impl LocalStore {
             hold(&HOLD_AFTER_LOG_CLONE);
             sync_segment_ordered(&file).map_err(SyncFailed)?;
         }
+        // A close of it that an append took out of the map syncs after the lock: wait for it.
+        self.closes.wait_for(Some(id));
         let session = self.dir(id);
         sync_directory_ordered(&session.join("events"))?;
         sync_directory_ordered(&session)

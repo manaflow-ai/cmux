@@ -96,7 +96,7 @@ extension AgentTurnStateStore {
 
     /// Whether a chat of `host` has its facts here: this Mac's or a mirrored acpmux's.
     private func isMirrored(_ host: String) -> Bool {
-        host == localHost || mirroredHosts.contains(host)
+        feeds(host)
     }
 
     // MARK: Reads
@@ -118,6 +118,13 @@ extension AgentTurnStateStore {
         guard let session = ref.session else { return false }
         if remote(ref)?.state == .working { return true }
         return existing(session)?.peers.values.contains { $0.state == .working && !$0.stale && isChatMachine($0.name) } ?? false
+    }
+
+    /// Whether the chat `ref` shows runs a turn now (``AgentTurnState/thinks(_:detail:)``): ``isWorking(_:isChatMachine:)``
+    /// less a chat of this Mac whose turn ended while a background command or subagent it started still runs.
+    public func runsTurn(_ ref: AgentSessionRef, isChatMachine: (_ peer: String) -> Bool) -> Bool {
+        if let record = local(ref) { return AgentTurnState.thinks(record.state, detail: record.detail) }
+        return isWorking(ref, isChatMachine: isChatMachine)
     }
 
     /// The last message of the session an agent chat tab shows.

@@ -55,8 +55,10 @@ use serde_json::{Value, json};
 
 pub use crate::agent_transfer_state::AcpmuxHandoff;
 use crate::mux::Mux;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::agent_session_attach::agent_session_link::{AcpmuxLink, LinkError};
 use crate::server::agent_session_attach::agent_session_start;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::responses::send_response;
 use crate::server::{MessageWriter, Response};
 
@@ -80,7 +82,9 @@ const UPDATE_CAP: Duration = Duration::from_secs(2 * 60 * 60);
 const RESTART_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// Programs that raise rights (acpmux `harness_health/auto.rs` ELEVATING).
 const ELEVATING: [&str; 4] = ["sudo", "doas", "su", "pkexec"];
-const THREAD_STACK_BYTES: usize = 256 * 1024;
+/// The verb's worker reads the v2 list, whose tokio frames ran past 256 KiB on the attach worker
+/// (cmux#74023); it lives for one request, so the size costs address space, not memory.
+const THREAD_STACK_BYTES: usize = 1024 * 1024;
 
 /// Holds the one apply slot until dropped (also on a panic).
 struct ApplySlot(Arc<Mux>);
@@ -577,18 +581,24 @@ fn update_timeout(ids: usize) -> Duration {
     UPDATE_PER_ID.saturating_mul(count).saturating_add(UPDATE_MARGIN).min(UPDATE_CAP)
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub trait MuxAgentUpdateExt {
     /// How the machine's acpmux is handed off to the installed binary's
     /// build (`cmux acp daemon shutdown --keep-agents`, then `cmux acp daemon
     /// start`) when it does not know the update method. Without one such an
     /// acpmux is `agent_update.acpmux_unavailable`.
-    pub fn set_acpmux_handoff(&self, handoff: Option<AcpmuxHandoff>) {
+    fn set_acpmux_handoff(&self, handoff: Option<AcpmuxHandoff>);
+    /// True when the daemon serves `agent-update-v1`: as attach, an acpmux
+    /// socket path.
+    fn serves_agent_update(&self) -> bool;
+}
+
+impl MuxAgentUpdateExt for Mux {
+    fn set_acpmux_handoff(&self, handoff: Option<AcpmuxHandoff>) {
         *self.agent_transfers.updates.handoff.lock().unwrap_or_else(|e| e.into_inner()) = handoff;
     }
 
-    /// True when the daemon serves `agent-update-v1`: as attach, an acpmux
-    /// socket path.
-    pub(crate) fn serves_agent_update(&self) -> bool {
+    fn serves_agent_update(&self) -> bool {
         self.serves_agent_session_attach()
     }
 }

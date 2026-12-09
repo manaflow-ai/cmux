@@ -11,6 +11,7 @@ import { makeUpstreamHttp } from "./live-http.ts";
 import { makeHttpsProxies } from "./live-https-proxies.ts";
 import { makePublicEgress } from "./live-public-egress.ts";
 import { makeRetireVm } from "./live-retire.ts";
+import { makeSetIdleTimeout } from "./live-idle-timeout.ts";
 import { makeClientSessions } from "./live-client-sessions.ts";
 import { makeStatFile } from "./live-file-stat.ts";
 import { vmInstanceIdentity } from "./live-identity.ts";
@@ -26,6 +27,7 @@ import {
   UpstreamVm,
   type FileRead,
   type SizeRequest,
+  type StartSlot,
   type UpstreamClientService,
 } from "./client.ts";
 import { execResultStream } from "./exec-stream.ts";
@@ -80,6 +82,11 @@ export interface UpstreamConfig {
   readonly startPollMs?: number;
   /** The environment's provider create queue (limits/create-admission.ts); none sends every create at once. */
   readonly createAdmission?: CreateAdmissionClient;
+  /**
+   * RFD 0250: the provider network (a /20 made ahead, CMUX_VM_CUSTOMER_NETWORK) a customer's create joins. A mesh create
+   * keeps its mesh's network and an internal tenant's create joins none. Unset (the default): no create joins it.
+   */
+  readonly customerNetwork?: { readonly id: string; readonly internalTenants: ReadonlySet<string> };
 }
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -186,6 +193,10 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
   const getVmById = (operation: string, id: UpstreamId) =>
     send(operation, vmPath(id), { method: "GET" }).pipe(Effect.flatMap(json(operation, UpstreamVm)));
 
+  const admitStart = (priority: { readonly tenant?: string; readonly background: boolean }) => {
+    const admit = admitSend(config.createAdmission, `start:${crypto.randomUUID()}`, undefined, priority.background, priority.tenant, undefined, "start");
+    return Effect.map(config.createAdmission === undefined ? admit : timedStep("admit", admit), (release): StartSlot => () => release());
+  };
   const vmAction = (operation: string, id: UpstreamId, action: string) =>
     send(operation, vmPath(id, `/${action}`), { method: "POST", timeoutMs: SLOW_TIMEOUT_MS }).pipe(
       Effect.flatMap(json(operation, UpstreamVm)),
@@ -238,6 +249,7 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
     ...makeHttpsProxies(makeUpstreamHttp(config)),
     ...makePublicEgress(makeUpstreamHttp(config)),
     ...makeRetireVm(makeUpstreamHttp(config)),
+    ...makeSetIdleTimeout(makeUpstreamHttp(config)),
     ...makeClientSessions(makeUpstreamHttp(config), base.origin),
     ...makeStatFile(makeUpstreamHttp(config)),
     getVm: (_vm, { owns }) => Effect.flatMap(idOf(owns), (id) => getVmById("getVm", id)),
@@ -249,14 +261,15 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
     deleteCancellingCreation: makeDeleteCancellation(config),
     createVm: makeDurableCreate(config, baseImageFor),
 
+    admitStart,
+
     startVm: (_vm, { owns }, priority) => Effect.gen(function* () {
       const id = yield* idOf(owns);
-      const admit = admitSend(config.createAdmission, `start:${crypto.randomUUID()}`, undefined, priority?.background === true, priority?.tenant, undefined, "start");
-      const release = yield* (config.createAdmission === undefined ? admit : timedStep("admit", admit));
+      const release = yield* (priority?.slot ?? admitStart({ ...(priority?.tenant === undefined ? {} : { tenant: priority.tenant }), background: priority?.background === true }));
       // The slot goes back after the answer (waitUntil), not before it: the release was a second round trip to the
       // environment's one queue object on every start's response path (cmuxterm-hq goals/cloud-resume-gap.md). A
       // slot held a few ms longer only delays the next waiter by as much; its lease still bounds a lost release.
-      return yield* vmAction("startVm", id, "start").pipe(Effect.ensuring(afterResponse(release)));
+      return yield* vmAction("startVm", id, "start").pipe(Effect.ensuring(afterResponse(release())));
     }),
 
     pauseVm: (_vm, { owns }) => Effect.flatMap(idOf(owns), (id) => vmAction("pauseVm", id, "pause")),

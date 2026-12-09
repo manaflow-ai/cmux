@@ -169,7 +169,6 @@ final class NotificationCenterService {
             if id == IPhonePairNotices.id { try? self?.services?.settingsWindow.show(section: nil, route: IPhonePairNotices.settingsRoute); return }
             if let request = AppBrowserPasskeyHost.requestID(banner: id) { self?.onPasskeyBanner?(request); return }
             if KeyRequests.isBanner(id) { try? self?.services?.settingsWindow.show(section: nil, route: KeyRequests.settingsRoute); return }
-            if self?.services?.agentTabs.pageChats.openNotice(banner: id) == true { return }
             if self?.attention.show(banner: id) == true { return }
             self?.open(surface: surface.map(SurfaceID.init(rawValue:)), banner: id)
             self?.webNotificationClicks.run(bannerID: id)
@@ -184,8 +183,7 @@ final class NotificationCenterService {
         }
         followApprovals(services)
         let store = services.daemon.store, arrived: @MainActor (DaemonNotification, DaemonService) -> Void = { [weak self] in self?.arrived($0, from: $1) }
-        // A Cloud chat's turn ends and `cmux notify` land in its machine's store: heard as this Mac's are (cmux#66086).
-        tasks.append(Task { [followers] in for await _ in ObservationStream({ services.machines.cloud.map { ObjectIdentifier($0.daemon) } }) { followers.sync([services.daemon] + services.machines.cloud.map(\.daemon), arrived: arrived) } })
+        followers.sync([services.daemon], arrived: arrived)
         tasks.append(followViewedProgramStatus(store))
         tasks.append(followStatusRuns(store))
         tasks.append(followNotificationLedger(services.daemon))
@@ -626,7 +624,7 @@ final class NotificationCenterService {
             if let seconds = decision.timeout { scheduleTimeout(seconds, tabID: located.tab.id) }
             return
         }
-        feedDriver?.noteArrival(terminal: located.tab.terminalResourceID?.rawValue, alerted: decision.alerts)
+        feedDriver?.noteArrival(terminal: located.tab.terminalResourceID?.rawValue, alerted: decision.alerts); services?.windows.active?.prewarm.attention(located.tab.id) // its click is likely next: attach ahead (none with a surface)
         feedDriver?.run()
         soundGate.admit(&decision, cooldownSeconds: preferences.sounds.cooldownSeconds)
         if decision.desktop {

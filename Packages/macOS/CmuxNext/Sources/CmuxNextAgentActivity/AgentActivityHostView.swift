@@ -46,6 +46,7 @@ public final class AgentActivityHostView: NSView {
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
         CheckedKVC.set("drawsBackground", to: false, on: webView)
+        webView.underPageBackgroundColor = .clear
         // Web Inspector in every build (Inspect Element, Cmd-Opt-I).
         webView.isInspectable = true
         bridge.view = self
@@ -71,6 +72,11 @@ public final class AgentActivityHostView: NSView {
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyTheme()
+    }
+
+    public override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if superview != nil { applyTheme() }
     }
 
     public override func viewDidMoveToWindow() {

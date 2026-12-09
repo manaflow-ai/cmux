@@ -18,7 +18,7 @@ cat >"$TMP/bin/cargo" <<'CARGO'
 #!/usr/bin/env bash
 # Each call goes to CARGO_CALLS. A group's build step (the filter no test matches) of the
 # target STUB_BROKEN names fails, as a compile error does.
-printf '%s\n' "$*" >>"$CARGO_CALLS"
+printf '%s shard=%s\n' "$*" "${ACPMUX_TEST_SHARD:-}" >>"$CARGO_CALLS"
 args="$*"
 while [[ $# -gt 0 && $1 != --lib && $1 != --test ]]; do shift; done
 [[ ${1:-} == --test ]] && shift
@@ -56,6 +56,23 @@ grep -q '^v2 gates: failed before writing a measure: cargo test .* family_page_g
   || fail "the filter that wrote nothing is not named" "$(cat "$TMP/log")"
 [[ $(grep -c '^v2 gates: failed before writing a measure:' "$TMP/log") -eq 1 ]] \
   || fail "a filter that wrote its line is named as writing none" "$(cat "$TMP/log")"
+
+# acpmux-lib builds one test shard at a time: the lib test rustc with every shard's test modules
+# was SIGKILLed on a 16 GiB runner (run 46511824193). Each build names one shard, every shard the
+# repo's acpmux-lib gates sit in builds once, and each gate runs in its shard's build.
+lib_calls=$(grep -- '-p acpmux --lib' "$CARGO_CALLS")
+[[ -n $lib_calls ]] || fail "acpmux-lib ran nothing" "$(cat "$CARGO_CALLS")"
+if grep -q 'shard=$' < <(printf '%s\n' "$lib_calls"); then fail "an acpmux-lib build compiled every shard" "$lib_calls"; fi
+for shard in hub server cli rest; do
+  [[ $(grep -c "v2_gates_build_only_no_test_matches .*shard=$shard\$" < <(printf '%s\n' "$lib_calls")) -eq 1 ]] \
+    || fail "acpmux-lib shard $shard did not build exactly once" "$lib_calls"
+done
+grep -q " walk_rss_gate .*shard=hub$" < <(printf '%s\n' "$lib_calls") || fail "a hub gate ran outside the hub shard" "$lib_calls"
+grep -q " hold_attach_gate .*shard=server$" < <(printf '%s\n' "$lib_calls") || fail "a server gate ran outside its shard" "$lib_calls"
+grep -q " v2_pr08_edition_walk .*shard=rest$" < <(printf '%s\n' "$lib_calls") || fail "a rest gate ran outside its shard" "$lib_calls"
+if grep -q ' v2_pr07f_usage_request ' < <(printf '%s\n' "$lib_calls"); then fail "a filter that names no test ran" "$lib_calls"; fi
+grep -q '^v2 gates: acpmux-lib filter v2_pr07f_usage_request names no test' "$TMP/log" \
+  || fail "the filter that names no test is not said" "$(cat "$TMP/log")"
 
 # A group that does not build runs none of its gates, once: one compile error in a group
 # rebuilt per filter spent the nightly's whole gate budget (run 45413199195). Its gates are

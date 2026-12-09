@@ -25,7 +25,7 @@ for arch in ${archs//,/ }; do
 done
 installed="$(rustup target list --installed)"
 for target in "${targets[@]}"; do
-  grep -Fxq "$target" <<<"$installed" || { echo "error: Rust target $target is not installed; repair via REPAIR.md" >&2; exit 1; }
+  grep -Fxq "$target" < <(printf '%s\n' "$installed") || { echo "error: Rust target $target is not installed; repair via REPAIR.md" >&2; exit 1; }
 done
 export CARGO_TARGET_DIR="$out_root/cargo"
 # Machine code only: Apple's ld and nm (Xcode's LLVM) cannot read bitcode

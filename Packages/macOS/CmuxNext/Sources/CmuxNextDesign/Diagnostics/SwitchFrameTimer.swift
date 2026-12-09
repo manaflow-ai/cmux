@@ -12,7 +12,9 @@ import QuartzCore
 ///
 /// Stages (tab-switch-fast): `input_ms` is the OS event's age when the intent began (a click or key;
 /// absent for a socket action), each ``mark(_:_:)`` adds `<stage>_ms` since the intent, and ``kinds``
-/// names the content each row showed (`cold`: a first visit, whose content shows a frame later).
+/// names the content each row showed. A switch whose kind is set to `cold` (its content is not alive yet: the old tab
+/// stays drawn) is held at ``shown(_:in:extra:)`` (its `held_ms`) and ends at its `view` stage, the frame that shows its
+/// content, under the kind set by then and with `cold_ms` (cmux#24569); one that never shows content stays `cold`.
 /// ``confirms`` holds, per shown switch, when the daemon stored the selection
 /// (``confirmed(requestedAt:)``, asynchronous: the switch never waits for it).
 ///
@@ -25,6 +27,8 @@ public final class SwitchFrameTimer {
         var input: CFTimeInterval?
         var stages: [String: CFTimeInterval] = [:]
         var kind = "unknown"
+        var held = false
+        weak var window: NSWindow?
     }
     private struct Pending {
         var started: Started, applied: CFTimeInterval, commit: (CFTimeInterval, CFTimeInterval)? = nil, extra: [String: Double] = [:]
@@ -108,17 +112,36 @@ public final class SwitchFrameTimer {
     public func mark(_ key: AnyHashable, _ stage: String) {
         guard isRecording, started[key] != nil else { return }
         started[key]?.stages[stage] = CACurrentMediaTime()
+        guard stage == "view", let switched = started[key], switched.held, let window = switched.window else { return }
+        show(key, in: window, extra: ["cold": 1])
     }
 
     /// The content kind the switch of `key` shows.
     public func setKind(_ key: AnyHashable, _ kind: String) {
         guard isRecording, started[key] != nil else { return }
         started[key]?.kind = kind
+        if kind == "cold" { started[key]?.held = true }
     }
 
     /// `key` shows its new selection in `window`: the transaction open now carries it to the screen.
     /// `extra` joins the sample's columns.
+    /// A held (`cold`) switch only marks `held` here and ends at its `view` stage.
     public func shown(_ key: AnyHashable, in window: NSWindow?, extra: [String: Double] = [:]) {
+        if let switched = started[key], switched.held {
+            if switched.stages["view"] != nil {
+                var columns = extra
+                columns["cold"] = 1
+                show(key, in: window, extra: columns)
+                return
+            }
+            started[key]?.stages["held"] = CACurrentMediaTime()
+            started[key]?.window = window
+            return
+        }
+        show(key, in: window, extra: extra)
+    }
+
+    private func show(_ key: AnyHashable, in window: NSWindow?, extra: [String: Double]) {
         guard isRecording, let switched = started.removeValue(forKey: key), let window, let host = window.contentView?.layer else { return }
         let applied = CACurrentMediaTime()
         pending.append(Pending(started: switched, applied: applied, extra: extra))

@@ -8,7 +8,8 @@
 //! with a bound session, carry no command-bearing or session params, prompts
 //! are one text block, and permission answers name only a request acpmux
 //! announced on the attachment.
-use super::agent_session_attach::AGENT_SESSION_ATTACH_CAPABILITY;
+use super::agent_session_attach::{AGENT_SESSION_ATTACH_CAPABILITY, MuxAgentSessionAttachExt};
+use super::remote_relay::{MuxRemoteRelayExt, MuxRemoteRelayTestExt, revocation::MuxRevocationExt};
 use super::*;
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
@@ -19,6 +20,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 pub(super) const WAIT: Duration = Duration::from_secs(5);
+/// How long a request may go unanswered before its test reports a hung daemon (`Client::answer`).
+const NO_ANSWER: Duration = Duration::from_secs(120);
 pub(super) const SESSION: &str = "acp_session_1";
 
 // MARK: Fake acpmux
@@ -868,16 +871,20 @@ impl Client {
         id
     }
 
-    /// The answer to request `id`.
+    /// The answer to request `id`: the daemon answers every request or ends the connection, so
+    /// this waits for that, not for a wall-clock budget. A 5 s budget here failed requests that
+    /// ran slow on a loaded machine. `NO_ANSWER` only ends a test whose daemon hung.
     pub(super) fn answer(&mut self, id: u64) -> Value {
-        self.answer_within(id, WAIT)
+        self.answer_within(id, NO_ANSWER)
     }
 
     /// The answer to request `id`, waiting at most `timeout`.
     pub(super) fn answer_within(&mut self, id: u64, timeout: Duration) -> Value {
         let deadline = Instant::now() + timeout;
         loop {
-            let line = self.read_line(deadline).expect("no response before the deadline");
+            let line = self.read_line(deadline).unwrap_or_else(|| {
+                panic!("no answer to request {id} within {timeout:?}, or the connection ended")
+            });
             if line.get("event").is_some() {
                 self.events.push_back(line);
             } else if line["id"] == json!(id) {
@@ -923,6 +930,35 @@ impl Client {
             }
         }
         false
+    }
+
+    /// Every line this connection gets until the daemon ends it (buffered events first), or
+    /// `None` when it is still open at `timeout`: what a client ever saw, with no time window.
+    pub(super) fn lines_until_end(&mut self, timeout: Duration) -> Option<Vec<Value>> {
+        let mut lines: Vec<Value> = self.events.drain(..).collect();
+        let deadline = Instant::now() + timeout;
+        let mut line = String::new();
+        while Instant::now() < deadline {
+            match self.reader.read_line(&mut line) {
+                Ok(0) => return Some(lines),
+                Ok(_) if line.ends_with('\n') => {
+                    lines.push(serde_json::from_str(&line).unwrap());
+                    line.clear();
+                }
+                Ok(_) => continue,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    continue;
+                }
+                // A reset is the connection ending too.
+                Err(_) => return Some(lines),
+            }
+        }
+        None
     }
 
     /// The next `agent-session-*` event (buffered first).
@@ -2127,8 +2163,8 @@ fn model_mode_and_option_picks_go_to_the_pinned_session() {
 
 // MARK: Presence
 
-/// Chat multiplayer (hq#4389): the person's typing and view go to acpmux on the tab's own session,
-/// and who is in the chat comes back as `agent-session-presence`, for that session only.
+/// Chat multiplayer (hq#4389): typing and view go to acpmux on the tab's own session, and who
+/// is in the chat comes back as `agent-session-presence`, for that one only.
 #[test]
 fn typing_and_view_go_to_the_pinned_session_and_presence_streams_back() {
     let mut fake = FakeAcpmux::start("presence");
@@ -2569,9 +2605,8 @@ fn a_fork_goes_through_a_turn_or_live_on_the_pinned_session() {
 
 /// A phone on the Cloud carrier never gets a side chat with a looser asking policy than its chat:
 /// its channel reaches only hostd's adapter commands (`phone_carrier.rs`, cmux-next-ios/SECURITY.md),
-/// and `agent-session-side` is not one of them (a side chat is a fork, which that channel is
-/// refused). The side chat is refused `remote_denied` and nothing reaches acpmux. Should a phone's
-/// side chat be allowed later, `submit_prompt` already marks its first prompt `via: cloud-mobile`.
+/// not `agent-session-side` (a fork). It is refused `remote_denied`; nothing reaches acpmux. If
+/// allowed later, `submit_prompt` already marks its first prompt `via: cloud-mobile`.
 #[test]
 fn a_phones_side_chat_is_refused_on_its_carrier_channel() {
     let fake = FakeAcpmux::start("side-phone");

@@ -106,7 +106,7 @@ jobs:
   deploy-dev:
     needs: [dev-db]
     environment: cmux-next-development
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 20
     defaults:
       run:
@@ -249,3 +249,6 @@ jobs:
       CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
       CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
       CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+      CI_POOL_TOKEN_3: ${{ secrets.CI_POOL_TOKEN_3 }}
+      CI_POOL_TOKEN_4: ${{ secrets.CI_POOL_TOKEN_4 }}
+      CI_POOL_TOKEN_5: ${{ secrets.CI_POOL_TOKEN_5 }}

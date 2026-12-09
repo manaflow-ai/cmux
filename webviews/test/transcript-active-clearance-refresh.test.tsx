@@ -6,6 +6,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { installJsdomScroller } from "./support/jsdomScroller";
 import { teardownDom } from "./support/domTeardown";
+import { drawShippedList } from "./support/shippedList";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -78,6 +79,12 @@ dom.window.HTMLElement.prototype.getClientRects = function (this: HTMLElement) {
   return (height === undefined ? [] : [rect(height)]) as unknown as DOMRectList;
 };
 
+// The shipped list's mechanism: its tail glide and its pinned live line draw a row off its place and
+// clip the row over it, so a commit must refresh that clip before the observer reports. The anchored
+// list plays neither: a row is drawn at its place, and a row that grows moves the rows under it in the
+// observer's pass, before the frame paints (list/listEngine.test.ts "a row that grows at the end keeps
+// the end in view, without a render").
+const shippedList = drawShippedList(dom.window);
 const tailModule = await import("../src/agent-session/acpmux/conversation/tailGlide");
 const realCreate = tailModule.createTailGlide;
 const glides: ReturnType<typeof realCreate>[] = [];
@@ -95,6 +102,7 @@ const { openSettled } = await import("./support/openSettled");
 
 afterAll(async () => {
   factory.mockRestore();
+  shippedList();
   await teardownDom(saved, { window: dom.window, scope });
 });
 

@@ -43,6 +43,9 @@ final class WindowState: CloseSelectionWindow {
     var chiefPanel = ChiefPanel()
     /// The top page this window shows in place of its workspace (TOP-SECTION-ITEMS-ARE-PAGES); nil shows the
     /// workspace. Selecting a workspace clears it (`showWorkspace(_:)`). Persisted in the record.
+    /// Non-destructive display-only sidebar filter active only during the immersive onboarding Tour
+    /// so user workspaces stay untouched yet hidden from the demo sidebar. Always nil outside the Tour.
+    var onboardingVisibleWorkspaceIDs: Set<String>?
     var page: TopPageRoute? { didSet { latchLeftRestore() } }
     /// A New Cloud Workspace this window shows until its terminal opens
     /// (`CloudMachineCreation.id`, cx-lu8f): its progress fills the content
@@ -72,6 +75,10 @@ final class WindowState: CloseSelectionWindow {
     }
     /// The workspace last shown in each profile, restored on switching back.
     var profileWorkspaces: [ProfileID: String] = [:]
+    /// The person changed this window's space with a space action (New Space, Switch to Space) while the sidebar hid
+    /// its switcher: the window's workspaces of other spaces show by switching to their space, as with the switcher
+    /// shown, never by a pin into this one (`WindowManager.keepsView`). Not persisted.
+    var switchesSpaces = false
     /// Profiles this window showed, most recent first (the fallback when the
     /// current profile loses its last workspace here).
     var profileRecency: [ProfileID] = []

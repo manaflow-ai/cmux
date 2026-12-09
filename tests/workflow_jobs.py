@@ -174,11 +174,15 @@ def _input_reads(text: str) -> list[str]:
     return list(names)
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):
+# Use LibYAML when PyYAML ships it, retaining the same duplicate-key constructor.
+_SafeLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _UniqueKeyLoader(_SafeLoader):
     """SafeLoader that refuses a repeated mapping key."""
 
 
-def _unique_mapping(loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
+def _unique_mapping(loader: yaml.constructor.SafeConstructor, node: yaml.MappingNode, deep: bool = False) -> dict:
     # Only the keys written in this mapping count: a `<<: *anchor` merge may supply a key the
     # mapping then overrides, which is how merges are meant to be used.
     seen = set()
@@ -1174,6 +1178,13 @@ UNRESOLVED_MATRICES: dict[tuple[str, str], str] = {
     ("cmux-next-fast-tier-seed.yml", "seed"):
         "due's step runs scripts/cmux-next/fast-tier-seed-due.py, which keeps the pools of the job env's literal "
         "SEED_POOLS list whose seed is old; the cmux-next checks workflow test (its SEED_DUE_SCRIPT case) checks it",
+    ("nightly.yml", "macos-matrix-vm"):
+        "runner-preflight's vm_routes (scripts/ci/nightly_runner_preflight.py) routes each major to a label of "
+        ".github/macos-vm-pool.json's ring or a census cmux-macos-vm-N label, online only; its failover is the "
+        "retry leg; tests/test_nightly_runner_preflight.py checks the routes",
+    ("nightly.yml", "macos-matrix-vm-fallback"):
+        "macos_matrix_gate.py retry-route moves a major whose primary leg had no room or no runner to the route's "
+        "fallback label (another online pool label); tests/test_ci_macos_matrix_gate.py checks it",
 }
 
 

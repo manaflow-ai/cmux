@@ -25,7 +25,7 @@ if [[ "${1:-}" == --affected ]]; then affected=1; shift; fi
 repo="$(cd "${1:?usage: $0 [--affected] REPO}" && pwd)"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 changed="$(cat)"
-grep -qE '^cmux-tui/.*\.rs$' <<<"$changed" || exit 0
+grep -qE '^cmux-tui/.*\.rs$' < <(printf '%s\n' "$changed") || exit 0
 
 log="$(mktemp)"
 metadata="$(mktemp)"
@@ -46,7 +46,7 @@ if (( status != 0 )); then
 fi
 if (( affected )); then
   # One package (or --workspace) per line (cargo_affected.py), from the metadata read above.
-  packages="$(python3 -I "$here/../ci/cargo_affected.py" --root "$repo" --metadata "$metadata" --files - --format lines <<<"$changed")" || {
+  packages="$(python3 -I "$here/../ci/cargo_affected.py" --root "$repo" --metadata "$metadata" --files - --format lines < <(printf '%s\n' "$changed"))" || {
     echo "left: cargo clippy --fix did not run: scripts/ci/cargo_affected.py could not select the crates (see the job log)"
     exit 0
   }
@@ -72,7 +72,7 @@ fi
 args=() fmt_args=()
 while IFS= read -r package; do
   if [[ "$package" == --workspace ]]; then args+=(--workspace) fmt_args+=(--all); else args+=(-p "$package") fmt_args+=(-p "$package"); fi
-done <<<"$packages"
+done < <(printf '%s\n' "$packages")
 
 # CMUX_AUTOFIX_CLIPPY_BUDGET_S (seconds, 0 or unset: none; the base autofix sets it, base-autofix-repair.sh):
 # one deadline for both clippy passes below. With no successful run to diff from, the base autofix hands every
@@ -106,14 +106,14 @@ clippy_fix() {
 fix_status=0
 clippy_fix || fix_status=$?
 if ((fix_status != 0 && over_budget == 0)) && ! git -C "$repo" diff --quiet -- cmux-tui && ! stale_lock "$log" >/dev/null; then
-  echo "cargo clippy --fix left $(tr '\n' ' ' <<<"$packages")unbuildable; again without the unused_imports fix" >&2
+  echo "cargo clippy --fix left $(tr '\n' ' ' < <(printf '%s\n' "$packages"))unbuildable; again without the unused_imports fix" >&2
   git -C "$repo" checkout --quiet -- cmux-tui
   fix_status=0
   clippy_fix -- -A unused_imports || fix_status=$?
 fi
 if ((over_budget)); then
   git -C "$repo" checkout --quiet -- cmux-tui
-  echo "left: cargo clippy --fix ran past its ${budget}s budget on $(tr '\n' ' ' <<<"$packages")(no warm build; the next run repairs only what changed since this one)"
+  echo "left: cargo clippy --fix ran past its ${budget}s budget on $(tr '\n' ' ' < <(printf '%s\n' "$packages"))(no warm build; the next run repairs only what changed since this one)"
   exit 0
 fi
 if ((fix_status != 0)); then
@@ -122,9 +122,9 @@ if ((fix_status != 0)); then
   awk '/^error(\[E[0-9]+\])?: /{show=1} show{print} /^$/{show=0}' "$log" | head -n 200 >&2
   tail -n 5 "$log" >&2
   if stale_lock "$log"; then
-    echo "left: cargo clippy --fix did not run on $(tr '\n' ' ' <<<"$packages")(a stale Cargo.lock; see the job log for the fix)"
+    echo "left: cargo clippy --fix did not run on $(tr '\n' ' ' < <(printf '%s\n' "$packages"))(a stale Cargo.lock; see the job log for the fix)"
   else
-    echo "left: cargo clippy --fix could not build $(tr '\n' ' ' <<<"$packages")(see the job log)"
+    echo "left: cargo clippy --fix could not build $(tr '\n' ' ' < <(printf '%s\n' "$packages"))(see the job log)"
   fi
   git -C "$repo" checkout --quiet -- cmux-tui
   exit 0

@@ -10,6 +10,14 @@ extension AgentPaneView {
     /// `ready` calls this again (``AgentPaneBridge/reply(to:)``). With a page host no reply does: by a read of the page's
     /// source, a page there gets no context with its document, and it asks `newTab.context` only after it listens.
     public func adoptNewTab(_ page: AgentPaneNewTab) {
+        adoptNewTab(page, replay: false)
+    }
+
+    func adoptNewTab(_ page: AgentPaneNewTab, replay: Bool) {
+        if !replay {
+            model.handshakeCwd = nil
+            model.startFolders.answer = nil
+        }
         model.adoptNewTab(page)
         model.newTabPrepared = false
         model.newTabAdoptUnheard = !model.hasHandshake
@@ -31,6 +39,12 @@ extension AgentPaneView {
         redraw.forgetRememberedFrame()
         show(page)
         return true
+    }
+
+    /// Outcome of preparing a parked or reserved New Tab view (``AgentPaneNewTabPreparer``).
+    public enum PrepareNewTabResult {
+        case ready(prepared: Bool)
+        case deferred
     }
 
     /// A chat without a session that is a new tab page after all
@@ -87,5 +101,39 @@ extension AgentPaneView {
         guard model.newTab == page, let json = model.newTabScriptValue(sent ?? page) else { return }
         evaluateScript("window.dispatchEvent(new CustomEvent('acpmux-newtab-adopt', {detail: \(json)}))")
         applyTheme()
+    }
+}
+
+/// Tracks parked and reserved New Tab views waiting for first paint and handshake before `prepareNewTab(_:)` runs.
+public struct AgentPaneNewTabPreparer {
+    private var awaitingPaint: Set<ObjectIdentifier> = []
+    private var awaitingHandshake: Set<ObjectIdentifier> = []
+
+    public init() {}
+
+    /// Prepares `view` once handshaked and painted; while still loading, registers at most one
+    /// callback per missing readiness signal (`whenPainted` / `whenHandshaked`) and returns `.deferred`.
+    public mutating func prepare(_ view: AgentPaneView, page: AgentPaneNewTab,
+                                 whenReady: (@MainActor () -> Void)? = nil) -> AgentPaneView.PrepareNewTabResult {
+        let id = ObjectIdentifier(view)
+        guard view.model.hasHandshake, view.model.hasPainted else {
+            if let whenReady {
+                if !view.model.hasPainted, awaitingPaint.insert(id).inserted {
+                    view.model.whenPainted { whenReady() }
+                }
+                if !view.model.hasHandshake, awaitingHandshake.insert(id).inserted {
+                    view.model.whenHandshaked { whenReady() }
+                }
+            }
+            return .deferred
+        }
+        awaitingPaint.remove(id)
+        awaitingHandshake.remove(id)
+        return .ready(prepared: view.prepareNewTab(page))
+    }
+
+    public mutating func reset() {
+        awaitingPaint.removeAll()
+        awaitingHandshake.removeAll()
     }
 }

@@ -83,7 +83,7 @@ does. Native glass (the window, sidebar, native menus, the native tooltip) is no
 
 ## One material per surface (2026-11-21)
 
-Leo: "our shitty multi layer glass + web view. we need to properly do that once and for all." Every
+Leo: "our poor multi layer glass + web view. we need to properly do that once and for all." Every
 floating web surface (menu, popover, combobox, tooltip, hover card and hover preview, toast, dialog,
 floating composer) draws exactly one material.
 

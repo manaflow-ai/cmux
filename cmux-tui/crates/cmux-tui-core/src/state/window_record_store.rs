@@ -29,8 +29,47 @@ pub(crate) const RESOURCE: &str = "window_record";
 /// Owner of the records migrated from the `windows` projection until an app
 /// adopts them. Reserved: no request may put under it.
 pub(crate) const PLACEHOLDER_INSTALL_ID: &str = "install_unadopted";
-/// The largest record body, in canonical JSON bytes.
-pub(crate) const MAX_RECORD_BYTES: usize = 64 * 1024;
+/// The largest record body, in serialized JSON bytes.
+///
+/// A record lists every workspace of its window (`workspace_keys`, 39 bytes
+/// for each UUID key) and the selected tab of each pane the window showed
+/// (`selected_tabs`, 87 bytes each), so its size grows with the window: a
+/// window of 1,451 workspaces had a record of 65,389 bytes (45 bytes for
+/// each workspace) and passed the 64 KiB this bound was before, which froze
+/// its stored record. At 1 MiB a window holds about 23,000 workspaces at
+/// that mix, and 8,300 when every workspace also has a pane with a selected
+/// tab (126 bytes for each).
+///
+/// What the bound is for, and why it is not larger: no caller sets a
+/// record's size but its own app, the daemon keeps each accepted record
+/// twice (its row and the journal record of the put), and every reader of
+/// `window_record.list`, of a session snapshot and of `session.events` gets
+/// it whole. A put and its answer must also fit one resource message with
+/// room to spare ([`crate::resource::MAX_MESSAGE_BYTES`], 4 MiB).
+/// `window_record.list` and a session snapshot answer every record in one
+/// message with no paging, so their size is the sum of the records: 16
+/// windows at the bound are past the 16 MiB a Python or Java client reads.
+/// A record past the bound is refused with [`record_too_large`], never cut.
+pub(crate) const MAX_RECORD_BYTES: usize = 1024 * 1024;
+/// `details.extra.reason_code` of the refusal of a record past
+/// [`MAX_RECORD_BYTES`].
+pub(crate) const RECORD_TOO_LARGE: &str = "record_too_large";
+
+/// The refusal of a put whose record has `bytes` bytes, past
+/// [`MAX_RECORD_BYTES`]: `operation.failed`, not retryable, with the size
+/// and the limit in `details.extra`. The same record is refused again, so a
+/// writer must not send it again unchanged.
+pub(crate) fn record_too_large(operation: &str, bytes: usize) -> crate::resource::ResourceError {
+    crate::resource::ResourceError::operation_failed(
+        operation,
+        format!("the window record has {bytes} bytes; the limit is {MAX_RECORD_BYTES}"),
+        json!({
+            "reason_code": RECORD_TOO_LARGE,
+            "bytes": bytes,
+            "limit": MAX_RECORD_BYTES,
+        }),
+    )
+}
 const MIGRATED_META_KEY: &str = "window_records_v1";
 const PROJECTION_FRONTEND: &str = "cmux-next";
 const PROJECTION_SCOPE: &str = "personal";

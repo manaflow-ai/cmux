@@ -178,3 +178,24 @@ cmux keys mint cloudflare-r2 --via MAC --bucket cmux-ci-handoff --ro --ttl 30d -
   and nothing else. The bootstrap never leaves the Mac.
 - This machine stores the pair in its own `--store`s (usually `vault:`) and records the key in its own
   audit with `via`. The Mac's audit lists the key as delivered to `machine:NAME`. Revoke it on the Mac.
+
+## Mint PlanetScale branch passwords (behind `CMUX_KEYS_PLANETSCALE=1`)
+
+Off by default. With `CMUX_KEYS_PLANETSCALE=1`, the broker mints short-lived PlanetScale branch passwords
+from a service token it holds, so an agent can get a database password with nobody at a terminal.
+
+```
+cmux keys connect planetscale --org ORG
+cmux keys mint planetscale --org ORG --database DB --branch BRANCH [--role reader|writer|readwriter] [--ttl 1h] --store SPEC...
+```
+
+- `connect` reads the service token as `ID:TOKEN` from a no-echo prompt or stdin, never argv. It proves the
+  token can list the org's databases, then keeps it in the login Keychain (service `cmux-key-provider`,
+  account `planetscale/ORG`). Give the service token `read_database` and `create_branch_password`
+  (and `delete_branch_password`, so `revoke` works) on only the databases agents may use.
+- A password defaults to `reader` for one hour. `admin` is never minted, and a password always expires,
+  at most 7 days out (PlanetScale's `ttl`).
+- Each `--store` gets `PREFIX_USERNAME`, `PREFIX_PASSWORD` and `PREFIX_HOST`. If any store fails, the
+  password is deleted at PlanetScale and the error lists what had been stored.
+- The audit records the password's id, org, database, branch, role and expiry, never a value.
+  `cmux keys revoke ID` deletes it at PlanetScale. `rotate` and `--via` are Cloudflare-only for now.

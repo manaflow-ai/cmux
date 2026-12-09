@@ -1,8 +1,8 @@
 // A wrap-up answer that runs `cmux customize` instead of sending its label (wrapUp.ts): the
 // agent's `{label, run}` action, with `run` one of four typed requests the daemon allows
 // (`_acpmux/customize_run`, cmux-tui acpmux customize_run.rs). The page never builds a command
-// line: it sends the typed request, and the daemon checks it again. Leo, 2026-11-24: "A MOTHERFUCKING
-// THING AT TURN END OF A WAY TO TRY ON THE CUSTOMIZATION. FUCKING BOOM. AND A WAY TO SAVE IT OR SHARE IT."
+// line: it sends the typed request, and the daemon checks it again. Leo, 2026-11-24: "A
+// thing at turn end of a way to try on the customization. Boom. And a way to save it or share it."
 
 export type CustomizeRun =
   | { customize: "try"; target: string; minutes?: number }

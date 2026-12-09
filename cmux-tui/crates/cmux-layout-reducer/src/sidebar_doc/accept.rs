@@ -19,9 +19,11 @@
 //! The top region is its own tier for workspaces and groups, as pinned
 //! workspaces are in classic cmux (`pinned`): a drag never pins or unpins. A
 //! workspace or group in a top section (Pinned, or the Top section above it,
-//! which Add to Top fills) lands only in a top section, and every other one
-//! lands in none. A drag that holds both refuses everywhere. Pin, Unpin and
-//! Add to Top are menu actions. Links, tabs and apps are not in the tier.
+//! which Add to Top fills) lands only in that same section, so it reorders
+//! there and never crosses between Pinned and Top; every other one lands in
+//! no top section. A drag that holds both, or items of two top sections,
+//! refuses everywhere. Pin, Unpin and Add to Top are menu actions. Links,
+//! tabs and apps are not in the tier.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -52,6 +54,8 @@ struct Dragged {
     group_levels: Option<HashSet<Option<String>>>,
     /// Some dragged workspace or group is in a top section.
     top: bool,
+    /// The top sections the dragged workspaces and groups sit in: such a drag lands only in its one section.
+    top_sections: HashSet<String>,
     /// Some dragged workspace or group is not (an unplaced live workspace counts).
     below: bool,
 }
@@ -68,6 +72,7 @@ fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
         group_height: 0,
         group_levels: None,
         top: false,
+        top_sections: HashSet::new(),
         below: false,
     };
     for key in items {
@@ -76,6 +81,7 @@ fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
             if item.body.is_group() || item.body.workspace().is_some() {
                 if is_top(doc, item) {
                     result.top = true;
+                    result.top_sections.insert(item.section.clone());
                 } else {
                     result.below = true;
                 }
@@ -155,6 +161,12 @@ fn can_place<'a>(
     // The top tier: a workspace or group lands only in its own tier (see the module doc).
     let into_top = matches!(target.region, Region::Top);
     if (into_top && dragged.below) || (!into_top && dragged.top) {
+        return Err(Refusal::Pinned);
+    }
+    // A top drag stays in its own top section: Pinned and Top never trade a workspace by a drag.
+    if dragged.top
+        && !(dragged.top_sections.len() == 1 && dragged.top_sections.contains(target.id.as_str()))
+    {
         return Err(Refusal::Pinned);
     }
     if let Some(machine) = target.kind.machine()

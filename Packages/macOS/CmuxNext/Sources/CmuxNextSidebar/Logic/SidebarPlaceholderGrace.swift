@@ -66,7 +66,7 @@ public final class SidebarPlaceholderGrace {
     /// `sections` with each machine (This Mac too) whose link has been coming up, dropped or out of reach for
     /// less than this grace's wait marked `holdsStatusLabel`: neither its header (`SectionHeaderRowView`)
     /// nor one list names "Connecting…", "Reconnecting…", "Unreachable" or "Offline" until it lasts
-    /// (Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up"), since the link
+    /// (Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet"), since the link
     /// redials on its own and most drops end inside the wait. The wait spans every such state in a
     /// row (reconnecting, then unreachable) and starts again once the link is up. A state a person
     /// must act on (sign-in, install, update) is never held.

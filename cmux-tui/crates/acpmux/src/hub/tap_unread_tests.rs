@@ -89,7 +89,7 @@ fn bytes_per_wake(hub: &Arc<Hub>, session: &Arc<Session>, turns: usize, times: u
     (log_bytes(hub, &session.id) - before) / times
 }
 
-/// Leo, 2026-11-18: "Ok... we need to get fable 5.2 on the case for unfucking more boneheaded
+/// Leo, 2026-11-18: "Ok... we need to get fable 5.2 on the case for fixing more boneheaded
 /// designs". A Codex chat woke from hibernation 569 times held 1.2 GB for 3 turns: each wake
 /// logged its whole history twice, in the `thread/resume` answer and as `.replay` records no
 /// reader takes back. A wake now adds the same bytes whatever the history: the answer without

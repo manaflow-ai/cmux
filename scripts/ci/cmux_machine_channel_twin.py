@@ -33,6 +33,14 @@ It used to end the wait at once with nothing, so the point job skipped: run 4615
 "API rate limit exceeded for installation" at 14:49:15Z on 2026-11-28, 6 s into a build that then uploaded,
 and its point never ran. No run pointed the channel from 13:11:58Z (d0e92049e) while merges landed every
 minute or so.
+
+PENDING_LANE: `find` takes an ancestor whose x86_64 build lane is still queued for its group, not only one whose
+`build x86_64-unknown-linux-musl` job is listed. A lane waiting on its concurrency group lists no build job yet, so
+the twin built the same bytes again: run 46564835416 (578ae30c, 2026-12-01 02:56Z) logged "2 same-key ancestors,
+none with a live or passed x86_64 build" while run 46564034373 (01ea461c, its parent, same v2 tree key) held lane 1
+pending from 02:50:32Z to 02:58:46Z; both then built x86_64 (11 and 18 min). All 4 machine-channel builds the
+ci-job-verdicts pass called waste:no-signal-for-diff (02:21-03:20Z) were such same-key rebuilds. A pending lane a
+newer push supersedes ends with no build: that push builds (or is a later tree), and the point is forward-only.
 """
 
 from __future__ import annotations
@@ -78,6 +86,8 @@ def build_job(target: str) -> re.Pattern[str]:
 
 
 X86 = "x86_64-unknown-linux-musl"
+# Every job of a push run's x86_64 build lane: the caller while it waits for its group, then its inner jobs.
+LANE_X86 = "build-machine-channel x86_64 lane "
 
 
 def first_parents(sha: str, depth: int = MAX_DEPTH) -> list[str]:
@@ -144,10 +154,14 @@ def find(api: Api, sha: str, key: Callable[[str], str], parents: Callable[[str],
             reads += 1
             jobs = (api(f"actions/runs/{run['id']}/jobs?per_page=100") or {}).get("jobs", [])
             for job in jobs:
-                if not pattern.match(job.get("name", "")):
-                    continue
-                if job.get("status") in LIVE or job.get("conclusion") == "success":
-                    log(f"run {run['id']} of {rev[:12]} builds this tree key ({job.get('status')}): take it")
+                name = job.get("name", "")
+                # PENDING_LANE (module docstring): a lane still waiting for its group lists no build TARGET job yet.
+                if pattern.match(name):
+                    took = job.get("status") in LIVE or job.get("conclusion") == "success"
+                else:
+                    took = name.startswith(LANE_X86) and job.get("status") in LIVE
+                if took:
+                    log(f"run {run['id']} of {rev[:12]} builds this tree key ({name}: {job.get('status')}): take it")
                     return int(run["id"])
     log(f"{len(twins)} same-key ancestors, none with a live or passed x86_64 build: build here")
     return None
@@ -257,7 +271,7 @@ def main(argv: list[str]) -> int:
     if not token:
         log("no GH_TOKEN")
         return 0
-    api = _load("pr_head", "cmux_machine_channel_pr_head.py").github_api(args.repo, token)
+    api = _load("pr_head", "cmux_machine_channel_pr_head.py").github_api(args.repo, token, os.environ.get("GH_FALLBACK_TOKEN", ""))
     try:
         if args.cmd == "find":
             run = find(api, args.sha, _key())

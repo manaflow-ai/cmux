@@ -10,15 +10,34 @@ import Testing
 /// found (cmux#43592, probe cloud-signed-in-after-update-production, 2026-11-15). A renewal
 /// (the hub refused the id: `device_removed`, `device_key_mismatch`) deleted the three items
 /// first and threw, so an updated Mac could never become a new device again.
+/// An ad-hoc signed DEV build is trusted by its code hash alone, and a rebuild has a new one: it is
+/// refused the data of the items an earlier build made too (errSecAuthFailed, -25293).
 @Suite struct DeviceIdentityAcrossBuildsTests {
-    /// The login Keychain as builds see it: every build reads every item; only the build that
-    /// made one deletes it (an update is refused the same way; the identity never updates).
+    /// The login Keychain as builds see it: only the build that made an item deletes it (an update is
+    /// refused the same way; the identity never updates). Every build reads every item, as signed
+    /// builds do across an update, unless `readsAcrossBuilds` is false: ad-hoc signed DEV builds.
     final class Keychain: @unchecked Sendable {
         private let lock = NSLock()
         private var items: [String: (data: Data, build: String)] = [:]
+        let readsAcrossBuilds: Bool
+        /// The status every read answers instead, when set (a locked Keychain).
+        var readFailure: OSStatus?
+
+        init(readsAcrossBuilds: Bool = true) {
+            self.readsAcrossBuilds = readsAcrossBuilds
+        }
 
         func accounts() -> [String] { lock.withLock { Array(items.keys) } }
         func read(_ account: String) -> Data? { lock.withLock { items[account]?.data } }
+
+        func read(_ account: String, build: String) throws -> Data? {
+            try lock.withLock {
+                if let readFailure { throw DeviceIdentity.Failure.keychain(readFailure) }
+                guard let item = items[account] else { return nil }
+                guard readsAcrossBuilds || item.build == build else { throw DeviceIdentity.Failure.keychain(errSecAuthFailed) }
+                return item.data
+            }
+        }
 
         func add(_ data: Data, account: String, build: String) throws {
             try lock.withLock {
@@ -42,7 +61,7 @@ import Testing
         let keychain: Keychain
         let build: String
         func accountsThrowing() throws -> [String] { keychain.accounts() }
-        func read(_ account: String) throws -> Data? { keychain.read(account) }
+        func read(_ account: String) throws -> Data? { try keychain.read(account, build: build) }
         func add(_ data: Data, account: String) throws { try keychain.add(data, account: account, build: build) }
         func deleteStatus(_ account: String) -> OSStatus { keychain.delete(account, build: build) }
     }
@@ -120,6 +139,62 @@ import Testing
         let fresh = try DeviceIdentity.load(keychain: b, keys: Self.software)
         #expect(fresh.id != made.id)
         #expect(try DeviceIdentity.load(keychain: a, keys: Self.software).signingKey == fresh.signingKey)
+    }
+
+    @Test func aRebuiltAdHocDevBuildRefusedTheOldItemsBecomesANewDeviceItsLaterLoadsRead() throws {
+        // gcp-default-1121, 2026-11-28: load threw the refused read ("device hub identity unavailable:
+        // device_identity_keychain_-25293" every 30 s), so the rebuilt Mac never started its device hub.
+        let keychain = Keychain(readsAcrossBuilds: false)
+        let first = BuildKeychain(keychain: keychain, build: "cdhash-a")
+        let rebuilt = BuildKeychain(keychain: keychain, build: "cdhash-b")
+        let made = try DeviceIdentity.load(keychain: first, keys: Self.software)
+        #expect(throws: DeviceIdentity.Failure.keychain(errSecAuthFailed)) { try rebuilt.read("device-id") }
+
+        let fresh = try DeviceIdentity.load(keychain: rebuilt, keys: Self.software, refusalRenews: true)
+        #expect(fresh.id != made.id && fresh.signingKey != made.signingKey && fresh.agreementKey != made.agreementKey)
+        #expect(try signs(fresh))
+        for _ in 0..<2 {
+            let later = try DeviceIdentity.load(keychain: rebuilt, keys: Self.software, refusalRenews: true)
+            #expect(later.id == fresh.id && later.signingKey == fresh.signingKey && later.agreementKey == fresh.agreementKey)
+        }
+        // The first build's items stay below, untouched; the new identity is one generation above them.
+        #expect(keychain.accounts().count == 6)
+        #expect(keychain.read("device-id") == Data(made.id.utf8))
+
+        // The next rebuild is refused both, and goes one generation above both.
+        let again = try DeviceIdentity.load(keychain: BuildKeychain(keychain: keychain, build: "cdhash-c"), keys: Self.software,
+                                            refusalRenews: true)
+        #expect(again.id != fresh.id && again.id != made.id)
+        #expect(keychain.accounts().count == 9)
+    }
+
+    @Test func aTeamSignedBuildRefusedARead() throws {
+        // NIGHTLY, release: a refusal can pass (hq#8831, a Keychain locked after an update), so the
+        // identity is kept and the hub tries again later; it never becomes a new device for one.
+        let keychain = Keychain()
+        let build = BuildKeychain(keychain: keychain, build: "team")
+        let made = try DeviceIdentity.load(keychain: build, keys: Self.software)
+        keychain.readFailure = errSecAuthFailed
+        #expect(throws: DeviceIdentity.Failure.keychain(errSecAuthFailed)) {
+            try DeviceIdentity.load(keychain: build, keys: Self.software)
+        }
+        keychain.readFailure = nil
+        #expect(try DeviceIdentity.load(keychain: build, keys: Self.software).id == made.id)
+        #expect(keychain.accounts().count == 3)
+    }
+
+    @Test func anAdHocBuildsReadThatFailsForAnotherReasonMakesNoNewDevice() throws {
+        // A locked Keychain refuses every build alike: the identity is still this build's, so it is kept.
+        let keychain = Keychain(readsAcrossBuilds: false)
+        let build = BuildKeychain(keychain: keychain, build: "a")
+        let made = try DeviceIdentity.load(keychain: build, keys: Self.software, refusalRenews: true)
+        keychain.readFailure = errSecInteractionNotAllowed
+        #expect(throws: DeviceIdentity.Failure.keychain(errSecInteractionNotAllowed)) {
+            try DeviceIdentity.load(keychain: build, keys: Self.software, refusalRenews: true)
+        }
+        keychain.readFailure = nil
+        #expect(try DeviceIdentity.load(keychain: build, keys: Self.software, refusalRenews: true).id == made.id)
+        #expect(keychain.accounts().count == 3)
     }
 
     @Test func aBuildThatMadeEverythingRenewsInPlace() throws {

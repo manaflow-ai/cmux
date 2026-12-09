@@ -36,13 +36,18 @@ else
   [[ "$cpus" =~ ^[0-9]+$ ]] || cpus=0
 fi
 
+# The release profile's arguments (scripts/ci/cmux-tui-release-profile.sh; CMUX_TUI_RELEASE_PROFILE is the
+# step's release_profile input): nothing for `release`.
+source ../scripts/ci/cmux-tui-release-profile.sh "${CMUX_TUI_RELEASE_PROFILE:-release}"
+profile_argv=(${CMUX_TUI_RELEASE_PROFILE_ARGV[@]+"${CMUX_TUI_RELEASE_PROFILE_ARGV[@]}"})
+
 # The script prints one `--features=...` argument or nothing.
 acpmux_features="$(../scripts/ci/acpmux-build-features.sh crates/acpmux/Cargo.toml "$t" acpmux)"
 
 gib=$((mem / 1024 / 1024 / 1024))
 if ((mem >= CONCURRENT_MIN_BYTES && cpus >= CONCURRENT_MIN_CPUS)); then
   echo "cmux-tui mac builds: $gib GiB of memory, $cpus cores ($cpus_from), the cargo builds run at once"
-  cb() { echo "cargo build --timings --release --locked --target $t"; }
+  cb() { echo "cargo build --timings --release --locked --target $t$CMUX_TUI_RELEASE_PROFILE_ARGS"; }
   preread_group=()
   if [[ -f crates/cmux-launch-preread/Cargo.toml ]]; then
     preread_group=("cmux-launch-preread" "$(cb) -p cmux-launch-preread --bin cmux-launch-preread")
@@ -53,7 +58,6 @@ if ((mem >= CONCURRENT_MIN_BYTES && cpus >= CONCURRENT_MIN_CPUS)); then
   # cmux-tui leads: group 1 gets the critical path's tokens, the others one each (the preread
   # first left cmux-tui at one token, scripts/ci/macos-cross.sh's job 141196300186).
   ../scripts/ci/cargo-groups.sh "$PWD/target" "$t" \
-    ${preread_group[@]+"${preread_group[@]}"} \
     "cmux-tui cmux-tui-hook cmux-tui-host" "$(cb) -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host" \
     ${preread_group[@]+"${preread_group[@]}"} \
     "cmux-holder" "$(cb) -p cmux-holder --bin cmux-holder" \
@@ -70,20 +74,20 @@ if ((mem >= CONCURRENT_MIN_BYTES && cpus >= CONCURRENT_MIN_CPUS)); then
   done
 else
   echo "cmux-tui mac builds: $gib GiB of memory (at once needs $((CONCURRENT_MIN_BYTES / 1024 / 1024 / 1024))), $cpus cores ($cpus_from; at once needs $CONCURRENT_MIN_CPUS), the cargo builds run one after another in one target dir"
-  cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host --release --locked --target "$t"
+  cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host --release --locked --target "$t" ${profile_argv[@]+"${profile_argv[@]}"}
   # The terminal holder (std and libc only), its own invocation so its
   # features do not unify with the daemon's. The daemon starts every
   # holder from a copy of it found beside its own executable.
-  cargo build -p cmux-holder --bin cmux-holder --release --locked --target "$t"
+  cargo build -p cmux-holder --bin cmux-holder --release --locked --target "$t" ${profile_argv[@]+"${profile_argv[@]}"}
   if [[ -f crates/cmux-launch-preread/Cargo.toml ]]; then
-    cargo build -p cmux-launch-preread --bin cmux-launch-preread --release --locked --target "$t"
+    cargo build -p cmux-launch-preread --bin cmux-launch-preread --release --locked --target "$t" ${profile_argv[@]+"${profile_argv[@]}"}
   fi
   # The app host runs each app's JS next to the daemon, which finds it
   # beside its own executable (cmux-tui-core::apps). Unix only.
-  cargo build -p cmux-app-host --bin cmux-app-host --release --locked --target "$t"
-  cargo build -p cmux-relay --bin cmux-relay --release --locked --target "$t"
-  cargo build -p chatmux-relay --bin chatmux-relay --release --locked --target "$t"
-  cargo build -p acpmux-standalone --bin acpmux-standalone --release --locked --target "$t" \
+  cargo build -p cmux-app-host --bin cmux-app-host --release --locked --target "$t" ${profile_argv[@]+"${profile_argv[@]}"}
+  cargo build -p cmux-relay --bin cmux-relay --release --locked --target "$t" ${profile_argv[@]+"${profile_argv[@]}"}
+  cargo build -p chatmux-relay --bin chatmux-relay --release --locked --target "$t" ${profile_argv[@]+"${profile_argv[@]}"}
+  cargo build -p acpmux-standalone --bin acpmux-standalone --release --locked --target "$t" ${profile_argv[@]+"${profile_argv[@]}"} \
     ${acpmux_features:+"$acpmux_features"}
 fi
 # As the Linux legs: the build id only in this binary, staged as acpmux.

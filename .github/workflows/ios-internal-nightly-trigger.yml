@@ -4,7 +4,7 @@ name: cmux-next iPhone INTERNAL builder trigger
 # and dispatches ios-internal-nightly.yml on rc/cnx-ios-builder with the SHA.
 # A dispatch from GITHUB_TOKEN starts a run (GitHub's documented exception), so
 # no extra credential is needed. Rules: scripts/ci/ios_internal_builder.py plan
-# (iOS change since the last upload, or any change after 12 hours; skip a head
+# (a change to what ships in the app since the last upload, never time alone; skip a head
 # already uploaded, building or failed; back off 30 min doubling to 6 h while
 # builds keep failing). Packages/iOS live in feat-cmux-next itself, so the plan
 # never compares them with another branch. The schedule is the periodic fallback
@@ -46,6 +46,8 @@ concurrency:
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # The gh shim can use the read-only pool for same-repository API reads.
+  CI_READ_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
 
 jobs:
   decide:
@@ -53,7 +55,7 @@ jobs:
       name: ci-routing-agent
       deployment: false
     if: github.repository == 'manaflow-ai/cmux' && vars.IOS_INTERNAL_HOLD != '1' && (github.event_name != 'workflow_dispatch' || inputs.yolo == '')
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     # The plan waits up to 45 min and the dispatch up to 20 min for a spent or failing GitHub API (2026-11-25: a
     # skip on the spent installation limit lost every head from 19:04Z to 21:47Z), plus checkout and git reads.
     timeout-minutes: 75
@@ -66,14 +68,17 @@ jobs:
         with:
           persist-credentials: false
           ref: refs/heads/feat-cmux-next
-          # Blobless and sparse: plan reads trees for the diff and two small
-          # files; ios_internal_builder.py fetches the last uploaded commit.
+          # Blobless and sparse: plan reads trees for the diff and the manifests that say what ships in the app
+          # (every Package.swift and Cargo.toml, the Swift build plugins: shipped_prefixes), fetched here in one
+          # batch instead of one lazy fetch each; ios_internal_builder.py fetches the last uploaded commit.
           fetch-depth: 1
           filter: blob:none
           sparse-checkout: |
             scripts/ci
             cmux-next-ios/project.yml
-            cmux-next-ios/CmuxMobileKit/Package.swift
+            Package.swift
+            Cargo.toml
+            Plugins/
             .gitmodules
           sparse-checkout-cone-mode: false
 
@@ -130,10 +135,21 @@ jobs:
           [ "$SUBMITTABLE" != true ] || extra=(--submittable)
           python3 scripts/ci/ios_internal_builder.py dispatch --sha "$HEAD_SHA" --base "$BASE_SHA" ${extra[@]+"${extra[@]}"}
 
+      # The builder has failed STALL_STREAK nightly builds in a row (scripts/ci/ios_internal_builder.py
+      # stall_alarm): fail this run, after any dispatch, so feat-cmux-next shows that cmux INTERNAL stopped
+      # shipping. 2026-12-03: seven builds failed over 15 hours behind green decide runs.
+      - name: Fail while cmux INTERNAL is stalled
+        if: steps.plan.outputs.stalled == 'true'
+        env:
+          REASON: ${{ steps.plan.outputs.reason }}
+        run: |
+          echo "::error title=cmux INTERNAL stalled::the INTERNAL builder keeps failing; see the Decide step's annotation ($REASON)"
+          exit 1
+
   # iPhone YOLO: feat-cmux-next plus the named PRs, built by the INTERNAL builder like a nightly.
   yolo:
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && inputs.yolo != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     # The dispatch waits up to 20 min for a spent GitHub API limit (run 46103940180, 2026-11-28, lost a pushed
     # stack to one 403), plus the full clone, the stack and the push.
     timeout-minutes: 45

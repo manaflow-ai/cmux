@@ -1,0 +1,10 @@
+{
+  "app": "iphone",
+  "caption": "On iPhone, a tap on the current tab's title at the top opens that tab's menu, for a web page and an agent alike.",
+  "launch_args": ["-cmux-mobile-tab", "workspaces", "-devswitch.shell.toolbarPlacement", "top", "-cmux-mobile-demo", "tab-chip-menu"],
+  "steps": [
+    {"title": "The cmux workspace opens on its web page", "wait": 4},
+    {"title": "The web page's menu, then the agent tab's", "wait": 7, "clip": true}
+  ],
+  "crop": [0, 0, 1, 0.7]
+}

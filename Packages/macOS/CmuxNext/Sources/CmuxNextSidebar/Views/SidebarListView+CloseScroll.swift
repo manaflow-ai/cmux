@@ -26,7 +26,9 @@ extension SidebarListViewComponents {
         }
         // The new list's extent, and the rules for the change to it: they read the rows in view of the shown layout and
         // of `layout` (found by a search), never a copy of every row (826 workspaces: two lists and two id sets per change).
-        let after = layout.viewportFrame(height: height), change = displayed.viewportChange(to: layout, height: height)
+        let past = coveredEnds.bottom
+        let after = layout.viewportFrame(height: height, scrollsPast: past)
+        let change = displayed.viewportChange(to: layout, height: height, scrollsPast: past)
         if displayed.rows.isEmpty {
             // First rows: show the active workspace, no animation. The clip goes to the reveal first and the rows are
             // realized once, there (REOPEN-F7: applied at offset 0 and then scrolled, a reopened window far down its
@@ -47,12 +49,19 @@ extension SidebarListViewComponents {
         let anchored = change.anchored(offset: offset)
         let delta = anchored - offset
         // Where the reveal ends, decided before anything moves (`settle` reads the layouts and this offset only).
-        let target = change.settle(offset: offset, anchored: anchored, focused: previousActive, newFocus: active,
+        var target = change.settle(offset: offset, anchored: anchored, focused: previousActive, newFocus: active,
                                    padding: SidebarLayout.revealPadding, userMoved: userMoved,
                                    extent: selectionReveal(in: layout, height: height))
         // A workspace new to the model (Cmd-N). A known one the selection lists again (a collapsed group's member, a
         // Done row out of its fold, Cmd-1…9) is a move like any other: it opens in its gap while the list scrolls.
         let toNewRow = active.map { displayed.row(for: $0) == nil && layout.row(for: $0) != nil && isNewToModel($0) } ?? false
+        // A user action (e.g. unpinning a workspace to the top of the unpinned list) while the list is already at its
+        // top: keep offset at 0 so the newly entered top workspace shows at the top instead of being anchored above the
+        // fold.
+        let enteredTop = offset <= 0.25 && model.followsUserIntent
+            && layout.rows.first(where: { if case .workspace = $0.key { true } else { false } })
+                .map { displayed.row(for: $0.key) == nil } == true
+        if enteredTop, abs(target - anchored) <= 0.25 { target = offset }
         // Cmd-N (Lawrence 2026-10-28, sidebar-burst-motion.md): a new row the reveal shows where the list already is
         // (the list at its top, the row inserted there) needs no scroll at all. The anchor shift would move the rows
         // and the offset down together and the reveal would jump back in one frame, so the rows below would stand in
@@ -60,7 +69,7 @@ extension SidebarListViewComponents {
         // at the offset instead, the rows below make room by the new row motion while the row opens above them. A
         // reveal that does scroll to a new row (the list scrolled away) jumps there, and the row is in its slot,
         // whole, in that frame (``apply(_:animated:newRowsInPlace:)``).
-        let keepsOffset = toNewRow && abs(target - offset) <= 0.25
+        let keepsOffset = (toNewRow || enteredTop) && abs(target - offset) <= 0.25
         if abs(delta) > 0.25, !keepsOffset {
             RowMotion.shift(self, by: delta) // closing rows too; nothing draws until the offset moves with them
             Motion.withoutAnimation {
@@ -107,6 +116,14 @@ extension SidebarListViewComponents {
         return !appliedSections.contains { $0.workspaces.contains { $0.id == id } }
     }
 
+    /// What covers the clip's rows at its ends (sidebar-follows-selection): at the top the band the traffic lights mask
+    /// while the list is scrolled (`stickyTopInset`, the minimal titlebar), at the bottom the Needs You tray, which
+    /// draws over the list and gives the scroll view a bottom content inset to scroll past (`layoutNeedsYou`). A row
+    /// under either is not in view, though it is in the clip.
+    var coveredEnds: (top: CGFloat, bottom: CGFloat) {
+        (max(0, stickyTopInset), max(0, enclosingScrollView?.contentInsets.bottom ?? 0))
+    }
+
     /// The identity a reveal tracks for the selection: its workspace, group or
     /// item (a top item the list draws in a block too). Every entrypoint that
     /// selects (Cmd-1…9, Cmd-Ctrl-[ / ], the palette, the CLI, a click) changes
@@ -128,10 +145,18 @@ extension SidebarListViewComponents {
     /// A top item the band above the list draws reveals the list's top alone.
     /// Read from the drawn rows only: never the whole item order (a space
     /// switch with 500 workspaces). Nil when the list shows nothing for it.
+    ///
+    /// The extent reaches past the row by what covers the clip's ends (`coveredEnds`), so every reveal that reads it
+    /// (a selection change by any path, the list's first viewport, Cmd-`n` again) shows the row clear of the
+    /// traffic lights' mask and the Needs You tray, never under them (sidebar-follows-selection).
     func selectionReveal(in layout: SidebarLayout, height: CGFloat) -> ListViewport<SidebarRowKey>.Item? {
         guard let id = selectionRevealKey else { return nil }
+        let covered = coveredEnds
         // Room above it for the header that sticks over its group (`SidebarListView+StickyHeader`).
-        if let extent = listedReveal(id, in: layout, height: height) { return revealClearOfStuckHeader(extent, in: layout) }
+        if let extent = listedReveal(id, in: layout, height: max(0, height - covered.top - covered.bottom)) {
+            let clear = revealClearOfStuckHeader(extent, in: layout)
+            return .init(id: clear.id, start: clear.start - covered.top, length: clear.length + covered.top + covered.bottom)
+        }
         // A top item the band above the list draws: the list shows its top (#22253).
         if case .topItem? = model.selectedItem { return .init(id: id, start: 0, length: 0) }
         return nil

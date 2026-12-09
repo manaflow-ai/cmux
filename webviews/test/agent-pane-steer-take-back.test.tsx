@@ -217,8 +217,8 @@ const sendNow = () =>
     (button) => button.textContent === translate("steer.sendNow"),
   );
 
-// Leo, 2026-10-29: "Plus this fucking edit message thing. It doesn't even fucking work. And it fucking
-// blinks with the fucking send now text." An X (its tooltip "Edit message") that acpmux refuses never
+// Leo, 2026-10-29: "Plus this edit message thing. It doesn't even work. And it
+// blinks with the send now text." An X (its tooltip "Edit message") that acpmux refuses never
 // does nothing: the row says the agent reads it after this step. acpmux also refuses for a moment
 // right after a steer is sent (it registers the steer once its images are prepared), so the X stays,
 // and a later click takes the steer back. Send now beside it is the same element throughout.

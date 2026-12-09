@@ -33,7 +33,7 @@ extension PageWebView {
     /// The picture is a cover shown while the page draws again, so JPEG is plenty. The reply (a
     /// multi-megabyte base64 string) is parsed and decoded off the main actor.
     public func snapshot() async -> NSImage? {
-        guard let page = chromiumSession?.page else { return try? await webView.takeSnapshot(configuration: nil) }
+        guard let page = chromiumSession?.page else { return try? await webViewIfLoaded?.takeSnapshot(configuration: nil) }
         // Out of sight, the page draws for its picture (a parked spare's cover).
         let heldAway = holdAwayDrawing()
         defer { if heldAway { releaseAwayDrawing() } }
@@ -48,7 +48,7 @@ extension PageWebView {
     /// out again), which costs the main thread more than ``snapshot()``'s JPEG: it is for a cover of a page the pane shows
     /// through (a New Tab page), taken at a quiet moment (a parked New Tab spare), once per size and content.
     public func clearAreaSnapshot() async -> NSImage? {
-        guard let page = chromiumSession?.page else { return try? await webView.takeSnapshot(configuration: nil) }
+        guard let page = chromiumSession?.page else { return try? await webViewIfLoaded?.takeSnapshot(configuration: nil) }
         guard let json = try? await page.devTools("Page.captureScreenshot", params: Self.clearAreaSnapshotParams),
               let data = await Self.screenshotData(json), let image = NSImage(data: data) else { return nil }
         // The viewport: the page window lays its web contents one point under its top edge (``chromiumFrameBand``).
@@ -78,6 +78,7 @@ extension PageWebView {
         let size = bounds.size
         guard size.width >= 1, size.height >= 1 else { return nil }
         guard let page = chromiumSession?.page else {
+            guard let webView = webViewIfLoaded else { return nil }
             let configuration = WKSnapshotConfiguration()
             configuration.afterScreenUpdates = false
             configuration.snapshotWidth = NSNumber(value: Double(min(size.width, maxPixelWidth)))
@@ -135,33 +136,53 @@ extension PageWebView {
             guard let self else { return body() }
             _ = await self.callPageFunction(wait)
             defer { if heldAway { self.releaseAwayDrawing() } }
-            guard self.chromiumSession == nil else { return body() }
-            Self.afterPresentationUpdate(of: self.webView, body)
+            guard self.chromiumSession == nil, let webView = self.webViewIfLoaded else { return body() }
+            Self.afterPresentationUpdate(of: webView, body)
         }
     }
 
     /// Runs `body` once the page drew a frame laid out at `size` (points): its viewport reached that
     /// size, then the next frame. A Chromium page learns a new size from its window a frame or more
-    /// after the view's, so a plain next frame can still be one at the old size. A frame not drawn
-    /// within 50 ms (a throttled page) counts as one; gives up after 60 and runs `body` all the same.
+    /// after the view's, so a plain next frame can still be one at the old size. Listens to `resize`
+    /// directly (with a 16 ms fallback for off-screen throttled views) instead of polling 50 ms ticks,
+    /// and uses a 2 pt tolerance so whole-point CEF flooring never spins to the deadline.
     public func afterFrame(at size: CGSize, _ body: @escaping () -> Void) {
         let wait = """
-        const fits = () => Math.abs(innerWidth - width) <= 1 && Math.abs(innerHeight - height) <= 1;
-        const frame = () => new Promise((done) => { requestAnimationFrame(done); setTimeout(done, 50); });
-        for (let count = 0; count < 60 && !fits(); count++) await frame();
-        await frame();
-        await new Promise((done) => setTimeout(done, 0));
+        const fits = () => Math.abs(innerWidth - width) <= 2 && Math.abs(innerHeight - height) <= 2;
+        if (!fits()) {
+          await new Promise((done) => {
+            let settled = false;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              removeEventListener("resize", onResize);
+              clearInterval(poll);
+              clearTimeout(deadline);
+              done();
+            };
+            const onResize = () => { if (fits()) finish(); };
+            addEventListener("resize", onResize);
+            const poll = setInterval(() => { if (fits()) finish(); }, 16);
+            const deadline = setTimeout(finish, 400);
+          });
+        }
+        await new Promise((done) => {
+          let settled = false;
+          const finish = () => { if (!settled) { settled = true; done(); } };
+          requestAnimationFrame(() => setTimeout(finish, 0));
+          setTimeout(finish, 16);
+        });
         """
         let zoom = max(pageZoom, 0.01)
         // Out of sight, the page draws for the wait (PageWebView+AwayDrawing).
         let heldAway = holdAwayDrawing()
-        // task-owner: bounded frame wait (at most 61 frames of 50 ms); ends with the page's answer (or at once when the page is gone)
+        // task-owner: bounded frame wait (at most 416 ms); ends with the page's answer (or at once when the page is gone)
         Task { @MainActor [weak self] in
             guard let self else { return body() }
             _ = await self.callPageFunction(wait, arguments: ["width": Double(size.width) / zoom, "height": Double(size.height) / zoom])
             defer { if heldAway { self.releaseAwayDrawing() } }
-            guard self.chromiumSession == nil else { return body() }
-            Self.afterPresentationUpdate(of: self.webView, body)
+            guard self.chromiumSession == nil, let webView = self.webViewIfLoaded else { return body() }
+            Self.afterPresentationUpdate(of: webView, body)
         }
     }
 
@@ -193,7 +214,7 @@ extension PageWebView {
     ///   - handler: Gets each message's body.
     public func addMessageHandler(_ name: String, handler: @escaping @MainActor (Any) -> Void) {
         chromiumMessageHandlers[name] = handler
-        let controller = webView.configuration.userContentController
+        guard let controller = webViewIfLoaded?.configuration.userContentController else { return }
         controller.removeScriptMessageHandler(forName: name, contentWorld: .page)
         controller.add(PageMessageRelay(view: self, handler: handler), contentWorld: .page, name: name)
     }
@@ -201,12 +222,12 @@ extension PageWebView {
     /// Removes a handler ``addMessageHandler(_:handler:)`` added.
     public func removeMessageHandler(_ name: String) {
         chromiumMessageHandlers[name] = nil
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: name, contentWorld: .page)
+        webViewIfLoaded?.configuration.userContentController.removeScriptMessageHandler(forName: name, contentWorld: .page)
     }
 }
 
 /// One extra WebKit message handler of a ``PageWebView``: main-frame messages of its own view only.
-private final class PageMessageRelay: NSObject, WKScriptMessageHandler {
+final class PageMessageRelay: NSObject, WKScriptMessageHandler {
     private weak var view: PageWebView?
     private let handler: @MainActor (Any) -> Void
 
@@ -216,7 +237,7 @@ private final class PageMessageRelay: NSObject, WKScriptMessageHandler {
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let view, message.webView === view.webKitView, message.frameInfo.isMainFrame else { return }
+        guard let view, message.webView === view.webKitViewIfLoaded, message.frameInfo.isMainFrame else { return }
         handler(message.body)
     }
 }
@@ -227,5 +248,15 @@ extension PageWebView: ClearAreaPicturing {
         guard let image = await clearAreaSnapshot() else { return nil }
         var rect = NSRect(origin: .zero, size: image.size)
         return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+    }
+}
+
+extension PageWebView: PaneCommitSurfaceHosting {
+    /// Exposes the hosted Chromium page's `PaneCommitSurface` (`CEFTabContentView`) when visible
+    /// so structural splits and closes (`ScreenContentView+SnapFrame`) notify it ahead of the commit.
+    public var commitSurfaces: [any PaneCommitSurface] {
+        guard let surface = chromiumSession?.page.contentView as? any PaneCommitSurface,
+              surface.superview != nil, !surface.isHidden else { return [] }
+        return [surface]
     }
 }

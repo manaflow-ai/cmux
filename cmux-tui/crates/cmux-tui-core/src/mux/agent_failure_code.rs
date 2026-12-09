@@ -94,23 +94,51 @@ pub(crate) fn failure_code(error_text: &str) -> FailureCode {
     ]) {
         return FailureCode::ContextFull;
     }
-    if any(&[
-        "please run /login",
-        "run /login",
-        "invalid api key",
-        "invalid x-api-key",
-        "authentication_error",
-        "authentication failed",
-        "unauthorized",
-        "token expired",
-        "expired token",
-        "login expired",
-        "not logged in",
-        "sign in again",
-        "log in again",
-        "oauth token has expired",
-        "refresh token",
-    ]) || has_status(&text, "401")
+    let unreachable = any(&[
+        "econnreset",
+        "econnrefused",
+        "etimedout",
+        "enotfound",
+        "eai_again",
+        "network",
+        "connection error",
+        "connection reset",
+        "connection refused",
+        "connection closed",
+        "timed out",
+        "dns",
+        "socket hang up",
+        "stream disconnected",
+        "error sending request",
+        "offline",
+        "bad gateway",
+        "service unavailable",
+        "gateway timeout",
+    ]) || has_status(&text, "502")
+        || has_status(&text, "503")
+        || has_status(&text, "504");
+    if !unreachable
+        && (any(&[
+            "please run /login",
+            "run /login",
+            "invalid api key",
+            "invalid x-api-key",
+            "authentication_error",
+            "authentication failed",
+            "failed to authenticate",
+            "unauthorized",
+            "token expired",
+            "expired token",
+            "login expired",
+            "not logged in",
+            "sign in again",
+            "log in again",
+            "oauth token has expired",
+            "oauth token expired",
+            "oauth session expired",
+            "oauth session has expired",
+            "refresh token",
+        ]) || has_status(&text, "401"))
     {
         return FailureCode::AuthExpired;
     }
@@ -129,23 +157,7 @@ pub(crate) fn failure_code(error_text: &str) -> FailureCode {
     {
         return FailureCode::RateLimit;
     }
-    if any(&[
-        "econnreset",
-        "econnrefused",
-        "etimedout",
-        "enotfound",
-        "eai_again",
-        "network",
-        "connection reset",
-        "connection refused",
-        "connection closed",
-        "timed out",
-        "dns",
-        "socket hang up",
-        "stream disconnected",
-        "error sending request",
-        "offline",
-    ]) {
+    if unreachable {
         return FailureCode::Network;
     }
     if any(&[

@@ -27,7 +27,6 @@ import Testing
         "DesignMode/BrowserDesignModeController.swift": ["locateTabOnAnyMachine(key)": 1],
         "Home/HomeLinkPreviewProvider.swift": ["locateTabOnAnyMachine($0)": 1, "locateTabOnAnyMachine(id)": 1, "locateTabOnAnyMachine(key)": 2, "locateTabOnAnyMachine(tabID)": 1],
         "Links/LinkOpener.swift": ["locateTabOnAnyMachine(key)": 1],
-        "Notifications/HandoffNotices.swift": ["locateTabOnAnyMachine($0)": 1],
         "PaletteSourcesBridge.swift": ["locateTabOnAnyMachine(id)": 2],
         "SidebarBridge+PinnedItems.swift": ["locateTabOnAnyMachine(ref)": 1],
         "TabSearch/AppServices+RevealTab.swift": ["locateTabOnAnyMachine(id)": 1],

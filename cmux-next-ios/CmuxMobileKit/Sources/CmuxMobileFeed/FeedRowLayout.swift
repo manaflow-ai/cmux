@@ -172,6 +172,69 @@ struct FeedRowLayout: @unchecked Sendable {
     }
 }
 
+// MARK: Where a change starts
+
+extension FeedRowLayout {
+    /// How far down the row (in its coordinates) `new` first differs from `old`: the highest change of any
+    /// part. A part that only grew or shrank in place changes at its shorter end (what it showed above
+    /// that is unchanged), one that moved, came or went at its top; with every part the same, the change
+    /// is at the shorter row's end. The list keeps what is above this point where the reader sees it.
+    static func changeTop(from old: FeedRowLayout, to new: FeedRowLayout) -> CGFloat {
+        func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) <= 0.5 }
+        var change = min(old.height, new.height)
+        for (was, now) in zip(old.parts, new.parts) {
+            for index in 0..<max(was.count, now.count) {
+                switch (index < was.count ? was[index] : nil, index < now.count ? now[index] : nil) {
+                case let (a?, b?):
+                    if !near(a.minY, b.minY) || !near(a.minX, b.minX) || !near(a.width, b.width) {
+                        change = min(change, a.minY, b.minY)
+                    } else if !near(a.height, b.height) {
+                        change = min(change, a.maxY, b.maxY)
+                    }
+                case let (a?, nil): change = min(change, a.minY)
+                case let (nil, b?): change = min(change, b.minY)
+                case (nil, nil): break
+                }
+            }
+        }
+        return change
+    }
+
+    /// Each part's frames in the row's coordinates (none: not shown), the same parts in the same slots for
+    /// every layout; a card's own parts one by one, so a change inside it is placed where it starts.
+    private var parts: [[CGRect]] {
+        [[header], quote.map { [$0.frame] } ?? [], chip.map { [$0.frame] } ?? [], [body.frame],
+         body.showMore.map { [$0.frame] } ?? [], answer.frames, error.map { [$0.frame] } ?? [],
+         replies.map { [$0.captionFrame] + $0.bubbles.map(\.frame) } ?? [], replySending.map { [$0.frame] } ?? [],
+         replyFailure.map { [$0.frame] } ?? [], composer.map { [$0] } ?? [], [footer]]
+    }
+}
+
+extension FeedRowLayout.Answer {
+    /// The answer's parts' frames in the row's coordinates: a card first, then its parts, then its buttons.
+    var frames: [CGRect] {
+        switch self {
+        case .none:
+            return []
+        case .label(_, let frame), .pending(_, let frame, _):
+            return [frame]
+        case .terminal(let button):
+            return [button.frame]
+        case .permission(let card, let buttons):
+            let code = card.map { card in
+                [card.frame] + [card.scrollFrame, card.showAllFrame].compactMap { $0?.offsetBy(dx: card.frame.minX, dy: card.frame.minY) }
+            } ?? []
+            return code + buttons.map(\.frame)
+        case .question(let card, let openTerminal):
+            let inner = [card.headerFrame, card.pagerFrame, card.promptFrame, card.hintFrame].compactMap { $0 }
+                + card.options.map(\.frame) + [card.other?.frame, card.back].compactMap { $0 } + card.buttons.map(\.frame)
+            return [card.frame] + inner.map { $0.offsetBy(dx: card.frame.minX, dy: card.frame.minY) } + [openTerminal?.frame].compactMap { $0 }
+        case .answered(_, let captionFrame, let items):
+            return [captionFrame] + items.flatMap { [$0.headerFrame, $0.bubble.frame] }
+        }
+    }
+}
+
 // MARK: Building
 
 extension FeedRowLayout {
@@ -382,8 +445,11 @@ private struct FeedRowBuilder {
         } else {
             let native = NativeMarkdownLayout.make(markdown: item.markdown, width: columnWidth, styles: styles)
             if native.needsWeb {
-                let height = state.webHeight.map { CGFloat($0) } ?? Self.webEstimate(item.markdown, width: columnWidth)
-                let placeholder = attributed(item.markdown.replacingOccurrences(of: "$", with: ""), styles.font(.body))
+                let placeholder = attributed(WebMarkdownSpeech.standIn(item.markdown), styles.font(.body))
+                // Before its body is measured, never shorter than the text that stands in for it until a web view
+                // draws it: a row waiting for its height (the Feed moving) shows that text whole, not cut at its end.
+                let height = state.webHeight.map { CGFloat($0) }
+                    ?? max(Self.webEstimate(item.markdown, width: columnWidth), ceil(nativeTextSize(placeholder, width: columnWidth).height))
                 content = .web(markdown: item.markdown, contentHeight: height, placeholder: placeholder)
                 full = height
             } else {
@@ -474,21 +540,27 @@ private struct FeedRowBuilder {
             }
             var card: FeedRowLayout.CommandCard?
             var partTop: CGFloat?
+            // Every answer the agent offers, lasting grants too (T45, Aziz: "Everything
+            // should be allowed by default"), two to a row so a third or fourth stays readable.
+            let options = request.options
+            let perRow = min(max(options.count, 1), Self.answersPerRow)
+            let rows = CGFloat((max(options.count, 1) + perRow - 1) / perRow)
+            let buttonsHeight = rows * 44 + (rows - 1) * 8
             if let command = request.toolCall.command {
                 let built = commandCard(command)
-                partTop = place(built.frame.height + 8 + 44)
+                partTop = place(built.frame.height + 8 + buttonsHeight)
                 card = built
                 card?.frame.origin = CGPoint(x: columnX, y: partTop ?? 0)
             }
-            let buttonsTop = partTop.map { $0 + (card?.frame.height ?? 0) + 8 } ?? place(44)
-            let options = request.phoneOptions
-            let count = CGFloat(max(options.count, 1))
+            let buttonsTop = partTop.map { $0 + (card?.frame.height ?? 0) + 8 } ?? place(buttonsHeight)
+            let count = CGFloat(perRow)
             let each = (columnWidth - 8 * (count - 1)) / count
             let font = styles.font(.headline)
             let buttons = options.enumerated().map { index, option in
                 let kind: FeedRowLayout.CapsuleButton.Kind = option.kind == .allowOnce ? .primary : (option.isAllow ? .secondary : .destructive)
                 let title = attributed(Self.feedTitle(option), font, capsuleColor(kind), alignment: .center)
-                return capsule(option.id, title, kind: kind, x: columnX + CGFloat(index) * (each + 8), y: buttonsTop, width: each)
+                let column = CGFloat(index % perRow), row = CGFloat(index / perRow)
+                return capsule(option.id, title, kind: kind, x: columnX + column * (each + 8), y: buttonsTop + row * (44 + 8), width: each)
             }
             return .permission(card: card, buttons: buttons)
         default:
@@ -496,12 +568,16 @@ private struct FeedRowBuilder {
         }
     }
 
-    /// The Mac agent pane's words: "Allow once", "Deny".
+    /// The most answer buttons side by side in one row.
+    static let answersPerRow = 2
+
+    /// The Mac agent pane's words: "Allow once", "Always allow", "Deny", "Always deny".
     static func feedTitle(_ option: ACPPermissionOption) -> String {
         switch option.kind {
         case .allowOnce: "Allow once"
-        case .allowAlways: "Allow for this chat"
-        case .rejectOnce, .rejectAlways: "Deny"
+        case .allowAlways: "Always allow"
+        case .rejectOnce: "Deny"
+        case .rejectAlways: "Always deny"
         }
     }
 

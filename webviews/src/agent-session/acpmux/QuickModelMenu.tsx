@@ -2,11 +2,11 @@ import { authLoginText, authText, canSessionLogin } from "./sessionAuth";
 import React, { Fragment, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "../shared/AgentMark";
 import { signInName, type ChatAccountList } from "./chatAccounts";
-import { AddAccountDialog } from "./AddAccountDialog";
+import { openModelSettings } from "./links";
 import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import { isModelRouterKind } from "./routerKinds";
 import { SearchIcon } from "./ComposerPickers";
-import { reasoningChoices } from "./composerPickerModel";
+import { carriedEffortForModel, reasoningChoices } from "./composerPickerModel";
 import { isDefaultChoice } from "./defaultChoice";
 import { EffortTrack } from "./EffortTrack";
 import { useComposerSettings } from "./composerSettings";
@@ -111,14 +111,13 @@ export function QuickModelMenu({
     currentModel?.efforts?.length === 0 ? [] : (effort?.levels.filter((choice) => !isDefaultChoice(choice)) ?? []);
   const level = levels.find((choice) => choice.id === effort?.current);
   const accounts = useAccountList(open, account);
-  const [addingAccount, setAddingAccount] = useState(false);
   // Rail tab and filter reset on each opening.
   const [tab, setTab] = useState(families?.current);
   const [query, setQuery] = useState("");
   // On New Tab, More models is a row showing the tab's other models in place (as T3 Code's menu does), not a submenu: the rail tab it opened on.
   const [moreFor, setMoreFor] = useState<string | undefined>();
-  // Fast mode for a tab other than the chat's (Leo 2026-10-31: "WHY THE FUCK IS THERE NO FUCKING
-  // FAST MODE FOR FUCKIGN CODEX"): nothing runs there yet, so the row holds the choice for models picked from that family tab. Off on each open; the chat's own tab keeps the session's option.
+  // Fast mode for a tab other than the chat's (Leo 2026-10-31: "Why is there no
+  // fast mode for codex"): nothing runs there yet, so the row holds the choice for models picked from that family tab. Off on each open; the chat's own tab keeps the session's option.
   const [heldFast, setHeldFast] = useState<string | undefined>();
   const moreListId = useId();
   // Reset on open, in render: the composer re-renders while open (streaming), and an effect on families would discard the tab and filter.
@@ -337,7 +336,7 @@ export function QuickModelMenu({
     if (picked.disabled) return;
     onOpenChange(false);
     // Another tab's model lands with the Fast mode its tab's row holds.
-    const row =
+    const withFast =
       heldFast !== undefined &&
       !query &&
       families &&
@@ -349,7 +348,11 @@ export function QuickModelMenu({
       !picked.fast
         ? { ...picked, fast: true }
         : picked;
-    const running = (!families || row.family === families.current) && row.id === current;
+    const running = (!families || withFast.family === families.current) && withFast.id === current;
+    // Switching to another model carries the chat's thinking level (clamped to the nearest level
+    // the new model offers, or its default), matching the columns and list pickers.
+    const carried = !running && !withFast.effort ? carriedEffortForModel(effort?.current, withFast) : undefined;
+    const row = carried ? { ...withFast, effort: carried } : withFast;
     // With another harness's model held, the running row is a pick again: it drops the hold.
     if (running && !row.effort && !row.fast && !families?.held) return;
     if (query && search) search.pick(row);
@@ -535,11 +538,12 @@ export function QuickModelMenu({
       failed={accounts.failed}
       switchFailed={accounts.switchFailed}
       grouped={menu.routeLayout !== "inline"}
+      // Add account opens Settings > Models, as the columns' account card does (openModelSettings).
       onAdd={
         account.accounts.add && accounts.list?.family
           ? () => {
               onOpenChange(false);
-              setAddingAccount(true);
+              openModelSettings();
             }
           : undefined
       }
@@ -1029,8 +1033,8 @@ export function QuickModelMenu({
             {chatAccounts}
           </MenuGroup>
         ) : (
-          // The composer's account switcher (Leo, 2026-10-29: "Why the fuck did you remove the
-          // fucking account switcher?"; 2026-10-31: "WHERE IS THE FUCKING ACCOUNTS"); #27151 renamed it Provider. Lists the family's routes (transports, logins, launch setups), then the running route's accounts.
+          // The composer's account switcher (Leo, 2026-10-29: "Why did you remove the
+          // account switcher?"; 2026-10-31: "Where is the accounts"); #27151 renamed it Provider. Lists the family's routes (transports, logins, launch setups), then the running route's accounts.
           <Submenu
             className="acpmux-quick-item acpmux-quick-sub acpmux-quick-account"
             popupClassName="acpmux-quick-menu acpmux-quick-submenu"
@@ -1185,14 +1189,14 @@ export function QuickModelMenu({
                       {family.starred ? (
                         <StarIcon />
                       ) : symbolOf({ mark: entry.mark ?? family.mark }) ? (
-                        <AgentMark agent={entry.mark ?? family.mark} size={16} tint={placement === "symbols"} />
+                        <AgentMark agent={entry.mark ?? family.mark} size={16} />
                       ) : placement === "symbols" ? (
                         <span className="acpmux-quick-rail-initial" aria-hidden="true">
                           {initialOf(name)}
                         </span>
                       ) : null}
                       {/* The symbols row is marks only, never text on a tab (Leo 2026-10-31: "NOBODY
-                      FUCKING ASKED FOR THE HARNESSES TO HAVE FUCKING LABELED FUCKING TEXT ON THEM
+                      asked for the harnesses to have labeled text on them
                       THAT'S THE POINT"): the name is the tab's accessible name and its tooltip. */}
                       <span className={`acpmux-quick-harness-name${placement === "symbols" ? " sr-only" : ""}`}>
                         {name}
@@ -1229,18 +1233,6 @@ export function QuickModelMenu({
           )}
         </MenuPopup>
       </Menu>
-      {addingAccount && account?.accounts.add && accounts.list?.family && (
-        <AddAccountDialog
-          add={account.accounts.add}
-          family={accounts.list.family}
-          existing={accounts.list.ids ?? accounts.list.accounts.map((choice) => choice.id)}
-          onClose={() => setAddingAccount(false)}
-          onAdded={() => {
-            setAddingAccount(false);
-            onOpenChange(true);
-          }}
-        />
-      )}
     </>
   );
 }
@@ -1263,14 +1255,14 @@ export function StarIcon({ filled = false }: { filled?: boolean }) {
 /// What a started chat ran (Leo 2026-11-06: "you can have, like, I don't know what other symbol we
 /// want to depict, like, oh okay, you previously had this model, this model family, this model
 /// provider"): a quiet secondary-ink mark on the chat's own model row, provider row and rail tab, shown only while another harness's model is held (ModelPicker), so it never sits beside the check.
-/// `glyph` (history glyph) ships: it says "before" where a dot reads as unread/status; tooltip "In this chat". A rail tab draws it as a hairline ring (modelPicker.css).
+/// `glyph` (undo glyph, `action.undo`) ships: "switch back here"; the clock read as "recent" or "scheduled" (2026-12-05), a dot as unread/status; tooltip "In this chat". A rail tab draws it as a hairline ring (modelPicker.css).
 export function UsedMark({ look }: { look: UsedLook }) {
   const t = useT();
   const text = t("picker.usedHere");
   if (look === "caption") return <span className="acpmux-used-caption">{text}</span>;
   return (
     <span className={`acpmux-used-mark acpmux-used-${look}`} title={text}>
-      {look === "glyph" && <Icon name="history" size={12} />}
+      {look === "glyph" && <Icon name="action.undo" size={12} />}
       <span className="sr-only">{text}</span>
     </span>
   );

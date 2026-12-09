@@ -300,6 +300,61 @@ class RustWorkspacesTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual([job["root"] for job in json.loads(result.stdout)], planned)
 
+    def mw(self) -> None:
+        """mw: a workspace whose root is a package (as cmux-next-ios/rust is) with members p (reads data/p.json from
+        outside its tree), q (uses p), r (independent, reads data/r.json) and t (uses q only in its tests)."""
+        self.write("mw/Cargo.toml", '[package]\nname = "mw"\n\n[workspace]\nmembers = ["p", "q", "r", "t"]\n')
+        self.write("mw/src/lib.rs", 'const R: &str = include_str!("../../data/root.json");\n')
+        self.write("mw/p/Cargo.toml", '[package]\nname = "p"\n')
+        self.write("mw/p/tests/t.rs", 'const P: &str = include_str!("../../../data/p.json");\n')
+        self.write("mw/q/Cargo.toml", '[package]\nname = "q"\n\n[dependencies]\np = { path = "../p" }\n')
+        self.write("mw/q/src/lib.rs", "pub fn q() {}\n")
+        self.write("mw/r/Cargo.toml", '[package]\nname = "r"\n')
+        self.write("mw/r/src/lib.rs", 'const R: &str = include_str!("../../../data/r.json");\n')
+        self.write("mw/t/Cargo.toml", '[package]\nname = "t"\n\n[dev-dependencies]\nq = { path = "../q" }\n')
+        self.write("data/p.json", "{}\n")
+        self.write("data/r.json", "{}\n")
+        self.write("data/root.json", "{}\n")
+        listed = self.repo / ".github/rust-workspaces.toml"
+        self.change(".github/rust-workspaces.toml", listed.read_text() + '\n[[workspace]]\nroot = "mw"\nrun = true\n')
+        self.base = self.head()
+
+    def test_reads_only_checks_only_the_packages_that_read_the_change_and_their_users(self) -> None:
+        # CMUX-1165 (Leo: "Yes, we can go deeper into tests and such"): a pull request changing a file one
+        # cmux-next-ios/rust member's test include_str!s ran clippy and the tests of all eight members.
+        self.mw()
+        cases = {
+            "data/p.json": "p q t",      # p reads it; q uses p; t uses q in its tests
+            "data/r.json": "r",          # r alone
+            "data/root.json": "mw",      # the root package's own source, not its members'
+        }
+        for path, packages in cases.items():
+            with self.subTest(path=path):
+                self.base = self.head()
+                self.change(path, "{\"v\": 2}\n")
+                result = self.script("plan", "--base", self.base, "--reads-only")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([(job["root"], job["packages"]) for job in json.loads(result.stdout)],
+                                 [("mw", packages)])
+
+    def test_a_full_plan_checks_the_whole_workspace(self) -> None:
+        # The push and the post-merge batch plan without --reads-only: every package, as before.
+        self.mw()
+        self.change("data/p.json", "{\"v\": 2}\n")
+        result = self.script("plan", "--base", self.base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([job["packages"] for job in json.loads(result.stdout) if job["root"] == "mw"], [""])
+
+    def test_run_with_packages_selects_them_instead_of_the_workspace(self) -> None:
+        self.mw()
+        result = self.script("run", "mw", "--packages", "p q", env={**self.env, "FAKE_NEXTEST": "1"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [
+            ("mw", "clippy -p p -p q --all-targets -- -D warnings"),
+            ("mw", "nextest run -p p -p q --no-tests=pass"),
+            ("mw", "test -p p -p q --doc"),
+        ])
+
     def test_a_dependencys_own_tests_reads_are_not_its_users_inputs(self) -> None:
         # cmux-action-catalog's tests join CARGO_MANIFEST_DIR with "../../.." (the repository root) and then a path:
         # read as a read of the whole tree, every change planned cmux-app-ffi, the cloud server and three more
@@ -455,7 +510,7 @@ class RustWorkspacesTests(unittest.TestCase):
     def test_a_workspace_using_ghostty_vt_sys_is_planned_with_ghostty(self) -> None:
         self.change("gvs/src/lib.rs")
         result = self.script("plan", "--base", self.base)
-        self.assertEqual(json.loads(result.stdout), [{"root": "term", "ghostty": True, "apt": ""}])
+        self.assertEqual(json.loads(result.stdout), [{"root": "term", "ghostty": True, "apt": "", "packages": ""}])
 
     # run
 

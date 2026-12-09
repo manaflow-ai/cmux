@@ -19,7 +19,8 @@ struct ProfileMenuAccountStyleTests {
 
         let rows = menu.items.map { $0.isSeparatorItem ? "-" : ($0.identifier?.rawValue ?? $0.title) }
         #expect(rows == ["profileMenu.person", "-", "profileMenu.team", "profileMenu.team", "-",
-                         "cmux.action.openSettings", "cmux.action.chief.openUsage", "-", "profileMenu.help", "-",
+                         "cmux.action.openSettings", "cmux.action.chief.openUsage", "-",
+                         "cmux.action.sendFeedback", "profileMenu.help", "-",
                          "cmux.action.palette.auth.signOut"])
         let usage = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.action.chief.openUsage" })
         #expect(usage.title == "Usage")

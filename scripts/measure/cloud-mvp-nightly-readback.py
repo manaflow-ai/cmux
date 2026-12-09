@@ -4,7 +4,7 @@
   cloud-mvp-nightly-readback.py prepare --app APP --config DIR --out DIR
   cloud-mvp-nightly-readback.py run --app APP --pid-file F --config DIR --folder DIR --out DIR [--control-socket S]
 
-prepare, before the copy's first launch: experiments.cloudToggle and cloud.autoCloud on in the copy's own
+prepare, before the copy's first launch: experiments.cloudToggle, labs.autoCloud and cloud.autoCloud on in the copy's own
 cmux-next.json, and the step's agent session (CMUX_CI_SIGNIN_FILE) in the copy's own token store file
 (stage-signin.py's way); the token is in no argv, environment, stdout or artifact.
 run, once the copy is up: every step read through the accessibility tree CuaDriver reports (a NIGHTLY has no debug.*
@@ -41,7 +41,9 @@ spec = importlib.util.spec_from_file_location("lkr", HERE / "look-keys-readback.
 lkr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lkr)
 
-SETTINGS = {"experiments.cloudToggle": True, "cloud.autoCloud": True}
+# AutoCloud is behind the labs.autoCloud flag (#74266, off by default): cloud.autoCloud alone leaves it off, and a
+# move to AutoCloud answers autocloud.unavailable. The copy opts in, as the Auto journeys do (#75345).
+SETTINGS = {"experiments.cloudToggle": True, "labs.autoCloud": True, "cloud.autoCloud": True}
 # The server's plan answer for this run (server_plan), for the failure line.
 PLAN: dict = {}
 
@@ -387,6 +389,27 @@ def keychain_locked(gate: dict) -> str:
     return ""
 
 
+PLAN_LINE = re.compile(r"plan: (\S+) state=(\S+) pays=")
+
+
+def plan_answer(pid: int | None, log: str | None = None) -> dict | None:
+    """The app's last cloud.plan.get answer, from its own `app.cloud` log (CloudService.planRead): `plan: ID state=S
+    pays=B`, or `plan read failed: WHY`. None when the build logs no state (one before it) or no read landed."""
+    if log is None:
+        if not pid:
+            return None
+        log = _run(["log", "show", "--last", "15m", "--style", "compact", "--info", "--predicate",
+                    f'processID == {int(pid)} AND subsystem == "com.cmuxterm.app.next" AND category == "app.cloud"'],
+                   timeout=90)
+    plan = None
+    for line in log.splitlines():
+        if m := PLAN_LINE.search(line):
+            plan = {"state": m.group(2), "id": None if m.group(1) == "unreadable" else m.group(1), "read_error": None}
+        elif "plan read failed: " in line:
+            plan = {"state": "unknown", "id": None, "read_error": line.split("plan read failed: ", 1)[1][:200]}
+    return plan
+
+
 def cloud_gate(sock: str) -> dict:
     """What the copy's Cloud account read when AutoCloud stayed off: signed in, machine list loaded, its error.
 
@@ -400,6 +423,8 @@ def cloud_gate(sock: str) -> dict:
                          "last_error": machines.get("last_error"), "error": machines.get("error"),
                          # the app's own cloud.plan.get answer (its route, its team), not this script's imitation of it
                          "plan_id": machines.get("plan_id"), "plan_read_error": machines.get("plan_read_error")}}
+    plan = plan_answer(COPY.get("pid"))
+    gate["plan"] = plan
     if auth.get("error"):
         cause = f"auth.status did not answer ({auth['error']})"
     elif not auth.get("signed_in"):
@@ -414,9 +439,21 @@ def cloud_gate(sock: str) -> dict:
     elif machines.get("plan_read_error"):
         cause = (f"signed in as {auth.get('email')} (team {auth.get('team_id')}) with the machine list loaded, but the app's "
                  f"own cloud.plan.get failed: {machines['plan_read_error']}")
-    else:
+    elif plan is None:
         cause = (f"signed in as {auth.get('email')} (team {auth.get('team_id')}) with the machine list loaded, so "
-                 f"cloud.plan.get answered a plan that is not active for this team (the app holds plan_id {machines.get('plan_id')})")
+                 f"cloud.plan.get answered a plan that is not active for this team (the app holds plan_id {machines.get('plan_id')}; "
+                 "this build logs no cloud.plan.get state, so a plan that is not active is assumed, not read)")
+    elif plan.get("state") == "none":
+        cause = (f"cloud.plan.get answered plan_state none (plan {plan.get('id')}) for team {auth.get('team_id')}: the "
+                 "readback account's team holds no Cloud plan (a shared team's plan is its own record's, not the "
+                 "account's), so AutoCloud stays off as designed")
+        gate["rig"] = True
+    elif plan.get("state") == "active":
+        cause = (f"cloud.plan.get answered plan_state active (plan {plan.get('id')}) for team {auth.get('team_id')}, "
+                 "yet the control is missing")
+    else:
+        cause = (f"cloud.plan.get answered plan_state {plan.get('state')} (plan {plan.get('id')}, read error "
+                 f"{plan.get('read_error')}) for team {auth.get('team_id')}: not active, so AutoCloud stays off")
     if "Mac app connected" in str(machines.get("last_error") or ""):
         gate["app_trust"] = app_trust(COPY.get("app"), COPY.get("pid"))
         cause += f"; app trust: {trust_text(gate['app_trust'])}"
@@ -577,6 +614,11 @@ def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: s
         if locked:
             raise RigFailure(f"{name}: no Runs On control: {locked}; {gate['cause']}")
         plan = PLAN.get("read") or {}
+        # No active plan for the account's team, from the server (server_plan) or the app's own read (cloud_gate):
+        # AutoCloud stays off by design, so the rig's account is at fault, not the product.
+        if gate.get("rig") or plan.get("plan_state") == "none":
+            raise RigFailure(f"{name}: no Runs On control: the server reads the account's Cloud plan as "
+                             f"{plan_text(plan)}; {gate['cause']}")
         raise ProductFailure(f"{name}: no Runs On control on the New Tab page with its composer read (cloudToggle and "
                              f"autoCloud on); the server reads the account's Cloud plan as {plan_text(plan)}; "
                              f"{gate['cause']}; {read_note()}")

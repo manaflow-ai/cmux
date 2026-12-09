@@ -49,6 +49,8 @@ nonisolated final class SurfaceBridge: @unchecked Sendable {
 nonisolated enum TerminalOutgoing: Sendable {
     case bytes(Data)
     case filePaste(TerminalFilePaste)
+    /// A pasted image that needs a PNG encode (a TIFF): encoded on the writer task, then handed over as a file paste.
+    case filePasteEncoding(TerminalPasteboardContents)
     case resize(TerminalGridSize, pixelWidth: Int, pixelHeight: Int)
     case focusGained
     /// Take over from the "Sized for" chip.
@@ -56,7 +58,7 @@ nonisolated enum TerminalOutgoing: Sendable {
     /// The user clicked a disconnected terminal: re-attach.
     case reconnect
     /// The mirror needs a full snapshot from the owner.
-    case resync
+    case resync(TerminalResyncReason)
 }
 
 /// Ordered hand-off from Ghostty's IO thread to the async `TerminalIO.write`.
@@ -82,6 +84,11 @@ nonisolated struct TerminalInputSink: Sendable {
         continuation.yield(.filePaste(pasteboard))
     }
 
+    func pasteImageEncoding(_ contents: TerminalPasteboardContents) {
+        typed.forget()
+        continuation.yield(.filePasteEncoding(contents))
+    }
+
     func resize(_ grid: TerminalGridSize, pixelWidth: Int, pixelHeight: Int) {
         continuation.yield(.resize(grid, pixelWidth: pixelWidth, pixelHeight: pixelHeight))
     }
@@ -90,8 +97,8 @@ nonisolated struct TerminalInputSink: Sendable {
         continuation.yield(.reconnect)
     }
 
-    func resync() {
-        continuation.yield(.resync)
+    func resync(_ reason: TerminalResyncReason) {
+        continuation.yield(.resync(reason))
     }
 
     func focusGained() {

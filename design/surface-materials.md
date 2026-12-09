@@ -72,9 +72,9 @@ What the rule means in practice:
 
 Leo, 2026-11-11, on the context card over the composer beside the model picker and the native menus:
 
-> Like, man, it's really f***ing ugly when it mixes like this, you know?
+> Like, man, it's really ugly when it mixes like this, you know?
 
-> The whole point is to have things show through to show off the f***ing art. The point is, the
+> The whole point is to have things show through to show off the art. The point is, the
 > styles mix and they don't look good. So they need to look good.
 
 His reference is the account menu of a desktop chat app: one translucent surface, one radius, one row rhythm.
@@ -152,6 +152,7 @@ shrinks.
 | Tooltips, hover cards | material-source | real glass | `CmuxNextDesign/Tooltip/TooltipPanel.swift`, `HoverCards/HoverCardPanel.swift` |
 | Toasts | native-overlay | real glass (the toast role: Liquid Glass on macOS 26, the blur before it, opaque under Reduce Transparency) | `CmuxNextDesign/Toast/CmuxToastView.swift`, `CmuxToastOverlayHost.swift` |
 | Find bars (terminal, browser) | native-overlay | real glass (the find pill) | `CmuxNextDesign/FindPill/FindPillView.swift` |
+| Terminal dimensions chip ("65×48" while a phone sizes the pane) | native-overlay | real glass (the chip level, a capsule under the find pill) | `CmuxNextTerminal/TerminalSizedForChip.swift` |
 | Which-key HUD, pane zoom, shortcut chips | native-overlay | real glass | `WhichKeyOverlay.swift`, `PaneZoomIndicatorView.swift` |
 | Tab and link drag ghosts, drop overlay | native-overlay | real glass | `TabDragGhostPanel.swift`, `LinkDragGhost.swift`, `DropOverlayGlassRenderers.swift` |
 | Browser bubbles and cards (page info, extensions, bookmarks, downloads, notices, prompt bar) | native-overlay | real glass | `CmuxNextBrowser/UI/*`, `PageInfo/UI/PageInfoPanel.swift` |

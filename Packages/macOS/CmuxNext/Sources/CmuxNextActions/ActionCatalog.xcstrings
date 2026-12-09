@@ -7725,7 +7725,7 @@
     },
     "action.agent.jumpToNextNeedingInput": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Go to Next Agent Needing Input"}}, "ar": {"stringUnit": {"state": "needs_review", "value": "الانتقال إلى الوكيل التالي الذي ينتظر إدخالًا"}}, "bs": {"stringUnit": {"state": "needs_review", "value": "Idi na sljedećeg agenta koji čeka unos"}}, "da": {"stringUnit": {"state": "needs_review", "value": "Gå til næste agent, der venter på input"}}, "de": {"stringUnit": {"state": "needs_review", "value": "Zum nächsten Agenten, der auf Eingabe wartet"}}, "es": {"stringUnit": {"state": "needs_review", "value": "Ir al siguiente agente que necesita respuesta"}}, "fr": {"stringUnit": {"state": "needs_review", "value": "Aller à l’agent suivant en attente de réponse"}}, "it": {"stringUnit": {"state": "needs_review", "value": "Vai al prossimo agente in attesa di input"}}, "ja": {"stringUnit": {"state": "needs_review", "value": "入力待ちの次のエージェントへ移動"}}, "km": {"stringUnit": {"state": "needs_review", "value": "ទៅកាន់ភ្នាក់ងារបន្ទាប់ដែលត្រូវការការបញ្ចូល"}}, "ko": {"stringUnit": {"state": "needs_review", "value": "입력이 필요한 다음 에이전트로 이동"}}, "nb": {"stringUnit": {"state": "needs_review", "value": "Gå til neste agent som venter på svar"}}, "pl": {"stringUnit": {"state": "needs_review", "value": "Przejdź do następnego agenta czekającego na odpowiedź"}}, "pt-BR": {"stringUnit": {"state": "needs_review", "value": "Ir para o próximo agente aguardando resposta"}}, "ru": {"stringUnit": {"state": "needs_review", "value": "Перейти к следующему агенту, ожидающему ввода"}}, "th": {"stringUnit": {"state": "needs_review", "value": "ไปยังเอเจนต์ถัดไปที่รอการตอบ"}}, "tr": {"stringUnit": {"state": "needs_review", "value": "Girdi bekleyen sonraki ajana git"}}, "uk": {"stringUnit": {"state": "needs_review", "value": "Перейти до наступного агента, що чекає на введення"}}, "vi": {"stringUnit": {"state": "needs_review", "value": "Đi tới tác tử tiếp theo cần phản hồi"}}, "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "前往下一个等待输入的智能体"}}, "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "前往下一個等待輸入的代理程式"}}}},
     "action.agent.triage.next": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Go to Longest-Waiting Agent"}}, "ar": {"stringUnit": {"state": "needs_review", "value": "الانتقال إلى الوكيل الأطول انتظارًا"}}, "bs": {"stringUnit": {"state": "needs_review", "value": "Idi na agenta koji najduže čeka"}}, "da": {"stringUnit": {"state": "needs_review", "value": "Gå til den agent, der har ventet længst"}}, "de": {"stringUnit": {"state": "needs_review", "value": "Zum am längsten wartenden Agenten"}}, "es": {"stringUnit": {"state": "needs_review", "value": "Ir al agente que lleva más tiempo esperando"}}, "fr": {"stringUnit": {"state": "needs_review", "value": "Aller à l’agent qui attend depuis le plus longtemps"}}, "it": {"stringUnit": {"state": "needs_review", "value": "Vai all’agente in attesa da più tempo"}}, "ja": {"stringUnit": {"state": "needs_review", "value": "最も長く待っているエージェントへ移動"}}, "km": {"stringUnit": {"state": "needs_review", "value": "ទៅកាន់ភ្នាក់ងារដែលរង់ចាំយូរបំផុត"}}, "ko": {"stringUnit": {"state": "needs_review", "value": "가장 오래 기다린 에이전트로 이동"}}, "nb": {"stringUnit": {"state": "needs_review", "value": "Gå til agenten som har ventet lengst"}}, "pl": {"stringUnit": {"state": "needs_review", "value": "Przejdź do agenta, który czeka najdłużej"}}, "pt-BR": {"stringUnit": {"state": "needs_review", "value": "Ir para o agente que espera há mais tempo"}}, "ru": {"stringUnit": {"state": "needs_review", "value": "Перейти к агенту, который ждёт дольше всех"}}, "th": {"stringUnit": {"state": "needs_review", "value": "ไปยังเอเจนต์ที่รอนานที่สุด"}}, "tr": {"stringUnit": {"state": "needs_review", "value": "En uzun bekleyen ajana git"}}, "uk": {"stringUnit": {"state": "needs_review", "value": "Перейти до агента, який чекає найдовше"}}, "vi": {"stringUnit": {"state": "needs_review", "value": "Đi tới tác tử chờ lâu nhất"}}, "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "前往等待最久的代理"}}, "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "前往等待最久的代理"}}}},
-    "action.agent.triage.answer": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Allow and Go to Next Waiting Agent"}}, "ar": {"stringUnit": {"state": "needs_review", "value": "السماح والانتقال إلى الوكيل المنتظر التالي"}}, "bs": {"stringUnit": {"state": "needs_review", "value": "Dozvoli i idi na sljedećeg agenta koji čeka"}}, "da": {"stringUnit": {"state": "needs_review", "value": "Tillad og gå til næste ventende agent"}}, "de": {"stringUnit": {"state": "needs_review", "value": "Erlauben und zum nächsten wartenden Agenten"}}, "es": {"stringUnit": {"state": "needs_review", "value": "Permitir e ir al siguiente agente en espera"}}, "fr": {"stringUnit": {"state": "needs_review", "value": "Autoriser et aller à l’agent en attente suivant"}}, "it": {"stringUnit": {"state": "needs_review", "value": "Consenti e vai al prossimo agente in attesa"}}, "ja": {"stringUnit": {"state": "needs_review", "value": "許可して次の待機中エージェントへ移動"}}, "km": {"stringUnit": {"state": "needs_review", "value": "អនុញ្ញាត ហើយទៅកាន់ភ្នាក់ងាររង់ចាំបន្ទាប់"}}, "ko": {"stringUnit": {"state": "needs_review", "value": "허용하고 다음 대기 중인 에이전트로 이동"}}, "nb": {"stringUnit": {"state": "needs_review", "value": "Tillat og gå til neste ventende agent"}}, "pl": {"stringUnit": {"state": "needs_review", "value": "Zezwól i przejdź do następnego czekającego agenta"}}, "pt-BR": {"stringUnit": {"state": "needs_review", "value": "Permitir e ir para o próximo agente em espera"}}, "ru": {"stringUnit": {"state": "needs_review", "value": "Разрешить и перейти к следующему ждущему агенту"}}, "th": {"stringUnit": {"state": "needs_review", "value": "อนุญาตแล้วไปยังเอเจนต์ที่รออยู่ถัดไป"}}, "tr": {"stringUnit": {"state": "needs_review", "value": "İzin ver ve bekleyen sonraki ajana git"}}, "uk": {"stringUnit": {"state": "needs_review", "value": "Дозволити й перейти до наступного агента, що чекає"}}, "vi": {"stringUnit": {"state": "needs_review", "value": "Cho phép và đi tới tác tử đang chờ tiếp theo"}}, "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "允许并前往下一个等待中的代理"}}, "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "允許並前往下一個等待中的代理"}}}},
+    "action.agent.triage.answer": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Allow and Go to Next Agent"}}, "ar": {"stringUnit": {"state": "needs_review", "value": "السماح والانتقال إلى الوكيل التالي"}}, "bs": {"stringUnit": {"state": "needs_review", "value": "Dozvoli i idi na sljedećeg agenta"}}, "da": {"stringUnit": {"state": "needs_review", "value": "Tillad og gå til næste agent"}}, "de": {"stringUnit": {"state": "needs_review", "value": "Erlauben und zum nächsten Agenten"}}, "es": {"stringUnit": {"state": "needs_review", "value": "Permitir e ir al siguiente agente"}}, "fr": {"stringUnit": {"state": "needs_review", "value": "Autoriser et aller à l’agent suivant"}}, "it": {"stringUnit": {"state": "needs_review", "value": "Consenti e vai al prossimo agente"}}, "ja": {"stringUnit": {"state": "needs_review", "value": "許可して次のエージェントへ移動"}}, "km": {"stringUnit": {"state": "needs_review", "value": "អនុញ្ញាត ហើយទៅកាន់ភ្នាក់ងារបន្ទាប់"}}, "ko": {"stringUnit": {"state": "needs_review", "value": "허용하고 다음 에이전트로 이동"}}, "nb": {"stringUnit": {"state": "needs_review", "value": "Tillat og gå til neste agent"}}, "pl": {"stringUnit": {"state": "needs_review", "value": "Zezwól i przejdź do następnego agenta"}}, "pt-BR": {"stringUnit": {"state": "needs_review", "value": "Permitir e ir para o próximo agente"}}, "ru": {"stringUnit": {"state": "needs_review", "value": "Разрешить и перейти к следующему агенту"}}, "th": {"stringUnit": {"state": "needs_review", "value": "อนุญาตแล้วไปยังเอเจนต์ถัดไป"}}, "tr": {"stringUnit": {"state": "needs_review", "value": "İzin ver ve sonraki ajana git"}}, "uk": {"stringUnit": {"state": "needs_review", "value": "Дозволити й перейти до наступного агента"}}, "vi": {"stringUnit": {"state": "needs_review", "value": "Cho phép và đi tới tác tử tiếp theo"}}, "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "允许并前往下一个代理"}}, "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "允許並前往下一個代理"}}}},
     "action.artifacts.show": {"comment": "Command palette: opens the Artifacts page", "extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Show Artifacts"}}, "ar": {"stringUnit": {"state": "translated", "value": "إظهار العناصر المحفوظة"}}, "bs": {"stringUnit": {"state": "translated", "value": "Prikaži artefakte"}}, "da": {"stringUnit": {"state": "translated", "value": "Vis artefakter"}}, "de": {"stringUnit": {"state": "translated", "value": "Artefakte anzeigen"}}, "es": {"stringUnit": {"state": "translated", "value": "Mostrar artefactos"}}, "fr": {"stringUnit": {"state": "translated", "value": "Afficher les artefacts"}}, "it": {"stringUnit": {"state": "translated", "value": "Mostra artefatti"}}, "ja": {"stringUnit": {"state": "translated", "value": "アーティファクトを表示"}}, "km": {"stringUnit": {"state": "translated", "value": "បង្ហាញវត្ថុបុរាណ"}}, "ko": {"stringUnit": {"state": "translated", "value": "아티팩트 보기"}}, "nb": {"stringUnit": {"state": "translated", "value": "Vis artefakter"}}, "pl": {"stringUnit": {"state": "translated", "value": "Pokaż artefakty"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Mostrar artefatos"}}, "ru": {"stringUnit": {"state": "translated", "value": "Показать артефакты"}}, "th": {"stringUnit": {"state": "translated", "value": "แสดงอาร์ติแฟกต์"}}, "tr": {"stringUnit": {"state": "translated", "value": "Yapıtları Göster"}}, "uk": {"stringUnit": {"state": "translated", "value": "Показати артефакти"}}, "vi": {"stringUnit": {"state": "translated", "value": "Hiện tạo phẩm"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "显示制品"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "顯示成品"}}}},
     "action.agent.share": {
     "extractionState": "manual",
@@ -17811,6 +17811,137 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "下一輪"
+          }
+        }
+      }
+    },
+    "action.agentPane.toggleVerboseTranscript": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Verbose Transcript"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "詳細なトランスクリプトを表示"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إظهار السجل المفصّل"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prikaži detaljni transkript"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis detaljeret transskription"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ausführliches Transkript anzeigen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar transcripción detallada"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afficher la transcription détaillée"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostra trascrizione dettagliata"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បង្ហាញប្រតិចារិកលម្អិត"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "상세 대화 기록 보기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis detaljert transkripsjon"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pokaż szczegółową transkrypcję"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar transcrição detalhada"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показать подробную расшифровку"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แสดงบันทึกการสนทนาแบบละเอียด"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ayrıntılı dökümü göster"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показати докладну стенограму"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiện bản ghi chi tiết"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示详细记录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顯示詳細記錄"
           }
         }
       }
@@ -39567,127 +39698,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux Documentation…"
+            "value": "cmux Documentation"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux ドキュメント…"
+            "value": "cmux ドキュメント"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "وثائق cmux…"
+            "value": "وثائق cmux"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux dokumentacija…"
+            "value": "cmux dokumentacija"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux-dokumentation…"
+            "value": "cmux-dokumentation"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux-Dokumentation …"
+            "value": "cmux-Dokumentation"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Documentación de cmux…"
+            "value": "Documentación de cmux"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Documentation de cmux…"
+            "value": "Documentation de cmux"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Documentazione di cmux…"
+            "value": "Documentazione di cmux"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ឯកសារជំនួយ cmux…"
+            "value": "ឯកសារជំនួយ cmux"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux 문서…"
+            "value": "cmux 문서"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux-dokumentasjon …"
+            "value": "cmux-dokumentasjon"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dokumentacja cmux…"
+            "value": "Dokumentacja cmux"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Documentação do cmux…"
+            "value": "Documentação do cmux"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Документация cmux…"
+            "value": "Документация cmux"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "เอกสาร cmux…"
+            "value": "เอกสาร cmux"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Belgeleri…"
+            "value": "cmux Belgeleri"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Документація cmux…"
+            "value": "Документація cmux"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Tài liệu cmux…"
+            "value": "Tài liệu cmux"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux 文档…"
+            "value": "cmux 文档"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux 說明文件…"
+            "value": "cmux 說明文件"
           }
         }
       }
@@ -74929,6 +75060,137 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "強制終止程序…"
+          }
+        }
+      }
+    },
+    "action.terminal.connectedDevices": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected Devices…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続中のデバイス…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "الأجهزة المتصلة…"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Povezani uređaji…"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Forbundne enheder…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Verbundene Geräte…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dispositivos conectados…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Appareils connectés…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dispositivi connessi…"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ឧបករណ៍ដែលបានភ្ជាប់…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "연결된 기기…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tilkoblede enheter…"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Połączone urządzenia…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dispositivos conectados…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Подключённые устройства…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อุปกรณ์ที่เชื่อมต่อ…"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bağlı Cihazlar…"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Підключені пристрої…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Thiết bị đã kết nối…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "已连接的设备…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "已連接的裝置…"
           }
         }
       }

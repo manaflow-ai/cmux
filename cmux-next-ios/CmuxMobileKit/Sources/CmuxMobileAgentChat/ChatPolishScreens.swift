@@ -3,6 +3,7 @@ import enum CmuxMobileModel.UserFacingError
 import CmuxAgentBrands
 import CmuxMobileDesign
 import CmuxMobileMarkdown
+import CmuxMobileSupport
 import CmuxSpinner
 import Observation
 import SwiftUI
@@ -36,7 +37,7 @@ struct SessionInfoScreen: View {
                 HStack(spacing: 12) {
                     AgentBrandMark(agent: store.summary.harness, size: 22, style: .brand)
                         .frame(width: 40, height: 40)
-                        .cmuxMobileContentSurface(.inset, in: Circle())
+                        .background(Color.cmuxMobileSurfaceRaised, in: .circle)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(store.displayTitle).font(.headline).lineLimit(2)
                         Text("\(store.summary.agentName) · \(store.summary.workspaceTitle)")
@@ -66,9 +67,9 @@ struct SessionInfoScreen: View {
         }
         .navigationTitle("Session Info")
         .navigationBarTitleDisplayMode(.inline)
-        .cmuxMobileSensoryFeedback(.success, trigger: copied)
+        .sensoryFeedback(.success, trigger: copied)
         .task { await reload() }
-        .refreshable { await reload() }
+        .cmuxRefreshable { await reload() }
         .chatDemoReceiver(store: store, surface: surface)
     }
 
@@ -78,7 +79,7 @@ struct SessionInfoScreen: View {
         Section("Environment") {
             switch details {
             case .loading:
-                CmuxSpinner().frame(maxWidth: .infinity)
+                CmuxSpinner(role: .page).frame(maxWidth: .infinity)
             case .failed(let message):
                 Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
             case .loaded(let details):
@@ -145,8 +146,6 @@ struct SessionInfoScreen: View {
                 } message: {
                     Text("\(store.summary.agentName) asks again before each change in this chat.")
                 }
-            // retry-prompt-ok: re-sends a permission answer (a signed approval); the error after it
-            // can be a refusal, not a lost reply, so the person decides to send it again (the Mac's command).
             Button("Check and Retry Permission", systemImage: "arrow.clockwise") {
                 store.checkAndRetryPermission()
                 Task { await reloadPermissions() }
@@ -166,7 +165,7 @@ struct SessionInfoScreen: View {
             } else if case .failed(let message) = permissions {
                 Text(message)
             } else {
-                Text("Allow for This Chat is given on the Mac. Revoke it here and the agent asks again before each change.")
+                Text("Revoke Allow for This Chat and the agent asks again before each change.")
             }
         }
         .tint(.primary)
@@ -265,7 +264,7 @@ struct EventInspectorScreen: View {
             if case .inspectorFilter(let text)? = DemoDirector.shared.command { filter = text }
         }
         #endif
-        .cmuxMobileSensoryFeedback(.success, trigger: copied)
+        .sensoryFeedback(.success, trigger: copied)
         .navigationTitle("Event Inspector")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -281,6 +280,10 @@ struct EventInspectorList: View {
     @Binding var copied: Bool
     /// The pill's jump: the newest row, scrolled to once the held records are drawn.
     @State private var jumpTo: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// How the pill's jump to the newest row moves.
+    static func jumpAnimation(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : .default }
     #if DEBUG
     /// Body evaluations (tests: one per keystroke's landing, none for the keystroke itself).
     static var bodies = 0
@@ -348,7 +351,7 @@ struct EventInspectorList: View {
             .onChange(of: jumpTo) {
                 guard let id = jumpTo else { return }
                 jumpTo = nil
-                withAnimation { proxy.scrollTo(id, anchor: .top) }
+                withAnimation(Self.jumpAnimation(reduceMotion: reduceMotion)) { proxy.scrollTo(id, anchor: .top) }
             }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -439,56 +442,27 @@ struct EventInspectorDetail: View {
 /// Previous and Next tool call. Nothing is sent to the agent.
 struct ReplayConversationScreen: View {
     let store: AgentChatStore
-    @State private var player: ChatReplayPlayer
-    @State private var autoRetry = AutoRetry()
-
-    /// `player` is one already loaded (a read-back draws the screen in the state it settled in).
-    init(store: AgentChatStore, player: ChatReplayPlayer = ChatReplayPlayer()) {
-        self.store = store
-        _player = State(initialValue: player)
-    }
+    @State private var player = ChatReplayPlayer()
 
     var body: some View {
         Group {
             switch player.state {
             case .loading:
-                if store.hasTurns {
-                    // The chat's own turns, drawn still, while its recording is read: a replay
-                    // opens on the chat it replays, never a spinner over a chat this phone holds
-                    // (Leo, 2026-11-24: "wer need to chase all these placeholders doen and prevent them").
-                    AgentChatPreview(store: store, topInset: 0, bottomInset: 0)
-                        .accessibilityIdentifier("chat.replay.kept")
-                } else {
-                    // placeholder-ok: the chat holds no turns on this phone, so nothing kept can stand in
-                    CmuxSpinner(label: Text("Loading this chat's history…")).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .placeholderBound("chat.history.loading", .milliseconds(2000))
-                }
-            case .unavailable(let message):
+                CmuxSpinner(label: Text("Loading this chat's history…")).frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .failed(let message):
                 ContentUnavailableView {
                     Label("Couldn't load this chat's history.", systemImage: "exclamationmark.triangle")
                 } description: {
                     Text(message)
-                }
-            case .failed(let message):
-                // Read again on its own (AutoRetry): the spinner stays, then one quiet line.
-                if autoRetry.isQuietLineShown {
-                    ContentUnavailableView {
-                        Label("Couldn't load this chat's history.", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(message)
-                    } actions: {
-                        AutoRetryQuietLine(autoRetry)
-                    }
-                } else {
-                    CmuxSpinner(label: Text("Loading this chat's history…")).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .placeholderBound("chat.history.loading", .milliseconds(2000))
+                } actions: {
+                    Button("Try Again") { Task { await player.load(store) } }
                 }
             case .empty:
                 ContentUnavailableView("Nothing to replay yet.", systemImage: "arrow.counterclockwise")
             case .ready:
                 if let replay = player.store {
                     AgentChatTranscript(store: replay, surface: player.surface)
-                        .background { CmuxMobileChatBackdrop() }
+                        .background(Color.cmuxMobileBackground)
                         .overlay(alignment: .bottom) {
                             ChatReplayControls(player: player)
                                 .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
@@ -504,7 +478,6 @@ struct ReplayConversationScreen: View {
         .navigationTitle("Replay")
         .navigationBarTitleDisplayMode(.inline)
         .task { await player.load(store) }
-        .autoRetry(autoRetry, failing: player.state.isFailed) { await player.load(store) }
         .onDisappear { player.pause() }
     }
 }
@@ -513,16 +486,7 @@ struct ReplayConversationScreen: View {
 @MainActor
 @Observable
 final class ChatReplayPlayer {
-    /// `failed`: a transient failure (the link dropped), read again on its own;
-    /// `unavailable`: the chat has no recording (or the Mac said no), said once.
-    enum State: Equatable {
-        case loading, failed(String), unavailable(String), empty, ready
-
-        var isFailed: Bool {
-            if case .failed = self { return true }
-            return false
-        }
-    }
+    enum State: Equatable { case loading, failed(String), empty, ready }
 
     static let speeds: [Double] = [0.5, 1, 2, 4, 8, 16]
 
@@ -551,69 +515,23 @@ final class ChatReplayPlayer {
         surface.holdsTranscript = false
     }
 
-    /// The recordings replayed this run, newest last, by chat: a replay opened again plays the one
-    /// it had at once while the Mac's copy is read, and takes that copy in place when it differs.
-    private static var kept: [(key: String, recording: AgentReplayRecording)] = []
-    static let keptLimit = 4
-
-    static func keptRecording(_ key: String) -> AgentReplayRecording? {
-        kept.last { $0.key == key }?.recording
-    }
-
-    static func keep(_ recording: AgentReplayRecording, for key: String) {
-        kept.removeAll { $0.key == key }
-        guard !recording.steps.isEmpty else { return }
-        kept.append((key, recording))
-        if kept.count > keptLimit { kept.removeFirst(kept.count - keptLimit) }
-    }
-
-    static func forgetKept() { kept.removeAll() }
-
     func load(_ chat: AgentChatStore) async {
+        state = .loading
         summary = chat.summary
-        let key = AgentSessionDirectory.key(id: chat.summary.id, macID: chat.summary.macID)
-        let shown = state == .ready ? nil : Self.keptRecording(key)
-        if let shown {
-            apply(shown)
-            play()
-        } else if state != .ready, !state.isFailed { // a retry keeps the failed view (no flash)
-            state = .loading
-        }
-        let read: AgentReplayRecording
         do {
-            read = try await chat.source.replayRecording()
-        } catch let error as AgentFeatureUnavailable where !chat.source.isOffline {
-            // The kept recording stays on screen here too; only a replay with none says so.
-            if state != .ready { state = .unavailable(error.message) }
-            return
+            recording = try await chat.source.replayRecording()
+            toolCallTimes = Array(Set(recording.steps.filter(\.isToolCall).map(\.time))).sorted()
         } catch {
-            // The kept recording stays on screen; only a replay with none says it failed.
-            if state != .ready { state = .failed(SessionInfoScreen.message(error)) }
+            state = .failed(SessionInfoScreen.message(error))
             return
         }
-        Self.keep(read, for: key)
-        guard !read.steps.isEmpty else {
-            if state != .ready { state = .empty }
+        guard !recording.steps.isEmpty else {
+            state = .empty
             return
         }
-        if state == .ready, Self.sameSteps(read, recording) { return }
-        let wasPlaying = playing || state != .ready
-        apply(read)
-        if wasPlaying { play() }
-    }
-
-    /// Two recordings play the same steps (the kept one is still current).
-    static func sameSteps(_ a: AgentReplayRecording, _ b: AgentReplayRecording) -> Bool {
-        a.steps.count == b.steps.count && a.truncated == b.truncated && a.steps.last?.time == b.steps.last?.time
-    }
-
-    /// Plays `next` from where the playhead is (clamped to its length).
-    private func apply(_ next: AgentReplayRecording) {
-        recording = next
-        toolCallTimes = Array(Set(recording.steps.filter(\.isToolCall).map(\.time))).sorted()
-        time = min(time, recording.duration)
         rebuild()
         state = .ready
+        play()
     }
 
     var duration: TimeInterval { recording.duration }
@@ -709,13 +627,6 @@ final class ReplaySource: AgentSessionSource {
         return stream
     }
 
-    /// What has played so far is held whole: the store has it before the replay's first frame.
-    func eventsWithHead() -> (head: [AgentSessionEvent], rest: AsyncStream<AgentSessionEvent>) {
-        let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
-        continuations.append(continuation)
-        return (played.isEmpty ? [] : [.batch(played)], stream)
-    }
-
     func play(_ events: [AgentSessionEvent]) {
         guard !events.isEmpty else { return }
         played += events
@@ -803,7 +714,7 @@ struct ChatReplayControls: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .cmuxMobileFloatingGlass(in: .rect(cornerRadius: 24))
+        .glassEffect(.regular, in: .rect(cornerRadius: 24))
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }

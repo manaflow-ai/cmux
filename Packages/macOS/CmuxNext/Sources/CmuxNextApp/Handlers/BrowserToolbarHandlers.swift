@@ -32,7 +32,7 @@ enum BrowserToolbarHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         registry.bind("browser.profile.choose", run: { invocation in
             let (entry, chrome) = try context.shownPage(invocation)
-            chrome.toolbarButtons.present(profileMenu(forTab: entry.key, services: context.services), from: .profile)
+            chrome.toolbarButtons.presentGlass(profileMenu(forTab: entry.key, services: context.services, scope: chrome.themeScope.fullStrength), from: .profile)
         })
         registry.bind("browser.media.show", run: { invocation in
             let (_, chrome) = try context.shownPage(invocation)
@@ -63,7 +63,7 @@ enum BrowserToolbarHandlers {
             buttons.downloads = { [weak services] in
                 services?.cache.pageRequests.downloads.toolbarSummary(forTab: key) ?? BrowserToolbarDownloads()
             }
-            buttons.media = { [weak services] in services.map { $0.cache.pageRequests.media.toolbar(in: $0.cache) } ?? BrowserToolbarMedia() }
+            buttons.media = { [weak services] in services?.cache.pageRequests.media.toolbar.value ?? BrowserToolbarMedia() } // one value, never every page
             buttons.pins = { [weak services] in services?.settings.map(BrowserToolbarButtonsSetting.current)?.pinned ?? BrowserToolbarButtonsSetting.fallback }
         }
         entry.state.profileName = profileName(forTab: key, services: services)
@@ -96,7 +96,7 @@ enum BrowserToolbarHandlers {
     static func press(_ button: BrowserToolbarButton, entry: BrowserEntry, registry: ActionRegistry) {
         let target = tabTarget(entry)
         if button == .theme {
-            return entry.chrome?.toolbarButtons.present(themeMenu(target: target, registry: registry), from: .theme) ?? ()
+            return entry.chrome?.toolbarButtons.present(registry.makeBrowserThemeMenu(target: target), from: .theme) ?? ()
         }
         registry.perform(actionID(for: button), invocation: ActionInvocation(target: target, origin: .user))
     }
@@ -109,39 +109,23 @@ enum BrowserToolbarHandlers {
         ActionTargetRef(kind: .tab, id: entry.key)
     }
 
-    /// System, Light and Dark, each running `browserTheme`; the
-    /// current scheme is checked (`ThemeCoordinator.currentChoice`).
-    static func themeMenu(target: ActionTargetRef, registry: ActionRegistry) -> NSMenu {
-        let built = registry.makeContextMenu(for: .browserPage, target: target, entries: [.choices("browserTheme")])
-        // The registry keeps the choices' hover-preview delegate alive as
-        // long as this submenu, so the submenu itself is shown.
-        guard let item = built.items.first, let submenu = item.submenu else { return built }
-        item.submenu = nil
-        return submenu
+    /// The profile button's menu (`ActionRegistry.makeBrowserProfileMenu`) on cmux's glass (`GlassMenu`).
+    static func profileMenu(forTab key: String, services: AppServices, style: BrowserProfileMenuStyle? = nil, profileSwitchAction: ActionID = "browserProfile.moveTab", scope: ThemeScope = .app) -> NSMenu {
+        let profiles = services.browserProfiles, ordered = profiles.ordered, incognito = services.cache.browserTabs.isIncognitoTab(key)
+        let current = incognito ? "" : (services.cache.tabModel(key).map(profiles.profileID(ofTab:)) ?? BrowserProfileRecord.defaultID)
+        let workspace = services.workspaceID(ofTab: key), now = services.palette.model.now(), frecency = services.palette.model.frecency
+        var header = profiles.toolbarBadge(forTab: key).menuHeader(BrowserProfileCascade.source(tabProfile: incognito ? BrowserProfileRecord.defaultID : current, workspace: profiles.workspaceDefault(workspace), room: profiles.roomDefault(workspace), known: profiles.isKnown), scope: scope)
+        var images = BrowserProfileBadge.menuImages(ordered, scope: scope)
+        for r in ordered { if let img = IconAssetImages.shared.menuImage(r.icon, owner: services.machines.local, side: MenuMetrics.iconSize) { images[r.id] = img } }
+        if !incognito, let currentImage = images[current] { header.image = currentImage }
+        let openIDs = services.daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).filter { $0.kind == .browser }.map(profiles.profileID(ofTab:))
+        let scores = ActionRegistry.combineBrowserProfileScores(frecency: Dictionary(uniqueKeysWithValues: ordered.map { ($0.id, frecency.score(for: "browserProfile:\($0.id)", at: now)) }), openTabProfiles: openIDs)
+        return services.registry.makeBrowserProfileMenu(tabKey: key, current: current, profiles: ordered.map { ($0.id, $0.name) }, profileActions: !incognito, header: header, workspace: incognito ? nil : workspace, style: style ?? .card, images: images, profileSwitchAction: incognito ? "browserProfile.newWindow" : profileSwitchAction, usageScores: scores)
     }
 
-    /// The profile button's menu (`ActionRegistry.makeBrowserProfileMenu`), for the tab by the key the App keeps it under: an
-    /// adopted page's own id finds no tab, and Clear Browsing Data or Delete would act on Default. The look `style` (the debug
-    /// object menu's), else `card` while Settings > Experiments > Browser Profile Card is on; off (the default), cmux#51248's.
-    static func profileMenu(forTab key: String, services: AppServices, style: BrowserProfileMenuStyle? = nil) -> NSMenu {
-        let style = style ?? (DesignSettings.shared.experiment("browserProfileCard") ? .card : nil)
-        let profiles = services.browserProfiles
-        let current = services.cache.tabModel(key).map(profiles.profileID(ofTab:)) ?? BrowserProfileRecord.defaultID
-        let incognito = services.cache.browserTabs.isIncognitoTab(key)
-        let workspace = services.workspaceID(ofTab: key)
-        // The header: the tab's profile as the button draws it and why the tab has it (incognito: when its data goes).
-        let header = profiles.toolbarBadge(forTab: key).menuHeader(BrowserProfileCascade.source(
-            tabProfile: current, workspace: profiles.workspaceDefault(workspace), room: profiles.roomDefault(workspace), known: profiles.isKnown))
-        return services.registry.makeBrowserProfileMenu(
-            tabKey: key, current: current,
-            profiles: profiles.ordered.map { record in (record.id, style != nil ? record.name : record.icon.map { "\($0)  \(record.name)" } ?? record.name) },
-            profileActions: !incognito, header: header, workspace: incognito ? nil : workspace, style: style ?? .list,
-            account: style == nil ? nil : services.menuBarAccount.map { ($0.lines.last ?? "", services.menuBarAvatar) },
-            images: style == nil ? [:] : BrowserProfileBadge.menuImages(profiles.ordered))
-    }
-
-    /// The More menu (cx-6qwm, `ActionRegistry.makeBrowserMoreMenu`) on glass, as ChatGPT Atlas's: the hidden toolbar
-    /// buttons (and Extensions while none is pinned) and Show in Toolbar (cx-d0d.81) in Tools; no Design Mode row.
+    /// The More menu (cx-6qwm, `ActionRegistry.makeBrowserMoreMenu`) on glass, matching Helium's 5-section layout:
+    /// creation, browser data, Zoom, page actions & More Tools (including hidden toolbar buttons and Show in Toolbar),
+    /// and app/settings rows.
     static func overflowMenu(for entry: BrowserEntry, registry: ActionRegistry, settings: SettingsController?) -> NSMenu {
         var entries: [ContextMenuEntry] = []
         let buttons = entry.chrome?.toolbarButtons

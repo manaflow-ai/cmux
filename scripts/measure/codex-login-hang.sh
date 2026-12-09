@@ -41,7 +41,7 @@ echo "CLH codex at ${extra:-none} ($([[ -n "$extra" ]] && "$extra/codex" --versi
 source scripts/ci/lib/signing-runtime-guard.sh
 cmux_signing_runtime_guard || exit 3
 status=0
-IFS=, read -ra flow_list <<<"$flows"
+IFS=, read -ra flow_list < <(printf '%s\n' "$flows")
 for ((r = 1; r <= rounds; r++)); do
   for flow in "${flow_list[@]}"; do
     dir="$out/round-$r-$flow"

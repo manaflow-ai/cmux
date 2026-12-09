@@ -33,12 +33,9 @@ struct AcpmuxTestHomeGuardTests {
         #expect(rooted.home.standardizedFileURL.path == root.standardizedFileURL.path)
     }
 
+    /// The guard asks the shared rule (CmuxNextCompat's `TestProcess`; its signals: TestProcessTests).
     @Test func thisProcessCountsAsATest() {
         #expect(AcpmuxEnvironment.testProcessPersonsHome != nil)
-        #expect(AcpmuxEnvironment.isTestProcess(name: "swiftpm-testing-helper", environment: [:]))
-        #expect(AcpmuxEnvironment.isTestProcess(name: "xctest", environment: [:]))
-        #expect(AcpmuxEnvironment.isTestProcess(name: "cmux", environment: ["XCTestConfigurationFilePath": "/tmp/x"]))
-        #expect(!AcpmuxEnvironment.isTestProcess(name: "cmux", environment: [:]))
     }
 
     @Test func onlyTheAccountsAcpmuxTreeIsRefused() {

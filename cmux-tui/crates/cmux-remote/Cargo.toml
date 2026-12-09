@@ -53,8 +53,6 @@ futures-util.workspace = true
 getrandom.workspace = true
 ghostty-vt.workspace = true
 hmac.workspace = true
-# secrets-v1: RFC 9180 HPKE, DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / ChaCha20Poly1305.
-hpke = { version = "0.13", default-features = false, features = ["alloc", "x25519"] }
 http.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
@@ -72,12 +70,16 @@ snow.workspace = true
 subtle.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
+# The daemon's warn when it refuses a handshake (crypto_refusal.rs).
+tracing = "0.1"
 tower.workspace = true
 tower-http.workspace = true
 url.workspace = true
 uuid.workspace = true
 x25519-dalek.workspace = true
 zeroize.workspace = true
+# A Linux build's wire-only `.zst` sibling, decoded on arrival (ssh_artifacts).
+zstd.workspace = true
 
 [dev-dependencies]
 cmux-wire-lockstep.workspace = true

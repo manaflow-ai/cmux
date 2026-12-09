@@ -9,7 +9,7 @@ import { menuSizeNames, type QuickFamily, type QuickModel } from "./quickModelMe
 import { authText, type SessionAuth } from "./sessionAuth";
 import { translate } from "./i18n";
 import { settleReact } from "../../../test/support/domTeardown";
-import { modelMenuHeight, modelMenuWidth, setModelMenuHeight, setModelMenuWidth } from "./modelMenuWidth";
+import { modelMenuHeight, modelMenuWidth, setModelMenuHeight, setModelMenuWidth, roomAround } from "./modelMenuWidth";
 
 let QuickModelColumns: typeof import("./QuickModelColumns").QuickModelColumns;
 
@@ -137,6 +137,9 @@ type Calls = {
   refreshes: number;
   /// The harness ids a terminal sign-in ran for (`ChatAccounts.logIn`, cmux#68911).
   terminalLogins: string[];
+  /// The chat routes set (`ChatAccounts.set`) and the family defaults set (`setDefault`), in order.
+  routes: (string | null)[];
+  defaults: string[];
 };
 
 function Harness({
@@ -173,7 +176,12 @@ function Harness({
     add: async (account) => {
       calls.added.push(account);
     },
-    set: async () => undefined,
+    set: async (_sessionId, routeId) => {
+      calls.routes.push(routeId);
+    },
+    setDefault: async (family, routeId) => {
+      calls.defaults.push(`${family}:${routeId}`);
+    },
     ...(session.terminalLogIn
       ? {
           logIn: async (harness: string) => {
@@ -298,6 +306,8 @@ async function openMenu(
     open: false,
     logins: 0,
     refreshes: 0,
+    routes: [],
+    defaults: [],
     terminalLogins: [],
   };
   await act(async () => {
@@ -337,6 +347,36 @@ const click = async (node: HTMLElement) => {
   await act(async () => node.click());
   await settle();
 };
+/// The app links the page opens from now on (openAppLink clicks an anchor that bubbles to window), held back
+/// from jsdom's navigation.
+const watchLinks = () => {
+  const opened: string[] = [];
+  window.addEventListener("click", (event) => {
+    const link = event.composedPath().find((node) => node instanceof window.HTMLAnchorElement);
+    if (!link) return;
+    opened.push((link as HTMLAnchorElement).href);
+    event.preventDefault();
+  });
+  return opened;
+};
+
+// Chromium's scroll methods return a Promise (Chrome 158, CEF 159). The rail's reveal effect returned it,
+// React called it as the effect's cleanup on the next tab or on unmount, and the pane's boundary reloaded
+// the page: a New Tab Send that unmounts the picker reloaded the New Tab page.
+test("a scrollIntoView that returns a Promise never breaks a tab change or the menu's unmount", async () => {
+  fakeLayout = (window) => {
+    window.Element.prototype.scrollIntoView = function () {
+      return Promise.resolve();
+    } as unknown as Element["scrollIntoView"];
+  };
+  await openMenu();
+  await click(tab("Codex"));
+  // The first tab's effect ran before a tab was highlighted; this second change runs the Codex tab's cleanup.
+  await click(tab("Claude"));
+  expect(tab("Claude").hasAttribute("data-hl")).toBe(true);
+  await act(async () => root!.unmount());
+  root = undefined;
+});
 
 // An empty Starred tab has no model, so no account: its corner draws a plain person ring, not a
 // button (Lucas 2026-11-28: an empty corner read as missing).
@@ -896,6 +936,18 @@ test("a picked model without the chat's level takes the nearest one, not its own
   expect(calls.picks[0]).toMatchObject({ id: "codex-Terra", effort: "medium" });
 });
 
+// cmux#74125: Claude Code on High, then back from another harness: a model of that other harness
+// comes back on its own last level (acpmux's saved start level), never the chat's.
+test("another harness's model lands on that harness's own last level, not the chat's (cmux#74125)", async () => {
+  const calls = await openMenu([claude, { ...codex, startEffort: "low" }, gemini], "high");
+  await click(tab("Codex"));
+  await click(row("Astra"));
+  expect(calls.picks[0]).toMatchObject({ id: "codex-Astra", effort: "low" });
+  // A level picked in this opening still wins.
+  await click([...tune().querySelectorAll<HTMLElement>("[role=radio]")].find((node) => node.textContent === "Medium")!);
+  expect(calls.picks.at(-1)).toMatchObject({ id: "codex-Astra", effort: "medium" });
+});
+
 test("a picked model keeps the chat's Fast where it runs Fast", async () => {
   const calls = await openMenu(undefined, "medium", undefined, { fastOn: true });
   await click(tab("Codex"));
@@ -1082,9 +1134,13 @@ test("the account card lists only the other accounts, then Add account…", asyn
   const add = [...card.querySelectorAll<HTMLElement>("[role=button]")].find(
     (node) => node.textContent === "Add account…",
   )!;
+  const opened = watchLinks();
   await click(add);
-  expect(document.querySelector('[role="dialog"].acpmux-add-account')).not.toBeNull();
+  // Settings > Models adds the account; the chat draws no sheet of its own.
+  expect(opened).toEqual(["cmux://settings/models"]);
+  expect(document.querySelector('[role="dialog"].acpmux-add-account')).toBeNull();
   expect(calls.added).toHaveLength(0);
+  expect(calls.open).toBe(false);
 });
 
 test("an account switch folds the card back to the avatar and keeps the menu open (#50998)", async () => {
@@ -1098,6 +1154,20 @@ test("an account switch folds the card back to the avatar and keeps the menu ope
   expect(calls.open).toBe(true);
   expect(accountCard()).toBeNull();
   expect(popup().querySelector(".acpmux-cols-profile")?.getAttribute("aria-expanded")).toBe("false");
+});
+
+// cmux#74125: an account picked in a chat is the one that harness's next chat starts on (a New Tab, a
+// switch back from another harness, a relaunch): acpmux's family binding follows the chat's switch.
+test("an account picked in a chat becomes its harness's default for new chats (cmux#74125)", async () => {
+  const calls = await openMenu();
+  await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
+  const work = [...accountCard()!.querySelectorAll<HTMLElement>("[role=button]")].find((node) =>
+    node.textContent?.includes("Work key"),
+  )!;
+  await click(work);
+  await settle();
+  expect(calls.routes).toEqual(["key"]);
+  expect(calls.defaults).toEqual(["claude:key"]);
 });
 
 // cmux#66053: the account card opened in the menu's flow, above the rail and the models (cmux#63232),
@@ -1207,6 +1277,39 @@ test("a chat on SR2 names its harness, not CLI login nor the launcher's pool, an
   expect(who.name).toBe("Claude Code (sr2 internal)");
   expect(who.detail).toBe("Claude Code");
   expect(who.rows).not.toContain("CLI login");
+});
+
+// A chat on sr2 listed Claude Code (another harness) under "Other Claude Code accounts", and its
+// Add account added to sr2: no way to tell a harness from an account, nor where an account lands.
+// The card now has a Harness section (sr2 checked) and that harness's accounts with its own Add.
+test("the card keeps harnesses apart from accounts; a harness pick moves the check and the Add", async () => {
+  await openMenu([claudeCode, sr2, codex], "medium", undefined, { ...onSr2, accounts: noRoutes });
+  await openCard();
+  const card = accountCard()!;
+  const captions = () => [...card.querySelectorAll(".acpmux-cols-caption")].map((node) => node.textContent);
+  const harnessRows = () =>
+    [...card.querySelectorAll<HTMLElement>('[role="group"] [role=button]')].map((node) => ({
+      name: node.querySelector(".acpmux-cols-name")?.textContent,
+      current: node.getAttribute("aria-current") === "true",
+    }));
+  const addRow = () => card.querySelector(".acpmux-cols-add .acpmux-cols-name")?.textContent;
+  expect(captions()).toEqual(["Harness", "Accounts on Claude Code (sr2 internal)"]);
+  expect(harnessRows()).toEqual([
+    { name: "Claude Code", current: false },
+    { name: "Claude Code (sr2 internal)", current: true },
+  ]);
+  expect(addRow()).toBe("Add account to Claude Code (sr2 internal)…");
+  await click([...card.querySelectorAll<HTMLElement>('[role="group"] [role=button]')][0]!);
+  expect(accountCard()).not.toBeNull();
+  expect(harnessRows()).toEqual([
+    { name: "Claude Code", current: true },
+    { name: "Claude Code (sr2 internal)", current: false },
+  ]);
+  expect(addRow()).toBe("Add account to Claude Code…");
+  const opened = watchLinks();
+  await click(card.querySelector<HTMLElement>(".acpmux-cols-add")!);
+  // Every Add opens Settings > Models, where Claude Code's setup token is offered.
+  expect(opened).toEqual(["cmux://settings/models"]);
 });
 
 // cmux#66547: a chat Chief started with `cmux agents chat new --harness claude-sr2` read "SR2 token"
@@ -1379,8 +1482,9 @@ test("a re-render never takes the keyboard back from a control outside the menu"
   other.remove();
 });
 
-// The chat's readiness (#31689's contract): one row under the search, whatever tab or search shows.
-const authRow = () => popup().querySelector<HTMLElement>(".acpmux-cols-auth");
+// Sign-in / readiness issues live only inside the account card, never as a banner across the main
+// model picker menu, and stay scoped to the harness they apply to.
+const authRow = () => accountCard()?.querySelector<HTMLElement>(".acpmux-cols-auth") ?? null;
 const authActions = () => [...(authRow()?.querySelectorAll("button") ?? [])].map((button) => button.textContent);
 async function search(text: string) {
   const input = popup().querySelector<HTMLInputElement>(".acpmux-cols-search input")!;
@@ -1441,18 +1545,21 @@ const cases: { name: string; auth: SessionAuth; words: string; actions: string[]
   },
 ];
 for (const { name, auth, words, actions } of cases)
-  test(`${name}: the readiness row says why and offers its actions, also during a search`, async () => {
+  test(`${name}: the readiness row lives only inside the account card and offers its actions`, async () => {
     const calls = await openMenu(undefined, undefined, auth);
-    for (const query of ["", "sol"]) {
-      if (query) await search(query);
-      expect(authRow()?.textContent, `${name} with "${query}"`).toContain(words);
-      expect(authRow()?.querySelector("span")?.textContent).toBe(authText(auth));
-      expect(authActions()).toEqual(actions);
-    }
-    // Another harness's tab shows the chat's readiness still: it is the chat's, not the tab's.
-    await search("");
+    // Never rendered as a banner inside the main model picker columns.
+    expect(popup().querySelector(".acpmux-cols-strips .acpmux-cols-auth")).toBeNull();
+    await openCard();
+    expect(authRow()?.textContent, name).toContain(words);
+    expect(authRow()?.querySelector("span")?.textContent).toBe(authText(auth));
+    expect(authActions()).toEqual(actions);
+    // Switching to another harness tab does not show this chat's auth issue on its card.
     await click(tab("Codex"));
-    expect(authRow()?.textContent).toContain(words);
+    expect(popup().querySelector(".acpmux-cols-strips .acpmux-cols-auth")).toBeNull();
+    await openCard();
+    expect(authRow()).toBeNull();
+    await click(tab("Claude"));
+    await openCard();
     const check = [...authRow()!.querySelectorAll("button")].find((button) => button.textContent === CHECK_AGAIN)!;
     await click(check);
     expect(calls.refreshes).toBe(1);
@@ -1467,15 +1574,85 @@ for (const { name, auth, words, actions } of cases)
 
 test("an unknown verdict draws no readiness row, before or during a search", async () => {
   await openMenu(undefined, undefined, { state: "unknown", source: "none", evidenceAt: null });
+  expect(popup().querySelector(".acpmux-cols-auth")).toBeNull();
+  await openCard();
   expect(authRow()).toBeNull();
   await search("sol");
-  expect(authRow()).toBeNull();
+  expect(popup().querySelector(".acpmux-cols-auth")).toBeNull();
 });
 
-test("a harness this Mac does not have keeps its Install row beside the chat's readiness", async () => {
+test("an expired default claude auth verdict does not bleed onto claude-sr2", async () => {
+  const claudeSignedOut: QuickFamily = {
+    ...claudeCode,
+    note: "Signed out",
+    logIn: () => undefined,
+    logInLabel: SIGN_IN_CLAUDE,
+    launch: true,
+    models: [],
+    more: [],
+  };
+  await openMenu(
+    [sr2, claudeSignedOut, codex],
+    "medium",
+    { state: "expired", source: "authCheck", evidenceAt: 1, harness: "claude", ...local },
+    { ...onSr2, accounts: noRoutes },
+  );
+  // No banner in the main picker menu.
+  expect(popup().querySelector(".acpmux-cols-strips .acpmux-cols-auth")).toBeNull();
+  await openCard();
+  // sr2 itself does not show claude's expired sign-in banner.
+  expect(authRow()).toBeNull();
+  // Default Claude Code stays visible in the Harness section with its Signed out detail.
+  const harnessRows = [...accountCard()!.querySelectorAll<HTMLElement>('[role="group"] [role=button]')].map((node) => ({
+    name: node.querySelector(".acpmux-cols-name")?.textContent,
+    detail: node.querySelector(".acpmux-cols-detail")?.textContent,
+  }));
+  expect(harnessRows).toEqual([
+    { name: "Claude Code (sr2 internal)", detail: undefined },
+    { name: "Claude Code", detail: "Signed out" },
+  ]);
+  // Clicking the signed-out Claude Code harness switches the card to offer its sign-in CTA.
+  await click([...accountCard()!.querySelectorAll<HTMLElement>('[role="group"] [role=button]')][1]!);
+  expect(accountCard()!.querySelector(".acpmux-cols-signin")?.textContent).toBe(SIGN_IN_CLAUDE);
+});
+
+test("when an auth note has no terminal/cmux login action, the card keeps the owner's own sign-in CTA", async () => {
+  let ownerLogins = 0;
+  const claudeSignedOut: QuickFamily = {
+    ...claudeCode,
+    note: "Signed out",
+    logIn: () => {
+      ownerLogins += 1;
+    },
+    logInLabel: SIGN_IN_CLAUDE,
+    models: [],
+    more: [],
+  };
+  await openMenu(
+    [claudeSignedOut, codex],
+    "medium",
+    {
+      state: "routeAuthNeeded",
+      source: "routeProbe",
+      evidenceAt: 1,
+      harness: "claude",
+      host: null,
+      login: { kind: "route", routeId: "team-route" },
+    },
+    { family: "claude", accounts: { accounts: [], family: "claude" } },
+  );
+  await openCard();
+  expect(authRow()?.textContent).toContain("team-route");
+  const cta = accountCard()!.querySelector<HTMLElement>(".acpmux-cols-signin");
+  expect(cta?.textContent).toBe(SIGN_IN_CLAUDE);
+  await click(cta!);
+  expect(ownerLogins).toBe(1);
+});
+
+test("a harness this Mac does not have keeps its Install row with no auth banner in the main menu", async () => {
   await openMenu(undefined, undefined, cases[0]!.auth);
   await click(tab("Antigravity"));
-  expect(authRow()?.textContent).toContain(translate("auth.login.expired", { agent: "Claude Code" }));
+  expect(popup().querySelector(".acpmux-cols-strips .acpmux-cols-auth")).toBeNull();
   expect(
     [...popup().querySelectorAll("[role=listbox] [role=button]")].some(
       (row) => row.textContent === translate("harnesses.install"),
@@ -1492,9 +1669,9 @@ test("a harness this Mac does not have leads its list with its note and Install 
   expect(rows.slice(0, 3)).toEqual(["Antigravity not installed", translate("harnesses.install"), "Pro"]);
 });
 
-// cmux#68911: on Antigravity's card, Add account… opened a sheet whose only sign-in added a route to
-// the login agy already ran on, so nothing happened. It now runs that harness's own sign-in.
-test("Add account… on a one-login harness runs its own sign-in for that harness (#68911)", async () => {
+// Add account… on any harness's card opens Settings > Models, where its sign-in lives (Antigravity's
+// own Google sign-in included, cmux#68911), and never starts a sign-in or adds a route from the chat.
+test("Add account… on a one-login harness opens Settings > Models, not a sign-in in the chat", async () => {
   const antigravity: QuickFamily = {
     id: "agy",
     name: "Antigravity",
@@ -1512,15 +1689,11 @@ test("Add account… on a one-login harness runs its own sign-in for that harnes
   const add = [...accountCard()!.querySelectorAll<HTMLElement>("[role=button]")].find(
     (node) => node.textContent === "Add account…",
   )!;
+  const opened = watchLinks();
   await click(add);
-  const dialog = document.querySelector<HTMLElement>('[role="dialog"].acpmux-add-account')!;
-  const ways = [...dialog.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
-  expect(ways[0]).toBe("Sign in with Antigravity");
-  await act(async () => {
-    dialog.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
-  });
-  await settle();
-  expect(calls.terminalLogins).toEqual(["agy"]);
+  expect(opened).toEqual(["cmux://settings/models"]);
+  expect(document.querySelector('[role="dialog"].acpmux-add-account')).toBeNull();
+  expect(calls.terminalLogins).toEqual([]);
   expect(calls.added).toEqual([]);
 });
 
@@ -1630,4 +1803,181 @@ test("harness install/setup strip sits in the models column, not above the left 
   const wrap = lists.querySelector(":scope > .acpmux-cols-setup-wrap");
   expect(wrap).not.toBeNull();
   expect(wrap?.querySelector(".acpmux-cols-setup")?.textContent).toContain("Installing Gemini CLI…");
+});
+
+// A trace of the real app (2026-12-06): a search for "o" matched 773 models, every match was drawn, and
+// each key restyled, measured and animated all of them (p95 117 ms a key). Only the rows near the view
+// draw now, and the keyboard still reaches, shows and lands a row far down the list.
+test("a search matching hundreds of models draws a view's worth of rows; the keyboard still reaches and lands a far one", async () => {
+  const many = (family: QuickFamily, name: string, count: number): QuickFamily => ({
+    ...family,
+    models: Array.from({ length: count }, (_, at) => model(family.id, `${name} ${String(at).padStart(3, "0")}`)),
+    more: [],
+  });
+  // Rows and headings 28 px tall, stacked under a 4 px padding in a models column 300 px tall (each
+  // empty block as tall as its style); jsdom lays nothing out.
+  fakeLayout = (window) => {
+    const proto = window.HTMLElement.prototype;
+    const heightOf = (node: HTMLElement) =>
+      node.matches(".acpmux-cols-row, .acpmux-cols-group") ? 28 : Number.parseFloat(node.style.height) || 0;
+    Object.defineProperty(proto, "offsetHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return heightOf(this);
+      },
+    });
+    Object.defineProperty(proto, "offsetTop", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (!this.parentElement?.matches("[role=listbox]")) return 0;
+        let top = 4;
+        for (let node = this.previousElementSibling; node; node = node.previousElementSibling)
+          top += heightOf(node as HTMLElement);
+        return top;
+      },
+    });
+    Object.defineProperty(proto, "clientHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.matches("[role=listbox]") ? 300 : 0;
+      },
+    });
+  };
+  const calls = await openMenu([many(claude, "Opus", 250), many(codex, "Sol", 220), gemini]);
+  await search("o");
+  const matches = 250 + 220 + 1;
+  const drawn = () => popup().querySelectorAll("[role=listbox] [role=option]").length;
+  const animated = () => popup().querySelectorAll("[role=listbox] :is([data-entering], [data-flipping])").length;
+  expect(drawn()).toBeGreaterThan(0);
+  expect(drawn()).toBeLessThanOrEqual(60);
+  expect(animated()).toBeLessThanOrEqual(60);
+  // Each drawn row names its place in the whole list.
+  expect(rows()[0]!.getAttribute("aria-setsize")).toBe(String(matches));
+
+  const steps = 150;
+  for (let step = 0; step < steps; step++) await press("ArrowDown");
+  const input = popup().querySelector<HTMLInputElement>(".acpmux-cols-search input")!;
+  const active = input.getAttribute("aria-activedescendant");
+  expect(active).toBe(`acpmux-cols-model-${steps}`);
+  const highlighted = document.getElementById(active!)!;
+  expect(highlighted.getAttribute("role")).toBe("option");
+  expect(highlighted.hasAttribute("data-hl")).toBe(true);
+  expect(highlighted.getAttribute("aria-posinset")).toBe(String(steps + 1));
+  // The column scrolled to it: its neighbours draw too, and still only a view's worth.
+  const listbox = popup().querySelector<HTMLElement>("[role=listbox]")!;
+  expect(listbox.scrollTop).toBeGreaterThan(0);
+  expect(listbox.querySelector(`[aria-posinset="${steps}"]`)).not.toBeNull();
+  expect(drawn()).toBeLessThanOrEqual(60);
+  expect(animated()).toBeLessThanOrEqual(60);
+
+  // A scroll back to the top draws the first rows again, under their heading, and keeps the highlight.
+  await act(async () => {
+    listbox.scrollTop = 0;
+    listbox.dispatchEvent(new dom!.window.Event("scroll"));
+  });
+  await settle();
+  expect(listbox.querySelector('[aria-posinset="1"]')).not.toBeNull();
+  expect(listbox.querySelector(".acpmux-cols-group")?.textContent).toContain("Claude");
+  expect(document.getElementById(active!)?.hasAttribute("data-hl")).toBe(true);
+  expect(drawn()).toBeLessThanOrEqual(60);
+
+  const name = highlighted.querySelector(".acpmux-cols-name")!.textContent;
+  await press("Enter");
+  expect(calls.picks.map((pick) => pick.name)).toEqual([name!]);
+  expect(calls.open).toBe(false);
+});
+
+// The Cloud plan's included models (cloudV2Inference.ts): an entry of the provider's own whose rows carry a note.
+// Austin 2026-12-06, on a narrow picker whose name wrapped one letter a line beside a note that never shrank and a
+// rail tooltip that read "Particle · CLI login".
+const particle: QuickFamily = {
+  id: "particle",
+  name: "Particle",
+  mark: "provider:cmux",
+  accountName: "Included with your plan",
+  models: [
+    { ...model("particle", "Particle-1"), tag: "Included · ZDR" },
+    { ...model("particle", "DeepSeek V4.1 Flash"), tag: "Included · ZDR" },
+  ],
+  more: [],
+};
+
+test("a row with a note is marked for the one-line layout and its note names itself whole", async () => {
+  await openMenu([particle, claude], "medium", undefined, { family: "particle", current: "particle-Particle-1" });
+  const tagged = row("DeepSeek V4.1 Flash");
+  expect(tagged.hasAttribute("data-tagged")).toBe(true);
+  const note = tagged.querySelector<HTMLElement>(".acpmux-cols-tag")!;
+  expect(note.textContent).toBe("Included · ZDR");
+  // Cut by a narrow menu, the note's tooltip says it whole.
+  expect(note.getAttribute("title")).toBe("Included · ZDR");
+  // The name comes first, then the note, then the check: the check never sits inside the note.
+  const order = [...tagged.children].map((child) => child.className.split(" ")[0]);
+  expect(order.indexOf("acpmux-cols-name")).toBeLessThan(order.indexOf("acpmux-cols-tag"));
+  expect(order.indexOf("acpmux-cols-tag")).toBeLessThan(order.indexOf("acpmux-cols-check"));
+  // A plain row is untouched.
+  await click(tab("Claude"));
+  expect(row("Haiku").hasAttribute("data-tagged")).toBe(false);
+});
+
+test("an entry the plan includes names that in its account corner, never CLI login", async () => {
+  await openMenu([particle, claude], "medium", undefined, { family: "particle", current: "particle-Particle-1" });
+  const avatar = popup().querySelector<HTMLElement>(".acpmux-cols-profile")!;
+  expect(avatar.getAttribute("title")).toBe("Particle · Included with your plan");
+  expect(avatar.getAttribute("aria-label")).not.toContain("CLI login");
+});
+
+test("menuSizeNames: included row notes never widen the menu; only short tags measure with the name", () => {
+  const base: QuickFamily = {
+    ...particle,
+    models: [model("particle", "Particle-1 (Lil Cmux)"), model("particle", "DeepSeek V4.1 Flash")],
+  };
+  const withNotes: QuickFamily = {
+    ...particle,
+    models: [
+      {
+        ...model("particle", "Particle-1 (Lil Cmux)"),
+        tag: "Included · Non-ZDR (1.5x)",
+        tagTitle: "Included with your plan · shared-data mode · 1.5× more included usage",
+      },
+      { ...model("particle", "DeepSeek V4.1 Flash"), tag: "Included · ZDR" },
+    ],
+  };
+  expect(menuSizeNames([withNotes, claude])).toEqual(menuSizeNames([base, claude]));
+  const withBadge: QuickFamily = {
+    ...claude,
+    models: [{ ...model("claude", "Opus"), tag: "New" }],
+  };
+  expect(menuSizeNames([withBadge])).toContain("Opus  New");
+});
+
+test("roomAround: a flex-growing row note (.acpmux-cols-tag) never inflates measured menu chrome", () => {
+  installDom();
+  const makeRow = (withTag: boolean) => {
+    const rowEl = document.createElement("div");
+    rowEl.className = "acpmux-cols-row";
+    rowEl.style.paddingLeft = "8px";
+    rowEl.style.paddingRight = "8px";
+    rowEl.style.columnGap = "6px";
+    Object.defineProperty(rowEl, "clientWidth", { value: 260 });
+    const nameEl = document.createElement("span");
+    nameEl.className = "acpmux-cols-name";
+    nameEl.textContent = "Particle-1 (Lil Cmux)";
+    rowEl.appendChild(nameEl);
+    if (withTag) {
+      const tagEl = document.createElement("span");
+      tagEl.className = "acpmux-cols-tag";
+      tagEl.textContent = "Included · Non-ZDR (1.5x)";
+      tagEl.getBoundingClientRect = () => ({ width: 140 }) as DOMRect;
+      rowEl.appendChild(tagEl);
+    }
+    const checkEl = document.createElement("span");
+    checkEl.className = "acpmux-cols-check";
+    checkEl.getBoundingClientRect = () => ({ width: 14 }) as DOMRect;
+    rowEl.appendChild(checkEl);
+    document.body.appendChild(rowEl);
+    return { rowEl, nameEl };
+  };
+  const plain = makeRow(false);
+  const tagged = makeRow(true);
+  expect(roomAround(tagged.nameEl, 268)).toBe(roomAround(plain.nameEl, 268));
 });

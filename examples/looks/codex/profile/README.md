@@ -26,7 +26,7 @@ cmux setup remove manaflow-ai/codex-profile   # everything you had comes back
 ## Features
 
 Each feature of the reference app, and how this look matches it or which gap is left.
-Totals: 7 matched, 19 partial, 2 missing, out of 28.
+Totals: 8 matched, 18 partial, 2 missing, out of 28.
 
 | Feature | Status | In this look, or the gap |
 | --- | --- | --- |
@@ -36,8 +36,8 @@ Totals: 7 matched, 19 partial, 2 missing, out of 28.
 | Slash commands in the composer | matched | cmux's agent composer offers the harness's slash commands; Codex's list itself is harness-defined. |
 | Automations (scheduled tasks in project or worktree) | matched | cmux has automations (scheduled, catch-up, failure states); look surfaces them in the sidebar like Codex. |
 | Search chats | matched | `tabs.toolbarButtons` carries `agentPane.searchChats`. |
-| Keyboard shortcut set (new chat, diff, model switch, previous and next chat, rename, archive, pin, mark unread, copy link and path, reopen, shortcut search) | partial | keybindings.json binds 16 keys to the cmux commands that do the same; eight more are cmux's defaults already. Gap: the reference app's toggle terminal (Command-J), side chat, temporary chat and copy last code block have no cmux command. |
-| Jump to next chat that needs attention | partial | Option-Command-A runs `jumpToUnread` (the latest unread). Gap: the reference app's walks every chat waiting on you in turn. |
+| Keyboard shortcut set (new chat, diff, model switch, previous and next chat, rename, archive, pin, mark unread, copy link and path, reopen, shortcut search) | partial | keybindings.json binds 16 keys to the cmux commands that do the same; eight more are cmux's defaults already. Copy last code block is cmux's `agentPane.copyLastCodeBlock` (Option-Command-; by default). Gap: the reference app's toggle terminal (Command-J), side chat and temporary chat have no cmux command. |
+| Jump to next chat that needs attention | matched | Option-Command-A runs `agent.jumpToNextNeedingInput`: each run opens the next chat at a question or permission prompt, cycling from the one it opened last, then any other tab whose agent waits. |
 | Deep links (codex:// to chats and Settings pages) | partial | cmux has its own cmux:// links; no codex:// scheme, and Settings sub-page links are not checked against Codex's. |
 | Diff / review pane beside the thread | partial | `openDiffViewer` in the toolbar and on `ctrl+shift+g`, `diff.layout: unified`. Gap: opens as a tab, not docked. |
 | Stage / revert per file or hunk, inline diff comments the agent addresses | partial | cmux's diff viewer has hunk actions and inline comments in code; not verified to send comments back to the chat the way Codex does. |

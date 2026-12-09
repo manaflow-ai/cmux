@@ -217,7 +217,7 @@ struct AgentPaneChromiumVisibilityTests {
 
     /// A prewarmed spare parked off screen must paint before it is adopted. Hidden by its parking's alpha, a
     /// Chromium spare never painted, and every Cmd-T waited for the pane hold's 500 ms limit (Leo 2026-10-30:
-    /// "MAN WE FUCKINGKNOW WHAT THE NEW TAB PAGE LOOKS LIKE HOW CAN IT BE FUCKING SDLOW").
+    /// "Man we know what the new tab page looks like how can it be sdlow").
     @Test func anOffscreenParkingKeepsAParkedSpareDrawing() async throws {
         let (view, chromium, window) = try await pane()
         defer { view.page?.close(); window.close() }
@@ -234,6 +234,37 @@ struct AgentPaneChromiumVisibilityTests {
         host.alphaValue = 0
         PageWebView.syncChromiumVisibility(in: view)
         #expect(chromium.visibility.last == false)
+    }
+
+    /// A Cloud start draws the chat out of sight first (`paintParked`), then moves it into its pane in the same
+    /// window at the same size (no window move, no layout). `viewDidMoveToSuperview()` must re-sync Chromium
+    /// visibility so the chat does not stay hidden until a workspace switch.
+    @Test func aChatTakenFromItsParkingIntoAPaneInTheSameWindowShowsToChromium() async throws {
+        let (view, chromium, window) = try await pane()
+        defer { view.page?.close(); window.close() }
+        view.loadingView.leave(over: view.pageContent, fades: false)
+        let size = NSRect(x: 0, y: 0, width: 800, height: 600)
+        window.setContentSize(size.size)
+        view.layoutSubtreeIfNeeded()
+        let page = try #require(view.page)
+        let host = NSView(frame: size)
+        window.contentView = host
+        let parking = PageOffscreenParking(frame: PageOffscreenParking.frame(in: host.bounds, size: size.size))
+        (parking.identifier, parking.autoresizingMask) = (AgentPaneView.paintParkingID, [])
+        host.addSubview(parking)
+        view.frame = parking.bounds
+        parking.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        page.awayDrawing.drawnSize = page.bounds.size
+        page.notePainted()
+        view.model.markPainted()
+        try #require(view.frame.size == size.size && page.awayDrawing.drawnSize == page.bounds.size)
+        try #require(chromium.visibility.last == false)
+        try #require(!page.needsLayout)
+        host.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        #expect(page.window === window && page.bounds.size == page.awayDrawing.drawnSize)
+        #expect(chromium.visibility.last == true)
     }
 
     /// A page view tells a new Chromium page whether it shows in the same run that makes the page its own. Until it

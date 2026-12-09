@@ -234,7 +234,7 @@
   padding: var(--grid-half-step);
   gap: var(--grid-half-step);
   border-radius: var(--ds-radius-control, 8px);
-  background: color-mix(in srgb, var(--agent-text) 6%, transparent);
+  background: var(--ds-surface-inset); /* the segmented track: a filled secondary control */
 }
 .acpmux-machine-place-seg[data-look="stacked"] {
   display: grid;
@@ -259,7 +259,7 @@
   color: var(--agent-text);
 }
 .acpmux-machine-place-segbtn[data-on="true"] {
-  background: color-mix(in srgb, var(--agent-text) 12%, transparent);
+  background: var(--ds-color-selection); /* the checked segment */
   color: var(--agent-text);
 }
 .acpmux-machine-place-segbtn:focus-visible {
@@ -437,4 +437,16 @@ button.acpmux-hybrid-tri__name {
 /* The glyph is a block, so its box is its 12 px and not an inline line with a descender gap. */
 .acpmux-hybrid-pin-menu .ui-menu-check-glyph {
   display: block;
+}
+
+/* Session Info: the plan gate line and the move under the machine row (SessionInfoCloud.tsx). */
+.acpmux-machine-place-gate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--grid-half-step) var(--grid-gap);
+}
+.acpmux-machine-place-move .acpmux-move-line {
+  flex: 1 1 auto;
+  min-width: 0;
 }

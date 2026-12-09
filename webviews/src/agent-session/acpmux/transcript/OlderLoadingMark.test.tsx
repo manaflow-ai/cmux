@@ -3,6 +3,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { OlderLoadingMark } from "./OlderLoadingMark";
+import { showsOlderLoadingMark } from "./olderLoadingMarkModel";
 
 // Puts the observer back as it was: absent stays absent (the leak detector reads an added key).
 function restore(saved: typeof IntersectionObserver | undefined, had: boolean) {
@@ -33,4 +34,19 @@ test("with no IntersectionObserver the mark draws its spinner, as before", () =>
   } finally {
     restore(saved, had);
   }
+});
+
+test("older loading mark stays hidden while following at the bottom or when only footRoom exists", () => {
+  expect(showsOlderLoadingMark({ canLoadOlder: true, rowCount: 4, origin: 600, footRoom: 0, following: true })).toBe(
+    false,
+  );
+  expect(showsOlderLoadingMark({ canLoadOlder: true, rowCount: 4, origin: 400, footRoom: 400, following: false })).toBe(
+    false,
+  );
+  expect(showsOlderLoadingMark({ canLoadOlder: true, rowCount: 4, origin: 400, footRoom: 0, following: false })).toBe(
+    true,
+  );
+  expect(showsOlderLoadingMark({ canLoadOlder: false, rowCount: 4, origin: 400, footRoom: 0, following: false })).toBe(
+    false,
+  );
 });

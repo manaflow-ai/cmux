@@ -17,7 +17,7 @@ public protocol OnboardingServices: AnyObject {
     /// the Mac's password (LocalAuthentication). False when the person
     /// cancels or fails; nothing is read then.
     func authorizePasswordRead(reason: String) async -> Bool
-    /// Opens a URL with the system (System Settings panes).
+    /// Opens a URL with the system (System Settings panes), in front.
     func openExternal(_ url: URL)
     /// Import from Another Browser… (cx-d0d.65): the browser's export steps,
     /// then the files it exported, into `profile` (nil: the default profile).

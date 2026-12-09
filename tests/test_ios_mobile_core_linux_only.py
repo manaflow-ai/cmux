@@ -3,9 +3,8 @@
 
 mobile-core-linux runs CMUXMobileCore, CmuxMobilePairedMac and CmuxMobileShellModel on Linux for every event,
 including a focused dispatch (inputs.swift_package with inputs.test_filter). The Mac job mobile-core-package is
-gone; a full-ci PR still cross-checks the packages on macOS inside ios-simulator-build, which already holds a Mac,
-so the Darwin-only tests (CoreImage QR bitmaps, os.Logger) keep running there. Leo, 2026-11-25: "freeing up the
-Mac's from doing things that don't need Mac's asap".
+gone. A pull request, including one labeled full-ci, does not run ios-simulator-build. The feat-cmux-next
+push does. Leo, 2026-11-25: "freeing up the Mac's from doing things that don't need Mac's asap".
 """
 
 from __future__ import annotations

@@ -23,8 +23,6 @@ export const PUSH_WAIT_MS = 250;
 /// One dropped file or folder: its path on this Mac, and for a chat on another machine the host's
 /// token for putting it there.
 export type PushedItem = { path: string; folder: boolean; token?: string };
-/// The host's push: `local` when the chat runs on this Mac (its files link where they are).
-export type PushedDrop = { id?: string; local: boolean; items: PushedItem[] };
 
 type Held = { at: number; id?: string; local: boolean; items: (PushedItem & { taken?: boolean })[] };
 let held: Held[] = [];

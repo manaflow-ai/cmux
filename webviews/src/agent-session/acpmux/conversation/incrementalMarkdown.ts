@@ -4,6 +4,7 @@
 import { type MdBlock, parseMarkdown } from "./markdownModel";
 import { fenceStep } from "./fenceRule";
 import { safeTail } from "./safeTail";
+import { turnRenderCache } from "./turnRenderCache";
 
 export type KeyedBlock = { key: string; block: MdBlock };
 
@@ -23,6 +24,12 @@ const WHOLE_PARSES_CHARS = 2_000_000;
 const wholeParses = new Map<string, WholeParse>();
 let wholeChars = 0;
 const wholeKey = (source: string, messageAt: number | undefined) => `${messageAt ?? ""}\u0000${source}`;
+
+/// Tests: clear the in-memory finished-message parse cache to simulate a fresh page/relaunch.
+export function clearWholeParsesForTest(): void {
+  wholeParses.clear();
+  wholeChars = 0;
+}
 
 const LIST_START = /^(\s*)([-*+]|\d+[.)])\s+/;
 const DISPLAY_OPEN = /^\s*\\\[/;
@@ -95,9 +102,10 @@ export class IncrementalMarkdown {
     const fresh = this.source === "" && this.closedEnd === 0 && !streaming && source !== "";
     if (fresh) {
       const key = wholeKey(source, messageAt);
-      const known = wholeParses.get(key);
+      const known = wholeParses.get(key) ?? turnRenderCache.getMarkdownParse(source, messageAt);
       if (known) {
-        wholeParses.delete(key);
+        if (wholeParses.has(key)) wholeParses.delete(key);
+        else wholeChars += key.length;
         wholeParses.set(key, known);
         this.streaming = false;
         this.messageAt = messageAt;
@@ -132,13 +140,15 @@ export class IncrementalMarkdown {
     this.tail = this.parse(streaming ? safeTail(rest) : rest, this.closed.length);
     if (fresh) {
       const key = wholeKey(source, messageAt);
-      wholeParses.set(key, {
+      const parsed: WholeParse = {
         closed: this.closed,
         closedEnd: this.closedEnd,
         tail: this.tail,
         closedFences: this.closedFences,
         fenceOpen: this.fenceOpen,
-      });
+      };
+      wholeParses.set(key, parsed);
+      turnRenderCache.putMarkdownParse(source, messageAt, parsed);
       wholeChars += key.length;
       while (wholeParses.size > WHOLE_PARSES_CAP || (wholeChars > WHOLE_PARSES_CHARS && wholeParses.size > 1)) {
         const oldest = wholeParses.keys().next().value!;

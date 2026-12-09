@@ -2,13 +2,16 @@
 // (rows/holdKinds.ts): its rows come from the host's `chat.rows.*` sub. The stall check (direct.ts
 // `checkStall`) compares acpmux's next transcript record with the pane's `lastSeq`, which a hold
 // never moves, so while a turn wrote anything every quiet check, page show and slow send read as a
-// stalled stream and reconnected, rebuilding the whole chat (Leo, 2026-11-30: "this fucking thing keeps
-// bouncing fucking reloading the entire fucking stack ovf messages above keeps reloading keep
+// stalled stream and reconnected, rebuilding the whole chat (Leo, 2026-11-30: "this thing keeps
+// bouncing reloading the entire stack ovf messages above keeps reloading keep
 // re-rendering"). A v1 chat, which streams its records, still reconnects on a real stall.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
-import { resetChatRowsReceiver } from "./rows/receiver";
+import { importWithDom } from "../../../test/support/importWithDom";
+
+// Loaded with a document in place, since this file installs its DOM in beforeAll (import-order-lint).
+const { resetChatRowsReceiver } = await importWithDom(() => import("./rows/receiver"));
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;

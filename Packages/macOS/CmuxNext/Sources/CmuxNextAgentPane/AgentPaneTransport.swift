@@ -20,59 +20,7 @@ import CmuxPagePushBound
 ///   any size goes through.
 /// - Nothing here blocks the main thread: the socket's callbacks run on its own queue.
 @MainActor public final class AgentPaneTransport {
-    public nonisolated struct Limits: Sendable {
-        /// Past these, the page is a full queue behind: stream notifications are shed until it
-        /// catches up, then it gets one `_acpmux/lagged` and reads what it missed
-        /// (``AcpmuxPaneShedding``). Replies and requests still queue.
-        public var maximumQueuedFrames = 8192
-        public var maximumQueuedBytes = 32 << 20
-        /// The ceiling for what still queues past the bounds above (replies, requests, observed
-        /// notifications): only past it does the socket close with
-        /// ``AgentPaneTransportError/inboundOverflow``. Above the daemon's largest frame (31 MiB),
-        /// so one whole reply never ends a connection.
-        public var ceilingQueuedFrames = 32768
-        public var ceilingQueuedBytes = 128 << 20
-        public var maximumFramesPerFlush = 512
-        public var maximumBytesPerFlush = 4 << 20
-        /// One push while the page has a key or pointer event pending or just handled (its ack's
-        /// `inputPending`): small enough that the page's apply of it leaves the frame to the key.
-        public var inputFramesPerFlush = 64
-        public var inputBytesPerFlush = 64 << 10
-        /// What a held page (one that stopped draining, ``AgentPaneTransport/pageStalled``) holds of its
-        /// stream: past it, stream notifications are shed, and once the page acks again it reads what it
-        /// missed after one `_acpmux/lagged`. A pane nobody can see holds none of its chat's stream
-        /// (``AcpmuxPaneSocket/setHidden(_:)``).
-        public var hiddenQueuedFrames = 1024
-        public var hiddenQueuedBytes = 1 << 20
-        /// Longest wait for a page's ack of a push (``AgentPaneTransport/acked(connection:seq:inputPending:)``)
-        /// before the next push goes anyway: a page that never acks (an old page, a lost ack) is
-        /// paced as before, a push per quarter second at worst, until ``maximumUnackedBytes`` or
-        /// ``maximumUnackedPushes`` of pushes wait unacked.
-        public var ackDeadline: Duration = .milliseconds(250)
-        /// What the host pushes a page that does not ack before it stops pushing (``AgentPaneTransport/pageStalled``).
-        /// A page whose main thread is stuck reads none of its pushes: each one that went on the
-        /// deadline waited in its renderer, unread (Leo's NIGHTLY 9d514c685e48: a chat page spinning
-        /// in a script grew its renderer to 14 GB, 11 GB of it in PartitionAlloc). Past either bound
-        /// the socket holds the stream within ``hiddenQueuedBytes`` and sheds past it;
-        /// the page's next ack resumes the pushes, and it reads what it missed after one `_acpmux/lagged`.
-        public var maximumUnackedBytes = 8 << 20
-        public var maximumUnackedPushes = 240
-        public var maximumOutstandingSends = 8192
-        public var connectTimeout: TimeInterval = 10
-        public init() {}
-
-        /// The unacked bounds as the push ledger reads them.
-        var pushBounds: PagePushLedger.Bounds {
-            PagePushLedger.Bounds(maximumUnackedBytes: maximumUnackedBytes, maximumUnackedPushes: maximumUnackedPushes)
-        }
-
-        /// The queue bounds as the socket's held stream reads them (a held page: one that stopped draining).
-        var queueBounds: PageQueueBounds {
-            PageQueueBounds(maximumFrames: maximumQueuedFrames, maximumBytes: maximumQueuedBytes,
-                            heldFrames: hiddenQueuedFrames, heldBytes: hiddenQueuedBytes,
-                            ceilingFrames: ceilingQueuedFrames, ceilingBytes: ceilingQueuedBytes)
-        }
-    }
+    public typealias Limits = AgentPaneTransportLimits
 
     nonisolated static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.transport")
     public let limits: Limits
@@ -94,14 +42,14 @@ import CmuxPagePushBound
     }
     /// Whether nobody can see the pane (``pageSight``).
     public var pageUnseen: Bool { pageSight.unseen }
-
     /// What the page hears now: other chats' rows (``AcpmuxPaneSocket/setAsleep(_:)``) and its chat's stream
     /// (``AcpmuxPaneSocket/setHidden(_:)``). A frozen page hears neither: any push would thaw it.
     func syncSight() {
-        let frozen = beforePageWork != nil
-        socket?.setAsleep(frozen || pageSight.unseen)
-        socket?.setHidden(frozen || pageSight.hidden)
+        let frozen = beforePageWork != nil; let asleep = frozen || pageSight.unseen
+        socket?.setAsleep(asleep); socket?.setHidden(frozen || pageSight.hidden)
+        AcpmuxVisibilitySync.sync(remoteWire: remoteWire, sentFirst: sentFirst, socket: socket, asleep: asleep, lastNotified: &lastNotifiedAsleep)
     }
+    var lastNotifiedAsleep: Bool?
     /// Tests: runs on the main actor after a pass's frames were read off it and before the main
     /// actor decides the next one, where a reconnect can land. Nil in the app.
     var afterAnalyze: (@MainActor () async -> Void)?
@@ -197,9 +145,14 @@ import CmuxPagePushBound
     /// A Cloud chat's Sign in took the person's click (`_acpmux/agent_login/start`): it also opens
     /// that sign-in's page once (``takeSignInPage(_:)``), so Sign in is one click.
     var signInPageCredit = AgentPaneGestureCredit()
-    /// Home folders of the chat's machine the person chose by Use Home Folder (cx-1bhjj): only
-    /// these may be trusted or started in there. Never this Mac's roots (``addedRoots``).
+    /// Home folders the person chose on a remote machine (cx-1bhjj); never `addedRoots`.
     public internal(set) var remoteHomeChosen: Set<String> = []
+    public internal(set) var confirmedStartFolders: Set<String> = []
+    /// When this chat last sent a prompt (`session/prompt`, epoch ms): the person's Send, a queued message, Send
+    /// Prompt Again or an act-as-me send; messages from other agents arrive from the daemon and do not count. A
+    /// chat tab reports no agent status (`AgentRoster/lastPromptBySurface` is for terminals), so a file's
+    /// "Add to chat" reads this to find the chat a person messaged last (`ChatQuoteDelivery`).
+    public internal(set) var lastPromptSentMs: UInt64?
     /// How long a start's gesture waits for its first prompt (the start may take 75 s).
     static let startCreditLifetime: TimeInterval = 120
     /// Told when an allow went to another daemon run without the person's proof: that daemon
@@ -230,6 +183,9 @@ import CmuxPagePushBound
     /// The pane's cmux workspace key on this Mac's daemon, stamped on each local `session/new`
     /// (``AcpmuxPathPolicy/Scope/workspaceID``); nil for none or a workspace of another machine.
     public var workspaceID: @MainActor () -> String? = { nil }
+    /// The adopt the app seeded this pane with, when it names the terminal agent to end
+    /// (``AcpmuxPathPolicy/Scope/endsTerminal``): set when the page gets its handshake.
+    public var endsTerminal: AgentPaneAdopt?
     /// The user's home folder: never a root or a filled cwd unless the user added it
     /// (``addedRoots``), so an inherited or default `~` never opens the whole home folder.
     public var homeFolder: String? = NSHomeDirectory()
@@ -311,6 +267,10 @@ import CmuxPagePushBound
     /// Keeps the prompts acpmux has not acknowledged across the app's end (``AgentPanePromptJournal``).
     public var promptJournal: AgentPanePromptJournal? = AgentPanePromptJournal.shared
     var promptRelay: AgentPanePromptRelay?
+    /// What this chat's first prompt waits for before it goes to the agent, once (``AgentPaneSeedSource/firstPromptHold``):
+    /// a Cloud home chat's GitHub login, carried while the chat opened and painted, so the agent's first turn finds it.
+    /// Only `session/prompt` waits; the page's handshake, `session/new` and every other frame go at once.
+    public var firstPromptHold: (@MainActor @Sendable () async -> Void)?
 
     /// Pushes and flushes so far (tests and the bench read them).
     public private(set) var flushes = 0
@@ -480,7 +440,7 @@ import CmuxPagePushBound
         pickCredit.clear()
         signInPageCredit.clear()
         decisions.reset()
-        sentFirst = false
+        sentFirst = false; lastNotifiedAsleep = nil
         promptRelay = AgentPanePromptRelay(connection, journal: promptJournal)
         let ids = AcpmuxRequestIds(promptAccepted: promptRelay?.forget)
         requestIds = ids

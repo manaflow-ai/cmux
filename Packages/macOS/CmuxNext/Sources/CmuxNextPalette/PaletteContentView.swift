@@ -5,10 +5,10 @@ import CmuxNextSignposts
 import Observation
 import QuartzCore
 
-/// The palette surface: a Liquid Glass panel with the search bar, result
-/// list, and footer, plus the Actions menu floating above the footer. Pure
-/// AppKit. Renders from `PaletteModel` through Observation tracking and
-/// applies only what changed, so an idle palette does no work.
+/// The palette surface, Yab's field (yab-palette-spec.md): a Liquid Glass card with the search field, the result
+/// list and the foot, with no line between them, plus the Actions panel over the foot's pill. Pure AppKit. Renders
+/// from `PaletteModel` through Observation tracking and applies only what changed, so an idle palette does no work.
+/// Nothing moves: it opens and closes in one frame, as Yab's field does.
 final class PaletteContentView: NSView {
     let model: PaletteModel
     /// Called when Design tokens change the palette's size while it is open.
@@ -21,8 +21,6 @@ final class PaletteContentView: NSView {
     /// The panel's material: glass, or opaque under Reduce Transparency.
     let glass = Glass.makeOverlayPanel(cornerRadius: PaletteLayout.cornerRadius, tone: .neutralGlass(.transient))
     private let body = FlippedView()
-    private let topRule = NSView()
-    private let bottomRule = NSView()
     private let list = PaletteListView()
     /// The v2 rail left of the list (`PaletteV2Look.rail`), in the list's band.
     private let rail = PaletteRailView(frame: .zero)
@@ -31,7 +29,7 @@ final class PaletteContentView: NSView {
     /// Hosts the results and fades them out at the top or bottom while more
     /// are hidden there.
     private lazy var listHost = ScrollEdgeFadeView(scrollView: list)
-    private let emptyTitle = PaletteText.label(Typography.bodyEmphasized, tone: .secondary)
+    private let emptyTitle = PaletteText.label(PaletteLayout.rowFont, tone: .secondary)
     /// The page's line under the field (`PaletteModel.fieldHint`).
     private let fieldHint = PaletteText.label(Typography.caption, tone: .tertiary)
     private let footer = PaletteFooterView()
@@ -52,7 +50,7 @@ final class PaletteContentView: NSView {
     private var appliedSize = CGSize.zero
     private var appliedTextSizes = PaletteLayout.textSizes
     private var menuHeight: CGFloat = 0
-    private var actionsMenuFadingOut = false
+    private var actionsMenuFadingOut = false; private var actionsMenuGeneration = 0
 
     init(model: PaletteModel) {
         self.model = model
@@ -63,9 +61,8 @@ final class PaletteContentView: NSView {
         glass.contentView.addSubview(body)
         emptyTitle.stringValue = PaletteStrings.noResults
         emptyTitle.alignment = .center
-        [topRule, bottomRule].forEach { $0.wantsLayer = true }
         fieldHint.isHidden = true
-        [searchBar, fieldHint, topRule, listHost, emptyTitle, bottomRule, footer].forEach(body.addSubview)
+        [searchBar, fieldHint, listHost, emptyTitle, footer].forEach(body.addSubview)
         scopeBar.isHidden = true
         body.addSubview(scopeBar)
         rail.isHidden = true
@@ -116,6 +113,12 @@ final class PaletteContentView: NSView {
         searchBar.onEscChip = { model.closeFromEscChip() }
         scopeBar.onChoose = { model.chooseScopeSegment($0) }
         list.onHover = { model.hover($0) }
+        list.isCovered = { [weak self] point in
+            guard let self else { return false }
+            return [actionsMenuView, recorderView].contains { panel in
+                !panel.isHidden && panel.bounds.contains(panel.convert(point, from: nil))
+            }
+        }
         list.onPointerMove = { model.pointerMoved(over: $0) }
         list.onActivate = { model.activate(rowID: $0) }
         list.onMiddleClick = { model.closeRow(rowID: $0) }
@@ -210,7 +213,9 @@ final class PaletteContentView: NSView {
             actionsEnabled: model.selectedItem?.isEnabled == true,
             closeTitle: model.selectedItem.flatMap { $0.isEnabled ? $0.closeCommand?.title : nil },
             crumbs: model.pageCrumbs,
-            pill: previews
+            hints: model.prefixHintItems,
+            // The shortcut recorder takes the Actions panel's slot over the pill too.
+            menuOpen: menuState != nil || recorderState != nil
         )
         if fieldHint.stringValue != model.fieldHint ?? "" || fieldHint.isHidden != (model.fieldHint == nil) {
             fieldHint.stringValue = model.fieldHint ?? ""
@@ -255,7 +260,7 @@ final class PaletteContentView: NSView {
             if !actionsMenuView.isHidden, !actionsMenuFadingOut { animateActionsMenu(appearing: false) }
             return
         }
-        actionsMenuView.update(state, alternateID: model.selectedItem?.alternate?.id)
+        actionsMenuView.update(state, alternateID: model.selectedItem?.alternate?.id, closeID: model.selectedItem?.closeCommand?.id)
         menuHeight = PaletteActionsMenuView.height(for: state)
         // Fading out counts as hidden, so a reopen retargets the fade.
         let wasHidden = actionsMenuView.isHidden || actionsMenuFadingOut
@@ -285,8 +290,7 @@ final class PaletteContentView: NSView {
         fieldHint.frame = body.pixelAligned(NSRect(x: PaletteLayout.horizontalPadding, y: y,
                                                    width: width - 2 * PaletteLayout.horizontalPadding, height: fieldHintHeight))
         y += fieldHintHeight
-        topRule.frame = NSRect(x: 0, y: y, width: width, height: Metrics.dividerThickness)
-        y += Metrics.dividerThickness
+        // No line between the field and its rows, nor above the foot (Yab: "No line between the field and its rows").
         // [rail: railWidth][list: listWidth][preview]; with no rail and no preview the list is the whole width.
         let listFrame = NSRect(x: PaletteLayout.railWidth(model.experiments), y: y, width: PaletteLayout.listWidth, height: PaletteLayout.listHeight - fieldHintHeight)
         listHost.frame = listFrame
@@ -297,18 +301,18 @@ final class PaletteContentView: NSView {
         let emptyTop = listFrame.midY - titleHeight / 2
         emptyTitle.frame = body.pixelAligned(NSRect(x: listFrame.minX, y: emptyTop, width: listFrame.width, height: titleHeight))
         y += PaletteLayout.listHeight - fieldHintHeight
-        bottomRule.frame = NSRect(x: 0, y: y, width: width, height: Metrics.dividerThickness)
-        y += Metrics.dividerThickness
         footer.frame = NSRect(x: 0, y: y, width: width, height: PaletteLayout.footerHeight)
-        // The recorder floats over the top of the list, under the field.
-        let recorderWidth = min(PaletteLayout.width(model.experiments) - 2 * Metrics.space6, PaletteLayout.actionsMenuWidth * 1.5)
-        recorderView.frame = NSRect(x: glass.frame.midX - recorderWidth / 2, y: glass.frame.minY + PaletteLayout.searchHeight + Metrics.space4,
+        // The shortcut editor takes the Actions panel's place, over the foot at the bottom right (Lucas 2026-12-07: it
+        // opened in the middle of the card).
+        let recorderWidth = PaletteLayout.actionsMenuWidth
+        recorderView.frame = NSRect(x: glass.frame.maxX - recorderWidth - PaletteFooterView.pillTrailing,
+                                    y: glass.frame.maxY - PaletteLayout.footInset - recorderHeight,
                                     width: recorderWidth, height: recorderHeight)
+        // The Actions panel rises over the foot's pill: 8 from the card's right and bottom edges (the pill steps aside).
         let menuWidth = PaletteLayout.actionsMenuWidth
         actionsMenuView.frame = NSRect(
-            // The preview look anchors it above the footer pill's Actions, at the pill's right end.
-            x: glass.frame.maxX - menuWidth - (model.experiments.preview ? PaletteFooterView.pillTrailing : Metrics.space4),
-            y: glass.frame.minY + y - menuHeight - Metrics.space2,
+            x: glass.frame.maxX - menuWidth - PaletteFooterView.pillTrailing,
+            y: glass.frame.maxY - PaletteLayout.footInset - menuHeight,
             width: menuWidth,
             height: menuHeight
         )
@@ -330,8 +334,6 @@ final class PaletteContentView: NSView {
     private func applyColors() {
         performWithTheme {
             glass.applyTheme()
-            topRule.layer?.backgroundColor = Palette.separator.cgColor
-            bottomRule.layer?.backgroundColor = Palette.separator.cgColor
             // The one popup elevation (POLISH: subtle shadows): its own, darker and wider, made the
             // palette heavier than every other popup.
             stage.shadow = PopupStyle.elevation2.shadow()
@@ -347,36 +349,28 @@ final class PaletteContentView: NSView {
         }
     }
 
-    // MARK: Animation
+    // MARK: Showing
 
-    /// Opens with a fade and an `appear` spring from
-    /// `Motion.panelOpenScale` about the panel's center. Reopening while the
-    /// close still runs continues from what is on screen instead of
-    /// restarting from zero.
+    /// Shows the panel in the next frame, whole: no fade and no scale (Yab's field opens with no motion; its fade was
+    /// removed as slowness). A close that is still drawing ends.
     func animateIn() {
         guard let layer else { return }
         layoutSubtreeIfNeeded()
-        let closing = layer.animation(forKey: "opacity") != nil
-        Motion.overlays.set(layer, "opacity", to: Float(1), fade: .fadeIn, from: closing ? nil : Float(0))
-        Motion.overlays.set(layer, "sublayerTransform", to: NSValue(caTransform3D: CATransform3DIdentity), spring: .appear,
-                   from: closing ? nil : NSValue(caTransform3D: panelScale(Motion.panelOpenScale)))
-    }
-
-    /// Closes faster than it opened: a `fadeOut` with a slight shrink to
-    /// `Motion.panelCloseScale` about the center; calls `completion` when done.
-    func animateOut(completion: @escaping @MainActor () -> Void) {
-        guard let layer else {
-            completion()
-            return
-        }
+        resetAnimations()
         CATransaction.begin()
-        CATransaction.setMainCompletion(completion)
-        Motion.overlays.set(layer, "opacity", to: Float(0), fade: .fadeOut)
-        Motion.overlays.set(layer, "sublayerTransform", to: NSValue(caTransform3D: panelScale(Motion.panelCloseScale)), movementFade: .fadeOut)
+        CATransaction.setDisableActions(true)
+        layer.opacity = 1
+        layer.sublayerTransform = CATransform3DIdentity
         CATransaction.commit()
     }
 
-    /// Clears finished close animations so the next open starts clean.
+    /// Closes in one frame, then calls `completion`.
+    func animateOut(completion: @escaping @MainActor () -> Void) {
+        resetAnimations()
+        completion()
+    }
+
+    /// Clears animations so the next open starts clean.
     func resetAnimations() {
         layer?.removeAnimation(forKey: "opacity")
         layer?.removeAnimation(forKey: "sublayerTransform")
@@ -396,28 +390,27 @@ final class PaletteContentView: NSView {
     }
 
     /// Shows or hides the Cmd-K Actions menu. The palette itself keeps its
-    /// deliberate entrance motion, but this nested menu opens in one frame;
-    /// closing may still fade and shrink toward `Motion.panelCloseScale`.
+    /// deliberate entrance motion, while this nested menu opens in one frame
+    /// and fades out at full size (opacity only, no scale).
     func animateActionsMenu(appearing: Bool) {
+        actionsMenuGeneration += 1; let gen = actionsMenuGeneration
         let view = actionsMenuView
         if appearing {
             actionsMenuFadingOut = false
             view.isHidden = false
-            view.layer?.removeAnimation(forKey: "sublayerTransform")
-            view.layer?.removeAnimation(forKey: "opacity")
-            view.layer?.sublayerTransform = CATransform3DIdentity
+            Motion.overlays.transaction(nil) {
+                view.layer?.removeAnimation(forKey: "sublayerTransform"); view.layer?.removeAnimation(forKey: "opacity")
+                view.layer?.sublayerTransform = CATransform3DIdentity
+            }
             view.alphaValue = 1
             return
         }
-
         actionsMenuFadingOut = true
-        if let layer = view.layer {
-            Motion.overlays.set(layer, "sublayerTransform", to: NSValue(caTransform3D: view.scaled(Motion.panelCloseScale)), movementFade: .fadeOut)
-        }
+        Motion.overlays.transaction(nil) { view.layer?.removeAnimation(forKey: "sublayerTransform"); view.layer?.sublayerTransform = CATransform3DIdentity }
         Motion.overlays.animate(.fadeOut, in: view, { view.animator().alphaValue = 0 }, completion: { [weak self] in
-            guard let self, self.actionsMenuFadingOut, !appearing else { return }
+            guard let self, self.actionsMenuGeneration == gen, self.actionsMenuFadingOut else { return }
             self.actionsMenuFadingOut = false
-            view.isHidden = true
+            self.actionsMenuView.isHidden = true
         })
     }
 }

@@ -1,7 +1,7 @@
 //! A prompt to a watched Claude Code or Codex chat whose app still runs it, delivered into that
 //! app's session (`claude_peers.rs`, `codex_desktop.rs`) instead of refused as `watch.read_only`.
 //!
-//! With `agents.desktopBridge.enabled`, `prompt_with` hands a watched bridged chat's prompt here.
+//! `prompt_with` hands a listed chat's prompt here (`desktop_bridge.rs` says which take one).
 //! When the conversation's own Claude Code is registered and live, the prompt goes to its inbox
 //! as a message with a fresh `uuid`, and is accepted at once. The app runs it as a turn and writes
 //! it to the transcript with that uuid; the watch (`watch.rs`) shows that line as this prompt,
@@ -455,9 +455,10 @@ impl Hub {
         let acpmux_home = crate::config::home();
         let chat_id = session.id.clone();
         tokio::task::spawn_blocking(move || -> Result<Target, Option<Unreached>> {
-            // A chat its session registered is bridged whatever the setting says: the session
-            // asked for it from its own shell (`register.rs`).
-            if !registered && !crate::claude_peers::enabled() {
+            // A registered chat is bridged whatever the settings say (`register.rs`). Any other
+            // only while listed: Codex by its queue, Claude by `by_setting` (the peer key, as a
+            // Claude CLI session's own `SendMessage` opens it).
+            if !registered && !crate::claude_peers::listing_enabled() {
                 return Err(None);
             }
             // A chat nobody registered: the app's own record must name an entrypoint (Claude
@@ -475,7 +476,7 @@ impl Hub {
                 return Ok(Target::Codex { home: homes.codex, thread });
             }
             let by_setting = |p: &crate::claude_peers::Peer| {
-                crate::claude_peers::enabled()
+                crate::claude_peers::delivers()
                     && p.entrypoint.as_ref().is_some_and(|e| listed.contains(e))
             };
             if registered {

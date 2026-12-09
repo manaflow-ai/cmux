@@ -21,8 +21,11 @@ const rows: AcpmuxRow[] = [
   summary(5, { durationMs: 74_000, toolCount: 6 }),
 ];
 const before = chat([...rows, row("notice", 0, { text: "Forking…" })], { title: "Release asset step" });
-const pending = (seconds: number) =>
-  chat(rows, { title: "Release asset step", forkPending: { since: Date.now() - seconds * 1000 } });
+const pending = (seconds: number, switching = false) =>
+  chat(rows, {
+    title: "Release asset step",
+    forkPending: { since: Date.now() - seconds * 1000, ...(switching ? { switching: true as const } : {}) },
+  });
 
 const hasPendingLine: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.document.querySelector("[data-fork-pending]"));
@@ -70,6 +73,11 @@ export default agentPaneEntry({
       snapshot: pending(7),
       play: hasPendingLine,
       note: "Picked, past 2 s: the line counts how long the fork has taken.",
+    },
+    switching: {
+      snapshot: pending(0, true),
+      play: hasPendingLine,
+      note: "A model switch: the line names it a switch, not a fork. With a held pick it names the model.",
     },
     pill: {
       snapshot: pending(0),

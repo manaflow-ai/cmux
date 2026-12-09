@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures (prompts, subagent tasks and replies), not shipped UI.
 // Four background agents at once, each in its own state, in the running tray (SubagentTray.tsx,
 // AgentLine.tsx). Leo, 2026-11-03, watching Claude Code Desktop run background agents in parallel:
-// "yo wtf i want this kind of feature in cmux-next too", then, on keeping them out of the
+// "yo i want this kind of feature in cmux-next too", then, on keeping them out of the
 // transcript: "Tray only, richer". Each running line says its title, its state (one that stopped to
 // wait on background work of its own says so), its time and what it did last; the agents that ended
 // leave their quiet line in the transcript. The `?mock` daemon's `mock-parallel-agents` chat

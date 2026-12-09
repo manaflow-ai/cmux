@@ -44,7 +44,7 @@ extension DaemonConnection {
         var options = options
         if identity?.supports(DaemonCapability.terminalReap.rawValue) != true { options.keep = nil }
         options.drop(callerTerminal: !supportsPlacementEnv, clientKeys: identity?.supports(DaemonCapability.splitClientKeys.rawValue) != true,
-                     clientSplitID: identity?.supports(DaemonCapability.splitClientSplitID.rawValue) != true)
+                     clientSplitID: identity?.supports(DaemonCapability.splitClientSplitID.rawValue) != true, splitSizingPolicy: identity?.supports(DaemonCapability.splitSizingPolicy.rawValue) != true)
         return options
     }
 
@@ -93,6 +93,18 @@ extension DaemonConnection {
             return SurfaceCreated(surface: moved.surface ?? surface, terminalID: created.terminalID,
                                   terminalIncarnation: created.terminalIncarnation)
         }
+    }
+
+    /// New terminal tab at the end of `pane` whose program is `argv`, not a shell: `create-terminal`, the one
+    /// command that runs an argv (`new-tab` takes none), which lands in `workspace`'s active pane, then a move when
+    /// that is another pane. Nothing is typed, so the terminal shows only the program's own output, starts named
+    /// `name`, and ends when the program does.
+    public func newTab(running argv: [String], name: String?, in pane: PaneID, workspace: WorkspaceKey, cwd: String? = nil,
+                       size: CellSize? = nil) async throws -> SurfaceCreated {
+        let created = try await createTerminal(in: workspace, cwd: cwd, argv: argv, name: name, size: size)
+        guard let surface = created.surface else { throw DaemonError.malformedResponse("create-terminal returned no surface") }
+        if created.pane != pane { _ = try await moveTab(surface, to: pane, index: Self.appendIndex) }
+        return SurfaceCreated(surface: surface, terminalID: created.terminalID, terminalIncarnation: created.terminalIncarnation)
     }
 
     /// `move-tab` index meaning "after the last tab" (the daemon clamps).

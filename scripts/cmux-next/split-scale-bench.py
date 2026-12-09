@@ -87,6 +87,7 @@ import tarfile
 import tempfile
 import time
 import uuid
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -153,7 +154,7 @@ parser.add_argument("--move-shapes", default=",".join(MOVE_SHAPES), help="rows o
 parser.add_argument("--gate", action="store_true", help="exit 1 when a move fails its verdict (--moves)")
 parser.add_argument("--app-env", action="append", default=[], metavar="NAME=VALUE",
                     help="an env var for the launched app, repeatable: an A/B of an app switch on one bench build "
-                         "(CMUX_CEF_RESIZE_FENCE=0); the report's app_env lists them")
+                         "(CMUX_CEF_RESIZE_FENCE=1: the resize fence, off by default); the report's app_env lists them")
 parser.add_argument("--motion-kind", action="append", default=[], metavar="NAME=on|off",
                     help="a DesignSettings switch set after launch through debug.motion kind, repeatable: an A/B of a "
                          "default-off setting on one bench build (sideSlidePageHold=on); the report's motion_kind lists them")
@@ -161,7 +162,7 @@ parser.add_argument("--diag-arm", action="append", default=[], metavar="NAME[@CE
                     help="a diagnostic arm, repeatable: after the matrix, the app relaunches with these env vars (and once "
                          "with none, the `control` arm) and measures --diag-cell's --diag-transitions only. Its rows go "
                          "to the report's `diagnostic_arms`, never to cells, verdicts, flatness or worst, so no score "
-                         "reads them (instant-splits: CMUX_CEF_RESIZE_FENCE=0 on the browser close stall). NAME@CELL/T,T measures "
+                         "reads them (instant-splits: CMUX_CEF_RESIZE_FENCE=1 against the default, off, on the browser close stall). NAME@CELL/T,T measures "
                          "that cell's transitions instead (each such scope gets its own `control@CELL` arm), e.g. "
                          "keepattached@s9-browser-w30/divider_drag:CMUX_CEF_DRAG_KEEP_ATTACHED=1")
 parser.add_argument("--diag-cell", default="s9-browser-w10", help="the one cell the diagnostic arms measure")
@@ -527,6 +528,12 @@ def background(run, count, measured):
     cell is measured. Home can't be closed and the topology carries no home flag, so a workspace whose close is
     refused is remembered as Home and left out of the count (it stays idle, as a user's Home does)."""
     stress = run.stress
+    if count > 1 and not hasattr(run, "home_workspaces"):
+        # This app's first cell: Home is learnt only from a refused close, and a cell that only adds workspaces never
+        # closes one, so Home would count as a background workspace with no pane (pane None; newSurface on `pane:None`
+        # is refused). The matrix's first cells are w1 and close down first; a diagnostic arm's fresh app starts at its
+        # own cell (s9-browser-w10's three arms in nightly a4a8e83e, step 15520823). Close down to one first, the same.
+        background(run, 1, measured)
     busy = getattr(run, "busy_workspaces", set())
     home = getattr(run, "home_workspaces", set())
     run.home_workspaces = home

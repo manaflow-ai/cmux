@@ -50,7 +50,7 @@ export function TooltipProvider({ children }: { children: ReactNode }) {
  * card taller than the room on both sides stays on the roomier one and scrolls (desktop.css
  * --available-height). Base UI's default falls back to the anchor's side when neither fits
  * (`fallbackAxisSide: "end"`), which drew a tall facts card on the row it describes (Leo,
- * 2026-11-22: "and more bullshit somehow happened here"; test/hover-card-cover.test.ts).
+ * 2026-11-22: "and more nonsense somehow happened here"; test/hover-card-cover.test.ts).
  */
 const CARD_COLLISION = { side: "flip", align: "shift", fallbackAxisSide: "none" } as const;
 

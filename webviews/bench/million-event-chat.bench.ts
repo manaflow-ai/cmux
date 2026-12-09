@@ -13,6 +13,7 @@
 //               after a full collection; the fixture's own records are held before and so are not counted).
 // It reads only the client, not React's render of its rows. Prints PERF_ROW lines (million_event_chat.*).
 //   bun bench/million-event-chat.bench.ts [events=1000000] [pages=20]
+// REVISIT=1 then switches to another chat and back and pages the same history again; DAEMON_MS=N delays each reply.
 // MODE=window instead scrolls a chat of N pages from its bottom to its top and back (`windowBench` below).
 /// <reference types="bun" />
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
@@ -23,6 +24,9 @@ const PAGES = Number(process.argv[3] ?? 20);
 const SHAPE = process.env.SHAPE === "short" ? "short" : "long";
 const PER_TURN = SHAPE === "short" ? 4 : Number(process.env.PER_TURN ?? 1000);
 const CHAT = "0190a000-0000-7000-8000-00000000f1e7";
+const OTHER = "0190a000-0000-7000-8000-00000000f1e8";
+/// DAEMON_MS: each reply's delay, a far machine's round trip (default 0, a local daemon).
+const DAEMON_MS = Number(process.env.DAEMON_MS ?? 0);
 const START = Date.UTC(2026, 10, 1, 9, 0, 0);
 type Rec = { sessionId: string; seq: number; at: number; dir: string; kind: string; msg: Record<string, unknown> };
 const update = (u: Record<string, unknown>) => ({ method: "session/update", params: { update: u } });
@@ -68,6 +72,8 @@ function fixture(): { history: Rec[]; turns: number } {
   return { history, turns: turn };
 }
 
+/// A prompt-index entry's reply head (hub/paging.rs REPLY_HEAD_CHARS), as long as a real reply's.
+const REPLY_HEAD = "r".repeat(600);
 const recordBytes = (e: Rec) => JSON.stringify(e.msg).length + e.kind.length + 120;
 /// hub/paging.rs events_page: the newest records before `beforeSeq` (oldest first), at most `limit`, ending before
 /// their bytes pass `maxBytes`, always at least one. Reads back from `beforeSeq` only, as the daemon's index does.
@@ -101,23 +107,43 @@ function daemon(history: Rec[], turns: number) {
     updatedAt: START + lastSeq * 50,
     lastSeq,
   };
+  // REVISIT=1: a second, empty chat to switch to and back.
+  const other = { ...session, sessionId: OTHER, title: "another chat", turnCount: 0, lastSeq: 0 };
   let olderReads = 0;
+  let indexReads = 0;
+  let indexBytes = 0;
   const answer = (method: string, params: any) => {
     switch (method) {
       case "initialize":
         return { protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [] } } };
       case "_acpmux/watch":
-        return { sessions: [session] };
+        return { sessions: [session, other] };
       case "_acpmux/attach":
+        if (params?.sessionId === OTHER) return { session: other, events: [], hasMore: false, lastSeq: 0 };
         return { session, ...newestPage(history, lastSeq + 1, params?.limit ?? 2000, params?.maxBytes) };
       case "_acpmux/events": {
+        if (params?.sessionId === OTHER) return { events: [], hasMore: false, lastSeq: 0 };
         const before = params?.beforeSeq ?? Infinity;
-        if (params?.promptIndex === true)
-          return {
-            events: prompts.filter((e) => e.seq < before).map((e) => ({ ...e, msg: { text: e.msg.text } })),
-            hasMore: false,
-            lastSeq,
-          };
+        // hub/paging.rs prompt_index: the newest prompts before `beforeSeq`, oldest first, each with its reply's
+        // head (REPLY_HEAD 600 chars), at most `limit`, cut at `maxBytes` (256 KiB from the pane), `hasMore` past it.
+        if (params?.promptIndex === true) {
+          indexReads++;
+          const limit = params?.limit ?? 5000;
+          const maxBytes = pageBytes(params?.maxBytes);
+          const out: Rec[] = [];
+          let bytes = 0;
+          let at = prompts.length - 1;
+          while (at >= 0 && prompts[at]!.seq >= before) at--;
+          for (; at >= 0 && out.length < limit; at--) {
+            const e = prompts[at]!;
+            const entry = { ...e, msg: { text: e.msg.text, reply: REPLY_HEAD } };
+            bytes += recordBytes(entry);
+            if (out.length > 0 && bytes > maxBytes) break;
+            out.push(entry);
+          }
+          indexBytes += Math.min(bytes, maxBytes);
+          return { events: out.reverse(), hasMore: at >= 0, lastSeq };
+        }
         const kinds: unknown = params?.kinds;
         if (Array.isArray(kinds) && !kinds.includes("transcript")) {
           const limit = params?.limit ?? 5000;
@@ -144,14 +170,14 @@ function daemon(history: Rec[], turns: number) {
           id: message.id,
           result: answer(message.method, message.params),
         });
-        setTimeout(() => socket.onmessage?.({ data: reply }), 0);
+        setTimeout(() => socket.onmessage?.({ data: reply }), DAEMON_MS);
       },
       close() {},
     };
     setTimeout(() => socket.onopen?.(), 0);
     return socket as WebSocket;
   };
-  return { open, olderReads: () => olderReads };
+  return { open, olderReads: () => olderReads, indexReads: () => indexReads, indexBytes: () => indexBytes };
 }
 
 const turnOf = (rows: any[]) => {
@@ -413,7 +439,16 @@ const client = await AcpmuxDirectClient.connect(
 );
 for (let i = 0; i < 2000 && !latestAt; i++) await settle();
 const openMs = (latestAt || performance.now()) - t0;
-for (let i = 0; i < 20; i++) await settle();
+// The reads the open starts after its first paint (the prompt index), until they stop.
+const quietFrom = performance.now();
+for (let i = 0, last = -1, still = 0; i < 20_000 && still < 200; i++) {
+  await settle();
+  still = fake.indexReads() === last ? still + 1 : 0;
+  last = fake.indexReads();
+}
+const openIndexReads = fake.indexReads();
+const openIndexKB = fake.indexBytes() / 1024;
+const quietMs = performance.now() - quietFrom;
 const openHeap = heapMB() - base;
 const pages: number[] = [];
 let moved = 0;
@@ -426,14 +461,55 @@ for (let page = 0; page < PAGES && snapshot.canLoadOlder; page++) {
   if ((snapshot.historyFrom ?? Infinity) < from) moved++;
 }
 const pagesHeap = heapMB() - base;
+// REVISIT=1 (ask-387e53c78e, Leo: "we should be able to access things quickly since they're saved on disk"): switch
+// to another chat and back, then page the same older history again. Prints the second pass's page times and how
+// many of its pages went to the daemon.
+if (process.env.REVISIT === "1") {
+  await client.select(OTHER);
+  for (let i = 0; i < 200; i++) await settle();
+  await client.select(CHAT);
+  for (let i = 0; i < 2000 && !JSON.stringify(snapshot.rows?.slice(-3) ?? []).includes(latest); i++) await settle();
+  for (let i = 0; i < 400; i++) await settle();
+  console.log(
+    `revisit: back on the chat holding from seq ${snapshot.historyFrom}, oldest turn ${turnOf(snapshot.rows)}`,
+  );
+  const readsBefore = fake.olderReads();
+  const again: number[] = [];
+  for (let page = 0; page < PAGES && snapshot.canLoadOlder; page++) {
+    const from = snapshot.historyFrom ?? Infinity;
+    const start = performance.now();
+    await client.loadOlder();
+    for (let i = 0; i < 200 && (snapshot.historyFrom ?? Infinity) >= from && snapshot.canLoadOlder; i++) await settle();
+    again.push(performance.now() - start);
+  }
+  const reads = fake.olderReads() - readsBefore;
+  console.log(
+    `million-event-chat revisit: older page p50 ${pct(again, 0.5).toFixed(1)} ms, p95 ${pct(again, 0.95).toFixed(1)} ms ` +
+      `(n=${again.length}, ${reads} daemon reads; first pass p50 ${pct(pages, 0.5).toFixed(1)} ms, p95 ${pct(pages, 0.95).toFixed(1)} ms)`,
+  );
+  perfRow({ name: `million_event_chat.${SHAPE}.revisit_daemon_reads`, p50: reads, p95: reads, unit: "reads" });
+  perfRow({
+    name: `million_event_chat.${SHAPE}.revisit_older_page_ms`,
+    p50: pct(again, 0.5),
+    p95: pct(again, 0.95),
+    unit: "ms",
+  });
+}
 client.close();
 console.log(
   `million-event-chat: ${history.length} events, ${turns} turns (${SHAPE}, ${PER_TURN} a turn); open ${openMs.toFixed(0)} ms` +
     `${latestAt ? "" : " (newest answer never shown)"}; older page p50 ${pct(pages, 0.5).toFixed(0)} ms, p95 ` +
     `${pct(pages, 0.95).toFixed(0)} ms (n=${pages.length}, ${moved} moved history, ${fake.olderReads()} reads, oldest ` +
     `turn held ${turnOf(snapshot.rows)}); heap +${openHeap.toFixed(1)} MB after the open, +${pagesHeap.toFixed(1)} MB after ` +
-    `the pages; ${snapshot.rows?.length ?? 0} rows`,
+    `the pages; ${snapshot.rows?.length ?? 0} rows; prompt index at open: ${openIndexReads} reads, ` +
+    `${openIndexKB.toFixed(0)} KB, ${quietMs.toFixed(0)} ms to quiet`,
 );
+perfRow({
+  name: `million_event_chat.${SHAPE}.open_index_reads`,
+  p50: openIndexReads,
+  p95: openIndexReads,
+  unit: "reads",
+});
 // A row only for what was measured: no open row when the newest answer never showed, no page row with no page.
 // The heap is over a baseline after a full collection, so it can read a little under 0: clamped.
 if (latestAt) perfRow({ name: `million_event_chat.${SHAPE}.open`, p50: openMs, p95: openMs, unit: "ms" });

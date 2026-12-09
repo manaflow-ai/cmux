@@ -34,6 +34,9 @@
     {"case": "frontendBrowserTabProfile", "wire": "frontend-browser-tab-profile-v1", "tier": "optional", "doc": [
       "`profile_id` on `update-frontend-browser-tab`: the tab moves to another browser profile in place."
     ]},
+    {"case": "frontendBrowserTabEngine", "wire": "frontend-browser-tab-engine-v1", "tier": "optional", "doc": [
+      "`engine` on `update-frontend-browser-tab`: the tab moves to the other engine in place."
+    ]},
     {"case": "tabDrag", "wire": "tab-drag-v1", "tier": "optional"},
     {"case": "sharedSizing", "wire": "shared-sizing-v1", "tier": "optional", "doc": [
       "`set-size-counts` (protocol 12): a hidden view keeps its lease and stops counting toward",
@@ -321,6 +324,11 @@
     {"case": "tabColumnClientPane", "wire": "tab-column-client-pane-v1", "tier": "optional", "doc": [
       "`move-tab-to-column` `pane_id`: the new column's pane takes the",
       "client-minted public id, so the dock shows in the input's turn."
+    ]},
+    {"case": "tabSplitClientPane", "wire": "tab-split-client-pane-v1", "tier": "optional", "doc": [
+      "`move-tab-to-split` `pane_id`: the new pane takes the client-minted",
+      "public id, so Move Tab to New Split shows its pane in the input's",
+      "turn. Without it the split shows at the daemon's reply."
     ]},
     {"case": "tabRestart", "wire": "tab-restart-v1", "tier": "optional", "doc": [
       "`restart-tab`: a terminal tab whose shell ended restarts under the",
@@ -816,6 +824,23 @@
     {"case": "workspaceOpenURL", "wire": "workspace-open-url-v1", "tier": "optional", "doc": [
       "`workspace.open_url` with a workspace selector: a hover card port row opens its port in that",
       "workspace (WorkspaceOpenURLClient); a daemon without it gets the usual refusal."
+    ]},
+    {"case": "splitSizingPolicy", "wire": "split-sizing-policy-v1", "tier": "optional", "doc": [
+      "`sizing` (`even` | `halve`) on split creation commands: the daemon equalizes same-axis split",
+      "chains atomically inside the split commit so no follow-up resize RPC can race."
+    ]},
+    {"case": "closeSizingPolicy", "wire": "close-sizing-policy-v1", "tier": "optional", "doc": [
+      "`close_sizing: {even, fit_columns}` on close commands: the daemon applies post-close",
+      "equalization atomically inside the close commit after pre-close history capture."
+    ]},
+    {"case": "layoutRevisionFence", "wire": "layout-revision-fence-v1", "tier": "optional", "doc": [
+      "Screens report monotonic `layout_revision`, and layout size writes accept",
+      "`expected_layout_revision`, rejecting stale writes with `stale-layout-revision`."
+    ]},
+    {"case": "daemonTakeover", "wire": "daemon-takeover-v1", "tier": "optional", "doc": [
+      "`server ensure --take-over-from PID:GENERATION`: a new bundled owner takes the running owner's",
+      "listener and session warm (RFD 0082 path 4), so a version handoff loses no output",
+      "(DaemonVersionHandoff.takeOverCapability); an owner without it is stopped and restarted."
     ]}
   ]
 }

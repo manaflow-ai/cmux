@@ -76,16 +76,21 @@ public nonisolated struct CEFTrackerStats: Equatable, Sendable {
         resizeFenceReplySeconds += max(0, seconds)
         if seconds > Self.lateFenceReplySeconds { resizeFenceRepliesLate += 1 }
     }
-    /// Pane commits a page drew ahead for with no fence (``CEFCommitPageWait``), by how each wait ended: the page
-    /// answered that it laid out at the new size, the wait reached its bound first, or the page hid or left.
+    /// Pane commits a page drew ahead for with no fence (``CEFCommitPageWait``; no commit waits for it), by how its
+    /// layout went: it answered that it laid out at the new size, it had not by the bound, or it hid or left.
     public var commitWaitsAnswered = 0
     public var commitWaitsAtBound = 0
     public var commitWaitsLeft = 0
-    /// Page answers of those waits (``CEFCommitLayoutWait/laidOut``) that came after the wait reported at its bound,
-    /// evaluations that failed, and the seconds from each wait's start to the answer that ended it, summed.
+    /// Page answers of those (``CEFCommitLayoutWait/laidOut``) that came after the bound, evaluations that failed, and
+    /// the seconds from each page's resize to its answer, summed.
     public var commitAnswersLate = 0
     public var commitAnswersFailed = 0
     public var commitAnswerSeconds = 0.0
+    /// In-tree pages (fork API 39, ``CEFInTreeHosting``): pages the fork put into the tree, and requests it refused.
+    public var inTreeAttaches = 0
+    public var inTreeRefused = 0
+    /// Window page-update fan-outs an in-tree page skipped (``CEFHostView/pagesNeedUpdate(force:geometryOnly:)``).
+    public var inTreeGeometrySkips = 0
 
     public init() {}
 
@@ -117,7 +122,9 @@ public nonisolated struct CEFTrackerStats: Equatable, Sendable {
          "fence_reply_ms": resizeFenceReplySeconds * 1_000, "fence_reply_late": Double(resizeFenceRepliesLate),
          "commit_answered": Double(commitWaitsAnswered), "commit_at_bound": Double(commitWaitsAtBound),
          "commit_left": Double(commitWaitsLeft), "commit_answer_late": Double(commitAnswersLate),
-         "commit_answer_failed": Double(commitAnswersFailed), "commit_answer_ms": commitAnswerSeconds * 1_000]
+         "commit_answer_failed": Double(commitAnswersFailed), "commit_answer_ms": commitAnswerSeconds * 1_000,
+         "in_tree_attaches": Double(inTreeAttaches), "in_tree_refused": Double(inTreeRefused),
+         "in_tree_geometry_skips": Double(inTreeGeometrySkips)]
     }
 
     /// Monotonic seconds for timing a read.

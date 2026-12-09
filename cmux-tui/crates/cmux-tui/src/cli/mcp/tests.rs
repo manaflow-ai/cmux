@@ -1097,6 +1097,39 @@ fn json_rpc_lifecycle_and_errors() {
     assert_eq!(lines[1]["error"]["code"], -32700);
 }
 
+#[test]
+fn stdio_message_size_limit_matches_in_both_modes() {
+    let ping = b"{\"jsonrpc\":\"2.0\",\"id\":\"p\",\"method\":\"ping\"}\n";
+    let mut input = vec![b' '; super::MAX_MESSAGE_BYTES - ping.len()];
+    input.extend_from_slice(ping);
+    input.extend(std::iter::repeat_n(b' ', super::MAX_MESSAGE_BYTES));
+    input.push(b'\n');
+    input.extend_from_slice(ping);
+
+    for enabled in [true, false] {
+        let buffer = SharedBuffer::default();
+        let output = watch::Output::new(buffer.clone());
+        let status = if enabled {
+            Server::new(Fake::with_actions(), None).run(input.as_slice(), &output)
+        } else {
+            off::Off::new("disabled".into()).run(input.as_slice(), &output)
+        };
+        assert_eq!(status, 1);
+        let lines = buffer.text();
+        let replies = lines
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            replies,
+            [
+                json!({"jsonrpc": "2.0", "id": "p", "result": {}}),
+                json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "message exceeds 8 MiB"}}),
+            ]
+        );
+    }
+}
+
 /// A writer whose bytes a test reads back.
 #[derive(Clone, Default)]
 struct SharedBuffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);

@@ -4,8 +4,8 @@ import CmuxNextDaemon
 import Testing
 
 /// The floating Computer Use preview (`computerUse.floatingPreview`, prototype). User 2026-11-22:
-/// "WHERE IS THE FUCKING PREVIEW OF THE FUCKING RUNNING SITUATION AND THE ABILITY TO DRAG IT AROUND AND
-/// FUCKING HIDE IT"; its constraint: "you're foregrounding shit", so the panel never takes focus.
+/// "Where is the preview of the running situation and the ability to drag it around and
+/// HIDE IT"; its constraint: "you're foregrounding stuff", so the panel never takes focus.
 @MainActor
 struct ComputerUseFloatingPreviewTests {
     static func line(_ session: String, done: Bool? = false) -> CmuxNextDaemon.JSONValue {

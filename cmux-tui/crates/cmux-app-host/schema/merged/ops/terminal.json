@@ -64,7 +64,7 @@
     "terminal.output_read": {
       "source": "local",
       "class": "read",
-      "digest": "b9749e9d3339f63b"
+      "digest": "6ddb2d7b8dcf1881"
     },
     "terminal.process.get": {
       "source": "local",

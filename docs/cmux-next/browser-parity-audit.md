@@ -1,6 +1,6 @@
 # Browser parity audit
 
-Leo: "we also want to be able to properly motherfucking run in a browser. we already have urls. we already have deeplinks. lets go."
+Leo: "we also want to be able to properly run in a browser. we already have urls. we already have deeplinks. lets go."
 
 Step 3 of the browser work. Source baseline: `a324f0b733f9d0594a2048a49c5836891c7a29eb`,
 2026-11-21. This inventory distinguishes a web renderer from a working browser client.
@@ -35,7 +35,7 @@ were collected, not that desktop parity passed.
 | Remote desktop and native application views | Existing remote desktop stack | Browser decoding, input ownership, resize and reconnect need end-to-end evidence. View-only capture is not input parity. |
 | Settings and keybindings | `pages/settings`, `pages/keybindings`; `pages/shared/pageClient.ts` | `createPageClient` requires the host reply handler; Settings falls back to `createMockClient` when it is absent. Prove a setting write and readback on the target, including subscription updates; rendering a switch proves neither. |
 | Diff, source editor, markdown and files | `pages/diff`, `pages/editor`, `pages/markdown`, `pages/files`; `dev-server/plugins.ts` | Development-only plugins implement local file operations. Production needs authorized host ops/assets, readback after save, readonly refusal, diff navigation and file picker behavior. Dev git reads exclude writes/checkpoints; checkpoint diff is empty. |
-| History, bookmarks, browser site data and credentials | `pages/history`, `bookmarks`, `site-settings`, `site-data`, `certificate`, `cookie-import`, `passwords` | Each page needs its real host operations and state subscriptions. Distinguish remote machine data from the browser's own profile; do not import or export credentials for the audit. |
+| History, bookmarks, browser site data and credentials | `pages/history`, `bookmarks`, `site-settings`, `site-data`, `certificate`, `passwords` | Each page needs its real host operations and state subscriptions. Distinguish remote machine data from the browser's own profile; do not import or export credentials for the audit. |
 | Cloud machines and progress | `pages/cloud`, `cloud-progress`, `machines`, `server-cards` | Prove existing machine selection and progress against the account. A fixture machine or rendered launch button does not prove provisioning. |
 | Apps, artifacts, feed, tasks, stash and integrations | `pages/apps`, `artifacts`, `feed`, `tasks`, `stash`, `github`, `coderouter` | Reuse views, enumerate their page ops, and prove one real read plus each advertised mutation. Native extension placement/host actions need explicit support. |
 | Setup, onboarding and mobile pairing | `pages/setup-card`, `onboarding`, `mobile-pairing` | Prove sign-in/device setup and truthful capability states; browser origin is not a desktop install. Auth lane owns credentials and revocation. |

@@ -44,9 +44,10 @@ on:
       - "Packages/Shared/CmuxEgress/**"
       - "Packages/Shared/CmuxGhosttyKit/**"
       - "Packages/Shared/CmuxHomeCore/**"
-      - "Packages/Shared/CmuxLiveCode/**"
       - "Packages/Shared/CmuxScreenKit/**"
+      - "Packages/Shared/CmuxSentryTelemetry/**"
       - "Packages/Shared/CmuxSpinner/**"
+      - "Packages/Shared/CmuxTelemetryUplink/**"
       - "Packages/Shared/CmuxTheme/**"
       - "Packages/Shared/CmuxVNC/**"
       - "Packages/Shared/CmuxVNCWebRTC/**"
@@ -89,9 +90,10 @@ on:
       - "Packages/Shared/CmuxEgress/**"
       - "Packages/Shared/CmuxGhosttyKit/**"
       - "Packages/Shared/CmuxHomeCore/**"
-      - "Packages/Shared/CmuxLiveCode/**"
       - "Packages/Shared/CmuxScreenKit/**"
+      - "Packages/Shared/CmuxSentryTelemetry/**"
       - "Packages/Shared/CmuxSpinner/**"
+      - "Packages/Shared/CmuxTelemetryUplink/**"
       - "Packages/Shared/CmuxTheme/**"
       - "Packages/Shared/CmuxVNC/**"
       - "Packages/Shared/CmuxVNCWebRTC/**"
@@ -192,6 +194,15 @@ on:
         required: false
       CI_CACHE_R2_ACCOUNT_ID:
         required: false
+      CI_POOL_TOKEN_3:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
+      CI_POOL_TOKEN_4:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
+      CI_POOL_TOKEN_5:
+        description: The gh shim's read spill (scripts/ci/api_call_log/gh); empty turns it off.
+        required: false
     outputs:
       blocking:
         description: Number of blocking findings
@@ -217,13 +228,15 @@ concurrency:
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # The gh shim can use the read-only pool for same-repository API reads.
+  CI_READ_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
 
 jobs:
   plan:
     # Tier A of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
     # into feat-cmux-next skips it unless labeled full-ci; the feat-cmux-next push runs it.
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && ((github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     # The routing token (owned-pool picker below) lives in ci-routing-agent. A call from another
     # workflow (main's production pipeline) takes no environment, so its deploy rules never stop
@@ -489,7 +502,7 @@ jobs:
     # Tier A of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
     # into feat-cmux-next skips it unless labeled full-ci; the feat-cmux-next push runs it.
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && ((github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -973,9 +986,15 @@ jobs:
           # iPad runs in dark mode, iPhone and Duo in light, so both
           # appearances are walked every run.
           if [ "$family" = ipad ]; then xcrun simctl ui "$udid" appearance dark || true; fi
+          # The iPad leg also walks every screen with the demo account, in light and dark
+          # (ReviewerWalkUITests, after the gate's suite), on the iPad Air 11-inch (M3) App Review
+          # rejected 1.0.0 on (2026-12-03; app_review_pick_simulator.py picks it first). A walk
+          # finding fails the test, which the report reads as a blocker for this family.
+          walk=()
+          if [ "$family" = ipad ]; then walk=(-only-testing:CmuxMobileAppUITests/ReviewerWalkUITests); fi
           xcodebuild test-without-building -xctestrun "$xctestrun" \
             -destination "id=$udid,arch=arm64" -resultBundlePath "$RESULTS/$family.xcresult" \
-            -only-testing:CmuxMobileAppUITests/AppReviewGateUITests \
+            -only-testing:CmuxMobileAppUITests/AppReviewGateUITests ${walk[@]+"${walk[@]}"} \
             > "$RESULTS/$family.log" 2>&1
           code=$?
           grep -E ' error: |^Test Case .* failed|Executed [0-9]+ tests|^GATE-NOTE ' "$RESULTS/$family.log" || true
@@ -1066,7 +1085,7 @@ jobs:
     # (ios-internal-submit.yml), not a Blacksmith Mac (CI v2 step 10). A pull
     # request never runs this job; its runs-on still resolves off the
     # reserved nightly label.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'cmux-linux' || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'cmux-linux' || 'cmux-need-secret-nightly' }}
     timeout-minutes: 20
     env:
       ASC_APP_ID: ${{ needs.plan.outputs.lane == 'internal-submission' && vars.IOS_INTERNAL_APP_ID || vars.IOS_APPSTORE_APP_ID }}
@@ -1095,6 +1114,7 @@ jobs:
           sparse-checkout: |
             cmux-next-ios/project.yml
             cmux-next-ios/AppStoreReview
+            cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAuth/CmuxMobileAuthModel.swift
             .gitmodules
           sparse-checkout-cone-mode: false
       - name: Install pinned Linux asc
@@ -1129,6 +1149,7 @@ jobs:
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
           ASC_VERSION: ${{ steps.version.outputs.version }}
+          CALLED: ${{ !contains(github.workflow_ref, '/.github/workflows/ios-review-gate.yml@') }}
         run: |
           set -uo pipefail
           key="$RUNNER_TEMP/AuthKey.p8"
@@ -1146,6 +1167,18 @@ jobs:
             # The app's version history: its first App Store version takes no
             # What's New (App Store Connect refuses it, run 45102744374).
             asc versions list --app "$ASC_APP_ID" --platform IOS --paginate --output json > app-store-versions.json || true
+            # Review preflight (the gate's own script; the judged source is read as data): the
+            # demo account App Store Connect names is the one the app gives the demo to, and it
+            # signs in (a reviewer's Delete Account is undone by signing in again), and the age
+            # rating answers are AppStoreReview/age-rating.json's. Only a build headed for a
+            # submission (a call from the production pipeline or the INTERNAL builder) has
+            # production sign-in email the demo inbox a code; a dispatched readiness run checks
+            # App Store Connect alone. The report reads asc-preflight.json; no file blocks.
+            send=(--no-send-code)
+            if [ "$CALLED" = true ]; then send=(); fi
+            python3 -I gate/cmux-next-ios/scripts/asc_review_package.py --app "$ASC_APP_ID" preflight \
+              --version "$version" --source-root app ${send[@]+"${send[@]}"} --out asc-preflight.json || true
+            [ -s asc-preflight.json ] || echo '{"issues":[{"severity":"error","code":"review.preflight.missing","message":"the review preflight (demo account sign-in, age rating) left no result"}]}' > asc-preflight.json
           fi
           if [ -d app/cmux-next-ios/AppStoreReview/metadata ]; then
             asc metadata validate --dir app/cmux-next-ios/AppStoreReview/metadata --output json > asc-metadata.json || true
@@ -1169,7 +1202,7 @@ jobs:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && (!cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') }}
     # A seed that fails never turns the push run red; the report does not need it.
     continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 10
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     env:
@@ -1233,7 +1266,7 @@ jobs:
     needs: [plan, reviewer-path]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && needs.plan.result == 'success' }}
     continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 20
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     env:
@@ -1252,6 +1285,8 @@ jobs:
             scripts/ci/lan_cache_fetch.py
             scripts/ci/ios_gate_screen_diff.py
             scripts/ci/deadline_http.py
+            # setup-cmux-tui-rust runs it when ~/.cargo/bin joins PATH (tests/test_ci_sparse_checkout_runs.py).
+            scripts/ci/keep-job-zig-first.sh
             # The cmux-shotdiff build sources cargo-mem-env.sh, which runs the other two.
             scripts/ci/cargo-mem-env.sh
             scripts/ci/cargo-mem-jobs.sh
@@ -1376,7 +1411,7 @@ jobs:
   report:
     needs: [plan, lint, reviewer-path, asc-validate]
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && (!cancelled() && needs.plan.result == 'success') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # The verdict needs only the small review-gate-* files; the stills download
     # and the screen diff that follow have their own step timeouts.
     timeout-minutes: 20

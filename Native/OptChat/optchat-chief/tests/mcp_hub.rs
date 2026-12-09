@@ -1087,3 +1087,184 @@ fn settings_lists_and_removes_saved_servers_through_the_cli() {
     let (_, list) = cli(&["--json", "list"]);
     assert_eq!(list["servers"], json!([]), "{list}");
 }
+
+/// A small script in the rig's temp folder, run as `python3 PATH`.
+fn script(r: &Rig, name: &str, body: &str) -> String {
+    let path = r._tmp.path().join(name);
+    std::fs::write(&path, body).unwrap();
+    format!("python3 {}", path.display())
+}
+
+/// The row Settings > MCP Servers shows for `name`.
+fn row(r: &Rig, name: &str) -> Value {
+    let rows =
+        optchat_chief::mcp_hub::store::Dir::new(r.root.clone(), r.shared.clone()).load_servers();
+    optchat_chief::mcp_hub::settings_row(&rows[name])
+}
+
+#[test]
+fn a_local_server_that_cannot_run_fails_with_its_own_reason_and_settings_shows_it() {
+    let r = rig();
+    // A command that is not installed: at once, by name.
+    let started = Instant::now();
+    let e = call_err(
+        &r.hub,
+        json!({"action": "add", "name": "missing", "target": "no-such-mcp-binary-xyz --stdio"}),
+    );
+    assert!(
+        e.contains("`no-such-mcp-binary-xyz` is not installed"),
+        "{e}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    let missing = row(&r, "missing");
+    assert_eq!(missing["state"], "failed", "{missing}");
+    assert!(
+        missing["problem"]
+            .as_str()
+            .unwrap()
+            .contains("not installed"),
+        "{missing}"
+    );
+
+    // A command that starts and dies at once: what it said on stderr is the reason, with its
+    // secret redacted.
+    let e = call_err(
+        &r.hub,
+        json!({"action": "add", "name": "crash", "target": script(&r, "crash.py", "import sys\nprint('ERROR: LINEAR_API_KEY is not set (stale access_token=0123456789abcdef0123456789abcdef)', file=sys.stderr)\nsys.exit(3)\n")}),
+    );
+    assert!(
+        e.contains("the server process exited; it said: ERROR: LINEAR_API_KEY is not set"),
+        "{e}"
+    );
+    assert!(
+        !e.contains("0123456789abcdef0123456789abcdef"),
+        "a secret in the reason: {e}"
+    );
+    let crash = row(&r, "crash");
+    assert_eq!(crash["state"], "failed", "{crash}");
+    assert!(
+        crash["problem"]
+            .as_str()
+            .unwrap()
+            .contains("LINEAR_API_KEY is not set"),
+        "{crash}"
+    );
+}
+
+#[test]
+fn a_local_server_that_never_answers_fails_within_its_bound_and_says_the_bound() {
+    let r = rig();
+    let started = Instant::now();
+    let e = call_err(
+        &r.hub,
+        json!({"action": "add", "name": "hung", "target": script(&r, "hung.py", "import sys, time\nprint('waiting for a license server', file=sys.stderr, flush=True)\ntime.sleep(600)\n")}),
+    );
+    let took = started.elapsed();
+    assert!(
+        e.contains("did not answer within 60 s; it said: waiting for a license server"),
+        "{e}"
+    );
+    assert!(took < Duration::from_secs(70), "{took:?}");
+    assert_eq!(row(&r, "hung")["state"], "failed");
+}
+
+#[test]
+fn a_server_that_drops_mid_session_comes_back_or_settings_shows_why_and_retry_fixes_it() {
+    let r = rig();
+    let lock = r._tmp.path().join("once.lock");
+    call(
+        &r.hub,
+        json!({"action": "add", "name": "fake", "target": format!("python3 {} --once {}", fake(), lock.display())}),
+    );
+    let echo = |text: &str| {
+        r.hub.handle(
+            &json!({"action": "call", "server": "fake", "tool": "echo", "args": {"text": text}}),
+            &Caller::Chief,
+        )
+    };
+    assert_eq!(echo("hi").unwrap(), "hi");
+    assert_eq!(row(&r, "fake")["state"], "connected");
+    // It drops mid-call and cannot start again: the call fails with its reason and Settings
+    // stops saying connected.
+    let e = echo("__exit__").unwrap_err();
+    assert!(e.contains("another copy holds the lock"), "{e}");
+    let fake_row = row(&r, "fake");
+    assert_eq!(fake_row["state"], "failed", "{fake_row}");
+    assert!(
+        fake_row["problem"]
+            .as_str()
+            .unwrap()
+            .contains("another copy holds the lock"),
+        "{fake_row}"
+    );
+    // Retry while still broken: still failed, same reason.
+    let e = call_err(&r.hub, json!({"action": "signin", "server": "fake"}));
+    assert!(e.contains("another copy holds the lock"), "{e}");
+    assert_eq!(row(&r, "fake")["state"], "failed");
+    // Fixed: Retry connects and Settings says so.
+    std::fs::remove_file(&lock).unwrap();
+    call(&r.hub, json!({"action": "signin", "server": "fake"}));
+    assert_eq!(row(&r, "fake")["state"], "connected");
+    assert_eq!(echo("back").unwrap(), "back");
+}
+
+/// A store record an installer wrote by hand (chief-mesh's `install` does): no tool list, state
+/// `added`. Before the fix, `list` showed it as "0 tool(s)" for good, `search` never found its
+/// tools, and nothing said why.
+fn hand_saved(r: &Rig, name: &str, args: &[String]) {
+    let servers = r.shared.join("servers");
+    std::fs::create_dir_all(&servers).unwrap();
+    let entry = json!({
+        "name": name,
+        "transport": {"type": "stdio", "command": "python3", "args": args, "cwd": null},
+        "scope": "allChiefs", "publisher": "local", "verified": false,
+        "added_ms": 1, "added_by": "an installer", "state": "added",
+    });
+    std::fs::write(
+        servers.join(format!("{name}.json")),
+        serde_json::to_vec_pretty(&entry).unwrap(),
+    )
+    .unwrap();
+}
+
+fn list_line(list: &str, name: &str) -> String {
+    list.lines()
+        .find(|l| l.starts_with(&format!("- {name} (")))
+        .unwrap_or_else(|| panic!("no {name} line: {list}"))
+        .to_owned()
+}
+
+#[test]
+fn a_hand_saved_server_lists_its_real_tools_and_one_with_none_is_flagged() {
+    let r = rig();
+    hand_saved(&r, "mesh", &[fake()]);
+    hand_saved(&r, "hollow", &[fake(), "--no-tools".into()]);
+    let list = call(&r.hub, json!({"action": "list"}));
+    let mesh = list_line(&list, "mesh");
+    assert!(mesh.contains("connected"), "{mesh}");
+    assert!(!mesh.contains(": 0 tool(s)"), "{mesh}");
+    assert!(!mesh.contains("no tools"), "{mesh}");
+    let hollow = list_line(&list, "hollow");
+    assert!(hollow.contains(": 0 tool(s)"), "{hollow}");
+    assert!(
+        hollow.contains("WARNING: it answered tools/list with no tools"),
+        "{hollow}"
+    );
+    // Search finds the hand-saved server's tools without a describe first.
+    let s = call(&r.hub, json!({"action": "search", "query": "echo text"}));
+    assert!(s.contains("mcp.mesh.echo"), "{s}");
+    // The fresh list is kept: a new hub (the next Chief) lists it without connecting.
+    r.hub.stop();
+    let notes: Arc<Mutex<Vec<String>>> = Arc::default();
+    let again = hub_at(&r.root, &r.shared, &r.skills, &notes);
+    let list = call(&again, json!({"action": "list"}));
+    let mesh = list_line(&list, "mesh");
+    assert!(
+        !mesh.contains(": 0 tool(s)") && !mesh.contains("[live]"),
+        "{mesh}"
+    );
+}

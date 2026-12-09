@@ -65,14 +65,14 @@ take_older_tree() {
   out="$(bash "$older" 2>"$tmp/older.err")" || rc=$?
   sed 's/^/older-tree: /; s/^older-tree: older-tree: /older-tree: /' "$tmp/older.err" >&2 || true
   (( rc == 0 )) || return 1
-  key="$(sed -n 's/^tip_key=//p' <<<"$out" | head -1)"
-  fetch_key="$(sed -n 's/^key=//p' <<<"$out" | head -1)"
+  key="$(sed -n 's/^tip_key=//p' < <(printf '%s\n' "$out") | head -1)"
+  fetch_key="$(sed -n 's/^key=//p' < <(printf '%s\n' "$out") | head -1)"
   [[ "$fetch_key" =~ ^[0-9a-f]{40}$ ]] || { echo "older-tree printed no tree key; looking again" >&2; return 1; }
   {
     echo "tree_key=${key:-$fetch_key}"
     echo "tree_fetch_key=$fetch_key"
     echo "tree_state=ready"
-    echo "tree_reason=this commit's tree ${key:-unknown} is not published; the DEV app builds against the newest published tree $fetch_key (from $(sed -n 's/^tree_from=//p' <<<"$out" | head -1)), as the nightly does"
+    echo "tree_reason=this commit's tree ${key:-unknown} is not published; the DEV app builds against the newest published tree $fetch_key (from $(sed -n 's/^tree_from=//p' < <(printf '%s\n' "$out") | head -1)), as the nightly does"
   } >> "$GITHUB_OUTPUT"
   echo "this commit's cmux-tui tree is not published; the DEV Release compile uses the published tree $fetch_key after $((SECONDS - started))s"
   return 0

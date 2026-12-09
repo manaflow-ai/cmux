@@ -226,10 +226,6 @@ export interface FeedView {
   total: number;
 }
 
-export interface FeedChanged {
-  revision: number;
-}
-
 export type FeedIntentKind = "answer" | "decline" | "read" | "archive" | "snooze" | "mark_all_read";
 
 export interface FeedIntentParams {
@@ -251,12 +247,6 @@ export interface FeedReport {
 
 export interface FeedReportsResult {
   reports: FeedReport[];
-}
-
-export interface FeedReportReplyParams {
-  session: string;
-  text: string;
-  prompt_id: string;
 }
 
 /** Canonical op names; DaemonPageRelay forwards `cmux.feed.<op>` to the daemon as `feed.<op>`. */

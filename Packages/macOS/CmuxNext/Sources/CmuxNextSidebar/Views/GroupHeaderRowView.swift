@@ -106,9 +106,6 @@ final class GroupHeaderRowView: SidebarRowView {
             needsDisplay = true
         }
     }
-    /// How far this header's frame reaches left of its members' x, over their rail (`SidebarListView.railReach(for:)`):
-    /// the bar and the dot start there, at the rail's left edge, and the name keeps the members' text column.
-    var railReach: CGFloat = 0 { didSet { if railReach != oldValue { needsLayout = true } } }
     /// Shows the group's full menu: VoiceOver's More Group Actions (a right-click shows the same menu).
     var onMore: (() -> Void)?
     /// Opens the group editor (name, color and actions): the more button and VoiceOver's Edit action.
@@ -165,7 +162,7 @@ final class GroupHeaderRowView: SidebarRowView {
         configuredOnce = false
         chevron.setOpen(true, animated: false)
         activityEnding = false
-        activity.configure(.idle)
+        activity.configure(.idle); activity.unreadOverlay = .none
         onMore = nil
         onEdit = nil
         onAdd = nil
@@ -178,8 +175,8 @@ final class GroupHeaderRowView: SidebarRowView {
     /// `status` is the header's roll-up over its whole subtree (``SidebarGroup/statusRollUp(collapsed:)``
     /// of the group and its subgroups); nil rolls up `group`'s own members.
     func configure(_ group: SidebarGroup, row: SidebarRow, details: GroupHeaderDetails = GroupHeaderDetails(),
-                   status rollUp: StatusIndicatorState? = nil, animated: Bool) {
-        let content = Content(group, row: row, details: details, rollUp: rollUp)
+                   status rollUp: StatusIndicatorState? = nil, busyAndUnread: Bool? = nil, busyUnreadMark: SidebarBusyUnreadMark? = nil, animated: Bool) {
+        let content = Content(group, row: row, details: details, rollUp: rollUp, busyAndUnread: busyAndUnread, busyUnreadMark: busyUnreadMark)
         guard needsConfigure(content) else { return }
         tint = group.tint
         backgroundStyle = details.background
@@ -203,7 +200,7 @@ final class GroupHeaderRowView: SidebarRowView {
         configuredOnce = true
         if content.status.isVisible {
             activityEnding = false
-            activity.configure(content.status)
+            activity.configure(content.status); activity.unreadOverlay = content.unreadOverlay
         } else if activity.state.isVisible {
             activityEnding = true
         }
@@ -459,8 +456,8 @@ final class GroupHeaderRowView: SidebarRowView {
     /// chip/border/rail around member tabs with NO indent"): the name, its icon and its pin sit on a slim chip in the
     /// group's color, the solid band's fill and ink (`GroupBackground`, so a group with no color draws a neutral chip
     /// and every ink holds its contrast on the chip); the chevron, the count, the + and more sit on the sidebar in the
-    /// quiet ink. A hover steps the chip's fill; a drop takes the row's selection fill. The chip starts at the rail's
-    /// left edge (`railReach`) and ends after the name (`layout`).
+    /// quiet ink. A hover steps the chip's fill; a drop takes the row's selection fill. The chip starts at the header's
+    /// left edge, its members' own (`SidebarListView.frame(for:)`), and ends after the name (`layout`).
     private func paintChip(_ tokens: ThemeTokens, _ look: (style: SidebarGroupHeaderStyle, palette: GroupPalette)) {
         let alpha: CGFloat = archived ? SidebarStyle.archivedAlpha : 1
         let quiet = tokens.textSecondary.nsColor.withAlphaComponent(alpha)
@@ -558,7 +555,7 @@ final class GroupHeaderRowView: SidebarRowView {
         // The bar fills the row (as tall as a workspace row); the type and glyphs keep their scale.
         // Type and glyphs follow a one-line row: an Expanded header is two lines tall, its name is not bigger.
         let barHeight = SidebarStyle.groupHeaderContentHeight(rowHeight: min(b.height, SidebarLayoutMetrics.standard.rowHeight))
-        let columns = SidebarStyle.columns(rowWidth: b.width, leadingOffset: railReach)
+        let columns = SidebarStyle.columns(rowWidth: b.width)
         // The name starts where ungrouped rows start (`SidebarStyle.contentInset`): an icon
         // on their icon column with the name on their text column, or the name alone on it.
         let lead = columns.lead
@@ -628,7 +625,7 @@ final class GroupHeaderRowView: SidebarRowView {
         setHoverSlotShown(activitySlot, onColumn, frame: slotFrame, fades: (fadesNextActivity || fades) && !showsActions) { [weak self] in
             guard let self, self.activityEnding else { return }
             self.activityEnding = false
-            self.activity.configure(.idle)
+            self.activity.configure(.idle); self.activity.unreadOverlay = .none
         }
         // A pinned group's icon is a pinned workspace row's size, the optical glyph square, in either look, so the two
         // kinds of pinned row draw their icons at one size on one center line (#42431).
@@ -661,7 +658,7 @@ final class GroupHeaderRowView: SidebarRowView {
         }
         layoutPinToggle(shows: showsPin && !renaming)
         // After a pin, the header's own icon and name move one icon column in, as a pinned row's do.
-        let inner = showsPin ? SidebarStyle.columns(rowWidth: b.width, leadingOffset: railReach + columns.text - columns.lead) : columns
+        let inner = showsPin ? SidebarStyle.columns(rowWidth: b.width, leadingOffset: columns.text - columns.lead) : columns
         glyph.frame = NSRect(x: inner.lead, y: (b.height - glyphSide) / 2, width: glyphSide, height: glyphSide)
         // A remote group's machine mark leads in the icon's place, on the same icon column (its image centers in the box).
         if leadsWithMachineMark {
@@ -695,11 +692,11 @@ final class GroupHeaderRowView: SidebarRowView {
         pill.cornerRadius = SidebarStyle.rowCornerRadius // one radius with the pinned and workspace rows
         pill.cornerCurve = Metrics.tabCornerCurve // and one curve with the tabs
         pill.maskedCorners = SidebarGroupLine.barCorners(open: !collapsed, flipped: pill.contentsAreFlipped()) // joined: an L
-        // The quiet styles' dot sits where the members' line starts (`railReach` less the layout's overhang, `groupLineX`).
+        // The quiet styles' dot sits where the members' line starts (`SidebarStyle.groupRailOffset`).
         let dotSide = SidebarStyle.groupDotSize
-        dot.frame = CGRect(x: max(0, railReach - SidebarStyle.groupRailReach), y: (b.height - dotSide) / 2, width: dotSide, height: dotSide)
+        dot.frame = CGRect(x: SidebarStyle.groupRailOffset(), y: (b.height - dotSide) / 2, width: dotSide, height: dotSide)
         dot.cornerRadius = dotSide / 2
-        // No two icons share a box (Leo 2026-11-22: "fucking overlapping icons"): the unread count clears while it
+        // No two icons share a box (Leo 2026-11-22: "overlapping icons"): the unread count clears while it
         // meets the chevron or a hover control, at any width.
         clearMarksMeetingIcons(keep: [chevron, moreButton, addButton, pinButton], marks: [badge], fades: false)
         // The members' line starts under this bar: one layer per group

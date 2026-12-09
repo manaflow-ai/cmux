@@ -173,7 +173,7 @@ extension SidebarListView {
             if cardChanged, shownCard == ws.id { hoverCards.contentChanged(WorkspaceHoverCardController.targetID(ws.id)) }
             // An agent-started session that began or stopped waiting on the person shows or hides again
             // (`SidebarSessionTreeState.hidesStarted`): the list lays out, whether it draws the row now or not.
-            if SidebarSessionTree.shared.drawn(keeping: model.selection)?.patchChangesHidden(from: previous, to: ws) == true {
+            if SidebarSessionTree.shared.drawn(keeping: model.keptStartedRows)?.patchChangesHidden(from: previous, to: ws) == true {
                 heightChanged = true
                 continue
             }

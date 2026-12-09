@@ -394,3 +394,62 @@ fn value_at_reads_an_unreadable_file_as_empty_and_needs_a_path() {
     assert!(call("effective.value_at", &json!({ "source": "{}", "path": [] })).unwrap().is_err());
     assert!(call("effective.value_at", &json!({ "path": ["a"] })).unwrap().is_err());
 }
+
+/// A profile or team policy that still sets one of the update toggles `updates.automatic`
+/// replaced forces and locks the choice in the app's merge as in the native one (Swift
+/// `SettingsBuildDefaultsTests.aForcedOldToggleForcesAndLocksTheChoice`); a person's own old
+/// toggle in the file is not filled over by a lower layer.
+#[test]
+fn a_retired_update_toggle_answers_for_updates_automatic_in_both_mergers() {
+    use crate::managed::{ManagedPreferences, TeamPolicyLayer};
+    let automatic = key_path("updates.automatic");
+    let check = |file: Value, managed: Value, team: Value, value: Value, lock: Value| {
+        let app = merged(file.clone(), managed.clone(), team.clone());
+        let native = crate::EffectiveSettings::merge(
+            &file,
+            &ManagedPreferences {
+                forced: members(&managed, "forced").unwrap(),
+                recommended: members(&managed, "recommended").unwrap(),
+            },
+            &TeamPolicyLayer {
+                team_name: "T".into(),
+                defaults: members(&team, "defaults").unwrap(),
+                enforced: members(&team, "enforced").unwrap(),
+                ..Default::default()
+            },
+            Schema::embedded(),
+        );
+        assert_eq!(
+            value_at(&app["root"], &automatic),
+            Some(&value),
+            "app: {file} {managed} {team}"
+        );
+        assert_eq!(
+            value_at(&native.root, &automatic),
+            Some(&value),
+            "native: {file} {managed} {team}"
+        );
+        assert_eq!(app["managedKeys"]["updates.automatic"], lock, "app lock: {managed} {team}");
+    };
+    check(
+        json!({ "updates": { "automatic": "download" } }),
+        json!({ "forced": { "updates.checkAutomatically": false } }),
+        json!({}),
+        json!("off"),
+        json!("device"),
+    );
+    check(
+        json!({}),
+        json!({}),
+        json!({ "teamName": "T", "enforced": { "updates.downloadAutomatically": false } }),
+        json!("notify"),
+        json!({ "team": "T" }),
+    );
+    check(
+        json!({ "updates": { "downloadAutomatically": false } }),
+        json!({ "recommended": { "updates.automatic": "download" } }),
+        json!({}),
+        json!("notify"),
+        Value::Null,
+    );
+}

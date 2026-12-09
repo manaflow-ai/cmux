@@ -29,7 +29,15 @@ import Testing
         Caller(call: #"\bwelcomeRule\("#, declaration: #"func welcomeRule<"#),
         Caller(call: #"\bdockRule\("#, declaration: #"func dockRule<"#),
         Caller(call: #"\bHomeChiefRenameFailure\.ruled\("#, declaration: #"static func ruled\("#),
-        Caller(call: #"\bChiefHomeRules\(\)\.call(?:JSON)?\("#, declaration: #"struct ChiefHomeRules\b"#),
+        // The instance calls add `chief_home.`; the static `rule` (#69461) takes a full name.
+        Caller(call: #"\bChiefHomeRules\(\)\.call(?:JSON)?\("#, declaration: #"package func call<In: Encodable, Out: Decodable>\(_ name: String, _ input: In\) throws"#),
+        Caller(call: #"\bChiefHomeRules\.rule\("#, declaration: #"package static func rule<In: Encodable, Out: Decodable>\(_ op"#),
+        Caller(call: #"\bSidebarRules\.call\("#, declaration: #"enum SidebarRules\b"#),
+        Caller(call: #"\bSelf\.timing\("#, declaration: #"static func timing\(_ op: String"#),
+        Caller(call: #"\bcomposeRule\("#, declaration: #"static func composeRule\(_ name"#),
+        Caller(call: #"\bnamedRule\("#, declaration: #"static func namedRule\(_ op"#),
+        Caller(call: #"\bsourceRule\("#, declaration: #"static func sourceRule<"#),
+        Caller(call: #"\bHomeInboxRules\(\)\.call\("#, declaration: #"struct HomeInboxRules\b"#),
         Caller(call: #"\bHomeComposeRules\(\)\.call\("#, declaration: #"struct HomeComposeRules\b"#),
         Caller(call: #"\bmappingRule\("#, declaration: #"func mappingRule<"#),
     ]
@@ -40,20 +48,27 @@ import Testing
     static let wrappers: Set<String> = [
         "CmuxNextChiefPetWiring/WelcomeRule.swift",
         "CmuxNextChiefViews/WelcomeRule.swift",
+        "CmuxNextAgentLanes/ChiefSidebar.swift",
         "CmuxNextHomeEngine/ChiefHome.swift",
+        "CmuxNextHomeEngine/GitHubAppLease.swift",
+        "CmuxNextHomeEngine/HomeDirectoryRules.swift",
+        "CmuxNextHomeEngine/HomeGroupActionsRules.swift",
+        "CmuxNextHomeEngine/HomeInboxSourceRules.swift",
         "CmuxNextHomeEngine/DockRule.swift",
         "CmuxNextHomeEngine/HomeChiefNames.swift",
         "CmuxNextHomeEngine/HomeCoreMapping+Rules.swift",
         "CmuxNextHomeEngine/WelcomeRule.swift",
         "CmuxNextHomeModel/Conversations/HomeComposeRules.swift",
+        "CmuxNextHomeModel/Conversations/HomeInboxRules.swift",
         "CmuxNextHomeModel/WelcomeRule.swift",
         "CmuxNextHostedChief/HostedChiefRules.swift",
     ]
 
     /// A call that hands the home rules a name it was given: `HomeRules.call(op`, `"area." + name`,
-    /// `"area.\(name)"` or `area + name` (a constant of the wrapper's). Group 1 is the callee, group
+    /// `"area.\(name)"` or `area + name` (a constant of the wrapper's); an area may end in a name prefix
+    /// (`"inbox.source_\(name)"`). Group 1 is the callee, group
     /// 2 or 3 the area it adds as a literal, group 4 the constant that holds it.
-    static let forward = #"\b(HomeRules|HomeEngineRules)\.call(?:JSON)?\(\s*(?:"([a-z_]+\.)"\s*\+\s*|"([a-z_]+\.)\\\(|([A-Za-z_]\w*)\s*\+\s*)?[a-z]\w*"#
+    static let forward = #"\b(HomeRules|HomeEngineRules)\.call(?:JSON)?\(\s*(?:"([a-z_]+\.[a-z_]*)"\s*\+\s*|"([a-z_]+\.[a-z_]*)\\\(|([A-Za-z_]\w*)\s*\+\s*)?[a-z]\w*"#
 
     /// The literal first argument of a call (no interpolation, followed by `,` or `)`).
     static let literal = #"\s*"([^"\\]+)"\s*[,)]"#

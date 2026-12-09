@@ -184,14 +184,17 @@ pub const CAPACITY_MAX_WAIT_MS: u64 = 300_000;
 /// lifts itself; a capacity wait is [`capacity_wait`]. A refused connection (`error` says
 /// `ECONNREFUSED`: the inference gateway is down, [`super::turn_errors::is_refused_connection`])
 /// is a transport error waited out the same way, with capacity's capped waits: its outage ends
-/// when the gateway listens again, which four attempts over 26 minutes may not see. Every other
-/// transport error keeps its configured attempts. Off (`[]`) stays off.
+/// when the gateway listens again, which four attempts over 26 minutes may not see. So is a
+/// route whose upstream account needs reauth ([`super::turn_errors::is_route_account_signed_out`]):
+/// it ends when that account is signed in or skipped, and it is never drawn as capacity. Every
+/// other transport error keeps its configured attempts. Off (`[]`) stays off.
 pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u64]) -> bool {
     let outage = match reason {
         RetryReason::Capacity | RetryReason::RateLimit | RetryReason::Disk => true,
         RetryReason::Transport => {
             super::turn_errors::is_refused_connection(error)
                 || super::turn_errors::is_route_refused(error)
+                || super::turn_errors::is_route_account_signed_out(error)
         }
         RetryReason::AgentExited | RetryReason::Context => false,
     };
@@ -517,7 +520,11 @@ impl Pending {
 
     /// Whether a fired task's generation `fired_gen` is still the current one.
     pub(super) fn current(&self, fired_gen: u64) -> bool {
-        self.generation.load(std::sync::atomic::Ordering::SeqCst) == fired_gen
+        self.generation() == fired_gen
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Run a synchronous operation while fencing the mark against a concurrent Stop.
@@ -893,7 +900,7 @@ impl Hub {
         // to continue (`restart_resume.rs`), and Quit Everything continues nothing.
         let cut = cut.filter(|_| !self.shutting_down());
         // Read before the mark's lock: the chat's meta is never taken under it.
-        let cause = cut.as_ref().and_then(|c| super::goal_watch::cut_cause(session, c.error));
+        let (cause, once) = super::goal_watch::cut_plan(session, cut.as_ref().map(|c| c.error));
         let compaction = Self::take_compaction(session, turn_id);
         let mut pending = session.auto_resume.lock();
         let ending = match pending.as_ref() {
@@ -969,7 +976,7 @@ impl Hub {
         // Off the turn's path: the turn lock is still held here.
         tokio::spawn(async move {
             let configured = hub.config.read().await.auto_resume_delays_ms.clone();
-            let delays = effective_delays(configured);
+            let delays = super::goal_watch::once_capped(once, effective_delays(configured));
             // A chat past its context window goes on only once compacted, and at once.
             let context = reason == RetryReason::Context;
             if context && !hub.can_compact(&session).await {
@@ -1879,8 +1886,17 @@ impl Hub {
             return;
         }
         // A sustained overload: this attempt runs on a smaller model (`capacity_failover.rs`).
+        // Serialize the model change with the prompt that can supersede this attempt.
         if reason == "capacity" {
-            self.fail_over_on_capacity(session, root, attempt, cut.error).await;
+            let _turn = session.turn_lock.lock().await;
+            if session.auto_resume.current(fired_gen)
+                && still_cut_by(session, cut_turn, rate)
+                && session.status() != SessionStatus::Closed
+                && session.moving().is_none()
+                && !self.shutting_down()
+            {
+                self.fail_over_on_capacity(session, root, attempt, cut.error).await;
+            }
         }
         let held = self.held_by(session, root, cut_turn);
         // At a rate limit's reset, what queued meanwhile goes in as the one next turn, carrying
@@ -1987,7 +2003,7 @@ impl Hub {
     /// A prompt can finish after its session was replaced. Serialize its terminal records
     /// and held-queue release with replacement's Stop, just like a waiting timer's records.
     fn finish_auto_resume(
-        &self,
+        self: &Arc<Self>,
         session: &Arc<Session>,
         cut: &CutTurn<'_>,
         attempt: usize,
@@ -2028,6 +2044,12 @@ impl Hub {
                 // A failure that is itself a transient error scheduled the next attempt.
                 _ => tracing::warn!(session = %session.id, attempt, "auto resume: {}", e.message),
             },
+        }
+        drop(_pending);
+        // A refused retry never reached turn completion. Its model still needs to go back
+        // if the retry already installed a provider-requested fallback.
+        if !accepted {
+            self.restore_capacity_for_generation(session, false, fired_gen);
         }
     }
 

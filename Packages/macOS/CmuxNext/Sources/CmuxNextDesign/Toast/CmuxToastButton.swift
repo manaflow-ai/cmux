@@ -73,7 +73,7 @@ public final class CmuxToastButton: ClickableButton {
     var shownFill: NSColor? { ChromeHover.fillColor(hover.state) }
     private lazy var hover = ChromeHover(self, cornerRadius: Metrics.buttonCornerRadius, behindContent: true)
 
-    init(style: Style, title: String, target: AnyObject?, action: Selector?) {
+    public init(style: Style, title: String, target: AnyObject?, action: Selector?) {
         self.style = style
         plainTitle = title
         super.init(frame: .zero)

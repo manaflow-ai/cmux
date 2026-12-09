@@ -1,6 +1,7 @@
-//! `current` as a browser selector means the browser nearest the caller
-//! (#26648): one in its own workspace, then in its sidebar group, then in
-//! its window, never the person's focused tab in another window. The daemon
+//! `current` as a browser selector means the browser in the caller's own
+//! workspace (#26648, https://github.com/manaflow-ai/cmux/issues/74419), never
+//! the person's focused tab or another workspace's, even one in its sidebar
+//! group or Home beside the Chief. The daemon
 //! reads `current` as its active tab, which follows the person's focus, so an
 //! agent told to "use the cmux browser" drove whatever the person looked at
 //! elsewhere. The app knows the windows and reports that browser in
@@ -42,7 +43,8 @@ pub(super) fn apply(params: &mut Map<String, Value>, identity: &Value) -> Result
         return Err(error(
             "selector.not_found",
             format!(
-                "no browser in workspace {} or its window; list every tab with \
+                "no browser in workspace {}; open your own there with \
+                 `cmux browser right navigate URL`, or list every tab with \
                  `cmux browser page tabs --all` and name one (`cmux browser tab_… <verb>`)",
                 workspace.unwrap_or_default()
             ),

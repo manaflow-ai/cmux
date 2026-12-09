@@ -489,3 +489,69 @@ fn a_move_is_given_back_by_its_tab_after_the_source_daemon_restarts() {
     ok(mac.rpc(json!({"id": 24, "cmd": "agent-transfer-abort", "tab": tab,
                       "transfer_id": again["transfer_id"]})));
 }
+
+/// A Move to Cloud asks the machine first (`cmux link agent preflight`, Leo 2026-12-03: "it is
+/// taking 40+ seconds with nothing happening"), through the real daemons and their acpmux: a
+/// machine that would refuse the chat says so with acpmux's own code in well under a second,
+/// and the chat is not frozen (a begin still runs after it); a machine that would take it says
+/// so.
+#[test]
+fn a_move_the_machine_would_refuse_is_refused_before_anything_moves() {
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() % 1_000_000_000;
+    let root = PathBuf::from("/tmp").join(format!("cmp-{}-{stamp}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let root = fs::canonicalize(&root).unwrap();
+    let _cleanup = Cleanup(root.clone());
+
+    let mac = Machine::start(&root, "mac", Vec::new());
+    let vm = Machine::start(
+        &root,
+        "vm",
+        vec![
+            ("CMUX_TEST_CLOUD_ETC", cloud_etc(&root).to_string_lossy().into_owned()),
+            ("CMUX_VM_ID", "vm-cloud-move-preflight".to_owned()),
+            ("CMUX_CODEROUTER_URL", "http://127.0.0.1:9".to_owned()),
+        ],
+    );
+    fs::create_dir_all(vm.home().join("work")).unwrap();
+    let here = mac.home().join("app");
+    fs::create_dir_all(&here).unwrap();
+    let mut mac_acpmux = mac.acpmux();
+    let session = plain_chat(&mut mac_acpmux, &here, "asked-first");
+    let surface = bound_agent_tab(&mac, &session);
+    let preflight = |to: &Path, kind: &str| {
+        let start = std::time::Instant::now();
+        let answer = run_json(
+            Command::new(bin())
+                .env("CMUX_TUI_STATE_DIR", mac.dir.join("state"))
+                .args(["link", "agent", "preflight", "--from-socket"])
+                .arg(&mac.socket)
+                .args(["--surface", &surface.to_string(), "--to-socket"])
+                .arg(to)
+                .args(["--vm-kind", kind]),
+        );
+        (answer, start.elapsed())
+    };
+
+    // The chat is on the Mac already: the Mac's acpmux refuses it as its receive would.
+    let ((ok_, refused), took) = preflight(&mac.socket, "owner");
+    assert!(!ok_ && refused["ok"] == json!(false), "{refused}");
+    assert_eq!(refused["error_code"], json!("agent_transfer.refused"), "{refused}");
+    assert!(refused["error"].as_str().unwrap().contains("transfer.exists"), "{refused}");
+    assert_eq!(refused["side"], json!("target"), "{refused}");
+    eprintln!("real daemons: time to refusal {took:?} (CLI total_ms {})", refused["total_ms"]);
+    assert!(took < Duration::from_secs(1), "refused in {took:?}");
+
+    // A team VM word is the machine kind gate's refusal, before acpmux.
+    let ((_, team), _) = preflight(&vm.socket, "team");
+    assert_eq!(team["error_code"], json!("agent_session.host_unverified"), "{team}");
+
+    // The personal Cloud VM would take it.
+    let ((ok_, takes), _) = preflight(&vm.socket, "owner");
+    assert!(ok_ && takes["takes"] == json!(true), "{takes}");
+
+    // Nothing froze: the chat's move still begins.
+    let begun = ok(mac.rpc(json!({"id": 30, "cmd": "agent-transfer-begin", "surface": surface})));
+    ok(mac.rpc(json!({"id": 31, "cmd": "agent-transfer-abort", "surface": surface,
+                      "transfer_id": begun["transfer_id"]})));
+}

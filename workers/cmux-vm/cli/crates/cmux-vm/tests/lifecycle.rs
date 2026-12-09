@@ -429,6 +429,7 @@ fn vm(state: &str) -> Value {
         "idleTimeoutSeconds": 300,
         "maxRunSeconds": null,
         "autoDeleteSeconds": null,
+        "ttlSeconds": null,
         "createdAt": "2026-10-07T00:00:00.000Z",
         "updatedAt": "2026-10-07T00:00:00.000Z"
     })
@@ -2876,6 +2877,339 @@ async fn run_fails_fast_and_deletes_a_vm_whose_answer_has_no_state() {
     .expect("run kept polling a VM whose answer has no state");
     assert_ne!(out.code, 0, "{}", out.stderr);
     assert!(out.stderr.contains("state"), "{}", out.stderr);
+}
+
+/// A server for a run that is created with `created` as its answer, boots,
+/// runs a command whose every exec answers exit status 0 (at least `execs`
+/// exec calls; a test that needs none counts them itself) and is deleted
+/// (`deletes` times).
+async fn network_run_server(created: Value, execs: u64, deletes: u64) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/vms"))
+        .and(authorized())
+        .respond_with(ResponseTemplate::new(201).set_body_json(created))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/v1/vms/{VM_ID}")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "id": VM_ID, "state": "running" })),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/vms/{VM_ID}/exec")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "exitCode": 0, "stdout": "0\n\n\n", "stderr": "" })),
+        )
+        .expect(execs..)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("/v1/vms/{VM_ID}")))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(deletes)
+        .mount(&server)
+        .await;
+    server
+}
+
+/// The body of the one create a run sent.
+async fn run_create_body(server: &MockServer) -> Value {
+    let creates: Vec<Value> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.method.as_str() == "POST" && r.url.path() == "/v1/vms")
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect();
+    assert_eq!(creates.len(), 1, "{creates:?}");
+    creates.into_iter().next().unwrap()
+}
+
+/// A run asks for no network by default, and its VM's network is private: no
+/// DNS, no internet. The "created" line says so before the command's output,
+/// where `Could not resolve host: github.com` used to come unexplained
+/// (vm_3zn4m3rpebyj5mtyn8jc0jt40r, 2026-12-02).
+#[tokio::test]
+async fn run_says_its_vm_has_no_internet_when_it_asked_for_none() {
+    let server = network_run_server(json!({ "id": VM_ID }), 1, 1).await;
+    let out = cli(
+        &server,
+        &["run", "--", "git", "clone", "https://github.com/o/r"],
+    )
+    .await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stderr.contains(&format!(
+            "vm {VM_ID} created on a private network: no DNS, no internet (see --public-egress in `cmux-vm run --help`)"
+        )),
+        "{}",
+        out.stderr
+    );
+    let body = run_create_body(&server).await;
+    assert!(
+        body.get("initialNetwork").is_none_or(Value::is_null),
+        "{body}"
+    );
+    assert!(
+        out.stderr
+            .trim_end()
+            .ends_with(&format!("vm {VM_ID} deleted")),
+        "the last line still names the VM's end: {}",
+        out.stderr
+    );
+}
+
+#[tokio::test]
+async fn run_asks_for_public_egress_and_says_the_vm_has_it() {
+    let created = json!({ "id": VM_ID,
+        "initialNetwork": { "publicEgress": true, "httpsProxyHosts": [] } });
+    let server = network_run_server(created, 1, 1).await;
+    let out = cli(&server, &["run", "--public-egress", "--", "true"]).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains(&format!("vm {VM_ID} created with public internet access")),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(
+        run_create_body(&server).await["initialNetwork"],
+        json!({ "publicEgress": true })
+    );
+}
+
+#[tokio::test]
+async fn run_asks_for_an_egress_allowlist_and_names_what_the_vm_reaches() {
+    let names = [
+        "files.cmux.com",
+        "github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "codeload.github.com",
+        "example.com",
+    ];
+    let created = json!({ "id": VM_ID, "initialNetwork": {
+        "publicEgress": false, "httpsProxyHosts": [], "allowedDomains": names } });
+    let server = network_run_server(created, 1, 1).await;
+    let out = cli(
+        &server,
+        &[
+            "run",
+            "--egress-allow",
+            "github",
+            "--egress-allow",
+            "example.com",
+            "--",
+            "true",
+        ],
+    )
+    .await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stderr.contains(&format!(
+            "vm {VM_ID} created reaching only 7 HTTPS names: files.cmux.com, github.com, api.github.com, objects.githubusercontent.com, release-assets.githubusercontent.com and 2 more"
+        )),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(
+        run_create_body(&server).await["initialNetwork"],
+        json!({ "publicEgress": false,
+            "egress": { "mode": "allowlist", "presets": ["github"], "domains": ["example.com"] } })
+    );
+}
+
+/// The stored token (an agent key: vm:read, vm:write, vm:exec) cannot ask for
+/// a network. The API refuses the create before any VM exists, and the error
+/// says which keys can.
+#[tokio::test]
+async fn run_explains_a_network_refused_for_a_key_without_vm_network() {
+    for flags in [vec!["--public-egress"], vec!["--egress-allow", "github"]] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/vms"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+                "_tag": "Forbidden",
+                "message": "This credential lacks the vm:network scope",
+                "missingScope": "vm:network",
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(format!("/v1/vms/{VM_ID}/exec")))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let mut args = vec!["run"];
+        args.extend(&flags);
+        args.extend(["--", "git", "clone", "https://github.com/o/r"]);
+        let out = cli(&server, &args).await;
+        assert_eq!(out.code, exit::FORBIDDEN, "{flags:?}: {}", out.stderr);
+        for fragment in [
+            "vm:network",
+            "`cmux-vm token create` key never does",
+            "no VM was created",
+            "CMUX_VM_API_KEY",
+        ] {
+            assert!(out.stderr.contains(fragment), "{flags:?}: {}", out.stderr);
+        }
+    }
+}
+
+/// An answer that does not confirm the asked network (an API that ignores
+/// `initialNetwork`) runs nothing and deletes the VM it made.
+#[tokio::test]
+async fn run_never_runs_the_command_on_an_unconfirmed_network() {
+    for (flags, created) in [
+        (vec!["--public-egress"], json!({ "id": VM_ID })),
+        (
+            vec!["--public-egress"],
+            json!({ "id": VM_ID, "initialNetwork": { "publicEgress": false, "httpsProxyHosts": [] } }),
+        ),
+        (vec!["--egress-allow", "npm"], json!({ "id": VM_ID })),
+        (
+            vec!["--egress-allow", "npm"],
+            json!({ "id": VM_ID, "initialNetwork": { "publicEgress": true, "httpsProxyHosts": [],
+                "allowedDomains": ["registry.npmjs.org"] } }),
+        ),
+    ] {
+        let server = network_run_server(created, 0, 1).await;
+        let mut args = vec!["run"];
+        args.extend(&flags);
+        args.extend(["--", "true"]);
+        let out = cli(&server, &args).await;
+        assert_eq!(out.code, exit::UNEXPECTED, "{flags:?}: {}", out.stderr);
+        assert!(
+            out.stderr.contains("did not confirm the network"),
+            "{flags:?}: {}",
+            out.stderr
+        );
+        let execs = server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.url.path().ends_with("/exec"))
+            .count();
+        assert_eq!(execs, 0, "{flags:?}: the command ran: {}", out.stderr);
+        assert!(
+            out.stderr.contains(&format!("vm {VM_ID} deleted")),
+            "{flags:?}: {}",
+            out.stderr
+        );
+    }
+}
+
+/// With --keep too: the command never ran, so the VM is deleted, not left
+/// "starting" and unpaused.
+#[tokio::test]
+async fn a_kept_run_deletes_a_vm_whose_network_was_not_confirmed() {
+    let server = network_run_server(json!({ "id": VM_ID }), 0, 1).await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/vms/{VM_ID}/pause")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(vm("paused")))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let out = cli(&server, &["run", "--keep", "--public-egress", "--", "true"]).await;
+    assert_eq!(out.code, exit::UNEXPECTED, "{}", out.stderr);
+    // The VM's end is noted before the error that ended the run.
+    assert!(
+        out.stderr.contains(&format!("vm {VM_ID} deleted")),
+        "{}",
+        out.stderr
+    );
+    assert!(!out.stderr.contains("paused"), "{}", out.stderr);
+}
+
+/// A create whose answer was lost is read back by its key; the creation's
+/// receipt confirms the network it was accepted with, so the run goes on.
+#[tokio::test]
+async fn a_recovered_create_confirms_its_network_from_the_creation_receipt() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/vms"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/vm-creations/by-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "state": "committed", "id": VM_ID,
+            "receipt": { "id": VM_ID, "displayName": null, "labels": {}, "idleTimeoutSeconds": 300,
+                "initialNetwork": { "publicEgress": true, "httpsProxyHosts": [] } },
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/v1/vms/{VM_ID}")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "id": VM_ID, "state": "running" })),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/vms/{VM_ID}/exec")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "exitCode": 0, "stdout": "0\n\n\n", "stderr": "" })),
+        )
+        .expect(1..)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("/v1/vms/{VM_ID}")))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let out = cli(&server, &["run", "--public-egress", "--", "true"]).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains(&format!("vm {VM_ID} created with public internet access")),
+        "{}",
+        out.stderr
+    );
+}
+
+#[tokio::test]
+async fn run_refuses_public_egress_with_an_allowlist_before_creating_a_vm() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let out = cli(
+        &server,
+        &[
+            "run",
+            "--public-egress",
+            "--egress-allow",
+            "github",
+            "--",
+            "true",
+        ],
+    )
+    .await;
+    assert_eq!(out.code, exit::USAGE, "{}", out.stderr);
 }
 
 /// A stored token whose JSON cannot be read names a recovery that works:

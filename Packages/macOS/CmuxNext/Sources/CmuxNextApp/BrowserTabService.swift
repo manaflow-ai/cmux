@@ -113,7 +113,7 @@ final class BrowserTabService {
     /// Where `localhost` goes for a new tab of `pane` on `daemon` with `engine` (the notice says so).
     var localhostRoute: @MainActor (DaemonService, PaneModel, BrowserEngineKind) -> RemoteLocalhostRoute? = { _, _, _ in nil }
     /// Start URLs of incognito tabs, by surface, in memory only.
-    private var incognitoURLs: [SurfaceKey: String] = [:]
+    private var incognitoURLs: [SurfaceKey: String] = [:]; var onIncognitoStartURLStored: @MainActor (String) -> Void = { _ in }
     /// Surfaces created in this process (`open`): pages the user asked for
     /// now, as opposed to tabs restored from the daemon.
     private var openedSurfaces: Set<SurfaceKey> = []
@@ -139,12 +139,12 @@ final class BrowserTabService {
         daemons = { [local] in [local] }
         create = { daemon, pane, url, engine, profile, activate, after, split in
             // An older daemon without the capability would ignore the field: send it only when served.
-            let background = !activate && daemon.supports(DaemonCapability.frontendBrowserActivate.rawValue)
-            let slot = daemon.supports(DaemonCapability.frontendBrowserInsertAfter.rawValue) ? after : nil
+            let background = !activate && daemon.supports(DaemonCapability.frontendBrowserActivate.rawValue), slot = daemon.supports(DaemonCapability.frontendBrowserInsertAfter.rawValue) ? after : nil
+            let targetPane = try await daemon.store.daemonTarget(pane)
             // Through the funnel: the action scope waits for the tab's echo
             // before it maps `created` to public ids.
             return try await daemon.perform(NewFrontendBrowserTabRequest.command) { connection in
-                try await connection.newFrontendBrowserTab(url: url, engine: engine, in: pane, profileID: profile,
+                try await connection.newFrontendBrowserTab(url: url, engine: engine, in: targetPane, profileID: profile,
                                                            activate: background ? false : nil, after: slot, split: split).surface
             }
         }
@@ -321,7 +321,7 @@ final class BrowserTabService {
         defer { ended?() }
         let surface = try await create(daemon, try await daemon.store.daemonTarget(pane), offTheRecord ? Self.incognitoPlaceholderURL : url, choice.engine, profile, activate, after, split) // rule b: a stand-in pane id never leaves for the daemon, as terminal creates
         let key = key(daemon, surface)
-        if offTheRecord { incognitoURLs[key] = url }
+        if offTheRecord { incognitoURLs[key] = url; if let tab = daemon.store.tab(surface: surface) { await onIncognitoStartURLStored(tab.id) } }
         // The tab's page may exist already (the store echoed the tab before
         // the reply): it shows the notice now; else its page takes it.
         if let notice, !showNotice(daemon, surface, notice) {

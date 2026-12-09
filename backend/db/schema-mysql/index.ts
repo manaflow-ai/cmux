@@ -277,3 +277,77 @@ export const cloudEnvironments = mysqlTable("cloud_environments", {
   deletedAt: at("deleted_at"),
   ...source()
 }, (t) => [index("cloud_environments_team").on(t.teamId, t.deletedAt)])
+
+/**
+ * cmux-next feature flags (PlanetScale Vitess): the source of truth for flags, per-environment
+ * targeting configs, subject overrides, reusable segments, and immutable revision history.
+ */
+export const featureFlags = mysqlTable("feature_flags", {
+  flagKey: ascii("flag_key", 128).primaryKey(),
+  kind: ascii("kind", 16).notNull(),
+  description: label("description", 512).notNull(),
+  owner: ascii("owner", 64).notNull(),
+  reviewBy: ascii("review_by", 16).notNull(),
+  status: ascii("status", 16).notNull().default("active"),
+  tags: json("tags").notNull(),
+  defaultValue: json("default_value").notNull(),
+  createdAt: at("created_at").notNull().default(now3),
+  updatedAt: at("updated_at").notNull().default(now3),
+  archivedAt: at("archived_at")
+}, (t) => [index("feature_flags_status_review").on(t.status, t.reviewBy)])
+
+export const featureFlagConfigs = mysqlTable("feature_flag_configs", {
+  flagKey: ascii("flag_key", 128).notNull(),
+  env: ascii("env", 32).notNull(),
+  enabled: boolean("enabled").notNull().default(false),
+  offValue: json("off_value").notNull(),
+  bucketingUnit: ascii("bucketing_unit", 32).notNull().default("install_id"),
+  salt: ascii("salt", 64).notNull(),
+  rules: json("rules").notNull(),
+  fallthrough: json("fallthrough").notNull(),
+  prerequisites: json("prerequisites").notNull(),
+  schedule: json("schedule"),
+  revision: int("revision").notNull().default(1),
+  updatedBy: label("updated_by", 128).notNull(),
+  updatedAt: at("updated_at").notNull().default(now3)
+}, (t) => [
+  primaryKey({ columns: [t.flagKey, t.env], name: "feature_flag_configs_pkey" }),
+  index("feature_flag_configs_env").on(t.env, t.updatedAt)
+])
+
+export const featureFlagOverrides = mysqlTable("feature_flag_overrides", {
+  flagKey: ascii("flag_key", 128).notNull(),
+  env: ascii("env", 32).notNull(),
+  subjectType: ascii("subject_type", 32).notNull(),
+  subjectId: ascii("subject_id", 191).notNull(),
+  value: json("value").notNull(),
+  variant: ascii("variant", 64),
+  payload: json("payload"),
+  reason: label("reason", 256).notNull(),
+  expiresAt: at("expires_at"),
+  updatedBy: label("updated_by", 128).notNull(),
+  updatedAt: at("updated_at").notNull().default(now3)
+}, (t) => [
+  primaryKey({ columns: [t.flagKey, t.env, t.subjectType, t.subjectId], name: "feature_flag_overrides_pkey" }),
+  index("feature_flag_overrides_env").on(t.env, t.flagKey)
+])
+
+export const featureFlagSegments = mysqlTable("feature_flag_segments", {
+  segmentKey: ascii("segment_key", 128).primaryKey(),
+  description: label("description", 512).notNull(),
+  rules: json("rules").notNull(),
+  updatedBy: label("updated_by", 128).notNull(),
+  updatedAt: at("updated_at").notNull().default(now3)
+})
+
+export const featureFlagRevisions = mysqlTable("feature_flag_revisions", {
+  id: ascii("id", 64).primaryKey(),
+  flagKey: ascii("flag_key", 128).notNull(),
+  env: ascii("env", 32).notNull(),
+  revision: int("revision").notNull(),
+  snapshot: json("snapshot").notNull(),
+  actor: label("actor", 128).notNull(),
+  actorKind: ascii("actor_kind", 16).notNull(),
+  reason: label("reason", 512).notNull(),
+  createdAt: at("created_at").notNull().default(now3)
+}, (t) => [uniqueIndex("feature_flag_revisions_lookup").on(t.flagKey, t.env, t.revision)])

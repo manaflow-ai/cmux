@@ -33,6 +33,8 @@ concurrency:
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # The gh shim can use the read-only pool for same-repository API reads.
+  CI_READ_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
 
 jobs:
   compile-check:
@@ -42,7 +44,8 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_COMPILE_CHECK_GATEWAY (#54437)
     permissions:
       statuses: write
-    timeout-minutes: 115  # the client waits up to 600 + 1200 s plus its own slack; the posts up to 2 x 30 s and 2 x 6 x 30 s, plus backoff (155 s, or up to 5 x 120 s when GitHub sends Retry-After), plus one wait for a spent REST budget's reset (RESET_WAIT_MAX, 3660 s)
+      contents: read  # the compare that tells a base verdict from a PR head's check
+    timeout-minutes: 250  # up to 3 client tries (the first, plus 2 retries after no verdict), each waiting up to 1800 + 2400 s plus its own slack; the posts up to 2 x 30 s and 2 x 6 x 30 s, plus backoff (155 s, or up to 5 x 120 s when GitHub sends Retry-After), plus one wait for a spent REST budget's reset (RESET_WAIT_MAX, 3660 s)
     steps:
       # The gateway checks nothing out: the fleet fetches the commit itself.
       # Exit 0 is a pass, 1 a compile failure, anything else no verdict; only
@@ -58,8 +61,8 @@ jobs:
         run: |
           set -uo pipefail
           # The job's deadline, for the reset wait below. This is the job's first step and it checks nothing out (no
-          # scripts/ci/job_deadline.sh here), so it is now + the job's timeout-minutes (115).
-          JOB_END_EPOCH="${JOB_END_EPOCH:-$(( $(date +%s) + 115 * 60 ))}"
+          # scripts/ci/job_deadline.sh here), so it is now + the job's timeout-minutes (250).
+          JOB_END_EPOCH="${JOB_END_EPOCH:-$(( $(date +%s) + 250 * 60 ))}"
           if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error title=fleet compile-check::sha must be a full 40-character lowercase commit sha, got '$SHA'"
             exit 1
@@ -130,13 +133,49 @@ jobs:
             verdict error "No build-fleet verdict: cmux-ci is not installed on runner $RUNNER_NAME"
             exit 2
           fi
+          # A base verdict (this sha is on feat-cmux-next: every PR's land judge waits on it) asks the build fleet's
+          # base-verdict class, which ranks above the land-asked tip checks and the app-try prebuilds (cmuxterm-hq
+          # build-fleet/cmd/controller/base_verdict.go), so it never times out behind them. A client without the class
+          # or a sha only a PR has keeps pr.
+          class=pr
+          if "$client" compile-check --help 2>/dev/null | grep -q base-verdict; then
+            case "$(gh api "repos/$GITHUB_REPOSITORY/compare/feat-cmux-next...$SHA" --jq .status 2>/dev/null)" in
+              identical|behind) class=base-verdict ;;
+            esac
+          fi
+          echo "request class: ${class:-default}"
           # pending is informational: two tries, and a failed post never stops the compile.
           post pending "Compiling the app executable (Debug, swift.org toolchain) on the build fleet" 2 || true
-          status=0
-          "$client" compile-check --ref "$SHA" --app \
-            --timeout 1200 --queue-timeout 600 || status=$?
+          # No verdict (any exit but 0 or 1) is the fleet's, not the commit's: a check still queued after its queue
+          # timeout (75), a worker whose source checkout broke (69, e.g. exit 128 on a submodule), an unreachable
+          # controller (3). Retry it, at most 3 tries, and only while a whole further try (1800 s queue + 2400 s build)
+          # still ends 30 min before the job's deadline, which leaves room for the verdict post's reset wait cap below.
+          # The budgets fit the fleet as measured, not a guess: the controller's run_p90_s for this check is 1537 s
+          # (2026-12-07), past the old 1200 s run budget (job 4d928216: "ran past 1200 s"), and a 600 s queue wait
+          # expired three tries in a row while the Linux pool was full (jobs f5dd38ce, be6b833f, 5e1bdce6), so the
+          # base check went red with no verdict. It queues as pr, one rank above a plain agent request, like this
+          # repo's shots-fleet base jobs (FLEET_PRIORITY), and waits as long as they do.
+          # A queued check keeps its place, so a retry rejoins it rather than queueing again; after a broken worker's
+          # failed build the retry passes --fresh so it does not reuse that failure. A retry never turns a missing
+          # verdict into a pass: only exit 0 posts success.
+          try=1
+          fresh=""
+          while :; do
+            status=0
+            "$client" compile-check --ref "$SHA" --app ${fresh:+--fresh} --priority "$class" \
+              --timeout 2400 --queue-timeout 1800 || status=$?
+            case "$status" in 0|1) break ;; esac
+            class=pr  # a controller that refused the class still gets a verdict on the retry
+            if [ "$try" -ge 3 ] || [ $(( $(date +%s) + 1800 + 2400 + 1800 )) -gt "$JOB_END_EPOCH" ]; then
+              break
+            fi
+            [ "$status" = 69 ] && fresh=1 || fresh=""
+            try=$((try + 1))
+            echo "::warning title=fleet compile-check::no build-fleet verdict (exit $status); try $try of 3${fresh:+ (fresh build)}"
+            sleep 15
+          done
           case "$status" in
             0) verdict success "App executable compiled (Debug, swift.org toolchain, build fleet); not the Xcode Release compile" || exit 1 ;;
             1) verdict failure "The app executable did not compile (Debug, swift.org toolchain, build fleet)"; exit 1 ;;
-            *) verdict error "No build-fleet verdict (exit $status)"; exit "$status" ;;
+            *) verdict error "No build-fleet verdict after $try tries (exit $status)"; exit "$status" ;;
           esac

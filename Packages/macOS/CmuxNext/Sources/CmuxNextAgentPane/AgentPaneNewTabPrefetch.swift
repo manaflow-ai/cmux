@@ -22,6 +22,7 @@ public final class AgentPaneNewTabPrefetch {
 
     private var token: UUID?
     private let deadline = DemandTimer(owner: "NewTabSparePool.prefetch")
+    private var restoreParking: (@MainActor () -> Void)?
 
     public init() {}
 
@@ -30,6 +31,9 @@ public final class AgentPaneNewTabPrefetch {
     public func cancel() {
         token = nil
         deadline.cancel()
+        let restore = restoreParking
+        restoreParking = nil
+        restore?()
     }
 
     public func start(
@@ -48,10 +52,10 @@ public final class AgentPaneNewTabPrefetch {
         guard token == nil, !plan.isEmpty else { return }
         let current = UUID()
         token = current
+        restoreParking = { [weak parking] in parking?.fit(to: full) }
         deadline.schedule(after: .seconds(3)) { @MainActor [weak self] in
             guard let self, self.token == current else { return }
             self.cancel()
-            parking.fit(to: full)
             invalidated()
         }
         covers.forget(view)

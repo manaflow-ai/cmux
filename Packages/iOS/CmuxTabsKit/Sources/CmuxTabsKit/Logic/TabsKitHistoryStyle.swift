@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where a web tab's page history lives. `dock` ships (picked 2026-11-30); the others
-/// stay behind the DEBUG picker in Settings > Developer for comparison. In every style but `today` the top-left Back always leaves the tab (it never
+/// stay behind the DEBUG switch `tabs.history` for comparison. In every style but `today` the top-left Back always leaves the tab (it never
 /// walks the page's history), and the page's back and forward live somewhere else:
 ///
 /// - `today`: the old behavior. Back walks the page's history first, then leaves; the back
@@ -15,12 +15,14 @@ import Foundation
 /// - `hold`: no new chrome. Tap Back leaves; press and hold it for the page's history
 ///   (a dot on the circle says there is some); the page's edge swipe still goes back.
 ///
-/// DEBUG builds pick another with Settings > Developer > Tab History or the launch
-/// argument `-tabs-history-style NAME` (the `tabs-history-style` user default).
+/// DEBUG builds pick another live with the developer switch `tabs.history` (the `devswitch.tabs.history`
+/// user default): Settings > Developer > Switches, `cmux-dev://switch?name=tabs.history&value=NAME`,
+/// `cmux-next-ios/scripts/switch.sh set tabs.history NAME`, or the launch argument
+/// `-devswitch.tabs.history NAME`. Its catalog entry is CmuxMobileModel's `DevSwitches.all`.
 public enum TabsKitHistoryStyle: String, CaseIterable, Sendable, Identifiable {
     case today, split, address, dock, hold
 
-    public static let defaultsKey = "tabs-history-style"
+    public static let defaultsKey = "devswitch.tabs.history"
 
     public var id: String { rawValue }
 
@@ -85,9 +87,12 @@ struct PageHistoryControls: Equatable, Sendable {
         forwardEnabled = hasHistory && canGoForward
     }
 
-    init(style: TabsKitHistoryStyle, tab: TabsKitTab?, editing: Bool) {
+    /// `accessoryOwnsHistory`: the paged strip is in the top bar, so a tab whose accessory row
+    /// draws its ‹ › (`TabsKitTabFeatures.accessoryHistory`) gets no Thumb Dock.
+    init(style: TabsKitHistoryStyle, tab: TabsKitTab?, editing: Bool, accessoryOwnsHistory: Bool = false) {
         self.init(style: style, hasHistory: tab?.features.contains(.history) == true,
                   canGoBackInPage: tab?.navigation.canGoBackInPage == true,
                   canGoForward: tab?.navigation.canGoForward == true, editing: editing)
+        if accessoryOwnsHistory, tab?.features.contains(.accessoryHistory) == true { dock = false }
     }
 }

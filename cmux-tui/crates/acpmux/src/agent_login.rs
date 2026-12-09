@@ -90,9 +90,15 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
+#[path = "agent_login/antigravity.rs"]
+mod antigravity;
 mod cursor_keychain;
+mod device_flow;
+pub(crate) use device_flow::pending;
+use device_flow::{device_stop_error, output_text};
 pub mod github;
 mod hot;
+use antigravity::antigravity_token_paths;
 pub mod machine_sign_out;
 pub mod parse;
 #[cfg(all(test, acpmux_tests_rest))]
@@ -102,9 +108,12 @@ mod tests;
 /// `_acpmux/agent_login/*`.
 pub const FEATURE: &str = "agent_login";
 /// How long `start` reads the CLI's output for its link.
+/// Past it `start` answers "did not show a sign-in link" and the person starts again.
+// timeout: the CLI prints its link at once; past it the person is told and starts again.
 pub const URL_WAIT: Duration = Duration::from_secs(20);
 /// How long `start` waits, after Claude printed its link, for the page Claude
 /// asked its `BROWSER` to open (it asks right after printing).
+// timeout: an extra only: past it `start` answers with the printed link alone, which signs in too.
 pub const AUTO_URL_WAIT: Duration = Duration::from_secs(2);
 /// The file, in a sign-in's private folder, the `BROWSER` shim saves to.
 const AUTO_URL_FILE: &str = "auto-url";
@@ -123,6 +132,9 @@ pub const GITHUB_LOGIN_ARGS: [&str; 7] =
     ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"];
 /// How much of the CLI's output is kept.
 pub const OUTPUT_CAP: usize = 64 * 1024;
+/// How long `finish` waits, after the CLI exited, for its stdout and stderr to be read to their
+/// end (a child it left behind may hold them open).
+pub const OUTPUT_DRAIN_WAIT: Duration = Duration::from_secs(2);
 /// How long a sign-in lives (Codex's device code expires in 15 minutes).
 pub const EXPIRY: Duration = Duration::from_secs(15 * 60);
 /// How long Claude has to exit after it got the code.
@@ -159,32 +171,7 @@ pub const MODEL_PLANE_ENV: &[&str] = &[
 pub const HOME_ENV: &[&str] =
     &["HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_HOME", "GEMINI_HOME", "GROK_HOME"];
 
-/// `error.data.reason` values.
-pub mod reason {
-    pub const UNSUPPORTED_AGENT: &str = "unsupported_agent";
-    /// A known agent that does not sign in this way here (Gemini's `start`,
-    /// Grok's `api_key`).
-    pub const UNSUPPORTED: &str = "unsupported";
-    pub const SHARED_MACHINE: &str = "shared_machine";
-    pub const BUSY: &str = "busy";
-    pub const CLI_MISSING: &str = "cli_missing";
-    pub const UPDATE_CLAUDE: &str = "update_claude";
-    pub const NO_URL: &str = "no_url";
-    pub const BAD_CODE: &str = "bad_code";
-    pub const EXPIRED: &str = "expired";
-    pub const FAILED: &str = "failed";
-    pub const RECOVERY_MISMATCH: &str = "recovery_mismatch";
-    pub const UNKNOWN_LOGIN: &str = "unknown_login";
-    /// GitHub's `gh` is not on this machine (the agents' own CLIs answer [`CLI_MISSING`]).
-    pub const NOT_INSTALLED: &str = "not_installed";
-    /// `_acpmux/account/*` named an account this machine does not list.
-    pub const UNKNOWN_ACCOUNT: &str = "unknown_account";
-    /// A `sessionId` that names no chat here or on a peer.
-    pub const UNKNOWN_SESSION: &str = "unknown_session";
-    /// `start {agent: "<agent>@gateway"}` on a machine whose team cmux's gateway does not
-    /// serve for that agent ([`Machine::gateway_access`]).
-    pub const NO_GATEWAY: &str = "no_gateway";
-}
+pub mod reason;
 
 /// `start {agent: "claude@gateway"}` (or `codex@gateway`): the chat's agent uses cmux's
 /// gateway (SR2: the team's CodeRouter account, through the machine's edge) instead of a sign-in
@@ -523,7 +510,7 @@ impl Machine {
         let dir = self.home.join(".config/cmux/agent-auth");
         private_dir(&dir)?;
         write_private(&dir.join(agent.name()), b"team\n")?;
-        match std::fs::remove_file(self.home.join(".cache/cmux/agent-access")) {
+        match crate::home_fs::remove_file(self.home.join(".cache/cmux/agent-access")) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(true),
         }
@@ -953,6 +940,13 @@ struct Entry {
     code_sent: Arc<std::sync::atomic::AtomicBool>,
     /// Held by `finish` while it waits on the CLI.
     running: Arc<tokio::sync::Mutex<Running>>,
+    /// What the CLI printed (at most [`OUTPUT_CAP`]): a device flow's failure names why
+    /// ([`parse::device_stop`]).
+    output: Arc<StdMutex<Vec<u8>>>,
+    /// The CLI's pipes read to their end, and the wake for each ([`pump`]): a CLI's exit can be
+    /// seen before its last words are read, so `finish` waits for these before it reads `output`.
+    pipes_ended: Arc<AtomicUsize>,
+    pipes_notify: Arc<Notify>,
 }
 
 /// A sign-in's place in the table: the agent and the store it signs in to.
@@ -1094,10 +1088,7 @@ pub(crate) fn google_oauth_status(
     let has_file =
         |path: PathBuf| std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0);
     let signed_in = match agent {
-        Agent::Antigravity => {
-            has_file(store.join("antigravity-acp/acp_token.json"))
-                || has_file(cli.home().join(".gemini/antigravity-cli/antigravity-oauth-token"))
-        }
+        Agent::Antigravity => antigravity_token_paths(cli, &store).into_iter().any(has_file),
         Agent::Gemini => has_file(store.join("oauth_creds.json")),
         _ => return Err(LoginError::new(reason::UNSUPPORTED, "unsupported machine login")),
     };
@@ -1112,34 +1103,6 @@ pub(crate) fn google_oauth_status(
     }))
 }
 
-/// Removes the Google OAuth token file(s) for Gemini CLI or Antigravity on this machine.
-pub(crate) fn google_oauth_logout(
-    machine: &Machine,
-    cli: &Cli,
-    agent: Agent,
-) -> Result<(), LoginError> {
-    machine.refuse_shared()?;
-    let store = cli.store(agent);
-    let paths: Vec<PathBuf> = match agent {
-        Agent::Antigravity => vec![
-            store.join("antigravity-acp/acp_token.json"),
-            cli.home().join(".gemini/antigravity-cli/antigravity-oauth-token"),
-        ],
-        Agent::Gemini => vec![store.join("oauth_creds.json")],
-        _ => return Err(LoginError::new(reason::UNSUPPORTED, "unsupported machine login")),
-    };
-    for path in paths {
-        if let Err(e) = crate::home_fs::remove_file(&path)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(LoginError::new(
-                reason::FAILED,
-                format!("could not remove {}: {e}", path.display()),
-            ));
-        }
-    }
-    Ok(())
-}
 /// Starts `agent`'s own sign-in with `cli` on `machine` (module docs).
 pub async fn start(
     machine: &Machine,
@@ -1290,15 +1253,19 @@ pub async fn start_in(
         }
     };
     let Some(offer) = offer else {
+        let text = output_text(&output);
         let update_claude = agent == Agent::Claude && {
-            let bytes = output.lock().unwrap_or_else(|e| e.into_inner());
-            let text = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
+            let text = text.to_ascii_lowercase();
             text.contains("unknown option") || text.contains("unknown command")
         };
+        let stop = device_flow::device_stop(agent, &text);
         kill_group(group);
         let _ = child.kill().await;
         if update_claude {
             return Err(LoginError::new(reason::UPDATE_CLAUDE, "update Claude Code to sign in"));
+        }
+        if let Some(stop) = stop {
+            return Err(device_stop_error(agent, stop));
         }
         return Err(LoginError::new(
             reason::NO_URL,
@@ -1347,6 +1314,9 @@ pub async fn start_in(
             settled: false,
             _folder: folder,
         })),
+        output,
+        pipes_ended: ended,
+        pipes_notify: notify,
     };
     if let Some(old) = lock_table().insert(slot, entry) {
         // A start that raced this one: the later one wins.
@@ -1393,11 +1363,24 @@ pub async fn finish(
                 e.stdin.clone(),
                 e.code_sent.clone(),
                 e.running.clone(),
+                e.output.clone(),
+                (e.pipes_ended.clone(), e.pipes_notify.clone()),
             )
         })
     };
-    let Some((agent, expires, store, home, recovery_session, auto, stdin, code_sent, running)) =
-        found
+    let Some((
+        agent,
+        expires,
+        store,
+        home,
+        recovery_session,
+        auto,
+        stdin,
+        code_sent,
+        running,
+        output,
+        (pipes_ended, pipes_notify),
+    )) = found
     else {
         return Err(LoginError::new(
             reason::UNKNOWN_LOGIN,
@@ -1489,6 +1472,17 @@ pub async fn finish(
         Ok(Ok(status)) => status,
     };
     if !status.success() {
+        // A device flow says why it stopped: off for the account, declined, lapsed. Its exit can
+        // be seen before its last line is read: read the pipes to their end first.
+        let drained = Instant::now() + OUTPUT_DRAIN_WAIT;
+        while pipes_ended.load(Ordering::SeqCst) < 2 {
+            if tokio::time::timeout_at(drained, pipes_notify.notified()).await.is_err() {
+                break;
+            }
+        }
+        if let Some(stop) = device_flow::device_stop(agent, &output_text(&output)) {
+            return Err(device_stop_error(agent, stop));
+        }
         // The expiry stopped it while this waited.
         if Instant::now() >= expires {
             return Err(LoginError::new(reason::EXPIRED, "the sign-in expired: start again"));

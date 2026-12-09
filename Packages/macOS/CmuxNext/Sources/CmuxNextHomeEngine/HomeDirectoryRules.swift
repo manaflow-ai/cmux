@@ -6,18 +6,10 @@ import Foundation
 // HomeDirectory's `compose.directory.*` requests and answers: the decisions live in cmux-home-rules.
 
 extension HomeDirectory {
-    /// `compose.directory.members`: the owner's members, me left out, sorted by name, each id once.
-    static func members(from value: Any?, excluding me: String?) -> [HomeContact] {
-        let list = rule("directory.members", ["value": value ?? NSNull(), "me": me.map { $0 as Any } ?? NSNull()]) as? [[String: Any]] ?? []
-        return list.compactMap { member in
-            guard let id = member["id"] as? String, let name = member["name"] as? String else { return nil }
-            return HomeContact(id: ParticipantID(id), name: name, source: .team)
-        }
-    }
-
     /// Runs `compose.NAME` on a JSON request whose values come from the owner's untyped replies; nil when it
     /// cannot (the linked library lacks it, stopping a debug build, as ``HomeComposeRules`` does).
-    static func rule(_ name: String, _ request: [String: Any]) -> Any? {
+    /// Nonisolated: the encode and decode run on the caller's thread, never as main-actor work.
+    nonisolated static func composeRule(_ name: String, _ request: [String: Any]) -> Any? {
         do {
             let data = try JSONSerialization.data(withJSONObject: request, options: [.fragmentsAllowed])
             let reply = try HomeRules.callJSON("compose.\(name)", String(decoding: data, as: UTF8.self))
@@ -29,29 +21,44 @@ extension HomeDirectory {
     }
 }
 
-/// `compose.directory.*`'s failure request (`directory::Failure`) and its tagged answer.
-nonisolated enum DirectoryFailure {
-    struct Request: Encodable {
-        struct Error: Encodable {
-            var kind: String
-            var code: String?
-            var message: String?
-        }
-
-        var error: Error
-
-        init(_ error: any Swift.Error) {
-            self.error = switch error {
-            case FeedServiceError.signedOut: Error(kind: "signedOut")
-            case FeedServiceError.owner(let code, let message): Error(kind: "owner", code: code, message: message)
-            default: Error(kind: "other")
-            }
+extension HomeDirectory {
+    /// `directory::Failure`: what a call threw, as the step rule reads it.
+    nonisolated static func failure(_ error: any Error) -> [String: Any] {
+        switch error {
+        case FeedServiceError.signedOut: ["kind": "signedOut"]
+        case FeedServiceError.owner(let code, let message): ["kind": "owner", "code": code, "message": message]
+        default: ["kind": "other"]
         }
     }
 
-    struct Answer: Decodable {
-        var kind: String
-        var reason: String?
+    /// A rename or primary change's answer: nil when done, else `directory::RenameFailure`.
+    static func changeFailure(_ done: [String: Any]) -> HomeChiefRenameFailure? {
+        if done["badReply"] != nil { return .noConnection }
+        guard let failure = done["failure"] as? [String: Any] else { return nil }
+        return switch failure["kind"] as? String {
+        case "signedOut": .signedOut
+        case "changedElsewhere": .changedElsewhere
+        case "invalidName": .invalidName
+        case "notFound": .notFound
+        case "refused": .refused(failure["reason"] as? String ?? "")
+        // No answer, or one that could not be read: the card's "try again in a moment".
+        default: .noConnection
+        }
+    }
+
+    /// `value` as a JSON request value (nil as JSON null).
+    nonisolated static func json(_ value: String?) -> Any { value.map { $0 as Any } ?? NSNull() }
+
+    /// A generated wire value as JSON (`JSONSerialization`'s objects).
+    nonisolated static func encode(_ value: some Encodable) -> Any {
+        (try? JSONEncoder().encode(value)).flatMap { try? JSONSerialization.jsonObject(with: $0, options: [.fragmentsAllowed]) } ?? NSNull()
+    }
+
+    /// A rule's JSON answer as its generated wire type; nil when it is missing or does not read.
+    nonisolated static func decode<T: Decodable>(_ value: Any?) -> T? {
+        guard let value, JSONSerialization.isValidJSONObject(value),
+              let data = try? JSONSerialization.data(withJSONObject: value) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
     }
 }
 
@@ -66,11 +73,11 @@ nonisolated struct DirectoryScopeAnswer: Decodable {
 }
 
 extension HomeChannelPerson {
-    /// `directory::Person`: `{"email"}` or `{"account"}`.
-    var planEntry: [String: String] {
+    /// `directory_flow::ChannelPerson`: `{"email"}` or `{"account"}`, with the label its result names.
+    var flowEntry: [String: String] {
         switch self {
-        case .email(let address): ["email": address]
-        case .account(let id): ["account": id]
+        case .email(let address): ["email": address, "label": label]
+        case .account(let id): ["account": id, "label": label]
         }
     }
 }

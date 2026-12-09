@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextActions
 import CmuxNextDesign
 @testable import CmuxNextSettings
@@ -527,6 +528,23 @@ import Testing
         #expect(abs(design.uiScale - 1.1) < 0.001)
         // Its toast opens the Theme File row, not cmux-next.json.
         #expect(SettingsDiagnosticToasts.destination("", file: "themes/tokyo.json") == .row)
+    }
+
+    /// An inactive app has no key or main window (pair-e2e launches with CMUX_NEXT_NO_ACTIVATE=1): a
+    /// notice that stays until closed goes to the frontmost visible window; a 12-second one waits.
+    @Test func aNoticeUntilClosedFindsAWindowWhileTheAppIsInactive() {
+        let visible = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+                               styleMask: [.titled], backing: .buffered, defer: true)
+        let hidden = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        visible.orderFront(nil)
+        defer { visible.orderOut(nil) }
+        #expect(visible.isVisible && !hidden.isVisible)
+        #expect(SettingsDiagnosticToasts.window(style: .untilClosed, key: nil, main: nil, ordered: [hidden, visible]) === visible)
+        #expect(SettingsDiagnosticToasts.window(style: .toast, key: nil, main: nil, ordered: [hidden, visible]) == nil)
+        #expect(SettingsDiagnosticToasts.window(style: .untilClosed, key: nil, main: nil, ordered: [hidden]) == nil)
+        #expect(SettingsDiagnosticToasts.window(style: .toast, key: hidden, main: visible, ordered: []) === hidden)
+        #expect(SettingsDiagnosticToasts.window(style: .toast, key: nil, main: visible, ordered: []) === visible)
     }
 
     /// Settings lists problems; which keys the file sets is no problem.

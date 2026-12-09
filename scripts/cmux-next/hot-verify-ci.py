@@ -349,8 +349,10 @@ def stage(out: Path, pr: int, head: str, staging: Path, text_path: Path) -> dict
 # ---------------------------------------------------------------- the comment
 
 
-def uploaded_names(staged: dict) -> list[str]:
-    """The names pr-media.py put on the branch for STAGED: each file, and the gif it makes from an mp4."""
+def uploaded_names(staged: dict, said: str | None = None) -> list[str]:
+    """The names pr-media.py put on the branch for STAGED: each file, and the gif it makes from an mp4. SAID (its
+    output, `uploaded PR/NAME` per file) narrows them to what it reports uploaded: it drops a gif it could not
+    make and uploads the rest, so a gif named from STAGED alone would be a broken image in the comment."""
     names = []
     for item in staged.get("staged") or []:
         name = str(item.get("name") or "") if isinstance(item, dict) else ""
@@ -358,7 +360,11 @@ def uploaded_names(staged: dict) -> list[str]:
             names.append(name)
             if name.endswith(".mp4"):
                 names.append(name[:-4] + ".gif")
-    return names
+    if said is None:
+        return names
+    landed = {line.split("/", 1)[1].strip() for line in said.splitlines()
+              if line.startswith("uploaded ") and "/" in line}
+    return [name for name in names if name in landed]
 
 
 def raw_url(repo: str, pr: int, name: str) -> str:
@@ -623,7 +629,7 @@ RESULT_STATES = ("done", "failed", "cancelled", "unsubmitted")
 
 def look_result(text: str, pr: int, head: str) -> dict:
     """The controller's look_result (cmuxterm-hq build-fleet/cmd/controller/hot_verify_look.go) for PR at HEAD:
-    {state, step, url (the signed out.tar GET, or ""), reason}. Refused when it names another PR or head."""
+    {state, step, url (the signed out.tar GET, or ""), lost ("queue" or ""), reason}. Refused when it names another PR or head."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -641,7 +647,12 @@ def look_result(text: str, pr: int, head: str) -> dict:
     code = data.get("exit_code")
     reason = " ".join(str(data.get("error") or "").split())[:300]
     waited = data.get("queued_s")
-    return {"state": state, "step": step, "url": url,
+    # queue: the controller cancelled the step because no fleet Mac started it within its queue bound
+    # (hot_verify_look.go hotLookQueueFor). The pool the look waits for was full the whole time; a second look
+    # queues behind the same backlog (2026-11-25 10Z: 211 looks queued, 9 of 19 GUI Macs claim-paused by runner
+    # jobs), so the result run starts none.
+    capped = state == "cancelled" and reason.startswith("no fleet Mac took the look within")
+    return {"state": state, "step": step, "url": url, "lost": "queue" if capped else "",
             "reason": f"step {step or 'none'} {state}" + (f" (exit {code})" if isinstance(code, int) else "")
                       + (f" after {waited} s in the queue" if isinstance(waited, int) and waited > 0 else "")
                       + (f": {reason}" if reason else "")}
@@ -684,6 +695,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--gallery", action="store_true")
             p.add_argument("--event-at", type=float)
             p.add_argument("--uploaded", action="store_true")
+            p.add_argument("--uploaded-log", type=Path, help="pr-media.py's output: only the files it uploaded")
             p.add_argument("--stage-json", type=Path, required=True)
     a = ap.parse_args(argv)
     try:
@@ -702,13 +714,13 @@ def main(argv: list[str] | None = None) -> int:
             print(nightly_commit(a.feed.read_text(errors="replace") if a.feed.is_file() else ""))
         elif a.command == "result":
             found = look_result(os.environ.get("LOOK_RESULT", ""), a.pr, a.head)
-            print("".join(f"{key}={found[key]}\n" for key in ("state", "step", "url", "reason")), end="")
+            print("".join(f"{key}={found[key]}\n" for key in ("state", "step", "url", "lost", "reason")), end="")
         elif a.command == "stage":
             print(json.dumps(stage(a.path, a.pr, a.head, a.stage, a.text)))
         elif a.command == "render":
             staged = read_json(a.stage_json)
             withheld = staged.get("withheld")
-            print(render(a.path, a.pr, a.head, a.repo, uploaded_names(staged) if a.uploaded else [], a.run_url,
+            print(render(a.path, a.pr, a.head, a.repo, uploaded_names(staged, a.uploaded_log.read_text(errors="replace") if a.uploaded_log and a.uploaded_log.is_file() else None) if a.uploaded else [], a.run_url,
                          a.gallery, a.event_at, withheld if isinstance(withheld, list) else None, time.time()), end="")
         elif a.command == "post":
             print(post(a.path.read_text(), a.pr, a.head, a.repo))

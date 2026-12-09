@@ -21,6 +21,12 @@ public import AppKit
     /// No view waits.
     public init() {}
 
+    /// The view currently deferred until `host` enters a window, if still in its previous container.
+    public var pendingView: NSView? {
+        guard let view, view.superview === from else { return nil }
+        return view
+    }
+
     /// Whether `view` waits for `host` to enter a window: `host` is in no window, and `view` is in one
     /// under another superview. False forgets any view that waited (the caller adds `view` now).
     /// - Parameters:

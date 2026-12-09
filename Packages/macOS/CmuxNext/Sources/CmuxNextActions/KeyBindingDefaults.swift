@@ -148,13 +148,11 @@ public nonisolated struct KeyBindingDefaults {
     /// unbinds that action.
     public static let paneFocusAliases: [KeyBinding] = RustActionCatalog.shared.bindings["pane_focus_aliases"] ?? []
 
-    /// Cmd-[ / Cmd-] are focus history Back / Forward everywhere but a web
-    /// page, as in the shipping cmux (chief decision, cx-442;
-    /// plans/cmux-next/terminal-shortcuts.md). In a terminal they win over
-    /// Ghostty's default `goto_split:previous/next`; a `super+[` keybind in the
-    /// user's Ghostty config still wins over them. In a web page, the Markdown
-    /// viewer and other surfaces with their own Back / Forward, the more
-    /// specific catalog entry on the same key comes later and wins.
+    /// Go Back / Go Forward's keys beside their catalog Opt-Cmd-, / Opt-Cmd-.. Cmd-[ / Cmd-] are not
+    /// among them (Lawrence 2026-12-02: "get rid of cmd[] shortcuts for navigating history, only
+    /// allow cmd opt <>"; they were from cx-442, 7756faca26b): they are a web page's and the Markdown
+    /// viewer's own Back / Forward and do nothing elsewhere (`BrowserChordTable.browserOnlyActions`).
+    /// Opt-Cmd-[ / ] stay Previous / Next Space (``spaceAliases``).
     ///
     /// Ctrl-- / Ctrl-Shift-- (VS Code's Go Back / Forward, the catalog keys before Opt-Cmd-, /
     /// Opt-Cmd-.) stay everywhere but a focused terminal, where Ctrl-_ is readline/emacs undo.

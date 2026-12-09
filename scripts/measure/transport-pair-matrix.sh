@@ -114,7 +114,7 @@ t = time.perf_counter(); c = time.process_time(); s = 0
 for i in range(5000000): s += i
 print("PAIRMATRIX-CANARY %s wall_ms=%.1f cpu_ms=%.1f" % (sys.argv[1], (time.perf_counter() - t) * 1e3, (time.process_time() - c) * 1e3))' "$1"; }
 status=0
-IFS=, read -r -a pair_list <<<"$pairs"
+IFS=, read -r -a pair_list < <(printf '%s\n' "$pairs")
 # Each pair's benches from the tree at `$1` ("" is this checkout), lines tagged `$tag`.
 pairs_at() {
   local at="${1:-.}"

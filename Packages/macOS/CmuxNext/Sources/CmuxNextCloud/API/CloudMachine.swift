@@ -24,8 +24,12 @@ public struct CloudMachine: Sendable, Hashable, Identifiable, Codable {
         /// A pause, resume or delete is on its way.
         public var isChanging: Bool { CloudMachineRules.statuses.changing.contains(self) }
 
-        /// Power actions wait until the current transition reaches its terminal state.
-        public func blocks(_ action: PowerAction) -> Bool { isChanging }
+        /// Pause and Resume wait until the current transition reaches its terminal state. Kill never waits: a delete
+        /// supersedes any pause or resume on its way, and sent again on a machine already `deleting` it is the retry of a
+        /// delete that stalled. Production 2026-12-01: a machine sat `starting` for 30 min and refused Kill the whole
+        /// time ("This machine is resuming. Try again once it is running."), and failed starts sat `deleting` 13 to 15 min
+        /// with no way to ask again (Leo: "normal cloud working is the gate to launch").
+        public func blocks(_ action: PowerAction) -> Bool { action != .kill && isChanging }
     }
 
     /// Pause, Resume and Kill Machine.
@@ -185,8 +189,6 @@ public struct CloudMachine: Sendable, Hashable, Identifiable, Codable {
     /// When the server deletes the machine if it stays paused (the record's `evict_at`); nil when
     /// the record does not say (an older server, or one not deleting paused machines yet).
     public var evictAt: Date?
-    /// The auto-size pick a create with `autosize` answered.
-    public var sizePick: CloudSizePick?
     /// The guest's disk use as the record carries it (cmux-cloud-disk `DiskReport`, read from
     /// `disk_health`): JSON the app passes to the Cloud rules unread; nil before the first sample.
     public var disk: JSONValue?
@@ -214,7 +216,7 @@ public struct CloudMachine: Sendable, Hashable, Identifiable, Codable {
     enum CodingKeys: String, CodingKey {
         case id, provider, region, status, displayName, slug, kind, image, imageVersion, createdAt, createdBy, team, environmentId, address, size
         case declaredCapabilities = "capabilities"
-        case pauseReason, idlePauseMinutes, idlePause, hourlyRateUsd, updatedAt, serverRevision, runningSince, evictAt, sizePick, disk
+        case pauseReason, idlePauseMinutes, idlePause, hourlyRateUsd, updatedAt, serverRevision, runningSince, evictAt, disk
         case lastChangeFailure = "error"
         case pendingError
         case pendingChange, pendingMutationID, failedMutationID, servesDesktop

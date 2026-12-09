@@ -14,3 +14,5 @@ Above `- &hold-the-whole-mac`:
 Above `- &claim-root-checkout-mac`:
 
     # Before the release App secret: the claim again, and a keychain a killed job left is removed.
+
+Dispatch a promote with `--ref main` (`gh workflow run nightly.yml --ref main -f promote_nightly_next_sha=SHA`): this job runs only when `github.ref` is `refs/heads/main`, so a dispatch on feat-cmux-next skips every job.

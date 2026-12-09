@@ -1,10 +1,6 @@
 #if os(iOS)
 @testable import CmuxTabsKit
-#if canImport(CoreGraphics)
 import CoreGraphics
-#else
-import Foundation
-#endif
 import Testing
 
 /// Where the page toolbar sits (`TabsKitTheme.Metrics.barEdge`). Leo 2026-11-23: "we keep the
@@ -76,14 +72,22 @@ struct ToolbarLayoutTests {
         #expect(bottom == size.height - layout(.bottom).capsule.minY + 8)
     }
 
-    /// The page's live top inset is the drawn pill's: collapsed, 8 pt under the pill the toolbar
-    /// draws, so the page meets the chrome with no strip between them (Leo 2026-11-24).
-    @Test func liveInsetMeetsTheCollapsedPill() {
-        let insets = ToolbarLayout.pageInsets(metrics: metrics(.top), size: size, safeTop: safeTop, safeBottom: safeBottom,
-                                              bar: .collapsed)
-        #expect(insets.resting.top == layout(.top).capsule.maxY + 8)
-        #expect(insets.live.top == layout(.top, bar: .collapsed).capsule.maxY + 8)
-        #expect(insets.live.bottom == safeBottom)
+    /// The page's ‹ › dock is the bottom toolbar's row: lined up with Back, the bar's height,
+    /// on the bottom edge (above a keyboard), never under the top bar.
+    @Test func dockLinesUpWithTheBar() {
+        let m = metrics(.top)
+        let top = layout(.top)
+        let dock = ToolbarLayout.dock(metrics: m, size: size, safeBottom: safeBottom, keyboard: 0)
+        #expect(dock.minX == top.back.minX)
+        #expect(dock.height == top.back.height)
+        #expect(dock.width == m.control + m.forwardExtra)
+        #expect(dock.maxY == size.height - safeBottom)
+        let raised = ToolbarLayout.dock(metrics: m, size: size, safeBottom: safeBottom, keyboard: keyboard)
+        #expect(raised.maxY == size.height - keyboard - m.editInset && raised.minX == dock.minX)
+
+        let bottom = layout(.bottom)
+        let above = ToolbarLayout.dock(metrics: metrics(.bottom), size: size, safeBottom: safeBottom, keyboard: 0)
+        #expect(above.minX == bottom.back.minX && above.maxY == bottom.back.minY - m.gap)
     }
 }
 #endif

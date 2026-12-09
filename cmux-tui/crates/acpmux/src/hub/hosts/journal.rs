@@ -32,7 +32,9 @@ impl Hub {
         // previous daemon's to answer.
         work.requests.retain(|(_, _, _, h)| h.is_none_or(|h| h <= resume_after));
         for (id, kind, _, _) in &work.requests {
-            if kind == method::SESSION_REQUEST_PERMISSION {
+            if kind == method::SESSION_REQUEST_PERMISSION
+                || kind == super::super::elicitation::METHOD
+            {
                 state.active_requests.insert(
                     super::super::permission_groups::AgentRequestKey::new(Some(incarnation), id),
                 );
@@ -1005,7 +1007,18 @@ impl WorkFold {
             work.last_host_seq = h;
             self.host_seq_at = None;
         }
-        if work.turn.is_some() && super::super::tap::logged_from_the_model(&e) {
+        // The signs the live hub heard that its log keeps only as its own records: `turn_heard`
+        // (after a silence), `turn_alive` (every `ALIVE_EVERY` it hears the model) and a retry
+        // the model API answered (`turn_retry.rs`). Read back, an adopted turn's stalled count
+        // starts where the live one was, not at its last logged chunk.
+        let mux_sign = e.dir == "mux"
+            && (matches!(e.kind.as_str(), "turn_heard" | "turn_alive")
+                || (e.kind == "turn_retrying"
+                    && e.msg.get("errorStatus").and_then(Value::as_u64).is_some()));
+        if work.turn.is_some() && mux_sign {
+            work.heard_at = work.heard_at.max(e.at);
+        }
+        if work.turn.is_some() && super::super::tap::logged_alive_sign(&e) {
             work.heard_at = e.at;
             if let Some(update) = e.msg.pointer("/params/update") {
                 super::super::stalled_turn::track_tool(&mut work.open_tools, update);
@@ -1044,6 +1057,9 @@ const OPEN_WORK_MUX_KINDS: [&str; 10] = [
     "remote_floor_cancel",
 ];
 
+/// The hub's own records of an open turn's signs of work, read back into its stalled count.
+const OPEN_TURN_SIGN_KINDS: [&str; 3] = ["turn_heard", "turn_alive", "turn_retrying"];
+
 /// A deferred withdrawal may be logged after its host was replaced. Its
 /// checkpoint belongs only to the incarnation named in the durable marker.
 fn host_seq_matches(e: &crate::store::EventRecord, incarnation: &str) -> bool {
@@ -1058,7 +1074,11 @@ fn host_seq_matches(e: &crate::store::EventRecord, incarnation: &str) -> bool {
 /// Most of a long log is closed turns' agent output, which is passed unparsed.
 pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: bool) -> bool {
     match head.dir {
-        "mux" => OPEN_WORK_MUX_KINDS.contains(&head.kind),
+        "mux" => {
+            OPEN_WORK_MUX_KINDS.contains(&head.kind)
+                // An open turn's signs the hub logged for it (`open_work`'s `mux_sign`).
+                || (turn_open && OPEN_TURN_SIGN_KINDS.contains(&head.kind))
+        }
         "out" => {
             current
                 && (matches!(
@@ -1072,8 +1092,14 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
                 // Every subagent the log starts, which a later turn's update may belong to.
                 || super::super::work_below::names_subagents(head)
                 // An agent request (an `id` and a `method`), answered or not.
-                || (current && head.may_contain(b"\"id\":") && head.may_contain(b"\"method\":"))
+                || (current && head.may_contain(&ID_KEY) && head.may_contain(&METHOD_KEY))
         }
         _ => true,
     }
 }
+
+/// An agent request's keys, each searcher built once (`crate::store::Needle`).
+static ID_KEY: std::sync::LazyLock<crate::store::Needle> =
+    std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"id\":"));
+static METHOD_KEY: std::sync::LazyLock<crate::store::Needle> =
+    std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"method\":"));

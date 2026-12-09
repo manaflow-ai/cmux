@@ -30,6 +30,13 @@ EXPECTED_XCODE_LOCKFILES = {
     XCODE_PACKAGE_RESOLVED,
     IOS_WORKSPACE_PACKAGE_RESOLVED,
 }
+# Lockfiles of a package a test writes at run time, so no Package.swift sits beside them in the tree. Each is
+# copied in as that package's Package.resolved, and its pins are what the test builds against.
+GENERATED_PACKAGE_LOCKFILES = {
+    # tests/relay_tls/system_keychain.py's relay TLS probe, at its iroh-ffi pin (#60065 moved it here when the
+    # CmuxIrohTransport package whose lock it was had no consumer and was deleted).
+    "tests/relay_tls/Package.resolved",
+}
 XCODE_PACKAGE_REFERENCE_TOKENS = (
     "XCRemoteSwiftPackageReference",
     "repositoryURL",
@@ -377,7 +384,7 @@ def xcode_package_reference_changed(
 
 
 def is_expected_lockfile_path(lockfile: str, roots: set[str]) -> bool:
-    if lockfile in EXPECTED_XCODE_LOCKFILES:
+    if lockfile in EXPECTED_XCODE_LOCKFILES or lockfile in GENERATED_PACKAGE_LOCKFILES:
         return True
     if has_skipped_part(lockfile):
         return False

@@ -43,7 +43,7 @@ Shift-Command-F (find) are cmux's defaults already.
 
 ## Feature checklist
 
-62 features: 26 matched, 29 partial, 7 missing.
+62 features: 26 matched, 30 partial, 6 missing.
 
 | Feature | Status | How, or the gap |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ Shift-Command-F (find) are cmux's defaults already.
 | Gray selected thread row and styled sidebar menus | matched | `appearance.selection` `neutral` keeps the selected row gray under the violet accent; `sidebar.drawnMenus` draws the right-click and more menus so the look's menu style applies. |
 | Pin threads and reorder them by drag | partial | Shift-Command-P pins (`palette.toggleTabPin`); drag reorders. Gap: pinned threads do not float into a group of their own. |
 | Settle finished threads (mod+shift+S) and archive | matched | `sidebar.settleFinished`; Shift-Command-S settles (`markWorkspaceDone`); `agentPane.archiveChat` archives. |
-| Snooze a thread | missing | Gap: no action hides a thread until later. |
+| Snooze a thread | partial | `sidebar.priority.snooze` (Snooze for 1 Hour, on a chat row's menu in the priority sidebar and in the palette) hides the chat until the hour ends. Gap: one fixed length, no pick of when. |
 | Open a thread beside the current one / side chats | partial | Side chats and `splitRight` put two chats side by side. Gap: no right panel that opens a thread without splitting the workspace. |
 | Fork / branch a conversation | matched | Fork Conversation (`palette.forkAgentConversation`, Option-Command-Y). |
 | Copy thread reference / PR number (mod+shift+C, mod+shift+K) | missing | Gap: no action copies a chat reference or its PR number. |

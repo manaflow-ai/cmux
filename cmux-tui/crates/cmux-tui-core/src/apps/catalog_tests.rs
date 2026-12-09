@@ -154,3 +154,41 @@ fn contributed_keybindings_list_in_keybindings_json_form() {
         "onKeybinding keeps no host up"
     );
 }
+
+/// The ops the Cloud start sends (cmux-cloud-start-core `create_flow`: PLACE_OP, CREATE_OP, BOOT_OP),
+/// through the real supervisor admission: the SOURCE manifest and the copy the app bundles must list
+/// each in `serves.ops`, and the packed backend catalog must hold its policy, or the supervisor refuses
+/// it as "cmux/cloud has no op …" before anything reaches the server (the cloud.machine.place break,
+/// manaflow-ai/cmux#70646). Each is a person's op (gesture required).
+#[test]
+fn the_cloud_start_ops_are_admitted_by_the_real_cloud_manifests_and_catalog() {
+    const START_OPS: &[&str] = &["cloud.machine.create", "cloud.environment.boot"];
+    // affected-reads: first-party-apps/cloud
+    // affected-reads: Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/first-party/cloud
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    for rel in [
+        "first-party-apps/cloud",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/first-party/cloud",
+    ] {
+        let dir = root.join(rel);
+        let text = std::fs::read_to_string(dir.join("cmux-app.v2.json"))
+            .unwrap_or_else(|e| panic!("{rel}: {e}"));
+        let package = Package {
+            id: "cmux/cloud".into(),
+            version: "0.0.0".into(),
+            tier: Tier::FirstParty,
+            source: Source::Bundled,
+            dir,
+            manifest: serde_json::from_str(&text).unwrap(),
+            fragment: None,
+        };
+        for op in START_OPS {
+            let policy = package.served_op(op).unwrap_or_else(|| {
+                panic!(
+                    "{rel} does not serve {op} (serves.ops), or the packed backend catalog lacks it"
+                )
+            });
+            assert!(policy.person_only, "{op} is a money op: a person's gesture only");
+        }
+    }
+}

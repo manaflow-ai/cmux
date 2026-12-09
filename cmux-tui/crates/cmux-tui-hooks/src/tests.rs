@@ -199,7 +199,7 @@ fn nested_install_is_idempotent_and_migrates_the_legacy_tee() {
 /// Trust hashes of the current `hook_command`, from the same identity hash
 /// that reproduces `LEGACY_CODEX_TRUSTED_HASHES` below.
 const CODEX_TRUSTED_HASHES: &[(&str, &str)] = &[
-    ("session_start", "sha256:62dec7fda2eedda09e521ed25f5a3e56fdf259e2cf6e09c61caf6fde04cf9169"),
+    ("session_start", "sha256:b2182404c976d41901fbe1d9a6aff6bec6a5bee3bb8873e4023a96889242ee4e"),
     (
         "user_prompt_submit",
         "sha256:91bfad4b3a61a1ebf6a96ac16455b6556ae57fd5dacb87b18c52bdc6910d8d97",
@@ -215,7 +215,7 @@ const CODEX_TRUSTED_HASHES: &[(&str, &str)] = &[
     ("post_compact", "sha256:adbb48bf6be51c36f594b09dc5b9b008d2de4b7e72bf20c7e897459beb295d6c"),
     ("subagent_start", "sha256:25a7790bb05c595170f35ce823c0e64080c31ec43e5c65003875466ace055dbd"),
     ("subagent_stop", "sha256:46e1ebc2d41d01b8f4c7ec6ee657e2cfc66ed0b0531fef08cfe52f7fd8f1a479"),
-    ("session_end", "sha256:b8231b7c25e8a4c9ecfbfa026269958f32763c359db6b16d4c7579416f5f3097"),
+    ("session_end", "sha256:3f799ae79732207f0df15c906808bbf7af75d607788cbd92b25eb996c7d167f1"),
 ];
 
 /// Trust hashes of `legacy_hook_command`, verified against the real codex 0.150.1 binary: with these
@@ -1526,4 +1526,87 @@ fn installer_refuses_to_replace_a_config_symlink() {
     let result = run_with_context(&plan, &context);
     assert!(result.failed);
     assert_eq!(fs::read_to_string(target).unwrap(), "{}\n");
+}
+
+/// Every event the installer wires for Claude Code and Gemini has a reader in
+/// cmux-tui-core: a lifecycle kind (`agent_hooks::semantic_kind`), presence
+/// (`mux::agent_presence`, the pre- and post-tool events) or a question
+/// (`agent_hook_question`, PreToolUse, PermissionRequest, Notification). An
+/// event with no reader still runs a process at each firing in every session;
+/// FileChanged, InstructionsLoaded, ConfigChange, CwdChanged and PostToolBatch
+/// fired often and nothing read them (2026-12-03 audit). PostToolUse carries
+/// what PostToolBatch did, and TaskCompleted, a task-list item, was read as a
+/// finished turn.
+#[test]
+fn claude_and_gemini_hooks_wire_only_events_cmux_reads() {
+    assert_eq!(
+        provider_events("claude").unwrap(),
+        [
+            "SessionStart",
+            "UserPromptSubmit",
+            "Stop",
+            "StopFailure",
+            "SessionEnd",
+            "Notification",
+            "PermissionRequest",
+            "PreToolUse",
+            "PostToolUse",
+            "PostToolUseFailure",
+            "SubagentStart",
+            "SubagentStop",
+        ]
+    );
+    assert_eq!(
+        provider_events("gemini").unwrap(),
+        [
+            "SessionStart",
+            "BeforeAgent",
+            "AfterAgent",
+            "BeforeTool",
+            "AfterTool",
+            "Notification",
+            "SessionEnd"
+        ]
+    );
+}
+
+/// A reinstall removes this installer's entries for events it no longer
+/// wires (an older build's FileChanged, WorktreeRemove), and keeps every
+/// other producer's hook on those events.
+#[test]
+fn claude_reinstall_removes_owned_hooks_of_events_no_longer_wired() {
+    let root = tempfile::tempdir().unwrap();
+    let context = context(root.path());
+    let path = context.home.join(".claude/settings.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let owned = |event: &str| {
+        json!({"hooks":[{"type":"command","async":true,"timeout":5,
+            "command":format!("\"${{CMUX_TUI_HOOK:-:}}\" 'claude' '{event}' 2>/dev/null||:;echo {{}};#{COMMAND_MARKER}")}]})
+    };
+    let user = json!({"hooks":[{"type":"command","command":"/usr/local/bin/mine"}]});
+    let before = json!({"hooks":{
+        "FileChanged":[owned("FileChanged")],
+        "WorktreeRemove":[owned("WorktreeRemove")],
+        "InstructionsLoaded":[owned("InstructionsLoaded"), user.clone()],
+    }});
+    fs::write(&path, serde_json::to_vec(&before).unwrap()).unwrap();
+
+    let install = Plan { action: Action::Install, providers: vec!["claude".into()] };
+    let result = run_with_context(&install, &context);
+    assert!(!result.failed, "{}", result.value);
+
+    let after: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let hooks = after["hooks"].as_object().unwrap();
+    assert!(!hooks.contains_key("FileChanged"), "{after}");
+    assert!(!hooks.contains_key("WorktreeRemove"), "{after}");
+    assert_eq!(hooks["InstructionsLoaded"], json!([user]), "{after}");
+    let wired: Vec<&str> =
+        hooks.keys().map(String::as_str).filter(|event| *event != "InstructionsLoaded").collect();
+    let mut expected = provider_events("claude").unwrap().to_vec();
+    expected.sort_unstable();
+    let mut wired_sorted = wired.clone();
+    wired_sorted.sort_unstable();
+    assert_eq!(wired_sorted, expected, "{after}");
+    let text = serde_json::to_string(&after).unwrap();
+    assert_eq!(text.matches(COMMAND_MARKER).count(), expected.len(), "{text}");
 }

@@ -65,7 +65,9 @@ export function ServersSection({
                   text={formatDuration(Math.max(0, now - server.startedAt))}
                 />
               </button>
-              {onStop && <StopButton id={server.id} name={server.command} stop={onStop} solid />}
+              {onStop && server.stoppable !== false && (
+                <StopButton id={server.id} name={server.command} stop={onStop} solid />
+              )}
             </li>
           );
         })}

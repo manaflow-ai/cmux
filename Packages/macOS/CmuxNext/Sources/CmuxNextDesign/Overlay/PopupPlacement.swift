@@ -10,12 +10,15 @@ public nonisolated struct PopupPlacement {
     /// The horizontal side used by a submenu that opens beside its parent row.
     public enum HorizontalSide: String, Sendable { case right, left }
 
+    /// The vertical gap between a control anchor and the popup opened below or above it.
+    public static let defaultGap: CGFloat = 1
+
     /// The popup's frame on `screen` (its visible frame) for content of `size` at `anchor`.
     /// `preferred` is the side the page asked for; `trailing` aligns the popup's trailing edge
     /// with the anchor's instead of its leading edge, and `centered` (over `trailing`) centers
     /// it on the anchor, as an `NSPopover` sits under the control it opens from.
     public static func frame(anchor: CGRect, size: CGSize, preferred: Side, trailing: Bool = false, centered: Bool = false,
-                             screen: CGRect, gap: CGFloat = 4, margin: CGFloat = 6) -> (frame: CGRect, side: Side) {
+                             screen: CGRect, gap: CGFloat = defaultGap, margin: CGFloat = 6) -> (frame: CGRect, side: Side) {
         let request = PopupGeometry(anchor: WireRect(anchor), size: WireSize(size), screen: WireRect(screen),
                                     preferred: preferred.rawValue, trailing: trailing, centered: centered, gap: gap, margin: margin)
         let placed = DesignCore.value("popup.placement", request, as: Placed.self,

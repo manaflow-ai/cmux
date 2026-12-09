@@ -129,13 +129,10 @@ const searchKeyboard: Play = async (ctx) => {
   const selectedTitle = () =>
     ctx.document.querySelector<HTMLElement>(".keys-row.selected .keys-command-title")?.textContent;
   await ctx.press("ArrowDown");
-  await ctx.waitFor(() => selectedTitle() === "Close Tab");
-  await ctx.press("ArrowDown");
   await ctx.waitFor(() => selectedTitle() === "Go to File");
-  await ctx.press("ArrowUp");
-  await ctx.waitFor(() => selectedTitle() === "Close Tab");
-  // Move back to an editable row so Return exercises the row recording path.
   await ctx.press("ArrowDown");
+  await ctx.waitFor(() => selectedTitle() === "Open Command Palette");
+  await ctx.press("ArrowUp");
   await ctx.waitFor(() => selectedTitle() === "Go to File");
   await ctx.press("Enter");
   await ctx.waitFor(() => {
@@ -179,7 +176,7 @@ const searchComposition: Play = async (ctx) => {
     ctx.document.querySelector<HTMLElement>(".keys-row.selected .keys-command-title")?.textContent;
   await ctx.press("ArrowDown");
   await ctx.press("ArrowDown");
-  await ctx.waitFor(() => selectedTitle() === "Go to File");
+  await ctx.waitFor(() => selectedTitle() === "Open Command Palette");
 
   const dispatch = (key: string, isComposing: boolean, keyCode?: number) => {
     const KeyboardEventConstructor = ctx.document.defaultView?.KeyboardEvent;
@@ -197,12 +194,12 @@ const searchComposition: Play = async (ctx) => {
 
   // IME candidate navigation must not move the selected row or cancel composition.
   const composingArrow = dispatch("ArrowDown", true);
-  await ctx.waitFor(() => selectedTitle() === "Go to File" && !composingArrow.defaultPrevented);
+  await ctx.waitFor(() => selectedTitle() === "Open Command Palette" && !composingArrow.defaultPrevented);
   // Older WebKit reports only the legacy 229 keyCode on the commit key.
   const composingEnter = dispatch("Enter", false, 229);
   await ctx.waitFor(
     () =>
-      selectedTitle() === "Go to File" &&
+      selectedTitle() === "Open Command Palette" &&
       !composingEnter.defaultPrevented &&
       !ctx.document.querySelector(".keys-row.recording"),
   );

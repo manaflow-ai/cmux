@@ -15,6 +15,8 @@ source "$SCRIPT_DIR/lib/cmux-dev-shim-install"
 source "$SCRIPT_DIR/lib/swiftpm-seed.sh"
 # shellcheck source=scripts/lib/dev-sign-identity.sh
 source "$SCRIPT_DIR/lib/dev-sign-identity.sh"
+# shellcheck source=scripts/lib/reload-log-path.sh
+source "$SCRIPT_DIR/lib/reload-log-path.sh"
 
 APP_NAME="cmux DEV"
 BUNDLE_ID="com.cmuxterm.app.debug"
@@ -52,6 +54,12 @@ AUTH_PROFILE=""
 AUTH_EXPECTED_ACCOUNT=""
 CLI_PATH=""
 NO_GLOBAL_CLI_LINKS="${CMUX_RELOAD_NO_GLOBAL_CLI_LINKS:-0}"
+# A fleet CI step (the worker sets CI_SHARED_CACHE_DIR) shares /tmp with other GUI accounts on the Mac: the global CLI
+# links and last-* pointers there are one account's, so the next account's step died on "Permission denied" (scale
+# fixture). Such a step publishes none unless CMUX_RELOAD_NO_GLOBAL_CLI_LINKS=0 says so.
+if [[ -z "${CMUX_RELOAD_NO_GLOBAL_CLI_LINKS:-}" && -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+  NO_GLOBAL_CLI_LINKS=1
+fi
 # Matches CmuxStateDirectory (non-TCC ~/.local/state/cmux) where the app/CLI now
 # read the last-socket-path markers (https://github.com/manaflow-ai/cmux/issues/5146).
 # Resolve the real account home via getpwuid (the same syscall
@@ -542,7 +550,7 @@ select_cmux_shim_target() {
   local path_entry=""
   local candidate=""
 
-  IFS=':' read -r -a path_entries <<< "${PATH:-}"
+  IFS=':' read -r -a path_entries < <(printf '%s\n' "${PATH:-}")
   for path_entry in "${path_entries[@]}"; do
     [[ -z "$path_entry" ]] && continue
     # PATH may contain a literal ~/ prefix; expand that spelling deliberately.
@@ -1045,6 +1053,19 @@ validate_app_bundle() {
   fi
 }
 
+# Points the old `/tmp/cmux-<tag>` path at this build's DerivedData (a convenience for scripts that still read it).
+# Best effort: on a Mac shared by several accounts (fleet minis: cmux and cmuxci-gui-0N), /tmp is sticky and the
+# link may be another account's, so it can be neither removed nor replaced. That must not fail a reload whose build
+# already succeeded (scale-fixture step 3bfccc5e on cmux27, 2026-12-03: `rm: /tmp/cmux-split-spring: Permission
+# denied` after BUILD SUCCEEDED); the warning says why the link is stale.
+link_tmp_compat_derived_data() {
+  local target="$1" link="$2"
+  if ! rm -rf "$link" 2>/dev/null || ! ln -s "$target" "$link" 2>/dev/null; then
+    echo "==> warning: could not point $link at $target (another account's?); left as is" >&2
+  fi
+  return 0
+}
+
 # Prints the rm -rf targets that hold a tag's build, each escaped for a shell. A DerivedData
 # that is not the tag's own may hold other tags, so only the tag's app is removed from it.
 tag_build_cleanup_paths() {
@@ -1486,6 +1507,15 @@ if [[ "${CMUX_ALLOW_LOW_SPACE_BUILD:-}" != "1" ]]; then
   echo "==> cmux-next: lifting the local build guard's floor for this build"
   export CMUX_ALLOW_LOW_SPACE_BUILD=1
 fi
+# pin-cmux-tui.sh (fetch, fetch-acpmux, the Bundle cmux-tui phase's key and path) memoizes its tree
+# keys here, addressed by commit, key script and inputs list: one reload computed the same keys
+# about ten times. An explicit CMUX_TUI_TREE_KEY_CACHE wins; set empty, every key is computed.
+if [[ -z "${CMUX_TUI_TREE_KEY_CACHE+x}" ]] &&
+  cmux_tui_key_cache="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && [[ -d "$cmux_tui_key_cache" ]]; then
+  export CMUX_TUI_TREE_KEY_CACHE="$cmux_tui_key_cache/cmux-tui-tree-keys"
+  # Entries are 41 bytes, a few per commit reloaded; ones older than 30 days go (recomputed on use).
+  find "$CMUX_TUI_TREE_KEY_CACHE" -type f -mtime +30 -delete 2>/dev/null || true
+fi
 if [[ -n "${CMUX_NEXT_TUI_BIN:-}" ]]; then
   echo "==> cmux-next: bundling cmux-tui from CMUX_NEXT_TUI_BIN=$CMUX_NEXT_TUI_BIN"
 else
@@ -1505,7 +1535,7 @@ else
 fi
 
 # Release reloads build the helper binaries universal: Release is universal
-# (ONLY_ACTIVE_ARCH = NO), and Bundle acpmux and Bundle optchat-chief need every
+# (ONLY_ACTIVE_ARCH = NO), and Bundle optchat-chief needs every
 # app architecture in their binaries, while both build scripts default to the
 # host. A fleet --release build failed on "acpmux has architectures arm64, but
 # the app needs arm64 x86_64" (job f03724be4852). An explicit choice wins.
@@ -1522,16 +1552,17 @@ if [[ "$BUILD_CONFIGURATION" == "Release" || "$NATIVE_ARCH" -eq 1 ]]; then
   export CMUX_NEXT_OPTCHAT_CHIEF_ARCHS="${CMUX_NEXT_OPTCHAT_CHIEF_ARCHS:-$RELOAD_HELPER_ARCHS}"
 fi
 
-# cmux-next's agent pane starts the acpmux daemon from Resources/bin. A miss
-# builds it on a build host (CI, fleet, nx-remote: build-acpmux.sh
-# --check-build-allowed decides); anywhere else it fetches the acpmux published
-# for this checkout's cmux-tui tree, and never runs Cargo (resolve-acpmux.sh).
+# cmux-next's agent pane starts the acpmux daemon from Resources/bin/acpmux, which the Bundle acpmux
+# phase (bundle-acpmux.sh) makes a relative link to bin/cmux, the one multi-call cmux-tui binary
+# (#21515, 2026-10-18; the fleet's verify-cmux-bundle.py refuses anything else). No separately built
+# acpmux goes into the app, so a reload resolves none: before, a build host (CI, a fleet build,
+# nx-remote) ran a whole acpmux Cargo build here (resolve-acpmux.sh) whose binary the bundle then
+# dropped, a Rust compile longer than the app's Swift compile.
+# Leo (2026-12-08) asked why the debug build still compiles Rust and to split the Swift from the Rust
+# now. A caller's CMUX_NEXT_ACPMUX_BIN still names the provenance
+# (its .ref) that bundle-acpmux.sh writes to acpmux.version.
 if [[ -n "${CMUX_NEXT_ACPMUX_BIN:-}" ]]; then
-  echo "==> cmux-next: bundling acpmux from CMUX_NEXT_ACPMUX_BIN=$CMUX_NEXT_ACPMUX_BIN"
-elif [[ -x "$PWD/scripts/cmux-next/resolve-acpmux.sh" ]]; then
-  CMUX_NEXT_ACPMUX_BIN="$("$PWD/scripts/cmux-next/resolve-acpmux.sh" --repo "$PWD")" || exit 1
-  export CMUX_NEXT_ACPMUX_BIN
-  echo "==> cmux-next: bundling acpmux from $CMUX_NEXT_ACPMUX_BIN"
+  echo "==> cmux-next: acpmux provenance from CMUX_NEXT_ACPMUX_BIN=$CMUX_NEXT_ACPMUX_BIN (bin/acpmux is the link to bin/cmux)"
 fi
 
 # The Home Chief's brain host (Native/OptChat/optchat-chief, see
@@ -1624,10 +1655,11 @@ fi
 
 # Quiet logging: capture all noisy build output (xcodebuild, zig, codesign,
 # plistbuddy, etc.) to a single log file. On success we print only a one-line
-# summary plus the App/CLI paths. On failure we dump the log.
-RELOAD_LOG="/tmp/cmux-reload-${TAG_SLUG}.log"
+# summary plus the App/CLI paths. On failure we dump the log. The log is in a folder of this account's own
+# (scripts/lib/reload-log-path.sh, which readers ask for the path): another account's log at a shared name used to end
+# the reload here, before it built.
+RELOAD_LOG="$(cmux_reload_log_open "$TAG_SLUG")" || { echo "error: reload.sh could not open a log for tag $TAG_SLUG" >&2; exit 1; }
 RELOAD_START_TIME="$(date +%s)"
-: > "$RELOAD_LOG"
 
 BUILD_PRODUCTS_DEBUG_DIR=""
 XCODEBUILD_SOURCE_APP_NAME="$APP_NAME"
@@ -1921,19 +1953,44 @@ if reload_skips_app_module_emission "$(selected_xcode_version)"; then
   # rebuild ~13 s faster on a 12-core runner. lldb's po/expr in app frames need
   # the module: set CMUX_RELOAD_APP_EMIT_MODULE=1 to emit it again. Xcode 26.2
   # and 26.3 emit it without being asked; see reload_skips_app_module_emission.
+  # The cmux target is now a stub (App/main.swift); the app's code is the
+  # CmuxNextApp package target (Packages/macOS/CmuxNext), which only
+  # CmuxNextAppTests imports and which the stub calls through @_silgen_name, not
+  # an import. Its separate emit-module job type-checked all of its 150k lines on
+  # every edit: a one-line AppDelegate.swift edit cost 74-78 s of compile in
+  # scripts/measure/dev-loop-ceiling.sh against a 1.85 s floor. It gets the same
+  # three settings.
   # shellcheck disable=SC2016 # Xcode expands $(TARGET_NAME), not the shell
   XCODEBUILD_ARGS+=(
     'SWIFT_USE_INTEGRATED_DRIVER=$(CMUX_RELOAD_INTEGRATED_DRIVER_$(TARGET_NAME):default=YES)'
     CMUX_RELOAD_INTEGRATED_DRIVER_cmux=NO
+    CMUX_RELOAD_INTEGRATED_DRIVER_CmuxNextApp=NO
     'SWIFT_INSTALL_MODULE=$(CMUX_RELOAD_INSTALL_MODULE_$(TARGET_NAME):default=YES)'
     CMUX_RELOAD_INSTALL_MODULE_cmux=NO
+    CMUX_RELOAD_INSTALL_MODULE_CmuxNextApp=NO
   )
   # shellcheck disable=SC2016
   SWIFT_OTHER_FLAGS+=' $(CMUX_RELOAD_SWIFT_FLAGS_$(TARGET_NAME))'
-  XCODEBUILD_ARGS+=(CMUX_RELOAD_SWIFT_FLAGS_cmux=-no-emit-module-separately)
+  XCODEBUILD_ARGS+=(
+    CMUX_RELOAD_SWIFT_FLAGS_cmux=-no-emit-module-separately
+    CMUX_RELOAD_SWIFT_FLAGS_CmuxNextApp=-no-emit-module-separately
+  )
 fi
 if [[ "$SWIFT_OTHER_FLAGS" != '$(inherited)' ]]; then
   XCODEBUILD_ARGS+=("OTHER_SWIFT_FLAGS=$SWIFT_OTHER_FLAGS")
+fi
+# Extra build settings for this one build, space-separated SETTING=VALUE words (no spaces inside a value):
+# scripts/measure/dev-loop/debug_link.sh A/Bs Debug link and compile settings through it on one Mac.
+if [[ -n "${CMUX_RELOAD_XCODEBUILD_SETTINGS:-}" ]]; then
+  read -ra _reload_extra_settings < <(printf '%s\n' "$CMUX_RELOAD_XCODEBUILD_SETTINGS")
+  for _setting in "${_reload_extra_settings[@]}"; do
+    if [[ "$_setting" != *=* ]]; then
+      echo "error: CMUX_RELOAD_XCODEBUILD_SETTINGS: '$_setting' is not SETTING=VALUE" >&2
+      exit 1
+    fi
+    XCODEBUILD_ARGS+=("$_setting")
+  done
+  echo "==> extra build settings: $CMUX_RELOAD_XCODEBUILD_SETTINGS"
 fi
 XCODEBUILD_ARGS+=(build)
 
@@ -2243,8 +2300,7 @@ if [[ "$BUILD_ONLY" -ne 1 && -n "${TAG_SLUG:-}" ]]; then
   TMP_COMPAT_DERIVED_LINK="/tmp/cmux-${TAG_SLUG}"
   if [[ "$DERIVED_DATA" != "$TMP_COMPAT_DERIVED_LINK" ]]; then
     ABS_DERIVED_DATA="$(cd "$DERIVED_DATA" && pwd)"
-    rm -rf "$TMP_COMPAT_DERIVED_LINK"
-    ln -s "$ABS_DERIVED_DATA" "$TMP_COMPAT_DERIVED_LINK"
+    link_tmp_compat_derived_data "$ABS_DERIVED_DATA" "$TMP_COMPAT_DERIVED_LINK"
   fi
 fi
 
@@ -2261,6 +2317,8 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
       || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string $APP_NAME" "$INFO_PLIST"
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$INFO_PLIST" 2>/dev/null \
       || /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $BUNDLE_ID" "$INFO_PLIST"
+    /usr/libexec/PlistBuddy -c "Set :CrProductDirName ${BUNDLE_ID}/Chromium" "$INFO_PLIST" 2>/dev/null \
+      || /usr/libexec/PlistBuddy -c "Add :CrProductDirName string ${BUNDLE_ID}/Chromium" "$INFO_PLIST"
     # The commit the build was made from, as the nightly stamps it, plus whether tracked files had
     # local changes then. try-pr sorts a PR against it (scripts/cmux-next/try-pr.sh), and crash
     # reports name it (CrashReportIdentity).
@@ -2276,8 +2334,10 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
       CMUX_SOCKET_PATH_VALUE="/tmp/cmux-debug-${TAG_SLUG}.sock"
       CMUX_DEBUG_LOG="/tmp/cmux-debug-${TAG_SLUG}.log"
       CMUX_AUTH_CALLBACK_SCHEME_VALUE="cmux-dev-${TAG_SLUG}"
-      if [[ "$BUILD_ONLY" -ne 1 ]]; then
-        echo "$CMUX_DEBUG_LOG" > /tmp/cmux-last-debug-log-path || true
+      if [[ "$BUILD_ONLY" -ne 1 && "$NO_GLOBAL_CLI_LINKS" != "1" ]]; then
+        # Best effort and quiet: another account's file here (fleet Macs run jobs as separate GUI users sharing /tmp)
+        # is "Permission denied", which is not this build's failure.
+        { echo "$CMUX_DEBUG_LOG" > /tmp/cmux-last-debug-log-path; } 2>/dev/null || true
       fi
       /usr/libexec/PlistBuddy -c "Add :LSEnvironment dict" "$INFO_PLIST" 2>/dev/null || true
       set_plist_url_scheme "$INFO_PLIST" "$CMUX_AUTH_CALLBACK_SCHEME_VALUE"
@@ -2698,8 +2758,8 @@ if [[ "$LAUNCH" -eq 1 ]]; then
       exit 1
     fi
   else
-    echo "/tmp/cmux-debug.sock" > /tmp/cmux-last-socket-path || true
-    echo "/tmp/cmux-debug.log" > /tmp/cmux-last-debug-log-path || true
+    { echo "/tmp/cmux-debug.sock" > /tmp/cmux-last-socket-path; } 2>/dev/null || true
+    { echo "/tmp/cmux-debug.log" > /tmp/cmux-last-debug-log-path; } 2>/dev/null || true
     if [[ -n "${CMUX_SOCKET_PATH_VALUE:-}" ]]; then
       # Ensure explicit socket paths win even if the caller has CMUX_* overrides.
       LAUNCH_CMD=("${OPEN_CLEAN_ENV[@]}" "${TAG_LAUNCH_ENV[@]}" CMUX_SOCKET_PATH="$CMUX_SOCKET_PATH_VALUE" CMUXD_UNIX_PATH="$CMUXD_SOCKET" open -g "$APP_PATH")

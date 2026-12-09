@@ -22,7 +22,27 @@ public import WebKit
 public final class AgentPaneView: NSView {
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.webview")
     public let model: AgentPaneModel
-    public let webView: WKWebView
+    /// The web view this pane draws in: its own WebKit view (legacy host) or the page host's page.
+    private enum WebHost {
+        case own(WKWebView)
+        case page(PageWebView)
+    }
+    private let webHost: WebHost
+    private var ownWebView: WKWebView? {
+        if case .own(let webView) = webHost { return webView }
+        return nil
+    }
+    /// The underlying WebKit view if owned directly (legacy host) or already materialized by `page`.
+    /// Nil on healthy Chromium page-host views, avoiding eager `WKWebView` construction.
+    public var webKitViewIfLoaded: WKWebView? { ownWebView ?? page?.webKitViewIfLoaded }
+    /// The underlying WebKit view; on Chromium page-host views this materializes WebKit lazily
+    /// only if a caller explicitly accesses it.
+    public var webView: WKWebView {
+        switch webHost {
+        case .own(let webView): webView
+        case .page(let page): page.webKitView
+        }
+    }
     /// Opens a link the user clicked in the transcript with the click's `modifiers`: the shared
     /// link rule (``LinkRouter``, `browser.openLinksInCmuxBrowser`; Shift-Command the other target,
     /// Command alone a background tab), from the pane that shows this chat (set in `init`; never
@@ -84,8 +104,6 @@ public final class AgentPaneView: NSView {
     var runsOnOtherInstall = false
     /// "Remote approvals are off" (cx-0q7o), and the restart the chat's machine offers.
     var remoteApprovalsNotice: AgentPaneNotice?
-    /// "The Cloud chat ended" on a Mac tab whose Cloud chat went (``showCloudChatEnded(machine:promptBack:)``, cmux#55066).
-    var cloudChatEndedNotice: AgentPaneNotice?
     /// A credential refusal for this chat, with the Settings action supplied by the app.
     var modelConnectionNotice: AgentPaneNotice?
     var remoteApprovals: AgentPaneRemoteApprovals?
@@ -123,7 +141,10 @@ public final class AgentPaneView: NSView {
     /// shown after a change paints its first frame in the new colors (cx-8w027.12).
     private lazy var themeFollower = ThemeFollower(self) { [weak self] in self?.applyTheme() }
     /// The wallpaper still the old host's page lenses (the page host's ``PageWebView`` has its own).
-    private lazy var glassFeed = GlassBackdropFeed(host: webView, zoom: { [webView] in webView.pageZoom * webView.magnification }) { [weak self] in
+    private lazy var glassFeed = GlassBackdropFeed(host: webView, zoom: { [weak self] in
+        guard let webView = self?.webView else { return 1 }
+        return webView.pageZoom * webView.magnification
+    }) { [weak self] in
         self?.evaluateScript($0)
     }
     private var uiScaleObservation: Task<Void, Never>?
@@ -158,6 +179,10 @@ public final class AgentPaneView: NSView {
         let contexts: [String: AcpmuxDecisionContexts.Context]
     }
     var questionKeyBinding: QuestionKeyBinding?
+    /// Transparent pass-through anchor positioned over a clicked New Tab omnibar button for native menus.
+    var toolbarMenuAnchor: NSView?
+    /// Presents and toggles native menus for the New Tab omnibar's trailing buttons.
+    let toolbarMenuPresenter = AgentPaneNewTabToolbarPresenter()
     /// The page's menu shown past the window's edge (AgentPaneView+Popup).
     var popupHostStorage: WebPopupHost?
     var projectPaletteID: String?
@@ -254,7 +279,7 @@ public final class AgentPaneView: NSView {
         self.source = source
         self.renderRate = renderRate
         Self.warmupNoLongerNeeded = true
-        let webView: WKWebView
+        let madeOwnWebView: WKWebView?
         if pageHost, case .bundled(let index) = source {
             let provider = AgentPageProvider { [weak model] _ in model }
             // Needs you reads the pane's own acpmux (a Chief chat's is the Chief home's), never another.
@@ -264,7 +289,11 @@ public final class AgentPaneView: NSView {
             // A chat's drawn copy is kept only outside incognito (``AgentPaneChatSnapshots``).
             let keepsSnapshots = { @MainActor [weak model] in model?.sendIsIncognito.map { !$0() } ?? false }
             provider.keepsChatSnapshots = keepsSnapshots
-            let resources = AgentPageResources(session: { [weak model] in model?.sessionId }, allowed: keepsSnapshots)
+            // A page that opens on a subagent draws none of its chat's copy or kept tail: those are the
+            // chat's view (its hat, its rail, its rows at another width). The loading state covers the
+            // pane until the page draws the subagent.
+            let servesChatCopy = { @MainActor [weak model] in model.map { !$0.opensOnSubagent } == true && keepsSnapshots() }
+            let resources = AgentPageResources(session: { [weak model] in model?.sessionId }, allowed: servesChatCopy)
             pageResources = resources
             guard let page = AgentPanePageHost.makePage(root: index.deletingLastPathComponent(), testRoot: testRoot, provider: provider, renderRate: renderRate,
                                                                  chromium: chromium, panelProvider: panelProvider, resources: resources, chatModel: model)
@@ -272,7 +301,8 @@ public final class AgentPaneView: NSView {
             self.page = page
             pageEvents = provider
             model.mediaOrigin = AgentPaneMediaGrants.pageOrigin
-            webView = page.webKitView
+            madeOwnWebView = nil
+            webHost = .page(page)
             inputReadiness = page.inputReadiness
             dictation = AgentPaneDictation(send: { [weak provider] update in
                 if let event = AgentPageEvent.dictation(update), provider?.publish(event) == false {
@@ -296,7 +326,7 @@ public final class AgentPaneView: NSView {
             // background is the one surface token, or clear over a see-through
             // window (plans/cmux-next/windows.md).
             WebTheme.installUserScripts(on: configuration.userContentController)
-            if let script = AgentPaneTunables.documentScript {
+            if let script = AgentPaneTunables.pageDocument.script {
                 configuration.userContentController.addUserScript(
                     WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             }
@@ -306,19 +336,24 @@ public final class AgentPaneView: NSView {
             // Pages share web content processes, 8 per process (WebProcessGroups): a process per
             // page made 55 tabs cost 54 processes and 4 GB (plans/cmux-next/sequoia-lag.md).
             // webview-allow: the old agent host (agent.pageHost off, or a dev-server page); the page host picks the engine otherwise
-            webView = Self.processGroups.webView(for: configuration) { AgentPaneWKWebView(frame: .zero, configuration: $0) }
+            let legacyWebView = Self.processGroups.webView(for: configuration) { AgentPaneWKWebView(frame: .zero, configuration: $0) }
             #if DEBUG || CMUX_BENCH_HOOKS
             // Automation launches (capture slots) keep a covered window's page drawing, as
             // PageWebView does: WebKit hid the covered New Tab page, so it never drew (cx-zjtn.6).
-            if PageWebView.rendersWhenCovered(ProcessInfo.processInfo.environment) { PageWebView.keepRenderingWhenCovered(webView) }
+            if PageWebView.rendersWhenCovered(ProcessInfo.processInfo.environment) { PageWebView.keepRenderingWhenCovered(legacyWebView) }
             #endif
             page = nil
             pageEvents = nil
-            dictation = AgentPaneDictation(evaluate: { [weak webView] script in webView?.evaluateJavaScript(script, completionHandler: nil) })
+            madeOwnWebView = legacyWebView
+            webHost = .own(legacyWebView)
+            dictation = AgentPaneDictation(evaluate: { [weak legacyWebView] script in legacyWebView?.evaluateJavaScript(script, completionHandler: nil) })
         }
-        self.webView = webView
         super.init(frame: .zero)
-        WebBundleServedViews.shared.coverReloads(of: webView, with: self) // a web update swaps in under a picture
+        if let legacyWebView = madeOwnWebView {
+            WebBundleServedViews.shared.coverReloads(of: legacyWebView, with: self) // a web update swaps in under a picture
+        } else if let wk = page?.webKitViewIfLoaded {
+            WebBundleServedViews.shared.coverReloads(of: wk, with: self)
+        }
         pageEvents?.onUiPointerReport = { [weak self] value in self?.uiPointerReport?(value) }
         pageEvents?.onDesignSelectionReleased = { [weak self] ids in self?.designSelectionReleased?(ids) }
         pageEvents?.onHandshake = { [weak self] in self?.dismissProjectPalette() }
@@ -339,35 +374,39 @@ public final class AgentPaneView: NSView {
             self?.invokeTabRowTool(id, menuItemID: menuItemID)
         }
         model.onCustomizationsMenuRequested = { [weak self] point in self?.popCustomizationsMenu(at: point) ?? false }
+        model.onNewTabToolbarMenuRect = { [weak self] button, rect in self?.presentNewTabToolbarMenu(button, rect: rect) ?? false }
         model.onTabRowToolMenuRequested = { [weak self] id, menuItemID in
             self?.onNativeToolMenuRequested?(id, menuItemID)
         }
         openURL = { [weak self] url, modifiers in
             if let self { LinkRouter.shared.open(url, modifiers: modifiers, from: self) } else { Self.routedOpenURL(url, modifiers) }
         }
-        inputReadiness.attach(webView)
+        if let legacyWebView = madeOwnWebView {
+            inputReadiness.attach(legacyWebView)
+        }
         flickerLog?.watchWindows()
-        if let ended = model.seed?.cloudChatEnded { showCloudChatEnded(machine: ended.machine, promptBack: ended.promptBack) }
         if let page {
             attachPage(page)
-        } else {
-            webView.configuration.userContentController.addScriptMessageHandler(
+        } else if let legacyWebView = madeOwnWebView {
+            legacyWebView.configuration.userContentController.addScriptMessageHandler(
                 AgentPaneBridge(view: self), contentWorld: .page, name: AgentPaneRequest.handlerName
             )
         }
         applyZoom()
         SystemScrollers.observe(self) { [weak self] _ in self?.applyTheme() } // theme carries data-scrollers
-        webView.autoresizingMask = [.width, .height]
-        webView.allowsBackForwardNavigationGestures = false
-        webView.allowsLinkPreview = false
-        // The page paints its own background with the theme's opacity;
-        // WebKit's opaque backing would hide a translucent window's backdrop.
-        // macOS has no public switch, so this uses WebKit's
-        // `_setDrawsBackground:` SPI through checked KVC (as `WebKitTab`
-        // does); without it the pane keeps WebKit's backing.
-        CheckedKVC.set("drawsBackground", to: false, on: webView)
-        // Web Inspector and profiling for the pane in every build (Inspect Element, Cmd-Opt-I).
-        webView.isInspectable = true
+        if let legacyWebView = madeOwnWebView {
+            legacyWebView.autoresizingMask = [.width, .height]
+            legacyWebView.allowsBackForwardNavigationGestures = false
+            legacyWebView.allowsLinkPreview = false
+            // The page paints its own background with the theme's opacity;
+            // WebKit's opaque backing would hide a translucent window's backdrop.
+            // macOS has no public switch, so this uses WebKit's
+            // `_setDrawsBackground:` SPI through checked KVC (as `WebKitTab`
+            // does); without it the pane keeps WebKit's backing.
+            CheckedKVC.set("drawsBackground", to: false, on: legacyWebView); legacyWebView.underPageBackgroundColor = .clear
+            // Web Inspector and profiling for the pane in every build (Inspect Element, Cmd-Opt-I).
+            legacyWebView.isInspectable = true
+        }
         model.onSaveFile = { [weak self] save in try await self?.savePanel.save(save, window: self?.window) ?? false }
         model.onChooseFiles = { [weak self] in
             guard let self, let openPanel else { return [] }
@@ -405,11 +444,10 @@ public final class AgentPaneView: NSView {
         }
         installTransport()
         installContextMenu()
-        ground.install(in: self)
+        ground.install(in: self); performWithTheme { ground.paint(AgentPaneTheme.pageBackground(themeTokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds)) }
         if page == nil {
-            navigation.view = self
-            webView.navigationDelegate = navigation
-            webView.uiDelegate = fileChooser
+            navigation.view = self; webView.navigationDelegate = navigation; webView.uiDelegate = fileChooser
+            performWithTheme { AgentPaneTheme.refreshLegacyDocumentStartTheme(in: webView, tokens: themeTokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds) }
             addSubview(webView)
             model.pageStamps.mark("webview_load")
             source.load(into: webView)
@@ -432,7 +470,7 @@ public final class AgentPaneView: NSView {
     }
 
     private func applyIconFamily() {
-        let family = AgentPaneTunables.documentAttributes["icon-family"] ?? ""
+        let family = AgentPaneTunables.pageDocument.attributes["icon-family"] ?? ""
         if let page {
             page.setDocumentAttribute("icon-family", family)
         } else {
@@ -510,7 +548,7 @@ public final class AgentPaneView: NSView {
     public override func layout() {
         super.layout()
         if projectPaletteID != nil { onProjectPaletteLayout?() }
-        let frame = topBar.pageFrame(in: bounds)
+        let frame = topBar.placeBar(pageIn: bounds)
         // A held page has the size its pane rests at, once: a pane on a spring gives it no size it leaves again.
         let shown = holdsPageAway ? heldPageFrame(of: frame) : frame
         if let page {
@@ -523,7 +561,7 @@ public final class AgentPaneView: NSView {
         } else { webView.frame = shown }
         placeChromiumMove(at: frame)
         ground.place(in: frame, of: self)
-        if loadingView.superview === self { loadingView.frame = topBar.contentFrame(in: bounds) }
+        if loadingView.superview === self { loadingView.frame = AgentPaneTabRow.belowTabRowFrame(topBar.contentFrame(in: bounds), in: bounds, cover: tabRowCoverHeight, isFlipped: isFlipped) }
         layOutDocumentCover(frame)
         layoutSessionInfo()
         layoutHostGlass()
@@ -535,7 +573,7 @@ public final class AgentPaneView: NSView {
     public let renderRate: AgentPaneRenderRate
     /// The display's refresh rate when the pane has no window screen to ask
     /// (tests set it).
-    var displayFramesPerSecond: () -> Int = { NSScreen.main?.maximumFramesPerSecond ?? 60 }
+    var displayFramesPerSecond: () -> Int = { WindowlessScreen { $0.maximumFramesPerSecond }.value ?? 60 }
 
     /// The re-apply of the last rate change, while it runs.
     var rateReapply: Task<Void, Never>?
@@ -584,14 +622,6 @@ public final class AgentPaneView: NSView {
         DictationMicrophone.shared.stopListening()
     }
 
-    /// This page carries a Cloud chat started from it, in place (``AgentPaneModel/rehome(onto:seed:)``): its
-    /// socket closes, and the page's own reconnect (the React tree stays mounted, its transcript, composer and
-    /// scroll with it) asks `host`, which starts the chat there from `seed`. One page from Enter to the end.
-    public func rehome(onto host: any AgentPaneHostProviding, seed: AgentPaneSeedSource?) {
-        model.rehome(onto: host, seed: seed)
-        if let connection = model.transport.connection { model.transport.close(connection: connection) }
-    }
-
     /// Stops the page (and its WebSocket) for good; call when the tab closes.
     public func close() {
         model.pageClosed = true // it leaves the live pages (``AgentPageLiveness``)
@@ -603,6 +633,7 @@ public final class AgentPaneView: NSView {
         personReload?.cancel()
         personReload = nil
         dismissProjectPalette()
+        model.modalHost.dismissActiveConfirmation()
         popupHostStorage?.hide()
         rateReapply?.cancel()
         motionObservation?.cancel()
@@ -622,8 +653,6 @@ public final class AgentPaneView: NSView {
         reduceMotionOverrideObserver = nil
         dictation.close()
         model.readAloud?.stop(owner: model)
-        // A Cloud start's question in this pane can no longer be answered: its start goes on without one.
-        model.cloudAsks.endAll()
         model.shell.terminateAll()
         if let gestureMonitor { NSEvent.removeMonitor(gestureMonitor) }
         gestureMonitor = nil
@@ -635,6 +664,10 @@ public final class AgentPaneView: NSView {
         model.transport.onPeerApprovalsOff = nil
         model.onTabRowToolMenuRequested = nil
         model.onCustomizationsMenuRequested = nil
+        model.onNewTabToolbarMenuRect = nil
+        toolbarMenuPresenter.dismiss()
+        toolbarMenuAnchor?.removeFromSuperview()
+        toolbarMenuAnchor = nil
         onNativeToolMenuRequested = nil
         model.transport.onQuestionStateChanged = nil
         model.onQuestionKeySessionChange = nil
@@ -644,17 +677,19 @@ public final class AgentPaneView: NSView {
         transportPacer?.stop()
         removeContextMenu()
         if let page {
-            webView.stopLoading()
-            // A Chromium chat's WebKit view never loaded: a blank load would start a process to close.
-            if webView.url != nil { webView.loadHTMLString("", baseURL: nil) }
+            if let wk = page.webKitViewIfLoaded {
+                wk.stopLoading()
+                // A Chromium chat's WebKit view never loaded: a blank load would start a process to close.
+                if wk.url != nil { wk.loadHTMLString("", baseURL: nil) }
+            }
             // The page host retires its web view (WebViewRetirement).
             page.close()
-        } else {
-            webView.configuration.userContentController.removeScriptMessageHandler(forName: AgentPaneRequest.handlerName, contentWorld: .page)
-            webView.navigationDelegate = nil
-            webView.stopLoading()
-            webView.loadHTMLString("", baseURL: nil)
-            WebViewRetirement.retire(webView)
+        } else if let ownWebView {
+            ownWebView.configuration.userContentController.removeScriptMessageHandler(forName: AgentPaneRequest.handlerName, contentWorld: .page)
+            ownWebView.navigationDelegate = nil
+            ownWebView.stopLoading()
+            ownWebView.loadHTMLString("", baseURL: nil)
+            WebViewRetirement.retire(ownWebView)
         }
         removeFromSuperview()
     }
@@ -664,7 +699,9 @@ public final class AgentPaneView: NSView {
         super.viewDidHide()
         dictation.handle(.stop)
         dismissProjectPalette()
+        toolbarMenuPresenter.dismiss()
         popupHostStorage?.dismiss()
+        model.modalHost.dismissActiveConfirmation()
         // Hidden, itself or an ancestor (a workspace switch): toasts stop avoiding its composer.
         toastAvoidanceMoved()
     }
@@ -681,12 +718,12 @@ public final class AgentPaneView: NSView {
 
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        themeFollower.rebind(); redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
+        themeFollower.rebind(); if superview != nil { applyTheme() }; redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
         // Left the drawn keep by any path (a pane took it back, the closed-tab retirer moved it): no longer away.
         if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
-        // Parked off screen or back in a pane, in the same window (no window move tells the probe): the socket
-        // hears whether anyone sees it (``AgentPaneFramePacer/parkedAway(_:)``).
-        transportPacer?.visibilityChanged()
+        // Parked or back in a pane, in the same window (no window move tells the probe or the page): the socket hears whether anyone sees it
+        // (``AgentPaneFramePacer/parkedAway(_:)``), Chromium whether it shows (a drawn-away chat must not stay hidden).
+        transportPacer?.visibilityChanged(); if let page { PageWebView.syncChromiumVisibility(in: page) }
         onNativeToolOwnerChange?()
     }
 
@@ -702,6 +739,7 @@ public final class AgentPaneView: NSView {
         if window == nil {
             dictation.handle(.stop)
             dismissProjectPalette()
+            model.modalHost.dismissActiveConfirmation()
             popupHostStorage?.dismiss()
             // The rect it last told a window belongs to that window: moved into another one (even
             // at the same frame), it tells the new window afresh.
@@ -728,10 +766,10 @@ public final class AgentPaneView: NSView {
         if let page = self.page { page.evaluate(script) } else { self.webView.evaluateJavaScript(script, completionHandler: nil) }
     }
 
-    /// Focus Location Bar on a new tab page: the field takes the keyboard and
-    /// selects its text, wherever focus was on the page. The page takes the window's keyboard first:
-    /// a Chromium page whose window lost the keys had the field focused and typed nowhere.
+    /// Focus Location Bar on a new tab page: the omnibar row's field over it (``AgentPaneTopBar``), else the page's field,
+    /// text selected; the page takes the window's keys first (a Chromium page without them typed nowhere).
     public func focusLocation() {
+        if topBar.focusLocation() { return }
         focusChat()
         deliver([.focusLocation], scripts: ["window.dispatchEvent(new Event('acpmux-focus-location'))"])
     }
@@ -758,7 +796,7 @@ public final class AgentPaneView: NSView {
         themeFollower.rebind()
         let tokens = themeTokens
         let surface = surfaceKind
-        webView.underPageBackgroundColor = AgentPaneTheme.underPageColor(tokens, surface: surface).nsColor
+        webKitViewIfLoaded?.underPageBackgroundColor = tabRowCoverHeight > 0 ? .clear : AgentPaneTheme.underPageColor(tokens, surface: surface).nsColor
         ground.paint(AgentPaneTheme.pageBackground(tokens, surface: surface, backgrounds: themeScope.surfaceBackgrounds))
         themeCrashNotice(tokens)
         themeSessionInfo(tokens)
@@ -772,9 +810,9 @@ public final class AgentPaneView: NSView {
                 model.transport.close(connection: connection)
             }
         } else {
+            AgentPaneTheme.refreshLegacyDocumentStartTheme(in: webView, tokens: tokens, surface: surface, backgrounds: themeScope.surfaceBackgrounds)
             if let script = AgentPaneTheme.script(tokens, surface: surface), force || script != deliveredThemeScript {
-                deliveredThemeScript = script
-                evaluateScript(script)
+                deliveredThemeScript = script; evaluateScript(script)
             }
             // After the theme, which sets `data-glass`; a forced push is a new document or its handshake.
             glassFeed.refresh(newDocument: force)

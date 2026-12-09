@@ -67,7 +67,7 @@ impl LockHeld {
     /// this process's socket) when they are not the defaults.
     fn status_command(&self) -> String {
         let mut env = Vec::new();
-        if let Some(socket) = std::env::var_os("ACPMUX_SOCKET").filter(|v| !v.is_empty()) {
+        if let Some(socket) = crate::config::env_path("ACPMUX_SOCKET").filter(|v| !v.is_empty()) {
             env.push(format!("ACPMUX_SOCKET={}", shell_word(&socket.to_string_lossy())));
         }
         let home = self.path.parent().unwrap_or(Path::new("."));

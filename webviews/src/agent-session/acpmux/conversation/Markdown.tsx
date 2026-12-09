@@ -123,7 +123,7 @@ function Block({
         );
       // Only images (a before/after pair, a screenshot alone on its line): a row of thumbnails, once
       // the paragraph has finished arriving (a half-written line may still turn into prose).
-      const images = tail || opts.thumbnails === false ? undefined : imageOnlyItems(block.text);
+      const images = tail ? undefined : shownMedia(imageOnlyItems(block.text), opts, true);
       if (images)
         return (
           <p className={`cv-p cv-p--images${motion}`}>
@@ -134,7 +134,7 @@ function Block({
         );
       // An image path in a sentence stays its chip there; its thumbnail draws under the paragraph,
       // once the paragraph has finished arriving.
-      const named = tail || opts.thumbnails === false ? [] : proseImages(block.text);
+      const named = tail ? [] : (shownMedia(proseImages(block.text), opts) ?? []);
       return (
         <>
           <p className={`cv-p${motion}`}>{inline(block.text)}</p>
@@ -298,9 +298,20 @@ function Block({
   }
 }
 
+/// The images and videos a block draws. A sent prompt (`thumbnails: false`) draws no image thumbnails, as
+/// the images it sent show above its bubble (UserBubble.tsx), but a web video it links has no other place
+/// to play, so it plays as a reply's does (Lawrence, 2026-12-04: every place a chat names a video). `whole`
+/// (a paragraph of only media) keeps the row only when every item is such a video, else it reads as prose.
+function shownMedia(items: ThumbItem[] | undefined, opts: InlineOptions, whole = false): ThumbItem[] | undefined {
+  if (!items || opts.thumbnails !== false) return items;
+  const videos = items.filter((item) => isRemoteMedia(item.src));
+  if (whole) return videos.length && videos.length === items.length ? videos : undefined;
+  return videos;
+}
+
 /// A list item's image paths, as thumbnails under its text (a last item still arriving has none yet).
 function ItemThumbs({ text, opts, streaming }: { text: string; opts: InlineOptions; streaming: boolean }) {
-  const named = streaming || opts.thumbnails === false ? [] : proseImages(text);
+  const named = streaming ? [] : (shownMedia(proseImages(text), opts) ?? []);
   return named.length ? (
     <span className="cv-li__images">
       <Thumbs items={named} opts={opts} />
@@ -376,6 +387,17 @@ function closedInline(prefix: string): boolean {
   );
 }
 
+/// A fresh span's delay, fixed when the span first draws. A running animation whose delay changes
+/// jumps ahead by the change, and `now` moves on every token: rewriting it each render played each
+/// fade up to twice as fast, and dirtied every fading span's inline style once a token (StyleRecalc
+/// "Inline CSS style declaration was mutated" 2.8 a token in transcript-replay INVALIDATIONS=1).
+const freshDelays = new WeakMap<Reveal, { animationDelay: string }>();
+function freshDelay(step: Reveal, now: number): { animationDelay: string } {
+  let style = freshDelays.get(step);
+  if (!style) freshDelays.set(step, (style = { animationDelay: `${-(now - step.born)}ms` }));
+  return style;
+}
+
 /// `text` with its newest characters in spans that fade in (`.cv-fresh`). Each span keeps its key
 /// and a negative animation delay, so a re-render never restarts its fade. Only plain trailing
 /// text fades by step: when the newest text has Markdown syntax or a line break in it, the plain
@@ -402,7 +424,7 @@ function renderFresh(text: string, tail: FreshTail, opts: InlineOptions): ReactN
     const step = tail.steps[index]!;
     const start = Math.max(0, end - step.count);
     spans.unshift(
-      <span key={`f${step.id}`} className="cv-fresh" style={{ animationDelay: `${-(tail.now - step.born)}ms` }}>
+      <span key={`f${step.id}`} className="cv-fresh" style={freshDelay(step, tail.now)}>
         {fresh.slice(start, end)}
       </span>,
     );

@@ -4,7 +4,7 @@ import CmuxNextWakeups
 /// What a chat that already drew shows while its page gets a new document: its last frame, until the new
 /// document reports its first paint (`pane.painted`).
 ///
-/// Leo, 2026-11-22 06:44Z: "also holy fuck idk why there was some sort of situation just now that compLETELY
+/// Leo, 2026-11-22 06:44Z: "also wow idk why there was some sort of situation just now that compLETELY
 /// blanked out this agent chat + the update notes", then 06:47Z: "i just saw the entire thing flash and then
 /// re-render and then shift as it loaded in and expanded then collapsed tool calls". A web override reloaded
 /// every chat at once, app health reloaded pages and ended their renderer, and under load each new document
