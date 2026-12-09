@@ -1365,11 +1365,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     }
 
     #if DEBUG
-    /// Measurement only (the developer performance dashboard, `CMUX_MOBILE_PERF_DASHBOARD`): while
-    /// rows wait for the page to be shown, every frame checks that no part of the list is on
+    /// Measurement only (the developer performance dashboard, `CMUX_MOBILE_PERF_DASHBOARD`): from
+    /// the moment the page goes off screen until it is shown and current again, every frame
+    /// compares the store's revision (`AgentChatStore.revision`, bumped on every streamed change)
+    /// with the one this list last reloaded from, and checks whether any part of the list is on
     /// screen as drawn (its presentation layer). `chat.staleFrames` must stay 0: a frame counted
-    /// there showed rows older than the store's newest turn.
+    /// there drew live rows from before the store's newest change.
     private var staleWatch: CADisplayLink?
+    private var appliedRevision = 0
     private static let watchesStaleFrames = ProcessInfo.processInfo.environment["CMUX_MOBILE_PERF_DASHBOARD"] != nil
 
     private func watchForStaleFrames() {
@@ -1379,20 +1382,30 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         staleWatch = link
     }
 
+    private var listIsDrawnOnScreen: Bool {
+        guard let window = collectionView.window, let drawn = collectionView.layer.presentation(),
+              let screen = window.layer.presentation() else { return false }
+        let seen = drawn.convert(drawn.bounds, to: screen).intersection(screen.bounds)
+        return !seen.isNull && seen.width > 1 && seen.height > 1
+    }
+
     @objc private func staleFrame() {
-        guard offScreenPending else {
+        let behind = appliedRevision != store.revision
+        if !surface.pageOffScreen, !behind, !offScreenPending {
             staleWatch?.invalidate()
             staleWatch = nil
             return
         }
         ChatPerfSignal.count("chat.staleChecked")
-        guard let window = collectionView.window, let drawn = collectionView.layer.presentation(),
-              let screen = window.layer.presentation() else { return }
-        let frame = drawn.convert(drawn.bounds, to: screen)
-        let seen = frame.intersection(screen.bounds)
-        if !seen.isNull, seen.width > 1, seen.height > 1 {
+        if behind { ChatPerfSignal.count("chat.staleBehind") }
+        guard behind, listIsDrawnOnScreen else { return }
+        ChatPerfSignal.count("chat.staleOnScreen")
+        // A change the store took in this turn of the run loop reloads the list later in the same
+        // turn, before the frame is drawn: stale only if it is still behind after that.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.appliedRevision != self.store.revision, self.listIsDrawnOnScreen else { return }
             ChatPerfSignal.count("chat.staleFrames")
-            ChatPerfSignal.event("chat.stale", "x \(Int(frame.minX)) w \(Int(seen.width))")
+            ChatPerfSignal.event("chat.stale", "behind \(self.store.revision &- self.appliedRevision) offScreen \(self.surface.pageOffScreen)")
         }
     }
     #endif
@@ -1450,6 +1463,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // Jump to top is reading the chat's first page off disk: the rows the reader left stay
         // until it lands, so the page changes once and never shows empty.
         if source.pagesHistory, store.newerOnDisk > 0, store.isLoadingNewer, store.shownTurns.isEmpty { return }
+        #if DEBUG
+        appliedRevision = store.revision
+        #endif
         var turns = source.turns()
         // The running answer trails the stream at an even pace; anything not live shows in full.
         if let pace {
