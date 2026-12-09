@@ -14,7 +14,7 @@ extension AddressBarView: OmnibarPopupSurface {
 
     func pastedText() -> String? {
         let string = NSPasteboard.general.string(forType: .string)
-        let raw = string?.isEmpty == false ? string! : (NSURL(from: NSPasteboard.general)?.absoluteString ?? "")
+        let raw = string.flatMap { $0.isEmpty ? nil : $0 } ?? (NSURL(from: NSPasteboard.general)?.absoluteString ?? "")
         let text = OmnibarRules.sanitizedForPaste(raw).trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : text
     }

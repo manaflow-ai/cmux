@@ -123,11 +123,12 @@
   "swift": {
    "dynamic_dispatch": {
     "CmuxNextAgentPane": 2,
-    "CmuxNextBrowser": 10,
+    "CmuxNextBrowser": 11,
     "CmuxNextBrowserAutomation": 5,
     "CmuxNextCompat": 3,
     "CmuxNextDesign": 9,
     "CmuxNextPages": 4,
+    "CmuxNextPalette": 6,
     "CmuxNextPhone": 1,
     "CmuxVNCWebRTC": 8,
     "MessagesLabHome": 1
@@ -156,7 +157,7 @@
     "CmuxNextHostPressure": 1,
     "CmuxNextOnboarding": 1,
     "CmuxNextPages": 1,
-    "CmuxNextPalette": 4,
+    "CmuxNextPalette": 5,
     "CmuxNextPhone": 1,
     "CmuxNextPopups": 1,
     "CmuxNextRemoteFetch": 1,
