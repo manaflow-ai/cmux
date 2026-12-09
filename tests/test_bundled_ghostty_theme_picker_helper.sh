@@ -18,6 +18,9 @@ if [ -n "$APP_PATH" ]; then
     echo "FAIL: supplied app path does not exist at $APP_PATH" >&2
     exit 1
   fi
+elif [ "$(uname -s)" != "Darwin" ] || ! command -v xcodebuild >/dev/null 2>&1; then
+  echo "SKIP: bundled Ghostty helper regression requires macOS/xcodebuild when CMUX_APP_PATH is unset"
+  exit 0
 else
   case "$CONFIGURATION" in
     Debug)
