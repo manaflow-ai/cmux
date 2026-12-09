@@ -402,8 +402,6 @@ final class AppServices {
     let paneMounts = PaneMounts()
     /// The new tab screen's Search | Ask mode and last agent, and what `!` typed ahead; every workspace's rows for its bar (`NewTabPlacesFeed`).
     let newTabChoices = NewTabChoiceMemory(); let newTabPlaces: NewTabPlacesKept; let faviconURLs = PNGDataURLCache()
-    /// The models picked per harness in the Chief card's Model menu (its Recent section).
-    let chiefModelRecents = HomeChiefModelRecents(defaults: .standard)
     /// Where this Mac's Chief runs and its running move (the Chief card's Runs On row; Home's header
     /// has no location chip); `ChiefMoveHandlers` wires its menu to `chief.moveTo` and `chief.moveRollback`.
     private(set) lazy var chiefTeleport = ChiefTeleportModel(home: ChiefHome.resolve(tag: environment.tag).root)

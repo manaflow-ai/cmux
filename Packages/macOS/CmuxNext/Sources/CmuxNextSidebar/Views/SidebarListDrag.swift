@@ -81,11 +81,15 @@ final class SidebarListDrag {
     private(set) var docTargetChangedUp: Bool?
     /// The drag looked for its own place once (`SidebarListView.holdOrigin`), found or not.
     var askedOrigin = false
+    /// The place the rows came from, as `hold(origin:)` took it. The hit geometry is made again when the rows change
+    /// under the held drag, and is named this place again (`SidebarListView.keepHome`).
+    private(set) var home: SidebarDocTarget?
     /// Holds the place the rows came from as the drag's document target before its first move. It is no change of
     /// target: nothing has turned back yet, so the first move meets no turning-back margin.
     func hold(origin target: SidebarDocTarget) {
         docTarget = target
         docTargetChangedUp = nil
+        home = target
     }
     /// The pointer is beside the sidebar with an item the App removes there (`holdsDragOut`): a release removes it.
     var removesOnDrop = false
