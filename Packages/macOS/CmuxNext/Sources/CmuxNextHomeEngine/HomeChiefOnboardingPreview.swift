@@ -58,8 +58,6 @@ struct HomeChiefOnboardingPreview {
     /// The harness the state runs on before any pick in the preview.
     var harness: String {
         switch simulation {
-        case .antigravity: Self.antigravity
-        case .codex: Self.codex
         case .antigravity, .oldVersion: Self.antigravity
         case .codex: Self.codex
         default: Self.claude

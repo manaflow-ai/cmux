@@ -56,6 +56,7 @@ extension HomeNativeTranscriptView {
             if chiefIntro.sent || homeStore.hasMessagesUnderIntroRows(in: conversationID) {
                 var kept = chiefIntroBuilder(was)
                 kept.keptGreeting = was.greeting
+                kept.kept = true
                 kept.state.held = nil
                 // What the check found stays as it stood: a failure that came or went later moves no message.
                 chiefIntro.kept = kept
@@ -138,7 +139,8 @@ extension HomeNativeTranscriptView {
             } else {
                 sendChiefOnboardingHeld(text)
             }
-        case .particle: if live { onChiefOnboarding(.engine(harness: HomeChiefOnboardingEngine.particle, model: nil)) }
+        // Kept rows too: the pick is the engine's, as a pick in the picker is.
+        case .particle: onChiefOnboarding(.engine(harness: HomeChiefOnboardingEngine.particle, model: nil))
         case .connect(let harness): onChiefOnboarding(.connect(harness))
         case .copyPrompt(let id):
             guard let failure = rows.state.setup.failures.first(where: { $0.id == id }) else { return }

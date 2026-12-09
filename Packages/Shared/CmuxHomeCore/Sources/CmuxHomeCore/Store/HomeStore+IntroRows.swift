@@ -20,7 +20,8 @@ extension HomeStore {
             block.author = author
             introBlocks[conversation] = block
         } else {
-            let after = transcript(for: conversation).last(where: { $0.delivery == .committed })?.key
+            // Not a Feed row: the Feed drops its rows, and the block would go with the row it follows.
+            let after = transcript(for: conversation).last(where: { $0.delivery == .committed && $0.feedRow == nil })?.key
             introBlocks[conversation] = HomeIntroBlock(rows: rows, author: author, after: after, date: now)
         }
         bumpTranscript(conversation)

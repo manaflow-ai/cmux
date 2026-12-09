@@ -126,10 +126,14 @@ extension HomeChiefOnboardingChief {
         let text = text.lowercased()
         func has(_ words: String...) -> Bool { words.contains { text.contains($0) } }
         if has("too old") { return .tooOld }
-        if has("timed out", "timeout") { return .startTimedOut }
-        if has("rate limit", "rate-limit", "429", "too many requests") { return .rateLimited }
+        // A usage limit before a rate limit (its text can hold a number that reads as 429), and the network before
+        // a timeout ("connection timed out" is the network).
         if has("usage limit", "quota", "limit reached", "out of credits", "credit balance") { return .usageLimit }
-        if has("could not reach", "network", "offline", "proxy", "dns") { return .providerUnreachable }
+        if has("rate limit", "rate-limit", "too many requests") || text.range(of: #"\b429\b"#, options: .regularExpression) != nil {
+            return .rateLimited
+        }
+        if has("could not reach", "connection timed out", "network", "offline", "proxy", "dns") { return .providerUnreachable }
+        if has("timed out", "timeout") { return .startTimedOut }
         return .modelsUnavailable
     }
 }

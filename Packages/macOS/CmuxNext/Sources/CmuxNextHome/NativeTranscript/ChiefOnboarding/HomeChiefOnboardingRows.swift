@@ -64,6 +64,8 @@ public struct HomeChiefOnboardingRows: Sendable, Equatable {
     public var greetingPrefix = HomeChiefOnboardingRows.keptPrefix
     /// The greeting as it stood when the person's first message went: it no longer follows the engine.
     public var keptGreeting: [String]?
+    /// These rows are the ones kept after Meet Chief ended: the check no longer runs for them, so no Retry.
+    public var kept = false
     /// The failure whose prompt was just copied: its button says so.
     public var copied: String?
     /// "macOS 27.0 (arm64)", for a failure's facts.
@@ -131,15 +133,20 @@ public struct HomeChiefOnboardingRows: Sendable, Equatable {
             }
             card("connect", options, label: ([HomeChiefOnboardingStrings.connectYourOwn] + names).joined(separator: "\n"))
         }
-        for failure in state.setup.failures {
+        // Chief runs on an agent that works (Particle-1 picked on a clean Mac too): an agent that is not installed
+        // or not signed in is then a choice, not a fault.
+        let shown = shape == .ready ? state.setup.failures.filter { $0.kind != .notFound && $0.kind != .signedOut } : state.setup.failures
+        for failure in shown {
             let sentence = Self.sentence(failure)
             let facts = failure.facts(system: system)
-            let buttons: [HomeIntroCard.Button] = [
+            var buttons: [HomeIntroCard.Button] = [
                 .init(id: Target.copyPrompt(failure.id).id,
                       title: copied == failure.id ? HomeChiefOnboardingStrings.copied : HomeChiefOnboardingStrings.copyFixPrompt, style: .primary),
-                .init(id: Target.retry.id, title: state.setup.rechecking ? HomeChiefOnboardingStrings.retrying : HomeChiefOnboardingStrings.retry,
-                      isEnabled: !state.setup.rechecking),
             ]
+            if !kept {
+                buttons.append(.init(id: Target.retry.id, title: state.setup.rechecking ? HomeChiefOnboardingStrings.retrying : HomeChiefOnboardingStrings.retry,
+                                     isEnabled: !state.setup.rechecking))
+            }
             card("failure-\(failure.id)", [.text(sentence), .facts(facts.map { .init(label: "", value: $0) }), .buttons(buttons, stacked: false)],
                  framed: true, label: ([sentence] + facts).joined(separator: "\n"))
         }

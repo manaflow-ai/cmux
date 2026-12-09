@@ -49,8 +49,11 @@ extension AcpmuxEnvironment {
                 return .failure(text.hasSuffix("missed its deadline") ? .timedOut(text) : .failed(text))
             }
         }
-        let health = await read(.health, fresh ? ["refresh": true] : [:])
-        let models = await read(.models, [:])
+        // Both at once (a daemon that hangs costs one deadline, not two), and a fresh check asks each harness for
+        // its models again: a model failure the person fixed goes away on Retry.
+        async let healthRead = read(.health, fresh ? ["refresh": true] : [:])
+        async let modelsRead = read(.models, fresh ? ["refresh": true] : [:])
+        let (health, models) = await (healthRead, modelsRead)
         return HomeChiefOnboardingProbe(health: health.map { $0["harnesses"]?.arrayValue ?? [] }, catalog: models)
     }
 }

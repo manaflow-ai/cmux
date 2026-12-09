@@ -62,8 +62,8 @@ public struct HomeChiefSetupFailure: Sendable, Equatable, Identifiable {
         self.program = program
         self.version = version
         self.latest = latest
-        self.path = path
-        self.detail = detail
+        self.path = path.map(Self.redacted)
+        self.detail = detail.map(Self.redacted)
         self.login = login
         self.update = update
         self.others = others
@@ -71,6 +71,22 @@ public struct HomeChiefSetupFailure: Sendable, Equatable, Identifiable {
     }
 
     public var id: String { "\(kind.rawValue).\(harness ?? "check")" }
+
+    /// `text` as the card and the prompt may show it: the home folder reads `~` (no account name), a URL keeps no
+    /// user or password, and a value that looks like a key or a token is cut. The daemon's words come from other
+    /// programs, so nothing in them is taken on trust.
+    public static func redacted(_ text: String, home: String = NSHomeDirectory()) -> String {
+        var out = text
+        if home.count > 1 { out = out.replacingOccurrences(of: home, with: "~") }
+        let cuts: [(String, String)] = [
+            (#"(?i)([a-z][a-z0-9+.-]*://)[^/\s@]+@"#, "$1"),
+            (#"(?i)\b(bearer|token|api[_-]?key|authorization|password|secret)(["']?\s*[:=]?\s*["']?)[A-Za-z0-9._~+/=-]{8,}"#, "$1$2[redacted]"),
+            (#"\b(sk|pk|rk|ghp|gho|ghs|xox[abprs])[-_][A-Za-z0-9_-]{8,}"#, "[redacted]"),
+            (#"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9._-]+"#, "[redacted]"),
+        ]
+        for (pattern, with) in cuts { out = out.replacingOccurrences(of: pattern, with: with, options: .regularExpression) }
+        return out
+    }
 
     /// The facts as the card lists them, most telling first: the program with its version and path, the daemon's
     /// words, then this Mac and the time.
