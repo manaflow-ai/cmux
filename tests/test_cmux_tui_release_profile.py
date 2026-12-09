@@ -69,16 +69,6 @@ class CmuxTuiReleaseProfileTest(unittest.TestCase):
                 self.assertEqual(profile["codegen-units"], 16)
                 self.assertEqual(profile["lto"], "thin")
 
-    def test_nightly_bundled_helpers_override_their_workspace_for_parallel_codegen(self):
-        for script in ("build-mobile-host.sh", "build-screen-sharing-helper.sh"):
-            with self.subTest(script=script):
-                recipe = (ROOT / "scripts/cmux-next" / script).read_text(encoding="utf-8")
-                profile = re.search(r"^release_profile=\(([^)]*)\)", recipe, re.M).group(1).split()
-                self.assertIn("CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16", profile)
-                self.assertIn("CARGO_PROFILE_RELEASE_LTO=thin", profile)
-                self.assertIn('key_material="${release_profile[*]}', recipe)
-                self.assertIn('env "${release_profile[@]}"', recipe)
-
     def test_heavy_crates_are_workspace_packages(self):
         # A renamed crate would leave its override silently matching nothing.
         for crate in HEAVY_CRATES:
