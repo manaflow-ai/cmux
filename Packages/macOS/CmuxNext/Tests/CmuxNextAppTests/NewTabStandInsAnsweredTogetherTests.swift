@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextBridge
+import CmuxNextControl
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 @testable import CmuxNextTabs
@@ -32,6 +33,12 @@ import Testing
 ///
 /// One pane in a window with no daemon. No test has a wait: each step is one call, and the pane's own
 /// observation of the store cannot run before the test's apply.
+///
+/// The pane's shows run on display frames that the test runs (`Frames`). One runs between the two New Tab keys of
+/// the first test, as between two keys of a hold: a frame makes content for one show (`OneNewSurfacePerFrameTests`),
+/// and a stand-in of `newTab(in:store:)` has no page that is there already, which the New Tab key's own stand-in
+/// has (`NewTabHoldMovesItsPageTests`). So with both keys in one frame the newer stand-in showed a frame late and
+/// the set-up stopped. No frame runs between the newer key and the store's answer, nor after the pane's apply.
 @Suite(.closesItsWindows)
 @MainActor struct NewTabStandInsAnsweredTogetherTests {
     private static func tree(_ surfaces: [UInt64]) -> DaemonTree {
@@ -58,10 +65,23 @@ import Testing
         return (provisional.id, transaction)
     }
 
+    /// The display frames of the pane's shows: `fire()` runs the frame work asked for so far.
+    final class Frames: ControlFrameSource, @unchecked Sendable { // touched on the main actor only
+        nonisolated(unsafe) private var pending: [@MainActor @Sendable () -> Void] = [] // main actor only
+        func scheduleFrame(_ work: @escaping @MainActor @Sendable () -> Void) { pending.append(work) }
+        @MainActor var asked: Int { pending.count }
+        @MainActor func fire() {
+            let due = pending
+            pending = []
+            due.forEach { $0() }
+        }
+    }
+
     /// One pane with the tabs of surfaces 1 and 2, shown in a window with no daemon.
     @MainActor
     private final class Shown {
         let services: AppServices
+        let frames: Frames
         let store: DaemonStore
         let model: PaneModel
         let state: WindowState
@@ -71,6 +91,9 @@ import Testing
         init() throws {
             _ = NSApplication.shared
             let services = AppServices(environment: AppEnvironment.current([:]))
+            // The test runs the frames of the pane's shows, from before any show is asked.
+            let frames = Frames()
+            services.presentation.frames = frames
             let store = services.daemon.store
             store.connectionState = .connected(try NewTabStandInsAnsweredTogetherTests.connected())
             store.apply(snapshot: NewTabStandInsAnsweredTogetherTests.tree([1, 2]))
@@ -87,6 +110,7 @@ import Testing
             pane.syncStripFromStore()
             pane.view.layoutSubtreeIfNeeded()
             self.services = services
+            self.frames = frames
             self.store = store
             self.model = model
             self.state = state
@@ -98,6 +122,14 @@ import Testing
             pane.teardown()
             window.close()
         }
+
+        /// What the pane shows, for a set-up line that stops: the tab it shows, whether its content area holds a view,
+        /// whether the selected tab's content is there already, and the frame work that waits.
+        func shows(older: String) -> String {
+            let shown = pane.currentTabKey.map { $0 == older ? "the older stand-in" : $0 } ?? "no tab"
+            return "it shows \(shown); a view in the pane: \(pane.view.hostsContent); the selected tab's content is there: "
+                + "\(pane.selectedContentIsAlive); frame work that waits: \(frames.asked)"
+        }
     }
 
     @Test(arguments: [false, true])
@@ -106,12 +138,14 @@ import Testing
         defer { fixture.close() }
         let (services, store, model, pane) = (fixture.services, fixture.store, fixture.model, fixture.pane)
 
-        // Two New Tab keys: the strip lists both stand-ins, and the pane selects and shows the newer one.
-        let first = Self.newTab(in: pane, store: store), second = Self.newTab(in: pane, store: store)
+        // Two New Tab keys, a frame apart: the strip lists both stand-ins, and the pane selects and shows the newer one.
+        let first = Self.newTab(in: pane, store: store)
+        fixture.frames.fire()
+        let second = Self.newTab(in: pane, store: store)
         let listed = pane.orderedIDs.map(\.rawValue)
         try #require(listed.contains(first.id) && listed.contains(second.id), "setup: the strip does not list both stand-ins: \(listed)")
         try #require(pane.stripModel.selectedID?.rawValue == second.id, "setup: the newer stand-in is not selected")
-        try #require(pane.currentTabKey == second.id, "setup: the pane does not show the newer stand-in")
+        try #require(pane.currentTabKey == second.id, "setup: the pane does not show the newer stand-in: \(fixture.shows(older: first.id))")
         if anotherOpenWaits {
             try #require(NewTabSuccession.begin(after: nil, in: model, services: services) != nil, "setup: the other open did not start")
         }
