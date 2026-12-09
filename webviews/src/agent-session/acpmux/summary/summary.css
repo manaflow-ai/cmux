@@ -17,6 +17,7 @@
 .acpmux-shell[data-tab-row]:has(>.acpmux-summary-card[data-placement=inline]){--acpmux-summary-push:var(--acpmux-summary-column-width)}
 /* Under the tab row when the header's tools sit in it (header/tabRow.ts). */
 .acpmux-header[data-tab-row]~.acpmux-summary-card{top:calc(var(--acpmux-tab-row-height) + var(--ds-space-2))}
+.acpmux-header[data-native-header]~.acpmux-summary-card{top:var(--ds-space-2)}
 /* The Find bar is the scroller's own child: a `:has()` over the whole stage would be checked again for every node a
    streamed chunk inserts (test/agent-pane-stream-composer-still.test.ts). */
 .acpmux-inspecting>.acpmux-summary-card,.acpmux-stage:has(>.acpmux-scroll>.acpmux-find)>.acpmux-summary-card{visibility:hidden}
