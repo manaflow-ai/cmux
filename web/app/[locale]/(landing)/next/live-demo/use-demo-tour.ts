@@ -115,7 +115,10 @@ async function runChiefChapter(ctx: StepCtx): Promise<boolean> {
     return false;
   }
   if (!(await ctx.sleep(340))) return false;
-  ctx.focus(820, 580, 1.205);
+  // Bottom-right corner at 1.24x: the view starts just past the 227px
+  // sidebar and keeps Chief's whole composer row (228-1180, 664-710) with
+  // its icons on screen.
+  ctx.focus(1180, 710, 1.24);
   if (!(await ctx.sleep(360))) return false;
 
   if (
