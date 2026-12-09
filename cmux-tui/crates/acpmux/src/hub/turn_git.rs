@@ -87,8 +87,6 @@ impl Hub {
         // The count alone: building the whole row here masked its title and step again on every
         // turn's end (goal sessions-2000-attached).
         msg.set("pendingPermissions", json!(session.pending_permission_count()));
-        // Why it ended, so only the person's own Stop reads "You stopped" (`turn_end_reason.rs`).
-        super::turn_end_reason::stamp(session, &mut msg);
         // Each harness-magic feature's turn-end step, in registry order: its counters, which
         // features ran (the scorecard's like-with-like split) and its verdicts
         // (`harness_magic_registry.rs`, where a feature adds its row).

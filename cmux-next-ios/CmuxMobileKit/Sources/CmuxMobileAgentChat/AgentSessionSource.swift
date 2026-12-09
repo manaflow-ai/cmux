@@ -75,9 +75,6 @@ public enum AgentSessionEvent: Hashable, Sendable {
     case turnRetried(previousTurnID: String, turnID: String)
     case turnStarted(turnId: String, at: Date)
     case turnResult(turnId: String, status: AgentTurn.Status, errorText: String?, at: Date)
-    /// Why a turn ended (acpmux `endReason`, `hub/turn_end_reason.rs`), after its `turnResult`:
-    /// only `person_stop` reads "You stopped" (Leo, 2026-11-30: "this wasn't an i stopped case though").
-    case turnEndReason(turnId: String, reason: String)
     /// The record seq of a turn's `turn_result`: the turn a fork through it keeps
     /// (`acp.session.fork {throughSeq}`, the Mac's Edit and Resend of an earlier prompt).
     case turnSeq(turnId: String, seq: Int)

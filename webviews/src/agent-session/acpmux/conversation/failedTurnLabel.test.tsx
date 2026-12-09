@@ -39,23 +39,8 @@ test("a failed turn's line says it failed, not that it worked", () => {
 
 test("every turn end reads as what it was", () => {
   expect(workedLabel(t, row({ status: "completed" }))).toContain("Worked for 15s");
-  expect(workedLabel(t, row({ status: "cancelled", endReason: "person_stop" }))).toContain("You stopped after 15s");
+  expect(workedLabel(t, row({ status: "cancelled" }))).toContain("You stopped after 15s");
   expect(workedLabel(t, row({ status: "error" }))).not.toContain("Worked for");
-});
-
-// Leo, 2026-11-30: "this wasn't an i stopped case though" (turns a 429 and a queued message ended).
-test("only the person's own Stop says You stopped", () => {
-  const ended = (fields: Partial<AcpmuxRow>) => workedLabel(t, row(fields));
-  expect(ended({ status: "cancelled" })).toContain("Stopped after 15s");
-  expect(ended({ status: "cancelled" })).not.toContain("You stopped");
-  expect(ended({ status: "cancelled", endReason: "stop" })).toContain("Stopped after 15s");
-  expect(ended({ status: "cancelled", endReason: "message" })).toContain("Interrupted for a message after 15s");
-  expect(ended({ status: "cancelled", endReason: "capacity" })).toContain("Paused: no model capacity after 15s");
-  expect(ended({ status: "failed", endReason: "capacity" })).toContain("Paused: no model capacity after 15s");
-  expect(ended({ status: "failed", endReason: "rate_limit" })).toContain("Hit the usage limit after 15s");
-  expect(ended({ status: "cancelled", endReason: "fork" })).toContain("Forked after 15s");
-  expect(ended({ status: "failed", endReason: "error" })).toContain("Failed after 15s");
-  expect(ended({ status: "completed", endReason: "message" })).toContain("Worked for 15s");
 });
 
 test("the disclosure a reader sees over a failed turn does not say Worked for", () => {

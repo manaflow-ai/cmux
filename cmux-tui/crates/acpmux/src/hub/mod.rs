@@ -516,7 +516,6 @@ mod turn_attestation;
 pub(crate) mod turn_cap;
 mod turn_checkpoint;
 pub(crate) mod turn_cost;
-mod turn_end_reason;
 pub(crate) mod turn_frames;
 pub(crate) mod turn_frames_native;
 mod turn_git;
@@ -2755,7 +2754,6 @@ impl Hub {
             person_hold: StdMutex::new(None),
             cancel_forced_result_turn: StdMutex::new(None),
             stopping: StdMutex::new(None),
-            end_cause: StdMutex::new(Default::default()),
             stop_restart: StdMutex::new(None),
             stopped_agent: AtomicU64::new(0),
             stop_respawn: AtomicU64::new(0),

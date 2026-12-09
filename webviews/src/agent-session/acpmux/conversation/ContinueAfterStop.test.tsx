@@ -149,10 +149,7 @@ test("a stopped footer has no Continue even when resume is available", () => {
       </TurnActionsContext.Provider>,
     );
     expect(word).toContain("cv-turn-stopped");
-    // A stop with no endReason (an older daemon) reads neutral; only the person's own Stop says "You
-    // stopped" (Leo, 2026-11-30: "this wasn't an i stopped case though").
-    expect(word).toContain(translate("turn.stoppedAfter", { time: "40s" }));
-    expect(word).not.toContain(translate("turn.stopped", { time: "40s" }));
+    expect(word).toContain(translate("turn.stopped", { time: "40s" }));
   } finally {
     if (originalExperiments) Object.defineProperty(globalThis, "cmuxExperiments", originalExperiments);
     else delete (globalThis as { cmuxExperiments?: unknown }).cmuxExperiments;

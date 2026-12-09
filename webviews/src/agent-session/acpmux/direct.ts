@@ -59,7 +59,6 @@ import {
   sentByPerson,
   SINCE_DIVIDER,
   TURN_RETRY,
-  turnEndReason,
   type AcpmuxSince,
   type AcpmuxTurnRetry,
 } from "./model";
@@ -10680,7 +10679,6 @@ export class AcpmuxDirectClient {
             turnId: endTurnId,
             ...this.turnTotals(event.at, endedTurnStartedAt),
             status: msg.stopReason === "cancelled" ? "cancelled" : "completed",
-            ...(turnEndReason(msg.endReason) ? { endReason: turnEndReason(msg.endReason) } : {}),
           });
         }
         // The summary the turn's end drew, if any: the result takes its place and start.
@@ -10709,11 +10707,6 @@ export class AcpmuxDirectClient {
             // acpmux ended a turn whose agent ignored Stop (`hub/cancel.rs`). It reads as any stop; only the
             // footer tooltip says cmux ended it (Leo, 2026-11-03: "idk if it should be showing things like that").
             ...(msg.cancelForced === true ? { stopForced: true as const } : {}),
-            // Why it ended (`hub/turn_end_reason.rs`). A record from before it that acpmux carried into the
-            // next turn was cut for a message, not stopped by the person.
-            ...((turnEndReason(msg.endReason) ?? (status === "cancelled" && msg.carriedTo ? "message" : undefined))
-              ? { endReason: turnEndReason(msg.endReason) ?? ("message" as const) }
-              : {}),
           });
         if (event.kind === "turn_result") this.deferLateSteers(turnId, status);
         this.streamingAssistant = undefined;

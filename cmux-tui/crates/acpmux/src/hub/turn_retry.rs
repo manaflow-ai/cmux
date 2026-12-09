@@ -412,9 +412,6 @@ impl Hub {
         // What the live line says and when (`retry_line`): one calm line, never per-retry words.
         let line = retry_line(&retry);
         retry.set("line", json!(line));
-        if line == "busy" {
-            super::turn_end_reason::note_busy(session, &turn.turn_id);
-        }
         retry.set("showAfterMs", json!(if line == "busy" { 0 } else { UNAVAILABLE_QUIET_MS }));
         self.append(session, "mux", "turn_retrying", retry);
         *silent = Some(turn.turn_id);

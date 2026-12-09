@@ -61,14 +61,14 @@ final class AgentChatCollapseUITests: XCTestCase {
         for _ in 0..<12 where !line.isHittable {
             bottom.press(forDuration: 0.05, thenDragTo: top)
         }
-        XCTAssertTrue(line.label.hasPrefix("Worked for") || line.label.hasPrefix("Failed after") || line.label.contains(" after "),
+        XCTAssertTrue(line.label.hasPrefix("Worked for") || line.label.hasPrefix("Failed after") || line.label.hasPrefix("You stopped after"),
                       "the line says how long the turn worked: \(line.label)")
         let work = NSPredicate(format: "label MATCHES %@", "^(Read|Ran|Edited|Searched|Thought).*")
         let shut = app.descendants(matching: .any).matching(work).count
         // VoiceOver: the closed line is one button that says it is collapsed (the tree VoiceOver reads).
         let button = app.buttons["agent-chat.worked-for"].firstMatch
         XCTAssertTrue(button.exists, "the closed line reaches VoiceOver as a button\n\(app.debugDescription)")
-        XCTAssertTrue(button.label.hasPrefix("Worked for") || button.label.hasPrefix("Failed after") || button.label.contains(" after "),
+        XCTAssertTrue(button.label.hasPrefix("Worked for") || button.label.hasPrefix("Failed after") || button.label.hasPrefix("You stopped after"),
                       "the button reads how long the turn worked: \(button.label)")
         XCTAssertEqual(button.value as? String, "Collapsed", "VoiceOver hears that the line is collapsed")
         attachTree(button, "4-worked-closed-accessibility")

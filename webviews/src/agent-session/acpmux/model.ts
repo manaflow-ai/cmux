@@ -884,9 +884,6 @@ export type AcpmuxRow = {
   /// A stopped turn's summary that acpmux ended itself since the agent never answered Stop
   /// (`cancelForced`, hub/cancel.rs). Draws as any stop; only the footer's tooltip says so.
   stopForced?: true;
-  /// Why the turn ended, from acpmux (`hub/turn_end_reason.rs`): only `person_stop` reads "You stopped"
-  /// (Leo, 2026-11-30: "this wasn't an i stopped case though").
-  endReason?: TurnEndReason;
   /// A steer logged after its turn's Stop and never read: drawn as a plain message below the stop
   /// (direct.ts `deferLateSteers`) until acpmux runs it as the next prompt.
   afterStop?: true;
@@ -4910,17 +4907,3 @@ export function paneHeader(
 
 /** Source of acpmux's start model or effort: `saved` (acpmux defaults or the person's pick), `profile` (harness profile), `catalog` (model catalog default). */
 export type StartSource = "saved" | "profile" | "catalog";
-
-/// acpmux's `endReason` on a turn's end (`hub/turn_end_reason.rs`).
-export type TurnEndReason = "person_stop" | "stop" | "message" | "capacity" | "rate_limit" | "error" | "fork";
-const TURN_END_REASONS: readonly string[] = [
-  "person_stop",
-  "stop",
-  "message",
-  "capacity",
-  "rate_limit",
-  "error",
-  "fork",
-];
-export const turnEndReason = (v: unknown): TurnEndReason | undefined =>
-  typeof v === "string" && TURN_END_REASONS.includes(v) ? (v as TurnEndReason) : undefined;
