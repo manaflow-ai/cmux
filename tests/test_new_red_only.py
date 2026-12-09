@@ -64,6 +64,16 @@ class WrapperTest(unittest.TestCase):
         self.assertEqual(self.run_pair(base, "FAILED tests/t.py::test_a - assert 3 == 4\n")[0], 0)
         self.assertNotEqual(self.run_pair(base, base + "FAILED tests/t.py::test_b - x\n")[0], 0)
 
+    def test_a_test_file_runner_failure_is_the_id_not_its_setup_lines(self):
+        # A guard run's setup prints per-run lines (a submodule registered, a simulator's fresh UUID); with no id
+        # every line was compared and those read as new failures (land gates of #78217).
+        base = "Submodule 'g' registered for path 'g'\nFAILED tests/test_a.sh (exit 1)\n"
+        head = "ios-live: made sim-ABCD-1F2E\nFAILED tests/test_a.sh (exit 2)\n"
+        self.assertEqual(self.run_pair(base, head)[0], 0)
+        rc, out = self.run_pair(base, head + "FAILED: tests/test_b.sh (exit 1)\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("tests/test_b.sh", out)
+
     def test_moved_line_and_timing_are_not_new(self):
         base = "a/b.swift:10: forbidden call (took 1.2s)\n"
         head = "a/b.swift:42: forbidden call (took 3.4s)\n"
