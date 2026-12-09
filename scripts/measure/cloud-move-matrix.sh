@@ -153,12 +153,20 @@ if [[ ",$harness," == *",codex,"* && -s "$out/harness-install-codex.log" ]]; the
   codex_bin="$(tail -n 1 "$out/harness-install-codex.log" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path") or "")' 2>/dev/null || true)"
   if [[ -x "$codex_bin" ]]; then
     # No real model and no real login in CI (Leo, 11-30): the codex rows answer from the model stub, as in
-    # cloud-journey's --model stub. Here: a stub on this Mac and a CODEX_HOME of the profile's own (the worker's
-    # ~/.codex is untouched); cloud-move-matrix.py --codex-stub sets up the same on the machine it makes.
+    # cloud-journey's --model stub. Here: a stub on this Mac and the profile's CODEX_HOME (below);
+    # cloud-move-matrix.py --codex-stub sets up the same on the machine it makes.
+    # A move reads and restores a Codex transcript under $HOME/.codex/sessions (cloud-ts move-git.ts findTranscript),
+    # not under the profile's CODEX_HOME: run 48225688660 failed every codex move "no codex transcript for session
+    # ... under $HOME" with the stub's Codex in $work/codex-home. A cmux-ci step's HOME is its own folder, so the
+    # stub's Codex goes in $HOME/.codex there; a HOME whose ~/.codex holds a login or config (a person's Mac) keeps
+    # it, and the stub gets the run's own folder (its moves then fail the same way, said in the report).
+    codex_home="$work/codex-home"
+    if [[ ! -e "$HOME/.codex/auth.json" && ! -e "$HOME/.codex/config.toml" ]]; then codex_home="$HOME/.codex"; fi
+    echo "CMM codex home: $codex_home"
     codex_home_arg=()
-    if stub="$(python3 -I scripts/measure/codex-stub-home.py local "$work/codex-home" "$out" 2>"$out/codex-stub.err")"; then
+    if stub="$(python3 -I scripts/measure/codex-stub-home.py local "$codex_home" "$out" 2>"$out/codex-stub.err")"; then
       codex_stub_pid="${stub##* }"
-      codex_home_arg=(--home "$work/codex-home")
+      codex_home_arg=(--home "$codex_home")
       echo "CMM codex stub: $stub"
     else
       echo "CMM codex stub refused: $(tail -n 1 "$out/codex-stub.err")"
