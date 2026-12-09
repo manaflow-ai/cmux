@@ -935,9 +935,9 @@ impl Link {
     }
 
     /// Round-trip one ping on the main stream that the link's own numbers do not count: not in
-    /// [`Self::take_ping_stats`] (sent, lost or its round trips), not in [`Self::rtt`]. The path
-    /// report times a path change and a stream that carries a transfer with it
-    /// ([`crate::link_proof`]), and the ping numbers keep the meaning they had.
+    /// [`Self::take_ping_stats`] (sent, lost or its round trips), not in [`Self::rtt`].
+    /// [`crate::link_proof::spawn`] times a path change and a stream that carries a transfer
+    /// with it, and the ping numbers keep the meaning they had.
     pub async fn proof_ping(&self) -> Result<Duration, LinkError> {
         self.round_trip(false).await
     }
@@ -978,16 +978,12 @@ impl Link {
     }
 
     /// What a transport change should move, since the last call ([`crate::link_proof`]): one
-    /// reader, the path report ([`crate::link_stat`]).
+    /// reader, the app, which sends it with its latency records.
     pub fn take_proof(&self) -> crate::link_proof::ProofWindow {
-        self.inner.proof.take(
-            self.inner.meter.take_echo_window(),
-            self.inner.meter.take_peaks(),
-            self.repair(),
-        )
+        self.inner.proof.take(self.inner.meter.take_peaks(), self.repair())
     }
 
-    /// The link's proof meter: the path report feeds it the pings it times.
+    /// The link's proof meter: [`crate::link_proof::spawn`] feeds it the pings it times.
     pub fn proof(&self) -> &crate::link_proof::ProofMeter {
         &self.inner.proof
     }
@@ -2291,7 +2287,7 @@ mod tests {
         assert_eq!(phone.take_ping_stats().sent - before, 1);
     }
 
-    /// The probe counters of the path report ([`crate::link_proof`]): the same two runs as the
+    /// The probe counters the app takes ([`crate::link_proof`]): the same two runs as the
     /// test above. With a lane the probe was late, asked there, and the lane answered while the
     /// main stream had delivered nothing; with none it heard nothing.
     #[tokio::test(start_paused = true)]
@@ -2334,8 +2330,8 @@ mod tests {
         assert_eq!(phone.take_proof().probes, ProbeCounts::of(1, 0, 0, 0));
     }
 
-    /// The path report's own pings are not the link's: `pings`, `lost` and `rtt` keep the
-    /// meaning they had before the report timed anything.
+    /// The proof task's pings are not the link's: its ping counts, losses and round trips keep
+    /// the meaning they had before anything else timed the stream.
     #[tokio::test]
     async fn a_proof_ping_is_not_counted_with_the_links_own() {
         let (phone, _mac) = pair();
@@ -2384,7 +2380,14 @@ mod tests {
         assert!(phone.carrying());
         let rtt = tokio::time::timeout(Duration::from_secs(60), phone.ping()).await.unwrap().unwrap();
         let window = phone.take_proof();
-        assert_eq!(window.busy_rtt, vec![u32::try_from(rtt.as_millis()).unwrap()]);
+        // The link's own ping counts too while the stream is busy: an answered one as its round
+        // trip, one slower than the busy bound as given up.
+        let rtt = u32::try_from(rtt.as_millis()).unwrap();
+        if rtt < 30_000 {
+            assert_eq!((window.busy_rtt, window.busy_given_up), (vec![rtt], 0));
+        } else {
+            assert_eq!((window.busy_rtt, window.busy_given_up), (vec![], 1));
+        }
         assert!(window.upload_busy >= Duration::from_secs(10), "{:?}", window.upload_busy);
         let rate = window.upload_bytes as f64 / window.upload_busy.as_secs_f64();
         assert!((8_000.0..=12_000.0).contains(&rate), "{rate} bytes a second through a 10 kB/s stream");
@@ -2394,6 +2397,7 @@ mod tests {
         let close = phone.take_proof().close.expect("closed");
         assert!(close.busy, "the outbox still held the upload");
         assert!(!close.after_probe);
+        assert_eq!(phone.take_proof().close, None, "said once");
         sender.abort();
         sink.abort();
     }
@@ -2419,9 +2423,6 @@ mod tests {
             input.send(Bytes::from_static(key)).await.unwrap();
             assert!(matches!(input.recv().await, Some(ChannelEvent::Data(_))));
         }
-        let window = phone.take_proof();
-        assert_eq!(window.ack.len(), 3, "{:?}", window.ack);
-        assert!(window.echo.is_empty(), "nothing came on the main stream");
         let report = phone.report(
             crate::TransportKind::WireGuard,
             crate::LinkPath::Direct,

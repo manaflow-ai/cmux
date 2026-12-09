@@ -9,7 +9,8 @@ import Foundation
 /// ``ConnectivityEvent/Value/text`` and reach only the cmux team's records.
 ///
 /// The link's numbers also go to ``LatencyRecorder`` (docs/OBSERVABILITY.md): `link_rtt` from the
-/// round trip a connect and each probe measured, `dial` from each step of a dial and its total.
+/// round trip a connect and each probe measured, `dial` from each step of a dial and its total,
+/// and what the Rust link measured about itself (``measured(_:transport:path:)``).
 struct LinkConnectivityEvents: Sendable {
     let telemetry: ConnectivityTelemetry
     var latency: LatencyRecorder = .shared
@@ -129,6 +130,32 @@ struct LinkConnectivityEvents: Sendable {
             latency.record(surface: .linkRTT, op: "probe", ms: 0, outcome: (error as? LinkError)?.isTimeout == true ? .timeout : .fail, context: context)
             telemetry.record(.link, "probe_failed", outcome: .failure, fields: ["error_code": code],
                              detail: String(describing: error))
+        }
+    }
+
+    /// What the Rust link measured since it was last asked (``MacLink/takeLinkProof()``), as
+    /// `latency_window` records keyed by how the link travels now: the wait after a path change
+    /// (`link_rtt` `path_change`) and the round trip under a transfer (`link_rtt` `busy`) as
+    /// durations, a ping given up counted as a timeout; the rest as `link_quality` counts. Nothing
+    /// here is sent to connectivity telemetry: there is no event, only numbers.
+    func measured(_ proof: LinkProofSample, transport: TransportKind?, path: LinkPathKind?) {
+        let context = LatencyRecorder.Context(transport: transport.map(LatencyRecorder.Transport.init), path: path.map(LatencyRecorder.Path.init))
+        func series(_ op: String, _ millis: [UInt32], givenUp: UInt64) {
+            for ms in millis { latency.record(surface: .linkRTT, op: op, ms: Double(ms), context: context) }
+            // A ping given up has no round trip: only the timeout is counted.
+            for _ in 0..<min(givenUp, 64) { latency.record(surface: .linkRTT, op: op, ms: 0, outcome: .timeout, context: context) }
+        }
+        series("path_change", proof.afterPathChangeMillis, givenUp: proof.afterPathChangeGivenUp)
+        series("busy", proof.busyRoundTripMillis, givenUp: proof.busyGivenUp)
+        let quality = LatencyRecorder.LinkQuality(
+            probeCount: Double(proof.probes), probeLateCount: Double(proof.probesLate), probeLaneCount: Double(proof.probesOnInputLane),
+            repairOnCount: Double(proof.repairTurnOns), repairRebuiltCount: Double(proof.repairRebuilt),
+            heldMs: Double(proof.heldMillis), heldBytes: Double(proof.heldBytes),
+            peakUpBytes: Double(proof.peakSendBytes), peakDownBytes: Double(proof.peakReceiveBytes),
+            dropCount: proof.closed ? 1 : 0, dropBusyCount: proof.closed && proof.closedBusy ? 1 : 0,
+            dropProbeCount: proof.closed && proof.closedAfterProbe ? 1 : 0)
+        if !quality.isEmpty {
+            latency.record(surface: .linkQuality, op: "link", context: context, counters: .init(link: quality))
         }
     }
 

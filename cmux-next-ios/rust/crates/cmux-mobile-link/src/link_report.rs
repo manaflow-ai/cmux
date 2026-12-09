@@ -231,8 +231,6 @@ struct Echo {
     last_output: Option<Instant>,
     samples: VecDeque<u32>,
     taken: u64,
-    /// The samples since the last [`LinkMeter::take_echo_window`].
-    window: Vec<u32>,
 }
 
 #[derive(Debug)]
@@ -324,8 +322,8 @@ impl LinkMeter {
         self.recent_bytes(now, RATE_WINDOW_SECS + 2)
     }
 
-    /// The best second each way (bytes) since the last call, which it takes: one reader, the
-    /// path report ([`crate::link_stat`]).
+    /// The best second each way (bytes) since the last call, which it takes: one reader
+    /// ([`crate::Link::take_proof`]).
     pub fn take_peaks(&self) -> (u64, u64) {
         std::mem::take(&mut self.lock().peak)
     }
@@ -333,12 +331,6 @@ impl LinkMeter {
     /// The best second each way (bytes) since the link opened.
     pub fn best_seconds(&self) -> (u64, u64) {
         self.lock().best
-    }
-
-    /// The keystroke echoes (ms) since the last call, at most
-    /// [`crate::link_proof::WINDOW_SAMPLES`], which it takes: one reader, the path report.
-    pub fn take_echo_window(&self) -> Vec<u32> {
-        std::mem::take(&mut self.lock().echo.window)
     }
 
     /// A frame of `bytes` left (any stream).
@@ -380,9 +372,6 @@ impl LinkMeter {
             if took <= ECHO_MAX {
                 push_sample(&mut echo.samples, millis(took));
                 echo.taken += 1;
-                if echo.window.len() < crate::link_proof::WINDOW_SAMPLES {
-                    echo.window.push(millis(took));
-                }
             }
         }
     }
@@ -630,26 +619,10 @@ mod tests {
     }
 
     #[test]
-    fn the_stat_window_takes_echoes_and_the_best_second_once() {
+    fn the_best_second_is_taken_once_and_kept_for_the_person() {
         let origin = Instant::now();
         let meter = LinkMeter::new(origin);
         let ms = |n: u64| origin + Duration::from_millis(n);
-        meter.on_input(ms(100));
-        meter.on_output(ms(112));
-        meter.on_input(ms(2_000));
-        meter.on_output(ms(2_030));
-        assert_eq!(meter.take_echo_window(), vec![12, 30]);
-        assert_eq!(meter.take_echo_window(), Vec::<u32>::new(), "taken once");
-        // The person's report still has them.
-        let report = meter.report(
-            TransportKind::WireGuard,
-            LinkPath::Direct,
-            None,
-            CandidatePair::default(),
-            ms(3_000),
-        );
-        assert_eq!((report.echo_ms, report.echo_samples), (Some(30), 2));
-
         // Second 4 moves 50 kB up in two frames, second 5 moves 20 kB up and 90 kB down.
         meter.on_sent(30_000, ms(4_100));
         meter.on_sent(20_000, ms(4_900));
@@ -657,7 +630,7 @@ mod tests {
         meter.on_received(90_000, ms(5_200));
         assert_eq!(meter.take_peaks(), (50_000, 90_000));
         meter.on_sent(1_000, ms(9_000));
-        assert_eq!(meter.take_peaks(), (1_000, 0), "the next window starts over");
+        assert_eq!(meter.take_peaks(), (1_000, 0), "the next take starts over");
         assert_eq!(meter.best_seconds(), (50_000, 90_000), "since the link opened");
     }
 

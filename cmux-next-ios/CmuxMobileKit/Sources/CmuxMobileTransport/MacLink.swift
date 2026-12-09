@@ -118,6 +118,9 @@ public protocol MacLink: AnyObject, Sendable {
     /// The Rust link's report now (path label, candidates, round trip, keystroke echo, throughput);
     /// nil when the link cannot say.
     var linkReading: LinkReading? { get }
+    /// What the link measured since the last call, which takes it (``LinkProofSample``); nil when
+    /// the link measures none of it. One caller: the link's controller, for its latency records.
+    func takeLinkProof() -> LinkProofSample?
 }
 
 /// One reading of a link's report (`cmux_mobile_link::link_report::LinkReport`), as plain values.
@@ -213,49 +216,61 @@ public struct LinkProofReading: Equatable, Sendable {
     }
 }
 
-/// The build a link's path report names (PROTOCOL.md "Link stats", `app`, `sha`, `cfg`): the app's
-/// version and build number, the commit it was built from and its configuration. Nothing here is
-/// about the phone or the person; the Rust link keeps each part only in a fixed shape.
-public struct LinkAppBuild: Equatable, Sendable {
-    public var version: String
-    public var build: String
-    public var commit: String
-    public var config: String
+/// What a link measured since it was last asked (`cmux_mobile_link::link_proof::ProofWindow`), for
+/// the app's latency records: counts and durations only, zero or empty when there is nothing to say.
+public struct LinkProofSample: Equatable, Sendable {
+    /// The main stream's round trips while it carried a transfer (ms), and the pings given up at 30 s.
+    public var busyRoundTripMillis: [UInt32]
+    public var busyGivenUp: UInt64
+    /// After each path change, until the main stream answered (ms), and those given up at 60 s.
+    public var afterPathChangeMillis: [UInt32]
+    public var afterPathChangeGivenUp: UInt64
+    /// The app's probes: begun, late enough to ask on the input lane too, answered there.
+    public var probes: UInt64
+    public var probesLate: UInt64
+    public var probesOnInputLane: UInt64
+    /// How long the main stream wrote with a backlog behind it, and the bytes it took then.
+    public var heldMillis: UInt64
+    public var heldBytes: UInt64
+    /// The best single second each way (bytes).
+    public var peakSendBytes: UInt64
+    public var peakReceiveBytes: UInt64
+    /// The tunnel's loss repair: times it turned on, datagrams rebuilt.
+    public var repairTurnOns: UInt64
+    public var repairRebuilt: UInt64
+    /// The link closed since the last sample; then whether a transfer was in flight, and whether a
+    /// probe had failed in the 5 s before.
+    public var closed: Bool
+    public var closedBusy: Bool
+    public var closedAfterProbe: Bool
 
-    public init(version: String, build: String, commit: String, config: String) {
-        self.version = version
-        self.build = build
-        self.commit = commit
-        self.config = config
-    }
-
-    /// This process's build, from its bundle.
-    public static func current(bundle: Bundle = .main) -> LinkAppBuild {
-        LinkAppBuild(info: bundle.infoDictionary ?? [:], bundleIdentifier: bundle.bundleIdentifier ?? "")
-    }
-
-    public init(info: [String: Any], bundleIdentifier: String) {
-        self.init(version: info["CFBundleShortVersionString"] as? String ?? "",
-                  build: info["CFBundleVersion"] as? String ?? "",
-                  commit: info["CmuxMobileSourceCommit"] as? String ?? "",
-                  config: Self.config(bundleIdentifier: bundleIdentifier))
-    }
-
-    /// The build configuration a bundle id ships from: `AppStore`, `Beta`, `TestFlight`,
-    /// `Production` or `Debug`. cmux β (`com.cmux.app.beta`, the public TestFlight beta) is `Beta`.
-    public static func config(bundleIdentifier id: String) -> String {
-        switch id {
-        case "com.cmux.app": "AppStore"
-        case "com.cmux.app.beta": "Beta"
-        case "dev.cmux.app.internal": "TestFlight"
-        case let id where id.hasSuffix(".prod"): "Production"
-        default: "Debug"
-        }
+    public init(busyRoundTripMillis: [UInt32] = [], busyGivenUp: UInt64 = 0, afterPathChangeMillis: [UInt32] = [],
+                afterPathChangeGivenUp: UInt64 = 0, probes: UInt64 = 0, probesLate: UInt64 = 0, probesOnInputLane: UInt64 = 0,
+                heldMillis: UInt64 = 0, heldBytes: UInt64 = 0, peakSendBytes: UInt64 = 0, peakReceiveBytes: UInt64 = 0,
+                repairTurnOns: UInt64 = 0, repairRebuilt: UInt64 = 0, closed: Bool = false, closedBusy: Bool = false,
+                closedAfterProbe: Bool = false) {
+        self.busyRoundTripMillis = busyRoundTripMillis
+        self.busyGivenUp = busyGivenUp
+        self.afterPathChangeMillis = afterPathChangeMillis
+        self.afterPathChangeGivenUp = afterPathChangeGivenUp
+        self.probes = probes
+        self.probesLate = probesLate
+        self.probesOnInputLane = probesOnInputLane
+        self.heldMillis = heldMillis
+        self.heldBytes = heldBytes
+        self.peakSendBytes = peakSendBytes
+        self.peakReceiveBytes = peakReceiveBytes
+        self.repairTurnOns = repairTurnOns
+        self.repairRebuilt = repairRebuilt
+        self.closed = closed
+        self.closedBusy = closedBusy
+        self.closedAfterProbe = closedAfterProbe
     }
 }
 
 extension MacLink {
     public var linkReading: LinkReading? { nil }
+    public func takeLinkProof() -> LinkProofSample? { nil }
     public var connectedPath: LinkPathKind? { nil }
     public var peerScope: String { "" }
     public var receivedAgo: Duration? { nil }

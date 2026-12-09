@@ -206,9 +206,9 @@ pub struct LinkReport {
     pub proof: LinkProof,
 }
 
-/// What a transport change should move, since the link opened (`cmux_mobile_link::link_proof`;
-/// the phone's path report sends the same figures per minute). Each time: the latest, the median
-/// of the last 32, and how many were taken.
+/// What a transport change should move, since the link opened (`cmux_mobile_link::link_proof`),
+/// for Settings → Connection. Each time: the latest, the median of the last 32, and how many
+/// were taken. [`LinkProofWindow`] is the same link's figures for the app's latency records.
 #[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
 pub struct LinkProof {
     /// The input lane's round trip: a keystroke's frame out to the Mac's reply on the lane.
@@ -261,6 +261,63 @@ impl From<cmux_mobile_link::link_proof::ProofReading> for LinkProof {
             peak_receive_bytes_per_second: proof.peak_down_bps,
             repair_turn_ons: proof.repair.map(|repair| repair.turned_on),
             repair_rebuilt: proof.repair.map(|repair| repair.rebuilt),
+        }
+    }
+}
+
+/// What the link measured since the app last took it (`LinkHandle::take_proof`), for the app's
+/// latency records (docs/OBSERVABILITY.md, "What the link lane feeds it"): counts and durations
+/// only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct LinkProofWindow {
+    /// The main stream's round trips while it carried a transfer (ms), and the pings given up
+    /// after 30 s.
+    pub busy_rtt_millis: Vec<u32>,
+    pub busy_given_up: u64,
+    /// After each path change, until the main stream answered (ms), and those given up after 60 s.
+    pub moved_millis: Vec<u32>,
+    pub moved_given_up: u64,
+    /// The app's probes: begun, late enough to ask on the input lane too, answered there while
+    /// the main stream was silent.
+    pub probes: u64,
+    pub probes_late: u64,
+    pub probes_lane: u64,
+    /// How long the main stream wrote with its outbox backed up, and the bytes it took then.
+    pub held_millis: u64,
+    pub held_bytes: u64,
+    /// The best whole second each way (bytes).
+    pub peak_send_bytes: u64,
+    pub peak_receive_bytes: u64,
+    /// The tunnel's loss repair: times Auto turned it on, datagrams it rebuilt.
+    pub repair_turn_ons: u64,
+    pub repair_rebuilt: u64,
+    /// The link closed since the last take; then whether a transfer was in flight, and whether
+    /// a probe had failed in the 5 s before.
+    pub closed: bool,
+    pub closed_busy: bool,
+    pub closed_after_probe: bool,
+}
+
+impl From<cmux_mobile_link::link_proof::ProofWindow> for LinkProofWindow {
+    fn from(window: cmux_mobile_link::link_proof::ProofWindow) -> Self {
+        let close = window.close.unwrap_or_default();
+        Self {
+            busy_rtt_millis: window.busy_rtt,
+            busy_given_up: window.busy_given_up,
+            moved_millis: window.moved,
+            moved_given_up: window.moved_given_up,
+            probes: window.probes.begun,
+            probes_late: window.probes.late,
+            probes_lane: window.probes.lane,
+            held_millis: u64::try_from(window.upload_busy.as_millis()).unwrap_or(u64::MAX),
+            held_bytes: window.upload_bytes,
+            peak_send_bytes: window.peak_up,
+            peak_receive_bytes: window.peak_down,
+            repair_turn_ons: window.repair.turned_on,
+            repair_rebuilt: window.repair.rebuilt,
+            closed: window.close.is_some(),
+            closed_busy: close.busy,
+            closed_after_probe: close.after_probe,
         }
     }
 }
@@ -690,6 +747,13 @@ impl LinkHandle {
         report.into()
     }
 
+    /// What the link measured since the last call, which takes it
+    /// (`cmux_mobile_link::link_proof`): one caller, the app's link controller, which sends it
+    /// with its latency records. Cheap: a lock and two short lists.
+    pub fn take_proof(&self) -> LinkProofWindow {
+        self.link.take_proof().into()
+    }
+
     /// Milliseconds since the link last received any frame from the Mac.
     /// Any frame proves the link alive as a probe's pong would, so the app's
     /// heartbeat probes only a link quiet for a whole beat.
@@ -1110,6 +1174,9 @@ async fn connect_on(
         timeline.clone(),
         current_signaling(pool, &signaling),
     );
+    // What a transport change should move (`cmux_mobile_link::link_proof`): the pings that time
+    // a path change and a stream that carries a transfer. It ends with the link.
+    cmux_mobile_link::link_proof::spawn(connected.link.clone(), connected.path.clone());
     Ok(Arc::new(LinkHandle {
         link: connected.link,
         _signaling: signaling,
@@ -1534,17 +1601,6 @@ fn build_space() -> Option<BuildSpace> {
 pub fn set_build_space(value: Option<String>) {
     let space = BuildSpace::parse_optional(value.as_deref());
     *BUILD_SPACE.lock().unwrap_or_else(PoisonError::into_inner) = space;
-}
-
-/// Name this build for the phone's path report (`cmux_mobile_link::link_stat`, PROTOCOL.md
-/// "Link stats"), so two builds' links can be compared: the app's version and build number
-/// (`CFBundleShortVersionString`, `CFBundleVersion`), the commit it was built from (empty when
-/// the build did not record one) and its configuration (`AppStore`, `Beta`, `TestFlight`,
-/// `Production` or `Debug`). Set once at launch. Each part is sent only in its fixed shape (a
-/// version-like word, hex digits, one of those five words); anything else is left out.
-#[uniffi::export]
-pub fn set_app_build(version: String, build: String, commit: String, config: String) {
-    cmux_mobile_link::link_stat::set_app_build(&version, &build, &commit, &config);
 }
 
 /// Settings → Transport → Align Keepalives (off by default): every

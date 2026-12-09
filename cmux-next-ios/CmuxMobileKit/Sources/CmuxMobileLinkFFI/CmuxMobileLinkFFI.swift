@@ -1444,6 +1444,13 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func roamTimings()  -> [TimingMark]
     
     /**
+     * What the link measured since the last call, which takes it
+     * (`cmux_mobile_link::link_proof`): one caller, the app's link controller, which sends it
+     * with its latency records. Cheap: a lock and two short lists.
+     */
+    func takeProof()  -> LinkProofWindow
+    
+    /**
      * The dial's steps (`signaling_open`, `ice_connected`, `channel_open`,
      * `link_ready`, ...), each in milliseconds since `connect` was called.
      * Marks recorded later (the first ping, `first_pong`) appear as they come.
@@ -1791,6 +1798,19 @@ open func report() -> LinkReport  {
 open func roamTimings() -> [TimingMark]  {
     return try!  FfiConverterSequenceTypeTimingMark.lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_roam_timings(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * What the link measured since the last call, which takes it
+     * (`cmux_mobile_link::link_proof`): one caller, the app's link controller, which sends it
+     * with its latency records. Cheap: a lock and two short lists.
+     */
+open func takeProof() -> LinkProofWindow  {
+    return try!  FfiConverterTypeLinkProofWindow_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_take_proof(
             self.uniffiCloneHandle(),$0
     )
 })
@@ -3848,9 +3868,9 @@ public func FfiConverterTypeKeychainLeftover_lower(_ value: KeychainLeftover) ->
 
 
 /**
- * What a transport change should move, since the link opened (`cmux_mobile_link::link_proof`;
- * the phone's path report sends the same figures per minute). Each time: the latest, the median
- * of the last 32, and how many were taken.
+ * What a transport change should move, since the link opened (`cmux_mobile_link::link_proof`),
+ * for Settings → Connection. Each time: the latest, the median of the last 32, and how many
+ * were taken. [`LinkProofWindow`] is the same link's figures for the app's latency records.
  */
 public struct LinkProof: Equatable, Hashable {
     /**
@@ -4013,6 +4033,169 @@ public func FfiConverterTypeLinkProof_lift(_ buf: RustBuffer) throws -> LinkProo
 #endif
 public func FfiConverterTypeLinkProof_lower(_ value: LinkProof) -> RustBuffer {
     return FfiConverterTypeLinkProof.lower(value)
+}
+
+
+/**
+ * What the link measured since the app last took it (`LinkHandle::take_proof`), for the app's
+ * latency records (docs/OBSERVABILITY.md, "What the link lane feeds it"): counts and durations
+ * only.
+ */
+public struct LinkProofWindow: Equatable, Hashable {
+    /**
+     * The main stream's round trips while it carried a transfer (ms), and the pings given up
+     * after 30 s.
+     */
+    public var busyRttMillis: [UInt32]
+    public var busyGivenUp: UInt64
+    /**
+     * After each path change, until the main stream answered (ms), and those given up after 60 s.
+     */
+    public var movedMillis: [UInt32]
+    public var movedGivenUp: UInt64
+    /**
+     * The app's probes: begun, late enough to ask on the input lane too, answered there while
+     * the main stream was silent.
+     */
+    public var probes: UInt64
+    public var probesLate: UInt64
+    public var probesLane: UInt64
+    /**
+     * How long the main stream wrote with its outbox backed up, and the bytes it took then.
+     */
+    public var heldMillis: UInt64
+    public var heldBytes: UInt64
+    /**
+     * The best whole second each way (bytes).
+     */
+    public var peakSendBytes: UInt64
+    public var peakReceiveBytes: UInt64
+    /**
+     * The tunnel's loss repair: times Auto turned it on, datagrams it rebuilt.
+     */
+    public var repairTurnOns: UInt64
+    public var repairRebuilt: UInt64
+    /**
+     * The link closed since the last take; then whether a transfer was in flight, and whether
+     * a probe had failed in the 5 s before.
+     */
+    public var closed: Bool
+    public var closedBusy: Bool
+    public var closedAfterProbe: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The main stream's round trips while it carried a transfer (ms), and the pings given up
+         * after 30 s.
+         */busyRttMillis: [UInt32], busyGivenUp: UInt64, 
+        /**
+         * After each path change, until the main stream answered (ms), and those given up after 60 s.
+         */movedMillis: [UInt32], movedGivenUp: UInt64, 
+        /**
+         * The app's probes: begun, late enough to ask on the input lane too, answered there while
+         * the main stream was silent.
+         */probes: UInt64, probesLate: UInt64, probesLane: UInt64, 
+        /**
+         * How long the main stream wrote with its outbox backed up, and the bytes it took then.
+         */heldMillis: UInt64, heldBytes: UInt64, 
+        /**
+         * The best whole second each way (bytes).
+         */peakSendBytes: UInt64, peakReceiveBytes: UInt64, 
+        /**
+         * The tunnel's loss repair: times Auto turned it on, datagrams it rebuilt.
+         */repairTurnOns: UInt64, repairRebuilt: UInt64, 
+        /**
+         * The link closed since the last take; then whether a transfer was in flight, and whether
+         * a probe had failed in the 5 s before.
+         */closed: Bool, closedBusy: Bool, closedAfterProbe: Bool) {
+        self.busyRttMillis = busyRttMillis
+        self.busyGivenUp = busyGivenUp
+        self.movedMillis = movedMillis
+        self.movedGivenUp = movedGivenUp
+        self.probes = probes
+        self.probesLate = probesLate
+        self.probesLane = probesLane
+        self.heldMillis = heldMillis
+        self.heldBytes = heldBytes
+        self.peakSendBytes = peakSendBytes
+        self.peakReceiveBytes = peakReceiveBytes
+        self.repairTurnOns = repairTurnOns
+        self.repairRebuilt = repairRebuilt
+        self.closed = closed
+        self.closedBusy = closedBusy
+        self.closedAfterProbe = closedAfterProbe
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension LinkProofWindow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLinkProofWindow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LinkProofWindow {
+        return
+            try LinkProofWindow(
+                busyRttMillis: FfiConverterSequenceUInt32.read(from: &buf), 
+                busyGivenUp: FfiConverterUInt64.read(from: &buf), 
+                movedMillis: FfiConverterSequenceUInt32.read(from: &buf), 
+                movedGivenUp: FfiConverterUInt64.read(from: &buf), 
+                probes: FfiConverterUInt64.read(from: &buf), 
+                probesLate: FfiConverterUInt64.read(from: &buf), 
+                probesLane: FfiConverterUInt64.read(from: &buf), 
+                heldMillis: FfiConverterUInt64.read(from: &buf), 
+                heldBytes: FfiConverterUInt64.read(from: &buf), 
+                peakSendBytes: FfiConverterUInt64.read(from: &buf), 
+                peakReceiveBytes: FfiConverterUInt64.read(from: &buf), 
+                repairTurnOns: FfiConverterUInt64.read(from: &buf), 
+                repairRebuilt: FfiConverterUInt64.read(from: &buf), 
+                closed: FfiConverterBool.read(from: &buf), 
+                closedBusy: FfiConverterBool.read(from: &buf), 
+                closedAfterProbe: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LinkProofWindow, into buf: inout [UInt8]) {
+        FfiConverterSequenceUInt32.write(value.busyRttMillis, into: &buf)
+        FfiConverterUInt64.write(value.busyGivenUp, into: &buf)
+        FfiConverterSequenceUInt32.write(value.movedMillis, into: &buf)
+        FfiConverterUInt64.write(value.movedGivenUp, into: &buf)
+        FfiConverterUInt64.write(value.probes, into: &buf)
+        FfiConverterUInt64.write(value.probesLate, into: &buf)
+        FfiConverterUInt64.write(value.probesLane, into: &buf)
+        FfiConverterUInt64.write(value.heldMillis, into: &buf)
+        FfiConverterUInt64.write(value.heldBytes, into: &buf)
+        FfiConverterUInt64.write(value.peakSendBytes, into: &buf)
+        FfiConverterUInt64.write(value.peakReceiveBytes, into: &buf)
+        FfiConverterUInt64.write(value.repairTurnOns, into: &buf)
+        FfiConverterUInt64.write(value.repairRebuilt, into: &buf)
+        FfiConverterBool.write(value.closed, into: &buf)
+        FfiConverterBool.write(value.closedBusy, into: &buf)
+        FfiConverterBool.write(value.closedAfterProbe, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkProofWindow_lift(_ buf: RustBuffer) throws -> LinkProofWindow {
+    return try FfiConverterTypeLinkProofWindow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkProofWindow_lower(_ value: LinkProofWindow) -> RustBuffer {
+    return FfiConverterTypeLinkProofWindow.lower(value)
 }
 
 
@@ -8757,23 +8940,6 @@ public func resetWarmState()async   {
         )
 }
 /**
- * Name this build for the phone's path report (`cmux_mobile_link::link_stat`, PROTOCOL.md
- * "Link stats"), so two builds' links can be compared: the app's version and build number
- * (`CFBundleShortVersionString`, `CFBundleVersion`), the commit it was built from (empty when
- * the build did not record one) and its configuration (`AppStore`, `Beta`, `TestFlight`,
- * `Production` or `Debug`). Set once at launch. Each part is sent only in its fixed shape (a
- * version-like word, hex digits, one of those five words); anything else is left out.
- */
-public func setAppBuild(version: String, build: String, commit: String, config: String)  {try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_set_app_build(
-        FfiConverterString.lower(version),
-        FfiConverterString.lower(build),
-        FfiConverterString.lower(commit),
-        FfiConverterString.lower(config),$0
-    )
-}
-}
-/**
  * A dev build's cloud data space, `dev:<slug>` (Swift `CMUXBuildSpace`),
  * set once at launch by the app's composition root before any `connect`
  * or `prewarm`: every `GET /v1/ice` and signaling upgrade then carries
@@ -9048,9 +9214,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_reset_warm_state() != 25219) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_set_app_build() != 54786) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_set_build_space() != 53497) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9169,6 +9332,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_roam_timings() != 26202) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_take_proof() != 23146) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_timings() != 339) {

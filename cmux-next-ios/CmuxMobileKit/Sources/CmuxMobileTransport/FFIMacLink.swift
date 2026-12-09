@@ -19,12 +19,6 @@ public struct FFIMacLinkDialer: MacLinkDialer {
         setBuildSpace(value: try buildSpace.get())
     }
 
-    /// Names this build to the Rust core once per process, for its path reports (``LinkAppBuild``).
-    private static let namesAppBuild: Void = {
-        let build = LinkAppBuild.current()
-        setAppBuild(version: build.version, build: build.build, commit: build.commit, config: build.config)
-    }()
-
     /// Settings → Transport → Ultra mode (`CmuxMobilePreferences.Key.ultra`, the same
     /// `UserDefaults` key; this module does not link CmuxMobileDesign): "off", "auto" or
     /// "always". Rust reads anything else as Auto, and caps Auto on cellular (`set_cellular_path`).
@@ -37,7 +31,6 @@ public struct FFIMacLinkDialer: MacLinkDialer {
         // Settings → Transport → Align Keepalives, read at each dial like Ultra mode.
         KeepaliveBeat.applySettingToCore()
         try applyBuildSpaceToCore()
-        _ = Self.namesAppBuild
         #if DEBUG
         // `CMUX_MOBILE_DEV_TAILSCALE=off`: act as an iPhone whose Tailscale app is off (the rig's
         // and the screenshots' "Tailscale not running"), whatever its interfaces say.
@@ -141,6 +134,7 @@ final class FFIMacLink: TimedMacLink, @unchecked Sendable {
     }
 
     var linkReading: LinkReading? { LinkReading(handle.report()) }
+    func takeLinkProof() -> LinkProofSample? { LinkProofSample(handle.takeProof()) }
 
     func ping() async throws -> UInt32 {
         do { return try await handle.ping() } catch let error as CmuxMobileError { throw error.linkError }
@@ -342,6 +336,19 @@ extension LinkReading {
             echoMillis: report.echoMillis, echoP50Millis: report.echoP50Millis, echoSamples: report.echoSamples,
             sendBytesPerSecond: report.sendBytesPerSecond, receiveBytesPerSecond: report.receiveBytesPerSecond,
             proof: LinkProofReading(report.proof))
+    }
+}
+
+extension LinkProofSample {
+    init(_ window: LinkProofWindow) {
+        self.init(
+            busyRoundTripMillis: window.busyRttMillis, busyGivenUp: window.busyGivenUp,
+            afterPathChangeMillis: window.movedMillis, afterPathChangeGivenUp: window.movedGivenUp,
+            probes: window.probes, probesLate: window.probesLate, probesOnInputLane: window.probesLane,
+            heldMillis: window.heldMillis, heldBytes: window.heldBytes,
+            peakSendBytes: window.peakSendBytes, peakReceiveBytes: window.peakReceiveBytes,
+            repairTurnOns: window.repairTurnOns, repairRebuilt: window.repairRebuilt,
+            closed: window.closed, closedBusy: window.closedBusy, closedAfterProbe: window.closedAfterProbe)
     }
 }
 

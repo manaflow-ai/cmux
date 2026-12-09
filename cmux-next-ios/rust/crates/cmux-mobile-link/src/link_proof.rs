@@ -1,7 +1,7 @@
 //! What a transport change should move, measured on the link itself, so a build can be compared
-//! with the one before it: the phone's path report carries these beside its ping numbers
-//! ([`crate::link_stat`], PROTOCOL.md "Link stats"), and Settings → Connection shows them
-//! ([`crate::link_report`]).
+//! with the one before it. The app takes these ([`crate::Link::take_proof`]) and sends them with
+//! its other latency records (the iPhone's `latency_window`, docs/OBSERVABILITY.md "What the link
+//! lane feeds it"), and Settings → Connection shows them ([`crate::link_report`]).
 //!
 //! The ping round trips of an idle link say nothing about the cases that were slow: a route
 //! change in the middle of output, an upload on a relayed route, a probe behind a full stream.
@@ -9,7 +9,8 @@
 //!
 //! - **the lane's round trip** ([`ProofMeter::on_lane_out`]): a frame out on the input lane (a
 //!   keystroke's `send`) to the Mac's reply on the lane, taken only when no earlier frame was
-//!   still unanswered, so a reply is never paired with the wrong key;
+//!   still unanswered, so a reply is never paired with the wrong key. For the person's report
+//!   only: the app already records a keystroke to its output;
 //! - **the main stream's round trip while it carries a transfer** ([`ProofMeter::on_busy_rtt`]):
 //!   a ping queued on the main stream behind what the stream already took. It is what the
 //!   transport adds to a keystroke's echo behind heavy output and to the ping beside an upload.
@@ -27,6 +28,11 @@
 //! - **the close** ([`ProofMeter::closed`]): whether a transfer was in flight and whether a
 //!   probe had just failed, which is the redial a person sees as "Reconnecting" mid-upload.
 //!
+//! To take the second and third, a task beside the link ([`spawn`]) pings the main stream once
+//! after each path change and every [`BUSY_PING_EVERY`] while the link carries a transfer. Those
+//! pings are not the link's own ([`crate::Link::proof_ping`]): its ping counts, losses and round
+//! trips keep their meaning.
+//!
 //! Every number is a count or a duration: nothing here names a device, a session, an address or
 //! what the bytes were.
 
@@ -36,7 +42,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-/// The most samples one stat's window keeps per series.
+/// The most samples one take keeps per series.
 pub const WINDOW_SAMPLES: usize = 256;
 /// The samples kept for the person's report (latest and median).
 pub const RECENT: usize = 32;
@@ -59,7 +65,7 @@ fn millis(duration: Duration) -> u32 {
     u32::try_from(duration.as_millis()).unwrap_or(u32::MAX)
 }
 
-/// One series of durations (ms): what the next stat takes, and the last few for the person.
+/// One series of durations (ms): what the next take returns, and the last few for the person.
 #[derive(Debug, Default)]
 struct Series {
     window: Vec<u32>,
@@ -172,18 +178,17 @@ pub struct Close {
     pub after_probe: bool,
 }
 
-/// What one stat takes ([`crate::Link::take_proof`]): the samples and amounts since the last
-/// take, and the counters since the link opened (the reporter subtracts).
+/// What the app takes ([`crate::Link::take_proof`]): everything since the last take.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProofWindow {
-    /// Keystroke to echo on a quiet main stream (ms; [`crate::link_report::LinkMeter::on_input`]).
-    pub echo: Vec<u32>,
-    /// The lane's round trip (ms).
-    pub ack: Vec<u32>,
-    /// The main stream's round trip while it carried a transfer (ms).
+    /// The main stream's round trip while it carried a transfer (ms), and the pings given up at
+    /// [`BUSY_PING_MAX`]: a stream that stalled, which a list of answered pings alone would hide.
     pub busy_rtt: Vec<u32>,
-    /// After each path change, until a pong on the main stream (ms).
+    pub busy_given_up: u64,
+    /// After each path change, until a pong on the main stream (ms), and those given up at
+    /// [`MOVE_MAX`].
     pub moved: Vec<u32>,
+    pub moved_given_up: u64,
     pub probes: ProbeCounts,
     /// How long the main stream wrote with its outbox backed up, and the bytes it took then.
     pub upload_busy: Duration,
@@ -191,7 +196,9 @@ pub struct ProofWindow {
     /// The best whole second each way (bytes).
     pub peak_up: u64,
     pub peak_down: u64,
-    pub repair: Option<RepairCounts>,
+    /// All zero on a link with no tunnel of ours.
+    pub repair: RepairCounts,
+    /// Once, in the first take after the link closed.
     pub close: Option<Close>,
 }
 
@@ -243,6 +250,10 @@ struct State {
     close: Option<Close>,
     /// The tunnel's repair counters at the close (its transport is dropped then).
     last_repair: Option<RepairCounts>,
+    /// What the last take had counted, so the next one returns only what came after.
+    probes_taken: ProbeCounts,
+    repair_taken: RepairCounts,
+    close_taken: bool,
 }
 
 /// What a link feeds while it runs.
@@ -290,8 +301,9 @@ impl ProofMeter {
     }
 
     /// A ping on the main stream came back after `rtt`, sent while the stream carried a transfer.
+    /// One given up counts at [`BUSY_PING_MAX`].
     pub fn on_busy_rtt(&self, rtt: Duration) {
-        self.lock().busy_rtt.push(millis(rtt));
+        self.lock().busy_rtt.push(millis(rtt.min(BUSY_PING_MAX)));
     }
 
     /// Whether to send a busy ping now: at most one is out at a time. [`Self::busy_ping_done`]
@@ -376,24 +388,46 @@ impl ProofMeter {
         state.last_repair = repair;
     }
 
-    /// The samples and amounts since the last take. `echo` and the peaks come from the link's
-    /// [`crate::link_report::LinkMeter`]; `repair` is the tunnel's counters now, when it runs.
-    pub fn take(&self, echo: Vec<u32>, peaks: (u64, u64), repair: Option<RepairCounts>) -> ProofWindow {
+    /// Everything since the last take. `peaks` is the best second each way since then, from the
+    /// link's [`crate::link_report::LinkMeter`]; `repair` is the tunnel's counters now, while it
+    /// runs.
+    pub fn take(&self, peaks: (u64, u64), repair: Option<RepairCounts>) -> ProofWindow {
         let mut state = self.lock();
-        let upload_busy = std::mem::take(&mut state.upload.busy);
-        let upload_bytes = std::mem::take(&mut state.upload.bytes);
+        // Only the person's report reads the lane's series; its window is not kept.
+        state.lane.series.take();
+        let probes = state.probes.since(state.probes_taken);
+        state.probes_taken = state.probes;
+        let repair = match repair.or(state.last_repair) {
+            Some(now) => {
+                let since = now.since(state.repair_taken);
+                state.repair_taken = now;
+                since
+            }
+            None => RepairCounts::default(),
+        };
+        let close = if state.close_taken { None } else { state.close };
+        state.close_taken = close.is_some();
+        // A ping given up is in the series at its bound (the person's report shows it); here it
+        // is a count, never a round trip.
+        let answered = |series: &mut Series, bound: Duration| {
+            let (given_up, answered): (Vec<u32>, Vec<u32>) =
+                series.take().into_iter().partition(|ms| *ms >= millis(bound));
+            (answered, given_up.len() as u64)
+        };
+        let (busy_rtt, busy_given_up) = answered(&mut state.busy_rtt, BUSY_PING_MAX);
+        let (moved, moved_given_up) = answered(&mut state.moved, MOVE_MAX);
         ProofWindow {
-            echo,
-            ack: state.lane.series.take(),
-            busy_rtt: state.busy_rtt.take(),
-            moved: state.moved.take(),
-            probes: state.probes,
-            upload_busy,
-            upload_bytes,
+            busy_rtt,
+            busy_given_up,
+            moved,
+            moved_given_up,
+            probes,
+            upload_busy: std::mem::take(&mut state.upload.busy),
+            upload_bytes: std::mem::take(&mut state.upload.bytes),
             peak_up: peaks.0,
             peak_down: peaks.1,
-            repair: repair.or(state.last_repair),
-            close: state.close,
+            repair,
+            close,
         }
     }
 
@@ -412,6 +446,83 @@ impl ProofMeter {
             repair: repair.or(state.last_repair),
         }
     }
+}
+
+/// Time a path change on `link`: one ping on the main stream, which waits behind whatever the
+/// tunnel still resends ([`ProofMeter::begin_move`]).
+fn time_move(link: &crate::link::Link) {
+    if !link.proof().begin_move() {
+        return;
+    }
+    let link = link.clone();
+    tokio::spawn(async move {
+        let after = match tokio::time::timeout(MOVE_MAX, link.proof_ping()).await {
+            Ok(Ok(rtt)) => Some(rtt),
+            // The link closed first: no sample.
+            Ok(Err(_)) => None,
+            Err(_) => Some(MOVE_MAX),
+        };
+        link.proof().moved(after);
+    });
+}
+
+/// Time the main stream of a `link` that carries a transfer: one ping behind what the stream
+/// already took ([`ProofMeter::begin_busy_ping`]).
+fn time_busy(link: &crate::link::Link) {
+    if !link.proof().begin_busy_ping() {
+        return;
+    }
+    let link = link.clone();
+    tokio::spawn(async move {
+        match tokio::time::timeout(BUSY_PING_MAX, link.proof_ping()).await {
+            Ok(Ok(rtt)) => link.proof().on_busy_rtt(rtt),
+            // The link closed first: no sample.
+            Ok(Err(_)) => {}
+            // A stream that stalled for the whole bound is the case this ping is for.
+            Err(_) => link.proof().on_busy_rtt(BUSY_PING_MAX),
+        }
+        link.proof().busy_ping_done();
+    });
+}
+
+/// Take the two numbers a link cannot take from its own traffic, until `link` closes: a ping on
+/// the main stream after each change of `path` to a working one, and one every
+/// [`BUSY_PING_EVERY`] while the link carries a transfer. An idle link on a steady path is never
+/// pinged by this task.
+pub fn spawn(
+    link: crate::link::Link,
+    mut path: tokio::sync::watch::Receiver<crate::dial::LinkPath>,
+) -> tokio::task::JoinHandle<()> {
+    use crate::dial::LinkPath;
+    tokio::spawn(async move {
+        let mut closed = link.closed_state();
+        let mut current = *path.borrow_and_update();
+        let mut busy = tokio::time::interval(BUSY_PING_EVERY);
+        busy.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        // The dialer's path watch can end before the link (then the link's close ends the task).
+        let mut path_open = true;
+        loop {
+            tokio::select! {
+                changed = path.changed(), if path_open => {
+                    if changed.is_err() {
+                        path_open = false;
+                        continue;
+                    }
+                    let now = *path.borrow_and_update();
+                    if now != current && now != LinkPath::NoPath {
+                        time_move(&link);
+                    }
+                    current = now;
+                }
+                _ = busy.tick() => {
+                    if link.carrying() {
+                        time_busy(&link);
+                    }
+                }
+                _ = closed.wait_for(Option::is_some) => return,
+            }
+        }
+    })
 }
 
 #[cfg(test)]
@@ -442,8 +553,12 @@ mod tests {
         meter.on_lane_in(at(origin, 325));
         // A reply nobody asked for is no sample.
         meter.on_lane_in(at(origin, 400));
-        let window = meter.take(Vec::new(), (0, 0), None);
-        assert_eq!(window.ack, vec![40, 60, 25]);
+        let lane = meter.read((0, 0), None).ack;
+        assert_eq!(
+            lane,
+            SeriesReading { last_ms: Some(25), p50_ms: Some(40), samples: 3 },
+            "40, 60 and 25 ms"
+        );
     }
 
     #[test]
@@ -456,11 +571,13 @@ mod tests {
         meter.on_lane_in(at(origin, 30));
         meter.on_lane_out(at(origin, 1_000));
         meter.on_lane_in(at(origin, 1_020));
-        assert_eq!(meter.take(Vec::new(), (0, 0), None).ack, vec![30], "nothing is guessed");
+        let lane = meter.read((0, 0), None).ack;
+        assert_eq!((lane.last_ms, lane.samples), (Some(30), 1), "nothing is guessed");
         // Five quiet seconds later the lane counts from zero.
         meter.on_lane_out(at(origin, 7_000));
         meter.on_lane_in(at(origin, 7_045));
-        assert_eq!(meter.take(Vec::new(), (0, 0), None).ack, vec![45]);
+        let lane = meter.read((0, 0), None).ack;
+        assert_eq!((lane.last_ms, lane.samples), (Some(45), 2));
     }
 
     #[test]
@@ -477,13 +594,13 @@ mod tests {
         // The backlog drains: the last frame of the transfer, then idle typing a minute later.
         meter.on_upload(16 * 1024, false, at(origin, 4_010));
         meter.on_upload(40, false, at(origin, 64_000));
-        let window = meter.take(Vec::new(), (0, 0), None);
+        let window = meter.take((0, 0), None);
         assert_eq!(window.upload_busy, Duration::from_millis(3_000), "1 s of writes and the 2 s stall");
         assert_eq!(window.upload_bytes, 101 * 16 * 1024);
         let reading = meter.read((0, 0), None);
         assert_eq!(reading.upload_busy_bps, Some(101 * 16 * 1024 / 3));
         // The next window starts at zero; the person's figure keeps the total.
-        let next = meter.take(Vec::new(), (0, 0), None);
+        let next = meter.take((0, 0), None);
         assert_eq!((next.upload_busy, next.upload_bytes), (Duration::ZERO, 0));
         assert_eq!(meter.read((0, 0), None).upload_busy_bps, Some(101 * 16 * 1024 / 3));
     }
@@ -505,11 +622,15 @@ mod tests {
         // A probe that heard nothing.
         meter.probe_began();
         meter.probe_failed(at(origin, 5_000));
-        let probes = meter.take(Vec::new(), (0, 0), None).probes;
-        assert_eq!(probes, ProbeCounts { begun: 3, late: 2, lane: 1, failed: 1 });
-        let later = ProbeCounts { begun: 5, late: 2, lane: 1, failed: 2 };
-        assert_eq!(later.since(probes), ProbeCounts { begun: 2, late: 0, lane: 0, failed: 1 });
-        assert!(probes.since(probes).is_empty());
+        let probes = meter.take((0, 0), None).probes;
+        assert_eq!(probes, ProbeCounts::of(3, 2, 1, 1));
+        // A take returns what came after the one before; the person's report keeps the total.
+        assert!(meter.take((0, 0), None).probes.is_empty());
+        meter.probe_began();
+        meter.probe_began();
+        meter.probe_failed(at(origin, 9_000));
+        assert_eq!(meter.take((0, 0), None).probes, ProbeCounts::of(2, 0, 0, 1));
+        assert_eq!(meter.read((0, 0), None).probes, ProbeCounts::of(5, 2, 1, 2));
     }
 
     #[test]
@@ -517,7 +638,7 @@ mod tests {
         let origin = Instant::now();
         let quiet = ProofMeter::default();
         quiet.closed(at(origin, 0), 0, 0, None);
-        assert_eq!(quiet.take(Vec::new(), (0, 0), None).close, Some(Close::default()));
+        assert_eq!(quiet.take((0, 0), None).close, Some(Close::default()));
 
         let uploading = ProofMeter::default();
         uploading.probe_failed(at(origin, 1_000));
@@ -529,18 +650,18 @@ mod tests {
         );
         // Only the first close counts.
         uploading.closed(at(origin, 9_000), 0, 0, None);
-        let window = uploading.take(Vec::new(), (0, 0), None);
+        let window = uploading.take((0, 0), None);
         assert_eq!(window.close, Some(Close { busy: true, after_probe: true }));
-        assert_eq!(window.repair, Some(RepairCounts { turned_on: 2, rebuilt: 9 }), "kept past the tunnel");
+        assert_eq!(window.repair, RepairCounts { turned_on: 2, rebuilt: 9 }, "kept past the tunnel");
+        // The close is said once, and repair already taken is not counted again.
+        let again = uploading.take((0, 0), None);
+        assert_eq!((again.close, again.repair), (None, RepairCounts::default()));
 
         // Output was arriving and nothing was queued: busy. The probe failed long before: not why.
         let reading = ProofMeter::default();
         reading.probe_failed(at(origin, 0));
         reading.closed(at(origin, 60_000), 0, crate::link_report::CLOSE_BUSY_BYTES, None);
-        assert_eq!(
-            reading.take(Vec::new(), (0, 0), None).close,
-            Some(Close { busy: true, after_probe: false })
-        );
+        assert_eq!(reading.take((0, 0), None).close, Some(Close { busy: true, after_probe: false }));
     }
 
     #[test]
@@ -559,13 +680,93 @@ mod tests {
         meter.moved(None);
         assert!(meter.begin_move());
         meter.moved(Some(Duration::from_secs(300)));
-        let window = meter.take(Vec::new(), (7, 9), None);
-        assert_eq!(window.busy_rtt, vec![120]);
-        assert_eq!(window.moved, vec![81, 60_000], "the closed link gave no sample");
+        // A busy ping the stream never answered.
+        meter.on_busy_rtt(Duration::from_secs(45));
+        let window = meter.take((7, 9), None);
+        assert_eq!((window.busy_rtt, window.busy_given_up), (vec![120], 1));
+        assert_eq!((window.moved, window.moved_given_up), (vec![81], 1), "the closed link gave no sample");
         assert_eq!((window.peak_up, window.peak_down), (7, 9));
         let reading = meter.read((7, 9), None);
         assert_eq!(reading.moved, SeriesReading { last_ms: Some(60_000), p50_ms: Some(81), samples: 2 });
-        assert_eq!(reading.busy_rtt.samples, 1);
+        assert_eq!((reading.busy_rtt.samples, reading.busy_rtt.last_ms), (2, Some(30_000)));
+    }
+
+    #[test]
+    fn repair_is_what_the_tunnel_counted_since_the_last_take() {
+        let meter = ProofMeter::default();
+        assert_eq!(meter.take((0, 0), None).repair, RepairCounts::default(), "no tunnel of ours");
+        let first = meter.take((0, 0), Some(RepairCounts { turned_on: 1, rebuilt: 12 }));
+        assert_eq!(first.repair, RepairCounts { turned_on: 1, rebuilt: 12 });
+        let next = meter.take((0, 0), Some(RepairCounts { turned_on: 1, rebuilt: 40 }));
+        assert_eq!(next.repair, RepairCounts { turned_on: 0, rebuilt: 28 });
+        // A new tunnel under the same link counts from zero: nothing is subtracted below zero.
+        let fresh = meter.take((0, 0), Some(RepairCounts { turned_on: 0, rebuilt: 3 }));
+        assert_eq!(fresh.repair, RepairCounts::default());
+        assert_eq!(
+            meter.read((0, 0), Some(RepairCounts { turned_on: 0, rebuilt: 3 })).repair.map(|r| r.rebuilt),
+            Some(3)
+        );
+    }
+
+    /// The task beside a link: a change to a working path is timed once, a change to no path is
+    /// not, and a link that carries a transfer is pinged while it does. None of those pings is
+    /// one of the link's own, and an idle link is not pinged at all.
+    #[tokio::test(start_paused = true)]
+    async fn the_task_times_a_path_change_and_a_busy_stream_without_counting_its_pings() {
+        use crate::dial::{LinkPath, TransportKind};
+        use crate::link::{ChannelEvent, Link, LinkConfig, Role};
+        let (a, b) = tokio::io::duplex(1024 * 1024);
+        let config = LinkConfig { keepalive: None, ..LinkConfig::default() };
+        let phone = Link::new(a, Role::Phone, config.clone(), None);
+        let mac = Link::new(b, Role::Mac, config, None);
+        let (path_tx, path_rx) = tokio::sync::watch::channel(LinkPath::Direct);
+        let task = spawn(phone.clone(), path_rx);
+        let read = |link: &Link| {
+            link.report(
+                TransportKind::WireGuard,
+                LinkPath::Direct,
+                None,
+                crate::link_report::CandidatePair::default(),
+            )
+            .proof
+        };
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        assert_eq!(
+            (read(&phone).moved.samples, read(&phone).busy_rtt.samples),
+            (0, 0),
+            "an idle link is not pinged"
+        );
+        path_tx.send(LinkPath::NoPath).unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(read(&phone).moved.samples, 0, "no path is nothing to time");
+        path_tx.send(LinkPath::Turn).unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(read(&phone).moved.samples, 1);
+        assert_eq!(read(&phone).busy_rtt.samples, 0);
+
+        // 3 MB to the Mac in a few seconds: the task's 2 s tick finds the link carrying.
+        let sink = tokio::spawn(async move {
+            let mut incoming = mac.accept().await.expect("incoming");
+            while let Some(ChannelEvent::Data(_)) = incoming.channel.recv().await {}
+            mac
+        });
+        let channel = phone.open("sink", serde_json::json!({})).await.unwrap();
+        for _ in 0..48 {
+            channel.send(bytes::Bytes::from(vec![1u8; 64 * 1024])).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(read(&phone).busy_rtt.samples >= 1, "{:?}", read(&phone).busy_rtt);
+        let window = phone.take_proof();
+        assert_eq!(window.moved.len(), 1);
+        assert!(!window.busy_rtt.is_empty());
+        let own = phone.take_ping_stats();
+        assert_eq!((own.sent, own.answered, own.samples.len()), (0, 0, 0), "none of them is the link's own");
+        phone.close("closed by the app");
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("the task ends with the link")
+            .unwrap();
+        sink.abort();
     }
 
     #[test]
@@ -575,6 +776,6 @@ mod tests {
             meter.on_busy_rtt(Duration::from_millis(ms));
         }
         assert_eq!(meter.read((0, 0), None).busy_rtt.samples, 1_000);
-        assert_eq!(meter.take(Vec::new(), (0, 0), None).busy_rtt.len(), WINDOW_SAMPLES);
+        assert_eq!(meter.take((0, 0), None).busy_rtt.len(), WINDOW_SAMPLES);
     }
 }
