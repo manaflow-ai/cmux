@@ -6,6 +6,7 @@
 pub(crate) mod home;
 pub(crate) mod raw_tab;
 pub(crate) mod screen_json;
+mod tab_place;
 pub(crate) mod tree_json;
 
 use std::collections::HashMap;
@@ -22,6 +23,7 @@ use crate::{Node, PaneId, SplitDir, SplitId, TreeDecorations};
 
 use screen_json::screen_json;
 pub(crate) use screen_json::screen_layout_json;
+pub(crate) use tab_place::tab_place_json;
 #[cfg(all(test, unix))]
 pub(crate) use tree_json::skip_entity_check_on_this_thread_for_bench as skip_tree_entity_check;
 use tree_json::{ShortIds, pane_json};
