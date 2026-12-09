@@ -362,7 +362,13 @@ const helper = (state: Subagent["state"]): Subagent => ({
   ...(state === "completed" ? { endedAt: 1_800 } : {}),
 });
 const group = (state: Subagent["state"]): AcpmuxRow =>
-  ({ id: "g1", version: state === "completed" ? 2 : 1, at: 1_500, kind: SUBAGENTS, subagents: [helper(state)] }) as AcpmuxRow;
+  ({
+    id: "g1",
+    version: state === "completed" ? 2 : 1,
+    at: 1_500,
+    kind: SUBAGENTS,
+    subagents: [helper(state)],
+  }) as AcpmuxRow;
 
 /// The pane draws `snap` as the chat does: its subagent lines first, its held calls left out
 /// (pane/useTurnActions.ts), then the turns.
@@ -399,7 +405,13 @@ test("a hidden call of a running turn with a held call moves only the line", () 
   const held = new Set(["s1"]);
   const other = (version: number, items: AcpmuxActivity[]): AcpmuxRow =>
     ({ id: "a2", version, at: 2_700, kind: "activity", items }) as AcpmuxRow;
-  const ran = { id: "a0", version: 1, at: 1_900, kind: "activity", items: [read("r0", "completed"), shell] } as AcpmuxRow;
+  const ran = {
+    id: "a0",
+    version: 1,
+    at: 1_900,
+    kind: "activity",
+    items: [read("r0", "completed"), shell],
+  } as AcpmuxRow;
   const first = snapshot([prompt, ran, reply, other(1, [read("r1", "completed")])]);
   chatDraws(first, cache, held);
   const started = after(first, [prompt, ran, reply, other(2, [read("r1", "completed"), read("r2", "in_progress")])], 3);
@@ -413,7 +425,11 @@ test("a subagent group's change under a turn that draws its lines lets the turn 
   // Another bypass moved the group on (the agent ended): its lines are older than the snapshot's.
   const moved = after(first, [prompt, group("completed"), reply, first.rows[3]!], 1);
   liveCallLine.follow(first, moved);
-  const started = after(moved, [prompt, moved.rows[1]!, reply, work(2, [read("r1", "completed"), read("r2", "in_progress")])], 3);
+  const started = after(
+    moved,
+    [prompt, moved.rows[1]!, reply, work(2, [read("r1", "completed"), read("r2", "in_progress")])],
+    3,
+  );
   expect(callOnly(moved, started)).toBeUndefined();
   expect(callOnlyMiss()).toContain("follow-copied");
 });
