@@ -47,13 +47,15 @@ nonisolated enum CEFSafeStorageKeyTag {
     static let userDataDirProtection = "KeychainKeyProviderUserDataDirProtection"
 
     /// The key Chromium 159 encrypts with for `root`: ``v11`` when `KeychainKeyProviderUserDataDirProtection` is on
-    /// and `root` is not `GetDefaultUserDataDirectory()`, else ``v10``. That directory is Application Support with the
-    /// outer bundle's `CrProductDirName` appended, and Chromium compares it with `root` as `FilePath`s (exact strings,
-    /// a trailing slash of the name included), so this does too.
+    /// and `DIR_USER_DATA` is not `GetDefaultUserDataDirectory()`, else ``v10``. The default directory is Application
+    /// Support with the outer bundle's `CrProductDirName` appended, not resolved; `DIR_USER_DATA` is `root` after
+    /// `PathService::OverrideAndCreateIfNeeded` made it absolute (`realpath`: symlinks resolved). Chromium compares the
+    /// two as `FilePath`s (exact strings, a trailing slash of the name included), so this does too: a symlink in
+    /// Application Support or the app's folder makes it ``v11``.
     static func active(root: URL, productDirName: String?, applicationSupport: URL?, switches: [String]) -> CEFSafeStorageKey {
         if featureList(switches, "disable-features").contains(userDataDirProtection) { return v10 }
         guard let productDirName, !productDirName.isEmpty, let applicationSupport else { return v11 }
-        return trimmedPath(applicationSupport) + "/" + productDirName == trimmedPath(root) ? v10 : v11
+        return trimmedPath(applicationSupport) + "/" + productDirName == resolvedPath(root) ? v10 : v11
     }
 
     /// This app's `CrProductDirName` (the outer bundle's, which Chromium reads: `chrome_paths_mac.mm`).
@@ -75,6 +77,14 @@ nonisolated enum CEFSafeStorageKeyTag {
             }
         }
         return result
+    }
+
+    /// `url`'s path as `realpath` gives it (`base::MakeAbsoluteFilePath`), or as written when it does not exist yet.
+    private static func resolvedPath(_ url: URL) -> String {
+        let path = trimmedPath(url)
+        guard let resolved = realpath(path, nil) else { return path }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 
     /// `url`'s path without a trailing slash (`FilePath::Append` strips the base's before it appends).

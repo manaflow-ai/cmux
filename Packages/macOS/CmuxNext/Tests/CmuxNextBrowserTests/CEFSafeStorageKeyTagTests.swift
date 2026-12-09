@@ -56,6 +56,29 @@ import Testing
                                             switches: ["disable-features=Foo,KeychainKeyProviderUserDataDirProtection"]) == Self.v10)
     }
 
+    /// Chromium resolves symlinks in its user data dir (`PathService::OverrideAndCreateIfNeeded`) but not in the
+    /// default one, so a symlinked Application Support or app folder runs on ``v11``; values move there, not to v10.
+    @Test func aSymlinkedAppFolderUsesV11AndValuesMoveThere() throws {
+        let real = try Self.folder()
+        let support = try Self.folder()
+        defer {
+            try? FileManager.default.removeItem(at: real)
+            try? FileManager.default.removeItem(at: support)
+        }
+        try FileManager.default.createSymbolicLink(at: support.appending(path: "com.cmuxterm.app.nightly"), withDestinationURL: real)
+        let root = support.appending(path: "com.cmuxterm.app.nightly/Chromium")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: root.appending(path: "Local State").path, contents: Data("{}".utf8))
+        let target = CEFSafeStorageKeyTag.active(root: root, productDirName: "com.cmuxterm.app.nightly/Chromium",
+                                                 applicationSupport: support, switches: [])
+        #expect(target == Self.v11)
+        let profile = root.appending(path: "Profile-S")
+        let cookies = try #require(CEFKeyTagMigration.columns.first { $0.file == "Cookies" })
+        try Self.seed(profile, cookies, rows: [("old", Self.seal(cookies, key: Self.v10, password: Self.password))])
+        #expect(CEFKeyTagMigration.run(root: root, target: target, password: Self.password) == .migrated(rekeyed: 1))
+        #expect(try Self.droppedOwnRows(profile, under: target).isEmpty)
+    }
+
     /// The roll tripwire: a CEF roll to another Chromium major fails here until someone has read that Chromium's
     /// OSCrypt key choice and key list and updated `CEFSafeStorageKeyTag` (see `verifiedChromiumMajor`). Without it, a
     /// roll that changes the prefix, the salt or the condition that picks the key ships, and Chromium drops every
@@ -280,9 +303,17 @@ import Testing
         return try #require(plist["CrProductDirName"] as? String)
     }
 
+    /// A new temporary folder, symlinks resolved (`/var` is `/private/var`), as Chromium's `DIR_USER_DATA` would be.
+    private static func folder() throws -> URL {
+        let made = FileManager.default.temporaryDirectory.appending(path: "keytag-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+        let resolved = try #require(realpath(made.path, nil))
+        defer { free(resolved) }
+        return URL(filePath: String(cString: resolved), directoryHint: .isDirectory)
+    }
+
     private static func root() throws -> URL {
-        let root = FileManager.default.temporaryDirectory.appending(path: "keytag-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let root = try folder()
         FileManager.default.createFile(atPath: root.appending(path: "Local State").path, contents: Data("{}".utf8))
         return root
     }

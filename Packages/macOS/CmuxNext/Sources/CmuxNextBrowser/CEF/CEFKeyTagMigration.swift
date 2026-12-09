@@ -13,7 +13,8 @@ import SQLite3
 /// column); the usual launch finds none and reads nothing from the keychain. There is no "done" marker, so values an
 /// older or newer build writes later (a rollback, another copy) move on the next launch. Only cmux's own item's
 /// password is used, read without a prompt. A value that does not decrypt with valid PKCS#7 padding under its tag's
-/// key, or whose plaintext fails its column's check, is left untouched: it was not written with this password. Each
+/// key, or whose plaintext fails its column's check, is left untouched: it was not written with this password (such a
+/// value keeps its source tag, so each launch while it is on disk reads the password and checks it again). Each
 /// database moves in one transaction; one that cannot be read or written to completion is tried again next launch.
 nonisolated enum CEFKeyTagMigration {
     enum Outcome: Equatable, Sendable {
@@ -36,7 +37,8 @@ nonisolated enum CEFKeyTagMigration {
         case text
         /// Fixed 32-byte digest (`Web Data` `keywords.url_hash`, `TemplateURLData::GenerateHash()`).
         case hash32
-        /// A serialized message with full PKCS#7 padding verification.
+        /// A serialized message: only the full PKCS#7 padding check, so about 1 in 256 values another password wrote
+        /// passes and is rewritten (it was undecryptable before and stays so, as different bytes).
         case bytes
     }
 
@@ -125,16 +127,11 @@ nonisolated enum CEFKeyTagMigration {
         }
         if pending.isEmpty { return .done }
         guard var password = readPassword(), !password.isEmpty else { return .incomplete(rekeyed: 0) }
-        var from: [Data: Data] = [:]
-        for source in sources { from[source.tag] = deriveKey(password, salt: source.salt) }
-        var to = deriveKey(password, salt: target.salt)
+        var keys = Rekey(from: Dictionary(uniqueKeysWithValues: sources.map { ($0.tag, deriveKey(password, salt: $0.salt)) }),
+                         toTag: target.tag, to: deriveKey(password, salt: target.salt))
         password.resetBytes(in: 0 ..< password.count)
-        defer {
-            for tag in from.keys { from[tag]?.resetBytes(in: 0 ..< (from[tag]?.count ?? 0)) }
-            to.resetBytes(in: 0 ..< to.count)
-        }
-        guard !to.isEmpty, !from.values.contains(where: \.isEmpty) else { return .incomplete(rekeyed: 0) }
-        let keys = Rekey(from: from, toTag: target.tag, to: to)
+        defer { keys.wipe() }
+        guard !keys.to.isEmpty, !keys.from.values.contains(where: \.isEmpty) else { return .incomplete(rekeyed: 0) }
         var rekeyed = 0
         var failed = false
         for (database, targets) in pending {
@@ -149,11 +146,19 @@ nonisolated enum CEFKeyTagMigration {
         return failed ? .incomplete(rekeyed: rekeyed) : .migrated(rekeyed: rekeyed)
     }
 
-    /// The derived keys of one run: each source tag's key, and the target's tag and key.
+    /// The derived keys of one run: each source tag's key, and the target's tag and key. The run holds the only copy
+    /// and zeroes it in place when it ends (``wipe()``).
     struct Rekey {
-        let from: [Data: Data]
+        var from: [Data: Data]
         let toTag: Data
-        let to: Data
+        var to: Data
+
+        mutating func wipe() {
+            for tag in Array(from.keys) {
+                if var key = from.removeValue(forKey: tag) { key.resetBytes(in: 0 ..< key.count) }
+            }
+            to.resetBytes(in: 0 ..< to.count)
+        }
     }
 
     /// The SQL condition "the column's first 3 bytes are one of `tags`"; tags come only from ``CEFSafeStorageKeyTag/known``.
