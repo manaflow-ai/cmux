@@ -469,11 +469,6 @@
               "key": "appearance.fontSmoothing",
               "title": "Text smoothing",
               "summary": "Adjust macOS font antialiasing weight across dark and light surfaces."
-            },
-            {
-              "key": "appearance.chromeStyle",
-              "title": "Window style",
-              "summary": "Choose Flat, Shell, or Connected Tab Sheet window chrome."
             }
           ]
         },
@@ -852,6 +847,11 @@
           "id": "panes-splits",
           "title": "Panes and Splits",
           "rows": [
+            {
+              "key": "appearance.chromeStyle",
+              "title": "Window style",
+              "summary": "Choose Flat, Shell, or Connected Tab Sheet window chrome."
+            },
             {
               "key": "layout.newPanePlacement",
               "title": "New panes",
@@ -1354,11 +1354,6 @@
               "key": "agentPane.zoom",
               "title": "Chat zoom",
               "summary": "Adjust the display scale for agent chat panes; reset with ⌘0."
-            },
-            {
-              "key": "agentPane.display.layout.messages",
-              "title": "Message layout",
-              "summary": "Choose bubbles on the right or flat rows with an accent bar on the left."
             },
             {
               "key": "agentPane.display.layout.composer",
