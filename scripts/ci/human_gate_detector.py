@@ -34,7 +34,7 @@ STATIC_EXEMPT = {
     ("swift-acpmux-protocol.yml", "ratchet"): "reusable: on pull requests started only by pr-router.yml's swift-logic-ratchet job, agent-only",
 }
 # Required contexts that are normal CI (or the CLA, which every contributor signs).
-NORMAL_REQUIRED = {"CLA Assistant", "CLA policy guard", "backend migrations applied",
+NORMAL_REQUIRED = {"CLA Assistant", "CLA policy guard", "backend migrations applied", "web / Web status",
                    "clippy (changed cmux-tui packages)", "React Doctor (changed React projects)"}
 AGENT_STATUSES = ("cmux/land-tier", "cmux/ui-proof", "cmux/ios-fast", "risk evidence", "private-names",
                   "language-boundaries", "merge freeze", "Swift logic", "ratchet", "size budget", "next-autoland")
@@ -105,7 +105,10 @@ def head_findings(pr: dict, statuses: list[dict]) -> list[str]:
 
 
 def _gh(path: str):
-    return json.loads(subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True).stdout)
+    r = subprocess.run(["gh", "api", path], stdout=subprocess.PIPE, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"human gate detector: gh api {path} failed (exit {r.returncode}); its stderr is above")
+    return json.loads(r.stdout)
 
 
 def main(argv: list[str]) -> int:
