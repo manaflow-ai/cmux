@@ -63,7 +63,8 @@ touch "$1/compiled.o"
             "package": ("release-compile", "Release compile", "release-compile-fleet-cas.sh"),
             "dev": ("cmux-scheme-compile", "Compile the cmux NEXT DEV Release app", "compile-dev-release.sh"),
         }[lane]
-        step = next(s for s in WORKFLOW["jobs"][job]["steps"] if s.get("name") == step)
+        # The DEV step's name carries the compile-cache receipt (warm, seeded or cold) after the fixed text.
+        step = next(s for s in WORKFLOW["jobs"][job]["steps"] if str(s.get("name")).startswith(step))
         # Run through the compiler invocation; packaging has its own tests.
         lines = []
         for line in step["run"].splitlines():
