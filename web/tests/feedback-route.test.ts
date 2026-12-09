@@ -115,8 +115,13 @@ describe("feedback route", () => {
     form.set("email", "user@example.test");
     form.set("message", "Filename safety check.");
     form.append("attachments", new File([new Uint8Array([1, 2, 3])], "../../\u202eevil.html", { type: "video/mp4" }));
+    // Bun's multipart parser replaces a part's declared Content-Type with one guessed from the filename
+    // (evil.html reads back as text/html), which Node (the route's runtime) never does; hand the route the
+    // form as sent, so the test checks the route's sanitizing and not Bun's parser.
+    const req = new Request("https://cmux.test/api/feedback", { method: "POST", body: form });
+    Object.defineProperty(req, "formData", { value: async () => form });
 
-    const res = await POST(new Request("https://cmux.test/api/feedback", { method: "POST", body: form }));
+    const res = await POST(req);
 
     expect(res.status).toBe(200);
     expect(sendEmail).toHaveBeenCalled();
