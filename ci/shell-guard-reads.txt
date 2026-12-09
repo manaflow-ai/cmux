@@ -281,7 +281,6 @@ scripts/ci/run-in-console-session.sh
 scripts/ci/run-with-helper-prebuild.py
 scripts/ci/run-xcodebuild-with-diagnostics.sh
 scripts/ci/run_with_timeout.py
-scripts/ci/runner_routing_table.py
 scripts/ci/screen_sharing_helper_release.py
 scripts/ci/seed-zig-package-archives.sh
 scripts/ci/signing-keychain.sh

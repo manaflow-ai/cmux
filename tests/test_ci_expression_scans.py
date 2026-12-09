@@ -10,7 +10,7 @@ ends an expression at the first `}}` outside one; an expression that never ends 
 fails closed.
 
 Rows: the tokenizer itself (the four shapes and a plain literal), each guard script that scanned with a regex
-(github_token_polling, runs_on_values, runner_routing_table, run_ci_guards), and a detector: no Python file under
+(github_token_polling, runs_on_values, run_ci_guards), and a detector: no Python file under
 scripts/ or tests/ holds a regex that scans `${{ ... }}` with a generic body (`.*`, `.+`, `[^}]`). ALLOWED names
 the few that only pin an exact shape, each with why a cut cannot pass it; an entry that no longer matches fails.
 """
@@ -127,10 +127,6 @@ class GuardScripts(unittest.TestCase):
         values = importlib.import_module("runs_on_values")
         text = "${{ format('{{{0}}}', vars.ONE_HOST) }}"
         self.assertEqual(values.runs_on_expressions(text), [text[3:-2]])
-
-    def test_runner_routing_table_reads_the_whole_expression(self) -> None:
-        table = importlib.import_module("runner_routing_table")
-        self.assertEqual(table.EXPRESSION.findall(BRACES), [BRACES[3:-2]])
 
     def test_run_ci_guards_reads_the_whole_expression(self) -> None:
         guards = importlib.import_module("run_ci_guards")

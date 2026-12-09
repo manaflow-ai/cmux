@@ -64,9 +64,10 @@ PATH_OWNERS = {
     ".github/single-host-fallbacks.json": frozenset(("ci",)),
     ".github/workflows/ios-app-store.yml": frozenset(("ci",)),
     "cmux-next-ios/scripts/asc_ensure_signing.py": frozenset(("ci",)),
-    # test_runner_routing_table.py imports the routing check and reads every
-    # workflow's runs-on against .github/runners.json.
-    "scripts/ci/runner_routing_table.py": frozenset(("ci",)),
+
+    # hosted_light_policy.py (the light-job credential guard, out of the routing table for RFD 0106 R3)
+    # is read by the ci group's tests/test_hosted_light_policy.py.
+    "scripts/ci/hosted_light_policy.py": frozenset(("ci",)),
 
     # test_ci_upload_artifact_retention.py reads its allowlist.
     "tests/upload_artifact_retention_allowlist.json": frozenset(("ci",)),
@@ -520,8 +521,7 @@ def groups_for_path(path: str) -> tuple[str, ...] | None:
 
     if path == ".github/workflows/ios-testflight.yml":
         owners.update(("preflight", "ci"))
-    # The ci group's routing-table check (tests/test_runner_routing_table.py)
-    # reads every workflow's runs-on, so it observes every workflow edit. An
+    # The ci group's checks read every workflow's runs-on, so it observes every workflow edit. An
     # unowned workflow already runs every group (None below).
     if owners and path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml")):
         owners.add("ci")
