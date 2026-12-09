@@ -73,7 +73,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
     var guestTerminal: (key: String, entry: TerminalEntry)?
     /// The notice shown for a tab whose one view another window draws, and the tab Show Here takes now.
     var elsewhereNotice: (key: String, view: TabShownElsewhereView)?
-    var takesHere: String?
+    var takesHere: String?, takesAtPlace: String? // and the tab the pass that first places this pane takes now (`PaneController+PlaceEntry`)
     var leftEmptyByMove = false // another pane took the shown tab's view (`surfaceWasDisplaced`): the next first visit shows now (`presentSelection`)
     private var windowController: WindowController? { view.window?.delegate as? WindowController }
     #if DEBUG
@@ -456,9 +456,10 @@ final class PaneController: SurfacePresenter, PresentablePane {
         // A stale strip takes its record first, as `select` does: its selection can name a tab the record dropped (a new chat's provisional tab, just replaced), and showing that hid the chat until the strip's apply a turn later (SPLIT OPEN CHAT).
         if stripIsStale, workspace?.isApplying != true { syncStripFromStore(); services.presentation.cancel(self); if stripIsStale { return } } // this call shows it: a show that apply queued would stay in a draining scheduler; still stale: the layout removed this pane
         let key = stripModel.selectedID?.rawValue, shownBefore = currentTabKey, rowBefore = AgentPaneView.omnibarRow(of: view.content) // the omnibar row that shows now, for the morph to the next one
+        if waitsForItsPass(key) { if view.stripView.window != nil { CATransaction.begin(); CATransaction.setDisableActions(true); view.stripView.syncFromModel(); CATransaction.commit() }; return } // a tab that changes panes with a layout change stays whole in the pane that shows it until the pass that shows the change: only the strip takes its record now, as below
         // Before withdrawing this pane or rebinding Chromium's window: the source may still need
         // the moving view while its cold replacement waits for the shared presentation budget.
-        if let key, key != takesHere, !(isGuestView && pane.tabs.first(where: { $0.id == key })?.kind == .pty),
+        if let key, key != takesHere, key != takesAtPlace, !(isGuestView && pane.tabs.first(where: { $0.id == key })?.kind == .pty),
            paneShowingElsewhere(key) == nil,
            !canTakeContent(key) {
             services.presentation.setNeedsShowSelected(self)

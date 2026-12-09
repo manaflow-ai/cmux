@@ -11,8 +11,11 @@ extension TabStripView {
     }
 
     /// Hides `+` and its pane-type chooser while dragging tabs in or over the strip, restoring them when the drag ends.
+    /// A strip with no tab left, in a pane that left its layout (its last tab moved to another pane), keeps them hidden:
+    /// that pane goes in the frame that shows the change, and until then nothing new comes up in its strip. Without
+    /// this the drop's end brought a lone `+` up in a pane about to close.
     func syncNewTabControlsVisibility() {
-        let hide = !model.showsNewTabButton || isDraggingTabOrGroup
+        let hide = !model.showsNewTabButton || isDraggingTabOrGroup || (cells.isEmpty && model.tabs.isEmpty && isInALeavingPane)
         if newTabButton.isHidden != hide { newTabButton.isHidden = hide }
         let hideMenu = hide || !showsTypeChooser
         if newTabMenuButton.isHidden != hideMenu { newTabMenuButton.isHidden = hideMenu }
