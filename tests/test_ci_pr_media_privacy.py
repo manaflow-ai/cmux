@@ -1359,6 +1359,15 @@ class PublishWorkflowTests(unittest.TestCase):
         self.assertEqual(install.count("apt-get"), install.count("apt-get -o DPkg::Lock::Timeout="))
 
 
+class OcrFallbackTests(unittest.TestCase):
+    """On a heavily loaded Mac the accurate Vision model died with a nil error on every read, so every image was
+    refused as unreadable; the fast model read the same image. The tool falls back to it instead of failing."""
+
+    def test_accurate_failure_falls_back_to_fast(self):
+        source = (ROOT / "scripts/ci/pr_media_ocr.swift").read_text()
+        self.assertRegex(source, r"try recognizeOnce\(image, level: \.accurate\) \}\s*catch \{ return try recognizeOnce\(image, level: \.fast\) \}")
+
+
 class WorkflowTests(unittest.TestCase):
     def test_the_tick_is_one_ls_remote_and_the_scan_writes_only_contents(self) -> None:
         workflow = yaml.safe_load((ROOT / ".github/workflows/pr-media-privacy.yml").read_text())
