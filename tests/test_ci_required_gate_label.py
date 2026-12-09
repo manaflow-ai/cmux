@@ -42,12 +42,12 @@ GATE_LABEL = "cmux-need-gate"
 FORK_BRANCH = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 GATE_OPERAND = "vars.CI_GATE_SKIP_FLEET != '1' && '" + GATE_LABEL + "' || "
 GATE_VALUE = FORK_BRANCH + "'" + GATE_LABEL + "' }}"
-# The two CLA jobs used to keep the gate's old GCP name; they now ask for the gate label like every other gate
-# job (scripts/ci/validate-cla-policy.rb pins their bytes, moved in this reviewed CLA policy PR).
-CLA_GATE_LABEL = GATE_LABEL
-# The base validator still admits the old selector for the move itself; the CLA jobs no longer ask for it.
-CLA_OLD_GATE_LABEL = "cmux-gcp-gate-jit-x64"
-CLA_PINNED: set = set()
+# CLA Assistant keeps the gate's old name for one more step: scripts/ci/validate-cla-policy.rb runs from base and
+# pins cla.yml byte for byte, so this PR pins its cmux-need-gate successor and the next one moves it (a trusted
+# exact-head review each). The CLA policy guard moved here with its digest.
+CLA_GATE_LABEL = "cmux-gcp-gate-jit-x64"
+CLA_OLD_GATE_LABEL = CLA_GATE_LABEL
+CLA_PINNED = {("cla.yml", "CLAAssistant")}
 CLA_GATE_VALUE = FORK_BRANCH + "'" + CLA_GATE_LABEL + "' }}"
 FORK_HEAD_OPERAND = ("startsWith(github.event_name, 'pull_request') && "
                      "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || ")
