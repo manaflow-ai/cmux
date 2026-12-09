@@ -527,6 +527,9 @@ export class TeamHub extends DurableObject<Env> {
     addColumn("sessions", "responder_ticket")
     // Sessions whose relay object has had a join: their live relay sockets close when the session ends.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS relay_sessions (session_id TEXT PRIMARY KEY)`)
+    // A hub room may outlive its signaling sockets. Keep its id so device/account deletion can
+    // close already connected viewers and sources without inspecting the sealed frames.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS hub_rooms (room_name TEXT PRIMARY KEY)`)
     // Each Mac's standby key (PROTOCOL.md "Starting cmux from a phone"): its public point and the newest
     // `issuedAtMs` a standby socket was opened with (an older one is a replay). Never in the database.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS standby_keys (device_id TEXT PRIMARY KEY, public_key TEXT NOT NULL, last_issued INTEGER NOT NULL, updated_at INTEGER NOT NULL)`)
@@ -782,6 +785,7 @@ export class TeamHub extends DurableObject<Env> {
    */
   async forgetDevice(owner: HubOwner, deviceId: string): Promise<void> {
     this.bind(owner)
+    const hubRooms = this.sql.exec<{ room_name: string }>(`SELECT room_name FROM hub_rooms`).toArray()
     this.sql.exec(`DELETE FROM devices WHERE device_id = ?`, deviceId)
     this.sql.exec(`INSERT INTO forgotten (device_id) VALUES (?) ON CONFLICT(device_id) DO NOTHING`, deviceId)
     const mac = this.macRow(deviceId)
@@ -808,6 +812,9 @@ export class TeamHub extends DurableObject<Env> {
     // A removed phone's replies never reach a Mac, and a removed Mac's queue goes with it.
     this.sql.exec(`DELETE FROM mailbox WHERE mac = ? OR from_device = ?`, deviceId, deviceId)
     this.sql.exec(`DELETE FROM mailbox_seq WHERE mac = ? OR from_device = ?`, deviceId, deviceId)
+    await Promise.all(hubRooms.map(({ room_name }) =>
+      this.env.HUB_RELAY.get(this.env.HUB_RELAY.idFromName(room_name)).closeDevice(deviceId, 4002, "removed")
+    ))
   }
 
   /**
@@ -827,6 +834,7 @@ export class TeamHub extends DurableObject<Env> {
   /** Account data deletion (`DELETE /v1/me`): close every socket with 4002 `removed` and wipe this hub. */
   async purge(owner: HubOwner): Promise<void> {
     this.bind(owner)
+    const hubRooms = this.sql.exec<{ room_name: string }>(`SELECT room_name FROM hub_rooms`).toArray()
     for (const ws of this.ctx.getWebSockets()) {
       this.setAttach(ws, { ...this.attach(ws), replaced: true })
       try {
@@ -839,7 +847,10 @@ export class TeamHub extends DurableObject<Env> {
     // Before `meta` (the owner key names the relay objects) goes.
     for (const r of this.sql.exec<{ session_id: string }>(`SELECT session_id FROM relay_sessions`).toArray())
       this.closeRelay(r.session_id, RELAY_CLOSE.removed, "removed")
-    for (const t of ["macs", "devices", "sessions", "meta", "forgotten", "turn_pushes", "mailbox", "mailbox_seq", "mailbox_day", "relay_sessions", "standby_keys"]) this.sql.exec(`DELETE FROM ${t}`)
+    await Promise.all(hubRooms.map(({ room_name }) =>
+      this.env.HUB_RELAY.get(this.env.HUB_RELAY.idFromName(room_name)).closeAll(4002, "removed")
+    ))
+    for (const t of ["macs", "devices", "sessions", "meta", "forgotten", "turn_pushes", "mailbox", "mailbox_seq", "mailbox_day", "relay_sessions", "hub_rooms", "standby_keys"]) this.sql.exec(`DELETE FROM ${t}`)
     this.ownerKey = null
   }
 
@@ -933,6 +944,14 @@ export class TeamHub extends DurableObject<Env> {
     const row = this.sql.exec<{ owner_key: string; kind: string }>(`SELECT owner_key, kind FROM devices WHERE device_id = ?`, deviceId).toArray()[0]
     if (!row || row.owner_key !== ownerOf(owner).ownerKey) return null
     return row.kind === "mac" ? "mac" : "phone"
+  }
+
+  /** Register a room before joining it. A device deletion that wins the race refuses the join. */
+  async hubJoin(owner: HubOwner, roomName: string, deviceId: string): Promise<boolean> {
+    this.bind(owner)
+    if (this.sql.exec(`SELECT 1 FROM forgotten WHERE device_id = ?`, deviceId).toArray().length > 0) return false
+    this.sql.exec(`INSERT INTO hub_rooms (room_name) VALUES (?) ON CONFLICT(room_name) DO NOTHING`, roomName)
+    return true
   }
 
   /** The colo this hub runs in (diagnostics: a hub stays where it was first created). */

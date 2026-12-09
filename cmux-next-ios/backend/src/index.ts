@@ -638,7 +638,10 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     }
     if (!kind) throw new HttpError(403, "not_owner", "register this device first")
     if (role !== "viewer" && kind !== "mac") throw new HttpError(403, "not_a_source", "only a Mac or VM device can be a hub source")
-    const room = env.HUB_RELAY.get(env.HUB_RELAY.idFromName(hubRoomName(me, space, sessionId)), caller.hint ? { locationHint: caller.hint } : undefined)
+    const roomName = hubRoomName(me, space, sessionId)
+    if (!await userHub(env, caller).hubJoin(who, roomName, deviceId))
+      throw new HttpError(403, "not_owner", "register this device first")
+    const room = env.HUB_RELAY.get(env.HUB_RELAY.idFromName(roomName), caller.hint ? { locationHint: caller.hint } : undefined)
     const headers = new Headers({ upgrade: "websocket", "x-cmux-hub-device": deviceId, "x-cmux-hub-role": role, "x-cmux-hub-session": sessionId })
     // The capability handshake: a hub client offers cmux-hub.v1 and this relay echoes it (never the bearer entry).
     if ((req.headers.get("sec-websocket-protocol") ?? "").split(",").some((p) => p.trim() === HUB_SUBPROTOCOL)) headers.set("x-cmux-hub-subprotocol", "1")

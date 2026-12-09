@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import vectors from "../../../cmux-tui/crates/cmux-transport/tests/vectors/relay-hub-frames.json"
 import { checkFrame, hubHeader, RELAY_FRAME_HEADER_LEN } from "../src/relay-frame.ts"
 import { uuidToBytes } from "../src/team-hub.ts"
-import { connect, register, sockOf, token, worker, type Sock } from "./helpers.ts"
+import { call, connect, register, sockOf, token, worker, type Sock } from "./helpers.ts"
 
 // RFD 0142 R6, PROTOCOL.md "Three-way hub": the Mac and the VM upload a session's events to one room; each viewer
 // gets the newest (epoch, seq) once. Real HTTP/1.1 WebSocket upgrades on the Worker's own host.
@@ -137,6 +137,32 @@ describe("hub: who may join", () => {
 })
 
 describe("hub: the newest copy, once", () => {
+  it("closes an already connected viewer when its device is removed", async () => {
+    const { tok, phone, sessionId, viewer, m, v } = await room()
+    const otherPhone = await register(tok, "phone", "team-a")
+    const otherViewer = await joined(tok, sessionId, otherPhone, "viewer")
+    m.ws.send(hubFrame(sessionId, 1, 1, "mac"))
+    await viewer.until((x) => x.binary.length === 1)
+    await otherViewer.until((x) => x.binary.length === 1)
+    expect((await call("DELETE", `/v1/devices/${phone}`, tok)).status).toBe(200)
+    await viewer.until((x) => x.closed)
+    expect(viewer.closeCode).toBe(4002)
+    m.ws.send(hubFrame(sessionId, 1, 2, "mac"))
+    await otherViewer.until((x) => x.binary.length === 2)
+    expect(viewer.binary.map(seqOf)).toEqual([1])
+    expect((await join(tok, sessionId, phone, "viewer")).status).toBe(403)
+    for (const s of [otherViewer, m, v]) s.ws.close()
+  })
+
+  it("closes every connected room socket when its account is deleted", async () => {
+    const { tok, sessionId, viewer, m, v } = await room()
+    m.ws.send(hubFrame(sessionId, 1, 1, "mac"))
+    await viewer.until((x) => x.binary.length === 1)
+    expect((await call("DELETE", "/v1/me", tok)).status).toBe(200)
+    await Promise.all([viewer, m, v].map((s) => s.until((x) => x.closed)))
+    for (const s of [viewer, m, v]) expect(s.closeCode).toBe(4002)
+  })
+
   it("forwards each position once from whichever source is ahead and drops the other copy", async () => {
     const { sessionId, viewer, m, v, mac, vm } = await room()
     // Both sources stream seq 1..4; the Mac is ahead for 1 and 2, the VM for 3 and 4.
