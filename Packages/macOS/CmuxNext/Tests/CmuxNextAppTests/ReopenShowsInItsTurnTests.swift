@@ -103,9 +103,11 @@ struct ReopenShowsInItsTurnTests {
             let listed = { pane.stripModel.orderedTabs.map { Listed(id: $0.id.rawValue, group: $0.groupID?.rawValue) } }
             let before = listed()
             let closedID = try #require(store.tab(surface: made[member])?.id, "setup: no tab to close")
-            let slot = try #require(before.firstIndex { $0.id == closedID }, "setup: the strip does not list the tab to close: \(before)")
-            try #require(before.count(where: { $0.group == group.rawValue }) == 3 && slot > 0, "setup: the strip does not list the three tabs in the group after another tab: \(before)")
+            // No closure inside a `#require` here: one there and the next closure of the same type after it were compiled as one function.
             let kept = before.filter { $0.id != closedID }, seen = Set(store.closedItems.map(\.id))
+            let at = before.map(\.id).firstIndex(of: closedID), members = before.map(\.group).filter { $0 == group.rawValue }.count
+            let slot = try #require(at, "setup: the strip does not list the tab to close: \(before)")
+            try #require(members == 3 && slot > 0, "setup: the strip does not list the three tabs in the group after another tab: \(before)")
 
             #expect(services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: closedID), origin: .cli)))
             let coordinator = services.machines.reopenCoordinator
