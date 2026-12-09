@@ -65,7 +65,10 @@ import Testing
     /// tabs names its shown tab's.
     final class Hosting: Content, PaneCommitSurfaceHosting {
         let inner = Surface()
-        var commitSurfaces: [any PaneCommitSurface] { [inner] }
+        /// The producer the content names in `inner`'s place from now on, as a container of tabs names another tab's
+        /// once it shows that tab; nil: `inner`.
+        var next: Surface?
+        var commitSurfaces: [any PaneCommitSurface] { [next ?? inner] }
     }
 
     /// Pane content with a tab strip `header` points high that rounds its own content area below it, as the app's
