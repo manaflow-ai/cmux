@@ -1,0 +1,305 @@
+{
+  "version": 1,
+  "build": "4823516021801",
+  "notes": "notes/4823516021801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 78048,
+      "title": "Measure probes compile: type-check an @main probe with -parse-as-library",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77739,
+      "title": "ci: bound route status retry backoff",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77436,
+      "title": "live code: in-app patch assertion and per-commit live build seed in CI",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74304,
+      "title": "Classify UI-free heads before hot-verify planning",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77648,
+      "title": "ci: supersede direct source cache mint",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77752,
+      "title": "ci: a swift test shard that ran no test fails; the scratch link-step test reads the step scripts",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78054,
+      "title": "fix(next launch): a window whose launch image cannot be saved is not captured again every minute",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78069,
+      "title": "ci(signing): workflows name the job's own signing keychain, not the shared build.keychain",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78047,
+      "title": "ci: list the PR checks over 5 min and class each (gate, post-merge, shrink), with a detector test",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78070,
+      "title": "test(next terminal): the first-picture row judges either order of the terminal's first frame",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77067,
+      "title": "cmux-tui: a checkpoint over the terminal limit is refused before its snapshot is built, and said once",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78044,
+      "title": "fix(next terminal): a layout change's terminals take their new sizes in the step that places their panes",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78068,
+      "title": "fix(sidebar): the drag ghost's fade takes its two stops from the system's clear and black",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77988,
+      "title": "sidebar: the list's long files give lines back and the lift's loop is bounded (no rule changed)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77977,
+      "title": "tests: the tab strip's motion suites let time pass between their steps (close, burst, echo sync, move clock)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78023,
+      "title": "perf(next settings): Cmd-, shows Settings at once: its page is made, loaded and drawn at rest",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77896,
+      "title": "fix(acpmux): hold a bridged chat to its weekly-limit reset and send the 429 line once",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77896/hv-f427161d1d40-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77940,
+      "title": "fix(tui): a terminal that ends journals its own workspace's change, not the whole session",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77940/hv-49cdf38bfbc0-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77951,
+      "title": "acpmux: the Cloud v2 bridge is never a new chat's default harness",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78038,
+      "title": "tests: the 'hasn't approved this iPhone' copy is the approval step (T45 check)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75885,
+      "title": "Settings search: the sidebar search model moves to sidebarSearch.ts so its component keeps Fast Refresh",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75885/hv-f62a19b3e4b5-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 75884,
+      "title": "Settings editors: editorFace, useFaceWake and the menu choices move to sibling .ts files",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75884/hv-bf1f18387df2-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77953,
+      "title": "fix(next terminal): a zoom keeps a terminal's picture while its program repaints a screen it cleared",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77471,
+      "title": "ios-live: a build controller member's Mac takes no slot, test run or warm build",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77939,
+      "title": "reload: the live code relink keeps the tag lock instead of waiting on itself",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77958,
+      "title": "fix(next): a Markdown tab's kept picture is drawn under the tab's own bar when the tab comes back",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77942,
+      "title": "fix(next): a reopened Markdown tab no longer keeps the tab before it for the paint hold's whole limit",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78025,
+      "title": "fix(next launch): the launch record holds no sidebar rows, so it is saved in a session of any size",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77917,
+      "title": "tab strip: Reopen Closed Tab shows its tab in the key's frame, with the title, icon and name it closed with",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77872,
+      "title": "tab strip: the first tab of a group, and the first tab after the pinned tabs, close with no gap",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77823,
+      "title": "Chat on a session another app runs: no viewer banner; a reply waits instead of asking",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77950,
+      "title": "fix(next): closing a tab onto a Markdown tab that has not drawn yet keeps the pane's tab strip",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77952,
+      "title": "sidebar: a held drag keeps its rows' own place at a group's end when the rows change under it",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77919,
+      "title": "perf(sidebar): a workspace dragged inside an open group goes in among its member rows",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78018,
+      "title": "browser: hide Manage Profiles button from profile picker menu",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76394,
+      "title": "Bound acpmux event reads and compact listing latency",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76394/hv-1966d66abfda-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77986,
+      "title": "fix(sidebar): a group dragged past the sidebar's edge keeps its rows instead of going white",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78001,
+      "title": "fix(sidebar): a lifted open workspace group's card is its header and three rows from its first frame",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77989,
+      "title": "fix(ios-e2e): preflight allows notifications and waits for the first workspace row",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77978,
+      "title": "cmux github login: dispatch the verb usage lists again, and report the sync state",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78016,
+      "title": "ci: fail any workflow checkout that keeps an earlier sparse set (changed-tests FileNotFoundError class)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77541,
+      "title": "base_red_excuse: test that a base sha whose every run was cancelled still compares with an older finished run",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77613,
+      "title": "ci: fix feat-cmux-next base red from #76781 (clear-linux-cross has no readable context)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77806,
+      "title": "Publish Nightly language and tool packs in the same queue",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77852,
+      "title": "Minimize frame rejection diagnostics",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77980,
+      "title": "sidebar: a group folded while cmux is still starting stays folded",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77890,
+      "title": "cloud chat proof: a model-stub machine that never runs a command names its last exec answer",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77878,
+      "title": "acpmux admission: per-host lanes.hold_saturated turns the saturated over-cap hold on for one machine",
+      "author": "Leo",
+      "clip": "no clip"
+    }
+  ]
+}
