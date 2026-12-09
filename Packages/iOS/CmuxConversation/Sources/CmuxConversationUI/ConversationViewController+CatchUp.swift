@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import CmuxConversationCore
+import CmuxMobileSupport
 import UIKit
 
 /// Messages' catch-up arrow: opening a conversation with unread messages
