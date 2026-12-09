@@ -3560,51 +3560,47 @@
       "heroAlt": "cmux NEXT: 可橫向捲動的 Ghostty 終端機欄位，側邊欄中以顏色區分工作區群組",
       "docsLink": "閱讀文件",
       "oneApp": {
-        "title": "它整合的一切",
+        "title": "功能",
         "items": {
-          "agents": {
-            "title": "有真正 GUI 的代理對話",
-            "body": "Claude Code、Codex、OpenCode 和 Pi 以對話分頁的形式執行，工具呼叫和差異都看得見。其他代理則在終端機中執行。"
-          },
           "chief": {
-            "title": "Chief 統籌一切",
-            "body": "告訴 Chief 你想完成什麼。它會在各自的工作區中啟動代理，把大型工作交給子代理，持續關注它們，並在有代理需要你時通知你。"
+            "title": "Chief",
+            "body": "：說出你想做的事，它會啟動代理並回報結果"
           },
-          "ghostty": {
-            "title": "Ghostty 終端機",
-            "body": "每個終端機都是 Ghostty，由 libghostty 以 GPU 繪製。你的 Ghostty 設定、主題、字型和按鍵綁定都會沿用。"
+          "agents": {
+            "title": "代理聊天",
+            "body": "：Claude Code、Codex、OpenCode 和 Pi 以分頁執行，顯示工具呼叫與差異"
           },
           "chromium": {
             "title": "Chromium 瀏覽器",
-            "body": "瀏覽器分頁執行 Chromium，也就是 Chrome 所用的引擎，並提供 DevTools（⌥⌘I）和設定檔。任何分頁或網站都可以改用 WebKit。"
+            "body": "：支援 Chrome 擴充功能的真正瀏覽器分頁"
           },
           "browserUse": {
-            "title": "代理使用瀏覽器",
-            "body": "代理可以操作瀏覽器分頁：開啟頁面、點擊、輸入、讀取主控台與網路，並檢查自己的工作。"
+            "title": "瀏覽器操作",
+            "body": "：代理操作瀏覽器分頁來檢查自己的工作"
           },
           "computerUse": {
             "title": "電腦操作",
-            "body": "代理可以在背景查看並使用 Mac 上的其他 App，不會佔用你的滑鼠和鍵盤。"
+            "body": "：代理在背景使用 Mac 上的其他 App"
           },
-          "extensions": {
-            "title": "Chrome 擴充功能",
-            "body": "從 Chrome Web Store 安裝：密碼管理工具、廣告封鎖工具和開發者工具都能用。從 Chrome 匯入 Cookie，分頁開啟時就已登入。"
+          "columns": {
+            "title": "捲動的欄",
+            "body": "：Niri 風格的欄、畫面與空間"
           },
           "machines": {
-            "title": "在任何機器上",
-            "body": "在這台 Mac、透過 SSH 或 Tailscale 連線的你自己的 Mac 和 Linux 主機，或閒置時會暫停的 cmux Cloud 機器上執行工作區和代理。筆電睡眠時，代理仍會繼續執行。"
+            "title": "遠端與 Cloud",
+            "body": "：透過 SSH 在自己的機器上執行工作區，或在 cmux Cloud 上執行"
           },
-          "layout": {
-            "title": "照你的方式排列",
-            "body": "縱向分頁、每個窗格都有的橫向分頁、分割和畫面。欄可以橫向捲動，就像平鋪式視窗管理員一樣。"
+          "sessions": {
+            "title": "持續執行",
+            "body": "：終端機與代理在結束、更新和當機後繼續執行"
           },
           "phone": {
-            "title": "iPhone App（測試版）",
-            "body": "在手機上回應代理的權限請求。"
+            "title": "iPhone App",
+            "body": "：在手機上回應代理的權限請求"
           },
           "open": {
             "title": "開源",
-            "body": "原始碼就在 GitHub 上。以 Rust 和 Swift 編寫的原生 App：不用 Electron，也不用 Tauri。"
+            "body": "：原生 Rust + Swift，沒有 Electron"
           }
         }
       },

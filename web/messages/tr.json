@@ -3559,51 +3559,47 @@
       "heroAlt": "cmux NEXT: Yana kayan bir şeritte Ghostty terminal sütunları, kenar çubuğunda renkli çalışma alanı grupları",
       "docsLink": "Belgeleri okuyun",
       "oneApp": {
-        "title": "Bir araya getirdikleri",
+        "title": "Özellikler",
         "items": {
-          "agents": {
-            "title": "Gerçek arayüzlü ajan sohbetleri",
-            "body": "Claude Code, Codex, OpenCode ve Pi, araç çağrılarını ve diff'lerini gösteren sohbet sekmeleri olarak çalışır. Diğer tüm ajanlar terminalde çalışır."
-          },
           "chief": {
-            "title": "Her şeyi Chief koordine eder",
-            "body": "Chief'e ne yapılmasını istediğinizi söyleyin. Ajanları kendi çalışma alanlarında başlatır, büyük işleri alt ajanlara devreder, onları izler ve biri size ihtiyaç duyduğunda haber verir."
+            "title": "Chief",
+            "body": ": ne yapılmasını istediğinizi söyleyin; ajanları başlatır ve size rapor verir"
           },
-          "ghostty": {
-            "title": "Ghostty terminalleri",
-            "body": "Her terminal Ghostty'dir ve libghostty ile GPU üzerinde çizilir. Ghostty yapılandırmanız, temalarınız, yazı tipleriniz ve kısayollarınız aynen gelir."
+          "agents": {
+            "title": "Ajan sohbetleri",
+            "body": ": Claude Code, Codex, OpenCode ve Pi, araç çağrıları ve diff'lerle sekmelerde"
           },
           "chromium": {
             "title": "Chromium tarayıcı",
-            "body": "Tarayıcı sekmeleri, Chrome'un temelindeki motor olan Chromium ile çalışır; DevTools (⌥⌘I) ve profiller de vardır. İstediğiniz sekme veya site bunun yerine WebKit kullanabilir."
+            "body": ": Chrome uzantılarınızla gerçek tarayıcı sekmeleri"
           },
           "browserUse": {
-            "title": "Ajanlar tarayıcıyı kullanır",
-            "body": "Ajanlar tarayıcı sekmelerini yönetir: sayfa açar, tıklar, yazar, konsolu ve ağı okur ve kendi işlerini kontrol eder."
+            "title": "Tarayıcı kullanımı",
+            "body": ": ajanlar kendi işlerini kontrol etmek için tarayıcı sekmelerini yönetir"
           },
           "computerUse": {
             "title": "Bilgisayar kullanımı",
-            "body": "Ajanlar Mac'inizdeki diğer uygulamaları arka planda görüp kullanabilir; farenizi ya da klavyenizi almaz."
+            "body": ": ajanlar Mac'inizdeki diğer uygulamaları arka planda kullanır"
           },
-          "extensions": {
-            "title": "Chrome uzantıları",
-            "body": "Chrome Web Store'dan yükleyin: parola yöneticileri, reklam engelleyiciler ve geliştirici araçları çalışır. Sekmelerin oturum açık başlaması için çerezleri Chrome'dan içe aktarın."
+          "columns": {
+            "title": "Kayan sütunlar",
+            "body": ": Niri tarzı sütunlar, ekranlar ve alanlar (Spaces)"
           },
           "machines": {
-            "title": "Her makinede",
-            "body": "Çalışma alanlarını ve ajanları bu Mac'te, SSH veya Tailscale üzerinden kendi Mac ve Linux makinelerinizde ya da boştayken duraklayan cmux Cloud makinelerinde çalıştırın. Dizüstü bilgisayarınız uyurken ajanlar çalışmaya devam eder."
+            "title": "Uzak ve Cloud",
+            "body": ": kendi makinelerinizde SSH ile veya cmux Cloud'da çalışma alanları"
           },
-          "layout": {
-            "title": "İstediğiniz gibi düzen",
-            "body": "Dikey sekmeler, her bölmede yatay sekmeler, bölmeler ve ekranlar. Sütunlar, döşemeli pencere yöneticilerindeki gibi yana kayar."
+          "sessions": {
+            "title": "Hep çalışır",
+            "body": ": terminaller ve ajanlar çıkış, güncelleme ve çökmelerden sonra da çalışır"
           },
           "phone": {
-            "title": "iPhone uygulaması (beta)",
-            "body": "Bir ajanın izin isteğini telefonunuzdan yanıtlayın."
+            "title": "iPhone uygulaması",
+            "body": ": bir ajanın izin isteğini telefonunuzdan yanıtlayın"
           },
           "open": {
             "title": "Açık kaynak",
-            "body": "Kaynak kodu GitHub'da. Rust ve Swift ile yazılmış yerel bir uygulama: Electron yok, Tauri yok."
+            "body": ": yerel Rust + Swift, Electron yok"
           }
         }
       },

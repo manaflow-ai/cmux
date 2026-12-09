@@ -3560,51 +3560,47 @@
       "heroAlt": "cmux NEXT: Columnas de terminal de Ghostty en una franja con desplazamiento lateral, con grupos de espacios de trabajo de colores en la barra lateral",
       "docsLink": "Leer la documentación",
       "oneApp": {
-        "title": "Lo que reúne",
+        "title": "Características",
         "items": {
-          "agents": {
-            "title": "Chats de agentes con una interfaz gráfica de verdad",
-            "body": "Claude Code, Codex, OpenCode y Pi funcionan como pestañas de chat que muestran sus llamadas a herramientas y sus diffs. Cualquier otro agente funciona en un terminal."
-          },
           "chief": {
-            "title": "Chief lo coordina todo",
-            "body": "Dile a Chief qué quieres hacer. Inicia agentes en sus propios espacios de trabajo, pasa los trabajos grandes a subagentes, los vigila y te avisa cuando alguno te necesita."
+            "title": "Chief",
+            "body": ": dile lo que quieres hacer; inicia agentes y te informa"
           },
-          "ghostty": {
-            "title": "Terminales Ghostty",
-            "body": "Cada terminal es Ghostty, renderizado por GPU con libghostty. Tu configuración, temas, fuentes y atajos de Ghostty se mantienen."
+          "agents": {
+            "title": "Chats de agentes",
+            "body": ": Claude Code, Codex, OpenCode y Pi como pestañas con llamadas a herramientas y diffs"
           },
           "chromium": {
             "title": "Navegador Chromium",
-            "body": "Las pestañas del navegador usan Chromium, el motor sobre el que está hecho Chrome, con DevTools (⌥⌘I) y perfiles. Cualquier pestaña o sitio puede usar WebKit en su lugar."
+            "body": ": pestañas de navegador reales con tus extensiones de Chrome"
           },
           "browserUse": {
-            "title": "Los agentes usan el navegador",
-            "body": "Los agentes manejan pestañas del navegador: abren páginas, hacen clic, escriben, leen la consola y la red y revisan su propio trabajo."
+            "title": "Uso del navegador",
+            "body": ": los agentes manejan pestañas del navegador para revisar su propio trabajo"
           },
           "computerUse": {
             "title": "Uso del ordenador",
-            "body": "Los agentes pueden ver y usar las demás apps de tu Mac en segundo plano, sin quitarte el ratón ni el teclado."
+            "body": ": los agentes usan las demás apps de tu Mac en segundo plano"
           },
-          "extensions": {
-            "title": "Extensiones de Chrome",
-            "body": "Instálalas desde la Chrome Web Store: los gestores de contraseñas, los bloqueadores de anuncios y las herramientas para desarrolladores funcionan. Importa las cookies de Chrome para que las pestañas empiecen con la sesión iniciada."
+          "columns": {
+            "title": "Columnas con desplazamiento",
+            "body": ": columnas al estilo Niri, pantallas y espacios"
           },
           "machines": {
-            "title": "En cualquier máquina",
-            "body": "Ejecuta espacios de trabajo y agentes en este Mac, en tus propios Mac y equipos Linux por SSH o Tailscale, o en máquinas de cmux Cloud que se pausan cuando están inactivas. Los agentes siguen funcionando cuando tu portátil duerme."
+            "title": "Remoto y Cloud",
+            "body": ": espacios de trabajo en tus propias máquinas por SSH o en cmux Cloud"
           },
-          "layout": {
-            "title": "Disposición a tu manera",
-            "body": "Pestañas verticales, pestañas horizontales en cada panel, divisiones y pantallas. Las columnas se desplazan hacia los lados, como en un gestor de ventanas en mosaico."
+          "sessions": {
+            "title": "Siempre en marcha",
+            "body": ": terminales y agentes sobreviven a cierres, actualizaciones y fallos"
           },
           "phone": {
-            "title": "App para iPhone (beta)",
-            "body": "Responde a la solicitud de permiso de un agente desde tu teléfono."
+            "title": "App para iPhone",
+            "body": ": responde desde el móvil a la solicitud de permiso de un agente"
           },
           "open": {
             "title": "Código abierto",
-            "body": "El código fuente está en GitHub. Una app nativa escrita en Rust y Swift: sin Electron, sin Tauri."
+            "body": ": nativo en Rust + Swift, sin Electron"
           }
         }
       },

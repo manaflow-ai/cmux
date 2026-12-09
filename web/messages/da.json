@@ -3558,51 +3558,47 @@
       "heroAlt": "cmux NEXT: Ghostty-terminalkolonner i en strimmel, der ruller sidelæns, med farvede arbejdsområdegrupper i sidebjælken",
       "docsLink": "Læs dokumentationen",
       "oneApp": {
-        "title": "Det, den samler",
+        "title": "Funktioner",
         "items": {
-          "agents": {
-            "title": "Agentchats med en rigtig GUI",
-            "body": "Claude Code, Codex, OpenCode og Pi kører som chatfaner, der viser deres værktøjskald og diffs. Alle andre agenter kører i en terminal."
-          },
           "chief": {
-            "title": "Chief koordinerer det hele",
-            "body": "Fortæl Chief, hvad du vil have gjort. Den starter agenter i deres egne arbejdsområder, giver store opgaver til subagenter, holder øje med dem og siger til, når en har brug for dig."
+            "title": "Chief",
+            "body": ": sig, hvad du vil have gjort; den starter agenter og melder tilbage"
           },
-          "ghostty": {
-            "title": "Ghostty-terminaler",
-            "body": "Hver terminal er Ghostty, tegnet på GPU'en af libghostty. Din Ghostty-konfiguration, temaer, skrifttyper og genvejstaster følger med."
+          "agents": {
+            "title": "Agentchats",
+            "body": ": Claude Code, Codex, OpenCode og Pi som faner med værktøjskald og diffs"
           },
           "chromium": {
             "title": "Chromium-browser",
-            "body": "Browserfaner kører Chromium, motoren som Chrome er bygget på, med DevTools (⌥⌘I) og profiler. Enhver fane eller hjemmeside kan bruge WebKit i stedet."
+            "body": ": rigtige browserfaner med dine Chrome-udvidelser"
           },
           "browserUse": {
-            "title": "Agenter bruger browseren",
-            "body": "Agenter styrer browserfaner: åbner sider, klikker, skriver, læser konsollen og netværket og tjekker deres eget arbejde."
+            "title": "Browserbrug",
+            "body": ": agenter styrer browserfaner og tjekker deres eget arbejde"
           },
           "computerUse": {
             "title": "Computerbrug",
-            "body": "Agenter kan se og bruge de andre apps på din Mac i baggrunden uden at tage din mus eller dit tastatur."
+            "body": ": agenter bruger din Macs andre apps i baggrunden"
           },
-          "extensions": {
-            "title": "Chrome-udvidelser",
-            "body": "Installér dem fra Chrome Web Store: adgangskodeadministratorer, annonceblokkere og udviklerværktøjer virker. Importér cookies fra Chrome, så faner starter logget ind."
+          "columns": {
+            "title": "Rullende kolonner",
+            "body": ": kolonner i Niri-stil, skærme og rum (Spaces)"
           },
           "machines": {
-            "title": "På enhver maskine",
-            "body": "Kør arbejdsområder og agenter på denne Mac, på dine egne Macs og Linux-maskiner via SSH eller Tailscale eller på cmux Cloud-maskiner, der går på pause, når de er inaktive. Agenter kører videre, når din bærbare sover."
+            "title": "Remote og Cloud",
+            "body": ": workspaces på dine egne maskiner over SSH eller i cmux Cloud"
           },
-          "layout": {
-            "title": "Layout på din måde",
-            "body": "Lodrette faner, vandrette faner i hver rude, opdelinger og skærme. Kolonner ruller sidelæns, som i en tiling window manager."
+          "sessions": {
+            "title": "Kører altid",
+            "body": ": terminaler og agenter overlever lukning, opdateringer og nedbrud"
           },
           "phone": {
-            "title": "iPhone-app (beta)",
-            "body": "Svar på en agents tilladelsesforespørgsel fra din telefon."
+            "title": "iPhone-app",
+            "body": ": svar på en agents tilladelsesanmodning fra din telefon"
           },
           "open": {
             "title": "Open source",
-            "body": "Kildekoden ligger på GitHub. En indbygget app skrevet i Rust og Swift: ingen Electron, ingen Tauri."
+            "body": ": native Rust + Swift, ingen Electron"
           }
         }
       },

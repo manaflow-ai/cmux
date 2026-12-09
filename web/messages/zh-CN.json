@@ -3561,51 +3561,47 @@
       "heroAlt": "cmux NEXT: 可横向滚动的条带中排列着多列 Ghostty 终端，侧边栏中显示带颜色的工作区分组",
       "docsLink": "阅读文档",
       "oneApp": {
-        "title": "它复用的一切",
+        "title": "功能特性",
         "items": {
-          "agents": {
-            "title": "有真正图形界面的智能体对话",
-            "body": "Claude Code、Codex、OpenCode 和 Pi 以对话标签页的形式运行，工具调用和差异都看得见。其他智能体都在终端中运行。"
-          },
           "chief": {
-            "title": "Chief 统筹一切",
-            "body": "告诉 Chief 你想做什么。它会在各自的工作区中启动智能体，把大任务交给子智能体，持续关注它们，并在某个需要你时通知你。"
+            "title": "Chief",
+            "body": "：说出你想做的事，它会启动 agent 并汇报结果"
           },
-          "ghostty": {
-            "title": "Ghostty 终端",
-            "body": "每个终端都是 Ghostty，由 libghostty 在 GPU 上渲染。你的 Ghostty 配置、主题、字体和快捷键都会沿用。"
+          "agents": {
+            "title": "agent 聊天",
+            "body": "：Claude Code、Codex、OpenCode 和 Pi 以标签页运行，显示工具调用和差异"
           },
           "chromium": {
             "title": "Chromium 浏览器",
-            "body": "浏览器标签页运行 Chromium，也就是 Chrome 所用的引擎，带 DevTools（⌥⌘I）和配置文件。任意标签页或网站也可改用 WebKit。"
+            "body": "：支持 Chrome 扩展的真正浏览器标签页"
           },
           "browserUse": {
-            "title": "agent 使用浏览器",
-            "body": "agent 可以操作浏览器标签页：打开页面、点击、输入、读取控制台和网络，并检查自己的工作。"
+            "title": "浏览器操作",
+            "body": "：agent 操作浏览器标签页来检查自己的工作"
           },
           "computerUse": {
             "title": "电脑操作",
-            "body": "agent 可以在后台查看和使用 Mac 上的其他应用，不会占用你的鼠标和键盘。"
+            "body": "：agent 在后台使用 Mac 上的其他应用"
           },
-          "extensions": {
-            "title": "Chrome 扩展",
-            "body": "从 Chrome Web Store 安装：密码管理器、广告拦截器和开发者工具都能用。从 Chrome 导入 Cookie，标签页打开时即已登录。"
+          "columns": {
+            "title": "可滚动的列",
+            "body": "：Niri 风格的列、屏幕和空间"
           },
           "machines": {
-            "title": "在任何机器上",
-            "body": "在这台 Mac、通过 SSH 或 Tailscale 连接的你自己的 Mac 和 Linux 主机，或空闲时会暂停的 cmux Cloud 机器上运行工作区和智能体。笔记本休眠时，智能体照常运行。"
+            "title": "远程与 Cloud",
+            "body": "：通过 SSH 在自己的机器上运行工作区，或在 cmux Cloud 上运行"
           },
-          "layout": {
-            "title": "按你的方式布局",
-            "body": "纵向标签页、每个窗格里的横向标签页、分屏和屏幕。列可横向滚动，就像平铺式窗口管理器。"
+          "sessions": {
+            "title": "始终运行",
+            "body": "：终端和 agent 在退出、更新和崩溃后继续运行"
           },
           "phone": {
-            "title": "iPhone 应用（测试版）",
-            "body": "在手机上回应智能体的权限请求。"
+            "title": "iPhone 应用",
+            "body": "：在手机上回应 agent 的权限请求"
           },
           "open": {
             "title": "开源",
-            "body": "源代码在 GitHub 上。用 Rust 和 Swift 编写的原生应用：不用 Electron，不用 Tauri。"
+            "body": "：原生 Rust + Swift，没有 Electron"
           }
         }
       },

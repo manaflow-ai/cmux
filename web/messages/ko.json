@@ -3558,51 +3558,47 @@
       "heroAlt": "cmux NEXT: 옆으로 스크롤되는 스트립에 배치된 Ghostty 터미널 열과 사이드바의 색상별 워크스페이스 그룹",
       "docsLink": "문서 보기",
       "oneApp": {
-        "title": "cmux가 묶는 것들",
+        "title": "기능",
         "items": {
-          "agents": {
-            "title": "진짜 GUI를 갖춘 에이전트 채팅",
-            "body": "Claude Code, Codex, OpenCode, Pi는 도구 호출과 diff를 보여주는 채팅 탭으로 실행됩니다. 그 밖의 에이전트는 모두 터미널에서 실행됩니다."
-          },
           "chief": {
-            "title": "모든 것을 조율하는 Chief",
-            "body": "원하는 일을 Chief에게 말하세요. 각자의 워크스페이스에서 에이전트를 시작하고, 큰 작업은 서브에이전트에게 맡기고, 지켜보다가 도움이 필요한 에이전트가 생기면 알려 줍니다."
+            "title": "Chief",
+            "body": ": 원하는 일을 말하면 에이전트를 시작하고 결과를 알려 줍니다"
           },
-          "ghostty": {
-            "title": "Ghostty 터미널",
-            "body": "모든 터미널은 Ghostty이며, libghostty가 GPU로 렌더링합니다. Ghostty 설정, 테마, 글꼴, 키 바인딩을 그대로 씁니다."
+          "agents": {
+            "title": "에이전트 채팅",
+            "body": ": Claude Code, Codex, OpenCode, Pi를 도구 호출과 diff가 보이는 탭으로"
           },
           "chromium": {
             "title": "Chromium 브라우저",
-            "body": "브라우저 탭은 Chrome의 기반 엔진인 Chromium으로 실행되며, DevTools(⌥⌘I)와 프로필을 지원합니다. 탭이나 사이트마다 WebKit을 대신 쓸 수도 있습니다."
+            "body": ": Chrome 확장 프로그램을 쓰는 진짜 브라우저 탭"
           },
           "browserUse": {
-            "title": "에이전트가 브라우저 사용",
-            "body": "에이전트가 브라우저 탭을 다룹니다. 페이지를 열고, 클릭하고, 입력하고, 콘솔과 네트워크를 읽으며 자신의 작업을 확인합니다."
+            "title": "브라우저 사용",
+            "body": ": 에이전트가 브라우저 탭을 다뤄 자신의 작업을 확인"
           },
           "computerUse": {
             "title": "컴퓨터 사용",
-            "body": "에이전트가 백그라운드에서 Mac의 다른 앱을 보고 사용할 수 있습니다. 마우스와 키보드는 빼앗지 않습니다."
+            "body": ": 에이전트가 백그라운드에서 Mac의 다른 앱을 사용"
           },
-          "extensions": {
-            "title": "Chrome 확장 프로그램",
-            "body": "Chrome Web Store에서 설치하세요. 비밀번호 관리자, 광고 차단기, 개발자 도구가 작동합니다. Chrome에서 쿠키를 가져오면 탭이 로그인된 상태로 시작합니다."
+          "columns": {
+            "title": "스크롤되는 열",
+            "body": ": Niri 스타일의 열, 스크린, 스페이스"
           },
           "machines": {
-            "title": "어느 머신에서나",
-            "body": "워크스페이스와 에이전트를 이 Mac에서, SSH나 Tailscale로 연결한 내 Mac과 Linux 머신에서, 또는 유휴 시 일시 중지되는 cmux Cloud 머신에서 실행하세요. 노트북이 잠자기 상태여도 에이전트는 계속 실행됩니다."
+            "title": "원격과 Cloud",
+            "body": ": SSH로 내 머신에서, 또는 cmux Cloud에서 워크스페이스 실행"
           },
-          "layout": {
-            "title": "원하는 대로 배치",
-            "body": "세로 탭, 패인마다 있는 가로 탭, 분할, 스크린. 열은 타일링 윈도우 매니저처럼 옆으로 스크롤됩니다."
+          "sessions": {
+            "title": "항상 실행",
+            "body": ": 터미널과 에이전트는 종료, 업데이트, 크래시 후에도 계속 실행"
           },
           "phone": {
-            "title": "iPhone 앱(베타)",
-            "body": "에이전트의 권한 요청에 휴대폰에서 응답하세요."
+            "title": "iPhone 앱",
+            "body": ": 휴대폰에서 에이전트의 권한 요청에 응답"
           },
           "open": {
             "title": "오픈 소스",
-            "body": "소스는 GitHub에 있습니다. Rust와 Swift로 작성한 네이티브 앱으로, Electron도 Tauri도 쓰지 않습니다."
+            "body": ": 네이티브 Rust + Swift, Electron 없음"
           }
         }
       },

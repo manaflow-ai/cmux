@@ -3561,51 +3561,47 @@
       "heroAlt": "cmux NEXT: Ghostty-Terminalspalten in einem seitlich scrollenden Streifen, mit farbigen Workspace-Gruppen in der Seitenleiste",
       "docsLink": "Dokumentation lesen",
       "oneApp": {
-        "title": "Was cmux zusammenführt",
+        "title": "Funktionen",
         "items": {
-          "agents": {
-            "title": "Agenten-Chats mit echter GUI",
-            "body": "Claude Code, Codex, OpenCode und Pi laufen als Chat-Tabs, die ihre Tool-Aufrufe und Diffs anzeigen. Jeder andere Agent läuft in einem Terminal."
-          },
           "chief": {
-            "title": "Chief koordiniert alles",
-            "body": "Sagen Sie Chief, was erledigt werden soll. Chief startet Agenten in eigenen Workspaces, gibt große Aufgaben an Subagenten weiter, behält sie im Blick und meldet sich, wenn einer Sie braucht."
+            "title": "Chief",
+            "body": ": sagen Sie, was erledigt werden soll; Chief startet Agenten und meldet sich zurück"
           },
-          "ghostty": {
-            "title": "Ghostty-Terminals",
-            "body": "Jedes Terminal ist Ghostty, von libghostty auf der GPU gerendert. Ihre Ghostty-Konfiguration, Themes, Schriften und Tastenbelegungen werden übernommen."
+          "agents": {
+            "title": "Agent-Chats",
+            "body": ": Claude Code, Codex, OpenCode und Pi als Tabs mit Tool-Aufrufen und Diffs"
           },
           "chromium": {
             "title": "Chromium-Browser",
-            "body": "Browser-Tabs laufen mit Chromium, der Engine, auf der Chrome basiert, mit DevTools (⌥⌘I) und Profilen. Jeder Tab und jede Website kann stattdessen WebKit nutzen."
+            "body": ": echte Browser-Tabs mit Ihren Chrome-Erweiterungen"
           },
           "browserUse": {
-            "title": "Agenten nutzen den Browser",
-            "body": "Agenten steuern Browser-Tabs: Seiten öffnen, klicken, tippen, Konsole und Netzwerk lesen und ihre eigene Arbeit prüfen."
+            "title": "Browser-Nutzung",
+            "body": ": Agenten steuern Browser-Tabs und prüfen ihre eigene Arbeit"
           },
           "computerUse": {
             "title": "Computer-Nutzung",
-            "body": "Agenten können die anderen Apps auf Ihrem Mac im Hintergrund sehen und bedienen, ohne Ihnen Maus oder Tastatur wegzunehmen."
+            "body": ": Agenten bedienen die anderen Apps Ihres Mac im Hintergrund"
           },
-          "extensions": {
-            "title": "Chrome-Erweiterungen",
-            "body": "Installieren Sie sie aus dem Chrome Web Store: Passwortmanager, Werbeblocker und Entwicklertools funktionieren. Importieren Sie Cookies aus Chrome, damit Tabs bereits angemeldet starten."
+          "columns": {
+            "title": "Scrollende Spalten",
+            "body": ": Spalten im Niri-Stil, Screens und Bereiche (Spaces)"
           },
           "machines": {
-            "title": "Auf jeder Maschine",
-            "body": "Führen Sie Workspaces und Agenten auf diesem Mac aus, auf Ihren eigenen Macs und Linux-Rechnern per SSH oder Tailscale oder auf cmux Cloud-Maschinen, die im Leerlauf pausieren. Agenten laufen weiter, wenn Ihr Laptop schläft."
+            "title": "Remote und Cloud",
+            "body": ": Workspaces auf Ihren eigenen Rechnern über SSH oder in cmux Cloud"
           },
-          "layout": {
-            "title": "Layout, wie Sie es wollen",
-            "body": "Vertikale Tabs, horizontale Tabs in jedem Pane, Teilungen und Screens. Spalten scrollen seitwärts, wie in einem Tiling-Window-Manager."
+          "sessions": {
+            "title": "Läuft immer",
+            "body": ": Terminals und Agenten überstehen Beenden, Updates und Abstürze"
           },
           "phone": {
-            "title": "iPhone-App (Beta)",
-            "body": "Beantworten Sie die Berechtigungsabfrage eines Agenten von Ihrem Handy aus."
+            "title": "iPhone-App",
+            "body": ": beantworten Sie die Berechtigungsanfrage eines Agenten vom Handy aus"
           },
           "open": {
             "title": "Open Source",
-            "body": "Der Quellcode liegt auf GitHub. Eine native App, geschrieben in Rust und Swift: kein Electron, kein Tauri."
+            "body": ": natives Rust + Swift, kein Electron"
           }
         }
       },

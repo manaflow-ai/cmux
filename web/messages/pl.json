@@ -3561,51 +3561,47 @@
       "heroAlt": "cmux NEXT: Kolumny terminala Ghostty w pasku przewijanym w bok oraz kolorowe grupy obszarów roboczych na pasku bocznym",
       "docsLink": "Przeczytaj dokumentację",
       "oneApp": {
-        "title": "Co łączy",
+        "title": "Funkcje",
         "items": {
-          "agents": {
-            "title": "Czaty agentów z prawdziwym GUI",
-            "body": "Claude Code, Codex, OpenCode i Pi działają jako karty czatu, które pokazują wywołania narzędzi i diffy. Każdy inny agent działa w terminalu."
-          },
           "chief": {
-            "title": "Chief koordynuje wszystko",
-            "body": "Powiedz Chief, co ma zostać zrobione. Uruchamia agentów w ich własnych przestrzeniach roboczych, przekazuje duże zadania subagentom, pilnuje ich i daje znać, gdy któryś cię potrzebuje."
+            "title": "Chief",
+            "body": ": powiedz, co ma być zrobione; uruchamia agentów i zdaje relację"
           },
-          "ghostty": {
-            "title": "Terminale Ghostty",
-            "body": "Każdy terminal to Ghostty, renderowany na GPU przez libghostty. Twoja konfiguracja Ghostty, motywy, czcionki i skróty klawiszowe działają od razu."
+          "agents": {
+            "title": "Czaty z agentami",
+            "body": ": Claude Code, Codex, OpenCode i Pi jako karty z wywołaniami narzędzi i diffami"
           },
           "chromium": {
             "title": "Przeglądarka Chromium",
-            "body": "Karty przeglądarki działają na Chromium, silniku, na którym zbudowano Chrome, z DevTools (⌥⌘I) i profilami. Każda karta lub strona może zamiast tego używać WebKit."
+            "body": ": prawdziwe karty przeglądarki z rozszerzeniami Chrome"
           },
           "browserUse": {
-            "title": "Agenci korzystają z przeglądarki",
-            "body": "Agenci sterują kartami przeglądarki: otwierają strony, klikają, piszą, czytają konsolę i ruch sieciowy oraz sprawdzają własną pracę."
+            "title": "Obsługa przeglądarki",
+            "body": ": agenci sterują kartami przeglądarki, by sprawdzić własną pracę"
           },
           "computerUse": {
             "title": "Obsługa komputera",
-            "body": "Agenci mogą widzieć i używać innych aplikacji na Twoim Macu w tle, bez zabierania myszy ani klawiatury."
+            "body": ": agenci używają innych aplikacji na Macu w tle"
           },
-          "extensions": {
-            "title": "Rozszerzenia Chrome",
-            "body": "Instaluj je z Chrome Web Store: menedżery haseł, blokery reklam i narzędzia deweloperskie działają. Zaimportuj ciasteczka z Chrome, aby karty startowały zalogowane."
+          "columns": {
+            "title": "Przewijane kolumny",
+            "body": ": kolumny w stylu Niri, ekrany i przestrzenie (Spaces)"
           },
           "machines": {
-            "title": "Na dowolnej maszynie",
-            "body": "Uruchamiaj przestrzenie robocze i agentów na tym Macu, na swoich Macach i maszynach z Linuksem przez SSH lub Tailscale albo na maszynach cmux Cloud, które usypiają się w bezczynności. Agenci działają dalej, gdy laptop śpi."
+            "title": "Zdalnie i w Cloud",
+            "body": ": obszary robocze na własnych maszynach przez SSH lub w cmux Cloud"
           },
-          "layout": {
-            "title": "Układ po swojemu",
-            "body": "Pionowe karty, poziome karty w każdym panelu, podziały i ekrany. Kolumny przewijają się w bok, jak w kafelkowym menedżerze okien."
+          "sessions": {
+            "title": "Zawsze działa",
+            "body": ": terminale i agenci przetrwają zamknięcie, aktualizacje i awarie"
           },
           "phone": {
-            "title": "Aplikacja na iPhone'a (beta)",
-            "body": "Odpowiadaj na prośbę agenta o uprawnienia z telefonu."
+            "title": "Aplikacja na iPhone",
+            "body": ": odpowiadaj z telefonu na prośbę agenta o zgodę"
           },
           "open": {
             "title": "Open source",
-            "body": "Kod źródłowy znajdziesz w serwisie GitHub. Natywna aplikacja napisana w językach Rust i Swift: bez Electrona, bez Tauri."
+            "body": ": natywnie w Rust + Swift, bez Electron"
           }
         }
       },

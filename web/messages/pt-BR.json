@@ -3561,51 +3561,47 @@
       "heroAlt": "cmux NEXT: Colunas de terminal do Ghostty em uma faixa com rolagem lateral, com grupos de workspaces coloridos na barra lateral",
       "docsLink": "Leia a documentação",
       "oneApp": {
-        "title": "O que ele reúne",
+        "title": "Recursos",
         "items": {
-          "agents": {
-            "title": "Chats de agentes com interface gráfica de verdade",
-            "body": "Claude Code, Codex, OpenCode e Pi rodam como abas de chat que mostram suas chamadas de ferramentas e diffs. Qualquer outro agente roda em um terminal."
-          },
           "chief": {
-            "title": "O Chief coordena tudo",
-            "body": "Diga ao Chief o que você quer fazer. Ele inicia agentes nos próprios espaços de trabalho, passa trabalhos grandes para subagentes, acompanha todos e avisa quando algum precisa de você."
+            "title": "Chief",
+            "body": ": diga o que você quer fazer; ele inicia agentes e retorna com o resultado"
           },
-          "ghostty": {
-            "title": "Terminais Ghostty",
-            "body": "Todo terminal é Ghostty, desenhado na GPU pelo libghostty. Sua configuração, temas, fontes e atalhos do Ghostty vêm junto."
+          "agents": {
+            "title": "Chats de agentes",
+            "body": ": Claude Code, Codex, OpenCode e Pi como abas com chamadas de ferramentas e diffs"
           },
           "chromium": {
             "title": "Navegador Chromium",
-            "body": "As abas do navegador rodam Chromium, o motor sobre o qual o Chrome é feito, com DevTools (⌥⌘I) e perfis. Qualquer aba ou site pode usar WebKit no lugar."
+            "body": ": abas de navegador de verdade com suas extensões do Chrome"
           },
           "browserUse": {
-            "title": "Agentes usam o navegador",
-            "body": "Os agentes controlam abas do navegador: abrem páginas, clicam, digitam, leem o console e a rede e conferem o próprio trabalho."
+            "title": "Uso do navegador",
+            "body": ": agentes controlam abas do navegador para conferir o próprio trabalho"
           },
           "computerUse": {
             "title": "Uso do computador",
-            "body": "Os agentes podem ver e usar os outros apps do seu Mac em segundo plano, sem tomar seu mouse ou teclado."
+            "body": ": agentes usam os outros apps do seu Mac em segundo plano"
           },
-          "extensions": {
-            "title": "Extensões do Chrome",
-            "body": "Instale pela Chrome Web Store: gerenciadores de senhas, bloqueadores de anúncios e ferramentas de desenvolvedor funcionam. Importe cookies do Chrome para que as abas já abram com login."
+          "columns": {
+            "title": "Colunas com rolagem",
+            "body": ": colunas no estilo Niri, telas e espaços (Spaces)"
           },
           "machines": {
-            "title": "Em qualquer máquina",
-            "body": "Rode espaços de trabalho e agentes neste Mac, nos seus próprios Macs e máquinas Linux por SSH ou Tailscale, ou em máquinas do cmux Cloud que pausam quando ociosas. Os agentes continuam rodando quando o notebook dorme."
+            "title": "Remoto e Cloud",
+            "body": ": workspaces nas suas próprias máquinas via SSH ou no cmux Cloud"
           },
-          "layout": {
-            "title": "Layout do seu jeito",
-            "body": "Abas verticais, abas horizontais em cada painel, divisões e telas. As colunas rolam para o lado, como em um gerenciador de janelas em mosaico."
+          "sessions": {
+            "title": "Sempre rodando",
+            "body": ": terminais e agentes sobrevivem a saídas, atualizações e falhas"
           },
           "phone": {
-            "title": "App para iPhone (beta)",
-            "body": "Responda ao pedido de permissão de um agente pelo celular."
+            "title": "App para iPhone",
+            "body": ": responda pelo celular ao pedido de permissão de um agente"
           },
           "open": {
             "title": "Código aberto",
-            "body": "O código-fonte está no GitHub. Um app nativo escrito em Rust e Swift: sem Electron, sem Tauri."
+            "body": ": nativo em Rust + Swift, sem Electron"
           }
         }
       },

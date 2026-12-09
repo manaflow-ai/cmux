@@ -3561,51 +3561,47 @@
       "heroAlt": "cmux NEXT: Ghostty kolone terminala u traci koja se pomiče bočno, s obojenim grupama radnih prostora u bočnoj traci",
       "docsLink": "Pročitajte dokumentaciju",
       "oneApp": {
-        "title": "Šta objedinjuje",
+        "title": "Funkcionalnosti",
         "items": {
-          "agents": {
-            "title": "Chatovi agenata s pravim GUI-jem",
-            "body": "Claude Code, Codex, OpenCode i Pi rade kao kartice chata koje prikazuju pozive alata i diffove. Svaki drugi agent radi u terminalu."
-          },
           "chief": {
-            "title": "Chief koordinira sve",
-            "body": "Recite Chiefu šta želite da se uradi. Pokreće agente u njihovim radnim prostorima, velike poslove predaje subagentima, prati ih i javlja vam kada vas neki treba."
+            "title": "Chief",
+            "body": ": recite šta želite da se uradi; pokreće agente i javlja se"
           },
-          "ghostty": {
-            "title": "Ghostty terminali",
-            "body": "Svaki terminal je Ghostty, koji libghostty iscrtava na GPU-u. Vaša Ghostty konfiguracija, teme, fontovi i prečice ostaju."
+          "agents": {
+            "title": "Chatovi s agentima",
+            "body": ": Claude Code, Codex, OpenCode i Pi kao tabovi s pozivima alata i diffovima"
           },
           "chromium": {
             "title": "Chromium preglednik",
-            "body": "Kartice preglednika pokreće Chromium, pokretač na kojem je napravljen Chrome, uz DevTools (⌥⌘I) i profile. Svaka kartica ili stranica može umjesto toga koristiti WebKit."
+            "body": ": pravi tabovi preglednika s vašim Chrome ekstenzijama"
           },
           "browserUse": {
-            "title": "Agenti koriste preglednik",
-            "body": "Agenti upravljaju tabovima preglednika: otvaraju stranice, klikću, kucaju, čitaju konzolu i mrežu i provjeravaju svoj rad."
+            "title": "Korištenje preglednika",
+            "body": ": agenti upravljaju tabovima preglednika i provjeravaju svoj rad"
           },
           "computerUse": {
             "title": "Korištenje računara",
-            "body": "Agenti mogu vidjeti i koristiti druge aplikacije na vašem Macu u pozadini, bez preuzimanja miša ili tastature."
+            "body": ": agenti koriste druge aplikacije na vašem Macu u pozadini"
           },
-          "extensions": {
-            "title": "Chrome ekstenzije",
-            "body": "Instalirajte ih iz Chrome Web Store: menadžeri lozinki, blokatori reklama i alati za programere rade. Uvezite kolačiće iz Chromea pa kartice počinju prijavljene."
+          "columns": {
+            "title": "Kolone koje se skrolaju",
+            "body": ": kolone u Niri stilu, ekrani i prostori (Spaces)"
           },
           "machines": {
-            "title": "Na bilo kojoj mašini",
-            "body": "Pokrećite radne prostore i agente na ovom Macu, na svojim Macovima i Linux mašinama preko SSH ili Tailscale, ili na cmux Cloud mašinama koje se pauziraju kada miruju. Agenti nastavljaju raditi dok vam laptop spava."
+            "title": "Udaljeno i Cloud",
+            "body": ": radni prostori na vlastitim mašinama preko SSH-a ili na cmux Cloudu"
           },
-          "layout": {
-            "title": "Raspored kakav želite",
-            "body": "Vertikalne kartice, horizontalne kartice u svakom panelu, podjele i ekrani. Kolone se skrolaju u stranu, kao u tiling menadžeru prozora."
+          "sessions": {
+            "title": "Uvijek radi",
+            "body": ": terminali i agenti preživljavaju zatvaranje, ažuriranja i rušenja"
           },
           "phone": {
-            "title": "iPhone aplikacija (beta)",
-            "body": "Odgovorite na zahtjev agenta za dozvolu s telefona."
+            "title": "iPhone aplikacija",
+            "body": ": odgovorite s telefona na agentov zahtjev za dozvolu"
           },
           "open": {
             "title": "Otvoreni kod",
-            "body": "Kod je na GitHubu. Izvorna aplikacija napisana u jezicima Rust i Swift: bez Electrona, bez Taurija."
+            "body": ": nativni Rust + Swift, bez Electrona"
           }
         }
       },
