@@ -970,6 +970,7 @@ class SourceAdmission(unittest.TestCase):
         'needs.decide.outputs.one_job': 'true',
         'needs.decide.outputs.should_build': 'true',
         'needs.decide.outputs.should_publish': 'true',
+        'needs.runner-preflight.result': 'success',
         'needs.resolve-nightly-cmux-tui-client.result': 'success',
     }
 

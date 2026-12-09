@@ -51,7 +51,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fork_runner_routing import parse_expression  # noqa: E402
+from test_ci_fork_runner_routing import parse_expression  # noqa: E402
 from test_nightly_trusted_routing import evaluate  # noqa: E402
 import test_nightly_never_blacksmith as never_blacksmith  # noqa: E402
 from test_nightly_never_blacksmith import JOBS, ROOT  # noqa: E402
@@ -123,12 +123,11 @@ HOSTED_LOOP_JOBS = {
     "admit-nightly-next-source": "waits for the same source's publication reservation before allocating a signer",
     "release-unadopted-nightly-next-source": "releases the R2 reservation after a failed or skipped signer",
 }
-# The pin can precede the workflow update. Preflight shares decide's Mac route
-# in the serial layout and has its own owned Linux route in the parallel layout.
-HOSTED_PREFLIGHT_JOBS = (
-    {} if RAW["jobs"]["decide"].get("needs") == "runner-preflight"
-    else {"runner-preflight": "checks runner availability in parallel with decide"}
-)
+# The secret-free runner preflight ahead of decide left GitHub-hosted Ubuntu on 2026-11-18: the org-wide hosted
+# queue held it 1h25m+ (run 44207617943), and every nightly with it, while the nightly Macs were idle. It now runs on
+# decide's own route: the nightly-only pool, or in one-mini mode vars.CI_NIGHTLY_MINI with the rest of the run
+# (tests/test_nightly_runner_preflight.py). No nightly job waits on GitHub-hosted Ubuntu before publish.
+HOSTED_PREFLIGHT_JOBS: dict[str, str] = {}
 # Secret-free Linux controls on our own persistent Linux pool, cmux-linux: one label for every own-branch Linux job.
 HOSTED_DISPATCH_RUNS_ON = f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{JIT_LABEL}' }}}}"
 # A fork takes GitHub-hosted Ubuntu.
@@ -379,7 +378,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 self.assertEqual(resolved.environments_unresolved, set())
                 self.assertNotIn("pick-nightly-sign-runner", json.dumps(job))
                 # It stays in the loop run, which the next decide reads (tests/test_nightly_next_tail_off_push_group).
-                # nightly-next-variant-from-r2 runs only after this run's own feed write.
+                # nightly-next-variant-from-r2 runs before published-build, only after this run's own feed write.
                 if name in {"publish-nightly-next-github", "keep-published-dsyms"}:
                     self.assertIn("needs.published-build.outputs.cross_run != 'true'", str(job.get("if")))
                 elif name == "nightly-next-variant-from-r2":
@@ -520,7 +519,7 @@ class OwnedWorkdirSteps(unittest.TestCase):
             subprocess.run(["/bin/bash", "-e", "-c", run], check=True,
                            env={"PATH": "/usr/bin:/bin", "HOME": temp, "RUNNER_NAME": runner,
                                 "RUNNER_OS": runner_os,
-                                "GITHUB_WORKSPACE": str(ws), "RUNNER_TEMP": str(tmp)}, stdin=subprocess.DEVNULL)
+                                "GITHUB_WORKSPACE": str(ws), "RUNNER_TEMP": str(tmp)})
             return {p.name for p in ws.iterdir()}, {p.name for p in tmp.iterdir()}
 
     def run_claim_gate(self, runner: str, runner_os: str, claim: str = "") -> tuple[subprocess.CompletedProcess, str]:
@@ -531,7 +530,7 @@ class OwnedWorkdirSteps(unittest.TestCase):
             if claim:
                 env["GLAEDA_JOB_CLAIM"] = claim
             result = subprocess.run(["/bin/bash", "-e", "-c", str(steps("publish-nightly")[0]["run"])],
-                                    capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+                                    capture_output=True, text=True, env=env)
             return result, output.read_text() if output.exists() else ""
 
     def test_claim_gate_does_not_treat_a_linux_shared_path_as_owned(self) -> None:
@@ -614,7 +613,7 @@ class ToolInstallersWorkOnAMac(unittest.TestCase):
             for tool in present:
                 stub(bin_dir, tool, "exit 0")
             result = subprocess.run(["/bin/bash", str(ROOT / script)], capture_output=True, text=True,
-                                    env={"PATH": str(bin_dir), "HOME": temp}, stdin=subprocess.DEVNULL)
+                                    env={"PATH": str(bin_dir), "HOME": temp})
             return result, log.read_text() if log.exists() else ""
 
     def test_ensure_gh_installs_with_brew(self) -> None:
@@ -658,7 +657,7 @@ class ToolInstallersWorkOnAMac(unittest.TestCase):
                                 capture_output=True, text=True,
                                 env={"PATH": str(bin_dir), "HOME": str(temp), "RUNNER_TEMP": str(runner_temp),
                                      "GITHUB_PATH": str(gh_path), "GH_PIN_URL": f"https://example.invalid/{name}.tar.gz",
-                                     "GH_PIN_SHA256": sha256 if sha256 is not None else digest}, stdin=subprocess.DEVNULL)
+                                     "GH_PIN_SHA256": sha256 if sha256 is not None else digest})
         return (result, log.read_text() if log.exists() else "",
                 gh_path.read_text() if gh_path.exists() else "", runner_temp)
 

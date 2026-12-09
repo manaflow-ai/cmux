@@ -411,7 +411,11 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           ref: ${{ github.sha }}
-          sparse: scripts/ci
+          sparse: |
+            scripts/ci
+            .node-version
+            .node-version-22
+            .gitmodules
           keep-git: true
       - name: Check out the NEXT decision helper
         if: github.ref == 'refs/heads/nightly-next' && steps.mirror.outputs.served != 'true'
@@ -8554,14 +8558,15 @@ jobs:
       - *download-artifact-step
       - name: Find the PRs with clips
         id: clips
+        continue-on-error: true
         timeout-minutes: 1
         env:
           GH_TOKEN: ${{ github.token }}
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
           PR_MEDIA_PRIVATE_TERMS: ${{ secrets.PR_MEDIA_PRIVATE_TERMS }}
         run: |
-          # Use the same signed notes and privacy terms as publication. An unreadable
-          # listing fails this step, so a GitHub error never turns into a zero-clip report.
+          # Only skip publication after reading the signed notes and a complete clip listing.
+          # If the quick lookup fails, the existing publisher can retry discovery.
           set -euo pipefail
           python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" --notes "notes/$NIGHTLY_BUILD.json" \
             --out "$RUNNER_TEMP/reel" --dry-run > /dev/null
@@ -8581,16 +8586,16 @@ jobs:
               print(line, file=summary)
           PY
       - name: Enable GitHub API retries for reel publication
-        if: steps.clips.outputs.found == 'true'
+        if: steps.clips.outputs.found != 'false'
         run: bash scripts/ci/gh_budget_wait.sh --install
       - name: Install ffmpeg
-        if: steps.clips.outputs.found == 'true'
+        if: steps.clips.outputs.found != 'false'
         timeout-minutes: 10
         env:
           DEBIAN_FRONTEND: noninteractive
         run: bash -e scripts/ci/nightly-steps/reel-install-ffmpeg.sh
       - name: Build and publish the reel
-        if: steps.clips.outputs.found == 'true'
+        if: steps.clips.outputs.found != 'false'
         uses: ./.github/actions/pr-media-publish
         with:
           private-terms: ${{ secrets.PR_MEDIA_PRIVATE_TERMS }}
@@ -8602,7 +8607,7 @@ jobs:
             python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" --notes "notes/$NIGHTLY_BUILD.json" \
               --out "$RUNNER_TEMP/reel" --publish | tee "$RUNNER_TEMP/reel.log"
       - name: Summarize the reel
-        if: steps.clips.outputs.found == 'true'
+        if: steps.clips.outputs.found != 'false'
         run: |
             # The page the reel lists its clips on: raw.githubusercontent.com shows
             # index.html as text, so the summary carries the list itself.
