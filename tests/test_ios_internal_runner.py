@@ -247,8 +247,10 @@ class Workflow(unittest.TestCase):
                       "needs.pick-archive-runner.outputs.dedicated || ", runs_on)
         # The fallback must land on an Xcode 27 Mac: plain cmux-mac took 26.6-only Macs.
         # ... unless no online runner carries xcode-27.2: then the picker's fallback (a Blacksmith Mac).
+        # Never vars.CI_OVERFLOW_MAC: its Blacksmith image has Xcode 27.1, under the 27.2 pin (run 48405658427).
+        self.assertNotIn("CI_OVERFLOW_MAC", runs_on)
         self.assertTrue(runs_on.rstrip("} ").endswith(
-            "|| vars.CI_OVERFLOW_MAC || fromJSON(needs.pick-archive-runner.outputs.fallback != '' && "
+            "needs.pick-archive-runner.outputs.dedicated || fromJSON(needs.pick-archive-runner.outputs.fallback != '' && "
             "needs.pick-archive-runner.outputs.fallback || '[\"cmux-mac\",\"xcode-27.2\"]')"), runs_on)
         self.assertEqual(jobs["pick-archive-runner"]["outputs"]["fallback"], "${{ steps.pick.outputs.fallback }}")
         self.assertEqual(archive["needs"], "pick-archive-runner")
