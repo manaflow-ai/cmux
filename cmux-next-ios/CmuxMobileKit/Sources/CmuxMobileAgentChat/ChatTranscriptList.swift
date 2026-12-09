@@ -1094,6 +1094,17 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // list has taken them in, and they then wait for their layouts: the jump is over only
         // when the chat's first turn has a row.
         guard store.hasEarlierHistory else { return steadyWaitingTurns > 0 || !showsFirstTurn }
+        // Older turns on this phone's disk lie between the reader and the Mac's: the window goes to
+        // the oldest of them in one seek (the rows on screen stay until its page is in), not
+        // through every page on the way.
+        if steady != nil, steadyWaitingTurns == 0, steadyWaitingBelow == 0, !seekLands, !surface.holdsTranscript,
+           store.turnsOnDisk > 2 * Self.seekPageTurns, !store.isLoadingEarlier, !store.isLoadingNewer, store.seek(toHeld: 0) {
+            seekLands = true
+            placeSeeks = true
+            wantedPlace = nil
+            ChatPerfSignal.count("chat.seeks")
+            return true
+        }
         if steadyWaitingTurns == 0 {
             // The turns the jump has passed go to disk before the next page is asked for: page
             // after page, there is no rest on the way for the spill to run in.
@@ -2069,6 +2080,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     item.estimate = height
                     item.exact = false
                 }
+                #if DEBUG
+                // A row already in the list that takes another height: what it was and what it is (the bench).
+                if committedTurns.contains(turnID), abs(item.estimate - turn.items[position].estimate) > 1 {
+                    ChatPerfSignal.event("chat.resized", "again \(id.prefix(12)) \(row.costKind) \(Int(turn.items[position].estimate))->\(Int(item.estimate)) exact \(turn.items[position].exact) rev \(turn.items[position].revision)->\(item.revision) at \(index + 1) of \(staged.count)")
+                }
+                #endif
                 turn.items[position] = item
                 turn.unready.remove(id)
                 ChatPerfSignal.count("chat.measuredNow")
