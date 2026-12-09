@@ -2021,6 +2021,49 @@ class GoldenCopyTest(unittest.TestCase):
             hv.tree_web_key(tree)
             self.assertEqual(runs(), 4, "an untracked file keys the tree again")
 
+    def test_a_clean_published_commit_reads_its_key_from_head_pointer(self):
+        """team-dev-build-swap 2026-12-07: web-bundle-key.py --source took 6-11 s for a landed commit against a 5 s
+        budget. A clean checkout of a commit CI published reads head/<sha>.json in one fetch and hashes nothing; an
+        edited tree, or a pointer naming another commit, is hashed as before."""
+        tree = self.root / "pointed"
+        (tree / "scripts/cmux-next").mkdir(parents=True)
+        counter = self.root / "pointed-runs"
+        (tree / "scripts/cmux-next/web-bundle-key.py").write_text(
+            f"with open({str(counter)!r}, 'a') as f: f.write('x')\nprint('{'e' * 64}')\n")
+        (tree / "webviews").mkdir()
+        (tree / "webviews/page.ts").write_text("one\n")
+        git_fixture_env.init_repo(tree)
+        subprocess.run(["git", "-C", str(tree), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"],
+                       check=True)
+        head = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        runs = lambda: len(counter.read_text()) if counter.exists() else 0
+        asked = []
+
+        def published(url, timeout=60):
+            asked.append((url, timeout))
+            if url.endswith(f"/head/{head}.json"):
+                return {"schema": 1, "head": pointed_head, "key": "f" * 64}
+            return {"published": True}
+        pointed_head = head
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(self.root / "cache")}), \
+                unittest.mock.patch.object(hv, "fetch_json", side_effect=published):
+            self.assertEqual(hv.tree_web_key(tree), "f" * 64)
+            self.assertEqual(runs(), 0, "a published head was hashed")
+            self.assertEqual(asked, [(f"{hv.WEB_BASE}/head/{head}.json", hv.HEAD_KEY_SECONDS)])
+            pointed_head = "0" * 40
+            self.assertEqual(hv.tree_web_key(tree), "e" * 64)
+            self.assertEqual(runs(), 1, "a pointer naming another commit was trusted")
+            pointed_head = head
+            (tree / "webviews/page.ts").write_text("two\n")
+            asked.clear()
+            self.assertEqual(hv.tree_web_key(tree), "e" * 64)
+            self.assertFalse([u for u, _ in asked if "/head/" in u], "an edited tree asked for its head's key")
+            with unittest.mock.patch.dict(os.environ, {"CMUX_WEB_BUN_VERSION": "9.9.9"}):
+                (tree / "webviews/page.ts").write_text("one\n")
+                self.assertIsNone(hv.head_web_key(tree))
+
     def test_a_look_of_a_checkout_keeps_its_dev_server_first(self):
         tree = self.root / "tree"
         (tree / "webviews").mkdir(parents=True)
