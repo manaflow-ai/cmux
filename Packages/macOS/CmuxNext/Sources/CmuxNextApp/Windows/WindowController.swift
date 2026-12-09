@@ -616,8 +616,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
         overlayLayer.interactiveRects + (WindowOverlayHost.existingHost(for: self)?.occluderRects ?? [])
     }
 
-    /// Nested `endEditing(for:)` calls, and whether a responder change waits for them to end (ShellWindow+Events.swift).
-    var editTeardown = (depth: 0, pending: false)
+    var editTeardown = (depth: 0, pending: false) // nested `endEditing(for:)` calls, and whether a responder change waits for them to end (ShellWindow+Events.swift)
     weak var newTabHold: NewTabHoldKeyboard? // the newest New Tab key hold of this window, for the responder gate below (`NewTabHoldWindow`)
 
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
