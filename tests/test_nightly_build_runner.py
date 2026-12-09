@@ -35,7 +35,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(Path(__file__).parent))
 
 import nightly_build_runner as picker  # noqa: E402
-from test_ci_fork_runner_routing import parse_expression  # noqa: E402
+from fork_runner_routing import parse_expression  # noqa: E402
 from test_nightly_trusted_routing import DOC, evaluate  # noqa: E402
 import workflow_jobs  # noqa: E402
 

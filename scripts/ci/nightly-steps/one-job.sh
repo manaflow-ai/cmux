@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # nightly.yml nightly-next-one: the hand-offs between the split jobs' steps, in one workspace (no artifacts).
 #   one-job.sh paths     before the build: the app path, mktemp under $RUNNER_TEMP, and no keychain an ended
-#                        job left (the job holds the whole Mac, so a build.keychain-db now is a leftover)
+#                        job left (this runner's own keychain, or a legacy build.keychain-db older than any signing job)
 #   one-job.sh inputs    after the build: the build number, the Ghostty helper and license trees for prepare
 #   one-job.sh signed    after notarization: the verify steps read the signed app restored from its tarball
 #   one-job.sh deltas-start   after notarization, with no key and no token: in the background, the keyless
@@ -27,11 +27,18 @@ case "${1:-}" in
     # The keyless prebuild's deltas outlive this job for nightly-next-deltas, the job after the feed that signs them
     # when it lands on this Mac (its `done` names the build and the DMG's digest; anything else is rebuilt there).
     echo "NIGHTLY_NEXT_PREBUILT=$HOME/.cmux-nightly-next-prebuilt" >> "$GITHUB_ENV"
-    leftover="$HOME/Library/Keychains/build.keychain-db"
-    if [ -e "$leftover" ]; then
+    # Only this runner's own keychain (its earlier job ended) or a legacy name older than any signing job: a packed
+    # sibling signing job's keychain is live (run 48218940652 lost its keychain this way).
+    # shellcheck source=../lib/signing-runtime-guard.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/../lib/signing-runtime-guard.sh"
+    own="$(cmux_signing_keychain_name)"
+    for name in "$own" build.keychain; do
+      leftover="$HOME/Library/Keychains/$name-db"
+      [ -e "$leftover" ] || continue
+      if [ "$name" != "$own" ] && ! cmux_signing_keychain_is_old "$HOME/Library/Keychains" "$name"; then continue; fi
       echo "Deleting the signing keychain an ended job left: $leftover"
       security delete-keychain "$leftover" 2>/dev/null || rm -f "$leftover"
-    fi
+    done
     ;;
   inputs)
     [[ "$BUILD" =~ ^[0-9]+$ ]] || { echo "no daemon build: $BUILD" >&2; exit 1; }
