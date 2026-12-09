@@ -26,6 +26,10 @@ from unittest import mock
 
 import yaml
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import gh_expressions  # noqa: E402
+
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -1096,7 +1100,7 @@ python3() {
         wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-hot-verify.yml").read_text())
         step = next(s for s in wf["jobs"]["publish"]["steps"] if s.get("name") == "Post the proof record")
         # 2026-11-28, cmux#62400: the pool's token alone (pull_requests: read) was refused, and nothing said so.
-        posters = [m.group(0) for m in gh_expressions.EXPRESSION.finditer(step["env"]["POST_TOKENS"])]
+        posters = [match.group(0) for match in gh_expressions.EXPRESSION.finditer(step["env"]["POST_TOKENS"])]
         # The first poster is a cmux-bot App token minted with issues: write (the record is an issue comment), by
         # step id rather than one pinned name: cmux#65745 moved it to its own step and this test kept the old id.
         first = re.fullmatch(r"\$\{\{ steps\.([\w-]+)\.outputs\.token \}\}", posters[0])

@@ -22,6 +22,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import gh_expressions  # noqa: E402
+
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 # (workflow file, job, later checkout's step name): why the sparse step and this one never both run.
