@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
@@ -343,17 +343,34 @@ export async function uploadFile(io: BlobIO, path: string): Promise<BlobRef> {
   return (await uploadFiles(io, [path]))[0]!;
 }
 
-export async function downloadFile(io: BlobIO, ref: BlobRef, dest: string): Promise<void> {
+/**
+ * Download a file's chunks several at a time, each written at its place. `have` is a local file the chunks
+ * may already be in (the earlier copy of a transcript that only grew): a chunk found there is read from
+ * disk, not fetched.
+ */
+export async function downloadFile(io: BlobIO, ref: BlobRef, dest: string, have?: { path: string; shas: string[] }): Promise<void> {
   mkdirSync(dirname(dest), { recursive: true });
+  const local = new Map<string, number>();
+  have?.shas.forEach((sha, i) => local.has(sha) || local.set(sha, i));
   const f = await open(`${dest}.part`, "w");
+  const src = have && local.size ? await open(have.path, "r") : null;
   try {
-    for (const sha of ref.chunks) {
-      const d = await io.get(sha);
+    await pool(ref.chunks, MOVE_PARALLEL, async (sha, i) => {
+      const at = local.get(sha);
+      let d: Uint8Array | null = null;
+      if (src && at !== undefined) {
+        const buf = new Uint8Array(MOVE_CHUNK_BYTES);
+        const { bytesRead } = await src.read(buf, 0, MOVE_CHUNK_BYTES, at * MOVE_CHUNK_BYTES);
+        d = buf.subarray(0, bytesRead);
+        if (sha256(d) !== sha) d = null; // the local file changed meanwhile: fetch it
+      }
+      d ??= await io.get(sha);
       if (sha256(d) !== sha) throw new MoveError("missing_objects", `chunk ${sha.slice(0, 12)} is damaged`);
-      await f.write(d);
-    }
+      await f.write(d, 0, d.byteLength, i * MOVE_CHUNK_BYTES);
+    });
   } finally {
     await f.close();
+    await src?.close();
   }
   renameSync(`${dest}.part`, dest);
 }
@@ -414,24 +431,50 @@ export async function uploadTranscript(io: BlobIO, files: LocalTranscriptFile[])
   return files.map((f, i) => ({ kind: f.kind, rel: f.rel, blob: blobs[i]! }));
 }
 
+/** A transcript fetched beside where it goes: `commit` puts it in place, `discard` throws it away. */
+export type StagedTranscript = { commit(): string[]; discard(): void };
+
+/**
+ * Fetch the transcript files (in parallel, reusing the chunks the local copy already has, and nothing at
+ * all for a file that is already identical) without touching what the harness reads. Nothing changes
+ * until `commit`, so a folder that then refuses leaves the transcript as it was.
+ */
+export async function stageTranscript(io: BlobIO, agent: AgentKind, home: string, cwd: string, files: MoveTranscriptFile[]): Promise<StagedTranscript> {
+  const staged: { dest: string; tmp: string }[] = [];
+  const discard = () => {
+    for (const s of staged) rmSync(s.tmp, { force: true });
+    for (const s of staged) rmSync(`${s.tmp}.part`, { force: true });
+  };
+  try {
+    await pool(files, 3, async (f) => {
+      const dest = transcriptDest(agent, home, cwd, f.rel);
+      const tmp = `${dest}.incoming`;
+      const have = existsSync(dest) ? { path: dest, shas: await chunkShas(dest) } : undefined;
+      if (have && have.shas.length === f.blob.chunks.length && have.shas.every((s, i) => s === f.blob.chunks[i])) return; // already here
+      staged.push({ dest, tmp });
+      await downloadFile(io, f.blob, tmp, have);
+    });
+  } catch (e) {
+    discard();
+    throw e;
+  }
+  return {
+    discard,
+    commit() {
+      const written: string[] = [];
+      for (const { dest, tmp } of staged) {
+        if (existsSync(dest)) renameSync(dest, `${dest}.before-cloud-copy`);
+        renameSync(tmp, dest);
+        written.push(dest);
+      }
+      return written;
+    },
+  };
+}
+
 /** Write the transcript where the harness will look. A different file already there is kept as `.before-cloud-copy`. */
 export async function restoreTranscript(io: BlobIO, agent: AgentKind, home: string, cwd: string, files: MoveTranscriptFile[]): Promise<string[]> {
-  const written: string[] = [];
-  for (const f of files) {
-    const dest = transcriptDest(agent, home, cwd, f.rel);
-    const tmp = `${dest}.incoming`;
-    await downloadFile(io, f.blob, tmp);
-    if (existsSync(dest)) {
-      if (sha256(readFileSync(dest)) === sha256(readFileSync(tmp))) {
-        rmSync(tmp);
-        continue;
-      }
-      renameSync(dest, `${dest}.before-cloud-copy`);
-    }
-    renameSync(tmp, dest);
-    written.push(dest);
-  }
-  return written;
+  return (await stageTranscript(io, agent, home, cwd, files)).commit();
 }
 
 /** A scratch folder for bundles; the caller removes it. */

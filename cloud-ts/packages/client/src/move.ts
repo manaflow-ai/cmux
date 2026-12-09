@@ -30,7 +30,7 @@ import {
   makeBundle,
   markSynced,
   repoRoot,
-  restoreTranscript,
+  stageTranscript,
   scratchDir,
   snapshot,
   uploadFile,
@@ -244,9 +244,18 @@ export async function bringBack(client: CloudClient, id: string, o: BringBackOpt
     let transcript: string[] = [];
     try {
       let bundle: string | null = null;
-      if (m.git.bundle) await step("download_folder", () => downloadFile(io, m.git.bundle!, (bundle = join(tmp, "in.bundle"))));
-      backupRef = (await step("apply_folder", () => applySnapshot(root, m.git, bundle, { force: o.force }))).backupRef;
-      transcript = await step("restore_transcript", () => restoreTranscript(io, m.agent, home, cwd, m.transcript));
+      // The transcript is fetched beside the folder; it replaces the local one only after the folder applied.
+      const staging = step("download_transcript", () => stageTranscript(io, m.agent, home, cwd, m.transcript));
+      staging.catch(() => {});
+      try {
+        if (m.git.bundle) await step("download_folder", () => downloadFile(io, m.git.bundle!, (bundle = join(tmp, "in.bundle"))));
+        backupRef = (await step("apply_folder", () => applySnapshot(root, m.git, bundle, { force: o.force }))).backupRef;
+        const staged = await staging;
+        transcript = await step("restore_transcript", async () => staged.commit());
+      } catch (e) {
+        (await staging.catch(() => undefined))?.discard();
+        throw e;
+      }
     } catch (e) {
       await client.call("POST", `/v1/move/chats/${chat.id}/back/abort`, { transferId: begin.transferId }).catch(() => {});
       throw e;
