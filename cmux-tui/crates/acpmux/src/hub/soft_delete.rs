@@ -91,6 +91,7 @@ impl Hub {
         }
         sessions.remove(&session.id);
         self.remove_live_session_index(&session.id);
+        self.keep_reply_to(session);
         self.deleted.lock().insert(session.id.clone(), session.meta());
         // The purge's own notice, so every list drops the row as it drops a purged one.
         let _ = self.events.send(HubEvent {

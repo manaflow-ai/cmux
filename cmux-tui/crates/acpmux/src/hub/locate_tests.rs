@@ -287,6 +287,42 @@ fn a_chat_back_from_a_hub_machine_is_the_one_its_id_names_before_that_machine_he
     assert_eq!(reply["session"]["peer"], "machine-b", "{reply}");
 }
 
+/// `reply_to.rs`: a resting session that names an answering session is listed as that session
+/// on the same machine; a bare name prefers this machine's live session over peers' namesakes.
+#[test]
+fn a_resting_tagged_row_answers_as_its_answerer_and_a_bare_name_prefers_a_live_local_one() {
+    let rows = vec![
+        json!({"sessionId": "a", "name": "boss", "status": "ready"}),
+        json!({"sessionId": "b", "name": "turn-1", "status": "idle",
+               "tags": {"session.reply_to": "boss"}}),
+        json!({"sessionId": "c", "name": "peer-b/boss", "peer": "peer-b", "status": "ready"}),
+        json!({"sessionId": "d", "name": "peer-b/turn-9", "peer": "peer-b", "status": "closed",
+               "tags": {"session.reply_to": "boss"}}),
+        json!({"sessionId": "e", "name": "turn-2", "status": "running",
+               "tags": {"session.reply_to": "boss"}}),
+        json!({"sessionId": "f", "name": "peer-a/boss", "peer": "peer-a", "status": "ready",
+               "stale": true}),
+    ];
+    let ids = |found: Vec<&Value>| -> Vec<String> {
+        found.iter().map(|r| r["sessionId"].as_str().unwrap().to_owned()).collect()
+    };
+    assert_eq!(ids(answering_rows(&rows, vec![&rows[1]], "this-mac")), ["a"]);
+    assert_eq!(ids(answering_rows(&rows, vec![&rows[3]], "this-mac")), ["c"], "same host");
+    assert_eq!(ids(answering_rows(&rows, vec![&rows[4]], "this-mac")), ["e"], "running: itself");
+    assert_eq!(ids(answering_rows(&rows, vec![&rows[0], &rows[1]], "this-mac")), ["a"]);
+    let all = vec![&rows[5], &rows[2], &rows[0]];
+    assert_eq!(ids(prefer_live_local(all.clone(), "boss")), ["a"]);
+    assert_eq!(ids(prefer_live_local(all.clone(), "peer-b/boss")), ["f", "c", "a"]);
+    // None live here: the live peer's, never a stale or unreachable one.
+    assert_eq!(ids(prefer_live_local(vec![&rows[5], &rows[2]], "boss")), ["c"]);
+    assert_eq!(ids(prefer_live_local(vec![&rows[2], &rows[5]], "boss")), ["c"]);
+    // Two live peers' namesakes stay two: the caller names the host.
+    let g = json!({"sessionId": "g", "name": "peer-c/boss", "peer": "peer-c", "status": "idle"});
+    assert_eq!(ids(prefer_live_local(vec![&rows[2], &g], "boss")), ["c", "g"]);
+    // None live anywhere: every match, as before.
+    assert_eq!(ids(prefer_live_local(vec![&rows[5], &rows[3]], "boss")), ["f", "d"]);
+}
+
 /// `_acpmux/resolve` took 0.36-0.46 s for a live chat's exact name and 1.5-7 s for a name no
 /// chat has on Lawrence's Mac (5,034 chats, 2026-12-07): it built every chat's row here before
 /// its matchers read four fields of each (the rows of the closed ones too, on a miss), and

@@ -60,7 +60,9 @@ pub(super) fn lane_parent(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Option
     let caller = conn.caller().filter(|_| !conn.is_person())?;
     // Exactly the proven session: a lookup by name or id prefix could find another session once
     // the caller is gone (one named the caller's former id).
-    hub.resolve(caller).ok().filter(|s| s.id == caller).map(|s| s.id.clone())
+    let own = hub.resolve(caller).ok().filter(|s| s.id == caller)?;
+    // A short-lived session's helpers report to its answering session (`reply_to.rs`).
+    Some(hub.answering(own).id.clone())
 }
 
 /// Whether `session/new` was started with `--report-to` (`_meta.acpmux.reportTo`): it asked to
