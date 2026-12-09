@@ -1166,6 +1166,9 @@ def _validate_catalog_type(
                 # frontend projection (OWNERSHIP-PRINCIPLES window records).
                 "types.WindowRecordSnapshot.fields.record",
                 "operations.window_record.put.params.fields.record",
+                # What changed in that record: the same opaque fields, and the
+                # entries of its lists (state/window_record_patch.rs).
+                "operations.window_record.put.params.fields.patch",
                 # Settings values are data the settings schema describes, not
                 # the catalog (plans/cmux-next/settings-react.md section 2).
                 "operations.settings.set.params.fields.value",
@@ -3515,6 +3518,12 @@ UI_FIELD_EXPRESSIONS = {
         r'\bname:\s*"customize_docs",\s*verb:\s*"docs",\s*'
         r'description:\s*"(?:\\.|[^"\\])*",\s*argument:\s*Some\(\(\s*"(surface)"'
     ),
+    # `cmux ui goto` reads the app's DEV-only `debug.update_surfaces` socket method (#77489): the app's
+    # method name, not a public resource.
+    CLI_ROOT / "app/ui_goto.rs": re.compile(r'\bdebug\.(update_surfaces)\b'),
+    # The generative UI tool's description names the page's theme CSS variables (#77010); `--cmux-surface`
+    # is a color token, not a public resource.
+    CLI_ROOT / "mcp/render_tool.rs": re.compile(r'--(cmux-surface)\b'),
 }
 
 

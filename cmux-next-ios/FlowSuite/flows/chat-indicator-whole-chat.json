@@ -1,0 +1,14 @@
+{
+  "id": "chat-indicator-whole-chat",
+  "title": "With the chat.indicator switch at length the chat's scroll indicator shows the place in the whole chat: the list keeps room for the turns it does not hold, a place far from the window shows the page of turns there, and every turn is still there in order after seeks up and down",
+  "source": ["report:aziz-2026-12-07"],
+  "kit": ["CmuxMobileAgentChatTests/AgentChatSeekTests", "CmuxMobileAgentChatTests/AgentChatSpillTests"],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatListLength.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/RowSpill.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/DevSwitches/DevSwitch+ChatIndicator.swift"
+  ]
+}
