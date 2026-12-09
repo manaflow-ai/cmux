@@ -19,10 +19,10 @@ default = []
 iroh-transport = ["cmux-tui-lib/iroh-transport"]
 windows-thin-exe = ["cmux-tui-lib/windows-thin-exe"]
 dhat-heap = ["cmux-tui-lib/dhat-heap"]
-# Bench only, never in a shipped build: mimalloc with the musl packages' options (src/bin/cmux-tui.rs)
-# in place of the system allocator on macOS, for the Mac daemon allocator A/B of
+# Bench only, never in a shipped build: the system allocator in place of mimalloc on macOS
+# (src/bin/cmux-tui.rs), for the Mac daemon allocator A/B of
 # scripts/measure/chat-size-daemon-alloc-ab.sh.
-mimalloc-mac = ["dep:mimalloc"]
+mac-malloc = []
 
 # The whole program is the `cmux_tui` library, in its own package
 # (crates/cmux-tui-lib; its sources stay in src/), so an edit to a binary or a
@@ -369,8 +369,9 @@ cmux-layout-reducer.workspace = true
 cmux-egress = { workspace = true, features = ["capture"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# The bench-only `mimalloc-mac` allocator; off unless that feature is on.
-mimalloc = { version = "0.1", default-features = false, optional = true }
+# The daemon's allocator on macOS (src/bin/cmux-tui.rs), with the musl packages' options: the
+# system allocator kept what the Mac app's agent daemon freed.
+mimalloc = { version = "0.1", default-features = false }
 # `cmux carrier dial`: the device's Noise key in the login Keychain (carrier/noise_key.rs).
 # All three are already in the graph through rustls-native-certs.
 core-foundation = "0.10"

@@ -22,18 +22,25 @@ mod identify;
 // builds, and musl's malloc keeps freed pages: on the shipped musl build at 1,000 items
 // (infinite-items-linux.sh musl=1, run 46246245739) this daemon held 631 MB PSS, 545 MB of it
 // anonymous heap, and grew 153 MB over one day of the freeing clock. A measurement build's dhat
-// allocator (`dhat-heap`, heap_profile.rs) takes its place. On macOS only with the bench-only
-// `mimalloc-mac` feature (scripts/measure/chat-size-daemon-alloc-ab.sh); the shipped Mac build keeps
-// the system allocator.
-#[cfg(all(
-    any(
-        all(target_os = "linux", target_env = "musl"),
-        all(target_os = "macos", feature = "mimalloc-mac")
-    ),
-    not(feature = "dhat-heap")
-))]
+// allocator (`dhat-heap`, heap_profile.rs) takes its place.
+#[cfg(all(target_os = "linux", target_env = "musl", not(feature = "dhat-heap")))]
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+// mimalloc on macOS too. The Mac app runs this binary as its agent daemon (`bin/acpmux` links to
+// it), and the system allocator kept what that daemon freed: after 15 hours of chat turns its
+// heap held 0.94 GB in 8.6 million blocks inside 15.8 GB of dirty pages, none of them
+// reclaimable, and the dirty pages grew with every turn while the held bytes stayed level. On
+// macOS 27 the system allocator neither reuses the room freed between kept blocks nor gives it
+// back, also not when asked (`malloc_zone_pressure_relief` returns 0), where mimalloc with the
+// options below does both. Wrapped in the sampled heap profile (acpmux's `heap_sample.rs`) as
+// the standalone acpmux binary's allocator is, so `acpmux daemon heap-dump` records in the Mac
+// app's daemon as well: off, it costs one relaxed load a call. The bench-only `mac-malloc`
+// feature keeps the system allocator (scripts/measure/chat-size-daemon-alloc-ab.sh).
+#[cfg(all(target_os = "macos", not(feature = "mac-malloc"), not(feature = "dhat-heap")))]
+#[global_allocator]
+static ALLOC: acpmux::heap_sample::Sampled<mimalloc::MiMalloc> =
+    acpmux::heap_sample::Sampled(mimalloc::MiMalloc);
 
 /// mimalloc's options for a long-lived daemon, acpmux-standalone's (RFD 0156, measured there):
 /// freed pages go back at once (`purge_delay` 0), arenas commit only what they touch, a thread heap
@@ -42,7 +49,7 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[cfg(all(
     any(
         all(target_os = "linux", target_env = "musl"),
-        all(target_os = "macos", feature = "mimalloc-mac")
+        all(target_os = "macos", not(feature = "mac-malloc"))
     ),
     not(feature = "dhat-heap")
 ))]
@@ -72,7 +79,7 @@ fn main() -> std::process::ExitCode {
     #[cfg(all(
         any(
             all(target_os = "linux", target_env = "musl"),
-            all(target_os = "macos", feature = "mimalloc-mac")
+            all(target_os = "macos", not(feature = "mac-malloc"))
         ),
         not(feature = "dhat-heap")
     ))]
