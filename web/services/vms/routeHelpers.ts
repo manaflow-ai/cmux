@@ -127,6 +127,7 @@ export async function withAuthedVmApiRoute(
   attributes: MaybeAttributes,
   failureLog: string,
   handler: (context: AuthedVmRouteContext) => Promise<Response>,
+  options: { readonly accountCleanupOnly?: boolean } = {},
 ): Promise<Response> {
   const operation = typeof attributes["cmux.vm.operation"] === "string"
     ? attributes["cmux.vm.operation"]
@@ -194,10 +195,12 @@ export async function withAuthedVmApiRoute(
         let user: AuthedUser | null = preauthenticated;
         if (!user) {
           try {
-            user = await verifyRequest(request, {
-              requestedTeamId: requestedVmTeamIdFromRequest(request),
-              requireFreshTeamMembership: true,
-            });
+            user = await verifyRequest(request, options.accountCleanupOnly
+              ? { accountCleanupOnly: true }
+              : {
+                requestedTeamId: requestedVmTeamIdFromRequest(request),
+                requireFreshTeamMembership: true,
+              });
           } catch (error) {
             return finalize(authProviderErrorResponse(error, `${route}.auth`));
           }

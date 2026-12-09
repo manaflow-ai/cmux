@@ -121,6 +121,8 @@ type VerifyRequestOptions = {
    * partial one would later deny a team the user really belongs to.
    */
   readonly forceCompleteTeamList?: boolean;
+  /** Authenticate user-owned cleanup without resolving or caching team access. */
+  readonly accountCleanupOnly?: boolean;
   /** Recheck every membership and ignore stale team selection. */
   readonly requireFreshTeamMembership?: boolean;
 };
@@ -173,8 +175,10 @@ function nativeAuthCacheKey(
 }
 
 function reusableNativeAuthCacheKey(tokens: NativeStackTokens, options: VerifyRequestOptions): string | null {
-  return options.subrouterAuthorizationSignal === undefined && !options.requireFreshTeamMembership
-    ? nativeAuthCacheKey(tokens, options) : null;
+  if (options.accountCleanupOnly || options.requireFreshTeamMembership || options.subrouterAuthorizationSignal) {
+    return null;
+  }
+  return nativeAuthCacheKey(tokens, options);
 }
 
 function nativeAuthTokenFingerprint(tokens: NativeStackTokens): string {
@@ -847,6 +851,9 @@ async function resolveStackTeamMembership(
   user: StackUserLike,
   options: VerifyRequestOptions,
 ): Promise<{ selectedTeam: BillingTeamLike | null; listedTeams: BillingTeamLike[]; completeTeamList: boolean }> {
+  if (options.accountCleanupOnly) {
+    return { selectedTeam: null, listedTeams: [], completeTeamList: false };
+  }
   const selectedTeam = billingTeamFromUnknown(user.selectedTeam);
   if (options.requireFreshTeamMembership) {
     // An empty list here must mean "no teams", never "could not list".

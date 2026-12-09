@@ -317,14 +317,17 @@ describe("VM REST auth", () => {
     expect(revokeUserVmAccess).not.toHaveBeenCalled();
   });
 
-  test("revokes only the authenticated account's endpoint leases", async () => {
+  test("revokes only the authenticated account's endpoint leases without listing teams", async () => {
+    const listTeams = mock(async () => {
+      throw new Error("Stack team listing unavailable");
+    });
     (getUser as unknown as { mockResolvedValue(value: unknown): void }).mockResolvedValue({
       id: "user-signout",
       displayName: "Signout User",
       primaryEmail: "signout@example.com",
       selectedTeam: null,
       clientReadOnlyMetadata: {},
-      listTeams: async () => [],
+      listTeams,
     });
     (runVmWorkflow as unknown as { mockImplementation(next: () => Promise<unknown>): void }).mockImplementation(
       async () => ({ revoked: 2, cleanupFailures: 0 }),
@@ -343,6 +346,7 @@ describe("VM REST auth", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ ok: true, revoked: 2 });
     expect(revokeUserVmAccess).toHaveBeenCalledWith({ userId: "user-signout" });
+    expect(listTeams).not.toHaveBeenCalled();
   });
 
   test("rejects unauthenticated provisioning before reaching Postgres or providers", async () => {
