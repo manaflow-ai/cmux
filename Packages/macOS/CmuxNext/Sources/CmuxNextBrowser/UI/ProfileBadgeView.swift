@@ -165,11 +165,10 @@ extension BrowserProfileBadge {
         )
     }
 
-    /// The profile menu's header row for a tab with this profile: its name and menu-grid avatar.
-    /// Regular profiles omit cascade-resolution jargon subtitles; incognito keeps its ephemeral-data note.
+    /// The profile menu's header row for a tab with this profile: its name, why the tab has it (`source`; for an
+    /// incognito tab, when its data goes) and its menu-grid avatar.
     @MainActor public func menuHeader(_ source: BrowserProfileCascade.Source, scope: ThemeScope = .app) -> (title: String, subtitle: String?, image: NSImage?) {
-        _ = source
-        return (name, isIncognito ? BrowserProfileStrings.incognitoReason : nil, avatarImage(side: MenuMetrics.iconSize, scope: scope))
+        (name, isIncognito ? BrowserProfileStrings.incognitoReason : BrowserProfileStrings.reason(source), avatarImage(side: MenuMetrics.iconSize, scope: scope))
     }
 }
 

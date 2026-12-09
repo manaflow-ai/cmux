@@ -117,7 +117,7 @@ enum BrowserProfileHandlers {
     @MainActor
     private static func presentCreateDialog(invocation: ActionInvocation, context: AppActionContext) {
         let services = context.services, profiles = services.browserProfiles
-        guard profiles.createDialog == nil else { return }
+        if let open = profiles.createDialog { open.window?.makeKeyAndOrderFront(nil); return } // one dialog at a time
         let defaults = profiles.newProfileDefaults(name: nil, color: nil)
         let host = services.windows.active?.window.map(WindowOverlayHost.host(for:)) ?? WindowOverlayHost.appHost()
         profiles.createDialog = BrowserProfileCreateCard.present(
@@ -126,8 +126,8 @@ enum BrowserProfileHandlers {
             onPickMoreIcons: { [weak services] card, anchorView, currentIcon in
                 guard let services else { return }
                 let anchor = IconPickerService.Anchor(view: anchorView, rect: anchorView.bounds)
-                services.iconPicker.pick(current: currentIcon, target: "browserProfile:new", at: anchor, assets: IconAssetStore.owner(services.machines.local)) { [weak card] res in
-                    guard let card, card.window != nil else { return }
+                services.iconPicker.pick(current: currentIcon, target: "browserProfile:new", at: anchor, assets: IconAssetStore.owner(services.machines.local)) { [weak card, weak services] res in
+                    guard let card, card.window != nil, services?.browserProfiles.createDialog === card else { return } // not a dismissed, fading dialog
                     if case .set(let icon) = res { card.applyPickedIcon(icon) } else if case .clear = res { card.applyPickedIcon(nil) }
                     card.window?.makeKey()
                 }
