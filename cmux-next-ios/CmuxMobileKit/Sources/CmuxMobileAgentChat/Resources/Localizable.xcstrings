@@ -5120,6 +5120,270 @@
         }
       }
     },
+    "mobile.agentChat.refused.chiefUnconfirmedOn %@": {
+      "comment": "Agent chat: why Chief on the Mac refused this iPhone's chat. cmux on the Mac could not confirm this iPhone's access (its agent service did not answer in time, or has no record of the setting); opening cmux on the Mac lets it confirm. Not retried by itself. %@ is the Mac's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يتمكن cmux على %@ من تأكيد وصول هذا الـ iPhone. افتح cmux على الـ Mac، ثم حاول مرة أخرى."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux na %@ nije mogao potvrditi pristup ovog iPhonea. Otvorite cmux na Macu, pa pokušajte ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux på %@ kunne ikke bekræfte denne iPhones adgang. Åbn cmux på Mac'en, og prøv så igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux auf %@ konnte den Zugriff dieses iPhones nicht bestätigen. Öffne cmux auf dem Mac und versuche es dann noch einmal."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux on %@ couldn't confirm this iPhone's access. Open cmux on the Mac, then try again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux en %@ no pudo confirmar el acceso de este iPhone. Abre cmux en el Mac y vuelve a intentarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux sur %@ n’a pas pu confirmer l’accès de cet iPhone. Ouvrez cmux sur le Mac, puis réessayez."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux su %@ non è riuscito a confermare l’accesso di questo iPhone. Apri cmux sul Mac, poi riprova."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ の cmux はこの iPhone のアクセスを確認できませんでした。Mac で cmux を開いてから、もう一度お試しください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux នៅលើ %@ មិនអាចបញ្ជាក់សិទ្ធិចូលរបស់ iPhone នេះបានទេ។ សូមបើក cmux នៅលើ Mac រួចព្យាយាមម្ដងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@의 cmux가 이 iPhone의 접근 권한을 확인하지 못했습니다. Mac에서 cmux를 연 다음 다시 시도하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux på %@ kunne ikke bekrefte tilgangen til denne iPhonen. Åpne cmux på Macen, og prøv deretter igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux na %@ nie mógł potwierdzić dostępu tego iPhone’a. Otwórz cmux na Macu, a potem spróbuj ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O cmux em %@ não conseguiu confirmar o acesso deste iPhone. Abra o cmux no Mac e tente novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux на %@ не смог подтвердить доступ этого iPhone. Откройте cmux на Mac, затем попробуйте ещё раз."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux บน %@ ยืนยันการเข้าถึงของ iPhone เครื่องนี้ไม่ได้ เปิด cmux บน Mac แล้วลองอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ üzerindeki cmux bu iPhone'un erişimini doğrulayamadı. Mac'te cmux'u açın, ardından tekrar deneyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux на %@ не зміг підтвердити доступ цього iPhone. Відкрийте cmux на Mac, а потім спробуйте ще раз."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux trên %@ không thể xác nhận quyền truy cập của iPhone này. Hãy mở cmux trên máy Mac, rồi thử lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 上的 cmux 无法确认这台 iPhone 的访问权限。请在 Mac 上打开 cmux，然后再试一次。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 上的 cmux 無法確認這部 iPhone 的存取權限。請在 Mac 上打開 cmux，然後再試一次。"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.refused.chiefUnconfirmed": {
+      "comment": "Agent chat: why Chief on the Mac refused this iPhone's chat, when the phone knows no name for the Mac. cmux on the Mac could not confirm this iPhone's access (its agent service did not answer in time, or has no record of the setting); opening cmux on the Mac lets it confirm. Not retried by itself.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يتمكن cmux على الـ Mac من تأكيد وصول هذا الـ iPhone. افتح cmux على الـ Mac، ثم حاول مرة أخرى."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux na Macu nije mogao potvrditi pristup ovog iPhonea. Otvorite cmux na Macu, pa pokušajte ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux på Mac'en kunne ikke bekræfte denne iPhones adgang. Åbn cmux på Mac'en, og prøv så igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux auf dem Mac konnte den Zugriff dieses iPhones nicht bestätigen. Öffne cmux auf dem Mac und versuche es dann noch einmal."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux on the Mac couldn't confirm this iPhone's access. Open cmux on the Mac, then try again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux en el Mac no pudo confirmar el acceso de este iPhone. Abre cmux en el Mac y vuelve a intentarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux sur le Mac n’a pas pu confirmer l’accès de cet iPhone. Ouvrez cmux sur le Mac, puis réessayez."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux sul Mac non è riuscito a confermare l’accesso di questo iPhone. Apri cmux sul Mac, poi riprova."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac の cmux はこの iPhone のアクセスを確認できませんでした。Mac で cmux を開いてから、もう一度お試しください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux នៅលើ Mac មិនអាចបញ្ជាក់សិទ្ធិចូលរបស់ iPhone នេះបានទេ។ សូមបើក cmux នៅលើ Mac រួចព្យាយាមម្ដងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac의 cmux가 이 iPhone의 접근 권한을 확인하지 못했습니다. Mac에서 cmux를 연 다음 다시 시도하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux på Macen kunne ikke bekrefte tilgangen til denne iPhonen. Åpne cmux på Macen, og prøv deretter igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux na Macu nie mógł potwierdzić dostępu tego iPhone’a. Otwórz cmux na Macu, a potem spróbuj ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O cmux no Mac não conseguiu confirmar o acesso deste iPhone. Abra o cmux no Mac e tente novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux на Mac не смог подтвердить доступ этого iPhone. Откройте cmux на Mac, затем попробуйте ещё раз."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux บน Mac ยืนยันการเข้าถึงของ iPhone เครื่องนี้ไม่ได้ เปิด cmux บน Mac แล้วลองอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac'teki cmux bu iPhone'un erişimini doğrulayamadı. Mac'te cmux'u açın, ardından tekrar deneyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux на Mac не зміг підтвердити доступ цього iPhone. Відкрийте cmux на Mac, а потім спробуйте ще раз."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux trên máy Mac không thể xác nhận quyền truy cập của iPhone này. Hãy mở cmux trên máy Mac, rồi thử lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 上的 cmux 无法确认这台 iPhone 的访问权限。请在 Mac 上打开 cmux，然后再试一次。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 上的 cmux 無法確認這部 iPhone 的存取權限。請在 Mac 上打開 cmux，然後再試一次。"
+          }
+        }
+      }
+    },
     "mobile.agentChat.tool.image": {
       "extractionState": "manual",
       "localizations": {

@@ -9,7 +9,8 @@ import Testing
 /// from the Mac (`device.revoked`), its daemon is older than the phone's lane (`daemon.outdated`),
 /// its cmux is finishing an update (`acpmux.outdated`, `daemon.updating`), or Chief's lane there
 /// takes this iPhone's chats only with Full access on (`chief.separate_agent_service`,
-/// `chief.owner_outdated`). Each request then
+/// `chief.owner_outdated`) or could not confirm this iPhone's access (`chief.access_unconfirmed`).
+/// Each request then
 /// comes back refused, the Mac's English
 /// in `error.message` and the reason in `error.data.reason`. Every place the phone says such a
 /// refusal (a message that came back, a chat's status, details and hand-off, the Chats list and
@@ -25,6 +26,7 @@ import Testing
         ("chief.separate_agent_service",
          "Chief on this Mac runs on a separate agent service and takes this phone's agent chats only while its Full access is on"),
         ("chief.owner_outdated", "an older cmux runs Chief on this Mac and takes this phone's agent chats only while its Full access is on"),
+        ("chief.access_unconfirmed", "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac, then try again"),
     ]
 
     /// The Mac's acpmux: it lists and attaches the chat `s1`, lists Claude, and refuses each

@@ -8,7 +8,9 @@ import Testing
 /// Chief's lane on the Mac refuses this iPhone's agent verbs while its Full access is off there
 /// (T45, fourth review): Chief on that Mac runs on a separate agent service
 /// (`chief.separate_agent_service`), or an older cmux runs Chief there (`chief.owner_outdated`).
-/// Neither passes by itself, so neither is asked again; each says the phone's own sentence, naming
+/// Or the Mac could not confirm this iPhone's access at all (`chief.access_unconfirmed`: the app's
+/// agent service silent or absent, or a record without the setting). None passes by itself, so
+/// none is asked again; each says the phone's own sentence, naming
 /// the Mac when the phone knows its name, wherever a refusal shows, never the Mac's English. A
 /// `device.revoked` or `device.pending` from that lane keeps its own handling.
 @MainActor
@@ -24,6 +26,10 @@ import Testing
          "an older cmux runs Chief on this Mac and takes this phone's agent chats only while its Full access is on",
          "An older cmux runs Chief on Studio Mac, so it takes this iPhone's chats only while Full access is on.",
          "An older cmux runs Chief on the Mac, so it takes this iPhone's chats only while Full access is on."),
+        ("chief.access_unconfirmed",
+         "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac, then try again",
+         "cmux on Studio Mac couldn't confirm this iPhone's access. Open cmux on the Mac, then try again.",
+         "cmux on the Mac couldn't confirm this iPhone's access. Open cmux on the Mac, then try again."),
     ]
 
     /// The mobile host's answer to `agent-session-start` refused with `reason` (its `not_trusted`,
@@ -49,6 +55,9 @@ import Testing
         #expect(AgentStartCopy.chiefSeparate(nil) == Self.refusals[0].unnamed)
         #expect(AgentStartCopy.chiefOwnerOutdated("Studio Mac") == Self.refusals[1].named)
         #expect(AgentStartCopy.chiefOwnerOutdated(nil) == Self.refusals[1].unnamed)
+        #expect(AgentStartCopy.chiefUnconfirmed("Studio Mac") == Self.refusals[2].named)
+        #expect(AgentStartCopy.chiefUnconfirmed(nil) == Self.refusals[2].unnamed)
+        #expect(AgentStartCopy.chiefUnconfirmed("") == Self.refusals[2].unnamed)
     }
 
     /// A tab's chat start Chief's lane refuses is asked once, with no quiet pause (nothing passes
