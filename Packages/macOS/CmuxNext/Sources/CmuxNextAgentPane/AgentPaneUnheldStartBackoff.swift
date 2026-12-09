@@ -23,7 +23,7 @@ struct AgentPaneUnheldStartBackoff: Equatable {
     private(set) var until: ContinuousClock.Instant?
 
     /// The window after the `count`th logged refusal.
-    static func wait(after count: Int) -> Duration {
+    static func window(after count: Int) -> Duration {
         guard count > 0 else { return .zero }
         let doubled = firstWait * (1 << min(count - 1, 16))
         return min(doubled, longestWait)
@@ -45,7 +45,7 @@ struct AgentPaneUnheldStartBackoff: Equatable {
     /// A logged no-folder refusal: the next window begins. Returns how many went unlogged before it.
     mutating func refused(now: ContinuousClock.Instant) -> Int {
         logged += 1
-        until = now + Self.wait(after: logged)
+        until = now + Self.window(after: logged)
         defer { unlogged = 0 }
         return unlogged
     }

@@ -8,11 +8,11 @@ struct AgentPaneUnheldStartBackoffTests {
     private let start = ContinuousClock.now
 
     @Test func theWindowDoublesFromTwoSecondsToFiveMinutes() {
-        #expect(AgentPaneUnheldStartBackoff.wait(after: 1) == .seconds(2))
-        #expect(AgentPaneUnheldStartBackoff.wait(after: 2) == .seconds(4))
-        #expect(AgentPaneUnheldStartBackoff.wait(after: 8) == .seconds(256))
-        #expect(AgentPaneUnheldStartBackoff.wait(after: 9) == .seconds(300))
-        #expect(AgentPaneUnheldStartBackoff.wait(after: 500) == .seconds(300))
+        #expect(AgentPaneUnheldStartBackoff.window(after: 1) == .seconds(2))
+        #expect(AgentPaneUnheldStartBackoff.window(after: 2) == .seconds(4))
+        #expect(AgentPaneUnheldStartBackoff.window(after: 8) == .seconds(256))
+        #expect(AgentPaneUnheldStartBackoff.window(after: 9) == .seconds(300))
+        #expect(AgentPaneUnheldStartBackoff.window(after: 500) == .seconds(300))
     }
 
     /// The page asking every ten seconds for an hour (as one pane did since 12-05): 360 refusals,
