@@ -56,11 +56,20 @@ package final class MachineLinks {
 
     // MARK: Which computer
 
-    /// The computer of the program in tab `tab`: a remote-terminal tab's terminal runs on its own session's machine
-    /// (nil while that machine is not connected); any other tab (a terminal, a chat) on the tree that holds it.
+    /// The computer of the program in tab `tab`: a remote-object tab (a remote terminal, or a chat whose conversation runs
+    /// on another session, beside This Mac's terminals in a mixed workspace) runs on its own session's machine (nil while
+    /// that machine is not connected); any other tab (a terminal, a chat) on the tree that holds it.
     package func daemon(ofProgramIn tab: TabModel) -> DaemonService? {
-        guard tab.kind == .remoteTerminal, let session = tab.remote?.sessionID else { return localhost.machines.daemon(forTab: tab) }
+        guard let session = remoteSession(of: tab) else { return localhost.machines.daemon(forTab: tab) }
         return localhost.machines.daemons.first { $0.connection != nil && $0.identity?.sessionID?.lowercased() == session }
+    }
+
+    /// The session tab `tab`'s program runs on when that is not the tree holding the tab: a remote terminal's, or a chat
+    /// reference's (`RemoteObjectKind.conversation`, as `RemoteTerminalService.origin` reads it); nil for any other tab.
+    private func remoteSession(of tab: TabModel) -> String? {
+        guard let ref = tab.remote, tab.kind == .remoteTerminal || ref.kind == .conversation else { return nil }
+        if tab.kind != .remoteTerminal, ref.sessionID == localhost.machines.daemon(forTab: tab).identity?.sessionID?.lowercased() { return nil }
+        return ref.sessionID
     }
 
     /// The machine id whose localhost browser tab `tab` reaches: its binding's, else its tree's ("" for an approval
@@ -126,7 +135,7 @@ package final class MachineLinks {
     /// browser or an app of this Mac. Nil for every other link.
     package func remoteLoopback(_ url: URL, sourceTab: String?) -> URL? {
         guard let source = sourceTab.flatMap(localhost.tab(id:)) else { return nil }
-        guard source.kind == .remoteTerminal || daemon(ofProgramIn: source)?.isLocal == false else { return nil }
+        guard remoteSession(of: source) != nil || daemon(ofProgramIn: source)?.isLocal == false else { return nil }
         let url = LoopbackHost.normalizedRemoteClickURL(url)
         return LoopbackHost(url: url)?.isLoopback == true ? url : nil
     }

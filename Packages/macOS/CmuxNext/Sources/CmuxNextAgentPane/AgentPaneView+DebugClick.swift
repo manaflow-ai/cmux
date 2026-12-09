@@ -187,5 +187,22 @@ extension AgentPaneView {
         let local = NSPoint(x: x * zoom, y: content.isFlipped ? y * zoom : content.bounds.height - y * zoom)
         return window.convertPoint(toScreen: content.convert(local, to: nil))
     }
+
+    /// The host's half of a person's click at `x`,`y` (CSS pixels) on the chat's Chromium page: a native mouse down in the
+    /// visible page window under the point that ``chromiumAgentPane(under:in:)`` names this chat's (else `fallback`),
+    /// judged as the gesture monitor judges a real one (``judge(_:eventWindow:)``). The topmost page window at the pane's
+    /// center may be another page there (a parked or outgoing one), whose press the monitor ignores, and a link click then
+    /// had no gesture to open with. Nil when the press left its gesture, else why not.
+    public func debugJudgeChromiumPress(x: Double, y: Double, fallback: () -> NSWindow?) -> String? {
+        guard let window, let screen = debugChromiumScreenPoint(x: x, y: y) else { return "no Chromium page point" }
+        let own = (window.childWindows ?? []).last { $0.isVisible && $0.frame.contains(screen) && Self.chromiumAgentPane(under: $0, in: window) === self }
+        guard let page = own ?? fallback() else { return "no page window" }
+        guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: page.convertPoint(fromScreen: screen), modifierFlags: [],
+                                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: page.windowNumber,
+                                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return "no event" }
+        judge(down, eventWindow: page)
+        if model.transport.gestures.debugState.ageSeconds.map({ $0 < 1 }) == true { return nil } // this press's gesture, not an older one
+        return own == nil ? "not judged: no page window under the point is this chat's" : "not judged by the chat's page window"
+    }
 }
 #endif

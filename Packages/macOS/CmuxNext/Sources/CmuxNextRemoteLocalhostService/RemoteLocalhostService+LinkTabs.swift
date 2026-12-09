@@ -55,12 +55,12 @@ extension RemoteLocalhostService {
     // MARK: Workspaces of several computers
 
     /// Whether the workspace of `holder`'s tree that holds tab `id` shows programs or pages of a computer other than
-    /// `holder`'s: a remote terminal of another session, or a browser tab bound elsewhere.
+    /// `holder`'s: a remote terminal or chat of another session, or a browser tab bound elsewhere.
     package func isMixed(holder: DaemonService, tab id: String) -> Bool {
         guard let tabs = holder.store.tabs(inWorkspaceHolding: id) else { return false }
         let own = holder.identity?.sessionID?.lowercased()
         return tabs.contains { tab in
-            if tab.kind == .remoteTerminal { return tab.remote?.sessionID != own }
+            if tab.kind == .remoteTerminal || tab.remote?.kind == .conversation { return tab.remote?.sessionID != own }
             return tab.kind == .browser && boundTabs[tab.id]?.machine.map { $0 != holder.machineID } == true
         }
     }

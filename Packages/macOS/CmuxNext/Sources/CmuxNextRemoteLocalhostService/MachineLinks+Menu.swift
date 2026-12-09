@@ -65,7 +65,7 @@ extension MachineLinks {
         let holder = localhost.machines.daemon(forTab: tab)
         var ids = [localhost.machines.local.machineID, holder.machineID]
         for other in holder.store.tabs(inWorkspaceHolding: tab.id) ?? [] {
-            if other.kind == .remoteTerminal, let daemon = daemon(ofProgramIn: other) { ids.append(daemon.machineID) }
+            if other.kind == .remoteTerminal || other.remote?.kind == .conversation, let daemon = daemon(ofProgramIn: other) { ids.append(daemon.machineID) }
             if other.kind == .browser, let bound = localhost.boundTabs[other.id]?.machine,
                !bound.hasPrefix(RemoteLocalhostService.proxyMachinePrefix) { ids.append(bound) }
         }
