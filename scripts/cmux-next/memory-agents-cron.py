@@ -174,6 +174,9 @@ def idle_window_refusal(s: dict) -> str | None:
         return "not a goal window"
     if s.get("workspaces") != IDLE_GOAL_LABELS[label]:
         return f"{s.get('workspaces')} workspaces, not {IDLE_GOAL_LABELS[label]}"
+    for field in ("pane_failures", "gpu", "disk_write_unmeasured_pids", "processes"):
+        if field not in s:  # not recorded is unknown, not a failed check: the bench, not the app, is what to fix
+            return f"unknown: the sample has no {field}"
     if s.get("pane_failures") != 0:
         return f"pane_failures {s.get('pane_failures')!r}"
     if gpu_pct(s.get("gpu") or {}) is None:
@@ -223,7 +226,7 @@ def unscored_why(report: dict) -> str | None:
     whys = []
     for label in IDLE_GOAL_LABELS:
         s = windows.get(label)
-        refusal = idle_window_refusal(s) if s else "no full settled sample"
+        refusal = idle_window_refusal(s) if s else "unknown: no full settled sample"
         whys.append(f"{label}: {refusal or 'ok'}")
     return "; ".join(whys)
 

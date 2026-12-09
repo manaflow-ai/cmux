@@ -573,9 +573,13 @@ class IdleGpuDiskTests(unittest.TestCase):
                 self.assertTrue(names.isdisjoint({cron.GPU_ROW, cron.DISK_ROW, cron.IDLE_COVERAGE_ROW}))
 
     def test_an_unscored_run_says_which_check_refused_it(self):
-        # Step 6de5e715 (2026-12-09) measured both settled windows and wrote no goal row, with no line saying why.
-        expect = {"settled-11": "settled-11: no full settled sample", "pane": "settled-11: no full settled sample",
-                  "gpu": "no GPU reading", "disk": "no disk_write_bytes for ", "pid": "unmeasured for pids [999]",
+        # Step 6de5e715 (2026-12-09) measured both settled windows and wrote no goal row, with no line saying why. A
+        # field the sample never recorded reads "unknown", not as a failed check: the fix is the bench, not the app.
+        expect = {"settled-11": "settled-11: unknown: no full settled sample",
+                  "pane": "settled-11: unknown: no full settled sample", "gpu": "unknown: the sample has no gpu",
+                  "gpu_empty": "settled-11: no GPU reading",
+                  "pid_field": "unknown: the sample has no disk_write_unmeasured_pids",
+                  "disk": "no disk_write_bytes for ", "pid": "unmeasured for pids [999]",
                   "baseline": "no GPU baseline"}
         for missing, why in expect.items():
             with self.subTest(missing=missing):
@@ -587,6 +591,10 @@ class IdleGpuDiskTests(unittest.TestCase):
                     full["pane_failures"] = 1
                 if missing == "gpu":
                     del full["gpu"]
+                if missing == "gpu_empty":
+                    full["gpu"] = {}
+                if missing == "pid_field":
+                    full.pop("disk_write_unmeasured_pids", None)
                 if missing == "disk":
                     del full["processes"][0]["disk_write_bytes"]
                 if missing == "pid":
