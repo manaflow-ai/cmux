@@ -13,3 +13,11 @@ extension AgentPaneView {
     /// The theme this page draws in where it is now.
     @MainActor public var pageThemeKey: String? { Self.themeKey(in: self, surface: surfaceKind) }
 }
+
+extension AgentPaneNewTabFrame {
+    /// The New Tab cover for `host` in `host`'s theme only: one taken in another workspace's colors drew the page
+    /// unthemed for a moment (Leo, 2026-12-09: "opening new tab under load i see unthemed empty compoer").
+    @MainActor public func cover(in host: NSView, size: CGSize, appearance: NSAppearance.Name?, screen: AgentPaneNewTab? = nil) -> AgentPagePicture? {
+        cover(size: size, appearance: appearance, screen: screen, theme: AgentPaneView.themeKey(in: host, surface: .newTabPage))
+    }
+}
