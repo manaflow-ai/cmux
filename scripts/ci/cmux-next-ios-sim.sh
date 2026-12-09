@@ -1032,12 +1032,30 @@ sim_create() {
 }
 sim_create_once() {
   local name=$1 type=$2 rt=$3 set=${4:-}
+  local err out
   if [[ -n "${CMUX_CI_SIM_CREATE:-}" && -x "${CMUX_CI_SIM_CREATE}" ]]; then
     "${CMUX_CI_SIM_CREATE}" "$name" "$type" "$rt" ${set:+"$set"}
-  elif [[ -n "$set" ]]; then
-    xcrun simctl --set "$set" create "$name" "$type" "$rt"
   else
-    xcrun simctl create "$name" "$type" "$rt"
+    # CoreSimulatorService can keep a runtime in simctl's available list after its path has gone
+    # stale ("runtime path not found"). Retry once after restarting this user's service, only when
+    # no simulator process of this user is running (moved from cmux#76813).
+    err="$(mktemp "${TMPDIR:-/tmp}/sim-create.XXXXXX")"
+    if out="$(xcrun simctl ${set:+--set "$set"} create "$name" "$type" "$rt" 2>"$err")"; then
+      cat "$err" >&2
+      rm -f "$err"
+      printf '%s\n' "$out"
+      return 0
+    fi
+    cat "$err" >&2
+    if ! grep -q "runtime path not found" "$err" || pgrep -u "$(id -u)" -x launchd_sim >/dev/null; then
+      rm -f "$err"
+      return 1
+    fi
+    rm -f "$err"
+    ( trap '' PIPE; echo "cmux-next-ios-sim: runtime path not found with no simulator running; restarting this user's CoreSimulatorService and retrying" >&2 ) || true
+    launchctl kill SIGTERM "user/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService" || true
+    sleep 2
+    xcrun simctl ${set:+--set "$set"} create "$name" "$type" "$rt"
   fi
 }
 # sim_delete_named NAME [SET]: deletes every device named exactly NAME in SET (default set without one).

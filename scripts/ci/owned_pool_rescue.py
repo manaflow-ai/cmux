@@ -91,7 +91,7 @@ moved again. The sweeper stops after attempt 2 and cannot issue a redundant
 attempt 4.
 
 Dispatch runs (DISPATCH_WORKFLOW_PATHS) are watched the same way; see below
-for the iOS and Iroh release gate workflows. A stuck dispatch run that
+for the iOS workflows. A stuck dispatch run that
 finished some other way (a newer dispatch in its concurrency group cancelled
 it) is not re-run, since that would cancel the newer one. Its watch lasts
 E2E_WATCH_LIMIT_SECONDS, since its test job queues only after a sibling wait
@@ -109,7 +109,7 @@ the older commit behind it in main's CI concurrency group. A refused job's
 failed jobs are re-run whether or not main moved, so a fleet refusal never
 leaves main's run red.
 
-Dispatches of test-ios.yml and ios-screenshots.yml are watched exactly like an
+Dispatches of test-ios.yml and cmux-next-ios-kit.yml are watched exactly like an
 E2E run (DISPATCH_WORKFLOW_PATHS). Their `runner` job runs ios_runner_pool.py,
 which may put the iOS jobs on an owned pool with the glaeda-ios-sim capability
 label, and uploads the same marker; from attempt 2 on every macOS job takes
@@ -121,11 +121,13 @@ alone) is an owned job here too (job_pool()): queued past the budget, held in
 its runner's setup for CPU units past SETUP_WAIT_SECONDS, or refused, it is
 moved to retry_runs_on like a job on the pool label.
 
-Dispatches of iroh-release-gate.yml are watched the same way. Its `runner`
-job runs e2e_runner_pool.py for the Tailscale version-skew job alone, and
-only takes an owned pool with a machine free now (no queue rounds), so that
-job rarely waits. The re-run of failed and cancelled jobs puts everything on
-Blacksmith.
+Runs of ios-screenshots.yml, iroh-release-gate.yml and cmux-next-dev-daily.yml
+are not watched (CONTROLLER_GRANT_WORKFLOW_PATHS): their Mac jobs take a CI
+controller grant (mac_grants.py's `cmux-mac`, or the per-run
+`cmux-<run>-<attempt>-mac`), and none has a `runner` picker job or uploads a
+marker any more (cmux#75690). The controller hands each job a one-job runner and
+its label bound re-runs a job no Mac took, so that is the rescue for them; a
+watch here would only wait for a picker that never runs.
 
 Side-lane workflows (SIDE_WORKFLOW_PATHS) have no picker. On attempt 1 of a
 trusted run (a same-repository pull request, or a push, schedule or
@@ -257,13 +259,21 @@ IOS_TEST_WORKFLOW_PATH = ".github/workflows/test-ios.yml"
 IOS_SCREENSHOTS_WORKFLOW_PATH = ".github/workflows/ios-screenshots.yml"
 IOS_KIT_WORKFLOW_PATH = ".github/workflows/cmux-next-ios-kit.yml"
 IROH_RELEASE_GATE_WORKFLOW_PATH = ".github/workflows/iroh-release-gate.yml"
-# The DEV publisher's runner job offers its secret-free verify job to an owned
-# Mac while one is free, then leaves the workflow's Blacksmith fallback.
+# The DEV publisher: its verify job takes a controller grant (`cmux-mac`).
 CMUX_NEXT_DEV_DAILY_WORKFLOW_PATH = ".github/workflows/cmux-next-dev-daily.yml"
-# workflow_dispatch runs watched as dispatch runs: each has a `runner` job that
-# picks the pool and uploads the marker.
-DISPATCH_WORKFLOW_PATHS = (IOS_TEST_WORKFLOW_PATH, IOS_SCREENSHOTS_WORKFLOW_PATH, IROH_RELEASE_GATE_WORKFLOW_PATH,
-                           CMUX_NEXT_DEV_DAILY_WORKFLOW_PATH, IOS_KIT_WORKFLOW_PATH)
+# workflow_dispatch runs watched as dispatch runs: each has a `runner` job
+# (E2E_PICKER_JOB) that picks the pool and uploads the marker.
+DISPATCH_WORKFLOW_PATHS = (IOS_TEST_WORKFLOW_PATH, IOS_KIT_WORKFLOW_PATH)
+# Workflows whose Mac jobs take a CI controller grant instead of a picker's pool
+# (mac_grants.py: `cmux-mac`, or the per-run `cmux-<run>-<attempt>-mac`). cmux#75690
+# moved ios-screenshots.yml there and removed its `runner` job; the DEV daily's and
+# the Iroh release gate's went the same way. No picker runs and no marker is
+# uploaded, so the controller rescues them: it gives each job a one-job runner and
+# its label bound re-runs a job no Mac took. target_from_event() leaves them to it.
+# tests/test_ci_workflow_run_sources.py derives both lists' membership from each
+# workflow's jobs (a marker-uploading `runner` job, or a grant label in runs-on).
+CONTROLLER_GRANT_WORKFLOW_PATHS = (IOS_SCREENSHOTS_WORKFLOW_PATH, IROH_RELEASE_GATE_WORKFLOW_PATH,
+                                   CMUX_NEXT_DEV_DAILY_WORKFLOW_PATH)
 # Workflows whose picker may queue a run's jobs on an owned pool within
 # CI_PR_POOL_QUEUE_ROUNDS (ios_runner_pool.py reads it since run 36136190497).
 QUEUEING_WORKFLOW_PATHS = (CI_WORKFLOW_PATH, IOS_TEST_WORKFLOW_PATH)
@@ -1134,12 +1144,20 @@ def never_fails_over(path: str, event: str | None) -> bool:
     return not event or event in {"delivery", "repository_dispatch", "workflow_run", "workflow_call"}
 
 
+def controller_grant_reason(path: str) -> str:
+    """Why a run of a CONTROLLER_GRANT_WORKFLOW_PATHS workflow is not watched here."""
+    return (f"{path} takes a CI controller grant, not a pool picker: it has no `{E2E_PICKER_JOB}` job and "
+            "uploads no marker, and the controller's label bound re-runs a job no Mac took")
+
+
 def target_from_event(event: Mapping[str, Any], repository: str) -> Target | str:
     """The CI, E2E, iOS or nightly run to watch, or why this event is not one."""
     run = event.get("workflow_run") or {}
     path = run.get("path")
     if path == NIGHTLY_WORKFLOW_PATH:
         return nightly_target(run, repository)
+    if path in CONTROLLER_GRANT_WORKFLOW_PATHS:
+        return controller_grant_reason(path)
     side = path in SIDE_WORKFLOW_PATHS
     if path != CI_WORKFLOW_PATH and path not in DISPATCH_WORKFLOW_PATHS and not side:
         return (f"started by {path or 'an unknown workflow'}, not {CI_WORKFLOW_PATH}, {NIGHTLY_WORKFLOW_PATH}, "

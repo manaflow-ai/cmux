@@ -20,9 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/nightly_next_delta_check.py"
 UPLOAD = ROOT / "scripts/ci/nightly-steps/republish-deltas-upload-next-appcasts.sh"
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
-spec = importlib.util.spec_from_file_location("nightly_next_delta_check", SCRIPT)
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
+sys.path.insert(0, str(SCRIPT.parent))
+import nightly_next_delta_check as mod  # noqa: E402
 
 R2 = "https://files-next.cmux.com/nightly-next/"
 GH = "https://github.com/manaflow-ai/cmux/releases/download/nightly-next/"

@@ -33,6 +33,12 @@ CARRIED: dict[frozenset[str], str] = {
         "owned-elastic-runners netem VM (cmux-ci owned_elastic_runners.py netem_request_allowed, NETEM_POOL_LABELS)",
     frozenset({"cmux-mac", "xcode-27.2"}): "owned Mac runners register both (cmux-gh runners --label xcode-27.2)",
 }
+# cmux-linux plus one size word of .github/runner-vocabulary.json's sizes: cmux-ci owned_elastic_runners.py serves every
+# size word (TIER_LABELS in its REQUIRED_LABELS, cmux-ci #532) as one JIT runner per queued job, registered with
+# cmux-linux and its size word (cmux#77468 asks {cmux-linux, cmux-l} for the acpmux simulation).
+for _size in ("cmux-s", "cmux-m", "cmux-l", "cmux-xl", "cmux-2xl"):
+    CARRIED[frozenset({"cmux-linux", _size})] = (
+        "owned-elastic-runners size JIT runner (cmux-ci owned_elastic_runners.py TIER_LABELS, cmux-ci #532)")
 # Known dead sets: remove a line when its workflow stops asking for it. Nothing new goes here.
 BASELINE: dict[frozenset[str], str] = {
     frozenset({"cmux-linux", "cmux-has-docker"}):
