@@ -87,11 +87,11 @@ pub fn result(note: &Value, to: &str, rows: &[Row], at_ms: u64) -> Value {
     let at_restart = note.get("turnsAtRestart").and_then(Value::as_u64).unwrap_or(0);
     let named = note.get("sessions").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut lost = Vec::new();
-    let mut kept_n = 0u64;
+    let mut kept_ids = Vec::new();
     for s in &named {
         let id = s.get("id").and_then(Value::as_str).unwrap_or_default();
         if kept(rows.iter().find(|r| r.id == id)) {
-            kept_n += 1;
+            kept_ids.push(json!(id));
         } else {
             lost.push(s.clone());
         }
@@ -107,11 +107,52 @@ pub fn result(note: &Value, to: &str, rows: &[Row], at_ms: u64) -> Value {
         "stoppedAtMs": note.get("atMs").cloned().unwrap_or(Value::Null),
         "servedAtMs": at_ms,
         "turnsAtRestart": at_restart,
-        "turnsHandedOver": kept_n,
+        "turnsHandedOver": kept_ids.len() as u64,
         "turnsLost": lost.len() as u64,
         "turnsUnchecked": unchecked,
         "lost": lost,
+        "kept": kept_ids,
     })
+}
+
+/// A pause shorter than this reads as no pause: the chat draws no line for it.
+pub const VISIBLE_GAP_MS: u64 = 1_000;
+/// The record a handed-over chat gets where its turn paused (`restart_pause`).
+pub const PAUSE_KIND: &str = "restart_pause";
+
+/// The line each chat [`result`] `last` handed over gets where its turn paused, or None when the
+/// pause was too short to see ([`VISIBLE_GAP_MS`]). Leo, 2026-12-09: "can we make it as if a
+/// session in progress just had an extra long tool call response or something? worst case is
+/// just a graceful pause and resume." The chat draws it with its handoff divider
+/// (webviews `conversation/MovedDivider.tsx`): "Updated cmux · 3 s".
+pub fn pause_line(last: &Value) -> Option<Value> {
+    let stopped = last.get("stoppedAtMs").and_then(Value::as_u64)?;
+    let served = last.get("servedAtMs").and_then(Value::as_u64)?;
+    let gap_ms = served.saturating_sub(stopped);
+    if gap_ms < VISIBLE_GAP_MS {
+        return None;
+    }
+    let update = last.get("buildChanged").and_then(Value::as_bool).unwrap_or(false);
+    let secs = gap_ms.div_ceil(1_000).max(1);
+    let verb = if update { "Updated" } else { "Restarted" };
+    Some(json!({
+        "text": format!("{verb} cmux · {secs} s"),
+        "cause": if update { "update" } else { "restart" },
+        "gapMs": gap_ms,
+        "from": last.get("from").cloned().unwrap_or(Value::Null),
+        "to": last.get("to").cloned().unwrap_or(Value::Null),
+        "why": last.get("cause").cloned().unwrap_or(Value::Null),
+    }))
+}
+
+/// The sessions [`result`] `last` handed over, by id.
+pub fn kept_ids(last: &Value) -> Vec<String> {
+    last.get("kept")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
 }
 
 /// [`FILE`]'s record after `previous` with `last` counted.

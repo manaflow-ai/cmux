@@ -80,11 +80,15 @@ pub(super) async fn run(
             hub.settle_unadopted().await;
             // The turns the restart before this start cut, counted now that every agent
             // that outlived it is adopted (`update_turns.rs`).
-            let _ = crate::update_turns::settle(
+            // Each chat it handed over gets its pause line where its turn paused, so an
+            // update reads as one turn with a pause ("Updated cmux · 3 s").
+            if let Some(last) = crate::update_turns::settle(
                 &home(),
                 crate::build_info::build(),
                 &hub.update_turn_rows(),
-            );
+            ) {
+                hub.append_restart_pauses(&last);
+            }
         }
         {
             let _phase = gauges.phase("recover workflows");

@@ -200,6 +200,16 @@ export type AcpmuxMoved = {
   fromMode?: string;
 };
 
+/// A turn that paused while cmux updated or restarted and was handed over to the next daemon
+/// (acpmux `restart_pause` record, `update_turns.rs` `pause_line`). acpmux writes it only when the
+/// pause was long enough to see. Drawn by the same divider as a move (`conversation/MovedDivider.tsx`).
+export type AcpmuxRestartPause = {
+  /// `"update"`: the build changed; `"restart"`: the same build came back.
+  cause: "update" | "restart";
+  /// How long the chat heard nothing, from the old daemon's stop to the new one serving it.
+  gapMs: number;
+};
+
 /// A session recap (acpmux `recap` record, `hub/away_recap.rs`), shown on return after 5+ minutes away.
 /// Never a prompt; the daemon decides when. `key`: chat and record seq, which the dismissal remembers
 /// (conversation/recapDismissed.ts).
@@ -594,6 +604,8 @@ export type AcpmuxRow = {
   failover?: AcpmuxFailover;
   /// A machine / Cloud handoff divider (`moved` record, `conversation/MovedDivider.tsx`).
   moved?: AcpmuxMoved;
+  /// The same divider for a turn handed over across an update or restart (`restart_pause` record).
+  pause?: AcpmuxRestartPause;
   /// A recap row's recap.
   recap?: AcpmuxRecap;
   /// The "New since you looked" row's mark.

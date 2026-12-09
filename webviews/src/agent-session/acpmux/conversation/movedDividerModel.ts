@@ -1,4 +1,4 @@
-import type { AcpmuxMoved } from "../model";
+import type { AcpmuxMoved, AcpmuxRestartPause } from "../model";
 
 /// Parse an acpmux `("mux", "moved", msg)` record (`server/place_set.rs`) into a transcript divider payload.
 export function movedFromRecord(msg: Record<string, unknown>): AcpmuxMoved | undefined {
@@ -30,7 +30,7 @@ export function isCloudMoveTarget(moved: AcpmuxMoved): boolean {
   return moved.to.toLowerCase() === "cloud" || Boolean(moved.machine);
 }
 
-export type MovedDividerKind = "toCloud" | "returned" | "toMachine";
+export type MovedDividerKind = "toCloud" | "returned" | "toMachine" | "updated" | "restarted";
 
 /// Presentation model for a transcript handoff divider (`MovedDivider.tsx`):
 /// - Moving to Cloud draws a cloud icon and `"Handed off to cloud"`.
@@ -47,4 +47,23 @@ export function movedDividerKind(moved: AcpmuxMoved, localMachineName?: string):
   );
   if (fromCloud || toLocal) return "returned";
   return "toMachine";
+}
+
+/// Parse an acpmux `("mux", "restart_pause", msg)` record (`update_turns.rs` `pause_line`): the turn
+/// went on in the next daemon after a pause of `gapMs`. Leo, 2026-12-09: "worst case is just a
+/// graceful pause and resume ... reuse that display code we had for the in-chat line breakers."
+export function restartPauseFromRecord(msg: Record<string, unknown>): AcpmuxRestartPause | undefined {
+  const gapMs = typeof msg.gapMs === "number" && Number.isFinite(msg.gapMs) ? msg.gapMs : undefined;
+  if (gapMs === undefined || gapMs <= 0) return undefined;
+  return { cause: msg.cause === "restart" ? "restart" : "update", gapMs };
+}
+
+/// The pause in whole seconds, never 0 ("Updated cmux · 3 s"), rounded up as acpmux's own text is.
+export function restartPauseSeconds(pause: AcpmuxRestartPause): number {
+  return Math.max(1, Math.ceil(pause.gapMs / 1000));
+}
+
+/// The divider kind of a restart pause.
+export function restartPauseKind(pause: AcpmuxRestartPause): MovedDividerKind {
+  return pause.cause === "restart" ? "restarted" : "updated";
 }

@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MovedDivider } from "./MovedDivider";
-import { isCloudMoveTarget, movedDividerKind, movedFromRecord } from "./movedDividerModel";
+import {
+  isCloudMoveTarget,
+  movedDividerKind,
+  movedFromRecord,
+  restartPauseFromRecord,
+  restartPauseKind,
+  restartPauseSeconds,
+} from "./movedDividerModel";
 
 describe("movedFromRecord", () => {
   test("parses a Cloud handoff record from acpmux", () => {
@@ -109,5 +116,38 @@ describe("MovedDivider", () => {
     expect(html).toContain('data-kind="toMachine"');
     expect(html).toContain("Handed off to ovh-1");
     expect(html).toContain('data-icon="machine.remote"');
+  });
+});
+
+describe("restart pause (update_turns.rs pause_line)", () => {
+  test("parses acpmux's pause record as an update with its gap", () => {
+    const pause = restartPauseFromRecord({ text: "Updated cmux · 3 s", cause: "update", gapMs: 2400 });
+    expect(pause).toEqual({ cause: "update", gapMs: 2400 });
+    expect(restartPauseKind(pause!)).toBe("updated");
+    expect(restartPauseSeconds(pause!)).toBe(3);
+  });
+
+  test("a restart of the same build reads as restarted, never under 1 s", () => {
+    const pause = restartPauseFromRecord({ cause: "restart", gapMs: 120 });
+    expect(restartPauseKind(pause!)).toBe("restarted");
+    expect(restartPauseSeconds(pause!)).toBe(1);
+  });
+
+  test("ignores a record with no usable gap", () => {
+    expect(restartPauseFromRecord({})).toBeUndefined();
+    expect(restartPauseFromRecord({ gapMs: 0 })).toBeUndefined();
+    expect(restartPauseFromRecord({ gapMs: "3000" })).toBeUndefined();
+  });
+
+  test("draws the move's divider, not a new one, with the update label", () => {
+    const html = renderToStaticMarkup(<MovedDivider pause={{ cause: "update", gapMs: 3000 }} />);
+    expect(html).toContain('class="cv-moved"');
+    expect(html).toContain('data-kind="updated"');
+    expect(html).toContain('role="separator"');
+    expect(html).toContain("Updated cmux · 3 s");
+  });
+
+  test("draws nothing with neither a move nor a pause", () => {
+    expect(renderToStaticMarkup(<MovedDivider />)).toBe("");
   });
 });

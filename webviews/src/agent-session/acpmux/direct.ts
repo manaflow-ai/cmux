@@ -201,7 +201,7 @@ import { automatedNotice, noticeRowText, shownNoticeBody } from "./conversation/
 import { inboxMessages, inboxText, type InboxMessage, type InboxNotice } from "./conversation/inboxNotice";
 import { newerSurge, surgeCounts, surgeOfEvent, type SurgeHold } from "./conversation/surgeHold";
 import { recapDismissed, rememberRecapDismissed } from "./conversation/recapDismissed";
-import { movedFromRecord } from "./conversation/movedDividerModel";
+import { movedFromRecord, restartPauseFromRecord } from "./conversation/movedDividerModel";
 import { startedCardsShown } from "./started/startedSessions";
 import { PLAN_BUILD_KIND } from "./planBuild/planBuild";
 import { PlanBuildRows } from "./planBuild/planBuildRows";
@@ -10733,6 +10733,17 @@ export class AcpmuxDirectClient {
           this.streamingActivity = undefined;
           const id = `moved-${event.seq}`;
           this.rows.set(id, { id, version: 1, at: event.at, kind: "moved", moved });
+        }
+      } else if (event.kind === "restart_pause") {
+        // The turn went on in the next daemon after cmux updated or restarted (acpmux
+        // `update_turns.rs`): the move's divider where it paused, "Updated cmux · 3 s". The reply
+        // streaming before it keeps its words above; what follows goes below, in the same turn.
+        const pause = restartPauseFromRecord(msg);
+        if (pause) {
+          this.holdAssistantSegment();
+          this.streamingActivity = undefined;
+          const id = `restart-pause-${event.seq}`;
+          this.rows.set(id, { id, version: 1, at: event.at, kind: "moved", pause });
         }
       } else if (event.kind === "policy_unenforced") {
         // The chat's policy is narrower than approve-all and its harness has no asking mode

@@ -112,3 +112,40 @@ fn a_file_of_another_schema_reads_as_none_and_a_bad_note_is_ignored() {
     std::fs::write(home.path().join(PENDING), b"not json").unwrap();
     assert!(settle(home.path(), "x", &[]).is_none());
 }
+
+fn restart(stopped: u64, served: u64, from: &str, to: &str) -> Value {
+    let before = [row("a", "running", true), row("b", "running", true), row("c", "idle", false)];
+    let note = pending(from, "update: handover", &before, stopped);
+    let after = [row("a", "running", true), row("c", "idle", false)];
+    result(&note, to, &after, served)
+}
+
+#[test]
+fn the_result_names_the_sessions_it_handed_over() {
+    let last = restart(1_000, 4_000, "old", "new");
+    assert_eq!(kept_ids(&last), ["a"]);
+    assert_eq!(last["turnsHandedOver"], 1);
+    assert_eq!(last["turnsLost"], 1);
+}
+
+#[test]
+fn an_update_with_a_visible_pause_gets_one_line_in_whole_seconds() {
+    let line = pause_line(&restart(1_000, 3_400, "old", "new")).expect("a visible pause");
+    assert_eq!(line["text"], "Updated cmux · 3 s");
+    assert_eq!(line["cause"], "update");
+    assert_eq!(line["gapMs"], 2_400);
+    assert_eq!((line["from"].clone(), line["to"].clone()), (json!("old"), json!("new")));
+}
+
+#[test]
+fn a_restart_of_the_same_build_says_restarted() {
+    let line = pause_line(&restart(0, 1_000, "same", "same")).expect("a visible pause");
+    assert_eq!(line["text"], "Restarted cmux · 1 s");
+    assert_eq!(line["cause"], "restart");
+}
+
+#[test]
+fn a_pause_too_short_to_see_draws_nothing() {
+    assert!(pause_line(&restart(1_000, 1_999, "old", "new")).is_none());
+    assert!(pause_line(&json!({"buildChanged": true})).is_none());
+}
