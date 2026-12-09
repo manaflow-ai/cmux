@@ -310,9 +310,16 @@ jobs:
             else echo "::error::vars.CI_INFRA_PIN is not a full commit sha"; exit 1; fi
           fi
           fail() { echo "::error::$1"; exit 1; }
-          [ -n "${CI_INFRA_TOKEN:-}" ] || fail "no CI_INFRA_READ_TOKEN for trusted CI scripts"
           work=$(mktemp -d "$RUNNER_TEMP/ci-infra.XXXXXXXX") || fail "no room for the cmux-infra tree"
           trap 'rm -rf "$work"' EXIT
+          # A skipped mirror checkout has no scripts to replace yet; its fallback checkout has its own overlay step.
+          find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -prune \
+            > "$work/checkouts" || fail "could not find cmux checkouts for the CI script overlay"
+          if [ ! -s "$work/checkouts" ]; then
+            echo "cmux-infra overlay: no scripts/ci checkout yet"
+            exit 0
+          fi
+          [ -n "${CI_INFRA_TOKEN:-}" ] || fail "no CI_INFRA_READ_TOKEN for trusted CI scripts"
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CI_INFRA_TOKEN" | base64 | tr -d '\n')"
           url=https://github.com/manaflow-ai/cmux-infra.git
           sha=$ref
@@ -339,8 +346,6 @@ jobs:
           n=0
           # Every cmux checkout in the workspace (the root, .publish-tooling and the like): a scripts/ci dir holding a name
           # cmux-infra's has. Each gets cmux-infra's bytes over its copy.
-          find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -prune \
-            > "$work/checkouts" || fail "could not find cmux checkouts for the CI script overlay"
           while IFS= read -r d; do
             hit=
             for f in "$d"/*; do [ -e "$src/${f##*/}" ] && { hit=1; break; }; done
@@ -2481,7 +2486,6 @@ jobs:
               break
             fi
           done
-      - *ci-infra-scripts
       - name: Check out the build ref from the host's git mirror
         id: mirror
         if: steps.mirror-action.outputs.ready == 'true'
@@ -6046,7 +6050,6 @@ jobs:
     steps:
       - *github-token-for-git
       - *bring-mirror-checkout-action
-      - *ci-infra-scripts
       - *pub-tooling-from-mirror
       - *ci-infra-scripts
       - name: Checkout publication tooling at the workflow commit
@@ -6841,7 +6844,6 @@ jobs:
       - *ci-infra-scripts
       - *bring-mirror-checkout-action
       # Sparse with no .git: this Mac's warm workspace keeps its own .git, which the warm checkout below serves.
-      - *ci-infra-scripts
       - *pub-tooling-from-mirror
       - *ci-infra-scripts
       - name: Checkout publication tooling at the workflow commit
@@ -8308,7 +8310,6 @@ jobs:
     steps:
       - *github-token-for-git
       - *bring-mirror-checkout-action
-      - *ci-infra-scripts
       - name: Checkout the CI scripts (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
@@ -8391,7 +8392,6 @@ jobs:
       - *github-token-for-git
       - *bring-mirror-checkout-action
       # A .git that borrows the mirror's full history: the span fetch below then reads the mirror too.
-      - *ci-infra-scripts
       - name: Checkout the scripts at the build commit (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
@@ -8467,7 +8467,6 @@ jobs:
       - *github-token-for-git
       - *bring-mirror-checkout-action
       # A .git that borrows the mirror's full history: the span fetch below then reads the mirror too.
-      - *ci-infra-scripts
       - name: Checkout the build commit (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
@@ -8598,7 +8597,6 @@ jobs:
         env:
           SHA: ${{ github.sha }}
         run: *run-seed-from-git-mirror
-      - *ci-infra-scripts
       - name: Checkout the build's CI scripts (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
@@ -8715,7 +8713,6 @@ jobs:
       - *github-token-for-git
       - *bring-mirror-checkout-action
       # A .git that borrows the mirror's history: the older-tree step below runs git on this tree.
-      - *ci-infra-scripts
       - name: Checkout the scripts and the media action at the build commit (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
