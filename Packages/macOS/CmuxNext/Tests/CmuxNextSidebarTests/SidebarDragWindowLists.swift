@@ -3,7 +3,7 @@ import CoreGraphics
 
 /// The lists the drag window tests answer over (`SidebarGroupDragSlotsTests`, `SidebarDocDragGeometryWindowTests`):
 /// loose workspaces, groups of none to nine members (open or collapsed, a few with a subgroup under them), the same
-/// at every run.
+/// at every run; and the same under a Pinned band that draws runs of pinned workspaces between its groups.
 @MainActor struct SidebarDragWindowLists {
     /// A seeded generator, so a failure names a list that can be made again.
     struct Seeded: RandomNumberGenerator {
@@ -22,9 +22,28 @@ import CoreGraphics
 
     init(seed: UInt64) { random = Seeded(state: seed) }
 
+    static let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
+
     /// A layout of about `count` workspace rows in one machine section.
     mutating func layout(_ count: Int) -> SidebarLayout {
-        let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
+        SidebarLayout.make(sections: [SidebarSection(kind: .machine(Self.machine), nodes: nodes(count))], metrics: .standard,
+                           options: SidebarLayoutOptions())
+    }
+
+    /// ``layout(_:)`` under a Pinned band whose pinned workspaces draw in three runs (block rows, `SidebarBandRuns`):
+    /// one before its two groups, one between them and one after them.
+    mutating func layoutUnderABand(_ count: Int) -> SidebarLayout {
+        typealias Band = SidebarBandOrderLayoutTests
+        let groups = [Band.group("pg-a", members: 2), Band.group("pg-b", members: 3)]
+        let cut = SidebarBandRuns.cut([Band.layoutSection(["p0", "p1", "p2", "p3"])],
+                                      orders: [Band.pinned: ["p0", "pg-a", "p1", "p2", "pg-b", "p3"]], groups: [Band.pinned: ["pg-a", "pg-b"]])
+        let band = SidebarSection(kind: .custom(SidebarCustomSection(id: Band.pinned, region: .top)), nodes: groups.map { .group($0) })
+        return SidebarLayout.make(sections: [band, SidebarSection(kind: .machine(Self.machine), nodes: nodes(count))], metrics: .standard,
+                                  options: Band.options(cut))
+    }
+
+    /// About `count` workspace rows' nodes for one section.
+    private mutating func nodes(_ count: Int) -> [SidebarNode] {
         var nodes: [SidebarNode] = []
         var made = 0
         while made < count {
@@ -49,8 +68,7 @@ import CoreGraphics
             }
             made += members
         }
-        return SidebarLayout.make(sections: [SidebarSection(kind: .machine(machine), nodes: nodes)], metrics: .standard,
-                                  options: SidebarLayoutOptions())
+        return nodes
     }
 
     /// A number that depends on `text` alone (no per-process hash seed).
