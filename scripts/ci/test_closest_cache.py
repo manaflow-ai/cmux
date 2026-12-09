@@ -38,6 +38,7 @@ class ClosestCacheTest(unittest.TestCase):
             sh(self.repo, "git", "add", "f")
             sh(self.repo, "git", "commit", "-q", "-m", f"c{i}")
             self.shas.append(sh(self.repo, "git", "rev-parse", "HEAD"))
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", self.shas[-1])
         self.root = self.tmp / "snaps"
         self.dest = self.tmp / "dd"
 
@@ -57,18 +58,30 @@ class ClosestCacheTest(unittest.TestCase):
         self.dest.mkdir(exist_ok=True)
         (self.dest / "out.o").write_text(content)
 
-    def store(self, sha: str, **kw) -> dict:
+    def store(self, sha: str, ns: str = "trusted", **kw) -> dict:
         self.build(sha, f"built {sha}")
         extra = [f"--{k.replace('_', '-')}={v}" for k, v in kw.items()]
-        return self.run_cc("store", "--kind", "dd", "--src", str(self.dest), "--repo", str(self.repo),
+        return self.run_cc("store", "--kind", "dd", "--ns", ns, "--src", str(self.dest), "--repo", str(self.repo),
                            "--head", sha, *extra)
+
+    def pick(self, head: str, ns: str = "trusted", dest=None) -> dict:
+        return self.run_cc("pick", "--kind", "dd", "--ns", ns, "--dest", str(dest or self.dest),
+                           "--repo", str(self.repo), "--head", head)
+
+    def side_commit(self) -> str:
+        sh(self.repo, "git", "checkout", "-q", "-b", "side", self.shas[4])
+        (self.repo / "g").write_text("x")
+        sh(self.repo, "git", "add", "g")
+        sh(self.repo, "git", "commit", "-q", "-m", "side")
+        side = sh(self.repo, "git", "rev-parse", "HEAD")
+        sh(self.repo, "git", "checkout", "-q", "main")
+        return side
 
     def test_picks_closest_ancestor(self):
         self.store(self.shas[1])
         self.store(self.shas[3])
         subprocess.run(["rm", "-rf", str(self.dest)])
-        r = self.run_cc("pick", "--kind", "dd", "--dest", str(self.dest), "--repo", str(self.repo),
-                        "--head", self.shas[5])
+        r = self.pick(self.shas[5])
         self.assertTrue(r["hit"], r)
         self.assertEqual(r["snapshot"], self.shas[3])
         self.assertEqual(r["distance"], 2)
@@ -77,38 +90,25 @@ class ClosestCacheTest(unittest.TestCase):
 
     def test_prefers_ancestor_over_closer_sibling(self):
         self.store(self.shas[0])
-        sh(self.repo, "git", "checkout", "-q", "-b", "side", self.shas[4])
-        (self.repo / "g").write_text("x")
-        sh(self.repo, "git", "add", "g")
-        sh(self.repo, "git", "commit", "-q", "-m", "side")
-        side = sh(self.repo, "git", "rev-parse", "HEAD")
-        sh(self.repo, "git", "checkout", "-q", "main")
-        self.store(side)
+        side = self.side_commit()
+        self.store(side, ns="pr-7")
         subprocess.run(["rm", "-rf", str(self.dest)])
-        r = self.run_cc("pick", "--kind", "dd", "--dest", str(self.dest), "--repo", str(self.repo),
-                        "--head", self.shas[5])
+        r = self.pick(self.shas[5], ns="pr-7")
         self.assertEqual(r["snapshot"], self.shas[0])  # 5 behind but an ancestor beats 2 apart
         self.assertTrue(r["ancestor"])
 
     def test_sibling_when_no_ancestor(self):
-        sh(self.repo, "git", "checkout", "-q", "-b", "side", self.shas[4])
-        (self.repo / "g").write_text("x")
-        sh(self.repo, "git", "add", "g")
-        sh(self.repo, "git", "commit", "-q", "-m", "side")
-        side = sh(self.repo, "git", "rev-parse", "HEAD")
-        sh(self.repo, "git", "checkout", "-q", "main")
-        self.store(side)
+        side = self.side_commit()
+        self.store(side, ns="pr-7")
         subprocess.run(["rm", "-rf", str(self.dest)])
-        r = self.run_cc("pick", "--kind", "dd", "--dest", str(self.dest), "--repo", str(self.repo),
-                        "--head", self.shas[5])
+        r = self.pick(self.shas[5], ns="pr-7")
         self.assertTrue(r["hit"])
         self.assertFalse(r["ancestor"])
         self.assertEqual(r["distance"], 2)
 
     def test_other_dest_is_not_used(self):
         self.store(self.shas[2])
-        r = self.run_cc("pick", "--kind", "dd", "--dest", str(self.tmp / "elsewhere"), "--repo", str(self.repo),
-                        "--head", self.shas[5])
+        r = self.pick(self.shas[5], dest=self.tmp / "elsewhere")
         self.assertFalse(r["hit"])
         self.assertEqual(r["candidates"], 0)
 
@@ -117,9 +117,8 @@ class ClosestCacheTest(unittest.TestCase):
         self.store(self.shas[4])  # DEST's marker now says shas[4]
         (self.dest / "out.o").write_text("local edits")
         # remove the shas[4] snapshot so the best snapshot is shas[1]
-        subprocess.run(["rm", "-rf", str(self.root / "dd" / self.shas[4])])
-        r = self.run_cc("pick", "--kind", "dd", "--dest", str(self.dest), "--repo", str(self.repo),
-                        "--head", self.shas[5])
+        subprocess.run(["rm", "-rf", str(self.root / "dd" / "trusted" / self.shas[4])])
+        r = self.pick(self.shas[5])
         self.assertFalse(r["hit"])
         self.assertTrue(r["kept_dest"])
         self.assertEqual((self.dest / "out.o").read_text(), "local edits")
@@ -140,7 +139,7 @@ class ClosestCacheTest(unittest.TestCase):
         time.sleep(1.05)
         self.store(self.shas[4], keep=10)
         # a PR based at shas[0] picks shas[0] after the newer ones exist: it is not superseded
-        meta_path = self.root / "dd" / self.shas[0] / cc.META
+        meta_path = self.root / "dd" / "trusted" / self.shas[0] / cc.META
         meta = json.loads(meta_path.read_text())
         meta["last_used"] = int(time.time()) + 5
         meta_path.write_text(json.dumps(meta))
@@ -148,8 +147,8 @@ class ClosestCacheTest(unittest.TestCase):
         self.assertEqual(r["evicted"], [self.shas[3]])
 
     def test_pick_never_fails(self):
-        r = self.run_cc("pick", "--kind", "dd", "--dest", str(self.dest), "--repo", str(self.tmp / "nope"),
-                        "--head", "deadbeef")
+        r = self.run_cc("pick", "--kind", "dd", "--ns", "trusted", "--dest", str(self.dest),
+                        "--repo", str(self.tmp / "nope"), "--head", "deadbeef")
         self.assertFalse(r["hit"])
         self.assertIn("error", r["reason"])
 
@@ -158,6 +157,47 @@ class ClosestCacheTest(unittest.TestCase):
         r = self.store(self.shas[2])
         self.assertFalse(r["stored"])
         self.assertEqual(r["reason"], "already stored")
+
+
+    def test_trusted_store_refuses_a_pr_head(self):
+        side = self.side_commit()
+        self.build(side, "x")
+        import contextlib, io
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            rc = cc.main(["--root", str(self.root), "store", "--kind", "dd", "--ns", "trusted", "--src", str(self.dest),
+                          "--repo", str(self.repo), "--head", side])
+        self.assertEqual(rc, 1)
+        self.assertIn("no trusted ref", err.getvalue())
+
+    def test_trusted_pick_never_reads_a_pr_snapshot(self):
+        side = self.side_commit()
+        self.store(side, ns="pr-7")
+        subprocess.run(["rm", "-rf", str(self.dest)])
+        self.assertFalse(self.pick(side)["hit"])          # trusted reader: PR snapshots invisible
+        self.assertFalse(self.pick(side, ns="pr-8")["hit"])  # another PR: invisible
+        self.assertTrue(self.pick(side, ns="pr-7")["hit"])   # its own PR: visible
+
+    def test_replays_unchanged_input_times(self):
+        sh(self.repo, "git", "checkout", "-q", self.shas[3])
+        (self.repo / "keep").write_text("k")  # untracked: ignored
+        old = 1_600_000_000_000_000_000
+        os.utime(self.repo / "f", ns=(old, old))
+        self.store(self.shas[3])
+        # a checkout rewrites f (same content as at shas[3]) with a new time
+        (self.repo / "f").write_text("3")
+        subprocess.run(["rm", "-rf", str(self.dest)])
+        r = self.pick(self.shas[3])
+        self.assertTrue(r["hit"])
+        self.assertEqual(r["inputs"]["restored"], 1)
+        self.assertEqual(os.stat(self.repo / "f").st_mtime_ns, old)
+        # a changed input keeps its new time
+        sh(self.repo, "git", "checkout", "-q", self.shas[5])
+        before = os.stat(self.repo / "f").st_mtime_ns
+        subprocess.run(["rm", "-rf", str(self.dest)])
+        r = self.pick(self.shas[5])
+        self.assertEqual(r["inputs"]["changed"], 1)
+        self.assertEqual(os.stat(self.repo / "f").st_mtime_ns, before)
 
 
 if __name__ == "__main__":
