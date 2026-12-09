@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Button } from "../../../ui/Button";
 import type { ImmersivePayload, SplashSidebarMetrics } from "./ImmersiveOnboarding";
 import cmuxDarkIconImg from "./assets/cmux-dark-icon.png";
+import { Tooltip } from "../../../ui/Tooltip";
 
 const DEFAULT_SIDEBAR_METRICS: SplashSidebarMetrics = {
   dividerX: 240,
@@ -1541,7 +1543,8 @@ export function SplashBezelBounceStage({
         className="imm-bb-cta-dock"
         style={{ top: layout.ctaTop, opacity: 0, pointerEvents: "none" }}
       >
-        <button
+        <Button
+          bare
           ref={ctaBtnRef}
           type="button"
           className="imm-bb-hero-cta"
@@ -1551,7 +1554,7 @@ export function SplashBezelBounceStage({
         >
           <span>Get Started</span>
           <span className="imm-bb-keycap">↵</span>
-        </button>
+        </Button>
       </div>
 
       <div
@@ -1568,33 +1571,45 @@ export function SplashBezelBounceStage({
         (scrubberOpen ? (
           <div className="imm-bb-scrubber" onPointerDown={(e) => e.stopPropagation()}>
             <div className="imm-bb-scrubber-row">
-              <button
-                type="button"
-                className="imm-bb-scrubber-btn"
-                title={scrubberPlaying ? "Pause (Space)" : "Play (Space)"}
-                onClick={handleTogglePlay}
-              >
-                {scrubberPlaying ? "⏸" : "▶"}
-              </button>
-              <button type="button" className="imm-bb-scrubber-btn" title="Replay from 0ms" onClick={handleReplay}>
-                ↺
-              </button>
-              <button
-                type="button"
-                className="imm-bb-scrubber-btn"
-                title="Step back 1 frame (-16ms)"
-                onClick={() => handleStepFrame(-16)}
-              >
-                ‹
-              </button>
-              <button
-                type="button"
-                className="imm-bb-scrubber-btn"
-                title="Step forward 1 frame (+16ms)"
-                onClick={() => handleStepFrame(16)}
-              >
-                ›
-              </button>
+              {/* tooltip-allow: the button draws a glyph, not words */}
+              <Tooltip label={scrubberPlaying ? "Pause (Space)" : "Play (Space)"}>
+                <Button
+                  bare
+                  type="button"
+                  className="imm-bb-scrubber-btn"
+                  aria-label={scrubberPlaying ? "Pause" : "Play"}
+                  onClick={handleTogglePlay}
+                >
+                  {scrubberPlaying ? "⏸" : "▶"}
+                </Button>
+              </Tooltip>
+              <Tooltip label="Replay from 0ms">
+                <Button bare type="button" className="imm-bb-scrubber-btn" aria-label="Replay" onClick={handleReplay}>
+                  ↺
+                </Button>
+              </Tooltip>
+              <Tooltip label="Step back 1 frame (-16ms)">
+                <Button
+                  bare
+                  type="button"
+                  className="imm-bb-scrubber-btn"
+                  aria-label="Step back 1 frame"
+                  onClick={() => handleStepFrame(-16)}
+                >
+                  ‹
+                </Button>
+              </Tooltip>
+              <Tooltip label="Step forward 1 frame (+16ms)">
+                <Button
+                  bare
+                  type="button"
+                  className="imm-bb-scrubber-btn"
+                  aria-label="Step forward 1 frame"
+                  onClick={() => handleStepFrame(16)}
+                >
+                  ›
+                </Button>
+              </Tooltip>
 
               <div className="imm-bb-scrubber-track-wrap">
                 <input
@@ -1619,16 +1634,17 @@ export function SplashBezelBounceStage({
                 />
                 <div className="imm-bb-scrubber-markers">
                   {SCRUB_MARKERS.map((m) => (
-                    <button
-                      key={m.label}
-                      type="button"
-                      className="imm-bb-scrubber-mark"
-                      style={{ left: `${((m.t / SCRUB_END_AT) * 100).toFixed(2)}%` }}
-                      title={`${m.label} (${m.t}ms)`}
-                      onClick={() => handleScrubTo(m.t)}
-                    >
-                      {m.label}
-                    </button>
+                    <Tooltip key={m.label} /* tooltip-allow: adds the marker's time */ label={`${m.label} (${m.t}ms)`}>
+                      <Button
+                        bare
+                        type="button"
+                        className="imm-bb-scrubber-mark"
+                        style={{ left: `${((m.t / SCRUB_END_AT) * 100).toFixed(2)}%` }}
+                        onClick={() => handleScrubTo(m.t)}
+                      >
+                        {m.label}
+                      </Button>
+                    </Tooltip>
                   ))}
                 </div>
               </div>
@@ -1637,7 +1653,8 @@ export function SplashBezelBounceStage({
 
               <div className="imm-bb-scrubber-speeds">
                 {PLAYBACK_SPEEDS.map((spd) => (
-                  <button
+                  <Button
+                    bare
                     key={spd}
                     type="button"
                     className="imm-bb-scrubber-spd"
@@ -1645,24 +1662,27 @@ export function SplashBezelBounceStage({
                     onClick={() => setScrubberSpeed(spd)}
                   >
                     {spd}×
-                  </button>
+                  </Button>
                 ))}
               </div>
 
-              <button
-                type="button"
-                className="imm-bb-scrubber-btn"
-                title="Hide scrubber"
-                onClick={() => setScrubberOpen(false)}
-              >
-                ×
-              </button>
+              <Tooltip label="Hide scrubber">
+                <Button
+                  bare
+                  type="button"
+                  className="imm-bb-scrubber-btn"
+                  aria-label="Hide scrubber"
+                  onClick={() => setScrubberOpen(false)}
+                >
+                  ×
+                </Button>
+              </Tooltip>
             </div>
           </div>
         ) : (
-          <button type="button" className="imm-bb-scrubber-pill" onClick={() => setScrubberOpen(true)}>
+          <Button bare type="button" className="imm-bb-scrubber-pill" onClick={() => setScrubberOpen(true)}>
             Scrub
-          </button>
+          </Button>
         ))}
 
       <div

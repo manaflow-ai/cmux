@@ -12,6 +12,62 @@ fn parses_antigravity_resets_in() {
     assert_eq!(reset_at("quota reached. Resets in a while", None, 0), None);
     assert_eq!(reset_at("quota reached. Resets in 99999d", None, 0), None);
 }
+/// 2026-12-09, word for word: Claude Code's weekly limit names the day of its reset. Unread, a
+/// desktop chat on it was held a guessed hour, replayed into the limit and held again, over and
+/// over ("i want acpmux/etc to stop spamming my account").
+#[test]
+fn parses_a_weekly_limit_reset_that_names_its_day() {
+    let at = |y, mo, d, h, mi| {
+        time::PrimitiveDateTime::new(
+            time::Date::from_calendar_date(y, mo, d).unwrap(),
+            time::Time::from_hms(h, mi, 0).unwrap(),
+        )
+        .assume_utc()
+        .unix_timestamp_nanos() as u64
+            / 1_000_000
+    };
+    let now = at(2026, time::Month::December, 9, 12, 0);
+    // 3pm PST on Dec 14 is 23:00Z.
+    let reset = at(2026, time::Month::December, 14, 23, 0);
+    let weekly = "You've hit your weekly limit · resets Dec 14 at 3pm (America/Los_Angeles)";
+    assert_eq!(reset_at(weekly, None, now), Some(reset));
+    assert_eq!(
+        reset_at("You've hit your limit · resets Dec 14, 3pm (America/Los_Angeles)", None, now),
+        Some(reset)
+    );
+    assert_eq!(
+        reset_at(
+            "You've hit your limit · resets December 14th at 3:00pm (America/Los_Angeles)",
+            None,
+            now
+        ),
+        Some(reset)
+    );
+    assert_eq!(
+        reset_at("You've hit your weekly limit · resets Dec 14 at 3pm (UTC)", None, now),
+        Some(at(2026, time::Month::December, 14, 15, 0))
+    );
+    assert_eq!(
+        reset_at("You've hit your weekly limit · resets Dec 14 at 3pm (+01:00)", None, now),
+        Some(at(2026, time::Month::December, 14, 14, 0))
+    );
+    // Across the new year.
+    let late = at(2026, time::Month::December, 30, 12, 0);
+    assert_eq!(
+        reset_at("You've hit your weekly limit · resets Jan 2 at 9am (UTC)", None, late),
+        Some(at(2027, time::Month::January, 2, 9, 0))
+    );
+    // A day too far to be a usage window, or no day at all, is no reset.
+    assert_eq!(
+        reset_at("You've hit your weekly limit · resets Jun 2 at 9am (UTC)", None, now),
+        None
+    );
+    assert_eq!(
+        reset_at("You've hit your weekly limit · resets Feb 31 at 9am (UTC)", None, now),
+        None
+    );
+}
+
 #[test]
 fn parses_router_claude_and_http_hints() {
     assert_eq!(reset_at("503 retry after 2401s", None, 1000), Some(2_402_000));

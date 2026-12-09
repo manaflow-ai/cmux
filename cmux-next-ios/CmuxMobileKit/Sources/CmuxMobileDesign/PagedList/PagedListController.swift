@@ -211,6 +211,10 @@ final class PagedListLayout: UICollectionViewCompositionalLayout {
     /// Each correction as it is made, with the row or section header it is for (the frame-shift
     /// measure tells it from a scroll).
     var corrected: ((CGFloat, UICollectionViewLayoutAttributes) -> Void)?
+    /// Whether a view that starts at or below the reader's top edge is still corrected by the offset:
+    /// the list's header above every section, for a `.down` list resting at its top
+    /// (``PagedListController/absorbsAtTop(_:)``).
+    var absorbs: ((UICollectionViewLayoutAttributes) -> Bool)?
 
     override func invalidationContext(forPreferredLayoutAttributes preferred: UICollectionViewLayoutAttributes,
                                       withOriginalAttributes original: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutInvalidationContext {
@@ -226,7 +230,7 @@ final class PagedListLayout: UICollectionViewCompositionalLayout {
         // The row starts above the reader's top edge: everything the reader sees is below it and would
         // move by `delta`. Move the viewport with it.
         let readerTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
-        guard original.frame.minY < readerTop - 0.5 else { return context }
+        guard original.frame.minY < readerTop - 0.5 || absorbs?(original) == true else { return context }
         context.contentOffsetAdjustment = CGPoint(x: 0, y: delta)
         corrections += 1
         corrected?(delta, preferred)
@@ -520,6 +524,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var keeping = false
     /// A layout pass runs (an inset it changes calls back into it).
     private var laying = false
+    /// The offset took up a change of the list header's height at the top (``absorbsAtTop(_:)``).
+    private var absorbedHeader = false
+    /// The list header's change of height at the top of a `.down` list since the last pass ended
+    /// (``rowSized(_:_:)``): the pass takes it up in the offset when the layout did not.
+    private var headerDelta: CGFloat = 0
     /// A snapshot is being applied and the reader put back: its layout passes are not frames anyone
     /// sees (the frame-shift measure samples once, after it).
     private var updating = false
@@ -609,6 +618,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         collectionView = PagedListCollectionView(frame: .zero, collectionViewLayout: layout)
         super.init()
         box.section = { [weak self] index, environment in self?.layoutSection(index, environment) }
+        layout.absorbs = { [weak self] attributes in self?.absorbsAtTop(attributes) ?? false }
         layout.corrected = { [weak self] delta, attributes in
             guard let self else { return }
             self.ledger.corrected(delta, item: self.ledgerKey(attributes))
@@ -841,6 +851,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let above = attributes.frame.minY < readerTop - 0.5
         ledger.sized(item: ledgerKey(attributes), by: delta, aboveReader: above)
         note(above ? "m" : "m_", delta)
+        if !above, direction == .down, followsNewest, !placing,
+           collectionView.contentOffset.y <= newestOffset + 0.5,
+           dataSource.itemIdentifier(for: attributes.indexPath) == .listHeader {
+            headerDelta += delta
+        }
     }
 
     /// The newest row's id (the top of a `.down` list, the bottom of an `.up` one).
@@ -991,7 +1006,22 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         arriving = false
         // Rows that came or went: put the reader back now, also mid-fling (an `.up` list's older page
         // lands above a reader who is still scrolling into it).
-        let used = anchor.flatMap { restore($0) }
+        var used = anchor.flatMap { restore($0) }
+        // A restore that moved the offset far (a page or a section that landed above the reader) shows
+        // rows the layout has only estimated: laid out, they size themselves, and those between the
+        // reader's top edge and the kept row push it down by their growth in the next pass, which
+        // keeps nothing mid-scroll or mid-slide (stress run 47274065618, the sections cases: after
+        // `r-1285`, the next pass moved the row being read 293 pt, the sum of the rows above it that
+        // sized). Lay them out here and put the reader back again, until the row stays.
+        if let anchor, used != nil {
+            for _ in 0 ..< 4 {
+                collectionView.layoutIfNeeded()
+                let before = collectionView.contentOffset.y
+                guard let again = restore(anchor) else { break }
+                used = again
+                if abs(collectionView.contentOffset.y - before) <= 0.25 { break }
+            }
+        }
         let landingTrail = probe?.landingDetail == nil ? "" : trail.joined(separator: ",")
         placing = false
         // The update placed the reader with its own anchor: the place kept from before it is older
@@ -1007,6 +1037,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             heldHeight += max(0, distanceToNewest - distanceBefore)
         }
         loaded = true
+        // An `.up` list at its newest row: the measure follows the lowest row (``referenceRow()``,
+        // which ``readingSample()`` leaves to it), and no pass reads it again while the slide runs, so
+        // the next update's restore kept the row an older pass read instead. Rows that sized between
+        // the two moved the row measured by their growth (stress run 47297433279, up-medium-inserts:
+        // `r+400`, then the lowest row moved 170 pt, the 74 and 96 pt rows above the kept one). The
+        // restore keeps the row the measure follows.
+        if direction == .up, followsNewest, used != nil { takePassReading() }
         // The state this update leaves is what the next frame draws: measure it once, here.
         sampleShift(from: "update")
         if arrivals > 0 {
@@ -1158,7 +1195,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         guard !survivors.isEmpty else { return nil }
         func stable(_ i: Int) -> Bool {
-            guard survivors.count > 1 else { return true }
+            // A multi-row anchor needs a surviving neighbour to prove that its row stayed in
+            // place. A window recenter or section replacement can leave one anchored row while
+            // moving it thousands of points. Restoring that lone survivor carries the old reader
+            // position into the new window and is the source of the large landing shifts.
+            guard survivors.count > 1 else { return anchor.rows.count == 1 }
             let j = i + 1 < survivors.count ? i + 1 : i - 1
             return PagedListAnchorPick.keptItsPlace(oldGap: survivors[j].row.index - survivors[i].row.index,
                                                    newGap: survivors[j].item - survivors[i].item)
@@ -1352,12 +1393,19 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         if let hold = best ?? cut { passHold = (hold.id, hold.minY - drawnOffset) }
     }
 
+    /// One device pixel in points.
+    private var pixel: CGFloat { 1 / max(1, collectionView.traitCollection.displayScale) }
+
     private func holdAcrossPass() {
         guard let hold = passHold else { return }
         passHold = nil
         guard let indexPath = dataSource.indexPath(for: hold.id), let cell = collectionView.cellForItem(at: indexPath) else { return }
         let delta = (cell.frame.minY - collectionView.contentOffset.y) - hold.top
-        if abs(delta) > 0.25 { correctOffset(by: delta) }
+        // The hold reads drawn cell frames, the layout places rows at fractions of a point: a pixel's
+        // difference between the two is rounding, and correcting it moved the row a pixel the other
+        // way (stress run 47335945181, down-medium-sections mid-fling: `L+124.3,c+0.3`, 0.83 pt with
+        // the fling's own pixel snap).
+        if abs(delta) > pixel + 0.01 { correctOffset(by: delta) }
     }
 
     /// Each layout pass: a short `.up` list sits at the bottom; an `.up` list that follows its newest
@@ -1370,6 +1418,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         laying = true
         defer { laying = false }
+        let header = headerDelta
+        headerDelta = 0
         // Inside an update that keeps the reader with its own anchor, the update places them once its
         // layout is done; this pass only sizes (the bottom gap below). The bottom edge's move waits for
         // the next pass, which answers it.
@@ -1418,6 +1468,40 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         } else {
             keepReader()
         }
+        // The header sized in this pass and the layout's correction did not take it up (stress run
+        // 47324708378, down-medium-sections: trail `m_-88.0` with no `A`, the rows moved 88 pt): the
+        // pass puts the rows back itself, before the frame is drawn.
+        if abs(header) > 0.25, !absorbedHeader, direction == .down, followsNewest,
+           !spring.isRunning, !collectionView.isDecelerating {
+            correctOffset(by: header)
+            absorbedHeader = true
+        }
+        if absorbedHeader {
+            absorbedHeader = false
+            // The header shrank with the list at its top: the rows stayed and the offset went above the
+            // top. The list slides back to its top on its spring, a move of its own.
+            if direction == .down, followsNewest, !spring.isRunning, !collectionView.isTracking,
+               collectionView.contentOffset.y < newestOffset - 0.5 {
+                spring.run(from: collectionView.contentOffset.y)
+            }
+        }
+    }
+
+    /// A `.down` list resting at its newest end (its top) whose list header changes height: the offset
+    /// takes up the change, as it does for a row above the reader, so the rows under the header stay
+    /// where they are read. Otherwise UIKit moved every row on screen by the change (stress run
+    /// 47307589448, down-medium-sections: the lab's tiles header went from 184 to 96 pt and the rows
+    /// moved 88 pt). Not while the person scrolls or the list slides: those move the rows anyway. Inside
+    /// an update too, unless its anchor places the reader (``placing``): the header redrawn just before
+    /// the update (``redrawChrome()``) sizes in that update's pass, and skipping every update left the
+    /// change to UIKit (stress run 47314400972: still 88 pt, trail `m_-88.0`, no correction).
+    private func absorbsAtTop(_ attributes: UICollectionViewLayoutAttributes) -> Bool {
+        guard direction == .down, followsNewest, loaded, !placing, !spring.isRunning,
+              !collectionView.isTracking, !collectionView.isDecelerating,
+              attributes.representedElementCategory == .cell,
+              dataSource.itemIdentifier(for: attributes.indexPath) == .listHeader else { return false }
+        absorbedHeader = true
+        return true
     }
 
     /// The layer's layout ended: a correction the layout made in UIKit's own work after the pass (its
@@ -1427,6 +1511,18 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         defer {
             layerCorrected = 0
             layerMoved = 0
+        }
+        if layerCorrected == 0 {
+            // UIKit paid a cell's own sizing above the reader (`sized`) inside the layer's layout, with no
+            // layout correction announced: settled, and the pixel UIKit's snap left it short is put back in
+            // the same frame (stress run 47665098872, down-medium-sections mid-fling: `m+84.3,L+84.0`,
+            // pending 84.33 left owed, 0.67 pt).
+            let owed = ledger.pending
+            guard owed * layerMoved > 0, abs(owed - layerMoved) <= 0.5 else { return }
+            ledger.settle(layerMoved)
+            let short = owed - layerMoved
+            if abs(short) > 0.01, abs(short) <= pixel + 0.01 { correctOffset(by: short) }
+            return
         }
         guard layerCorrected * layerMoved > 0 else { return }
         ledger.settle(abs(layerMoved) < abs(layerCorrected) ? layerMoved : layerCorrected)
@@ -1678,9 +1774,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 // UIKit's (once per set: a callback nested in the same set is all UIKit's).
                 let person = request.serial == countedRequest ? 0 : request.y - request.from
                 countedRequest = request.serial
-                ledger.explain(person)
-                note(kind, person)
-                if abs(delta - person) > 0.01 { note("K", delta - person) }
+                // UIKit puts the step on the pixel grid: within a pixel of what was asked, that is the
+                // step itself (stress run 47335945181: `d-38.5,K+0.2`, the 0.2 counted as a shift).
+                let step = abs(delta - person) <= pixel + 0.01 ? delta : person
+                ledger.explain(step)
+                note(kind, step)
+                if abs(delta - step) > 0.01 { note("K", delta - step) }
             } else {
                 ledger.explain(delta)
                 note(kind, delta)

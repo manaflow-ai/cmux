@@ -142,6 +142,28 @@ public final class AppStore {
     public var macConnection: [String: MacConnection] = [:]
     /// Live mode: Macs still starting cmux while this phone waits for their list (``MacStarting``).
     public internal(set) var macStarting: [String: MacStarting] = [:]
+    /// Live mode: Macs whose host refused this phone's workspace list while the link is up (``MacWorkspacesRefusal``).
+    public internal(set) var macWorkspacesRefusal: [String: MacWorkspacesRefusal] = [:]
+
+    /// Live mode: Macs whose workspace list is still being read (a bind, a rebind's try, a paged read
+    /// that goes on) and is not whole yet. The list says "Updating…" while one of its Macs is here,
+    /// whatever its data phase says: a long read over a slow relay, after a failure or under first
+    /// rows, is still coming (the TURN rig, 2026-12-08: dimmed rows for 70 s with nothing said).
+    public internal(set) var macListReading: Set<String> = []
+
+    /// Live mode: Macs showing part of their list (a long list's first pages, read on): "Updating…"
+    /// shows at once over them, with no slow-refresh wait, since the rows on screen are not the list.
+    public internal(set) var macListPartial: Set<String> = []
+
+    public func setMacListReading(_ reading: Bool, macID: String) {
+        guard macListReading.contains(macID) != reading else { return }
+        if reading { macListReading.insert(macID) } else { macListReading.remove(macID) }
+    }
+
+    public func setMacListPartial(_ partial: Bool, macID: String) {
+        guard macListPartial.contains(macID) != partial else { return }
+        if partial { macListPartial.insert(macID) } else { macListPartial.remove(macID) }
+    }
     /// Live mode: which offline Macs this phone can start cmux on, and each start it asked for (``MacStarts``).
     public var macStarts = MacStarts()
     /// Asks a Mac to start cmux (the offline empty state's Start cmux); the live coordinator sets it.

@@ -48,6 +48,11 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
     "curl -fsSL https://openclaw.ai/install.sh | bash -s -- --runtime bun",
     "https://openclaw.ai",
   ),
+  kiro: withNetworkRetry(
+    // l10n-allow: a shell command Install runs, never shown as text
+    "curl -fsSL https://cli.kiro.dev/install | bash -s -- --force",
+    { probeUrl: "https://cli.kiro.dev" },
+  ),
 };
 
 export type HarnessRow = {

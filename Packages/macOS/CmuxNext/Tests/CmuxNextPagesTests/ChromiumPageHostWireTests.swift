@@ -1,3 +1,4 @@
+import CmuxNextDesign
 @testable import CmuxNextPages
 import Foundation
 import Testing
@@ -56,12 +57,27 @@ struct ChromiumPageHostWireTests {
             (source: "start()", atDocumentEnd: false, mainFrameOnly: true),
             (source: "end()", atDocumentEnd: true, mainFrameOnly: false),
         ])
-        #expect(scripts.sources.count == 4)
-        #expect(scripts.sources[0].contains("if (window !== window.top) return;"))
-        #expect(scripts.sources[0].contains("start()"))
-        #expect(!scripts.sources[1].contains("window.top"))
-        #expect(scripts.sources[1].contains("DOMContentLoaded"))
-        #expect(scripts.sources[2] == PageChromiumDocumentScripts.navigationScript)
-        #expect(scripts.sources[3] == PageChromiumDocumentScripts.hostDropScript)
+        #expect(scripts.sources.count == 5)
+        #expect(scripts.sources[1].contains("if (window !== window.top) return;"))
+        #expect(scripts.sources[1].contains("start()"))
+        #expect(!scripts.sources[2].contains("window.top"))
+        #expect(scripts.sources[2].contains("DOMContentLoaded"))
+        #expect(scripts.sources[3] == PageChromiumDocumentScripts.navigationScript)
+        #expect(scripts.sources[4] == PageChromiumDocumentScripts.hostDropScript)
+    }
+
+    /// A Chromium page is see-through, and Chromium keeps the root background color its document reports before
+    /// the first paint as the fill under the page. The mark that stops the theme bootstrap from reporting one runs
+    /// first, in the main frame, before the bootstrap makes the page background rule.
+    @Test func aChromiumPageIsMarkedSeeThroughBeforeItsThemeBootstrap() throws {
+        let scripts = PageChromiumDocumentScripts(scripts: [
+            (source: WebTheme.bootstrapScript, atDocumentEnd: false, mainFrameOnly: true),
+        ])
+        let mark = try #require(scripts.sources.firstIndex { $0.contains(WebTheme.seeThroughPageScript) })
+        let bootstrap = try #require(scripts.sources.firstIndex { $0.contains(WebTheme.bootstrapScript) })
+        #expect(mark == 0)
+        #expect(mark < bootstrap)
+        #expect(scripts.sources[mark].contains("if (window !== window.top) return;"))
+        #expect(WebTheme.bootstrapScript.contains("window.cmuxSeeThroughPage"))
     }
 }
