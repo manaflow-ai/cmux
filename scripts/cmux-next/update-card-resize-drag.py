@@ -183,7 +183,9 @@ try:
         wait(lambda: (width() or 0) > 0, 10)
     rpc("debug.update_surfaces", {"action": "sidebar-width", "width": 300})
     time.sleep(1.0)
-    targets = [300, 420, 180, 420, 260]
+    # Inside the sidebar's clamp (about 220-360 here): a leg past it leaves the cursor off the divider, and every leg after
+    # it then misses (the 2026-12-08 runs read 211 from there on in both arms).
+    targets = [300, 360, 220, 360, 260]
     print(f"UCD-START {o.arm} width={width()} card={card()}", flush=True)
 
     rpc("debug.onboarding", {"action": "close"})
