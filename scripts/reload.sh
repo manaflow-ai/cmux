@@ -893,6 +893,20 @@ set_plist_url_scheme() {
     || true
 }
 
+# Seconds since the epoch with a fraction, for the post-build timing line.
+reload_clock() {
+  if [[ -n "${EPOCHREALTIME:-}" ]]; then
+    printf '%s\n' "${EPOCHREALTIME/,/.}"
+  else
+    /usr/bin/perl -MTime::HiRes=time -e 'printf "%.3f\n", time'
+  fi
+}
+
+# "LABEL S.S s" since START, for the post-build timing line.
+reload_since() {
+  /usr/bin/awk -v a="$2" -v b="$(reload_clock)" -v l="$1" 'BEGIN { printf "%s %.1f s", l, b - a }'
+}
+
 # Prints the selected Xcode's version ("26.3"), or nothing when xcodebuild cannot say.
 selected_xcode_version() {
   xcodebuild -version 2>/dev/null | awk 'NR == 1 && $1 == "Xcode" { print $2 }' || true
@@ -2334,6 +2348,9 @@ if LC_ALL=C grep -q 'BUILD INTERRUPTED' "$RELOAD_LOG"; then
   echo "error: xcodebuild reported ** BUILD INTERRUPTED **; refusing to reuse DerivedData app artifacts" >&2
   exit 65
 fi
+# What runs after xcodebuild, timed (one "==> post-build timing:" line before the app is published).
+POST_BUILD_START="$(reload_clock)"
+POST_BUILD_TIMES=()
 # The finished build's commit beside a measurement step's DerivedData (measurement_derived_data_path).
 if reload_is_measurement_step && [[ "$DERIVED_DATA" == "$(measurement_derived_data_path)" ]]; then
   git -C "$SCRIPT_DIR/.." rev-parse HEAD > "$(dirname "$(dirname "$DERIVED_DATA")")/.cmux-ci-built-ref" 2>/dev/null || true
@@ -2384,7 +2401,9 @@ fi
 if [[ "${CMUX_LIVE_CODE_BUILD:-0}" == "1" ]]; then
   live_code_copy_resource_bundles "$APP_PATH"
 fi
+POST_BUILD_MARK="$(reload_clock)"
 validate_app_bundle "$APP_PATH" "$APP_EXECUTABLE_NAME"
+POST_BUILD_TIMES+=("$(reload_since checks "$POST_BUILD_MARK")")
 XCODEBUILD_OUTPUT_VALID=1
 if [[ -n "$PACKAGE_RESOLUTION_STAMP" && -n "$PACKAGE_RESOLUTION_KEY" ]]; then
   printf '%s\n' "$PACKAGE_RESOLUTION_KEY" > "$PACKAGE_RESOLUTION_STAMP"
@@ -2437,6 +2456,7 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
   TAG_APP_FINAL_PATH="$(dirname "$APP_PATH")/${APP_NAME}.app"
   TAG_APP_STAGING_PATH="$(dirname "$APP_PATH")/.${APP_NAME}.reload-$$.app"
   rm -rf "$TAG_APP_STAGING_PATH"
+  POST_BUILD_MARK="$(reload_clock)"
   /bin/cp -cR "$APP_PATH" "$TAG_APP_STAGING_PATH"
   INFO_PLIST="$TAG_APP_STAGING_PATH/Contents/Info.plist"
   if [[ -f "$INFO_PLIST" ]]; then
@@ -2545,6 +2565,7 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
     fi
   fi
   APP_PATH="$TAG_APP_STAGING_PATH"
+  POST_BUILD_TIMES+=("$(reload_since "tag copy+plist" "$POST_BUILD_MARK")")
 fi
 
 CLI_PATH="$(dirname "$APP_PATH")/cmux"
@@ -2589,6 +2610,7 @@ case "$cmux_next_tui_source" in
     exit 1
     ;;
 esac
+POST_BUILD_MARK="$(reload_clock)"
 if command -v xattr >/dev/null 2>&1; then
   xattr -cr "$APP_PATH" || true
 fi
@@ -2606,7 +2628,13 @@ if ! /usr/bin/codesign --force --sign "${CMUX_DEV_SIGN_IDENTITY:--}" --timestamp
 fi
 # The browser host the bundle phase placed beside bin/cmux (the daemon runs its
 # sibling): present, signed like the daemon, and `version` runs.
+POST_BUILD_TIMES+=("$(reload_since "xattr+codesign" "$POST_BUILD_MARK")")
+POST_BUILD_MARK="$(reload_clock)"
 "$PWD/scripts/cmux-next/check-bundled-browser-host.sh" "$APP_PATH" || exit 1
+POST_BUILD_TIMES+=("$(reload_since "browser-host check" "$POST_BUILD_MARK")")
+POST_BUILD_TIMES+=("$(reload_since total "$POST_BUILD_START")")
+POST_BUILD_TIMING_LINE="$(printf '%s, ' "${POST_BUILD_TIMES[@]}")"
+echo "==> post-build timing: ${POST_BUILD_TIMING_LINE%, }"
 
 TAG_LAUNCHD_LABEL=""
 TAG_LAUNCHD_DOMAIN=""
