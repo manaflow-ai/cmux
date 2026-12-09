@@ -54,6 +54,9 @@
     webviews_test_history.py fetch-shared HISTORY OUT --repo R --name NAME --inputs KEY --run-id ID
         write to OUT the history HISTORY with the base replays other pull requests' runs (not ID) shared at NAME, the
         newest SHARED_KEEP, for known; any failure reads fewer
+    webviews_test_history.py fetch-verdict OUT --repo R --sha SHA [--wait SECONDS]
+        write into OUT the early-verdict-*.json shards of the base verdict webviews-base-verdict.yml uploaded at SHA
+        (VERDICT_ARTIFACT-SHA), for early-known; while its run at SHA is unfinished, wait up to SECONDS for it
     webviews_test_history.py stuck HISTORY [--runs N] [--repo OWNER/REPO] [--summary FILE] [--fail]
         name every file red on each of the last N pushes it ran on (default STUCK_RUNS), with the push it first
         went red on and the last one it passed, grouped by that range: one ::error annotation a range, a table in
@@ -889,6 +892,87 @@ def fetch_shared(repo: str, name: str, key: str, run_id: int, token: str | None,
     return runs, said + (f" ({'; '.join(notes)})" if notes else "")
 
 
+# The base verdict: webviews-base-verdict.yml replays the base's red files once per feat-cmux-next push, sharded across
+# runners, and uploads them as early-verdict-SHARD.json ({sha, files, results}, react-apps-base-early's format) in one
+# artifact named for the push's sha. Every pull request on that merge parent reads it into early-known instead of
+# replaying the same files one at a time on 4 vCPU (cmux#78091, job 148134040905: 15 base red files, 26 min, 6 never
+# reached). A missing verdict only leaves its files to replay, as before.
+VERDICT_ARTIFACT = "webviews-base-verdict"
+VERDICT_WORKFLOW = "webviews-base-verdict.yml"
+VERDICT_POLL_S = 30
+
+
+def verdict_name(sha: str) -> str:
+    return f"{VERDICT_ARTIFACT}-{sha}"
+
+
+def verdict_pending(repo: str, sha: str, token: str | None, get=_get) -> bool:
+    """Whether a webviews-base-verdict run at SHA is still unfinished (queued or running)."""
+    api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+    query = urllib.parse.urlencode({"head_sha": sha, "per_page": 5})
+    try:
+        status, _, body = get(f"{api}/repos/{repo}/actions/workflows/{VERDICT_WORKFLOW}/runs?{query}", token)
+        runs = json.loads(body).get("workflow_runs") if status == 200 else None
+    except (OSError, ValueError, AttributeError):
+        return False
+    return any(isinstance(r, dict) and r.get("status") != "completed" for r in runs if isinstance(runs, list)) \
+        if isinstance(runs, list) else False
+
+
+def fetch_verdict(repo: str, sha: str, out: Path, token: str | None, wait: float = 0, get=_get,
+                  sleep=time.sleep, clock=time.time) -> tuple[int, str]:
+    """(shard files written to OUT, what was read): the newest same-repository VERDICT_ARTIFACT at SHA, its
+    early-verdict-*.json files written into OUT (react-apps-base-check's base-early folder). While none is uploaded and a
+    verdict run at SHA is unfinished, it lists again every VERDICT_POLL_S up to WAIT seconds. Any failure writes nothing
+    and says why: the files then replay."""
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return 0, f"{sha!r} is not a commit sha"
+    api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+    name = verdict_name(sha)
+    query = urllib.parse.urlencode({"name": name, "per_page": LIST_PAGE})
+    deadline = clock() + max(0.0, wait)
+    waited = False
+    while True:
+        try:
+            status, _, body = get(f"{api}/repos/{repo}/actions/artifacts?{query}", token)
+            if status != 200:
+                return 0, f"listing {name} answered {status}"
+            items = shared_items(json.loads(body), name, 0)
+        except (OSError, ValueError) as error:
+            return 0, f"listing {name} failed: {error}"
+        if items:
+            break
+        if clock() >= deadline or not verdict_pending(repo, sha, token, get):
+            return 0, f"no {name} artifact" + (" after waiting for its run" if waited else "")
+        waited = True
+        print(f"webview base verdict: its run at {sha[:12]} is unfinished; listing again in {VERDICT_POLL_S} s", flush=True)
+        sleep(min(VERDICT_POLL_S, max(1.0, deadline - clock())))
+    item = items[0]
+    try:
+        status, headers, body = get(str(item.get("archive_download_url") or ""), token)
+        if status in (301, 302, 303, 307, 308):
+            location = headers.get("Location") or headers.get("location") or ""
+            status, _, body = get(location, None) if location.startswith("https://") else (status, {}, b"")
+        if status != 200 or len(body) > MAX_BYTES:
+            return 0, f"downloading {name} {item.get('id')} answered {status}"
+        written = 0
+        out.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(io.BytesIO(body)) as archive:
+            for info in archive.infolist():
+                base = Path(info.filename).name
+                if not re.fullmatch(r"early-verdict-[0-9]+\.json", base) or info.file_size > MAX_BYTES:
+                    continue
+                data = json.loads(archive.read(info))
+                if not isinstance(data, dict) or data.get("sha") != sha:
+                    continue
+                (out / base).write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+                written += 1
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+        return 0, f"reading {name} failed: {error}"
+    run = item.get("workflow_run") or {}
+    return written, f"{written} verdict shards from {name} {item.get('id')} (run {run.get('id')})"
+
+
 def with_shared(history: list[dict], shared: list[dict]) -> list[dict]:
     """HISTORY with the SHARED runs, oldest first (one per sha and attempt, as record keeps them)."""
     seen = {(r["sha"], r.get("attempt", 1), r["time"]) for r in history}
@@ -982,6 +1066,11 @@ def main(argv: list[str]) -> int:
     fs.add_argument("--name", required=True)
     fs.add_argument("--inputs", required=True)
     fs.add_argument("--run-id", type=int, required=True)
+    fv = sub.add_parser("fetch-verdict")
+    fv.add_argument("out")
+    fv.add_argument("--repo", required=True)
+    fv.add_argument("--sha", required=True)
+    fv.add_argument("--wait", type=float, default=0, help="seconds to wait for an unfinished verdict run at SHA")
     st = sub.add_parser("stuck")
     st.add_argument("history")
     st.add_argument("--runs", type=int, default=STUCK_RUNS)
@@ -1002,6 +1091,10 @@ def main(argv: list[str]) -> int:
         return 1 if args.fail and found else 0
     if args.command == "shared-name":
         print(shared_name(args.inputs, tools_key(args.runner, args.workflow)))
+        return 0
+    if args.command == "fetch-verdict":
+        written, said = fetch_verdict(args.repo, args.sha, Path(args.out), os.environ.get("GITHUB_TOKEN"), args.wait)
+        print(f"webview base verdict: {said}")
         return 0
     if args.command == "fetch-shared":
         shared, said = fetch_shared(args.repo, args.name, args.inputs, args.run_id, os.environ.get("GITHUB_TOKEN"))
