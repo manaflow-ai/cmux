@@ -750,7 +750,9 @@ final class ChatScrollBench: NSObject {
                     }
                 } else {
                     if band, abs(offset - (minOffset - 40)) > 0.5 {
+                        // The pull itself moves the rows: not a shift.
                         UIView.performWithoutAnimation { scrollView.contentOffset.y = minOffset - 40 }
+                        checksAnchors = false
                     }
                     topWaitMs += ms
                     stats.restLongestMs = max(stats.restLongestMs, topWaitMs)
