@@ -24,12 +24,12 @@ extension SidebarListViewComponents {
     }
 
     /// Whether this list makes spares now: it keeps them, it shows (no hidden ancestor, its window on screen and not
-    /// covered: hidden windows do no view work), and it holds fewer than `spareRowsWanted`. None while a lifted
-    /// group's rows wait for views of their own: those are made one a pass too (`refillLiftRows`), and a pass
-    /// makes one row view.
+    /// covered: hidden windows do no view work), and it holds fewer than `spareRowsWanted`. None while a held drag's
+    /// rows wait for views of their own: those are made a frame at a time too (`fillDragRows`), and a spare made
+    /// beside them is one row view more in their pass.
     var wantsSpareRow: Bool {
         guard keepsSpareRow, rowPool.spares.count < spareRowsWanted, drag?.liftBlock?.owed.isEmpty ?? true,
-              let window, !isHiddenOrHasHiddenAncestor else {
+              drag?.lookRowsWait != true, let window, !isHiddenOrHasHiddenAncestor else {
             return false
         }
         return windowShowsRows(window)

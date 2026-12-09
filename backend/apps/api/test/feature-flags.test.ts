@@ -1,12 +1,26 @@
 import { env } from "cloudflare:workers"
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
+import { importJWK, SignJWT, type JWK } from "jose"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import worker from "../src/index.ts"
+import { userIdFor } from "../src/domains/user.ts"
 import { MemoryFeatureFlagsStore, setFeatureFlagsStoreForTest } from "../src/feature-flags/store.ts"
 
 const ADMIN = "flags-admin-test-token-0123456789"
 const runEnv = (extra: Record<string, string> = {}) =>
-  ({ ...env, ENVIRONMENT: "development", FEATURE_FLAGS_ADMIN_TOKEN: ADMIN, ...extra }) as any
+  ({ ...env, FEATURE_FLAGS_ADMIN_TOKEN: ADMIN, ...extra }) as any
+
+const signStackToken = async (sub: string) => {
+  const e = env as unknown as { STACK_PROJECT_ID: string; STACK_TEST_PRIVATE_JWK: string }
+  return new SignJWT({ email: `${sub}@example.com`, email_verified: true })
+    .setProtectedHeader({ alg: "ES256", kid: "stack-test" })
+    .setIssuer(`https://api.stack-auth.com/api/v1/projects/${e.STACK_PROJECT_ID}`)
+    .setAudience(e.STACK_PROJECT_ID)
+    .setSubject(sub)
+    .setIssuedAt()
+    .setExpirationTime("10m")
+    .sign(await importJWK(JSON.parse(e.STACK_TEST_PRIVATE_JWK) as JWK, "ES256"))
+}
 
 const call = async (
   method: string,
@@ -323,8 +337,169 @@ describe("cmux-next feature flags", () => {
         $feature_flag_version: 2,
         $feature_flag_reason: "rule_match",
         $geoip_disable: true,
+        authenticated: false,
         product: "cmux-next"
       }
     })
+  })
+
+  it("correlates exposures and closed-schema product events with verified user_id, Sentry crash_install_id, commit, and Axiom logs", async () => {
+    const logs: Array<Record<string, unknown>> = []
+    vi.spyOn(console, "log").mockImplementation((msg: unknown) => {
+      if (typeof msg === "string" && msg.startsWith("{")) {
+        try {
+          logs.push(JSON.parse(msg) as Record<string, unknown>)
+        } catch {
+          // ignore non-json
+        }
+      }
+    })
+    const warns: Array<Record<string, unknown>> = []
+    vi.spyOn(console, "warn").mockImplementation((msg: unknown) => {
+      if (typeof msg === "string" && msg.startsWith("{")) {
+        try {
+          warns.push(JSON.parse(msg) as Record<string, unknown>)
+        } catch {
+          // ignore
+        }
+      }
+    })
+
+    // 1. Admin rollout emits Axiom audit log
+    await call("POST", "/internal/v1/flags", {
+      auth: ADMIN,
+      body: { key: "onboarding-pricing-wall-release", kind: "boolean", description: "Pricing wall", owner: "lawrencecchen", reviewBy: "2027-03-07", defaultValue: false, reason: "create flag" }
+    })
+    await call("POST", "/internal/v1/flags/onboarding-pricing-wall-release/rollout/development", {
+      auth: ADMIN,
+      body: { enabled: true, percentage: 100, reason: "turn on for correlation test" }
+    })
+    expect(logs.some((l) => l.msg === "feature_flags.admin.mutation" && l.op === "rollout" && l.flag_key === "onboarding-pricing-wall-release" && l.rollout_pct === 100)).toBe(true)
+
+    // 2. Authenticated evaluate logs active_flags, crash_install_id, commit
+    const e = env as unknown as { STACK_PROJECT_ID: string }
+    const expectedUserId = userIdFor(e.STACK_PROJECT_ID, "user_corr_1")
+    const bearer = await signStackToken("user_corr_1")
+    const evalRes = await call("POST", "/v1/flags/evaluate", {
+      auth: bearer,
+      body: {
+        installId: "inst_corr_1",
+        crashInstallId: "11111111-2222-3333-4444-555555555555",
+        commit: "abcdef0123456789deadbeef",
+        channel: "nightly",
+        platform: "macos",
+        appVersion: "2.0.0"
+      }
+    })
+    expect(evalRes.status).toBe(200)
+    expect(logs.some((l) =>
+      l.msg === "feature_flags.evaluate" &&
+      l.crash_install_id === "11111111-2222-3333-4444-555555555555" &&
+      l.commit === "abcdef012345" &&
+      l.authenticated === true &&
+      Array.isArray(l.active_flags) &&
+      (l.active_flags as Array<string>).includes("onboarding-pricing-wall-release")
+    )).toBe(true)
+
+    // 3. Authenticated /v1/flags/events emits $identify + event with verified user_id, $feature/*, $active_feature_flags, and strips unknown props
+    const postedBatches: Array<any> = []
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      postedBatches.push({ url: String(input), body: JSON.parse(String(init?.body ?? "{}")) })
+      return new Response(JSON.stringify({ status: 1 }), { status: 200 })
+    })
+
+    const badEvent = await call("POST", "/v1/flags/events", {
+      body: { distinctId: "inst_corr_1", events: [{ event: "arbitrary_pii_event", properties: {} }] }
+    })
+    expect(badEvent.status).toBe(400)
+
+    const badExposure = await call("POST", "/v1/flags/exposures", {
+      body: { distinctId: "inst_corr_1", exposures: [{ key: "onboarding-pricing-wall-release", value: { pii: "secret" } }] }
+    })
+    expect(badExposure.status).toBe(400)
+
+    // Unauthenticated callers cannot spoof a victim's `user_*` distinct_id in PostHog
+    const spoofRes = await call("POST", "/v1/flags/events", {
+      e: runEnv({ POSTHOG_HOST: "https://posthog.test", POSTHOG_PROJECT_KEY: "phc_test_key" }),
+      body: { distinctId: expectedUserId, events: [{ event: "onboarding_started", properties: { stage: "splash" } }] }
+    })
+    expect(spoofRes.status).toBe(202)
+    expect(postedBatches[0].body.batch[0].distinct_id).toBe(`anon_${expectedUserId}`)
+    postedBatches.length = 0
+
+    const evRes = await call("POST", "/v1/flags/events", {
+      auth: bearer,
+      e: runEnv({ POSTHOG_HOST: "https://posthog.test", POSTHOG_PROJECT_KEY: "phc_test_key" }),
+      body: {
+        distinctId: "inst_corr_1",
+        installId: "inst_corr_1",
+        crashInstallId: "11111111-2222-3333-4444-555555555555",
+        commit: "abcdef0123456789",
+        channel: "nightly",
+        platform: "macos",
+        appVersion: "2.0.0",
+        flags: {
+          "onboarding-pricing-wall-release": true,
+          "onboarding-mobile-qr-release": false
+        },
+        events: [
+          {
+            event: "onboarding_cta_clicked",
+            properties: {
+              stage: "pricing_wall",
+              action: "open_billing",
+              plan: "pro",
+              active_stage_count: 8,
+              secret_user_text: "must-be-stripped"
+            }
+          }
+        ]
+      }
+    })
+    expect(evRes.status).toBe(202)
+    expect(evRes.json()).toEqual({ accepted: 1 })
+    expect(postedBatches).toHaveLength(1)
+    expect(postedBatches[0].body.batch).toHaveLength(2)
+    expect(postedBatches[0].body.batch[0]).toMatchObject({
+      event: "$identify",
+      distinct_id: expectedUserId,
+      properties: {
+        $anon_distinct_id: "inst_corr_1",
+        $geoip_disable: true
+      }
+    })
+    expect(postedBatches[0].body.batch[1]).toMatchObject({
+      event: "onboarding_cta_clicked",
+      distinct_id: expectedUserId,
+      properties: {
+        user_id: expectedUserId,
+        authenticated: true,
+        install_id: "inst_corr_1",
+        crash_install_id: "11111111-2222-3333-4444-555555555555",
+        commit: "abcdef012345",
+        "$feature/onboarding-pricing-wall-release": true,
+        "$feature/onboarding-mobile-qr-release": false,
+        $active_feature_flags: ["onboarding-pricing-wall-release"],
+        stage: "pricing_wall",
+        action: "open_billing",
+        plan: "pro",
+        active_stage_count: 8,
+        $geoip_disable: true
+      }
+    })
+    expect(postedBatches[0].body.batch[1].properties.secret_user_text).toBeUndefined()
+    expect(logs.some((l) => l.msg === "feature_flags.event" && l.crash_install_id === "11111111-2222-3333-4444-555555555555")).toBe(true)
+
+    // 4. PostHog non-2xx emits warning log for Axiom alerting
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("upstream error", { status: 502 }))
+    const failRes = await call("POST", "/v1/flags/events", {
+      e: runEnv({ POSTHOG_HOST: "https://posthog.test", POSTHOG_PROJECT_KEY: "phc_test_key" }),
+      body: {
+        distinctId: "inst_corr_1",
+        events: [{ event: "onboarding_started", properties: { stage: "splash" } }]
+      }
+    })
+    expect(failRes.status).toBe(202)
+    expect(warns.some((w) => w.msg === "feature_flags.posthog.forward_failed" && w.kind === "events" && w.status === 502)).toBe(true)
   })
 })

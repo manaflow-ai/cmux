@@ -19,8 +19,10 @@ public final class HomeChiefOnboardingChief {
     @ObservationIgnored public var onReadyForChat: (@MainActor () -> Void)?
     /// Invoked when the person triggers Sign in / Install for a harness id (`claude`, `antigravity`, `codex`, `cmux`).
     @ObservationIgnored public var onSignIn: (@MainActor (String) -> Void)?
+    /// Invoked whenever a harness/model/effort write succeeds so Home badges refresh immediately.
+    @ObservationIgnored public var onEngineChanged: (@MainActor () -> Void)?
 
-    @ObservationIgnored private let source: any HomeChiefEngineSource
+    @ObservationIgnored private var source: any HomeChiefEngineSource
     @ObservationIgnored private let catalogs: @MainActor () async -> JSONValue?
     @ObservationIgnored private let healths: @MainActor () async -> [JSONValue]
     @ObservationIgnored private let cmuxSignedIn: @MainActor () -> Bool
@@ -62,6 +64,13 @@ public final class HomeChiefOnboardingChief {
         self.healths = health
         self.cmuxSignedIn = cmuxSignedIn
         self.engine = Self.checkingPlaceholder(cmuxSignedIn: cmuxSignedIn())
+    }
+
+    /// Switches the backing engine source (e.g. when a Chief switches between local and cloud hosts).
+    public func use(_ nextSource: any HomeChiefEngineSource) {
+        source = nextSource
+        shown = nil
+        refresh()
     }
 
     /// Runs the safe, non-interactive startup health + catalog probe and auto-picks the top ready harness.
@@ -239,7 +248,10 @@ public final class HomeChiefOnboardingChief {
             let result: Result<HomeChiefSnapshot, HomeChiefEngineError>
             do throws(HomeChiefEngineError) { result = .success(try await body(source)) } catch { result = .failure(error) }
             guard let self, newest == id else { return }
-            if case .success(let snapshot) = result { shown = snapshot }
+            if case .success(let snapshot) = result {
+                shown = snapshot
+                onEngineChanged?()
+            }
             show()
         }
     }
@@ -500,10 +512,11 @@ public final class HomeChiefOnboardingChief {
             : resolveEffort(explicit: explicitEffort, effective: projected.effective?.effort,
                             modelDefault: matchedOption?.defaultEffort
                                 ?? resolvedModelRow(for: explicitModel ?? projected.effective?.model, in: projected.models)?.defaultEffort,
+                            harnessID: harness,
                             efforts: efforts)
         let resolvedEffortTitle = shownEffort.flatMap { value in
             efforts.first(where: { $0.value == value })?.title ?? effortDisplayTitle(value)
-        }
+        } ?? inferredEffortTitle(fromModelID: explicitModel)
 
         return HomeChiefOnboardingEngine(
             phase: phase,
@@ -661,11 +674,13 @@ public final class HomeChiefOnboardingChief {
             let cleanEfforts = Self.named(rawEfforts)
             let displayName = model.name.trimmingCharacters(in: .whitespacesAndNewlines)
             let title = displayName.isEmpty || displayName == model.id ? friendlyModelTitle(for: model.id) : displayName
+            let resolvedDefault = resolveEffort(explicit: nil, effective: nil, modelDefault: model.defaultEffort,
+                                                harnessID: harnessID, efforts: cleanEfforts)
             options.append(HomeChiefOnboardingEngine.ModelOption(
                 value: model.id,
                 title: title,
                 efforts: cleanEfforts,
-                defaultEffort: model.defaultEffort
+                defaultEffort: resolvedDefault
             ))
         }
         return options.isEmpty ? fallbackModelOptions(for: harnessID) : options
@@ -685,7 +700,7 @@ public final class HomeChiefOnboardingChief {
             ]
         case HomeChiefOnboardingEngine.antigravity:
             return [
-                .init(value: "gemini-4-neon", title: "Gemini 4 Neon", efforts: standardEfforts, defaultEffort: "medium"),
+                .init(value: "gemini-4-neon", title: "Gemini 4 Neon", efforts: standardEfforts + [.init(value: "xhigh", title: "Extra High")], defaultEffort: "medium"),
                 .init(value: "gemini-4-flash", title: "Gemini 4 Flash", efforts: [.init(value: "low", title: "Low"), .init(value: "medium", title: "Medium")], defaultEffort: "medium"),
             ]
         case ChiefBackend.codex.id:
@@ -763,11 +778,27 @@ public final class HomeChiefOnboardingChief {
         return []
     }
 
+    private static func preferredEffort(for harnessID: String) -> String? {
+        HomeChiefOnboardingEngine.autoPickPriority.first(where: { $0.harnessID == harnessID })?.preferredEffort
+    }
+
+    private static func inferredEffortTitle(fromModelID modelID: String?) -> String? {
+        guard let modelID else { return nil }
+        let lower = modelID.lowercased()
+        if lower.hasSuffix("-xhigh") { return "Extra High" }
+        if lower.hasSuffix("-high") { return "High" }
+        if lower.hasSuffix("-medium") { return "Medium" }
+        if lower.hasSuffix("-low") { return "Low" }
+        return nil
+    }
+
     static func resolveEffort(explicit: String?, effective: String?, modelDefault: String?,
+                              harnessID: String = ChiefBackend.claude.id,
                               efforts: [HomeChiefOnboardingEngine.Item]) -> String? {
         let valid = Set(efforts.compactMap(\.value))
         guard !valid.isEmpty else { return nil }
-        for candidate in [explicit, effective, modelDefault, "high", "medium"] {
+        let harnessDefault = preferredEffort(for: harnessID)
+        for candidate in [explicit, effective, modelDefault, harnessDefault, "medium", "high"] {
             if let candidate, valid.contains(candidate) { return candidate }
         }
         return efforts.first?.value
@@ -821,7 +852,7 @@ public final class HomeChiefOnboardingChief {
         let base = shown ?? HomeChiefSnapshot(harness: nil, model: nil, effort: nil, avatar: nil, turns: [])
         let running = shown.flatMap { HomeChiefOnboardingEngine.canonicalID(for: $0.harness ?? $0.effective?.harness ?? ChiefBackend.claude.id) }
         let titles = HomeChiefEngineTitles(view(of: base, harness: harness, running: running, model: value, effort: nil, catalog: catalog))
-        return named(titles.efforts.map { HomeChiefOnboardingEngine.Item(value: $0.value, title: $0.title) }).compactMap(\.value)
+        return titles.namedEfforts.map(\.value)
     }
 
     static func named(_ efforts: [HomeChiefOnboardingEngine.Item]) -> [HomeChiefOnboardingEngine.Item] {
@@ -838,7 +869,17 @@ public final class HomeChiefOnboardingChief {
             if let data = try? JSONEncoder().encode(row), let model = try? decoder.decode(ChiefEngineReport.Model.self, from: data) {
                 return model
             }
-            return ChiefEngineReport.Model(id: id, name: row["name"]?.stringValue ?? id)
+            let efforts = row["efforts"]?.arrayValue?.compactMap(\.stringValue)
+            let defaultEffort = row["defaultEffort"]?.stringValue ?? row["default_effort"]?.stringValue
+            let aliases = row["aliases"]?.arrayValue?.compactMap(\.stringValue)
+            return ChiefEngineReport.Model(
+                id: id,
+                name: row["name"]?.stringValue ?? id,
+                efforts: efforts,
+                defaultEffort: defaultEffort,
+                aliases: aliases,
+                resolvedModel: row["resolvedModel"]?.stringValue
+            )
         }
         let top = entry["topModels"]?.arrayValue?.compactMap(\.stringValue) ?? []
         guard !top.isEmpty else { return models }
@@ -888,7 +929,7 @@ public final class HomeChiefOnboardingChief {
                 .object([
                     "harness": .string("antigravity"),
                     "models": .array([
-                        .object(["id": .string("gemini-4-neon"), "name": .string("Gemini 4 Neon"), "efforts": .array([.string("low"), .string("medium"), .string("high")]), "defaultEffort": .string("medium")]),
+                        .object(["id": .string("gemini-4-neon"), "name": .string("Gemini 4 Neon"), "efforts": .array([.string("low"), .string("medium"), .string("high"), .string("xhigh")]), "defaultEffort": .string("medium")]),
                         .object(["id": .string("gemini-4-flash"), "name": .string("Gemini 4 Flash"), "efforts": .array([.string("low"), .string("medium")]), "defaultEffort": .string("medium")]),
                         .object(["id": .string("gemini-3.5-pro"), "name": .string("Gemini 3.5 Pro"), "efforts": .array([.string("low"), .string("medium"), .string("high")]), "defaultEffort": .string("high")]),
                     ]),
