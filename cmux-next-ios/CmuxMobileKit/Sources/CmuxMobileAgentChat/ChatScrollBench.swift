@@ -26,8 +26,8 @@ import UIKit
 /// `CMUX_MOBILE_CHAT_BENCH_PASSES` (`topwait,idle,stream`; `longstream` is a reader beside one long fast answer;
 /// `giantstream` is one answer of giant blocks, followed and then read beside: each phase's `counts` say
 /// what showing more of it cost, `reloadMs` over `reloads`;
-/// `topwait` is a reader who drags to the top of what is loaded and waits there for each older page, idle and
-/// while a turn streams: its `topWait` says how many pages went in above them and whether the chat follows at
+/// `topwait` is a reader who drags to the top of what is loaded and waits there for each older page
+/// (`topwaitstream`: beside a streaming turn; `topwaitband`: pulled past the top; each first in a launch of its own): its `topWait` says how many pages went in above them and whether the chat follows at
 /// the end, and every phase's `grab` counts the times the chat took up following with the reader far from the
 /// newest row (`CMUX_MOBILE_STRESS_PAGE_MS` makes the stress Mac's older pages slow);
 /// `toptap` is a tap on the status bar, from the newest row, from the middle of the history and while a
@@ -104,8 +104,9 @@ final class ChatScrollBench: NSObject {
         /// A reader who drags to the top of what is loaded, lifts the finger and waits there for the
         /// older page (the `topwait` pass; Aziz on a phone, 2026-12-08: the chat went to its newest row
         /// when the page landed). When a page has gone in above and the rows have been still for half
-        /// a second, up again, `pages` times or until the chat's first turn.
-        case restAtTop(pages: Int)
+        /// a second, up again, `pages` times or until the chat's first turn. `band`: they wait pulled 40 pt
+        /// past the top, the page still gliding (the rubber band), not at rest on it.
+        case restAtTop(pages: Int, band: Bool)
     }
 
     private struct Step {
@@ -451,20 +452,22 @@ final class ChatScrollBench: NSObject {
                 steps.append(Step(pass: name, name: "throughPagesToFirstTurn", drive: .rest, seconds: edgeSeconds))
                 continue
             }
-            if name == "topwait" {
-                // A reader waits at the top of what is loaded for each older page: idle, and while a turn
-                // streams. It runs first, on the chat as it opened (its smallest window: a page about as
-                // tall as all that is loaded is the case that failed).
-                if index > 0 {
+            if name == "topwait" || name == "topwaitstream" || name == "topwaitband" {
+                // A reader waits at the top of what is loaded for each older page. Each is a launch of its
+                // own, on the chat as it opened (its smallest window: a page taller than all that is loaded
+                // is the case that failed): idle, beside a streaming turn, and pulled past the top.
+                if name == "topwaitstream" {
+                    steps.append(Step(pass: name, name: "streamOn", drive: .stream(on: true), seconds: 20, quiet: true))
+                }
+                if index > 0 || name == "topwaitstream" {
                     steps.append(Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true))
                     steps.append(Step(pass: name, name: "settle", drive: .rest, seconds: 1, quiet: true))
                 }
-                steps.append(Step(pass: name, name: "waitAtTop", drive: .restAtTop(pages: 3), seconds: edgeSeconds))
+                steps.append(Step(pass: name, name: "waitAtTop", drive: .restAtTop(pages: 3, band: name == "topwaitband"), seconds: edgeSeconds))
                 steps.append(Step(pass: name, name: "restAfterWait", drive: .rest, seconds: 1.5))
-                steps.append(Step(pass: name, name: "streamOn", drive: .stream(on: true), seconds: 20, quiet: true))
-                steps.append(Step(pass: name, name: "waitAtTopStreaming", drive: .restAtTop(pages: 3), seconds: edgeSeconds))
-                steps.append(Step(pass: name, name: "restAfterWaitStreaming", drive: .rest, seconds: 1.5))
-                steps.append(Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true))
+                if name == "topwaitstream" {
+                    steps.append(Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true))
+                }
                 continue
             }
             if name == "toptap" {
@@ -715,7 +718,7 @@ final class ChatScrollBench: NSObject {
                 }
             }
             if done, stats.reachedEdge == nil { stats.reachedEdge = false }
-        case .restAtTop(let pages):
+        case .restAtTop(let pages, let band):
             let more = store.hasEarlierHistory || store.turnsOnDisk > 0 || store.isLoadingEarlier || list.steadyWaitingTurns > 0
             if stepFrames == 0 {
                 topResting = false
@@ -727,7 +730,7 @@ final class ChatScrollBench: NSObject {
                 if !scrollView.benchTracking { beginDrag(scrollView, list) }
                 velocity = -speed / 4
                 if offset <= minOffset + 0.5 {
-                    release(scrollView, list, decelerate: false)
+                    release(scrollView, list, decelerate: band)
                     velocity = 0
                     topResting = true
                     topStill = 0
@@ -742,9 +745,13 @@ final class ChatScrollBench: NSObject {
                     topStill += 1
                     if topStill >= 30 {
                         topResting = false
+                        scrollView.benchDecelerating = false
                         if stats.restPages >= pages { done = true }
                     }
                 } else {
+                    if band, abs(offset - (minOffset - 40)) > 0.5 {
+                        UIView.performWithoutAnimation { scrollView.contentOffset.y = minOffset - 40 }
+                    }
                     topWaitMs += ms
                     stats.restLongestMs = max(stats.restLongestMs, topWaitMs)
                     // Nothing more to come, or nothing came in 12 s.
