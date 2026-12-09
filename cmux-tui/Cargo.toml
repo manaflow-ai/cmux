@@ -926,6 +926,12 @@ opt-level = 0
 opt-level = 3
 
 # >>> dev-host-opt0 (scripts/dev-host-opt0.py writes this block; do not edit by hand) >>>
+[profile.dev.package."askama_derive"]
+opt-level = 0
+
+[profile.dev.package."askama_parser"]
+opt-level = 0
+
 [profile.dev.package."asn1-rs-derive"]
 opt-level = 0
 
@@ -944,10 +950,10 @@ opt-level = 0
 [profile.dev.package."axum-macros"]
 opt-level = 0
 
-[profile.dev.package."bindgen"]
+[profile.dev.package."basic-toml"]
 opt-level = 0
 
-[profile.dev.package."bumpalo"]
+[profile.dev.package."bindgen"]
 opt-level = 0
 
 [profile.dev.package."cc"]
@@ -963,6 +969,9 @@ opt-level = 0
 opt-level = 0
 
 [profile.dev.package."clap_derive"]
+opt-level = 0
+
+[profile.dev.package."cmake"]
 opt-level = 0
 
 [profile.dev.package."convert_case"]
@@ -992,6 +1001,9 @@ opt-level = 0
 [profile.dev.package."document-features"]
 opt-level = 0
 
+[profile.dev.package."dunce"]
+opt-level = 0
+
 [profile.dev.package."enum-assoc"]
 opt-level = 0
 
@@ -1001,7 +1013,7 @@ opt-level = 0
 [profile.dev.package."find-msvc-tools"]
 opt-level = 0
 
-[profile.dev.package."fs-err"]
+[profile.dev.package."fs_extra"]
 opt-level = 0
 
 [profile.dev.package."futures-macro"]
@@ -1070,6 +1082,9 @@ opt-level = 0
 [profile.dev.package."progenitor-impl"]
 opt-level = 0
 
+[profile.dev.package."pulley-macros"]
+opt-level = 0
+
 [profile.dev.package."ref-cast-impl"]
 opt-level = 0
 
@@ -1083,6 +1098,9 @@ opt-level = 0
 opt-level = 0
 
 [profile.dev.package."schemars_derive"]
+opt-level = 0
+
+[profile.dev.package."scroll_derive"]
 opt-level = 0
 
 [profile.dev.package."serde_derive"]
@@ -1146,9 +1164,6 @@ opt-level = 0
 opt-level = 0
 
 [profile.dev.package."uniffi_macros"]
-opt-level = 0
-
-[profile.dev.package."uniffi_meta"]
 opt-level = 0
 
 [profile.dev.package."vcpkg"]
