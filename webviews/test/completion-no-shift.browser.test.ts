@@ -120,6 +120,8 @@ window.__completion = {
       rows: shown.rows,
       sessionId: SESSION,
       working,
+      // As App.tsx passes it for the chat's own transcript: it reports what it drew (useLiveRows).
+      streams: true,
       expanded: folds,
       onToggleActivity: () => {},
       sends: 0,
@@ -340,43 +342,18 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
 
   /// Each completion: the live turn's rows (the turn still working) and the rows of the commit that
   /// ends it (the chat stops working in the same commit, as App's next snapshot does).
-  /// The live order, read off a DEV build's acpmux event log (a scripted agent, Thinking): the thought
-  /// streams word by word into its own activity row (direct.ts `agent_thought_chunk`), the call joins
-  /// that row (`tool_call`), runs and completes, the reply streams under it, then the end. Each step is
-  /// a pane pass while the turn works, as the live app draws them; the harness's other kinds draw the
-  /// running turn once.
-  const thoughtWords = THOUGHT.split(" ");
-  const orderThought = (words: number) => ({
-    kind: "thought",
-    text: thoughtWords.slice(0, words).join(" ") + " ",
-    startedAt: START + 500,
-    endedAt: START + 500 + words * 85,
-  });
-  const orderCall = (status: string) => ({
-    kind: "tool",
-    text: "Read turnEndKeep.ts",
-    tool: { id: "c7", kind: "read", title: "Read turnEndKeep.ts", status },
-  });
-  const orderRow = (version: number, items: unknown[], streaming: boolean) =>
-    row("a70", "activity", START + 500, {
+  /// A chat opened while its turn runs (the live app's attach after a send, `noteReadWork`): the open
+  /// read found the thought, so the running turn draws its row as the call alone (turns.ts
+  /// `withoutReadWork`), 32 px; the end drew the thought into that row, 84 px on a DEV build at Thinking.
+  const readRow = (version: number, read: boolean) =>
+    row("a80", "activity", START + 500, {
       version,
-      items,
-      streaming,
-      toolCount: items.filter((item) => (item as { tool?: unknown }).tool).length,
+      toolCount: 1,
+      items: [lateThought, { ...lateCall, tool: { ...lateCall.tool, id: "c8" } }],
+      ...(read && { readAtOpen: 1 }),
     });
-  const orderDone = orderRow(6, [orderThought(thoughtWords.length), orderCall("completed")], false);
-  const orderSteps: Row[][] = [
-    [prompt, typing],
-    [prompt, orderRow(1, [orderThought(3)], true)],
-    [prompt, orderRow(2, [orderThought(12)], true)],
-    [prompt, orderRow(3, [orderThought(30)], true)],
-    [prompt, orderRow(4, [orderThought(thoughtWords.length)], true)],
-    [prompt, orderRow(5, [orderThought(thoughtWords.length), orderCall("in_progress")], true)],
-    [prompt, orderDone],
-    [prompt, orderDone, reply("The fold now keeps", true)],
-  ];
 
-  const KINDS: Record<string, { live: Row[]; end: Row[]; steps?: Row[][] }> = {
+  const KINDS: Record<string, { live: Row[]; end: Row[] }> = {
     text: {
       live: [prompt, reply(REPLY, true)],
       end: [prompt, reply(REPLY, false), summary("completed")],
@@ -410,11 +387,10 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
       ],
       end: [prompt, lateRow(2, [lateThought, lateCall]), reply(REPLY, false), summary("completed")],
     },
-    // The live order, step by step (`orderSteps`): the thought, then its call in its row, then the reply.
-    "thinking-live-order": {
-      steps: orderSteps,
-      live: [prompt, orderDone, reply(REPLY, true)],
-      end: [prompt, orderDone, reply(REPLY, false), summary("completed")],
+    // The thought the open read found: the live turn drew its row as the call alone.
+    "thinking-read-at-open": {
+      live: [prompt, readRow(1, true), reply(REPLY, true)],
+      end: [prompt, readRow(2, false), reply(REPLY, false), summary("completed")],
     },
     tools: {
       live: [prompt, c1, c2, reply(REPLY, true)],
@@ -681,14 +657,10 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
 
   for (const [name] of engines)
     for (const detail of ["normal", "thinking"])
-      for (const [kind, { live, end, steps }] of Object.entries(KINDS))
+      for (const [kind, { live, end }] of Object.entries(KINDS))
         test(`${name} ${detail}: a ${kind} completion moves nothing on screen, in any frame`, async () => {
           const page = await open(name, detail);
           const past = history(TURNS);
-          for (const step of steps ?? []) {
-            await show(page, [...past, ...step], true, false);
-            await frames(page, 2);
-          }
           await show(page, [...past, ...live], true, true);
           await frames(page, 4);
           await settle(page);
