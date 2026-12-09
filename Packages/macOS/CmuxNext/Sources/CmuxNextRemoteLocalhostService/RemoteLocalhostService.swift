@@ -71,7 +71,7 @@ public final class RemoteLocalhostService {
     /// machine through this Mac's tunnel.
     public func route(for tab: TabModel, engine: BrowserEngineKind, url: URL? = nil,
                       known: (daemon: DaemonService, workspace: String?)? = nil) -> RemoteLocalhostRoute {
-        if let binding = boundTabs[tab.id] {
+        if let binding = binding(of: tab, daemon: known?.daemon) {
             return binding.machine.map { boundRoute($0, engine: engine) } ?? .thisMac
         }
         let daemon = known?.daemon ?? machines.daemon(forTab: tab)
@@ -174,7 +174,7 @@ public final class RemoteLocalhostService {
     /// unregistered `cloud-v2:` tabs stay `.blank` across relaunches rather than using the main profile).
     public func storePlan(for tab: TabModel, url: URL?) -> RemoteLocalhostStorePlan {
         let route = route(for: tab, engine: .cef, url: url)
-        if let binding = boundTabs[tab.id] {
+        if let binding = binding(of: tab) {
             if let url, LoopbackHost(url: url)?.isLoopback == true, let callback = binding.callback, !callback.allows(url) { return .blank }
             if let machine = binding.machine, machine.hasPrefix(Self.proxyMachinePrefix), proxyMachines[machine] == nil { return .blank }
             if binding.machine == nil, url.flatMap(LoopbackHost.init(url:))?.isLoopback != true { return .profile(.noLoopback) }
@@ -208,6 +208,7 @@ public final class RemoteLocalhostService {
 
     /// Pages made for a chat's machine (``expectPage(_:machine:)``) that no tab holds yet.
     private var expectedPages: [ObjectIdentifier: (binding: SignInBinding, until: ContinuousClock.Instant, close: (@MainActor () -> Void)?)] = [:]
+    var expectedTabs: [(url: URL, machine: String, until: ContinuousClock.Instant)] = [] // home bindings a link asked for (+LinkTabs)
     /// Tabs whose localhost is a chat's machine, by tab id, whatever machine's tree holds them:
     /// a Cloud chat's sign-in page (Claude's automatic page, AgentPaneSignInPage.swift), whose
     /// approve redirects to `http://localhost:<port>/callback` on the chat's machine. Kept in
@@ -271,13 +272,11 @@ public final class RemoteLocalhostService {
     /// A page installed for tab `key`: the tab takes the machine a page made for it was expected
     /// for (``expectPage(_:machine:)``). Nothing for any other page.
     public func adoptPage(_ page: AnyObject, key: String) {
+        if !expectedTabs.isEmpty { adoptTab(key) }
         guard !expectedPages.isEmpty, let expected = expectedPages.removeValue(forKey: ObjectIdentifier(page)),
               expected.until > .now else { return }
         bind(key, binding: expected.binding)
     }
-
-    /// The machine tab `id` is bound to (``adoptPage(_:key:)``), if any.
-    public func boundMachine(ofTab id: String) -> String? { boundTabs[id]?.machine }
 
     /// Tab `key` takes daemon `machine`'s localhost, kept across relaunches.
     func bind(_ key: String, binding: SignInBinding) {
@@ -295,12 +294,12 @@ public final class RemoteLocalhostService {
     }
 
     /// The route of a tab bound to daemon `machine`: that machine's, as for a tab of its own tree
-    /// (the person's per-workspace choice aside); a machine no longer here is not reached.
+    /// (the person's per-workspace choice aside), This Mac's for a tab bound here; a machine no longer here is not reached.
     private func boundRoute(_ machine: String, engine: BrowserEngineKind) -> RemoteLocalhostRoute {
         if let proxied = proxyMachines[machine] {
             return engine == .cef ? .machine(proxied.name) : .thisMacInstead(proxied.name, .webKit)
         }
-        guard let daemon = machines.daemon(machine: machine), !daemon.isLocal else { return .thisMacInstead(machine, .updateMachine) }
+        guard let daemon = machines.daemon(machine: machine) else { return .thisMacInstead(machine, .updateMachine) }
         return route(daemon: daemon, workspace: nil, engine: engine)
     }
 
@@ -350,7 +349,7 @@ public final class RemoteLocalhostService {
         guard let url, LoopbackHost(url: url)?.isLoopback == true else { return nil }
         switch route(for: tab, engine: engine, url: url, known: known) {
         case .thisMac:
-            return nil
+            return localChip(for: tab, daemon: known?.daemon)
         case .machine(let name):
             return (name, RemoteLocalhostStrings.helpMachine(name))
         case .thisMacInstead(let name, let reason):

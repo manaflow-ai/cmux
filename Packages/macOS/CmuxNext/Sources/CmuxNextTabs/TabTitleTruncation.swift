@@ -1,7 +1,7 @@
 import AppKit
 import CoreText
 
-extension TabCell {
+enum TabTitleTruncation {
     /// How a title `textWidth` wide draws in a visible area `visibleWidth` wide: never truncated.
     ///
     /// Chrome's tab (Lawrence 2026-11-07, cmux beside Chrome: "Austin's…(7 days)"): no "…" anywhere. The title starts

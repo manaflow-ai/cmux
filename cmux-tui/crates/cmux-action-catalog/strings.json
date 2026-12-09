@@ -23577,6 +23577,29 @@
     "vi": "Thiết bị đã kết nối…",
     "zh-Hans": "已连接的设备…",
     "zh-Hant": "已連接的裝置…"
+   },
+   "action.terminal.openPort": {
+    "ar": "فتح المنفذ في المتصفح",
+    "bs": "Otvori port u pregledniku",
+    "da": "Åbn port i browser",
+    "de": "Port im Browser öffnen",
+    "en": "Open Port in Browser",
+    "es": "Abrir puerto en el navegador",
+    "fr": "Ouvrir le port dans le navigateur",
+    "it": "Apri porta nel browser",
+    "ja": "ポートをブラウザで開く",
+    "km": "បើកច្រកក្នុងកម្មវិធីរុករក",
+    "ko": "포트를 브라우저에서 열기",
+    "nb": "Åpne port i nettleser",
+    "pl": "Otwórz port w przeglądarce",
+    "pt-BR": "Abrir Porta no Navegador",
+    "ru": "Открыть порт в браузере",
+    "th": "เปิดพอร์ตในเบราว์เซอร์",
+    "tr": "Portu Tarayıcıda Aç",
+    "uk": "Відкрити порт у браузері",
+    "vi": "Mở cổng trong trình duyệt",
+    "zh-Hans": "在浏览器中打开端口",
+    "zh-Hant": "在瀏覽器中開啟連接埠"
    }
   },
   "AgentChatMenu": {

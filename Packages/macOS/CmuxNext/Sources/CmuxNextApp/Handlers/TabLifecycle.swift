@@ -336,7 +336,7 @@ enum TabLifecycle {
             // No URL given: a blank tab on the New Tab page, never an address the selected tab
             // shows (#37384: a terminal's or a chat's localhost link looked like the last closed tab
             // coming back). Only Reopen Closed Tab brings a closed tab's address back.
-            controller.newBrowserTab(url: url, engine: engine, background: background, placementOwner: homePlacement, then: then)
+            if !ctx.services.machineLinks.newTab(url, engine: engine, source: ctx.services.paneController(for: invoked)?.selectedTab, holder: controller.daemon, profile: controller.signInProfile().engine, adopt: { [weak controller, then, homePlacement] in controller?.newBrowserTab(engine: BrowserEngineTag.cef.rawValue, adopting: $0, background: background, profile: controller?.signInProfile().wire, placementOwner: homePlacement, then: then) ?? false }) { controller.newBrowserTab(url: url, engine: engine, background: background, placementOwner: homePlacement, then: then) } // another computer's terminal or chat: that computer's tab
             return
         }
         openOffscreen(ctx, pane: pane, url: url, engine: engine, profile: nil, then: agentTab)

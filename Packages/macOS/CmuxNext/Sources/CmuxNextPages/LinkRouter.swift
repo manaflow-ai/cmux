@@ -45,6 +45,10 @@ public final class LinkRouter {
     /// focused pane) and the open itself, which it calls once: now, or after it has readied the tab's profile.
     /// The App sets it so a page of cmux's own site opens signed in (`SignedInWebPage`); the default opens now.
     public var prepareCmuxPage: (_ url: URL, _ source: String?, _ open: @escaping () -> Void) -> Void = { _, _, open in open() }
+    /// The link as the computer of the program in tab `source` reads it, when that computer is another machine and
+    /// the link is its localhost (nil otherwise): it then opens only in a cmux browser tab, which reaches that
+    /// machine's localhost, never in an app or browser of this Mac. The App sets it (`MachineLinks.remoteLoopback`).
+    public var remoteLoopback: (_ url: URL, _ source: String?) -> URL? = { _, _ in nil }
 
     /// Connect GitHub's page: the app's own panel (``openGitHubInstall``), else where a link goes.
     public func openGitHubConnect(_ url: URL) {
@@ -109,6 +113,10 @@ public final class LinkRouter {
 
     /// `program`: a terminal program asked for the link (``openTerminalLink``), so a background tab still shows (``openProgramLink``).
     private func open(_ url: URL, otherTarget: Bool, explicit: Bool, background: Bool, source: String?, program: Bool) -> LinkRouting.Target? {
+        if remoteLoopback(url, source) != nil {
+            open(url, in: .cmuxBrowser, background: background, source: source, program: program)
+            return .cmuxBrowser
+        }
         if appLink(url, Click(otherTarget: otherTarget, explicit: explicit, background: background, source: source)) { return nil }
         let target = target(for: url, otherTarget: otherTarget, explicit: explicit)
         open(url, in: target, background: background, source: source, program: program)
@@ -138,6 +146,10 @@ public final class LinkRouter {
     }
 
     private func open(_ url: URL, in target: LinkRouting.Target, background: Bool, source: String?, program: Bool) {
+        if let remote = remoteLoopback(url, source) {
+            record((background ? "browser-background:" : "browser:") + remote.absoluteString)
+            return openInCmux(remote, background, source)
+        }
         let web = url.scheme?.lowercased() == "http" || url.scheme?.lowercased() == "https"
         if target == .cmuxBrowser, web, routing().browserEnabled {
             prepareCmuxPage(url, source) { [self] in
