@@ -200,6 +200,10 @@ seed_build_root_package_cache() {
   CMUX_SWIFTPM_PIN_CHECKOUTS="$build_root/.spm-cache/checkouts" \
     python3 "$seed" --package-path "$build_root/Packages/macOS/CmuxNext" \
       --cache "$build_root/.spm-cache/.package-cache/artifacts" || true
+  # A from-source CCmuxAppFFI and its published archive can carry different checksums at the same URL.
+  # Verify the pinned archive and clear the superseded workspace record before SwiftPM resolves it.
+  python3 "$seed" --prepare-app-ffi "$build_root/Packages/macOS/CmuxNext" "$build_root/.spm-cache" || \
+    echo "::warning title=Swift package artifacts::could not prepare the app FFI cache; continuing with SwiftPM"
 }
 seed_build_root_package_cache >&2
 spm_preflight_log="$(mktemp "${RUNNER_TEMP:-/tmp}/spm-preflight.XXXXXX")"
