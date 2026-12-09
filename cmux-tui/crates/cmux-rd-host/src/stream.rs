@@ -583,10 +583,11 @@ impl MediaSession {
         engine.set_profile(cfg.encode_profile);
         let pacer = pacing_enabled()
             .then(|| Pacer::with_policy(pacer_policy(cfg.encode_profile, engine.pacing_bps())));
-        let auto_ultra_route_generation = cfg.auto_ultra_max_kbps.filter(|_| pacer.is_some()).map(|max| {
-            engine.enable_auto_ultra(u64::from(max) * 1_000);
-            0
-        });
+        let auto_ultra_route_generation =
+            cfg.auto_ultra_max_kbps.filter(|_| pacer.is_some()).map(|max| {
+                engine.enable_auto_ultra(u64::from(max) * 1_000);
+                0
+            });
         Ok(Self {
             desktop,
             encoder: EncodeThread::spawn(frames)?,
@@ -958,7 +959,8 @@ impl MediaSession {
 
         // Standard link sessions hand over whole frames to the link's bounded queue.
         // Automatic Ultra sends at the strict pacer's rate over the direct link.
-        let auto_ultra = self.auto_ultra_route_generation.is_some() && self.engine.profile().is_ultra();
+        let auto_ultra =
+            self.auto_ultra_route_generation.is_some() && self.engine.profile().is_ultra();
         if (carrier.media_queue_stats().is_some() && !auto_ultra) || self.pacer.is_none() {
             return Ok(self.send_whole_frame(carrier, out.datagrams, times, &req, line)?);
         }
@@ -1021,20 +1023,24 @@ impl MediaSession {
     }
 
     fn sync_auto_ultra_route(&mut self, carrier: &dyn Carrier) {
-        if let (Some(previous), Some((generation, direct))) =
+        let (Some(previous), Some((generation, direct))) =
             (&mut self.auto_ultra_route_generation, carrier.auto_ultra_route())
-            && *previous != generation
-        {
-            *previous = generation;
-            let before = self.engine.profile();
-            self.engine.auto_ultra_path_changed(direct);
-            self.sync_auto_ultra_pacer(before, now_us());
+        else {
+            return;
+        };
+        if *previous == generation {
+            return;
         }
+        *previous = generation;
+        let before = self.engine.profile();
+        self.engine.auto_ultra_path_changed(direct);
+        self.sync_auto_ultra_pacer(before, now_us());
     }
 
     fn sync_auto_ultra_pacer(&mut self, before: EncodeProfile, now: u64) {
         let profile = self.engine.profile();
-        if before != profile && let Some(pacer) = self.pacer.as_mut() {
+        let Some(pacer) = self.pacer.as_mut() else { return };
+        if before != profile {
             pacer.set_policy(
                 pacer_policy(profile, self.engine.pacing_bps()),
                 self.engine.target_bps(),

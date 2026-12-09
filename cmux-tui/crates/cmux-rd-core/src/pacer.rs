@@ -734,7 +734,7 @@ impl Pacer {
     /// due in strict mode and is bounded by `max_control_bytes`.
     pub fn next_deadline_us(&self) -> Option<u64> {
         if !self.control_queue.is_empty() {
-            return Some(0);
+            return Some(self.strict_last_us.unwrap_or(0));
         }
         if let PacerPolicy::Strict(config) = self.policy {
             let head = self.queue.front()?.datagram.len() as u64;

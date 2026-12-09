@@ -154,9 +154,7 @@ public final class MacScreenPages {
             #endif
         }
     }
-    /// Settings > cmux Remote > Screen Sharing Profile (`remote.screenSharingProfile`): `ultra`
-    /// when the person chose Ultra, nil for Balanced (the offer then asks for nothing extra). The app
-    /// feeds it from the setting; a running stream keeps its profile, its next session asks for this one.
+    /// The configured Screen Sharing Profile for the next offer. Nil lets the host select.
     public var encodeProfile: String? {
         didSet {
             guard encodeProfile != oldValue else { return }

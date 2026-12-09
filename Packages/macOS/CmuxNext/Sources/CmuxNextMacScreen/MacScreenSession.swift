@@ -89,8 +89,7 @@ public final class MacScreenSession {
     /// The pane's screen area in pixels, for Auto's stream width (read when a session offers).
     @ObservationIgnored public var paneWidthPixels: Int?
     @ObservationIgnored public var relayOnly = false
-    /// Settings > cmux Remote > Screen Sharing Profile (`remote.screenSharingProfile`): `ultra`
-    /// asks the host for its ultra encode profile in the next offer; nil (Balanced) asks for nothing.
+    /// The configured encode profile for the next offer. Nil lets the host select.
     @ObservationIgnored public var encodeProfile: String?
     /// Settings > cmux Remote > Screen Sharing Frame Rate Limit (`remoteDesktop.maxFps`): the next offer asks
     /// for at most this many frames per second; nil asks for the quality's rate.

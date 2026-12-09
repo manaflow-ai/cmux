@@ -541,10 +541,16 @@ impl MediaEngine {
     /// Leaving ultra drops a due refinement.
     pub fn set_profile(&mut self, profile: EncodeProfile) {
         self.cc.configure_ultra(UltraConfig {
-            max_wire_bps: self
-                .auto_ultra
-                .as_ref()
-                .map_or(self.cfg.max_bps, |auto| auto.max_wire_bps),
+            max_wire_bps: self.auto_ultra.as_ref().map_or_else(
+                || {
+                    u64::from(cmux_rd_core::profile::max_kbps(
+                        profile,
+                        Some(self.cfg.max_bps.saturating_div(1000) as u32),
+                        cmux_rd_core::profile::ULTRA_MAX_KBPS,
+                    )) * 1000
+                },
+                |auto| auto.max_wire_bps,
+            ),
             ..UltraConfig::default()
         });
         self.cc.set_profile(profile);

@@ -1585,8 +1585,7 @@ struct MacScreenRdCustomizeTests {
     }
 }
 
-/// Screen Sharing Profile (`remote.screenSharingProfile`): Ultra travels in the offer as
-/// `a=cmux-rd-encode-profile:ultra` (cmux-hub-host rd_doc.rs); Balanced sends no line.
+/// Explicit profile choices travel in the offer to the host.
 struct MacScreenRdEncodeProfileTests {
     private let key = String(repeating: "ab", count: 32)
 
@@ -1600,12 +1599,16 @@ struct MacScreenRdEncodeProfileTests {
         #expect(parsed.encodeProfile == "ultra")
     }
 
-    @Test func aBalancedOfferSendsNoProfileLine() throws {
+    @Test func onlyAnUnsetProfileAllowsAutomaticSelection() throws {
+        var settings = RemoteSettings()
         var offer = MacScreenRdDocument(key: key)
-        offer.encodeProfile = MacScreenPages.encodeProfile(ScreenSharingProfile.balanced)
+        offer.encodeProfile = MacScreenPages.encodeProfile(settings.explicitScreenSharingProfile)
         #expect(!offer.text.contains("encode-profile"))
-        #expect(try #require(MacScreenRdDocument(text: offer.text)).encodeProfile == nil)
-        #expect(MacScreenPages.encodeProfile(ScreenSharingProfile.ultra) == "ultra")
-        #expect(RemoteSettings().screenSharingProfile == .balanced, "Balanced stays the default")
+
+        settings.screenSharingProfile = .balanced
+        offer.encodeProfile = MacScreenPages.encodeProfile(settings.explicitScreenSharingProfile)
+        #expect(offer.text.contains("\r\na=cmux-rd-encode-profile:standard\r\n"))
+        #expect(try #require(MacScreenRdDocument(text: offer.text)).encodeProfile == "standard")
+        #expect(MacScreenPages.encodeProfile(.ultra) == "ultra")
     }
 }

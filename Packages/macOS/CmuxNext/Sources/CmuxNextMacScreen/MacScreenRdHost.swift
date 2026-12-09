@@ -346,7 +346,7 @@ nonisolated final class MacScreenRdHost: Sendable {
         /// The viewer's Customize wishes (nil: not sent, the host's defaults).
         var maxKbps: Int?
         var cursor: Bool?
-        /// `encode_profile`: the viewer's `a=cmux-rd-encode-profile:` (`ultra`); omitted when nil, the standard profile.
+        /// The profile requested in the offer, or nil for host selection.
         var encodeProfile: String?
         /// Clipboard text both ways while the session holds control (Leo, 2026-11-29: "the clipboard
         /// was not shared to the screen sharing thing"); a view session never syncs it.
