@@ -11,19 +11,22 @@ public struct AgentPaneNewTabToolbarMenuContext {
     public var profileMenu: (ThemeScope) -> NSMenu
     public var extensions: () -> [(id: String, name: String)]
     public var showInToolbar: () -> NSMenuItem?
+    public var moreMenuExtras: () -> BrowserMoreMenuExtras
 
     public init(
         tabKey: String,
         registry: ActionRegistry,
         profileMenu: @escaping (ThemeScope) -> NSMenu,
         extensions: @escaping () -> [(id: String, name: String)],
-        showInToolbar: @escaping () -> NSMenuItem?
+        showInToolbar: @escaping () -> NSMenuItem?,
+        moreMenuExtras: @escaping () -> BrowserMoreMenuExtras = { BrowserMoreMenuExtras() }
     ) {
         self.tabKey = tabKey
         self.registry = registry
         self.profileMenu = profileMenu
         self.extensions = extensions
         self.showInToolbar = showInToolbar
+        self.moreMenuExtras = moreMenuExtras
     }
 }
 
@@ -44,6 +47,9 @@ final class AgentPaneNewTabToolbarPresenter {
         "browserScreenshotSection",
         "browserScreenshotPage",
         "browser.copyURL",
+        "browser.savePageAs",
+        "browser.createQRCode",
+        "browser.cast",
         "palette.browserOpenDefault",
         "toggleBrowserDeveloperTools",
         "showBrowserJavaScriptConsole",
@@ -52,6 +58,7 @@ final class AgentPaneNewTabToolbarPresenter {
         "browser.openInWebKit",
         "browser.openInChromium",
         "bookmark.addPage",
+        "bookmark.addAllTabs",
     ]
 
     func dismiss() {
@@ -145,6 +152,7 @@ final class AgentPaneNewTabToolbarPresenter {
             buttons: [],
             chromium: true,
             toolsFooter: footer,
+            extras: context.moreMenuExtras(),
             zoomRow: { _ in nil }
         )
         pruneBrowserOnlyItems(in: menu, target: target, registry: context.registry)
@@ -154,11 +162,14 @@ final class AgentPaneNewTabToolbarPresenter {
     private static func pruneBrowserOnlyItems(in menu: NSMenu, target: ActionTargetRef, registry: ActionRegistry) {
         for index in stride(from: menu.items.count - 1, through: 0, by: -1) {
             let item = menu.items[index]
-            if item.identifier?.rawValue == "cmux.browser.more.findAndEdit" {
+            if item.identifier?.rawValue == "cmux.browser.more.findAndEdit"
+                || item.identifier?.rawValue == "cmux.browser.more.saveAndShare" {
                 menu.removeItem(at: index)
                 continue
             }
             if let submenu = item.submenu {
+                // Delegate-populated lazy submenus (e.g. bookmark folders, Other Bookmarks) fill on open.
+                guard submenu.delegate == nil else { continue }
                 pruneBrowserOnlyItems(in: submenu, target: target, registry: registry)
                 if submenu.items.isEmpty { menu.removeItem(at: index) }
                 continue
@@ -184,10 +195,31 @@ final class AgentPaneNewTabToolbarPresenter {
         dropStraySeparators(in: menu)
     }
 
+    private static func isSectionHeader(_ item: NSMenuItem) -> Bool {
+        if #available(macOS 14.0, *) { return item.isSectionHeader }
+        return false
+    }
+
     private static func dropStraySeparators(in menu: NSMenu) {
-        for index in stride(from: menu.items.count - 1, through: 0, by: -1) where menu.items[index].isSeparatorItem {
-            if index == 0 || index == menu.items.count - 1 || menu.items[index - 1].isSeparatorItem {
-                menu.removeItem(at: index)
+        var changed = true
+        while changed {
+            changed = false
+            for index in stride(from: menu.items.count - 1, through: 0, by: -1) {
+                let item = menu.items[index]
+                if item.isSeparatorItem {
+                    if index == 0 || index == menu.items.count - 1 || menu.items[index - 1].isSeparatorItem {
+                        menu.removeItem(at: index)
+                        changed = true
+                    }
+                } else if isSectionHeader(item) {
+                    let nextIsMissingOrBreak = index == menu.items.count - 1
+                        || menu.items[index + 1].isSeparatorItem
+                        || isSectionHeader(menu.items[index + 1])
+                    if nextIsMissingOrBreak {
+                        menu.removeItem(at: index)
+                        changed = true
+                    }
+                }
             }
         }
     }

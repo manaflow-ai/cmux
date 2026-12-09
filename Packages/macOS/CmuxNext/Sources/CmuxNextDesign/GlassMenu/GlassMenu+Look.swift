@@ -35,11 +35,11 @@ extension GlassMenu {
     }
 
     /// Where a submenu opens for its row at `row` (screen): the row itself under the standard look,
-    /// or, under `flush`, an anchor that puts the submenu's panel against this menu's edge with its
-    /// first row level with `row` (``MenuLook/Submenu/flush``).
+    /// or, under `flush` or `.browserMore`, an anchor that puts the submenu's panel flush against this
+    /// menu's edge with its first row level with `row` (``MenuLook/Submenu/flush``).
     func submenuAnchor(row: CGRect) -> CGRect {
         let look = list.look
-        guard look.submenu == .flush else { return row }
+        guard look.submenu == .flush || chromeStyle == .browserMore else { return row }
         let card = panel.convertToScreen(surface.convert(surface.bounds, to: nil))
         return Self.flushAnchor(row: row, card: card, padding: list.verticalPadding)
     }
