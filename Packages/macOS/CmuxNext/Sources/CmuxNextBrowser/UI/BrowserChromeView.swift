@@ -367,11 +367,17 @@ public final class BrowserChromeView: NSView {
         reloadButton.target = self
         reloadButton.action = #selector(reloadOrStop)
         addressBar.onPageInfo = { [weak self] in self?.pageInfo.toggle() }
-        // The omnibar's Annotate Page button runs the toolbar button's action and follows its state.
+        // The omnibar's Annotate Page and Zoom pill buttons share the toolbar buttons' actions and follow their state.
         addressBar.onAnnotatePage = { [weak self] in self?.toolbarButtons.onPress?(.designMode) }
+        addressBar.onZoomPress = { [weak self] _ in self?.toolbarButtons.onPress?(.zoom) }
+        toolbarButtons.hidesZoomButton = true
+        toolbarButtons.zoomPopoverAnchor = addressBar.zoomButton
         toolbarButtons.onFacts = { [weak self] facts in
             guard let self else { return }
-            BrowserWakingAddress.syncAnnotatePage(on: self, tab: toolbarButtons.tab ?? tab, designMode: facts.designMode)
+            let active = toolbarButtons.tab ?? tab
+            BrowserWakingAddress.syncAnnotatePage(on: self, tab: active, designMode: facts.designMode)
+            let shown = BrowserWakingAddress.shownState(for: active.state, holding: wakingAddress)
+            addressBar.setZoom(shown.zoom)
         }
         addressBar.onEvent = { [weak self] event in self?.omnibarEvent(event) }
         addressBar.pageTitle = { [weak self] in self?.tab.state.title ?? self?.wakingAddress?.title }
