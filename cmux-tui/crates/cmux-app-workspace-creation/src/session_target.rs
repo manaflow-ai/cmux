@@ -8,7 +8,7 @@
 //! to the peer. So a machine name in `--host` (or a `host/id` id) is a way to say which chat,
 //! never where the tab goes:
 //!
-//! - a home agent's host (`chief:<id>`) and the home agent's own host stay as given;
+//! - a home agent's host (`chief:<id>`) and the host the home agent runs on stay as given;
 //! - this Mac's host, or none: this Mac's chat by acpmux's id, its harness's id or its name;
 //!   a plain id no chat here has, but one peer's live chat has, is that chat;
 //! - a peer's name: that peer's live chat by id, `<peer>/<id>` or `<peer>/<name>`; an id whose
@@ -49,7 +49,7 @@ pub struct SessionTargetFacts {
     pub host: Option<String>,
     /// This Mac's acpmux host.
     pub local_host: Option<String>,
-    /// The home agent's own host.
+    /// The host the home agent runs on.
     pub chief_host: Option<String>,
     /// The lane watch has listed every session (`AgentLaneStore.live`).
     pub lanes_live: bool,
