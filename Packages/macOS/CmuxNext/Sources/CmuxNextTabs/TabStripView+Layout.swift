@@ -106,7 +106,7 @@ extension TabStripView {
         TabSeparatorVisibility.apply(to: self)
         // An opening tab first shows where it opens from; the move takes it to its slot.
         if !starts.isEmpty { place(starts, mapping: mappingBefore) }
-        applyFrames(move: move?.joining(!starts.isEmpty || token == .tabClose || targets.changed(in: self)), scrollFrom: mappingBefore)
+        applyFrames(move: move?.joining(!starts.isEmpty || token == .tabClose || targets.changed(in: self)), scrollFrom: mappingBefore, placesButton: atSlot)
         noteNaturalWidth()
     }
 
@@ -307,7 +307,8 @@ extension TabStripView {
     /// dragged group never animate: they sit exactly under the pointer.
     /// `scrollFrom`: the mapping the layers showed before (its offset); with `move`, the scroll's share
     /// of each move runs under its own key (`TabStripMove.addScroll`), so a wheel ends it alone.
-    func applyFrames(move: TabStripMove? = nil, scrollFrom: TabScrollMapping? = nil) {
+    /// `placesButton`: the + shows again where it goes (it was hidden while a torn-out tab was away), never sliding there.
+    func applyFrames(move: TabStripMove? = nil, scrollFrom: TabScrollMapping? = nil, placesButton: Bool = false) {
         rowPasses.frames &+= 1
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -393,7 +394,7 @@ extension TabStripView {
         let scroll = buttonFrame.minX < buttonEnd && buttonFrom.x < buttonEnd ? scrollPart(isPinned: false) : 0
         let buttonLayers = [newTabButton.layer, newTabMenuButton.layer].compactMap { $0 }
         let buttonRestarts = move.map { move in buttonLayers.contains { move.restarts($0) } } ?? false
-        if let move, buttonRestarts || buttonFrom != buttonFrame.origin || abs(scroll) > 0.01 {
+        if let move, !placesButton, buttonRestarts || buttonFrom != buttonFrame.origin || abs(scroll) > 0.01 {
             // Both controls follow the same move and scroll, staying adjacent throughout the transition; one still
             // moving restarts from where it shows on this change's curve, with the tabs.
             let delta = CGPoint(x: buttonFrom.x - buttonFrame.minX - scroll, y: buttonFrom.y - buttonFrame.minY)
