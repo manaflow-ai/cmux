@@ -24,8 +24,6 @@ state="$out.state"
 background_build="$(dirname "$0")/../background_build.py"
 case "$mode" in
   start)
-    # A reused runner slot must not hand a pin from an earlier job to this signer.
-    rm -rf "$out"
     python3 "$background_build" start --state "$state" published-chromium -- bash "$0" fetch "$out" ||
       echo "could not start the published Chromium framework fetch"
     exit 0 ;;
