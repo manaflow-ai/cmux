@@ -168,8 +168,6 @@ final class HomeChiefModelPill: NSView {
         if inside { onClick() }
     }
 
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-
     override var acceptsFirstResponder: Bool { true }
     override var canBecomeKeyView: Bool { true }
 

@@ -146,8 +146,6 @@ final class HomeChiefParticleOption: NSView {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick() }
     }
 
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-
     override var acceptsFirstResponder: Bool { true }
     override var canBecomeKeyView: Bool { true }
 
