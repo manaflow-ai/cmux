@@ -330,6 +330,35 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
         #expect(creator.taskDraft.id == draft.id && creator.taskDraft.prompt == "Fix the flaky upload test", "the task is back")
     }
 
+    /// Review of #75803 at f0457a8a: a New Agent Chat keeps no task, so after Trust Folder its
+    /// start never waits on the drafts list: a drafts write that failed earlier, for another task,
+    /// doesn't refuse it with "Couldn't update this iPhone's saved drafts".
+    @Test func aChatWithNoTaskIsNeverHeldByTheDraftsList() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("trust-no-task-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let drafts = TaskDraftStore(directory: folder)
+        await drafts.load()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        drafts.save(TaskDraft(prompt: "Another task", picks: [TaskAgentPick(harness: "claude")]))
+        await drafts.flush()
+        #expect(drafts.lastWriteFailed, "an earlier drafts write, for another task, failed")
+        let backend = TrustRefusingBackend(marked: false)
+        let (store, creator) = make(backend, drafts: drafts)
+        creator.askTrust = { _ in .trust }
+        var failed: String?
+        creator.onFailure = { failed = $1 }
+        let placeholder = try #require(creator.create(start: .agent("claude")))
+        await creator.settle()
+        #expect(backend.trusted.map(\.folder) == ["/Users/me/app"])
+        #expect(backend.starts == 2, "the start went again after Trust Folder")
+        #expect(failed == nil)
+        #expect(store.workspaces.contains { $0.id == placeholder.id })
+    }
+
     /// Review of #75803 at bb223349: nothing could show the question (the shell had no window): the
     /// refusal says why the start didn't happen, never "Choose Trust Folder when it asks", which
     /// pointed at a question the person never saw. Nothing is recorded.

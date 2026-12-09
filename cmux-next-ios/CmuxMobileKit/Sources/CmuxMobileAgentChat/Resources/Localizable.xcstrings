@@ -3835,6 +3835,186 @@
         }
       }
     },
+    "mobile.agentChat.start.homeTrustNotRecorded": {
+      "comment": "The phone didn't record the person's Trust Folder for the home folder itself: they didn't choose to start there, or the Mac refused it for the home folder.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trust Folder can't be recorded for your home folder from this iPhone. Choose another folder, or trust it on the Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„Ordner vertrauen“ kann für deinen Benutzerordner nicht von diesem iPhone aus gespeichert werden. Wähle einen anderen Ordner oder vertraue ihm auf dem Mac."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "« Faire confiance au dossier » ne peut pas être enregistré pour votre dossier personnel depuis cet iPhone. Choisissez un autre dossier ou faites-lui confiance sur le Mac."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Confiar en la carpeta» no se puede registrar para tu carpeta de inicio desde este iPhone. Elige otra carpeta o confía en ella en el Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この iPhone からはホームフォルダの「フォルダを信頼」を記録できません。別のフォルダを選ぶか、Mac でホームフォルダを信頼してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 iPhone에서는 홈 폴더에 대한 '폴더 신뢰'를 기록할 수 없습니다. 다른 폴더를 선택하거나 Mac에서 홈 폴더를 신뢰하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法从此 iPhone 为你的个人文件夹记录“信任文件夹”。请选择其他文件夹，或在 Mac 上信任它。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法從此 iPhone 為你的個人資料夾記錄「信任資料夾」。請選擇其他資料夾，或在 Mac 上信任它。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن تسجيل «الوثوق بالمجلد» لمجلد المنزل من هذا الـ iPhone. اختر مجلدًا آخر، أو ثق به على الـ Mac."
+          }
+        }
+      }
+    },
+    "mobile.agentChat.start.notTrustedYet %@ %@": {
+      "comment": "A chat start refused for a folder nobody trusted yet, shown after the person chose Not Now; the next start asks again. First argument the agent's name (Claude Code), second the folder's name. Trust Folder is the question's button.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ isn't trusted in %2$@ yet, so it didn't start. Choose Trust Folder when it asks to start there."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ist in %2$@ noch nicht vertrauenswürdig und wurde deshalb nicht gestartet. Wähle „Ordner vertrauen“, wenn beim Start dort gefragt wird."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ n’est pas encore approuvé dans %2$@, il n’a donc pas démarré. Choisissez « Faire confiance au dossier » quand la question s’affiche au démarrage."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ aún no es de confianza en %2$@, así que no se inició. Elige «Confiar en la carpeta» cuando te lo pregunte al iniciar ahí."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ は %2$@ でまだ信頼されていないため、開始しませんでした。そこで開始するときに確認されたら「フォルダを信頼」を選んでください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@은(는) 아직 %2$@에서 신뢰되지 않아 시작되지 않았습니다. 그곳에서 시작할 때 묻는 창이 나오면 '폴더 신뢰'를 선택하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 尚未在 %2$@ 中受信任，因此没有启动。在那里启动时如有询问，请选择“信任文件夹”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 尚未在 %2$@ 中受信任，因此沒有啟動。在那裡啟動時如有詢問，請選擇「信任資料夾」。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ غير موثوق في %2$@ بعد، لذا لم يبدأ. اختر «الوثوق بالمجلد» عندما يُطلب منك ذلك عند البدء هناك."
+          }
+        }
+      }
+    },
+    "mobile.agentChat.start.markedUntrusted %@": {
+      "comment": "A chat start refused for a folder the person marked Don't Trust on the Mac, shown after they chose Not Now; the argument is the folder's name. Trust Folder is the question's button.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You marked %@ Don't Trust, so agents can't start there. Choose Trust Folder when it asks to start there."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du hast %@ als nicht vertrauenswürdig markiert, daher können Agenten dort nicht starten. Wähle „Ordner vertrauen“, wenn beim Start dort gefragt wird."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous avez marqué %@ comme Ne pas faire confiance, les agents ne peuvent donc pas y démarrer. Choisissez « Faire confiance au dossier » quand la question s’affiche au démarrage."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcaste %@ como No confiar, así que los agentes no pueden iniciarse ahí. Elige «Confiar en la carpeta» cuando te lo pregunte al iniciar ahí."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ を「信頼しない」に設定しているため、エージェントはそこで開始できません。そこで開始するときに確認されたら「フォルダを信頼」を選んでください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@을(를) 신뢰 안 함으로 표시했기 때문에 에이전트가 그곳에서 시작할 수 없습니다. 그곳에서 시작할 때 묻는 창이 나오면 '폴더 신뢰'를 선택하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你已将 %@ 标记为“不信任”，因此智能体无法在那里启动。在那里启动时如有询问，请选择“信任文件夹”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你已將 %@ 標記為「不信任」，因此代理無法在那裡啟動。在那裡啟動時如有詢問，請選擇「信任資料夾」。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اخترت عدم الوثوق بـ %@، لذا لا يمكن للوكلاء البدء هناك. اختر «الوثوق بالمجلد» عندما يُطلب منك ذلك عند البدء هناك."
+          }
+        }
+      }
+    },
     "mobile.agentChat.pick.effort %@": {
       "comment": "A new chat's effort pick, named as its picker shows it (High), in a note that it couldn't be applied.",
       "extractionState": "manual",

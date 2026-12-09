@@ -85,10 +85,11 @@ extension WorkspaceCreator {
                 throw unasked
             }
             try await recording.trustFolder(ask.folder, on: ask.macID)
-            if let placeholderID {
+            if let placeholderID, trustParked[placeholderID] != nil {
                 // Off the drafts list on disk before the start reaches the Mac again, as before its
                 // first try (`run`): a draft still there after a relaunch would start the task a
                 // second time (T45 review of #75803). A refusal now gives the task back as any does.
+                // Only a start that kept a task: a chat with none never waits on the drafts list.
                 unparkTask(placeholderID, kept: false)
                 await taskDrafts.flush()
                 if taskDrafts.lastWriteFailed { throw WorkspaceCreationError(Self.draftsNotUpdated, isForPerson: true) }

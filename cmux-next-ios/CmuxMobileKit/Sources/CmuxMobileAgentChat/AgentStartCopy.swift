@@ -67,6 +67,24 @@ public enum AgentStartCopy {
         String(localized: "mobile.agentChat.start.trustNotRecordedFullAccess \(mac)", bundle: .module)
     }
 
+    /// Trust Folder for the home folder itself, which the phone doesn't record without the person's
+    /// own "Start in your home folder?" there (and the Mac's own home rule refuses): the person
+    /// tapped Trust Folder, so never "the chat didn't start in your home folder".
+    public static var homeTrustNotRecorded: String {
+        String(localized: "mobile.agentChat.start.homeTrustNotRecorded", bundle: .module)
+    }
+
+    /// A start refused for a folder nobody answered the trust question for, after Not Now (or
+    /// nothing could ask): the start asks it again on the next try.
+    public static func notTrustedYet(_ agent: String, folder: String) -> String {
+        String(localized: "mobile.agentChat.start.notTrustedYet \(agent) \(folder)", bundle: .module)
+    }
+
+    /// A start refused for a folder the person marked Don't Trust, after Not Now.
+    public static func markedUntrusted(_ folder: String) -> String {
+        String(localized: "mobile.agentChat.start.markedUntrusted \(folder)", bundle: .module)
+    }
+
     /// A new chat's pick, named as the person saw it ("effort High", "mode Plan", "Fast mode On"),
     /// in a note that it couldn't be applied.
     public static func effortPick(_ name: String) -> String {

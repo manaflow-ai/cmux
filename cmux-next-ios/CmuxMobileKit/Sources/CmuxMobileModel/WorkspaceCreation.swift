@@ -993,7 +993,10 @@ public final class WorkspaceCreator {
 
     /// A New Task whose draft couldn't leave the drafts list on disk: never started, since a draft
     /// still there after a relaunch would start it a second time.
-    static let draftsNotUpdated = "Couldn't update this iPhone's saved drafts, so the task wasn't started. Try again."
+    static var draftsNotUpdated: String {
+        String(localized: "mobile.workspaceCreation.task.draftsNotUpdated",
+               defaultValue: "Couldn't update this iPhone's saved drafts, so the task wasn't started. Try again.", bundle: .module)
+    }
 
     private func run(_ request: NewWorkspaceRequest, placeholder: Workspace) async {
         defer { tasks[placeholder.id] = nil }

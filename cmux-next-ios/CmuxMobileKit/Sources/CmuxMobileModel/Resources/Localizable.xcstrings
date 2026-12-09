@@ -302,6 +302,66 @@
         "ja": {"stringUnit": {"state": "translated", "value": "%@ でタスクを開始できませんでした。下書きに保存しました。"}}
       }
     },
+    "mobile.workspaceCreation.task.draftsNotUpdated": {
+      "comment": "New Task after Trust Folder: the task couldn't leave this iPhone's saved drafts, so it wasn't started (a relaunch would start it twice).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't update this iPhone's saved drafts, so the task wasn't started. Try again."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die gespeicherten Entwürfe auf diesem iPhone konnten nicht aktualisiert werden, daher wurde die Aufgabe nicht gestartet. Versuche es erneut."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de mettre à jour les brouillons enregistrés sur cet iPhone, la tâche n’a donc pas été lancée. Réessayez."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudieron actualizar los borradores guardados en este iPhone, así que la tarea no se inició. Inténtalo de nuevo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この iPhone に保存された下書きを更新できなかったため、タスクは開始されませんでした。もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 iPhone에 저장된 초안을 업데이트할 수 없어 작업이 시작되지 않았습니다. 다시 시도하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法更新此 iPhone 上保存的草稿，因此任务没有开始。请重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法更新此 iPhone 上儲存的草稿，因此任務沒有開始。請再試一次。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر تحديث المسودات المحفوظة على هذا الـ iPhone، لذا لم تبدأ المهمة. حاول مرة أخرى."
+          }
+        }
+      }
+    },
     "mobile.workspaceCreation.task.mayHaveStarted": {
       "comment": "Toast: New Task's agent may already run on the Mac (its name), so the task is not handed back.",
       "extractionState": "manual",

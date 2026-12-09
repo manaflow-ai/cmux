@@ -111,16 +111,48 @@ import UIKit
         #expect(await replaced.value == .notNow)
     }
 
-    /// No window to ask in (the shell's view isn't on screen): answered at once, never a wait, as
-    /// not asked. Review of #75803 at bb223349: it was Not Now, and the start's refusal said "Choose
-    /// Trust Folder when it asks" about a question that never showed (``FolderTrustAskTests``).
+    /// No window to ask in (the shell's scene went): answered at once, never a wait, as not asked.
+    /// Review of #75803 at bb223349: it was Not Now, and the start's refusal said "Choose Trust
+    /// Folder when it asks" about a question that never showed (``FolderTrustAskTests``).
     @Test func withNowhereToAskTheStartHearsItWasNotAsked() async throws {
         let shell = makeShell()
+        let host = FolderTrustWindow()
+        do {
+            // The shell's view was in this scene, which then went (the host holds it weakly).
+            let scene = StandInScene(locked: false)
+            host.found(scene, shell)
+        }
+        #expect(host.scene == nil)
         let answer = asking(shell, pending)
         _ = try await shown(shell, pending)
-        FolderTrustWindow().update(shell)
+        host.update(shell)
         #expect(await answer.value == .notAsked)
         #expect(shell.folderTrust == nil)
+    }
+
+    /// Review of #75803 at f0457a8a: a question already up when the shell's view appears (its
+    /// first update comes before it is in a window) waits for the view's scene and shows there,
+    /// never answered "not asked" at once; the start gets the person's own answer.
+    @Test func aQuestionUpBeforeTheViewHasItsSceneWaitsForIt() async throws {
+        let shell = makeShell()
+        let host = FolderTrustWindow()
+        let asked = asking(shell, pending)
+        let question = try await shown(shell, pending)
+        host.update(shell)
+        for _ in 0..<200 { await Task.yield() }
+        #expect(question.answered == nil, "not answered before the view had its scene")
+        #expect(shell.folderTrust === question)
+        let scene = StandInScene(locked: false)
+        host.found(scene, shell)
+        let window = try #require(scene.made.first, "it shows once the view is in its scene")
+        #expect(!window.isHidden && window.windowLevel == .alert)
+        host.found(scene, shell)
+        #expect(scene.made.count == 1, "the view moving again keeps the question as it shows")
+        shell.answerFolderTrust(question, .trust)
+        host.update(shell)
+        #expect(window.isHidden)
+        #expect(await asked.value == .trust)
+        withExtendedLifetime(scene) {}
     }
 
     /// Only the first answer counts.

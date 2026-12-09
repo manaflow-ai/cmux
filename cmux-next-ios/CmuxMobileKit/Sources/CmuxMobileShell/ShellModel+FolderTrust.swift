@@ -86,7 +86,7 @@ struct FolderTrustAlert: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(SceneReader { host.scene = $0 })
+            .background(SceneReader { host.found($0, shell) })
             .onChange(of: shell.folderTrust.map { ObjectIdentifier($0) }, initial: true) { _, _ in host.update(shell) }
     }
 }
@@ -111,7 +111,21 @@ extension UIWindowScene: FolderTrustScene {
 @MainActor
 final class FolderTrustWindow {
     weak var scene: (any FolderTrustScene)?
+    /// Whether the shell's view has been in a window (``found(_:_:)``). The view's first update
+    /// comes before that: a question already up then waits for the scene, never "not asked" at
+    /// once (T45 review of #75803 at f0457a8a).
+    private var placed = false
     private var window: UIWindow?
+    /// The question ``window`` shows.
+    private weak var showing: PendingFolderTrust?
+
+    /// The shell's view is in a window of `scene` (``SceneReader``): a question that waited for it
+    /// shows now; one already showing stays as it is.
+    func found(_ scene: any FolderTrustScene, _ shell: ShellModel) {
+        self.scene = scene
+        placed = true
+        if let pending = shell.folderTrust, showing !== pending { update(shell) }
+    }
 
     func update(_ shell: ShellModel) {
         guard let pending = shell.folderTrust else {
@@ -119,13 +133,17 @@ final class FolderTrustWindow {
             return
         }
         guard let scene else {
-            // Nowhere to ask: the start's refusal says why it didn't happen, never "when it asks".
+            // Not in a window yet: the question shows once it is (``found(_:_:)``).
+            guard placed else { return }
+            // Its scene went, nowhere to ask: the start's refusal says why it didn't happen, never
+            // "when it asks".
             shell.answerFolderTrust(pending, .notAsked)
             return
         }
         // A fresh window for each question: its alert is presented as the window appears.
         hide()
         let window = make(scene, shell)
+        showing = pending
         // The app's own look (its Appearance setting and tint), not the system's.
         if let app = appWindow(scene) {
             window.overrideUserInterfaceStyle = app.overrideUserInterfaceStyle
@@ -147,6 +165,7 @@ final class FolderTrustWindow {
         let hadKeyboard = window.isKeyWindow
         window.isHidden = true
         self.window = nil
+        showing = nil
         if hadKeyboard, let scene { ShellKeyWindow.next(in: scene.windows, leaving: window)?.makeKey() }
     }
 

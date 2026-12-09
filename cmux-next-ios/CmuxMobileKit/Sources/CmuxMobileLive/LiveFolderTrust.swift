@@ -24,7 +24,7 @@ extension LiveWorkspaceCreationBackend {
         let place = Self.trustPlace(of: folder, known: Set((sync.tree?.directories ?? [:]).values))
         switch place {
         case .aboveHome: throw WorkspaceCreationError(AgentStartCopy.aboveHome(folder), isForPerson: true)
-        case .home where !homeConfirmed: throw WorkspaceCreationError(AgentStartCopy.homeDeclined, isForPerson: true)
+        case .home where !homeConfirmed: throw WorkspaceCreationError(AgentStartCopy.homeTrustNotRecorded, isForPerson: true)
         case .home, .other, .unknown: break
         }
         do {
@@ -44,7 +44,7 @@ extension LiveWorkspaceCreationBackend {
         let mac = link.target?.name ?? "Mac"
         switch reason {
         case "trust.above_home": return AgentStartCopy.aboveHome(folder)
-        case "trust.home_unconfirmed": return AgentStartCopy.homeDeclined
+        case "trust.home_unconfirmed": return AgentStartCopy.homeTrustNotRecorded
         case "trust.remote": return AgentStartCopy.trustNotRecordedFullAccess(mac)
         default: return AgentStartCopy.trustNotRecorded(mac)
         }
@@ -52,8 +52,9 @@ extension LiveWorkspaceCreationBackend {
 
     /// Where `folder` sits against the Mac's home folder, for its trust question.
     enum TrustPlace: Hashable, Sendable {
-        /// Below the home folder, or beside it: the question is asked.
+        /// Below a home folder, or beside them: the question is asked.
         case other
+        /// A user's home folder (`/Users/<name>`, `/home/<name>`).
         case home
         /// `/`, or a folder the home folder sits in (`/Users`).
         case aboveHome
@@ -62,20 +63,21 @@ extension LiveWorkspaceCreationBackend {
         case unknown
     }
 
-    /// Where `folder` (absolute, on the Mac) sits against the Mac's home folder, read from the Mac's
-    /// folders the phone knows (`known`) and `folder` itself (``macHomeFolder(of:)``): compared part
-    /// by part, as the Mac compares them (case and Unicode form aside, `//`, `/./` and a last `/`).
+    /// Where `folder` (absolute, on the Mac) sits against the Mac's home folder, its parts compared
+    /// as the Mac compares them (case aside, `//`, `/./` and a last `/`). A user's home folder
+    /// (`/Users/<name>`, `/home/<name>`) is `.home` whoever's it is: never placed by the Mac's
+    /// folders the phone knows (`known`), whose most common home can be another one (a remote
+    /// machine's `/home/ubuntu` tabs). Those folders and `folder` only tell whether the phone knows
+    /// where the Mac's home folder is at all (``macHomeFolder(of:)``): `.other` if so, else `.unknown`.
     nonisolated static func trustPlace(of folder: String, known: Set<String>) -> TrustPlace {
         guard let parts = pathParts(folder) else { return .unknown }
-        func same(_ a: [Substring], _ b: [Substring]) -> Bool {
-            a.count == b.count && zip(a, b).allSatisfy { $0.compare($1, options: .caseInsensitive) == .orderedSame }
-        }
+        func same(_ a: Substring, _ b: String) -> Bool { a.compare(b, options: .caseInsensitive) == .orderedSame }
+        let inHomes = parts.first.map { same($0, "Users") || same($0, "home") } ?? false
         // `/`, and the folders every user home folder sits in.
-        if parts.isEmpty || same(parts, ["Users"]) || same(parts, ["home"]) { return .aboveHome }
-        guard let home = macHomeFolder(of: known.union([folder])), let homeParts = pathParts(home) else { return .unknown }
-        if same(parts, homeParts) { return .home }
-        if parts.count < homeParts.count, same(parts, Array(homeParts.prefix(parts.count))) { return .aboveHome }
-        return .other
+        if parts.isEmpty || (inHomes && parts.count == 1) { return .aboveHome }
+        if inHomes, parts.count == 2, !same(parts[1], "Shared") { return .home }
+        let normalized = "/" + parts.joined(separator: "/")
+        return macHomeFolder(of: known.union([normalized])) == nil ? .unknown : .other
     }
 
     /// `path`'s parts when it is absolute with no `..` part (`.` and empty parts left out), else nil.

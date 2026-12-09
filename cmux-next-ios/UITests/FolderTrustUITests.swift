@@ -123,8 +123,11 @@ final class FolderTrustUITests: UIStateCaptureCase {
 
     /// Closed while the question waits, unanswered: the task is in Drafts after a relaunch (it
     /// waited there, so closing the app lost nothing). Started from Drafts it asks again; Trust
-    /// Folder starts it and its chat opens, and after another relaunch it is no longer in Drafts
-    /// (it left them on disk before its start went again).
+    /// Folder starts it and its chat opens, and after another relaunch it is no longer in Drafts.
+    /// That last frame holds without the fix too (a started task's draft goes once it starts);
+    /// that it is off the disk before the second start goes is the unit tests'
+    /// (`FolderTrustAskTests.aOneAgentTaskIsOffTheDiskWhenItsSecondCreateComes`). Each run's
+    /// drafts folder (`mock-folder-trust-*`) stays in the test simulator's app data.
     @MainActor
     func testTheTaskWaitsInDraftsAndLeavesThemWhenItStarts() {
         for look in Look.allCases {

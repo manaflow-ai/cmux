@@ -657,8 +657,9 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
             let place = Self.trustPlace(of: cwd, known: folders)
             // This start never asks "Start in your home folder?", so the home folder is never chosen here.
             guard Self.asksTrust(place, homeConfirmed: false) else {
+                // Retry only where trusting the folder on the Mac lets it start: never above the home folder.
                 throw WorkspaceCreationError(Self.notAskedHere(place, folder: cwd, agent: choice.name),
-                                             isForPerson: true, retrySafe: true)
+                                             isForPerson: true, retrySafe: place != .aboveHome)
             }
             // No trip to the Mac (T45): the start carries the Mac's trust question, which the phone
             // asks as the Mac's pane does (``WorkspaceCreator/askingTrust(_:)``). `trust.untrusted` is
@@ -801,12 +802,12 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// A start acpmux holds for a folder nobody answered the trust question for, after the person
     /// chose Not Now (or nothing could ask): the start asks it again on the next try.
     nonisolated static func notTrustedYet(folder: String, agent: String = "Claude") -> String {
-        "\(agent) isn't trusted in \(folder) yet, so it didn't start. Choose Trust Folder when it asks to start there."
+        AgentStartCopy.notTrustedYet(agent, folder: folder)
     }
 
     /// A start acpmux refused for a folder the person marked Don't Trust, after Not Now.
     nonisolated static func markedUntrusted(folder: String) -> String {
-        "You marked \(folder) Don't Trust, so agents can't start there. Choose Trust Folder when it asks to start there."
+        AgentStartCopy.markedUntrusted(folder)
     }
 
     /// `close-surface` on the Mac, then `close-terminal` for the tab's own

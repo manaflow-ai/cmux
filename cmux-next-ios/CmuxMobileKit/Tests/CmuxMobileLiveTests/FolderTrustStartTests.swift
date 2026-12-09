@@ -150,8 +150,8 @@ import Testing
     /// Review of #75803 at bb223349 (blocker): a start refused in `/`, a folder above the Mac's home
     /// folder or the home folder itself carries no question, so one tap can't trust it through
     /// `acp.trust.set` (which checks no home rule); the refusal is plain and says what to do. A
-    /// project folder still asks. The Mac's home here is read from the folder itself (`/Users/me`):
-    /// the mock Mac's workspace has no terminal, so the phone knows none of its folders.
+    /// project folder still asks. The mock Mac's workspace has no terminal, so the phone knows none
+    /// of its folders: a home folder is known by its path, and a project folder names its home.
     @Test(arguments: [
         ("/", false), ("/Users", false), ("/Users/", false), ("/users", false),
         ("/Users/me", false), ("/Users/me/", false), ("/Users/ME", false),
@@ -165,7 +165,7 @@ import Testing
             Issue.record("a chat started in a folder the Mac refused")
         } catch let error as WorkspaceCreationError {
             #expect((error.trustAsk != nil) == asks, "\(folder): asks \(asks)")
-            #expect(error.isForPerson && error.retrySafe)
+            #expect(error.isForPerson)
             if !asks {
                 #expect(!error.message.contains("when it asks"), "\(folder): never points at a question that won't come")
             }
@@ -198,9 +198,42 @@ import Testing
         #expect(unplaced?.message == "Claude Code isn't trusted in app yet, so it didn't start. Choose another folder, or trust the folder on the Mac.")
     }
 
+    /// Review of #75803 at f0457a8a: a refusal in `/` or above the home folder offers no Retry (no
+    /// answer on the Mac makes a chat start there); in the home folder, a folder the phone can't
+    /// place and a project folder it does (trusted on the Mac, or by the question, Retry starts it).
+    @Test func retryOnlyWhereTrustingTheFolderLetsItStart() async throws {
+        let seen = NoFolderAgentStartTests.Seen()
+        let (backend, _) = try await connected(seen, reason: "trust.pending")
+        for (folder, retry) in [("/", false), ("/Users", false), ("/Users/me", true), ("/Volumes/Data/app", true), ("/Users/me/app", true)] {
+            do {
+                _ = try await backend.startAgentSession(AgentChatStart(harness: "claude"), cwd: folder, macID: "m")
+                Issue.record("\(folder): a chat started in a folder the Mac refused")
+            } catch let error as WorkspaceCreationError {
+                #expect(error.retrySafe == retry, "\(folder): Retry \(retry)")
+            }
+        }
+    }
+
+    /// Review of #75803 at f0457a8a: a user's home folder (`/Users/<name>`, `/home/<name>`) is the
+    /// home folder whatever the Mac's folders the phone knows say. The most common home among them
+    /// can be another one (a remote machine's `/home/ubuntu` tabs): the Mac's own home folder was
+    /// then asked about, and Trust Folder went out for it without the person's choice. A `/./`
+    /// part doesn't make the home folder another folder either.
+    @Test func aHomeFolderIsNeverPlacedByTheFoldersThePhoneKnows() {
+        typealias Backend = LiveWorkspaceCreationBackend
+        let remote: Set<String> = ["/home/ubuntu/api", "/home/ubuntu/web"]
+        #expect(Backend.trustPlace(of: "/Users/aziz", known: remote) == .home)
+        #expect(Backend.trustPlace(of: "/Users/aziz/", known: remote) == .home)
+        #expect(Backend.trustPlace(of: "/Users/./me", known: []) == .home)
+        #expect(Backend.trustPlace(of: "/home/ubuntu", known: ["/Users/me/a", "/Users/me/b"]) == .home)
+        #expect(Backend.trustPlace(of: "/Users/aziz/app", known: remote) == .other, "a folder in it is still asked about")
+        #expect(Backend.trustPlace(of: "/Users/Shared", known: remote) == .other, "the shared folder is no one's home")
+    }
+
     /// The rule itself, each case the review named: `/`, above the home folder, the home folder
-    /// without and with the person's choice, and a project folder; the home read from the Mac's
-    /// folders the phone knows (most of them), and nothing when none names one.
+    /// without and with the person's choice, and a project folder. A home folder is known by its
+    /// own path; any other folder is asked about once one of the Mac's folders the phone knows (or
+    /// the folder itself) names a home folder, and nothing is asked when none does.
     @Test func whichFoldersAreAskedAbout() {
         typealias Backend = LiveWorkspaceCreationBackend
         let known: Set<String> = ["/Users/me/web", "/Users/me/app", "/Users/me/docs", "/Users/other/x"]
@@ -209,7 +242,7 @@ import Testing
         #expect(Backend.trustPlace(of: "/Users/me", known: known) == .home)
         #expect(Backend.trustPlace(of: "//Users/./me/", known: known) == .home)
         #expect(Backend.trustPlace(of: "/Users/me/app", known: known) == .other)
-        #expect(Backend.trustPlace(of: "/Users/other", known: known) == .other, "another user's folder is not this Mac's home")
+        #expect(Backend.trustPlace(of: "/Users/other", known: known) == .home, "a user's home folder, whoever's: never asked about")
         #expect(Backend.trustPlace(of: "/Volumes/Data/app", known: known) == .other)
         #expect(Backend.trustPlace(of: "/Volumes/Data/app", known: []) == .unknown)
         #expect(Backend.trustPlace(of: "/Users/me/../other", known: known) == .unknown)
@@ -230,7 +263,7 @@ import Testing
                                  ("path.invalid", AgentStartCopy.trustNotRecorded("Mac")),
                                  // The Mac's own home rule (cmux#78002), for a folder the phone placed otherwise.
                                  ("trust.above_home", AgentStartCopy.aboveHome("/Users/me/app")),
-                                 ("trust.home_unconfirmed", AgentStartCopy.homeDeclined)] {
+                                 ("trust.home_unconfirmed", AgentStartCopy.homeTrustNotRecorded)] {
             let seen = NoFolderAgentStartTests.Seen()
             let (backend, _) = try await connected(seen, reason: "trust.pending", trustRefusal: refusal)
             let records: [@MainActor () async throws -> Void] = [
@@ -253,6 +286,27 @@ import Testing
         }
         #expect(AgentStartCopy.trustNotRecordedFullAccess("Mac")
                 == "Mac didn't record Trust Folder for this iPhone. Trust the folder on the Mac, or turn on Full access for this iPhone in the Mac's Settings > Devices.")
+    }
+
+    /// Review of #75803 at f0457a8a: Trust Folder the phone doesn't record for the home folder (no
+    /// "Start in your home folder?" there), or the Mac refuses for it (`trust.home_unconfirmed`),
+    /// says that. It said "Not sent: the chat didn't start in your home folder", untrue after a
+    /// Trust Folder tap, and "Not sent: Not sent: …" in a chat tab, which puts "Not sent:" before it.
+    @Test func aHomeFolderTrustFolderNotRecordedSaysSo() async throws {
+        #expect(AgentStartCopy.homeTrustNotRecorded
+                == "Trust Folder can't be recorded for your home folder from this iPhone. Choose another folder, or trust it on the Mac.")
+        for (folder, refusal) in [("/Users/me", nil), ("/Users/me/app", "trust.home_unconfirmed")] as [(String, String?)] {
+            let seen = NoFolderAgentStartTests.Seen()
+            let (backend, _) = try await connected(seen, reason: "trust.pending", trustRefusal: refusal)
+            do {
+                try await backend.trustFolder(folder, on: "m")
+                Issue.record("\(folder): Trust Folder went through")
+            } catch let error as WorkspaceCreationError {
+                #expect(error.isForPerson)
+                #expect(error.message == AgentStartCopy.homeTrustNotRecorded, "\(folder)")
+                #expect(!error.message.contains("Not sent") && !error.message.contains("didn't start"), "\(folder)")
+            }
+        }
     }
 
     /// Review of #75803 at bb223349 (blocker), where Trust Folder is recorded: `acp.trust.set`
