@@ -362,7 +362,7 @@ import Testing
         host.show(SidebarChatHistoryState(earlier: [unknown]), metrics: .standard, width: 240)
         let other = try #require(host.block?.rows.first)
         #expect(other.harness == "acme-agent")
-        let expected = host.performWithTheme { GroupColor.unset(id: "acme-agent").markColor }
+        let expected = GroupColor.unset(id: "acme-agent")
         #expect(other.fallbackColor == expected)
     }
 }
