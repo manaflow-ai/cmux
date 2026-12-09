@@ -53,6 +53,8 @@ impl Default for Invocation {
 /// Call it first in `main`, while no other thread runs: it removes variables
 /// from the process environment.
 pub unsafe fn process_main() -> Result<()> {
+    // A call's interactive deadline counts from here (`client_deadline::interactive_left`).
+    crate::client_deadline::mark_start();
     // A terminal's launch credential names that one terminal: this process
     // and everything it starts serve many, so it is dropped before any thread
     // exists (plans/cmux-next/identity.md section 2).
