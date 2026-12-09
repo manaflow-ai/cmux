@@ -1,4 +1,3 @@
-@testable import CmuxNextApp
 import CmuxNextAgentActivity
 import CmuxNextAgentLanes
 import Testing
@@ -23,33 +22,36 @@ struct AgentSessionTargetTests {
         return store
     }
 
-    static func resolve(_ session: String, host: String?, store: AgentLaneStore = store()) throws(AgentSessionOpenRefusal) -> (session: String, host: String?) {
-        try AgentSessionTarget.resolve(session, host: host, lanes: store, localHost: "this-mac", chiefHost: nil)
-    }
-
     static func refusal(_ session: String, host: String?, store: AgentLaneStore = store()) -> String? {
         do {
-            _ = try resolve(session, host: host, store: store)
+            _ = try store.tabSession(session, host: host, localHost: "this-mac")
             return nil
+        } catch let refusal as AgentSessionOpenRefusal {
+            return refusal.description
         } catch {
-            return error.description
+            return "\(error)"
         }
+    }
+
+    @Test func theRustLibraryAnswers() {
+        let facts = SessionTargetFacts(session: "x", host: nil, localHost: "this-mac", chiefHost: nil, lanesLive: true, lanes: [], peers: [])
+        #expect(AgentLaneStore.sessionTarget(facts)?.kind == "open")
     }
 
     @Test func aPeerNameInHostOpensThatPeersChatAsARemoteChat() throws {
         for session in ["01a16a4d", "cmux34/01a16a4d", "cx3-s10-dots"] {
-            let target = try Self.resolve(session, host: "cmux34")
+            let target = try Self.store().tabSession(session, host: "cmux34", localHost: "this-mac")
             #expect(target.session == "01a16a4d" && target.host == nil, "\(session)")
         }
     }
 
     @Test func aHostQualifiedIdOpensThatHostsChat() throws {
-        let target = try Self.resolve("cmux34/01a16a4d", host: nil)
+        let target = try Self.store().tabSession("cmux34/01a16a4d", host: nil, localHost: "this-mac")
         #expect(target.session == "01a16a4d" && target.host == nil)
     }
 
     @Test func anIdAskedOnTheMachineItMovedFromOpensItsLiveCopy() throws {
-        let target = try Self.resolve("01a256a9", host: "cmux34")
+        let target = try Self.store().tabSession("01a256a9", host: "cmux34", localHost: "this-mac")
         #expect(target.session == "01a256a9" && target.host == nil)
     }
 
@@ -59,39 +61,37 @@ struct AgentSessionTargetTests {
     }
 
     @Test func anIdLiveOnTwoMachinesIsRefusedWithTheMachines() throws {
-        let lanes = Self.lanes.map(\.targetLane) + [
-            WorkspaceCreation.TargetLane(id: "01a16a4d", name: "cmux16/other", peer: "cmux16", agentSession: nil, shortName: nil),
-        ]
-        let facts = WorkspaceCreation.SessionTargetFacts(session: "01a16a4d", host: nil, localHost: "this-mac", chiefHost: nil,
-                                                         lanesLive: true, lanes: lanes, peers: [])
-        let target = try #require(AgentSessionTarget.target(facts), "the Rust library did not answer")
-        guard case let .refused(refusal, _) = target else {
-            Issue.record("not refused: \(target)")
-            return
+        let lanes = Self.lanes.map { SessionTargetFacts.Lane(id: $0.id, name: $0.name, peer: $0.peer) }
+            + [SessionTargetFacts.Lane(id: "01a16a4d", name: "cmux16/other", peer: "cmux16")]
+        func facts(host: String?) -> SessionTargetFacts {
+            SessionTargetFacts(session: "01a16a4d", host: host, localHost: "this-mac", chiefHost: nil, lanesLive: true, lanes: lanes, peers: [])
         }
-        guard case let .ambiguousHosts(session, hosts) = refusal else {
-            Issue.record("not ambiguous hosts: \(refusal)")
-            return
+        let refused = try #require(AgentLaneStore.sessionTarget(facts(host: nil)), "the Rust library did not answer")
+        #expect(refused.refusal?.kind == "ambiguousHosts" && refused.refusal?.hosts == ["cmux16", "cmux34"])
+        do {
+            _ = try refused.binding()
+            Issue.record("not refused")
+        } catch let refusal as AgentSessionOpenRefusal {
+            #expect(refusal.description.contains("cmux16, cmux34"), "\(refusal.description)")
+        } catch {
+            Issue.record("not a refusal: \(error)")
         }
-        #expect(session == "01a16a4d" && hosts == ["cmux16", "cmux34"])
-        #expect(refusal.refusal.description.contains("cmux16, cmux34"))
         // Choosing a machine binds its copy by the qualified id, which this Mac's acpmux routes.
-        let chosen = WorkspaceCreation.SessionTargetFacts(session: "01a16a4d", host: "cmux34", localHost: "this-mac", chiefHost: nil,
-                                                          lanesLive: true, lanes: lanes, peers: [])
-        let bound = try #require(AgentSessionTarget.target(chosen)).binding()
+        let bound = try #require(AgentLaneStore.sessionTarget(facts(host: "cmux34"))).binding()
         #expect(bound.session == "cmux34/01a16a4d" && bound.host == nil)
     }
 
     @Test func thisMacsChatOpensByItsHarnessIdAndAChiefHostStays() throws {
-        let local = try Self.resolve("harness-1", host: nil)
+        let local = try Self.store().tabSession("harness-1", host: nil, localHost: "this-mac")
         #expect(local.session == "local-1" && local.host == nil)
-        let chief = try Self.resolve("cloud-demo", host: "chief:0001")
+        let chief = try Self.store().tabSession("cloud-demo", host: "chief:0001", localHost: "this-mac")
         #expect(chief.session == "cloud-demo" && chief.host == "chief:0001")
+        let chiefHost = try Self.store().tabSession("s", host: "the-chief", localHost: "this-mac", chiefHost: "the-chief")
+        #expect(chiefHost.session == "s" && chiefHost.host == "the-chief")
     }
 
     @Test func beforeTheWatchIsLiveAPeerChatBindsByItsQualifiedId() throws {
-        let down = AgentLaneStore()
-        let target = try Self.resolve("01a99999", host: "cmux35", store: down)
+        let target = try AgentLaneStore().tabSession("01a99999", host: "cmux35", localHost: "this-mac")
         #expect(target.session == "cmux35/01a99999" && target.host == nil)
     }
 }
