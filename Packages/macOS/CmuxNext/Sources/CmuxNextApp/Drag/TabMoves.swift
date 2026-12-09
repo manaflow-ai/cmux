@@ -145,7 +145,7 @@ enum TabMoves {
         let send = TabSplitCommand(surface: surface, source: from, target: paneHandle, edge: edge, keepFocus: keepFocus, sizing: atomicPolicy,
                                    emptied: leaving.map { TabSplitCommand.EmptiedPane(fitsColumns: $0.closeFitsColumns) },
                                    transaction: transaction)
-            .start(on: daemon, respawn: resolvedRespawn, waits: sizing != nil) { connection in try await fallbackSplit(surface, target: paneHandle, edge: edge, connection: connection) }
+            .start(on: daemon, respawn: resolvedRespawn, waits: sizing != nil) { connection in try await TabMoveFallback.split(surface, target: paneHandle, edge: edge, connection: connection) }
         // The pane the shown move emptied leaves first, so the one layout of this turn has it out and the new pane in: no frame shows it empty.
         let settle: Completion = if send.shown, let leaving { leave(leaving, daemon: daemon, transaction: transaction, then: completion) } else { completion }
         if send.shown { BenchSpans.measure("moveTabToSplit.layout") { services.paneController(for: pane)?.workspace?.applyCurrent() } }
@@ -208,13 +208,7 @@ enum TabMoves {
         services.registry.track(Task {
             // The daemon's reason reaches the caller (a CLI run's reply, the sweep's row), not only the log.
             let failure = await daemon.failure("move-tab-to-column") { connection in
-                do {
-                    _ = try await connection.moveTabToColumn(surface, target: .pane(paneHandle), afterColumn: afterColumn,
-                                                             width: width, keepFocus: keepFocus, transaction: echoes ? transaction : nil)
-                } catch DaemonError.missingCapabilities {
-                    let created = try await connection.newColumn(rightOf: paneHandle, width: width)
-                    _ = try await adopt(surface, into: created, connection: connection)
-                }
+                try await TabMoveFallback.column(surface, beside: paneHandle, afterColumn: afterColumn, width: width, keepFocus: keepFocus, transaction: echoes ? transaction : nil, connection: connection)
             }
             completion(failure == nil)
             return failure
@@ -441,51 +435,6 @@ enum TabMoves {
         guard services.crossesIncognito(tab, to: pane) else { return false }
         services.registry.refuse(RefusalStrings.incognitoMismatch)
         return true
-    }
-
-    // MARK: Fallbacks (daemons without tab-drag-v1)
-
-    /// Split, then put the tab in the new pane. `split {tab}` moves it
-    /// atomically where supported; otherwise the spawned terminal is
-    /// replaced by the tab. The daemon always inserts the new pane after
-    /// `target`, so left and top edges swap the two panes afterwards, but
-    /// only when `target` still exists: if moving the tab emptied and closed
-    /// it (its last tab), the new pane already sits in its place and a swap
-    /// would fail with "unknown pane/target".
-    private static func fallbackSplit(_ surface: SurfaceID, target: PaneID, edge: PaneEdge, connection: DaemonConnection) async throws {
-        let direction: SplitDirection = edge == .left || edge == .right ? .right : .down
-        let created = try await connection.split(target, direction: direction, movingTab: surface)
-        let newPane: PaneID
-        if created.surface == surface {
-            newPane = try await pane(holding: surface, connection: connection)
-        } else {
-            newPane = try await adopt(surface, into: created, connection: connection)
-        }
-        guard edge == .left || edge == .top, newPane != target else { return }
-        let panes = try await connection.listWorkspaces().workspaces.flatMap(\.screens).flatMap(\.panes)
-        guard panes.contains(where: { $0.id == target }) else { return }
-        try await connection.swapPane(newPane, with: .pane(target))
-    }
-
-    /// Moves `surface` into the pane holding the freshly spawned `created`
-    /// tab, then closes the spawned terminal. Returns that pane.
-    private static func adopt(_ surface: SurfaceID, into created: SurfaceCreated, connection: DaemonConnection) async throws -> PaneID {
-        let pane = try await pane(holding: created.surface, connection: connection)
-        _ = try await connection.moveTab(surface, to: pane, index: 0)
-        if let terminal = created.terminalID {
-            try await connection.closeTerminal(terminal, incarnation: created.terminalIncarnation)
-        } else {
-            try await connection.closeTab(created.surface)
-        }
-        return pane
-    }
-
-    private static func pane(holding surface: SurfaceID, connection: DaemonConnection) async throws -> PaneID {
-        let panes = try await connection.listWorkspaces().workspaces.flatMap(\.screens).flatMap(\.panes)
-        guard let pane = panes.first(where: { $0.tabs.contains { $0.surface == surface } }) else {
-            throw DaemonError.malformedResponse("pane for surface \(surface) not found")
-        }
-        return pane.id
     }
 }
 

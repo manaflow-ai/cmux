@@ -340,4 +340,3 @@ extension ProvisionalTabSplitTests {
         #expect(!Self.leaves(shared, on: Self.other, .down, columns: [rows, column(21, other)]), "a drop out of a column with rows showed")
     }
 }
-
