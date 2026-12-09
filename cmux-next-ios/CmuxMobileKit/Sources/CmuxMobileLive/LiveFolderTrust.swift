@@ -32,7 +32,7 @@ extension LiveWorkspaceCreationBackend {
             try await acpmux.trustFolder(folder, homeConfirmed: homeConfirmed && place != .other)
         } catch let refusal as AcpmuxConnection.RPCError {
             creationLog.error("acp.trust.set refused: \(refusal.message, privacy: .public)")
-            throw WorkspaceCreationError(Self.trustRefused(refusal.reason, folder: folder), isForPerson: true)
+            throw WorkspaceCreationError(trustRefused(refusal.reason, folder: folder), isForPerson: true)
         }
     }
 
