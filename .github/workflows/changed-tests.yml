@@ -125,6 +125,13 @@ jobs:
           print("full=true" if any(kind_of(path.strip()) for path in paths) else "full=false")
           PY
 
+      # The non-cone checkout stores sparseCheckout=true in the local config.
+      # The full checkout disables sparsity in worktree config, then unsets
+      # extensions.worktreeConfig. Clear the local value before it can return.
+      - name: Disable the routing checkout's local sparse setting
+        if: steps.candidates.outputs.full == 'true'
+        run: git config --local --replace-all core.sparseCheckout false
+
       # A changed test can read files anywhere in the repository. Restore the full tree before routing or running it.
       - name: Checkout the full tree for changed tests
         if: steps.candidates.outputs.full == 'true'

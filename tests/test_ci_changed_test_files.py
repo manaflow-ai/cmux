@@ -269,6 +269,36 @@ class ThisRepository(unittest.TestCase):
         for needle in THIS_REPO["needles"]:
             self.assertIn(needle, text)
 
+    def test_full_checkout_restores_fixtures_outside_the_routing_patterns(self):
+        tree = Tree({"tests/test_example.py": PASS_MAIN, "tests/fixtures/input.sh": "echo fixture\n"})
+        self.addCleanup(tree._tmp.cleanup)
+        env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+
+        def git(*args, check=True):
+            return subprocess.run(["git", *args], cwd=tree.root, env=env, check=check, capture_output=True)
+
+        git("init", "-q")
+        git("add", ".")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
+        git("config", "core.sparseCheckout", "true")
+        (tree.root / ".git/info/sparse-checkout").write_text("/tests/*.py\n")
+        git("checkout", "--force", "HEAD")
+        fixture = tree.root / "tests/fixtures/input.sh"
+        self.assertFalse(fixture.exists())
+
+        workflow = (ctf.ROOT / THIS_REPO["workflow"]).read_text()
+        before_full_checkout = workflow.split("- name: Checkout the full tree for changed tests", 1)[0]
+        prepare = re.search(r"^        run: (git config --local --replace-all core\.sparseCheckout false)$",
+                            before_full_checkout, re.MULTILINE)
+        if prepare:
+            git(*prepare[1].split()[1:])
+
+        # The full checkout action disables sparsity and drops worktree config before checkout.
+        git("sparse-checkout", "disable")
+        git("config", "--local", "--unset-all", "extensions.worktreeConfig", check=False)
+        git("checkout", "--force", "HEAD")
+        self.assertTrue(fixture.is_file(), "full checkout left a tracked shell fixture outside the sparse tree")
+
     def test_every_configured_suite_regex_matches_a_tracked_test(self):
         files = ctf.tracked(ctf.ROOT)
         for kind, rx, suites in ctf.CONFIG["suites"]:
