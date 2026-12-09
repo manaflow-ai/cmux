@@ -30,6 +30,11 @@ extension RemoteTmuxSessionMirror {
     /// Applies an authoritative snapshot independently from the logical live
     /// escape stream, then catches that stream up across the capture boundary.
     func routeSeed(paneId: Int, seed: RemoteTmuxPaneSeed) {
+        // A seed with history rows replaces the surface's scrollback, so a full-history
+        // load painted earlier is gone. A load's own seed carries a delivery id and is not one.
+        if seed.kind == .fullHistory, seed.deliveryID == nil {
+            fullHistorySearchByPane[paneId]?.historyWasReseeded()
+        }
         var liveFilter = titleFilters[paneId] ?? RemoteTmuxScreenTitleFilter()
         var liveNotificationFilter = notificationFilters[paneId]
             ?? RemoteTmuxNotificationOSCFilter()
@@ -62,7 +67,8 @@ extension RemoteTmuxSessionMirror {
                 deferredFullPaneReseedAttemptsBeforeGrid.remove(paneId)
             }
             discardPendingPaneSeedDelivery(paneId: paneId)
-            routeCleanedOutput(paneId: paneId, data: renderedBytes)
+            let painted = routeCleanedOutput(paneId: paneId, data: renderedBytes)
+            settleLoadSeed(seed, paneId: paneId, painted: painted)
             return
         }
 
@@ -108,10 +114,14 @@ extension RemoteTmuxSessionMirror {
                 deferredFullPaneReseedAttemptsBeforeGrid.remove(paneId)
             }
             discardPendingPaneSeedDelivery(paneId: paneId)
-            routeCleanedOutput(paneId: paneId, data: renderedBytes)
+            let painted = routeCleanedOutput(paneId: paneId, data: renderedBytes)
+            settleLoadSeed(seed, paneId: paneId, painted: painted)
             return
         }
         guard renderedBytes.count <= perPanePendingSeedByteCeiling else {
+            if let deliveryID = seed.deliveryID {
+                connection.settlePaneSeedDelivery(deliveryID, painted: false)
+            }
             deferFullPaneReseed(paneId: paneId, event: "pane-consumer-seed-overflow")
             return
         }
@@ -119,6 +129,9 @@ extension RemoteTmuxSessionMirror {
         let retainedWithoutPane = max(0, pendingPaneSeedTotalByteCount - previousCount)
         guard renderedBytes.count <= pendingPaneSeedByteLimit,
               retainedWithoutPane <= pendingPaneSeedByteLimit - renderedBytes.count else {
+            if let deliveryID = seed.deliveryID {
+                connection.settlePaneSeedDelivery(deliveryID, painted: false)
+            }
             deferFullPaneReseed(
                 paneId: paneId,
                 event: "pane-consumer-seed-total-backpressure"
@@ -128,6 +141,14 @@ extension RemoteTmuxSessionMirror {
 
         // A newer seed of the same strength subsumes the older pending screen
         // and output, so replace rather than stacking snapshots while the grid lags.
+        // A full-history load waiting on the replaced seed never gets its rows.
+        if let replaced = pendingPaneSeedDeliveryIDs.removeValue(forKey: paneId) {
+            connection.settlePaneSeedDelivery(replaced, painted: false)
+        }
+        if let deliveryID = seed.deliveryID {
+            connection.holdPaneSeedDelivery(deliveryID)
+            pendingPaneSeedDeliveryIDs[paneId] = deliveryID
+        }
         pendingPaneSeedBytes[paneId] = renderedBytes
         pendingPaneSeedLiveOutput[paneId] = []
         pendingPaneSeedTargetGrids[paneId] = target
@@ -149,6 +170,7 @@ extension RemoteTmuxSessionMirror {
         }
         deferredFullPaneReseeds.formIntersection(livePaneIDs)
         deferredFullPaneReseedAttemptsBeforeGrid.formIntersection(livePaneIDs)
+        fullHistorySearchByPane = fullHistorySearchByPane.filter { livePaneIDs.contains($0.key) }
         for paneId in Array(paneSeedFrameDemandReleases.keys)
         where !livePaneIDs.contains(paneId) {
             releasePaneSeedFrameDemand(paneId: paneId)
@@ -175,6 +197,9 @@ extension RemoteTmuxSessionMirror {
         pendingPaneSeedKinds.removeAll(keepingCapacity: false)
         pendingPaneSeedByteCounts.removeAll(keepingCapacity: false)
         pendingPaneSeedTotalByteCount = 0
+        let deliveryIDs = Array(pendingPaneSeedDeliveryIDs.values)
+        pendingPaneSeedDeliveryIDs.removeAll(keepingCapacity: false)
+        for deliveryID in deliveryIDs { connection.settlePaneSeedDelivery(deliveryID, painted: false) }
         for task in pendingPaneSeedDeadlineTasks.values { task.cancel() }
         pendingPaneSeedDeadlineTasks.removeAll(keepingCapacity: false)
         pendingPaneSeedDeadlineIDs.removeAll(keepingCapacity: false)
@@ -222,12 +247,28 @@ extension RemoteTmuxSessionMirror {
         return true
     }
 
-    private func routeCleanedOutput(paneId: Int, data: Data) {
-        guard !data.isEmpty else { return }
-
+    /// Writes bytes to the pane's surface. Returns whether a surface took them; a pane no
+    /// window of this mirror shows drops them.
+    @discardableResult
+    private func routeCleanedOutput(paneId: Int, data: Data) -> Bool {
         guard let windowId = windowIdContaining(pane: paneId),
-              let mirror = windowMirrorByWindowId[windowId] else { return }
-        mirror.routeOutput(paneId: paneId, data: data)
+              let mirror = windowMirrorByWindowId[windowId] else { return false }
+        guard !data.isEmpty else { return true }
+        return mirror.routeOutput(paneId: paneId, data: data)
+    }
+
+    /// Tells the connection whether a full-history load's seed, routed at once rather
+    /// than queued, reached the pane's surface.
+    private func settleLoadSeed(_ seed: RemoteTmuxPaneSeed, paneId: Int, painted: Bool) {
+        guard let deliveryID = seed.deliveryID else { return }
+        settleLoadSeed(deliveryID, paneId: paneId, painted: painted)
+    }
+
+    /// Reports a load seed's delivery to the connection, and to the pane's load when its
+    /// rows reached the surface.
+    private func settleLoadSeed(_ deliveryID: UUID, paneId: Int, painted: Bool) {
+        if painted { fullHistorySearchByPane[paneId]?.loadRowsWerePainted() }
+        connection.settlePaneSeedDelivery(deliveryID, painted: painted)
     }
 
     /// Delivers an intercepted OSC 777/9 notification through the same bounded
@@ -283,14 +324,17 @@ extension RemoteTmuxSessionMirror {
               let seed = pendingPaneSeedBytes[paneId] else { return }
         let liveOutput = pendingPaneSeedLiveOutput[paneId] ?? []
         let seedKind = pendingPaneSeedKinds[paneId]
+        // Taken before the discard, which would report the seed dropped.
+        let deliveryID = pendingPaneSeedDeliveryIDs.removeValue(forKey: paneId)
         discardPendingPaneSeedDelivery(paneId: paneId)
         if seedKind == .fullHistory {
             deferredFullPaneReseedAttemptsBeforeGrid.remove(paneId)
         }
-        routeCleanedOutput(paneId: paneId, data: seed)
+        let painted = routeCleanedOutput(paneId: paneId, data: seed)
         for data in liveOutput {
             routeCleanedOutput(paneId: paneId, data: data)
         }
+        if let deliveryID { settleLoadSeed(deliveryID, paneId: paneId, painted: painted) }
         startDeferredFullPaneReseedIfReady(paneId: paneId)
     }
 
@@ -306,6 +350,9 @@ extension RemoteTmuxSessionMirror {
         pendingPaneSeedDeadlineIDs[paneId] = nil
         releasePaneSeedFrameDemandIfIdle(paneId: paneId)
         releasePaneSeedReadinessSignalsIfIdle()
+        if let deliveryID = pendingPaneSeedDeliveryIDs.removeValue(forKey: paneId) {
+            connection.settlePaneSeedDelivery(deliveryID, painted: false)
+        }
     }
 
     /// How many retained bytes one pane may hold.
@@ -323,26 +370,7 @@ extension RemoteTmuxSessionMirror {
         min(RemoteTmuxControlConnection.maximumPendingPaneSeedDeliveryBytes, pendingPaneSeedByteLimit)
     }
 
-    private func retainPaneSeedReadinessSignalsIfNeeded() {
-        guard paneSeedReadinessObserverTokens.isEmpty else { return }
-        let center = NotificationCenter.default
-        paneSeedReadinessObserverTokens = [
-            center.addObserver(
-                forName: .terminalSurfaceDidBecomeReady,
-                object: nil,
-                queue: .main
-            ) { [weak self] notification in
-                MainActor.assumeIsolated {
-                    guard let self,
-                          let surface = notification.object as? TerminalSurface,
-                          let paneId = self.tmuxPaneIdByControlSurface[surface.id] else { return }
-                    self.handlePaneSeedReadiness(paneId: paneId)
-                }
-            },
-        ]
-    }
-
-    private func handlePaneSeedReadiness(paneId: Int) {
+    func handlePaneSeedReadiness(paneId: Int) {
         retainPaneSeedFrameDemandIfNeeded(paneId: paneId)
         drainPendingPaneSeedDelivery(paneId: paneId)
         startDeferredFullPaneReseedIfReady(paneId: paneId)
@@ -440,55 +468,5 @@ extension RemoteTmuxSessionMirror {
         retainPaneSeedReadinessSignalsIfNeeded()
         retainPaneSeedFrameDemandIfNeeded(paneId: paneId)
         handlePaneSeedReadiness(paneId: paneId)
-    }
-
-    private func retainPaneSeedFrameDemandIfNeeded(paneId: Int) {
-        guard paneSeedFrameDemandReleases[paneId] == nil,
-              pendingPaneSeedBytes[paneId] != nil
-                || deferredFullPaneReseeds.contains(paneId),
-              let view = paneSeedSurfaceView(paneId: paneId) else { return }
-        paneSeedFrameDemandReleases[paneId] = view.retainLocalRenderedFrameNotifications()
-        paneSeedFrameObserverTokens[paneId] = NotificationCenter.default.addObserver(
-            forName: .ghosttyDidRenderFrame,
-            object: view,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.handlePaneSeedReadiness(paneId: paneId)
-            }
-        }
-    }
-
-    private func paneSeedSurfaceView(paneId: Int) -> GhosttyNSView? {
-        guard let windowId = windowIdByPane[paneId],
-              let panel = windowMirrorByWindowId[windowId]?.panel(forPane: paneId) else {
-            return nil
-        }
-        return panel.hostedView.surfaceView
-    }
-
-    private func releasePaneSeedFrameDemandIfIdle(paneId: Int) {
-        guard pendingPaneSeedBytes[paneId] == nil,
-              !deferredFullPaneReseeds.contains(paneId) else { return }
-        releasePaneSeedFrameDemand(paneId: paneId)
-    }
-
-    private func releasePaneSeedFrameDemand(paneId: Int) {
-        paneSeedFrameDemandReleases.removeValue(forKey: paneId)?()
-        if let token = paneSeedFrameObserverTokens.removeValue(forKey: paneId) {
-            NotificationCenter.default.removeObserver(token)
-        }
-    }
-
-    private func releasePaneSeedReadinessSignalsIfIdle() {
-        guard pendingPaneSeedBytes.isEmpty,
-              deferredFullPaneReseeds.isEmpty else { return }
-        releasePaneSeedReadinessSignals()
-    }
-
-    private func releasePaneSeedReadinessSignals() {
-        let center = NotificationCenter.default
-        for token in paneSeedReadinessObserverTokens { center.removeObserver(token) }
-        paneSeedReadinessObserverTokens.removeAll(keepingCapacity: false)
     }
 }

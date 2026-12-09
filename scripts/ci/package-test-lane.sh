@@ -161,6 +161,7 @@ select_packages() {
     CmuxTerminalCore
     CmuxTerminalImport
     CmuxTerminalPrediction
+    CmuxTextMatching
     CmuxUpdater
     CmuxWorkspaces
     CMUXAgentLaunch
