@@ -34,9 +34,6 @@ const EXTRA_KEYS: &[&str] = &[
     "usageWarnings",
     "lastMessage",
     "lane",
-    // An ephemeral one-shot (`server/ephemeral.rs`): a lane recomputed from this row still
-    // requires an open (`views::sidebar_requires_open`), and a client can count background work.
-    "ephemeral",
     "turn",
     "tags",
     "effort",
