@@ -44,6 +44,10 @@ use std::time::{Duration, Instant};
 use cmux_unix_socket::descriptor;
 
 use crate::mux::Mux;
+
+mod reserve;
+pub(super) mod trace;
+pub(super) use reserve::reserve;
 use crate::platform::transport;
 
 const LISTENER_TAG: &[u8] = b"unix";
@@ -187,21 +191,6 @@ pub(super) fn release(path: &Path) -> bool {
         std::thread::sleep(Duration::from_millis(2));
     }
     true
-}
-
-/// Record where `shutdown-daemon` asked to hand the listener (or that it did
-/// not), under the handoff reservation. From here until the hand-over or a
-/// cancel ([`cancelled`]) the accept loop holds what it takes.
-pub(super) fn set_target(mux: &Mux, target: Option<PathBuf>) {
-    let Some(path) = mux.bound_socket_path.get() else { return };
-    let Some(handover) = entry(path) else { return };
-    let Some(target) = target.filter(|target| target.parent() == path.parent()) else {
-        return;
-    };
-    let mut phase = lock(&handover.phase);
-    if matches!(*phase, Phase::Serving) {
-        *phase = Phase::Pending { target, waiting: Vec::new() };
-    }
 }
 
 /// The handoff reservation was released without a commit: serve here what
