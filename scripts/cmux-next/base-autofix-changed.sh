@@ -36,7 +36,7 @@ git -C "$scratch" -c core.alternateRefsCommand=true fetch --no-recurse-submodule
   || { echo "cannot fetch ${since:0:12}" >&2; exit 1; }
 names="$(git -C "$scratch" diff --name-only --no-renames "$since" "$head")"
 [[ -z "$names" ]] || printf '%s\n' "$names"
-if grep -qxE 'Packages/macOS/CmuxNext/(Package\.swift|app-ffi-pin\.json)' <<<"$names"; then
+if grep -qxE 'Packages/macOS/CmuxNext/(Package\.swift|app-ffi-pin\.json)' < <(printf '%s\n' "$names"); then
   (cd "$scratch" && bash "$here/base-autofix-ffi-pin.sh" "$since" "$head" \
     "$(git -C "$root" remote get-url origin)")
 fi

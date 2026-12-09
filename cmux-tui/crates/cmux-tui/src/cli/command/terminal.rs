@@ -169,7 +169,11 @@ pub(super) fn parse_terminal(
             selectors.insert("terminal", "term", selector)?;
             let mut params = Map::new();
             if let Some(after) = flags.take("after") {
-                validate_decimal("--after", &after)?;
+                // `--after end`: only output printed from now on.
+                if after != "end" {
+                    validate_decimal("--after", &after)
+                        .map_err(|_| UsageError::new("--after must be `end` or an offset (a canonical unsigned decimal string, a read's next_offset)"))?;
+                }
                 params.insert("after".into(), Value::String(after));
             }
             if let Some(max_bytes) = flags.take("max-bytes") {

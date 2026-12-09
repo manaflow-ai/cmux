@@ -66,7 +66,7 @@ case "$step" in
     if ! grep -q -- '--pr' "$pack"; then echo "the base's pack script makes no PR pack yet"; exit 0; fi
     if git log -1 --format=%B HEAD^2 | grep -q '^Autofix-Run: '; then echo "an autofix head: the PR autofix wants no exports"; exit 0; fi
     areas="$(git diff --no-renames --name-only HEAD^1 HEAD | "$base/scripts/cmux-next/autofix-areas.sh")"
-    if ! grep -qE '^(actions|settings)=true$' <<<"$areas"; then
+    if ! grep -qE '^(actions|settings)=true$' < <(printf '%s\n' "$areas"); then
       echo "no action or settings inputs changed: the PR autofix wants no exports"
       exit 0
     fi

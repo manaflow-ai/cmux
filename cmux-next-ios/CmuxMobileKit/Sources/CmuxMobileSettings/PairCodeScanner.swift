@@ -55,7 +55,7 @@ struct PairCodeScannerSheet: View {
                 .ignoresSafeArea()
                 .overlay(alignment: .bottom) { hint }
             case .notDetermined:
-                CmuxSpinner()
+                CmuxSpinner(role: .page)
             default:
                 ContentUnavailableView {
                     Label("Camera access is off", systemImage: "camera")

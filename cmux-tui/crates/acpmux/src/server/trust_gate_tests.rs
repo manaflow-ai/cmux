@@ -9,13 +9,13 @@ fn local_inline_btw_app_marker_is_trust_gated() {
 }
 
 /// The cmux-tui mobile relay reaches acpmux over the local socket: a phone's
-/// prompt there is folder-trust gated, on Web decisions only, and the queued
-/// prompt keeps that gate (`PromptRun::trust_gate` comes from `gated`).
+/// prompt there is folder-trust gated, on the Mac's own decisions (pairing is the
+/// phone's only gate), and the queued prompt keeps that gate (`PromptRun::trust_gate`).
 #[test]
-fn local_cloud_mobile_marker_is_trust_gated_for_the_web() {
+fn local_cloud_mobile_marker_is_trust_gated_on_the_macs_decisions() {
     let phone = serde_json::json!({"_meta": {"acpmux": {"via": "cloud-mobile"}}});
     assert!(gated(Origin::Local, &phone));
-    assert!(for_web(Origin::Local, &phone));
+    assert!(!for_web(Origin::Local, &phone));
     assert!(!for_web(Origin::Local, &serde_json::json!({"_meta": {"acpmux": {"via": "app"}}})));
     assert!(!for_web(Origin::LocalApp, &phone));
 }

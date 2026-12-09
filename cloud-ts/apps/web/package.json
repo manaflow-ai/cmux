@@ -1,0 +1,8 @@
+{
+  "name": "@cloud-ts/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build ./index.html --splitting --minify --outdir dist"
+  }
+}

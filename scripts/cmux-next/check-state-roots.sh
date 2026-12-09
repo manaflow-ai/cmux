@@ -133,7 +133,7 @@ while (( ! list )) && IFS=$'\t' read -r path count; do
   if (( count > 0 )) && ! printf '%s' "$counted" | awk -F'\t' -v f="$path" '$1 == f { hit = 1 } END { exit !hit }'; then
     stale_rows+="  $path has no literal state root left: delete its row in scripts/cmux-next/state-roots-baseline.tsv"$'\n'
   fi
-done <<< "$rows"
+done < <(printf '%s\n' "$rows")
 # ---- Classic ids and paths, per matched text --------------------------------
 ids_baseline="$root/scripts/cmux-next/classic-ids-baseline.tsv"
 # The rows are the frozen TSV's plus classic-ids-baseline.d/, one file per path (RFD 0212: two pushes that add rows

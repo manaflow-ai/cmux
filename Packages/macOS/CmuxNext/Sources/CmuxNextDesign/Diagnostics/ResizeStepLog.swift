@@ -13,11 +13,13 @@ import os
 ///   --predicate 'subsystem == "com.cmuxterm.app.next" AND category == "live-resize"'
 /// ```
 ///
-/// Each line reads `<kind> step=<n> <phase> ms=<ms>[ detail]`:
+/// Each line reads `<kind> step=<n> <phase> ms=<ms>[ detail] at=<ticks>`, where `at` is the line's own
+/// `mach_continuous_time` (``ResizeStepLines``: the lines are written off the main thread, so the log's own timestamp is
+/// when the writer got to them, and a reader takes `at` instead):
 /// - the step's phases (`set_frame`, `tick`, `root_super_layout`, `pane_layout`, `pane_content.<view>`, ...);
 /// - `input_age` / `input_wait`: how long the newest and the oldest pointer event the step shows waited for it;
 /// - `step_precommit` (just before Core Animation's commit observer) and `step_commit` (just after it, with the step's
-///   line count and the time its own lines took, `log_us`); `step_cut` when the next step began first. Both are
+///   line count and the main thread's time queuing them, `log_us`); `step_cut` when the next step began first. Both are
 ///   beforeWaiting observers: from macOS 26 the step's transaction has committed earlier, at the next run's entry,
 ///   before that run's timers and sources;
 /// - `step_ca_display` and `step_ca_commit`: inside the step's own Core Animation commit (after AppKit's layout and
@@ -26,24 +28,31 @@ import os
 ///   spring;
 /// - `turn`: every main run-loop turn's busy time while a gesture is on (a step in the last 250 ms), `stepped=1` for the
 ///   turn of a step: the other turns are the work between steps (Chromium's tasks, timers);
-/// - facts reported later for a step (``ResizeStepTimes/note(_:ms:step:value:detail:)``: the resize fence's outcome).
+/// - facts reported later for a step (``ResizeStepTimes/note(_:ms:step:value:detail:)``: the resize fence's outcome);
+/// - `log_dropped` when more lines waited for the writer than it holds (``ResizeStepLines``): how many went, and the
+///   steps and times of the first and last.
 ///
 /// DEBUG and bench builds also keep every step, phase and gesture in the flight recorder (`PerfRecorder`), streamed or
 /// not, with each step a `motion.resize_step` signpost and each gesture's display ticks (``ResizeGestureTicks``); the
 /// `turn` lines stay log-only (the recorder has its own busy spans).
 @MainActor
 enum ResizeStepLog {
-    static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "live-resize")
+    static let osLog = OSLog(subsystem: "com.cmuxterm.app.next", category: "live-resize")
+    static let logger = Logger(osLog)
+    /// Writes the lines off the main thread, in order.
+    static let writer = ResizeStepLines.logging(to: logger)
 
-    /// Someone streams the log's debug messages.
-    static var isStreaming: Bool { logger.isEnabled(type: .debug) }
+    /// Someone streams the log's debug messages. `OSLog.isEnabled(type:)` is `os_log_type_enabled` (macOS 10.12), never
+    /// `Logger.isEnabled(type:)`: the SDK declares that one with Logger's macOS 11 availability, but libswiftos exports it
+    /// only from macOS 26, so a strong reference stops dyld before main on macOS 14 and 15 (`macho_minos.py` checks).
+    static var isStreaming: Bool { osLog.isEnabled(type: .debug) }
 
     /// The step being timed: from its start until its run-loop turn has committed (``committed(_:)``).
     struct Step {
         let kind: ResizeStepTimes.StepKind
         let id: UInt64
         let start: UInt64
-        /// The lines written in this step and the time they took (the logging's own cost).
+        /// The lines queued in this step and the main thread's time queuing them (the logging's own cost on it).
         var lines = 0
         var logNanos: UInt64 = 0
         var precommitted = false
@@ -168,15 +177,14 @@ enum ResizeStepLog {
         log(kind, phase, ms, step: id, detail: detail())
     }
 
-    /// One debug-level line, while the log streams; its own time is added to the open step's `log_us`. `step` defaults
-    /// to the open step, else the last one.
+    /// One debug-level line, while the log streams, queued for ``writer`` to write off the main thread; the time queuing
+    /// it is added to the open step's `log_us`. `step` defaults to the open step, else the last one.
     static func log(_ kind: ResizeStepTimes.StepKind, _ phase: String, _ ms: Double, step id: UInt64? = nil,
                     detail: @autoclosure () -> String = "") {
         guard isStreaming else { return }
         let begun = DispatchTime.now().uptimeNanoseconds
         let number = id ?? step?.id ?? steps
-        let detail = detail()
-        logger.debug("\(kind.rawValue, privacy: .public) step=\(number, privacy: .public) \(phase, privacy: .public) ms=\(ms, format: .fixed(precision: 3), privacy: .public)\(detail, privacy: .public)")
+        writer.post(kind: kind.rawValue, step: number, phase: phase, ms: ms, detail: detail())
         let spent = DispatchTime.now().uptimeNanoseconds &- begun
         step?.lines += 1
         step?.logNanos &+= spent

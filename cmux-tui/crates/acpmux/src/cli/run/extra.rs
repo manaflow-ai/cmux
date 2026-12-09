@@ -375,12 +375,15 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::RouteDeath { session, facts, show_facts } => {
             super::route_death::run(session, facts, show_facts).await
         }
-        Command::RestartAgent { session } => {
+        Command::RestartAgent { session, cwd } => {
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
-            let v = client
-                .request(method::MUX_SESSIONS_RESTART_HARNESS, json!({"sessions": [id]}))
-                .await?;
+            let mut params = json!({"sessions": [id]});
+            if let Some(cwd) = cwd {
+                let cwd = std::path::absolute(&cwd).unwrap_or(cwd);
+                params["cwd"] = json!(cwd.to_string_lossy());
+            }
+            let v = client.request(method::MUX_SESSIONS_RESTART_HARNESS, params).await?;
             if json_out {
                 print_json(&v);
             } else if let Some(error) = v.pointer("/errors/0/error").and_then(Value::as_str) {
@@ -789,12 +792,15 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             answer_permission(&session, None, Answer::Deny, json_out).await
         }
         Command::Answer { session, answer } => answer_question(&session, &answer, json_out).await,
-        Command::Place { session, on, reason } => {
+        Command::Place { session, on, reason, wait } => {
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
             let mut p = json!({"sessionId": id, "on": on});
             if let Some(r) = reason {
                 p["reason"] = json!(r);
+            }
+            if wait {
+                p["wait"] = json!(true);
             }
             let v = client.request(method::MUX_CHAT_MOVE, p).await?;
             if json_out {
@@ -805,11 +811,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     Some("moved") => println!("moved {id} to {to}"),
                     Some("moving") => println!("moving {id} to {to}"),
                     Some("already") => println!("{id} already runs {to}"),
-                    _ => println!(
-                        "not moved: {}\nthe person runs: {}",
-                        v["why"].as_str().unwrap_or_default(),
-                        v["command"].as_str().unwrap_or_default()
-                    ),
+                    Some("failed") => {
+                        println!("not moved: {}", v["error"].as_str().unwrap_or_default())
+                    }
+                    _ => println!("not moved: {v}"),
                 }
             }
             Ok(())
@@ -1109,7 +1114,12 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         _ => None,
                     };
                     let own = v.get("ownHome").and_then(Value::as_bool).unwrap_or(true);
-                    if let Some(line) =
+                    if let Some(line) = v
+                        .get("loginSessionEnded")
+                        .and_then(crate::daemon::login_placement::ended_login_line)
+                    {
+                        println!("{line}");
+                    } else if let Some(line) =
                         login.and_then(|l| crate::daemon::login_placement::keychain_line(l, own))
                     {
                         println!("{line}");
@@ -1321,7 +1331,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         // Its own socket, a fresh daemon connection per client: none held here.
         #[cfg(unix)]
         Command::Host(PeerCmd::BrokerForward { owners, socket }) => {
-            crate::cli::host_broker_forward::run(owners, socket).await
+            crate::host_broker_forward::run(owners, socket).await
         }
         // Its own socket to the daemon, one per pipe (`host_pipe.rs`).
         #[cfg(all(unix, feature = "hub-carrier"))]
@@ -1344,7 +1354,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             status,
             peer_name,
             advertise,
+            apply,
         }) => {
+            if apply {
+                return crate::cli::cloud_join::apply_live(json_out).await;
+            }
             crate::cli::join_input::validate_arguments(
                 ticket.as_deref(),
                 hub.is_some(),

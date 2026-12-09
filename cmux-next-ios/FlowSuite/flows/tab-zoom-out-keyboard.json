@@ -1,0 +1,26 @@
+{
+  "id": "tab-zoom-out-keyboard",
+  "title": "Zooming out of a workspace tab with its keyboard up (Tabs, a pinch to the grid) takes the keyboard down as the page zooms into its card, for every tab kind: the Mac's streamed browser, a web page on the phone, the terminal and the agent chat; a pinch let go short of the grid leaves a page's own keyboard up, and Back to Workspaces takes it down",
+  "source": [
+    "regression:tab-zoom-out-keyboard"
+  ],
+  "ui": [
+    "TabZoomOutKeyboardUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/PageKeyboard.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabZoomDriver.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/ZoomPinch.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/TabZoom.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabAccessory.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserTab.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/ComposerTextView.swift",
+    "cmux-next-ios/UITests/TabZoomOutKeyboardUITests.swift"
+  ]
+}

@@ -1,5 +1,5 @@
 // The header says no Reconnecting while the pane asks the host again (Leo, 2026-10-29: "STOP
-// SHOWING FUCKING BULLSHIT ON LOAD"): a lasting failure is the one line above the composer.
+// showing nonsense on load"): a lasting failure is the one line above the composer.
 import { expect, test } from "bun:test";
 import { type AcpmuxSnapshot, paneHeader } from "../model";
 

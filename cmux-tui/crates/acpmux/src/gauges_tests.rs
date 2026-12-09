@@ -296,10 +296,17 @@ fn idle_canary(
     block: Option<Duration>,
     run: Duration,
 ) -> (Vec<u64>, Vec<u64>, Value) {
+    // The watch's rest is one per process (a daemon has one runtime): another test's runtime that
+    // unparks a worker under this hook wakes this one's resting watch, and a quiet runtime then
+    // reads 9 looks (spec inventory run 47021425691). One idle canary runs at a time.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let ring: &'static WorkerLag = Box::leak(Box::default());
+    // As the daemon's runtime (`cli/entry.rs`): a worker that unparks tells the canary's watch.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(workers)
         .enable_time()
+        .on_thread_unpark(runtime_unparked)
         .build()
         .unwrap();
     let quiet = (CANARY_IDLE_PERIOD, Duration::from_secs(60));
@@ -325,8 +332,10 @@ fn idle_canary(
 fn a_backed_off_canary_wakes_no_runtime_worker() {
     let (before, after, status) = idle_canary(2, None, Duration::from_millis(1000));
     assert_eq!(before, after, "a worker woke on a quiet runtime: {status}");
-    assert!(status["samples"].as_u64().unwrap() >= 5, "the watch recorded no look: {status}");
-    assert_eq!(status["maxMs"], 0.0, "{status}");
+    assert!(status["samples"].as_u64().unwrap() >= 1, "the watch recorded no look: {status}");
+    // No lag. The watch's first look can land while a worker still runs the canary's own start
+    // and wake it once (0.04 ms on cmux32): that is a poll, not a block.
+    assert!(status["maxMs"].as_f64().unwrap() < 5.0, "{status}");
     assert_eq!(status["periodMs"], CANARY_IDLE_PERIOD.as_millis() as u64, "{status}");
 }
 
@@ -351,4 +360,19 @@ fn an_idle_worker_keeps_the_worker_lag_small() {
     let max = canary_max_ms(None, Duration::from_millis(400));
     // Timer granularity is 1 ms; the bound leaves a loaded CI host room.
     assert!(max < 100.0, "the canary woke {max} ms late on an idle runtime");
+}
+
+/// The watch looked every 4 s on a runtime whose workers all slept: 0.25 wakes a second in each
+/// idle daemon, the app's and Chief's (cmux20-bench 2026-12-02, System Trace of an idle daemon:
+/// `lag-canary` ran 11 times in 40 s, more than every other thread together). Parked workers
+/// run nothing that can block, so the watch sleeps until one wakes, and a quiet runtime records
+/// one look, not one per period.
+#[test]
+fn a_quiet_runtimes_canary_watch_sleeps_until_a_worker_wakes() {
+    let (before, after, status) = idle_canary(2, None, Duration::from_millis(1000));
+    assert_eq!(before, after, "a worker woke on a quiet runtime: {status}");
+    // 50 ms looks over 1.2 s: about 24 looks with a timer, at most 2 (the first quiet look and
+    // the one that sees the canary's own start) without.
+    let samples = status["samples"].as_u64().unwrap();
+    assert!(samples <= 3, "the watch looked {samples} times at a runtime that slept: {status}");
 }

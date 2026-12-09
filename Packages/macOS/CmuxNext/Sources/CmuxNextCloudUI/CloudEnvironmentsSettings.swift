@@ -57,22 +57,15 @@ public final class CloudEnvironmentsSettings {
     private let save: Save
     private let approvedCall: ApprovedCall
     private let confirm: Confirm
-    /// Settings > Cloud > Default Image's environment id; nil (or `auto`) for none.
-    private let defaultImage: @MainActor () -> String?
-    /// The Default Image ids a read found stale and rebuilt: one build per stale snapshot, so a failed or
-    /// still-stale answer never builds again in a loop. A read that finds it no longer stale forgets it.
-    private var rebuilt: Set<String> = []
     private let strings = CloudEnvironmentStrings()
 
     public init(available: @escaping @MainActor () -> Bool, list: @escaping List, save: @escaping Save,
-                approvedCall: @escaping ApprovedCall, confirm: @escaping Confirm,
-                defaultImage: @escaping @MainActor () -> String? = { nil }) {
+                approvedCall: @escaping ApprovedCall, confirm: @escaping Confirm) {
         self.available = available
         self.list = list
         self.save = save
         self.approvedCall = approvedCall
         self.confirm = confirm
-        self.defaultImage = defaultImage
     }
 
     /// Runs one gesture, then reads the list again.
@@ -101,37 +94,18 @@ public final class CloudEnvironmentsSettings {
                 if !sent { return Result() }
             }
             try await refresh()
-            await rebuildStaleDefaultImage()
             return Result()
         } catch {
             return Result(error: String(describing: error))
         }
     }
 
-    /// Builds the Default Image again when the last read found its snapshot stale (see the type's notes), then reads again.
-    /// A refused build is the Cloud Environments card's to show (its row reads failed); the read it ran on still answers.
-    private func rebuildStaleDefaultImage() async {
-        guard let id = defaultImage(), !id.isEmpty, id != "auto",
-              let row = state.environments.first(where: { $0.id == id }) else { return }
-        switch row.status {
-        case "stale": break
-        // Still building (or a stale answer of a read that began before the build): nothing to do and nothing to forget.
-        case "building": return
-        default: rebuilt.remove(id); return
-        }
-        guard rebuilt.insert(id).inserted else { return }
-        guard (try? await approvedCall("cloud.environment.build", id, { true })) == true else { return }
-        try? await refresh()
-    }
-
-    private struct ListAnswer: Decodable { var environments: [CloudEnvironmentRow] }
-
     private func refresh() async throws {
         state.loading = true
         defer { state.loading = false }
         do {
-            let answer = try JSONDecoder().decode(ListAnswer.self, from: try await list())
-            state = State(available: true, environments: answer.environments)
+            let answer = try CloudEnvironmentsCodec.decodeList(try await list())
+            state = State(available: true, environments: answer)
         } catch let failure as CloudAppOpFailure
             where failure.code == "cmux.cloud.unsupported" || failure.code == "cmux.cloud.unknown_op"
                 || failure.message == "cloud.environment.list is not available yet" {
@@ -144,8 +118,12 @@ public final class CloudEnvironmentsSettings {
 
     /// `cloud.environment.set`'s params for a Save: only the fields the page sent; an empty repo clears it.
     static func saveArgs(_ request: CloudEnvironmentsRun) throws -> Data {
-        try JSONEncoder().encode(SaveArgs(request: request))
+        try CloudEnvironmentsCodec.encodeSave(request)
     }
+}
+
+private nonisolated enum CloudEnvironmentsCodec {
+    private struct ListAnswer: Decodable { var environments: [CloudEnvironmentRow] }
 
     private struct SaveArgs: Encodable {
         let request: CloudEnvironmentsRun
@@ -161,5 +139,13 @@ public final class CloudEnvironmentsSettings {
             try c.encodeIfPresent(request.setupScript, forKey: .setupScript)
             try c.encodeIfPresent(request.env, forKey: .env)
         }
+    }
+
+    static func decodeList(_ data: Data) throws -> [CloudEnvironmentRow] {
+        try JSONDecoder().decode(ListAnswer.self, from: data).environments
+    }
+
+    static func encodeSave(_ request: CloudEnvironmentsRun) throws -> Data {
+        try JSONEncoder().encode(SaveArgs(request: request))
     }
 }

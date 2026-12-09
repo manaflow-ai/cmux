@@ -76,12 +76,19 @@ extension ControlSocketServer {
     static func isDeadEnd(_ link: String, kind: mode_t, target: String) -> Bool {
         switch kind {
         case S_IFSOCK:
-            return probe(link) == .refused
+            return probe(link) == .refused && !isOwnerLockHeld(for: link)
         case S_IFLNK:
-            guard (try? FileManager.checked.destinationOfSymbolicLink(atPath: link)) != target else { return false }
-            // `connect` follows the link: refused is a dead socket, ENOENT a link to nothing.
+            let destination = try? FileManager.checked.destinationOfSymbolicLink(atPath: link)
+            guard destination != target else { return false }
+            // `connect` follows the link: refused is a dead socket (unless a live server's owner lock says its
+            // backlog is only full), ENOENT a link to nothing.
             switch probe(link) {
-            case .refused, .inconclusive(ENOENT): return true
+            case .refused:
+                guard let destination else { return true }
+                let absolute = destination.hasPrefix("/") ? destination
+                    : ((link as NSString).deletingLastPathComponent as NSString).appendingPathComponent(destination)
+                return !isOwnerLockHeld(for: absolute)
+            case .inconclusive(ENOENT): return true
             case .accepted, .inconclusive: return false
             }
         default:
@@ -169,15 +176,119 @@ extension ControlSocketServer {
     }
 
     /// Removes a leftover socket from a crashed run. Unlinks only when a
-    /// connect is refused (nothing listens). Refuses when a process accepts
-    /// on it or the probe is inconclusive (a busy listener, a permission
-    /// error), when it is not a socket, or when another user owns it.
-    static func reclaimStalePath(_ path: String) throws {
+    /// connect is refused (nothing listens) and no live server holds the
+    /// path's owner lock. Refuses when a process accepts on it, when its
+    /// owner lock is held (a live server whose backlog is full: macOS refuses
+    /// that connect with ECONNREFUSED too), when the probe is inconclusive (a
+    /// busy listener, a permission error), when it is not a socket, or when
+    /// another user owns it.
+    /// `ownerLockHeld`: the caller holds the path's owner lock itself, so no other live server of this build owns it.
+    static func reclaimStalePath(_ path: String, ownerLockHeld: Bool = false) throws {
         var info = stat()
         guard lstat(path, &info) == 0 else { return }
         guard info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == getuid() else { throw StartError.pathOccupied(path) }
-        guard probe(path) == .refused else { throw StartError.addressInUse(path) }
+        guard ownerLockHeld || !isOwnerLockHeld(for: path), probe(path) == .refused else { throw StartError.addressInUse(path) }
         unlink(path)
+    }
+
+    // MARK: - Owner lock
+
+    /// The file whose `flock` a live server holds for as long as it serves `path`: `<path>.lock`.
+    ///
+    /// A connect cannot prove a socket stale. macOS refuses a connect to a Unix socket whose backlog is full with
+    /// ECONNREFUSED, the answer a socket nothing listens on gives, so a server that stopped accepting looked like a
+    /// crashed run's leftover, and a second server (another launch, an update's relaunch) would unlink and take its
+    /// path. The kernel drops the lock when its holder exits, however it exits, so a held lock is a live owner.
+    static func ownerLockPath(for path: String) -> String { path + ".lock" }
+
+    /// Takes the owner lock of `path` (opened close-on-exec, so no child keeps it after the server is gone). Throws
+    /// ``StartError/addressInUse(_:)`` while another server holds it. nil when the lock file cannot be made (another
+    /// user's file, a read-only folder): the server then runs without one, as before the lock.
+    static func takeOwnerLock(for path: String) throws -> Int32? {
+        let lockPath = ownerLockPath(for: path)
+        // A lock file that its last owner removed between our open and our flock is not the one at the path: retry.
+        for _ in 0..<3 {
+            let descriptor = open(lockPath, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            guard descriptor >= 0 else {
+                let reason = String(cString: strerror(errno))
+                socketFileLog.notice("socket owner lock not made at \(lockPath, privacy: .public): \(reason, privacy: .public)")
+                return nil
+            }
+            var owner = stat()
+            guard fstat(descriptor, &owner) == 0, owner.st_uid == getuid(), owner.st_mode & S_IFMT == S_IFREG else {
+                // Another user's file (a shared folder): no lock, as before there was one; it never keeps this server off.
+                close(descriptor)
+                socketFileLog.notice("socket owner lock not taken at \(lockPath, privacy: .public): not this user's file")
+                return nil
+            }
+            switch lockExclusively(descriptor) {
+            case .taken: break
+            case .held:
+                close(descriptor)
+                throw StartError.addressInUse(path)
+            case .failed(let code):
+                close(descriptor)
+                let reason = String(cString: strerror(code))
+                socketFileLog.notice("socket owner lock not taken at \(lockPath, privacy: .public): \(reason, privacy: .public)")
+                return nil
+            }
+            var held = stat(), named = stat()
+            if fstat(descriptor, &held) == 0, lstat(lockPath, &named) == 0, held.st_dev == named.st_dev, held.st_ino == named.st_ino {
+                return descriptor
+            }
+            close(descriptor)
+        }
+        return nil
+    }
+
+    /// Removes the lock file while it is still the one `descriptor` holds, then lets go of the lock.
+    static func releaseOwnerLock(_ descriptor: Int32, for path: String) {
+        let lockPath = ownerLockPath(for: path)
+        var held = stat(), named = stat()
+        if fstat(descriptor, &held) == 0, lstat(lockPath, &named) == 0, held.st_dev == named.st_dev, held.st_ino == named.st_ino {
+            unlink(lockPath)
+        }
+        close(descriptor)
+    }
+
+    enum ExclusiveLock: Equatable { case taken, held, failed(Int32) }
+
+    /// `flock(LOCK_EX)` without waiting on an owner. Another server holds the lock exclusively for its whole life;
+    /// ``isOwnerLockHeld(for:)`` probes hold it shared for a few microseconds. A refused exclusive lock that a
+    /// shared one then gets was only probes: try again (bounded), rather than read a probe as a live owner.
+    static func lockExclusively(_ descriptor: Int32) -> ExclusiveLock {
+        for _ in 0..<1_000 {
+            if flock(descriptor, LOCK_EX | LOCK_NB) == 0 { return .taken }
+            guard errno == EWOULDBLOCK else { return .failed(errno) }
+            guard flock(descriptor, LOCK_SH | LOCK_NB) == 0 else {
+                return errno == EWOULDBLOCK ? .held : .failed(errno)
+            }
+            flock(descriptor, LOCK_UN)
+        }
+        return .held
+    }
+
+    /// Whether another server (another process, or another server in this one) holds the owner lock of `path`.
+    /// Another user's lock file never counts.
+    static func isOwnerLockHeld(for path: String) -> Bool {
+        let descriptor = open(ownerLockPath(for: path), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        var owner = stat()
+        guard fstat(descriptor, &owner) == 0, owner.st_uid == getuid() else { return false }
+        guard flock(descriptor, LOCK_SH | LOCK_NB) == 0 else { return errno == EWOULDBLOCK }
+        flock(descriptor, LOCK_UN)
+        return false
+    }
+
+    /// Whether the entry `info` at the path of the server that holds its owner lock, which is not that server's
+    /// socket, may give way to it: this user's socket that nothing accepts on. While the lock is held no other
+    /// server of this build serves the path, so a refused connect there is a dead socket (one an older build without
+    /// the lock still serves, its backlog full, is the one case it misreads). A socket that accepts (a server that
+    /// does not take the lock), a file that is not a socket, or another user's entry stays.
+    static func isDeadSocket(_ path: String, _ info: stat) -> Bool {
+        guard info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == getuid() else { return false }
+        return probe(path) == .refused
     }
 
     enum ProbeResult: Equatable {

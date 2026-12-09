@@ -82,7 +82,9 @@ const UPDATE_CAP: Duration = Duration::from_secs(2 * 60 * 60);
 const RESTART_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// Programs that raise rights (acpmux `harness_health/auto.rs` ELEVATING).
 const ELEVATING: [&str; 4] = ["sudo", "doas", "su", "pkexec"];
-const THREAD_STACK_BYTES: usize = 256 * 1024;
+/// The verb's worker reads the v2 list, whose tokio frames ran past 256 KiB on the attach worker
+/// (cmux#74023); it lives for one request, so the size costs address space, not memory.
+const THREAD_STACK_BYTES: usize = 1024 * 1024;
 
 /// Holds the one apply slot until dropped (also on a panic).
 struct ApplySlot(Arc<Mux>);

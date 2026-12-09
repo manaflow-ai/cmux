@@ -58,7 +58,7 @@ pending_args=()
 candidates="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=cmux-nightly-identity-pending-meta&per_page=20" \
   --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "nightly-next" and .workflow_run.head_repository_id == .workflow_run.repository_id)] | sort_by(.created_at) | reverse | .[] | "\(.id) \(.workflow_run.id)"')" \
   || { echo "::error title=cmux NIGHTLY-identity could not list pending submissions (cx-x7hwx)::$candidates"; exit 1; }
-for candidate in $(tr ' ' ':' <<<"$candidates"); do
+for candidate in $(tr ' ' ':' < <(printf '%s\n' "$candidates")); do
   meta_id="${candidate%%:*}" meta_run="${candidate##*:}"
   origin="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$meta_run" --jq '"\(.path) \(.event)"' 2>/dev/null || true)"
   case "$origin" in
@@ -116,10 +116,10 @@ action=none build="" pending_run="" bundle_run=""
 for _ in 1 2 3; do
   decision="$(python3 scripts/ci/nightly-next-legacy-target.py next.xml old.xml "$DMG_PREFIX" --max-pending-hours 6 --max-same-build-hours 48 \
     --failure-log failures.txt --max-failures 2 ${candidate_args[@]+"${candidate_args[@]}"} ${pending_args[@]+"${pending_args[@]}"} ${refuse_args[@]+"${refuse_args[@]}"})"
-  action="$(sed -n 's/^action=//p' <<<"$decision")"
-  build="$(sed -n 's/^build=//p' <<<"$decision")"
-  pending_run="$(sed -n 's/^pending_run=//p' <<<"$decision")"
-  bundle_run="$(sed -n 's/^bundle_run=//p' <<<"$decision")"
+  action="$(sed -n 's/^action=//p' < <(printf '%s\n' "$decision"))"
+  build="$(sed -n 's/^build=//p' < <(printf '%s\n' "$decision"))"
+  pending_run="$(sed -n 's/^pending_run=//p' < <(printf '%s\n' "$decision"))"
+  bundle_run="$(sed -n 's/^bundle_run=//p' < <(printf '%s\n' "$decision"))"
   [ "$action" != none ] || break
   # shellcheck disable=SC2086 # REQUIRED is a space-separated SHA list
   rc=0

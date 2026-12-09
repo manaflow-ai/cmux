@@ -1,4 +1,4 @@
-#if os(iOS)
+#if os(iOS) && DEBUG
 public import CmuxChiefVoiceCore
 import AVFoundation
 

@@ -11,7 +11,7 @@ export function killedHarnesses(doc: Pick<ModelCatalog, "harnesses"> | null): Se
 }
 
 /** Compare two catalogs with the same `killed` set (killedHarnesses of the served one). */
-export function catalogContent(doc: Pick<ModelCatalog, "harnesses" | "models" | "providers">, killed: ReadonlySet<string> = new Set()): string {
+export function catalogContent(doc: Pick<ModelCatalog, "harnesses" | "models" | "providers" | "searchWords">, killed: ReadonlySet<string> = new Set()): string {
   const sort = (input: unknown): unknown => {
     if (Array.isArray(input)) return input.map(sort);
     if (input && typeof input === "object") return Object.fromEntries(Object.keys(input).sort().map((k) => [k, sort((input as Record<string, unknown>)[k])]));
@@ -28,7 +28,8 @@ export function catalogContent(doc: Pick<ModelCatalog, "harnesses" | "models" | 
   const harnesses = doc.harnesses
     .filter((h) => h.id !== "cmux")
     .map(({ defaultModel, ...h }) => ({ ...h, ...(killed.has(h.id) ? {} : { defaultModel }), models: h.models.map(clientOnly) }));
-  return JSON.stringify(sort({ harnesses, models: doc.models, providers: doc.providers }));
+  // The app's search words ship with the catalog: a change to them alone is a change to publish.
+  return JSON.stringify(sort({ harnesses, models: doc.models, providers: doc.providers, searchWords: doc.searchWords ?? null }));
 }
 
 /**

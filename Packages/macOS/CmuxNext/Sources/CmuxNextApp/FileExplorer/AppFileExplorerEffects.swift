@@ -41,9 +41,7 @@ final class AppFileExplorerEffects: FileExplorerEffects {
         guard let appURL = EditorCatalog.application(named: app) else { throw FileExplorerError.noSuchApp(app) }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        do {
-            _ = try await NSWorkspace.shared.open([item], withApplicationAt: appURL, configuration: configuration)
-        } catch {
+        guard await NSWorkspace.shared.openAwaitingResult([item], withApplicationAt: appURL, configuration: configuration) else {
             throw FileExplorerError.openFailed(item.lastPathComponent)
         }
     }

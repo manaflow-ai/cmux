@@ -85,7 +85,7 @@ fn env(token: &str) -> Value {
 }
 
 #[test]
-fn the_owner_guest_advertises_bound_keys_without_endpoint_credentials() {
+fn the_owner_guest_advertises_bound_keys_and_endpoint_credentials() {
     let fake = FakeAcpmux::start("no-endpoint-capability");
     let mux = mux_with(&fake, "no-endpoint-capability");
     mux.set_agent_start_host(Arc::new(|| AgentStartHost::OwnerCloud));
@@ -94,7 +94,8 @@ fn the_owner_guest_advertises_bound_keys_without_endpoint_credentials() {
         capabilities
             .contains(&agent_session_attach::agent_session_start::BOUND_CREDENTIALS_CAPABILITY)
     );
-    assert!(!capabilities.contains(&AGENT_SESSION_START_ENDPOINT_CREDENTIALS_CAPABILITY));
+    // The app sends a provider endpoint's key only to a daemon that lists this (#69330).
+    assert!(capabilities.contains(&AGENT_SESSION_START_ENDPOINT_CREDENTIALS_CAPABILITY));
 }
 
 #[test]
@@ -225,8 +226,6 @@ fn an_upgraded_guest_still_relays_legacy_claude_oauth_to_acpmux() {
 fn a_malformed_credential_is_a_bad_request() {
     for credentials in [
         json!({"env": {"PATH": "/evil"}}),
-        json!({"env": {"CMUX_GROK_PLAN_ACCESS_TOKEN": "fixture"}}),
-        json!({"env": {"CMUX_COPILOT_GITHUB_TOKEN": "fixture"}}),
         json!({"env": {"ANTHROPIC_API_KEY": TOKEN}, "connection": "-not-a-route"}),
         json!({"env": {"ANTHROPIC_API_KEY": TOKEN}, "connection": "anthropic-key:abc"}),
         json!({"env": {"ANTHROPIC_AUTH_TOKEN": "endpoint-only"}}),
@@ -239,6 +238,16 @@ fn a_malformed_credential_is_a_bad_request() {
     ] {
         let mut chat = connect("cred-bad", AgentStartHost::OwnerCloud, false);
         assert_code(&chat.start(credentials, json!("owner")), "agent_session.bad_request");
+    }
+}
+
+/// The Grok and Copilot plan tokens are launch credentials since #69330 (a provider's own sign-in).
+#[test]
+fn a_plan_token_of_a_listed_provider_is_a_launch_credential() {
+    for name in ["CMUX_GROK_PLAN_ACCESS_TOKEN", "CMUX_COPILOT_GITHUB_TOKEN"] {
+        let mut chat = connect("cred-plan", AgentStartHost::OwnerCloud, false);
+        let started = chat.start(json!({"env": {name: "fixture"}}), json!("owner"));
+        assert_eq!(started["ok"], json!(true), "{name}: {started}");
     }
 }
 

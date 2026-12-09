@@ -22,12 +22,15 @@ import Testing
         return defaults
     }
 
-    /// `launches` launches, the first at `start`, one a day.
-    private func launched(_ launches: Int, _ defaults: UserDefaults, lastAt: Date? = nil) -> StarPromptCenter {
-        var center = StarPromptCenter(defaults: defaults) { self.start }
+    /// `launches` launches, the first at `start`, one a day. The last center's button opens into `opened`, never
+    /// the default browser: a test that pressed it with the center's own opener left the repository's page open
+    /// in a browser window on the Mac that ran it (2026-12-02).
+    private func launched(_ launches: Int, _ defaults: UserDefaults, lastAt: Date? = nil,
+                          opened: OpenedURLs = OpenedURLs()) -> StarPromptCenter {
+        var center = StarPromptCenter(defaults: defaults, now: { self.start }) { opened.urls.append($0) }
         for index in 0..<launches {
             let at = index == launches - 1 ? (lastAt ?? start.addingTimeInterval(Double(index) * day)) : start.addingTimeInterval(Double(index) * day)
-            center = StarPromptCenter(defaults: defaults) { at }
+            center = StarPromptCenter(defaults: defaults, now: { at }) { opened.urls.append($0) }
             center.recordLaunch()
         }
         return center
@@ -71,11 +74,13 @@ import Testing
     @Test(arguments: [false, true])
     func theXOrTheButtonEndsItForGood(starred: Bool) throws {
         let defaults = try defaults()
-        let center = launched(5, defaults, lastAt: start.addingTimeInterval(3 * day))
+        let opened = OpenedURLs()
+        let center = launched(5, defaults, lastAt: start.addingTimeInterval(3 * day), opened: opened)
         center.refresh(budgetOpen: true)
         #expect(center.isOffered)
         center.markShown()
         if starred { center.starred() } else { center.dismiss() }
+        #expect(opened.urls.map(\.absoluteString) == (starred ? ["https://github.com/manaflow-ai/cmux"] : []))
         #expect(!center.isOffered)
         center.refresh(budgetOpen: true)
         #expect(!center.isOffered)

@@ -53,6 +53,18 @@ pub fn timers() -> Vec<Timer> {
             decides: "the most the budget grows to for a peer that answers late",
         },
         Timer {
+            name: "silence budget (slow peer)",
+            value: SilenceBudget::SLOW_PEER,
+            source: "peer_link::SilenceBudget::SLOW_PEER",
+            decides: "the least a peer gets once a link dropped for silence opened straight back",
+        },
+        Timer {
+            name: "slow peer hold",
+            value: t.slow_hold,
+            source: "LinkTimings::slow_hold",
+            decides: "that budget is kept this long; a drop inside it doubles both",
+        },
+        Timer {
             name: "ssh keepalive",
             value: Duration::from_secs(SSH_ALIVE_INTERVAL_SECS * SSH_ALIVE_COUNT_MAX),
             source: "peer::SSH_ALIVE_INTERVAL_SECS x SSH_ALIVE_COUNT_MAX",
@@ -135,6 +147,15 @@ pub fn worst_cases() -> Vec<WorstCase> {
             case: "dead link noticed, budget grown",
             bound: cap,
             sum: format!("silence cap {}", s(cap)),
+        },
+        WorstCase {
+            case: "dead link noticed, peer proved slow",
+            bound: SilenceBudget::SLOW_PEER,
+            sum: format!(
+                "slow peer budget {}, for {} after the drop that proved it",
+                s(SilenceBudget::SLOW_PEER),
+                s(t.slow_hold)
+            ),
         },
         WorstCase {
             case: "first redial attempt gives up",

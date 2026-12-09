@@ -1,9 +1,9 @@
 // l10n-allow-file: gallery fixtures (sample prompts, commands and replies), not shipped UI.
 // The turn's end fold when the reader is NOT looking at it. Leo, 2026-11-22 13:18Z: "there's also
-// some situations where like your chat folds or whatever, i scroll down, some bullshit ABOVE
-// folds...? and plays an animation!? so there's some bullshit animation where i dont expect it to
+// some situations where like your chat folds or whatever, i scroll down, some nonsense ABOVE
+// folds...? and plays an animation!? so there's some nonsense animation where i dont expect it to
 // be, which is horrendous. idk, something about like how and when animations play. edge cases at
-// teh top area of teh screeen and a long turn/tool call/sterring situation that has a wide-ass
+// teh top area of teh screeen and a long turn/tool call/sterring situation that has a wide
 // aggressive fold..."
 //
 // Each variant is the same long chat whose last turn runs a wide run of tool calls and writes a
@@ -51,7 +51,7 @@ const read = (id: string, path: string) =>
 const command = (id: string, line: string) =>
   tool(line, "execute", "completed", { id, command: line, output: `${line}: ok\n`, exitCode: 0 });
 
-/// "a long turn/tool call/sterring situation that has a wide-ass aggressive fold": nine calls, which
+/// "a long turn/tool call/sterring situation that has a wide aggressive fold": nine calls, which
 /// the end folds into one closed line.
 const work: AcpmuxActivity[] = [
   read("stray-anim-c1", "fetch.ts"),

@@ -56,16 +56,14 @@ struct SidebarMenuLookTests {
         #expect(header.strip != nil, "group: the colors are swatches")
     }
 
-    /// More holds rows and at most one level of submenus: no More inside More.
-    @Test func moreIsNotNested() throws {
+    /// The workspace menu has no More ▸ dumpster and never nests submenus deeper than one level.
+    @Test func workspaceMenuHasNoMoreSubmenuAndNoNestedSubmenus() throws {
         let menu = try Self.menu(.workspaces([Self.workspace]))
-        let more = try #require(menu.items.first { $0.title == MenuFolder.more.title }?.submenu)
-        #expect(!more.items.contains { $0.title == MenuFolder.more.title })
-        // Short folders are sections; a folder that grows beyond the shared inline limit remains
-        // one submenu so the menu still fits. The submenu must never contain another More.
-        #expect(!more.items.contains { $0.title == MenuFolder.more.title && $0.submenu != nil })
-        for item in more.items where item.submenu != nil {
-            #expect(item.title != MenuFolder.more.title)
+        #expect(!menu.items.contains { $0.title == MenuFolder.more.title })
+        for item in menu.items {
+            if let submenu = item.submenu {
+                #expect(!submenu.items.contains { $0.submenu != nil }, "\(item.title) opens a nested submenu")
+            }
         }
     }
 }

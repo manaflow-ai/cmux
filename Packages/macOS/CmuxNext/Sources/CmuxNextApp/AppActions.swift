@@ -134,7 +134,7 @@ enum AppActions {
     }
 
     /// After the first frame at launch (startup-under-100ms): binders no setting, restored tab (no page provider) or first-frame view reads, and no rule amends.
-    static func bindDeferred(_ services: AppServices, laps: LaunchBinderLaps = LaunchBinderLaps()) { let registry = services.registry, context = AppActionContext(services: services)
+    static func bindDeferred(_ services: AppServices, laps: LaunchBinderLaps = LaunchBinderLaps()) { let registry = services.registry, context = AppActionContext(services: services); let before = Set(registry.actions.map(\.id))
         HistoryHandlers.bind(into: registry, context: context); laps.lap("post_frame.HistoryHandlers"); StashHandlers.bind(into: registry, context: context); laps.lap("post_frame.StashHandlers")
         BookmarkHandlers.bind(into: registry, context: context); laps.lap("post_frame.BookmarkHandlers"); BookmarkIconHandlers.bind(into: registry, context: context); laps.lap("post_frame.BookmarkIconHandlers")
         ServerHandlers.bind(into: registry, context: context); laps.lap("post_frame.ServerHandlers"); VaultHandlers.bind(into: registry, context: context); laps.lap("post_frame.VaultHandlers")
@@ -144,7 +144,7 @@ enum AppActions {
         PictureInPictureHandlers.bind(into: registry, context: context); laps.lap("post_frame.PictureInPictureHandlers"); StatsPageTab.bind(into: registry, context: context); laps.lap("post_frame.StatsPageTab")
         AccountsHandlers.bind(into: registry, context: context); laps.lap("post_frame.AccountsHandlers"); ProfileMenuHandlers.bind(into: registry, context: context); laps.lap("post_frame.ProfileMenuHandlers")
         TerminalHandlers.bind(into: registry, context: context); laps.lap("post_frame.TerminalHandlers") // read only by keys, menus and palette rows opened after the frame; the gate runs this before any input
-    }
+        registry.applyTopPageRules(to: registry.actions.map(\.id).filter { !before.contains($0) }); TabSelectionTitles(context: context).install(in: registry) } // the rules `bind` set before these binds (DeferredBindersTests)
 
     static func scope(_ services: AppServices, _ invocation: ActionInvocation = ActionInvocation()) -> ActionScope {
         ActionScope(services: services, invocation: invocation)

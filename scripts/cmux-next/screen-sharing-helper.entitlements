@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The Screen Sharing helper's hardened runtime entitlements (bundle-screen-sharing-helper.sh, a build signed with a
+  real identity): web pages' location runs in the helper, under its own Location Services grant
+  (plans/cmux-next/browser-permissions-shared-helper.md §7.2), and the hardened runtime refuses CoreLocation without
+  this. Release signing adopts this file with the engine pin that turns pages' capture on (§11).
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.personal-information.location</key>
+	<true/>
+</dict>
+</plist>

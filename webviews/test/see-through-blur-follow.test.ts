@@ -205,7 +205,7 @@ test("a move measures once after the frame renders, never in its animation callb
     }
   } finally {
     detach();
-    delete win.MessageChannel;
+    Reflect.deleteProperty(win, "MessageChannel");
     card.style.transform = "translate3d(40px, 0px, 0)";
     await frames();
   }

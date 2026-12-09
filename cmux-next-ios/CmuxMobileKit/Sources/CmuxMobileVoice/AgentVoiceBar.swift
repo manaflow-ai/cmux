@@ -2,6 +2,7 @@
 import CmuxMobileDesign
 import CmuxMobileRealtime
 import CmuxSpinner
+import CmuxTelemetryUplink
 import SwiftUI
 
 /// Voice mode's strings beyond the call screen's (Resources/Localizable.xcstrings).
@@ -28,7 +29,9 @@ public struct AgentVoiceBar: View {
         self.session = session
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.voice) }
+
+    @ViewBuilder private var screenBody: some View {
         HStack(alignment: .center, spacing: 12) {
             indicator
             VStack(alignment: .leading, spacing: 2) {
@@ -59,7 +62,7 @@ public struct AgentVoiceBar: View {
     @ViewBuilder private var indicator: some View {
         Group {
             if case .connecting = session.phase {
-                CmuxSpinner().controlSize(.small)
+                CmuxSpinner(role: .connecting).controlSize(.small)
             } else if let failure = session.failure {
                 Image(systemName: failure.symbol).foregroundStyle(.red)
             } else if session.isMuted {

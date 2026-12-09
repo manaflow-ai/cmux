@@ -267,11 +267,11 @@ extension AgentPaneOmnibar.Action {
     ]
 
     /// Whether a New Tab page may list the palette action `id` and run it (`app.action`): not one of ``personOnly``,
-    /// under its own id or a legacy alias of one (``ActionCatalog/legacyAliases``). Checked where the list is read and
-    /// again where `app.action` runs.
+    /// under its own id or a legacy alias of one (``ActionCatalog/legacyAliases``), and not an action only the palette
+    /// offers (``ActionID/isPaletteOnly``: Screen Sharing). Checked where the list is read and again where `app.action` runs.
     public static func pageMayRun(_ id: String) -> Bool {
         let canonical = ActionCatalog.legacyAliases[ActionID(rawValue: id)]?.rawValue ?? id
-        return personOnly[id] == nil && personOnly[canonical] == nil
+        return personOnly[id] == nil && personOnly[canonical] == nil && !ActionID(rawValue: id).isPaletteOnly
     }
 
     /// A Commands palette row as the bar lists it.

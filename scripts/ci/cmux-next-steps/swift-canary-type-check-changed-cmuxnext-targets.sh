@@ -4,7 +4,7 @@
 # the step's env: still sets every input, and the step runs it with `bash -e` as GitHub's default `bash -e {0}`
 # ran the inline block.
 set -euo pipefail
-read -r -a targets <<< "$SWIFT_CANARY_TARGETS"
+read -r -a targets < <(printf '%s\n' "$SWIFT_CANARY_TARGETS")
 ((${#targets[@]} > 0))
 started=$(date +%s)
 for target in "${targets[@]}"; do

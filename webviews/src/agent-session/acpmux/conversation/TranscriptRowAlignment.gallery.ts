@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures (sample prompts, replies, lane names and messages), not shipped UI.
 // Status, tool and message rows between prose (Leo, 2026-10-30: "see how claude code has those
 // centered tool calls / id like more alignment too", and "1 CODEX 2 US 3 US 4 CODEX 5 CLAUDDE WE
-// NEED TO LINE OUR SHIT UP LIKE THEIRS"). One live turn mixes the row kinds the way a long session
+// need to line our stuff up like theirs"). One live turn mixes the row kinds the way a long session
 // does: a reply, a tool call, a reply, a subagent that started, a reply, the subagent finished, a
 // reply, a background command that ended, a reply, another agent's message, a reply. The turns above it end with a "Worked for" line (a folded turn)
 // and a footer whose action row starts on the reply's left edge, its time and tokens in the time's

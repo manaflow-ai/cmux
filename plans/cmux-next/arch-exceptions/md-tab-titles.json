@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-05",
+  "row": "app_lines",
+  "allow": 39,
+  "why": "Markdown and other file/folder page tabs all read their viewer's kind (\"Markdown\"), Lawrence 2026-12-05. The naming rule, heading parsing, disk reads and folder disambiguation text live in CmuxNextPages (PageTabDocumentTitles, DocumentTitleRule, about 230 lines). What stays in CmuxNextApp is wiring to App-only types: InternalPageTabStore's per-tab observed key and the one title order in storeTabItem (pane twins need DaemonStore panes and the App's providers), the place closure in AppServices (MachineRegistry is App-only), FilePageService/FilePageProvider feeding the page's text and forgetting a closed file, the provider protocol's local-route title, Find's own route title and the hover-card path in PaneController. The later commit only routes the heading read through the blocking seams, registers its queue and joins two lines (no behavior change).",
+  "author": "claude opus 5.5 (Chief subagent a1500, Markdown tab titles)",
+  "owner": "lawrencecchen",
+  "receipt": "Review (code-review skill, independent forked reviewer, 4 passes): SHIP at 139abd7c10588027243037f745716fa84d48e582",
+  "expiry": "2027-01-05",
+  "applied_sha": "cb3ab87aa9033ad6c0096c857a4365f1a4b91052"
+}

@@ -23,13 +23,6 @@ nonisolated enum ContextMenuEssentials {
         var more: [ContextMenuEntry]?
     }
 
-    /// One Copy ▸ on the workspace, tab and pane menus, at their top level just above More, the
-    /// right-clicked object's link first, then its ID and the other identifiers (Leo 2026-10-29: "I
-    /// feel like there's a much better way of doing things than just all of these menus ... there's no
-    /// link to workspace, which is, I mean, that seems pretty important"). It was a section of More's
-    /// seven loose Copy rows on a tab and none on a workspace.
-    static let copyFolder: [ContextMenuEntry] = [.folder(.copy, [])]
-
     /// A choices row that always ends with this action, so its submenu shows with no choices
     /// too: Move to Group lists the groups, then New Group.
     static let choiceTrailers: [ActionID: ActionID] = ["moveWorkspaceToGroup": "workspace.moveToNewGroup", "tabGroup.addTab": "tabGroup.create"]
@@ -51,75 +44,53 @@ nonisolated enum ContextMenuEssentials {
     }
 
     static let menus: [ActionMenuContext: Rows] = [
-        // #66977 ("pls fix ux", "too much stuff here": ~50 rows, More ▸ Options ▸ Notification Sound ▸):
-        // the everyday rows at the top, as Chrome's, Arc's and Linear's row menus: the name field and
-        // swatches (Rename and the color row, MenuIdentityHeader), Pin, Mark as Read / Unread (#44931;
-        // the App shows the one that fits the row, `exclusiveRows`), New Workspace Below, Ask Chief
-        // About This… (u5402), the group rows (Lawrence 2026-10-14: "my groups UI is lost"), Copy ▸,
-        // one flat More (`workspaceMore`), then Archive and Close (#48536). Move ▸ (window and Space
-        // moves) read as a second Move beside Move to Group: Move to Space ▸ (shown only with a
-        // second Space) joins Move to Group, Move to New Window sits in More, and Duplicate to Space,
-        // Move to Window… and Merge Into… are in the palette.
-        .workspaceRow: Rows(top: [.action("renameWorkspace"), .action("palette.toggleWorkspacePin"),
-                                  .action("palette.markWorkspaceRead"), .action("palette.markWorkspaceUnread"), .choices("palette.workspaceColor"),
-                                  .action("workspace.newBelow"), .action("home.messageAbout")],
+        // Menu Redesign: everyday workspace actions at the top, no Copy ▸ IDs, no Ask Chief / New
+        // Workspace Below, and no More ▸ dumpster (`more: []`). `palette.resetWorkspaceColor` stays
+        // in `top` so `MenuIdentityHeader.clearActions` still wires the No Color swatch and removes
+        // the row before display; `workspace.duplicate` and `notifications.dismissHighlight` are
+        // promoted cleanly to the top level, and Copy Link sits inline above Archive/Close.
+        .workspaceRow: Rows(top: [.action("renameWorkspace"), .choices("palette.workspaceColor"), .action("palette.resetWorkspaceColor"),
+                                  .action("palette.toggleWorkspacePin"), .action("palette.markWorkspaceRead"),
+                                  .action("palette.markWorkspaceUnread"), .action("workspace.duplicate"),
+                                  .action("notifications.dismissHighlight")],
                             group: [.choices("moveWorkspaceToGroup"), .choices("workspace.moveToSpace"), .action("groupSelectedWorkspaces"),
                                     .action("removeWorkspaceFromGroup")],
-                            close: ["workspace.toggleArchive", "closeWorkspace"], beforeMore: copyFolder, more: workspaceMore),
-        // New Tab to the Right and the group rows stay at the top (Lawrence 2026-10-14, "my groups
-        // UI is lost"; scripts/cmux-next/check-group-menus.py), then the frequent tab actions (Leo
-        // 2026-10-23: keep the obviously useful rows), then Copy ▸ and More. Moves, Rename and
-        // Restart remain in More; specialist commands stay in the palette. Target-aware filtering
-        // still hides page-only rows for terminal tabs.
-        .tab: Rows(top: [.action("newTab.toRight"), .action("tabGroup.create"), .choices("tabGroup.addTab"), .action("tabGroup.removeTab"),
+                            close: ["workspace.toggleArchive", "closeWorkspace"],
+                            beforeMore: [.action("palette.copyWorkspaceLink")], more: workspaceMore),
+        // Menu Redesign: concise tab menu with no Copy ▸ IDs, no 12-direction Move ▸, and no More ▸
+        // dumpster (`more: []`). Connected Devices… shows only while another device views the tab's
+        // terminal; Add Tab to Group ends with New Tab Group via `choiceTrailers`; New Tab Group and
+        // Remove from Group stay in the group section (check-group-menus.py).
+        .tab: Rows(top: [.action("newTab.toRight"),
                          .separator,
-                         .action("reloadTab"), .action("duplicateTab"),
-                         .action("palette.toggleTabPin"), .action("toggleTabAudioMute"),
-                         .action("closeTab"), .action("closeOtherTabsInPane"), .action("closeTabsToRight")],
-                   close: [], beforeMore: copyFolder),
-        // Split Left and Split Up sit in Split beside Split Right and Split Down (menu audit S1).
-        .pane: Rows(top: [.action("splitRight"), .action("splitDown"), .folder(.split, []), .action("toggleSplitZoom"), .action("renamePane")],
-                    close: ["closePane"], beforeMore: copyFolder),
+                         .action("duplicateTab"), .action("reloadTab"), .action("renameTab"),
+                         .action("palette.toggleTabPin"), .action("toggleTabAudioMute"), .action("terminal.connectedDevices")],
+                   group: [.action("tabGroup.create"), .choices("tabGroup.addTab"), .action("tabGroup.removeTab"), .action("tab.moveToNewWindow")],
+                   close: ["closeTab", "closeOtherTabsInPane", "closeTabsToRight"],
+                   beforeMore: [.action("palette.copySurfaceLink")], more: []),
+        // Menu Redesign: 7 everyday pane rows with no 40-row New ▸ matrix, no Split Left/Up, no
+        // Swap/Move ▸, and no More ▸ dumpster (`more: []`). Copy Pane Link sits inline above Close Pane.
+        .pane: Rows(top: [.action("splitRight"), .action("splitDown"), .separator,
+                          .action("toggleSplitZoom"), .action("equalizeSplits"), .action("renamePane"), .separator],
+                    close: ["closePane"], beforeMore: [.action("palette.copyPaneLink")], more: []),
     ]
 
     /// The workspace menu opened on one of several selected rows, as Chrome's menu on several
-    /// selected tabs (Leo 2026-10-20): New Workspace Below and Group Selected Workspaces (the Cmd-Shift-G action); Duplicate, Move ▸,
-    /// Pin and Mute; More; then Close Workspaces, Close Other Workspaces and Close Workspaces Below,
-    /// which keep the selection (`WorkspaceClose.keeping`); then Reopen Closed Workspace. Its
-    /// rows act on every selected row (`WindowMembershipHandlers.rowTargets`) and say so
-    /// (`NSMenu.namingWorkspaceSelection`).
+    /// selected tabs (Leo 2026-10-20): Group Selected Workspaces; Duplicate, Move ▸, Pin and Mute;
+    /// Archive, Close, Close Other and Close Below; then Reopen Closed. Its rows act on every
+    /// selected row (`WindowMembershipHandlers.rowTargets`) and say so (`NSMenu.namingWorkspaceSelection`).
     static let selectionMenus: [ActionMenuContext: Rows] = [
-        // The color row becomes the header's swatches, which color every selected row (MenuIdentityHeader).
-        .workspaceRow: Rows(top: [.choices("palette.workspaceColor"), .action("workspace.newBelow"), .action("groupSelectedWorkspaces"), .separator,
+        // The color row and `palette.resetWorkspaceColor` become the header's swatches (No Color
+        // included), coloring every selected row. No New Workspace Below and no More ▸ dumpster.
+        .workspaceRow: Rows(top: [.choices("palette.workspaceColor"), .action("palette.resetWorkspaceColor"), .action("groupSelectedWorkspaces"), .separator,
                                   .action("workspace.duplicate"), .folder(.move, []), .action("palette.toggleWorkspacePin"),
                                   .action("workspace.toggleAudioMute"), .separator],
-                            // Archive opens the closing section here too, as on one row (#48595): every selected
-                            // row takes the right-clicked row's new state (`workspace.toggleArchive`). Leo, 2026-11-21:
-                            // "there's no right click archive chat in the left bit."
                             close: ["workspace.toggleArchive", "closeWorkspace", "palette.closeOtherWorkspaces", "palette.closeWorkspacesBelow"],
                             tail: ["reopenClosedWorkspace"], more: workspaceMore),
     ]
 
-    /// The workspace menus' More (#66977): one flat list of the less frequent rows a person still
-    /// reaches for on one workspace, then the few bulk rows Chrome's tab menu has (Close Others,
-    /// Close Below, Reopen Closed) and Archive Others. Everything else the menu used to carry
-    /// (Notification Sound ▸, the name, description and browser-profile Clear rows, Follow and
-    /// Unfollow, the Above and In Group bulk variants, Close All, Save and Close, Point at Element…,
-    /// Reveal in Sidebar, the New ▸ and Open In variants, Disconnect) is in the command palette only.
-    /// Customize… stays last, as on each big part's menu (#43407). A row hidden for the
-    /// target (Reconnect on a local workspace) does not show; separators collapse.
-    static let workspaceMore: [ContextMenuEntry] = [
-        // The header's No Color swatch (MenuIdentityHeader.clearActions takes this row out of More).
-        .action("palette.resetWorkspaceColor"),
-        .action("workspace.duplicate"), .action("moveWorkspaceToNewWindow"), .separator,
-        .action("workspace.setIcon"), .action("editWorkspaceDescription"), .action("palette.workspaceStatus"),
-        .action("markWorkspaceDone"), .separator,
-        .action("notifications.toggleWorkspaceMute"), .action("workspace.toggleKeepAwake"), .action("workspace.hibernate"), .separator,
-        .action("reconnectWorkspace"), .separator,
-        .action("palette.closeOtherWorkspaces"), .action("palette.closeWorkspacesBelow"),
-        .action("workspace.archiveOtherWorkspaces"), .action("reopenClosedWorkspace"), .separator,
-        .action("customize.open"),
-    ]
+    /// Retained as empty after the Menu Redesign removed the workspace `More ▸` dumpster.
+    static let workspaceMore: [ContextMenuEntry] = []
 
     /// `entries` (a whole generated menu) as its essential rows, its group section, More, and
     /// its close rows. A listed row the menu does not place is left out; a listed folder is
@@ -147,7 +118,7 @@ nonisolated enum ContextMenuEssentials {
         let moreSection: [ContextMenuEntry] = lower.isEmpty || !close.isEmpty || (top + groupSection).last == .separator ? lower : [.separator] + lower
         let closeSection: [ContextMenuEntry] = close.isEmpty ? [] : [.separator] + close.map(ContextMenuEntry.action)
         let tailSection: [ContextMenuEntry] = tail.isEmpty ? [] : [.separator] + tail.map(ContextMenuEntry.action)
-        return top + groupSection + moreSection + closeSection + tailSection
+        return collapsingSeparators(top + groupSection + moreSection + closeSection + tailSection)
     }
 
     /// The most rows a folder inside More may have and still show as a section of More, between

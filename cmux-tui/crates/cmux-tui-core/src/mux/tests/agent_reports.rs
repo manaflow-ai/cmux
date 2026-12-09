@@ -173,8 +173,7 @@ fn raw_and_resource_agent_reports_share_durable_order_across_restart() {
         serde_json::json!([hook["result"]["value"].clone()])
     );
 
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let registry = WorkspaceRegistry::open(&root, session).unwrap();
     let reopened = Mux::from_workspace_registry(
@@ -215,8 +214,7 @@ fn raw_and_resource_agent_reports_share_durable_order_across_restart() {
     );
     assert_eq!(reopened.resource_agent_projection_count_for_test().unwrap(), 1);
 
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -503,6 +501,47 @@ fn agent_session_id_follows_the_hook_session_on_the_agent_roster() {
     assert_eq!(snapshot_agents()[0]["extra"]["agent_session_id"], "claude-session-2");
 }
 
+/// A Claude hook from inside a subagent (or a `--agent` session) names the
+/// subagent's type in `agent_type`. The terminal still runs Claude: the
+/// roster and the relaunch record keep the hook's adapter as the harness, so
+/// a respawn after a crash or a reboot resumes `claude --resume <id>`
+/// instead of finding no harness called `general-purpose`.
+#[test]
+fn a_subagent_hook_keeps_the_adapter_as_the_terminal_harness() {
+    let mux = test_mux();
+    let surface = mux.new_workspace(None, None).unwrap();
+    let terminal_id = surface.terminal_public_id().cloned().unwrap();
+    let append = |event: &str, key: &str, native: Value| {
+        mux.append_journal_ingress(&claude_hook(&terminal_id, event, native), "test", key).unwrap();
+    };
+    let session = "0b8c7a1e-3d2f-4a6b-9c1d-2e3f4a5b6c7d";
+    append("SessionStart", "hook-1", serde_json::json!({"session_id":session}));
+    append("UserPromptSubmit", "hook-2", serde_json::json!({"session_id":session}));
+    append(
+        "PermissionRequest",
+        "hook-3",
+        serde_json::json!({
+            "session_id": session,
+            "agent_id": "a1b2c3",
+            "agent_type": "general-purpose",
+            "tool_name": "Bash",
+        }),
+    );
+    settled(&mux);
+
+    let agents = crate::resource_api::public_session_snapshot(&mux).unwrap()["agents"].clone();
+    assert_eq!(agents[0]["state"], "blocked", "the subagent hook was applied");
+    assert_eq!(agents[0]["extra"]["agent"], "claude");
+
+    let registry = mux.workspace_registry.lock().unwrap();
+    let host_terminal_id = registry.terminal_host_id(&terminal_id).unwrap().unwrap();
+    let record = registry
+        .terminal_relaunch_record(&host_terminal_id)
+        .unwrap()
+        .expect("the terminal has a relaunch record");
+    assert_eq!(record.agent, Some(("claude".to_string(), session.to_string())));
+}
+
 /// Detected, socket, and session-less hook agents publish no session id.
 #[test]
 fn agent_session_id_is_absent_without_a_hook_session() {
@@ -615,8 +654,7 @@ fn agent_session_id_survives_restart() {
     .unwrap();
     let before = crate::resource_api::public_session_snapshot(&mux).unwrap()["agents"].clone();
     assert_eq!(before[0]["extra"]["agent_session_id"], "claude-durable");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let registry = WorkspaceRegistry::open(&root, session).unwrap();
     let reopened = Mux::from_workspace_registry(
@@ -638,8 +676,7 @@ fn agent_session_id_survives_restart() {
     );
     assert_eq!(listed["result"], before);
 
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -697,8 +734,7 @@ fn a_checkpoint_keeps_no_last_reply_of_an_agent() {
     assert_eq!(agents[0]["extra"]["agent_session_id"], "claude-checkpoint");
     assert!(!captured.state.to_string().contains("CHECKPOINT_REPLY_SENTINEL"));
 
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 

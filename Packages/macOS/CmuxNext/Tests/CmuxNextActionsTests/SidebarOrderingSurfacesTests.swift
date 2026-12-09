@@ -10,7 +10,6 @@ import Testing
 @MainActor @Suite struct SidebarOrderingSurfacesTests {
     /// A group's verbs, as its menu shows them.
     nonisolated static let groupMenu: [ActionID] = [
-        "workspaceGroup.moveToTop", "workspaceGroup.moveToBottom", "workspaceGroup.moveUp", "workspaceGroup.moveDown",
         "workspaceGroup.rename", "workspaceGroup.setColor", "toggleFocusedWorkspaceGroupCollapsed", "workspaceGroup.collapseOthers",
         "workspaceGroup.ungroup", "workspaceGroup.closeWorkspaces", "workspaceGroup.duplicate", "workspaceGroup.newWorkspace",
         "workspaceGroup.sortByName", "workspaceGroup.sortByLastUsed", "workspaceGroup.sortByDirectory", "workspaceGroup.setSort",
@@ -19,12 +18,17 @@ import Testing
     nonisolated static let workspaceMenu: [ActionID] = [
         "moveWorkspaceToGroup", "workspace.moveToNewGroup", "removeWorkspaceFromGroup", "palette.toggleWorkspacePin", "workspace.duplicate",
     ]
+    /// A group's reordering verbs: a drag, the palette, the CLI and MCP, no menu (#50116, Leo 2026-11-22: "just move it
+    /// yourself. you can drag it anywhere you want").
+    nonisolated static let groupDragged: [ActionID] = [
+        "workspaceGroup.moveToTop", "workspaceGroup.moveToBottom", "workspaceGroup.moveUp", "workspaceGroup.moveDown",
+    ]
     /// A workspace row's verbs reached from the palette, the CLI and MCP (and dragging), not its menu.
     nonisolated static let workspaceScripted: [ActionID] = [
         "palette.moveWorkspaceToTop", "workspace.moveToBottom", "moveWorkspaceUp", "moveWorkspaceDown", "workspace.closeOthersInGroup",
     ]
     /// Collapse/Expand is one toggle in the menu; the CLI and MCP run its two directions.
-    nonisolated static let scripted: [ActionID] = (groupMenu + workspaceMenu + workspaceScripted).filter { $0 != "toggleFocusedWorkspaceGroupCollapsed" }
+    nonisolated static let scripted: [ActionID] = (groupMenu + groupDragged + workspaceMenu + workspaceScripted).filter { $0 != "toggleFocusedWorkspaceGroupCollapsed" }
         + ["workspaceGroup.collapse", "workspaceGroup.expand"]
 
     @Test(arguments: groupMenu.map { ($0, ActionMenuContext.workspaceGroup) } + workspaceMenu.map { ($0, ActionMenuContext.workspaceRow) })
@@ -58,17 +62,21 @@ import Testing
         #expect(entries.contains(.choices("moveWorkspaceToGroup")))
     }
 
-    /// Move to Top is a top-level row of the group's flat menu (Lawrence 2026-10-20); its Move ▸
-    /// lists Up, Down, Bottom in that order.
-    @Test func groupMenuShowsMoveToTopAndMoveFolderOrdersUpDownBottom() throws {
-        let entries = ContextMenuCatalog.shared.entries(for: .workspaceGroup)
-        #expect(entries.contains { if case .action("workspaceGroup.moveToTop") = $0 { true } else { false } },
-                "Move to Top is not a top-level row of the group menu")
-        let move = try #require(entries.lazy.compactMap { entry -> [ContextMenuEntry]? in
+    /// The group menu had Move to Top and a Move ▸ with Up, Down, Bottom (Lawrence 2026-10-20). #50116 (Leo
+    /// 2026-11-22: "pick a option") left each reordering verb to the drag: no menu offers it, its catalog
+    /// row says why (`dragGesture`), and the group menu's Move ▸ keeps only the moves a drag in the list cannot make.
+    @Test func reorderingVerbsLeaveEveryMenuForTheDrag() throws {
+        let shown = Set(ActionMenuContext.allCases.flatMap { ContextMenuCatalog.shared.referencedIDs(ContextMenuCatalog.shared.entries(for: $0)) })
+        for id in Self.groupDragged + Self.workspaceScripted where id != "workspace.closeOthersInGroup" {
+            #expect(!shown.contains(id), "\(id) is back in a menu")
+            let descriptor = try #require(ActionCatalog.all.first { $0.id == id })
+            #expect(descriptor.surfacePlan.contextMenuExemption == .dragGesture, "\(id) leaves the menus for another reason")
+        }
+        let move = try #require(ContextMenuCatalog.shared.entries(for: .workspaceGroup).lazy.compactMap { entry -> [ContextMenuEntry]? in
             if case .folder(.move, let children) = entry { children } else { nil }
-        }.first, "the group menu has no Move folder")
+        }.first, "the group menu has no Move ▸")
         let ids = ContextMenuCatalog.shared.referencedIDs(move)
-        let order: [ActionID] = ["workspaceGroup.moveUp", "workspaceGroup.moveDown", "workspaceGroup.moveToBottom"]
-        #expect(Array(ids.filter(order.contains)) == order, "group Move ▸ order: \(ids)")
+        #expect(ids.first == "workspaceGroup.moveToNewWindow", "group Move ▸: \(ids)")
+        #expect(Set(ids).isDisjoint(with: Self.groupDragged), "group Move ▸ reorders: \(ids)")
     }
 }

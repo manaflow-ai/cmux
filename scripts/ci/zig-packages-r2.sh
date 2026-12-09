@@ -66,7 +66,7 @@ if [[ "$mode" == restore ]]; then
     mv -f "$copy" "$dir/p/.r2-$hash-$$" && mv -f "$dir/p/.r2-$hash-$$" "$dir/p/$hash.tar.gz" && put=$((put + 1))
   done < <(packages)
   if [[ ! -d "$work/copy" ]]; then
-    echo "zig-packages-r2: no cached $key ($(tail -1 <<<"$out")); $missing package(s) left to the mirror"
+    echo "zig-packages-r2: no cached $key ($(tail -1 < <(printf '%s\n' "$out"))); $missing package(s) left to the mirror"
   else
     echo "zig-packages-r2: put $put of $missing missing package(s) from $key in $((SECONDS - t0)) s (no github.com)"
   fi

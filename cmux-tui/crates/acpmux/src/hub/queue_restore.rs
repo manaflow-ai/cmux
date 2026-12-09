@@ -64,7 +64,8 @@ impl Hub {
         let mut moving: Option<String> = None;
         // What a paused agent pair held here, what its releases took, its pauses and resumes,
         // and the prompt ids that reached the session (`agent_pairs.rs`).
-        let mut pair_records: Vec<EventRecord> = Vec::new();
+        let mut pair_records: Vec<EventRecord> =
+            carried.map(|c| c.pairs.clone()).unwrap_or_default();
         let mut recorded: std::collections::HashSet<String> = Default::default();
         let mut unstarted = lost_start::Unstarted::default();
         let mut direct = unstarted_prompt::Unstarted::default();
@@ -248,11 +249,17 @@ impl Hub {
             });
         let mut quiet = only.is_none()
             && scanned.is_ok()
-            && pair_records.is_empty()
             && moving.is_none()
             && unstarted.settled()
             && digests.settled();
         let carry_branch = branch.clone();
+        // Held messages still owed go into the point: its next load folds them with the records
+        // past it (`agent_pairs.rs` `carried_records`).
+        let carry_pairs = if quiet && only.is_none() {
+            super::agent_pairs::carried_records(&session.id, &pair_records, &recorded)
+        } else {
+            Vec::new()
+        };
         if only.is_none() {
             if scanned.is_ok() {
                 self.restore_git_branch(session, branch);
@@ -285,6 +292,7 @@ impl Hub {
                 held: held.into_iter().collect(),
                 retrying: retrying.into_iter().collect(),
                 order: serde_json::to_value(&order).unwrap_or_default(),
+                pairs: carry_pairs,
             });
         }
         // The last reorder holds (a prompt that left the queue for its turn went back ahead of
@@ -393,6 +401,7 @@ impl Hub {
                 resume: true,
                 steer: false,
                 steer_on_start: false,
+                agent_steer: e.msg.get("agentSteer") == Some(&Value::Bool(true)),
                 retries: if waits_for_resume { PERSON_RETRIES } else { 0 },
                 held: held.contains(&prompt_id),
                 awaiting_owner,

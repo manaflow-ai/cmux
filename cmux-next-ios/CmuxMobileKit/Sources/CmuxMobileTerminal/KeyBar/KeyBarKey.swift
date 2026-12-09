@@ -12,6 +12,10 @@ enum KeyBarKey: Hashable, Sendable {
     case chord(Character)
     case symbol(String)
     case launcher(KeyBarLauncher)
+    /// F1-F24.
+    case function(Int)
+    /// A key the person made (Customize Keys): its text or keystrokes.
+    case custom(KeyBarCustomKey)
 
     var label: String {
         switch self {
@@ -36,6 +40,8 @@ enum KeyBarKey: Hashable, Sendable {
         case .chord(let letter): "^" + String(letter).uppercased()
         case .symbol(let text): text
         case .launcher(let launcher): launcher.title
+        case .function(let number): "F\(number)"
+        case .custom(let custom): custom.title
         }
     }
 
@@ -78,6 +84,8 @@ enum KeyBarKey: Hashable, Sendable {
         case .chord(let letter): "Control " + String(letter).uppercased()
         case .symbol(let text): text
         case .launcher(let launcher): launcher.title
+        case .function(let number): "F\(number)"
+        case .custom(let custom): custom.title
         }
     }
 
@@ -107,6 +115,8 @@ enum KeyBarKey: Hashable, Sendable {
         case .chord(let letter): "ctrl-" + String(letter).lowercased()
         case .symbol(let text): "symbol-" + text.unicodeScalars.map { String($0.value) }.joined(separator: "-")
         case .launcher(let launcher): "launcher-" + launcher.rawValue
+        case .function(let number): "f\(number)"
+        case .custom(let custom): "custom-" + custom.id.uuidString.lowercased()
         }
     }
 

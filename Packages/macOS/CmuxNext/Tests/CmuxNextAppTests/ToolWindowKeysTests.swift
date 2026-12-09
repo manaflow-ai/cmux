@@ -39,14 +39,30 @@ import Testing
         return (controller, try #require(controller.window))
     }
 
-    @Test func ctrlBacktickInTheAgentsWindowRunsNewTerminalTab() throws {
+    /// The P0's own key: since #60727 New Terminal Tab (Ctrl-`) is a File menu item, so the menu's key
+    /// equivalent runs it in the main window (`WindowKeyTable` runs it there for a tool window) and the
+    /// router leaves the key to the menu, as it does every menu action.
+    @Test func ctrlBacktickInTheAgentsWindowIsLeftToTheFileMenu() throws {
         let (controller, window) = try Self.agentsWindow()
         defer { controller.close() }
         let router = KeyRouter(registry: registry)
         let ctrlBacktick = try Self.key("`", [.control], keyCode: 50)
-        #expect(router.interceptKeyDown(ctrlBacktick, in: window), "the tool window must not swallow Ctrl-`")
-        #expect(ran.ids == ["newSurface"])
-        #expect(router.decided.contains(ctrlBacktick), "the menu must not run it again")
+        #expect(registry.descriptor(for: "newSurface")?.surfaces.contains(.menu) == true, "New Terminal Tab is in File (#60727)")
+        #expect(WindowKeyTable(registry: registry).behavior(for: "newSurface", in: .onboarding) == .run, "the menu runs it from the tool window")
+        #expect(!router.interceptKeyDown(ctrlBacktick, in: window), "the menu takes it, not the router")
+        #expect(ran.ids.isEmpty)
+    }
+
+    /// A shortcut with no menu item (Ctrl-Cmd-` Go to Last Workspace) runs in the main window behind it.
+    @Test func aKeyboardOnlyShortcutInTheAgentsWindowRunsInTheMainWindow() throws {
+        let (controller, window) = try Self.agentsWindow()
+        defer { controller.close() }
+        let router = KeyRouter(registry: registry)
+        #expect(registry.descriptor(for: "workspace.selectLastUsed")?.surfaces.contains(.menu) == false)
+        let ctrlCmdBacktick = try Self.key("`", [.control, .command], keyCode: 50)
+        #expect(router.interceptKeyDown(ctrlCmdBacktick, in: window), "the tool window must not swallow Ctrl-Cmd-`")
+        #expect(ran.ids == ["workspace.selectLastUsed"])
+        #expect(router.decided.contains(ctrlCmdBacktick), "the menu must not run it again")
     }
 
     /// Return and Escape (the window's own keys), typing and menu actions (Cmd-W closes the tool

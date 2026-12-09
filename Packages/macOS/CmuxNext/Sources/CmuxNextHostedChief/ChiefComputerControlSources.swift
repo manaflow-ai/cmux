@@ -41,8 +41,9 @@ extension HomeChiefComputerControlSource {
     }
 
     /// A Cloud machine attached to a Chief on this Mac, whose lease `store` owns. The person's input
-    /// goes through the machine's interactive desktop (`openInteractive`), not `send`; that viewer
-    /// reports it through `noteInput`, which keeps their hold.
+    /// goes through the machine's interactive desktop (`openInteractive`), whose viewer reports it through
+    /// `noteInput`, and, from the Chief's popup screen, through `send` (the app runs it on the machine);
+    /// both keep their hold.
     @MainActor
     public static func machine(_ machine: String, store: ChiefComputerControlStore, openInteractive: @escaping () -> Void,
                                send: ((HomeChiefComputerInput) async throws -> Void)? = nil) -> HomeChiefComputerControlSource {

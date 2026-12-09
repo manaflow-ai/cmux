@@ -367,8 +367,10 @@ class CommandTests(TempDirTest):
         for flag in ("libx264", "yuv420p", "+faststart"):
             self.assertIn(flag, mp4)
         self.assertTrue(any(str(part).endswith("event.poster.png") for part in calls[1]))
-        gif = calls[2]
-        self.assertTrue(any("palettegen" in str(part) for part in gif))
+        palette, gif = calls[2], calls[3]
+        self.assertTrue(any("palettegen" in str(part) for part in palette))
+        self.assertTrue(any("paletteuse" in str(part) for part in gif))
+        self.assertFalse(any("split" in str(part) for part in palette + gif))
         self.assertTrue(any("min(720" in str(part) for part in gif))
         for name in ("event.mp4", "event.gif", "event.poster.png"):
             record = json.loads((self.dir / f"{name}.media.json").read_text())

@@ -1,8 +1,8 @@
 // l10n-allow-file: test fixture text, not shipped UI.
 // A turn's end moves nothing that was already on screen. Leo, 2026-11-22, with a recording of his own
-// chat: "IT FUCKING JUMPS ... WHEN A TURN BY AN AGENT END / STOP ADDING FUCKING DINGLEBERRIES OF TOOL
-// CALLS AND BULLSHIT THAT SHIFTS POORLY. IF IT NEEDS TO SHIFT, IT SHIFTS MOTHERFUCKING GRACEFULLY.
-// THAT'S TEH GOAL. / AND I SHOULDN'T HAVE TO KEEP FUCKING IDENTIFYING THIS SHIT".
+// chat: "IT JUMPS ... When a turn by an agent end / stop adding dingleberries of tool
+// calls and nonsense that shifts poorly. If it needs to shift, it shifts gracefully.
+// that's teh goal. / and I shouldn't have to keep identifying this stuff".
 //
 // The rows only an ended turn used to draw — its edits card, its walkthrough, its tagged next-step
 // card, its task lines — were appended at the live→ended swap at their full measured height, with no

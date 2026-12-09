@@ -1,0 +1,25 @@
+# No here-string in scripts/: one over 512 bytes hangs bash 5.1 and later on macOS 27 (check-no-godfiles.sh's
+# `done <<<"$files"` hung landing gates for 20 min to 3 h on 2026-12-02). The guard's ci-guards.yml step sits in the
+# `ci` group, which a feat-cmux-next pull request skips, and guard-steps-reached runs it only for the files that step
+# names, so a pull request that added `<<<` to a script merged green. Its inputs are the shell files under scripts/ by
+# suffix (the 18 shebang-only ones are checked at the push, by ci-guards.yml); a `**` input routes on a pull request only
+# with pr_scope = false (#57511). land_gate: a landing head that changes a script runs it (about 4 s).
+[step.shell-no-here-strings]
+job = "linux"
+land_gate = true
+pr_scope = false
+timeout = 120
+title = "Shell scripts: no here-string in scripts/"
+about = "tests/test_shell_no_here_strings.py: no shell file under scripts/ uses a here-string (`<<<`), and no script hands PlistBuddy /dev/stdin"
+inputs = [
+  "ci/steps.d/shell-no-here-strings.toml",
+  "scripts/**/*.sh",
+  "scripts/**/*.bash",
+  "scripts/**/*.bats",
+  "tests/shell_tree.py",
+  "tests/test_shell_no_here_strings.py",
+  "scripts/ci/new_red_only.sh",
+]
+run = '''
+scripts/ci/new_red_only.sh shell-no-here-strings -- python3 tests/test_shell_no_here_strings.py
+'''

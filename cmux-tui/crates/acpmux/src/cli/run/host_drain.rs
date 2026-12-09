@@ -409,8 +409,8 @@ pub(crate) async fn run(cmd: PeerCmd, json_out: bool) -> Result<()> {
         while let Some(done) = set.join_next().await {
             let Ok(r) = done else { continue };
             append(&r);
-            let id = r["sessionId"].as_str().unwrap_or_default().to_owned();
-            let name = r["name"].as_str().unwrap_or_default();
+            let id = r.get("sessionId").and_then(Value::as_str).unwrap_or_default().to_owned();
+            let name = r.get("name").and_then(Value::as_str).unwrap_or_default();
             match r.get("error").and_then(Value::as_str) {
                 None => {
                     moved += 1;
@@ -418,8 +418,8 @@ pub(crate) async fn run(cmd: PeerCmd, json_out: bool) -> Result<()> {
                     if !json_out {
                         println!(
                             "  moved {name} to {} in {}",
-                            r["target"].as_str().unwrap_or(""),
-                            hd::span(r["unavailableMs"].as_u64().unwrap_or(0))
+                            r.get("target").and_then(Value::as_str).unwrap_or(""),
+                            hd::span(r.get("unavailableMs").and_then(Value::as_u64).unwrap_or(0))
                         );
                     }
                 }
@@ -476,7 +476,7 @@ pub(crate) async fn run(cmd: PeerCmd, json_out: bool) -> Result<()> {
             println!("{line}");
         }
     }
-    let stays = report["stays"].as_array().map_or(0, Vec::len);
+    let stays = report.get("stays").and_then(Value::as_array).map_or(0, Vec::len);
     if stays > 0 && !released {
         return Err(anyhow!(
             "{} is not empty: {stays} chat{} still there (run it again to resume; the hold stands)",

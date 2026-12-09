@@ -293,3 +293,11 @@ fn all_to_here_picks_only_the_chats_on_cloud() {
     assert!(matches!(&routes[0], Route::BringBack { machine, .. } if machine.id == "vm-1"));
     assert!(cloud_sessions(&Facts::default()).is_empty(), "no app: acpmux's --all-idle");
 }
+
+#[test]
+fn the_start_line_names_the_direction() {
+    let described = json!({"session_id": "s1", "path": "cloud_move", "machine": "otter"});
+    assert_eq!(start_line(&described), "s1: moving to Cloud machine otter: started");
+    let back = json!({"session_id": "s2", "path": "bring_back", "machine": "otter"});
+    assert_eq!(start_line(&back), "s2: coming back here from Cloud machine otter: started");
+}

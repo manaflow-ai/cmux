@@ -40,8 +40,8 @@ grep -q "/v1/artifacts/sha256:$hex\$" "$root/urls" || { echo "launch-premain sto
 if LP_BAD=1 store_fetch "$hex" "$root/c.dmg" >/dev/null; then echo "launch-premain store: took bytes not matching HEX" >&2; exit 1; fi
 
 rows="$(gate dmg open "$root/a.dmg"; gate app exec "$root/x.app")"
-[[ "$(grep -c '^LP-GATE ' <<<"$rows")" == 4 ]] || { echo "launch-premain gate: want 4 LP-GATE rows, got: $rows" >&2; exit 1; }
-grep -q '^LP-GATE dmg spctl rc=0 PATH: accepted source=Notarized Developer ID' <<<"$rows" || { echo "launch-premain gate: dmg row: $rows" >&2; exit 1; }
+[[ "$(grep -c '^LP-GATE ' < <(printf '%s\n' "$rows"))" == 4 ]] || { echo "launch-premain gate: want 4 LP-GATE rows, got: $rows" >&2; exit 1; }
+grep -q '^LP-GATE dmg spctl rc=0 PATH: accepted source=Notarized Developer ID' < <(printf '%s\n' "$rows") || { echo "launch-premain gate: dmg row: $rows" >&2; exit 1; }
 grep -q -- '--type open --context context:primary-signature' "$root/calls" || { echo "launch-premain gate: open without its context" >&2; exit 1; }
 grep -q -- '--type exec -vv' "$root/calls" || { echo "launch-premain gate: exec assessed with a context (or not at all)" >&2; exit 1; }
 

@@ -43,9 +43,9 @@ beforeAll(() => {
   dom = new JSDOM("<!doctype html><div id=root></div>", { url: "https://cmux.test/" });
   const { window } = dom;
   const size = (el: HTMLElement) =>
-    el.classList.contains("wn-notes")
+    el.classList.contains("wn-notes-scroll")
       ? CARD
-      : el.tagName === "LI" && el.hasAttribute("data-index") && el.closest(".wn-notes")
+      : el.tagName === "LI" && el.hasAttribute("data-index") && el.closest(".wn-notes-scroll")
         ? ROW
         : el.classList.contains("clj-section")
           ? DAY
@@ -78,7 +78,7 @@ beforeAll(() => {
   // A card group's list starts under the groups above it: each group's rows end to end, no headers.
   const rect = window.Element.prototype.getBoundingClientRect;
   window.Element.prototype.getBoundingClientRect = function (this: Element) {
-    const card = this.closest<HTMLElement>(".wn-notes");
+    const card = this.closest<HTMLElement>(".wn-notes-scroll");
     if (card && this.classList.contains("wn-notes-rows")) {
       const groups = [...card.querySelectorAll(".wn-notes-rows")];
       const top = groups.indexOf(this) * GROUP * ROW - card.scrollTop;
@@ -181,7 +181,7 @@ describe("the Updated card's count of rows below", () => {
 
       // Scrolled into the second group: its rows above the view's bottom, and the whole first group,
       // are not below.
-      const scroller = card.querySelector<HTMLElement>(".wn-notes")!;
+      const scroller = card.querySelector<HTMLElement>(".wn-notes-scroll")!;
       const offset = (GROUP + 20) * ROW;
       Object.defineProperty(scroller, "scrollTop", { configurable: true, value: offset });
       await act(async () => void scroller.dispatchEvent(new dom.window.Event("scroll")));
@@ -341,7 +341,7 @@ describe("the Updated card's row holding the focus", () => {
       const first = card.querySelector<HTMLElement>(".wn-notes-row")!;
       const title = first.textContent;
       await act(async () => first.focus());
-      const scroller = card.querySelector<HTMLElement>(".wn-notes")!;
+      const scroller = card.querySelector<HTMLElement>(".wn-notes-scroll")!;
       const group = first.closest<HTMLElement>("ul")!;
       // Scrolled within its group, then past it: the row stays, and the group keeps its height
       // (its padding, the room between the focused row and the rows near the view, and the rows).

@@ -108,8 +108,6 @@ ALLOWED: dict[tuple[str, str], str] = {
         'a GitHub REST API job record (name, conclusion, run_attempt), not a workflow job',
     ('test_base_red_excuse.py', 'dict(job, name=name)'):
         'a GitHub REST API job record (name, conclusion, run_attempt), not a workflow job',
-    ("test_nightly_linux_admission.py", "{**receipt('fleet'), **mutation}"):
-        "an admission receipt merged with a mutation; the loop that binds `mutation` builds a runner map per job",
 }
 
 

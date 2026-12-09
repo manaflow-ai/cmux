@@ -224,7 +224,7 @@ struct DividerDragFollowsPointerTests {
 
     /// Option takes a Shift drag over (a split in a scrolling column pushes the columns after it, resize-modifiers.md):
     /// the push lands where the pointer is, so the drag forgets the snap Shift would land on. Shift alone again finds it
-    /// as new (its alignment haptic plays again).
+    /// as new.
     @Test func aPushForgetsTheSnapAShiftReleaseWouldLandOn() throws {
         let columns: ScreenLayout = .columns([LayoutColumn(id: "c0", width: 0.6, root: .split("x", axis: .horizontal, ratio: 0.3, a: .leaf("p1"), b: .leaf("p2"))),
                                               LayoutColumn(id: "c1", width: 0.4, root: .leaf("p3"))])

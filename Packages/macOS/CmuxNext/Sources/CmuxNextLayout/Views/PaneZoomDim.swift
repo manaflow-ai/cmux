@@ -36,6 +36,11 @@ final class PaneZoomDim {
     /// The content rect of the pane that the waiting zoom or unzoom moves, as its layout had it before, in the overlay
     /// plane's coordinates: the dim's hole starts there.
     private var holeBefore: CGRect?
+    /// The visually shown zoom state before the current pending commit batch began, so rapid multi-key
+    /// toggle bursts before a frame commits evaluate the net transition instead of dropping the dim.
+    private var pendingOrigin: (zoomed: Bool, pane: PaneID?, cameUndimmed: Bool)?
+    /// The `cameUndimmed` value for a pending zoom, committed only when that zoom actually shows.
+    private var pendingZoomUndimmed = false
     /// The pane an unzoom gives its place back to: the dim comes with the frame that shows that unzoom.
     private var returning: PaneID?
     /// The zoom the screen shows came with no dim (a page's, or on a canvas): its unzoom brings none either.
@@ -78,22 +83,30 @@ final class PaneZoomDim {
         let unzooming = screen.zoomed && !zoomed
         guard structural || zooming || unzooming else { return }
         let dimsOthers = !presentsPage && !onCanvas
-        let waits = screen.frameInput.snapWaitsForContent
-        let shown = screen.layout.panes
-        let back = unzooming && dimsOthers && !cameUndimmed && !waits && shown.count == 1 ? shown.first : nil
-        if motion.zooms, phase == .going {
-            // A zoom while an unzoom's dim still goes takes that dim over from the strength it shows (`come`).
-            phase = .off
-            remaining = 0
-        } else if phase != .zooming {
-            leave()
+        let origin: (zoomed: Bool, pane: PaneID?, cameUndimmed: Bool)
+        if let existing = pendingOrigin {
+            origin = existing
+        } else {
+            let waits = screen.frameInput.snapWaitsForContent
+            let shown = screen.layout.panes
+            origin = (zoomed: screen.zoomed && !waits,
+                      pane: screen.zoomed && !waits && shown.count == 1 ? shown.first : nil,
+                      cameUndimmed: cameUndimmed)
+            pendingOrigin = origin
         }
-        // A second key in a zoom's move changes nothing that shows in its own turn: the pane still moves, so its dim
-        // stays. The pass that shows this change takes the dim away, or lets it go from the strength it shows.
-        // Where the pane that moves has its place now: a zoom's pane in the layout before, an unzoom's at its screen's size.
-        holeBefore = (motion.zooms ? layout.panes.first : motion.unzooms ? shown.first : nil).flatMap { hole(of: $0, on: screen) }
+        let netUnzoom = origin.zoomed && !zoomed
+        let netZoom = !origin.zoomed && zoomed
+        let back: PaneID? = if netUnzoom, dimsOthers, !origin.cameUndimmed,
+                               let pane = origin.pane, layout.panes.count > 1, layout.panes.contains(pane) {
+            pane
+        } else {
+            nil
+        }
+        // Keep any active dim (`.zooming` or `.going`) live while the previous layout still shows on screen;
+        // `panesPlaced(on:)` hands it off seamlessly, preserves it on a same-frame round-trip, or retires it.
+        holeBefore = (motion.zooms ? layout.panes.first : motion.unzooms ? origin.pane : nil).flatMap { hole(of: $0, on: screen) }
         returning = back
-        if zooming { cameUndimmed = !dimsOthers }
+        if netZoom { pendingZoomUndimmed = !dimsOthers }
     }
 
     /// `screen` is about to give its panes the sizes of the change that waits for its frame: no pane heard one yet.
@@ -108,44 +121,53 @@ final class PaneZoomDim {
     /// over the others at its full strength, and goes.
     func panesPlaced(on screen: ScreenContentView) {
         showMarks(on: screen)
-        // A zoom's dim still showed when this pass came: a second key came in the zoom's move.
+        let hadDim = self.view?.superview != nil
         let zoomDimShowed = phase == .zooming
-        let started = motion.panesPlaced(on: screen)
-        if let started, started.act == .zoom {
-            come(with: started.change, on: screen)
-        } else if phase == .off {
-            self.view?.removeFromSuperview() // a dim that a zoom took over, when that zoom shows with no move
+        let hadOrigin = pendingOrigin
+        pendingOrigin = nil
+        if let hadOrigin, !hadOrigin.zoomed, screen.zoomed {
+            cameUndimmed = pendingZoomUndimmed
         }
+        let placement = motion.panesPlaced(on: screen)
         let before = holeBefore
         holeBefore = nil
-        guard let pane = returning else {
-            // The pass ended the zoom's move (a split or a close in it shows in one frame): its dim goes with it.
+        let returningPane = returning
+        returning = nil
+        if case .started(.zoom, let change) = placement {
+            come(with: change, before: before, continuing: hadDim, on: screen)
+            return
+        }
+        if let pane = returningPane {
+            let fade = self.fade(on: screen)
+            guard fade > 0, let view = place(around: pane, on: screen) else { return leave() }
+            // Continue from live on-screen opacity whenever the dim view is already mounted (`.zooming` or `.going`).
+            let actual = min(view.fadeOut(continuing: hadDim), Self.longest)
+            if let before, case .started(.unzoom, _) = placement {
+                // The hole goes with the pane that closes to its place: the dim never covers that pane.
+                let spring = PaneCommitMotion.Act.unzoom.spring
+                view.moveHole(from: before) { part, origin, size in motion.move(part, spring, origin: origin, size: size) }
+            }
+            phase = .going
+            remaining = actual
+            screen.context.requestFrames()
+            return
+        }
+        if case .roundTrip = placement {
+            // Net no-op burst returned to the layout already shown: keep any live zoom or unzoom fade running.
             if zoomDimShowed, !motion.inFlight { leave() }
             return
         }
-        returning = nil
-        let fade = self.fade(on: screen)
-        guard fade > 0, let view = place(around: pane, on: screen) else { return leave() }
-        // An unzoom in a zoom's move lets that zoom's dim go from the strength it shows: no step up to its full strength.
-        view.fadeOut(continuing: zoomDimShowed)
-        if let before, started?.act == .unzoom {
-            // The hole goes with the pane that closes to its place: the dim never covers that pane.
-            let spring = PaneCommitMotion.Act.unzoom.spring
-            view.moveHole(from: before) { part, origin, size in motion.move(part, spring, origin: origin, size: size) }
+        // Any other structural commit replaces the shown layout: retire a lingering dim.
+        if (hadOrigin != nil && phase == .going) || (zoomDimShowed && !motion.inFlight) || (phase == .off && hadDim) {
+            leave()
         }
-        phase = .going
-        remaining = fade
-        screen.context.requestFrames()
     }
 
     /// The dim comes with the move of the pane that zooms: over `screen` less that pane's content rect, on the pane
-    /// veil's fade, from nothing or from the strength that a dim that was going shows. Its hole goes with the pane,
+    /// veil's fade, from nothing or from the strength that a dim that was showing displays. Its hole goes with the pane,
     /// from the pane's content rect before the zoom, on the zoom's spring. The frame that ends the move takes the
     /// dim away (``step(_:)``).
-    private func come(with zoom: PaneCommitMotion.Change, on screen: ScreenContentView) {
-        let continuing = self.view?.superview != nil
-        let before = holeBefore
-        holeBefore = nil
+    private func come(with zoom: PaneCommitMotion.Change, before: CGRect?, continuing: Bool, on screen: ScreenContentView) {
         guard let view = place(around: zoom.host.pane, on: screen) else { return leave() }
         view.fadeIn(continuing: continuing)
         if let before {
@@ -192,6 +214,8 @@ final class PaneZoomDim {
     /// goes on from here. A change that still waits for its frame then shows with no move.
     func end() {
         motion.cancel()
+        pendingOrigin = nil
+        pendingZoomUndimmed = false
         holeBefore = nil
         returning = nil
         leave()
@@ -211,6 +235,7 @@ final class PaneZoomDim {
     /// wait, so its dim stays for the unzoom (``PaneCommitMotion/step(_:)``); it ends only under a wait that is
     /// longer than a change's own bound.
     private func leave() {
+        view?.resetFade()
         view?.removeFromSuperview()
         phase = .off
         remaining = 0
@@ -233,6 +258,7 @@ final class PaneZoomDim {
     /// zoom's dim leaves in the tick that ends the move of its pane.
     func step(_ dt: Double) {
         motion.step(dt)
+        view?.stepOpacity(dt)
         switch phase {
         case .off: return
         case .zooming: if !motion.inFlight { leave() }

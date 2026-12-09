@@ -36,7 +36,7 @@ const ANCHORS = {
 } as const;
 
 const park =
-  ({ info, computerUse, anchor }: { info: Info; computerUse?: boolean; anchor?: keyof typeof ANCHORS }): Play =>
+  ({ info, anchor }: { info: Info; anchor?: keyof typeof ANCHORS }): Play =>
   async (ctx) => {
     if (info !== "closed") {
       const { setHeaderState } = await import("./header/headerState");
@@ -50,7 +50,6 @@ const park =
       if (ctx.document.querySelector(toggle)) await ctx.click({ selector: toggle });
       await ctx.waitFor(() => ctx.document.querySelector('.acpmux-session-info[data-presence="shown"]'));
     }
-    if (computerUse) ctx.document.querySelector(".acpmux-main")?.setAttribute("data-cu-preview", "");
     await ctx.waitFor(() => (ctx.document.querySelector<HTMLElement>(".acpmux-scroll")?.scrollHeight ?? 0) > 1_000);
     await ctx.scroll({ selector: ".acpmux-scroll" }, 1_200);
     await ctx.waitFor(() => ctx.document.querySelector(JUMP_LATEST_SHOWN));
@@ -83,11 +82,6 @@ export default agentPaneEntry({
       note: "Session Info pushes (wide): the column moves left and the button stays on the card's center (ships).",
       snapshot,
       play: park({ info: "push" }),
-    },
-    "computer-use-beside": {
-      note: "The computer use preview takes the column's end: the button follows the card's center.",
-      snapshot,
-      play: park({ info: "closed", computerUse: true }),
     },
     "anchor-stage": {
       note: "Before: the stage's middle; with Session Info pushing at wide the button stands right of the card.",

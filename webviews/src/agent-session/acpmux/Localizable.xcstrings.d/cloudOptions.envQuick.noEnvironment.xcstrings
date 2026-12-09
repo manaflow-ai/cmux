@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudOptions.envQuick.noEnvironment" : {
+      "comment" : "Agent pane: Cloud options > Environment variables, the account has no Cloud environment",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "لا توجد بيئة سحابية بعد. أعدّ واحدة في المشاريع والإعداد."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Još nema Cloud okruženja. Postavite ga u Projekti i postavke."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Intet Cloud-miljø endnu. Opret et under Projekter og opsætning."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Noch keine Cloud-Umgebung. Richte eine unter Projekte & Einrichtung ein."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Cloud environment yet. Set one up in Projects & Setup."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Aún no hay entorno de Cloud. Configura uno en Proyectos y configuración."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Aucun environnement Cloud pour l'instant. Configurez-en un dans Projets et configuration."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ancora nessun ambiente Cloud. Configurane uno in Progetti e configurazione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cloud 環境はまだありません。プロジェクトと設定で作成してください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "មិនទាន់មានបរិស្ថាន Cloud នៅឡើយ។ រៀបចំមួយនៅក្នុង គម្រោង និងការរៀបចំ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "아직 Cloud 환경이 없습니다. 프로젝트 및 설정에서 만드세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ingen Cloud-miljø ennå. Sett opp et under Prosjekter og oppsett."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Brak środowiska Cloud. Skonfiguruj je w Projekty i konfiguracja."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ainda não há ambiente do Cloud. Configure um em Projetos e configuração."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Окружения Cloud пока нет. Настройте его в разделе «Проекты и настройка»."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ยังไม่มีสภาพแวดล้อม Cloud ตั้งค่าได้ในโปรเจกต์และการตั้งค่า"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Henüz Cloud ortamı yok. Projeler ve Kurulum'da bir tane oluşturun."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Середовища Cloud ще немає. Налаштуйте його в розділі «Проєкти й налаштування»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chưa có môi trường Cloud. Hãy thiết lập trong Dự án và thiết lập."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "还没有 Cloud 环境。请在“项目与设置”中设置一个。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "還沒有 Cloud 環境。請在「專案與設定」中設定一個。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

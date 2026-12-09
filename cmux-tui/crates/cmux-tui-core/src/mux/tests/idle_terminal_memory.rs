@@ -1,5 +1,5 @@
-//! What the daemon holds per idle terminal on the holder (Leo, 2026-11-22: "infinite fucking
-//! tabs and workspaces and shit without getting starved of cpu/ram"). A measurement, not a
+//! What the daemon holds per idle terminal on the holder (Leo, 2026-11-22: "infinite
+//! tabs and workspaces and stuff without getting starved of cpu/ram"). A measurement, not a
 //! gate: it opens `CMUX_IDLE_TERMINALS` (200) workspaces of one terminal each, the way the
 //! daemon opens a new workspace (`Mux::new_workspace_as`), each a shell on a real holder
 //! process that prints its prompt and waits; then it prints what this process (the daemon's

@@ -214,6 +214,8 @@ impl Brain {
                 self.save();
             }
         }
+        // A sleep since the last read is seen before a late wake says why.
+        self.observe_sleep(now_ms);
         let due: Vec<Wake> = self
             .state
             .wakes
@@ -235,7 +237,11 @@ impl Brain {
                 wake.note.trim().to_owned()
             };
             let late_text = if late > 60 {
-                format!(", {} late: the host was not running", human(late))
+                format!(
+                    ", {} late: {}",
+                    human(late),
+                    self.late_reason(wake.at_ms, now_ms)
+                )
             } else {
                 String::new()
             };

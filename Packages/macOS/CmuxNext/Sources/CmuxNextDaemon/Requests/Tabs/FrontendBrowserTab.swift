@@ -106,3 +106,24 @@ public struct SetFrontendBrowserTabProfileRequest: DaemonRequest {
         case profileID = "profile_id"
     }
 }
+
+/// Moves a frontend-rendered browser tab to another engine in place
+/// (`frontend-browser-tab-engine-v1`): the tab keeps its surface, id, position,
+/// URL and profile; `tab-changed` carries the new `browser_engine`, and the app
+/// re-makes the page on it.
+public struct SetFrontendBrowserTabEngineRequest: DaemonRequest {
+    public struct Response: Decodable, Sendable, Equatable {
+        public var surface: SurfaceID
+        public var engine: String?
+        public var changed: Bool
+    }
+    public static let command = "update-frontend-browser-tab"
+    public static let requiredCapability: String? = DaemonCapability.frontendBrowserTabEngine.rawValue
+    public var surface: SurfaceID
+    public var engine: BrowserEngine
+
+    public init(surface: SurfaceID, engine: BrowserEngine) {
+        self.surface = surface
+        self.engine = engine
+    }
+}

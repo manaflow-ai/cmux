@@ -61,7 +61,7 @@ ptmx_max="$(sysctl -n kern.tty.ptmx_max)"
 in_use="$(find /dev -maxdepth 1 -name 'ttys[0-9]*' 2>/dev/null | wc -l | tr -d ' ')"
 cap=$(( ptmx_max - in_use - 64 ))
 capped=""
-IFS=, read -r -a wanted <<< "$counts"
+IFS=, read -r -a wanted < <(printf '%s\n' "$counts")
 for n in "${wanted[@]}"; do
   if [ "$n" -le "$cap" ]; then capped="${capped:+$capped,}$n"; fi
 done

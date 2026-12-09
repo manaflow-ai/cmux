@@ -131,6 +131,8 @@ final class LineTransport: Sendable {
     }
 
     private let state = Mutex(State())
+    /// ``onFirstPending(_:)``'s handler.
+    private let firstPending = Mutex<(@Sendable () -> Void)?>(nil)
     private let socket: Mutex<Socket>
     /// Reads this socket among the app's others.
     private let readerPool: LineReaderPool
@@ -334,8 +336,12 @@ final class LineTransport: Sendable {
         if case .failure(let error) = submit(nil, body) { throw error }
     }
 
-    /// Pending waiter count (tests).
+    /// Pending waiter count: requests that wait on a reply (the heartbeat asks a local daemon only while one does).
     var pendingWaiterCount: Int { state.withLock { $0.pending.count } }
+
+    /// Called (outside every lock) when a request starts waiting on a reply while none did: the heartbeat's
+    /// wake from an idle connection (``ConnectionHeartbeat``). Nil stops.
+    func onFirstPending(_ handler: (@Sendable () -> Void)?) { firstPending.store(handler) }
 
     /// Writes one id-less line (`loopback-forward-v1`) ordered with every other write.
     func sendLine(_ payload: Data) -> Bool {
@@ -352,6 +358,7 @@ final class LineTransport: Sendable {
     func submit(_ waiter: Waiter?, _ body: (UInt64) throws -> Data) -> Result<UInt64, any Error> {
         var writeFailure: String?
         var submittedID: UInt64 = 0
+        var wasIdle = false
         let early: (any Error)? = socket.withLock { socket -> (any Error)? in
             let id: UInt64
             switch state.withLock({ state -> Result<UInt64, DaemonError> in
@@ -366,6 +373,7 @@ final class LineTransport: Sendable {
             do { payload = try body(id) } catch { return error }
             if let waiter {
                 state.withLock { state in
+                    wasIdle = state.pending.isEmpty
                     state.pending.updateValue(waiter, forKey: id)
                     state.order.append(id)
                     state.eventCountAtSend[id] = state.eventCount
@@ -386,6 +394,7 @@ final class LineTransport: Sendable {
             if case .reply(_, let slot)? = waiter { slot.resolve(.failure(early)) }
             return .failure(early)
         }
+        if wasIdle, let handler = firstPending.load() { handler() }
         if let writeFailure {
             end(.lost(writeFailure))
             return .failure(DaemonError.connectionClosed(reason: writeFailure))

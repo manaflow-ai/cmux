@@ -153,6 +153,9 @@ impl HubCarrier {
     /// Open again, all at once, each of `saved` that would not have idled out by now; the
     /// number that opened.
     pub(crate) async fn reopen_saved(&self, saved: &[Saved]) -> usize {
+        if crate::pause_quiet::quiet() {
+            return 0;
+        }
         let now = unix_now();
         let idle = self.timings.kept_idle.as_secs();
         let opens =

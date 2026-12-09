@@ -101,7 +101,7 @@ for spec in "${mi_arms[@]}"; do
 done
 arms+=(mallocng glibc)
 # arms=a,b,... keeps only those (a follow-up job on fewer arms).
-if [[ -n "$only" ]]; then IFS=, read -r -a arms <<<"$only"; fi
+if [[ -n "$only" ]]; then IFS=, read -r -a arms < <(printf '%s\n' "$only"); fi
 cd "$root"
 ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" || true
 echo "MAB arms=${arms[*]} repeat=$repeat count=$count cap=$cap seconds=$seconds head=$(git rev-parse HEAD)" \

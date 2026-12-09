@@ -223,7 +223,7 @@ PY
       if [[ $kind == ask ]]; then asks="${asks:+$asks,}$nm"; else picks="${picks:+$picks,}$nm"; fi
       echo "FRSW step t_ms=$((now - t0)) at=$(date -u +%Y-%m-%dT%H:%M:%SZ) screen=$nm kind=$kind look=$i"
       screencapture -x "$out/step-$nm.png" 2>/dev/null || true
-    done <<<"$hit"
+    done < <(printf '%s\n' "$hit")
     if (( onpick )); then
       quiet=0
       if grep -qi 'make cmux yours' "$out/look.ax"; then
@@ -244,7 +244,7 @@ PY
     sleep 2
   done
   screencapture -x "$out/decisions-end.png" 2>/dev/null || true
-  local n=0; [[ -n "$asks" ]] && n="$(tr ',' '\n' <<<"$asks" | grep -c .)"
+  local n=0; [[ -n "$asks" ]] && n="$(tr ',' '\n' < <(printf '%s\n' "$asks") | grep -c .)"
   echo "FRSW decisions_before_composer=$n asks=${asks:-none} picks=${picks:-none} composer=$composer clean=$clean t_ms=$((now - t0)) looks=$i"
   "$side" stop "$name" >>"$log" 2>&1 || true
   [[ -s "$text" ]] || { echo "FRSW decisions read no words from the app"; return 3; }

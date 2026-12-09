@@ -9,7 +9,7 @@ import Testing
 /// The retry used to wait for the next show of the page, which a host Chromium never shows again (a docked DevTools'
 /// own host view) never got: DevTools stayed blank in tree, never falling back (live step 0c505ae5 on cmux19).
 @MainActor
-@Suite(.serialized) struct CEFInTreeRefusalTests {
+@Suite(.serialized, .inTreePagesHeld) struct CEFInTreeRefusalTests {
     /// Blocks waiting for the end of the run-loop turn.
     final class Turn {
         private var blocks: [@MainActor @Sendable () -> Void] = []

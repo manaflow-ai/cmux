@@ -16,7 +16,7 @@ import CmuxNextTestSupport
 /// - a workspace a person picks in window A's sidebar shows in window A;
 /// - a New Tab hold never takes the key window from another window;
 /// - keys the daemon gives back go only to a terminal of the window they were typed in.
-@MainActor @Suite(.closesItsWindows, .serialized) struct MultiWindowInputRoutingTests {
+@MainActor @Suite(.closesItsWindows, .serialized, .inTreePagesOff) struct MultiWindowInputRoutingTests {
     private struct Harness {
         let services: AppServices
         let a: WindowController
@@ -111,7 +111,7 @@ import CmuxNextTestSupport
     }
 
     /// A key typed into cmux window A and run again later (a creation hold's held key) never reaches a window no cmux
-    /// window owns that became key since: a floating panel (the Quick Agent Chat, the Chief pet's reply box).
+    /// window owns that became key since: a floating panel (the Quick Agent Chat).
     /// A creation hold runs its held keys again with `NSApp.sendEvent`, which goes to the key window; a held line typed in
     /// A went into the panel's field, and its Return sent it to an agent (review of #35275; the dogfood v2.2.3 class). A
     /// key typed into that panel itself still goes on, and so do A's keys for a panel over A (A's own).

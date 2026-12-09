@@ -263,7 +263,7 @@ await requireBrowserLane("turn-end-fold-restyle.browser.test.ts", async () => {
     // A row that arrives asks, for each of 201 samples of the move, whether a kept row crosses it.
     // Which rows move is read once per pass, not per arriving row and sample: base asked every row
     // whether it arrives 201 times per arriving row, ~32 ms of the turn end's one long task at 6000
-    // rows (composer-typing.bench busy-run slice; Leo, c-1105ee4cc6: "especially the f***ing
+    // rows (composer-typing.bench busy-run slice; Leo, c-1105ee4cc6: "especially the
     // typing-related speed ones").
     expect(passes, "the fold's counters").not.toBeNull();
     expect(passes!.arrivalChecks, "rows asked whether they arrive, against rows read").toBeLessThanOrEqual(

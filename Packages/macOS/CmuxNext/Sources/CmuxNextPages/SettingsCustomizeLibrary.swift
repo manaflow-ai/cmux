@@ -182,7 +182,11 @@ public final class SettingsCustomizeLibrary: PageProvider {
     /// Reset Customization Library (`customize.library.reset`, person-only): `cmux --json customize library
     /// reset` with the card's environment, so it resets the library the card lists. The CLI's answer, or
     /// its refusal (`code`, `message`) as the thrown error's text.
-    public static func reset(cli: URL, settingsFile: URL?, runCLI: Runner = { try await SettingsCustomizeLibrary.run($0, $1, $2) }) async throws -> JSONValue {
+    public static func reset(cli: URL, settingsFile: URL?, runCLI: Runner? = nil) async throws -> JSONValue {
+        // nil: the bundled CLI as a child process. Made here, not as a closure in the default argument: a calling
+        // module's copy of a default-argument async closure does not hop back to its caller's actor (#76652), so
+        // the palette's reset went on off the main actor. `BrowserHostProvider.init` has the whole account.
+        let runCLI = runCLI ?? { try await SettingsCustomizeLibrary.run($0, $1, $2) }
         let environment = environment(ProcessInfo.processInfo.environment, settingsFile: settingsFile)
         let (status, stdout, stderr) = try await runCLI(cli, try arguments(.object(["verb": .string("reset")])), environment)
         guard status == 0 else {

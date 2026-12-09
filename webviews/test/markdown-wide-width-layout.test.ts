@@ -181,7 +181,7 @@ await requireBrowserLane("markdown-wide-width-layout.test.ts", async () => {
         await page.close();
       });
 
-      test("the Aa popover: a typed width and the preset menu change the column, and the popover stays open", async () => {
+      test("the Aa popover: a typed width and the preset pills change the column, and the popover stays open", async () => {
         // 300ch is about 3,050px at 16px: the pane is wider, so the column is exactly 300ch.
         const page = await open(engine, 4000);
         await page.click(".md-reading-button");
@@ -211,24 +211,16 @@ await requireBrowserLane("markdown-wide-width-layout.test.ts", async () => {
         let box = await layout(page);
         expect(Math.abs(box.content - 300 * box.ch)).toBeLessThan(2);
         expect(await input.inputValue()).toBe("300");
-        expect(await page.locator(".md-width-presets").textContent()).toContain("Ultra Wide");
+        expect(await page.locator('.md-width-preset[aria-pressed="true"]').count()).toBe(0);
         // Out of range: the field shows the nearest end.
         await input.fill("99999");
         await input.press("Enter");
         expect(await input.inputValue()).toBe("1000");
-        await page.click(".md-width-presets button");
-        await page.getByRole("menuitemradio", { name: "Full Width" }).click();
-        // The menu stays in the page until its exit animation ends (Base UI): past 100 ms on a loaded
-        // WebKit runner, where a read at a fixed 100 ms still found its six items.
-        await page.locator("[role=menuitemradio]").first().waitFor({ state: "detached" });
+        await page.locator(".md-width-presets").getByRole("button", { name: "Full Width" }).click();
         box = await layout(page);
         expect(Math.abs(box.content - (box.paneWidth - 2 * box.padding))).toBeLessThan(2);
         expect(await page.locator(".md-width-input").count()).toBe(1);
-        // A pick closes the preset menu (and only the menu: the popover stays).
-        expect(await page.locator("[role=menuitemradio]").count()).toBe(0);
-        await page.click(".md-width-presets button");
-        await page.getByRole("menuitemradio", { name: "Comfortable" }).click();
-        await page.locator("[role=menuitemradio]").first().waitFor({ state: "detached" });
+        await page.locator(".md-width-presets").getByRole("button", { name: "Comfortable" }).click();
         box = await layout(page);
         expect(Math.abs(box.content - 72 * box.ch)).toBeLessThan(2);
         await page.close();

@@ -7,7 +7,7 @@ import CmuxNextDesign
 import Foundation
 import Testing
 
-/// Undo Layout Change on a split runs at once (Leo 2026-11-17, the ceremony audit: "go remove this ... bullshit
+/// Undo Layout Change on a split runs at once (Leo 2026-11-17, the ceremony audit: "go remove this ... nonsense
 /// ceremony"). It used to refuse with "Undo closes 1 pane(s). Run Undo Layout Change again to confirm." and run only
 /// on a second press. Now it asks only as a tab close does (`TabCloseGuard`): while a program runs in a pane it closes.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"),

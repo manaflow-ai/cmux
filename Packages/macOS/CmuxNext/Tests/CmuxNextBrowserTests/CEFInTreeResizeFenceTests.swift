@@ -10,7 +10,7 @@ import Testing
 /// screen transition. The user's recordings (defects.md 5, 6, 8): every divider drag frame held the window for each page's
 /// frame, so the window updated at about 28 of 60 frames a second, and the full screen transitions froze.
 @MainActor
-@Suite(.serialized, .closesItsWindows) struct CEFInTreeResizeFenceTests {
+@Suite(.serialized, .closesItsWindows, .inTreePagesHeld) struct CEFInTreeResizeFenceTests {
     final class Fork {
         private(set) var fences = 0
         private(set) var timeouts: [Int32] = []
@@ -103,7 +103,7 @@ import Testing
 /// Each post repeated that update (a headless window frame and a Views layout of the hidden Browser view) once more per
 /// page per motion frame.
 @MainActor
-@Suite(.serialized, .closesItsWindows) struct CEFInTreeGeometryPostTests {
+@Suite(.serialized, .closesItsWindows, .inTreePagesHeld) struct CEFInTreeGeometryPostTests {
     @Test func anInTreePagesHostPostsNoGeometryOnTheWindowsPageUpdate() {
         InTreePages.shared.setForTesting(requested: true, engine: .supported)
         defer { InTreePages.shared.setForTesting(requested: nil) }

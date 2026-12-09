@@ -1,7 +1,7 @@
 name = "keyboard-open-close"
 summary = "keyboard opens and closes repeatedly while the terminal streams: resize churn"
 sources = [
-  "KeyboardToggleInterruptUITests: re-presses the keyboard 0.05-0.45 s into its motion; ComposerKeyboardPinUITests, TerminalKeyboardNoResizeUITests",
+  "KeyboardToggleInterruptUITests: re-presses the keyboard 0.05-0.45 s into its motion; ComposerKeyboardPinUITests, TerminalKeyboardTUIResizeUITests",
   "TerminalDemo.swift (~line 400): resize settles in 250 ms",
   "MockTerminalSession.swift:18-19: 50 columns, 40 rows with the keyboard closed",
   "rows 22 with the keyboard open is an estimate; no harness states it",

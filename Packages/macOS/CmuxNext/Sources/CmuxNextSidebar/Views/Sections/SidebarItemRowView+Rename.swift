@@ -16,8 +16,10 @@ extension SidebarItemRowView: SidebarRenameTitle {
 
     var titleInk: NSColor? { title.textColor }
 
-    /// The editor ends where the title does: before the hover more button, the trailing dot, the status and the count.
-    var titleEditMaxX: CGFloat { title.frame.maxX - title.alignmentRectInsets.right }
+    /// The editor runs to the trailing column's end, where a title with no trailing mark ends: while it is open the
+    /// row clears its dot, status and count (`layoutHoverActions`), so nothing draws under the typed name (Lucas
+    /// 2026-12-02: a working row's spinner drew over the end of the name).
+    var titleEditMaxX: CGFloat { bandColumns(in: bounds).trailingEdge }
 
     var renameFill: NSColor? { isRenaming && !info.isActive && !isPressed ? Palette.hoverFill : nil }
     func setTitleHidden(_ hidden: Bool) { (isRenaming, title.isHidden, needsLayout, needsDisplay) = (hidden, style.isIconOnly || hidden, true, true) }

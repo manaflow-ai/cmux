@@ -46,7 +46,7 @@ test("nothing running draws no kinds", () => {
 });
 
 // The `tally` arm (trayFoldHead.experiment.ts; Leo, 2026-11-23: "just listing the # of each type of
-// ongoing thing would be better. symbol for subagents, potentially per harness"; "state can fucking
+// ongoing thing would be better. symbol for subagents, potentially per harness"; "state can
 // only be relevant when you may need to investigate/take action").
 test("the tally counts subagents per harness family and keeps only the ended work that needs the person", () => {
   const subagent = (id: string, harness: string | undefined, state = "running") => ({

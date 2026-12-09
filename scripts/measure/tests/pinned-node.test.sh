@@ -34,13 +34,13 @@ mkdir -p "$TMP/fake/node/bin"; printf '#!/bin/sh\n' >"$TMP/fake/node/bin/npm"; c
 tar -czf "$TMP/node.tar.gz" -C "$TMP/fake" node
 run "$TMP/n2" "$TMP/bin"
 [[ "$code" -eq 3 ]] || fail "a wrong checksum exited $code: $out"
-grep -q '^T node v[0-9.]* darwin-arm64 checksum mismatch' <<<"$out" || fail "the mismatch is not named: $out"
+grep -q '^T node v[0-9.]* darwin-arm64 checksum mismatch' < <(printf '%s\n' "$out") || fail "the mismatch is not named: $out"
 [[ ! -e "$TMP/n2/bin/npm" ]] || fail "a refused tarball was unpacked"
 
 # 3. An unknown platform names the missing npm with exit 2.
 printf '#!/bin/sh\ncase "$1" in -s) echo Plan9 ;; -m) echo mips ;; esac\n' >"$TMP/bin/uname"
 run "$TMP/n3" "$TMP/bin"
 [[ "$code" -eq 2 ]] || fail "an unknown platform exited $code: $out"
-grep -q '^T-MISSING-TOOL npm (no pinned Node for Plan9 mips)' <<<"$out" || fail "the unknown platform is not named: $out"
+grep -q '^T-MISSING-TOOL npm (no pinned Node for Plan9 mips)' < <(printf '%s\n' "$out") || fail "the unknown platform is not named: $out"
 
 echo "PASS pinned-node"

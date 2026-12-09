@@ -76,7 +76,7 @@ if any(r.get("event") == "workflow_dispatch" and age(r) < min_minutes * 60 for r
 for r in runs:
     if r.get("status") == "completed" and age(r) < max_age_hours * 3600:
         print(r["id"])
-' "$now" "$min_minutes" "$max_age_hours" <<<"$runs")" || {
+' "$now" "$min_minutes" "$max_age_hours" < <(printf '%s\n' "$runs"))" || {
   echo "warning: could not read the nightly-next runs; not requesting a continuation" >&2
   exit 0
 }
@@ -98,11 +98,11 @@ import json, sys
 data = json.loads(sys.stdin.read())
 sys.exit(0 if any(a["name"].startswith("cmux-nightly-notarization-recovery-") and not a.get("expired")
                   for a in data.get("artifacts", [])) else 1)
-' <<<"$artifacts"; then
+' < <(printf '%s\n' "$artifacts"); then
     pending="$run_id"
     break
   fi
-done <<<"$plan"
+done < <(printf '%s\n' "$plan")
 
 if [[ -z "$pending" ]]; then
   echo "not requesting: no nightly-next run younger than ${max_age_hours}h holds a pending notarization"
