@@ -180,6 +180,9 @@ public final class TrafficLightsOwner {
     private static var key: UInt8 = 0
     /// macOS's own spacing of the buttons for this window's style mask (``nativeOffsets(for:)``), read once per mask.
     private var spacing: (mask: UInt, offsets: [NSWindow.ButtonType: CGFloat])?
+    /// The window's top row while AppKit's full screen strip is out over it (``FullScreenTitlebarReveal``): this owner
+    /// hears the strip's views for it (``watch(container:buttons:in:)``), as it hears the lights of a window.
+    let fullScreenTitlebar = FullScreenTitlebarReveal()
 
     /// The lights and their container as seen from the window's top-left corner, with what the placement reads from the
     /// window (its titlebar's height, its scale, its style). A live resize of the window moves the container with the
@@ -300,8 +303,13 @@ public final class TrafficLightsOwner {
     /// frame commits. A change that left every light where the last placement put them, seen from the window's top
     /// (``Rest``: a live resize step), places nothing; the commit pass still looks, for a move AppKit makes with no frame
     /// change heard (its titlebar view's bounds).
+    /// A full screen window's lights are in AppKit's strip, whose views are heard the same way: each of their moves
+    /// goes to ``fullScreenTitlebar`` first, which does nothing for a window it does not follow.
     private func appKitMovedThem() {
         guard !isPlacing, let window else { return }
+        fullScreenTitlebar.sample(window, hearing: self)
+        // In full screen the lights are AppKit's, in its strip: no placement has anything to place (``TrafficLightsLine/apply(in:centerY:)``).
+        guard !window.styleMask.contains(.fullScreen) else { return }
         if !isAtRest(window) { TrafficLightsLine.apply(in: window) }
         guard !commitPassPending else { return }
         commitPassPending = true

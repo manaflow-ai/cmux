@@ -66,7 +66,10 @@ public struct WindowTitlebar {
     }
 
     /// The traffic lights' frame in window coordinates, or nil when they
-    /// do not show (fullscreen, a window without them).
+    /// do not show (fullscreen, a window without them). In full screen they
+    /// show while AppKit's titlebar strip is out under the menu bar: the
+    /// answer then is the place the top row leaves for them
+    /// (``FullScreenTitlebarReveal``).
     ///
     /// While a window leaves full screen AppKit lays it out at its windowed
     /// size before the lights are back in it (they are still in the full
@@ -77,7 +80,7 @@ public struct WindowTitlebar {
     public static func trafficLightsFrame(in window: NSWindow) -> CGRect? {
         // Before the style mask: it may still say full screen while the window shrinks back.
         if let resting = (window as? any TrafficLightsResting)?.restingTrafficLights { return resting }
-        guard !window.styleMask.contains(.fullScreen) else { return nil }
+        guard !window.styleMask.contains(.fullScreen) else { return FullScreenTitlebarReveal.lights(in: window) }
         let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
         let frames = buttons.compactMap { type -> CGRect? in
             guard let button = window.standardWindowButton(type), !button.isHidden, button.window === window else { return nil }
