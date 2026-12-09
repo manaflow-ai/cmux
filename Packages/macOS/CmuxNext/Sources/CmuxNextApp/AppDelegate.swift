@@ -163,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let services = AppServices(environment: environment, keyWindowSource: { NSApp.keyWindow }, appActiveSource: { NSApp.isActive },
                                    heldKeyReplay: { event, _, _ in NSApp.sendEvent(event) }, memoryPressureSource: KernelMemoryPressureSource.app(), work: launchReads.work, mainWork: mainWork,
                                    launchImages: launchReads.images, relaunchWake: launchReads.wake, peerApprover: PeerApprovalsApp.approver())
-        AppProcessRoot.shared.adopt(services)
+        AppProcessRoot.shared.adopt(services); CmuxDialogCenter.shared.output = environment.output // the confirmations' lines go to the app's one writer for standard error
         QuitAgents.warm(services) // the acpmux path search and signature check, off the main thread, before any header or row asks
         self.services = services; services.launchReveal.pages.bind(firstFrame) { DebugTimings.markLaunch($0) } // no page view before the first frame (startup-tti)
         services.home.ensure.ensuresAtLaunch = true; services.windowHomes.settle.armLaunch() // before the restore asks: the launch waits for Home, which may start after the first frame (and its first dock move)

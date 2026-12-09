@@ -152,7 +152,7 @@ public final class WebUpdater {
     public init(store: WebUpdateStore, app: App, keys: WebUpdateKeys = .bundled, base: URL = WebUpdater.defaultBase,
                 interval: Duration = .seconds(60), backgroundInterval: Duration = WebUpdater.defaultBackgroundInterval,
                 clock: any Clock<Duration> = ContinuousClock(),
-                fetch: @escaping Fetch = { try await CmuxEgress.shared(site: "CmuxNextUpdater.WebUpdater").data(for: $0) },
+                fetch: Fetch? = nil,
                 download: @escaping Download = WebUpdater.downloadToFile) {
         self.store = store
         self.app = app
@@ -160,7 +160,7 @@ public final class WebUpdater {
         self.base = base
         self.interval = interval
         self.backgroundInterval = backgroundInterval
-        self.fetch = fetch
+        self.fetch = fetch ?? { try await CmuxEgress.shared(site: "CmuxNextUpdater.WebUpdater").data(for: $0) } // made here, never as a default-argument closure (#76652, `BrowserHostProvider.init`)
         self.download = download
         nextCheck = DemandTimer(owner: "web-updates.check", clock: clock)
     }
