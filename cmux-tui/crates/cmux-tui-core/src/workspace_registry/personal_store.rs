@@ -21,6 +21,7 @@ use super::JournalSubject;
 pub(crate) mod blobs;
 #[cfg(test)]
 mod session_record_tests;
+mod space_computer;
 use super::presentation_store::{
     append_presentation_record, validate_presentation_color, validate_presentation_text,
     validate_workspace_group_id,
@@ -458,9 +459,12 @@ pub fn validate_profile_defaults(value: &Value) -> anyhow::Result<String> {
         .ok_or_else(|| anyhow::anyhow!("bad request: defaults must be a JSON object"))?;
     for key in object.keys() {
         anyhow::ensure!(
-            matches!(key.as_str(), "cwd" | "env"),
-            "bad request: defaults accepts only cwd and env"
+            matches!(key.as_str(), "cwd" | "env" | "computer"),
+            "bad request: defaults accepts only cwd, env and computer"
         );
+    }
+    if let Some(computer) = object.get("computer").filter(|computer| !computer.is_null()) {
+        space_computer::validate(computer)?;
     }
     if let Some(cwd) = object.get("cwd").filter(|cwd| !cwd.is_null()) {
         let cwd = cwd
