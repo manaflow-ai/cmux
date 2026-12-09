@@ -10,7 +10,8 @@ tho?"). Product code and tests that need such a name use a placeholder tailnet, 
     addresses  100.64.0.0 to 100.64.0.255, the 100.64.0.0/10 range itself, and 100.100.100.100 (Tailscale's own
                resolver, the same on every tailnet)
 
-Every other name and address is counted per tracked file and compared with scripts/ci/tailnet-names-baseline.json:
+Every other name and address is counted per tracked file and compared with the baseline,
+scripts/ci/tailnet-names-baseline.json (infra-only; deleted-ref-ok: cmux's copy runs with an empty baseline):
 a file over its count, or a new file with a match, fails. A count may only go down: `--update` writes lower counts
 (it never raises one). The log names the file and its count, never the match.
 
@@ -30,8 +31,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-BASELINE = ROOT / "scripts/ci/tailnet-names-baseline.json"
-SELF = ("scripts/ci/check_tailnet_names.py", "scripts/ci/tailnet-names-baseline.json", "tests/test_check_tailnet_names.py")
+BASELINE = ROOT / "scripts/ci/tailnet-names-baseline.json"  # deleted-ref-ok: infra-only, read only if present
+SELF = (
+    "scripts/ci/check_tailnet_names.py",
+    "scripts/ci/tailnet-names-baseline.json",  # deleted-ref-ok: infra-only, absent in cmux's copy
+    "tests/test_check_tailnet_names.py",
+)
 # git grep -P (PCRE): one pattern for both kinds, filtered in Python. -E (POSIX ERE) on this tree took over 15
 # minutes on a CI runner; -P takes about a minute.
 GREP = r"[A-Za-z0-9_-]+\.ts\.net|\b100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}\b"
