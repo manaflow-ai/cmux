@@ -42,7 +42,7 @@ public final class ShareCmuxView: NSView {
     /// (tests record it instead).
     public init(writeToPasteboard: @escaping @MainActor (String) -> Void = ShareCmuxView.writeToGeneralPasteboard) {
         self.writeToPasteboard = writeToPasteboard
-        surface = Glass.makeOverlayPanel(interactive: true, tone: .neutralGlass(.transient))
+        surface = Glass.makeOverlayPanel(cornerRadius: Metrics.buttonContainer(padding: Metrics.space5).outerRadius, interactive: true, tone: .neutralGlass(.transient))
         copyButton = CmuxDialogButtonView(CmuxDialogButton(id: "copy-link", title: ShareCmuxStrings.copyLink, role: .default),
                                           hint: .return,
                                           target: nil, action: #selector(ShareCmuxView.copyMessage))
@@ -164,7 +164,7 @@ public final class ShareCmuxView: NSView {
         messageScroll.drawsBackground = false
         messageScroll.borderType = .noBorder
         messageScroll.wantsLayer = true
-        messageScroll.layer?.cornerRadius = Metrics.controlCornerRadius // radius-allow: a text box, a field, not a button
+        messageScroll.layer?.cornerRadius = Metrics.cornerRadius(nestedIn: surface.cornerRadius, inset: padding) // radius-allow: a text box, a field, not a button
         messageScroll.layer?.cornerCurve = .continuous
         messageScroll.translatesAutoresizingMaskIntoConstraints = false
         messageScroll.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true

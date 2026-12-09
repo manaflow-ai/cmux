@@ -337,6 +337,19 @@ def bundle_pids(bundle: str, pattern: str | None = None) -> list[int]:
 PROOF_COPY_PATTERN = r"/_work/_temp/nightly/[^/]*\.app/Contents/"
 
 
+# The NIGHTLY session's headless owner (`.../cmux NIGHTLY.app/Contents/Resources/bin/cmux --headless --session
+# cmux-app-nightly`, run 48136800878), wherever its bundle lives: /Applications or a runner slot's RUNNER_TEMP.
+SESSION_OWNER_PATTERN = r"/bin/cmux[^ ]* --headless --session cmux-app-nightly( |$)"
+# `daemon stop` waits up to 120 s (the CLI's default) for the owner's restore before it stops it; the proof's old
+# 30 s timeout cut every slow stop short and recorded it as a pass.
+OWNER_STOP_TIMEOUT = 150
+
+
+def stop_session_owner() -> tuple[int, str, str]:
+    """`cmux daemon stop` with the time it needs. Non-zero when the owner did not stop, a timeout included (124)."""
+    return cmux("daemon", "stop", timeout=OWNER_STOP_TIMEOUT)
+
+
 def process_lines(pattern: str) -> list[str]:
     """`pid command` of this user's processes matching PATTERN, for the evidence (cut to 300 chars each)."""
     try:
@@ -759,6 +772,37 @@ def v2_exec(machine: str, command: str, timeout: int = 120) -> tuple[int, str, s
     return (status if isinstance(status, int) else 1), stdout, clean(stderr[-600:])
 
 
+def v2_chat_failure(thread: str | None) -> str:
+    """The backend's own reason a chat failed: its last `error` events and `status: error` details (protocol
+    ChatEvent), newest last. Run 48245883477 (staging claude) failed its stub start 27 s in with the chat in error and
+    an empty stderr, so the red said "made no machine" and not why."""
+    if not thread:
+        return ""
+    code, out, err = bridge("events", thread, "--raw", "--json", timeout=60)
+    if code != 0:
+        return f"chat events unread: {failure_text(err, out) or f'exit {code}'}"
+    said = []
+    for event in parsed(out).get("events") or []:
+        if not isinstance(event, dict):
+            continue
+        if event.get("t") == "error":
+            said.append(f"{event.get('code') or 'error'}: {event.get('message') or ''}".strip())
+        elif event.get("t") == "status" and event.get("status") == "error":
+            said.append(f"status error: {event.get('detail') or 'no detail'}")
+    return clean("; ".join(said[-3:]), 600) if said else "the chat holds no error event"
+
+
+def v2_machine_state(machine: str) -> str:
+    """The machine's state as `cloud machines list` shows it, or that the list does not hold it (deleted)."""
+    code, out, err = bridge("machines", "list", "--json", timeout=60)
+    if code != 0:
+        return f"machine list unread: {failure_text(err, out) or f'exit {code}'}"
+    for row in parsed(out).get("machines") or []:
+        if isinstance(row, dict) and row.get("machine_id") == machine:
+            return f"listed, state {row.get('state')}"
+    return "not in the machine list (deleted)"
+
+
 def v2_run_machines(title: str) -> tuple[int, list[str]]:
     """The machines of the chats titled TITLE (a start's `--title` names its chat; the machine keeps the backend's
     name): (exit of `cloud chats`, machine ids)."""
@@ -1125,8 +1169,18 @@ if launchable_cleanup and SHIPPED_APP:
     # refusal says (`cmux daemon stop`), so an owner started from a binary outside any bundle goes too.
     evidence["owners_before_launch"] = process_lines("cmux-tui")
     stop_bundle(app_path, "stop leftover proof copies of the app", pattern=PROOF_COPY_PATTERN)
-    stop_code, stop_out, stop_err = cmux("daemon", "stop", timeout=30)
-    record("stop the app session's owner", 0, stop_out, stop_err, daemon_stop_exit=stop_code)
+    stop_code, stop_out, stop_err = stop_session_owner()
+    record("stop the app session's owner", stop_code, stop_out, stop_err, daemon_stop_exit=stop_code)
+    if stop_code != 0:
+        # The owner would not stop on its own (run 48136800878: `daemon stop` timed out after 30 s, was recorded
+        # as a pass, and the launch then waited on that owner's stalled restore until "launched app ready" timed
+        # out). Stop the owner's own process, bounded: SIGTERM, then SIGKILL after its grace.
+        killed = stop_bundle(app_path, "stop the stuck session owner's process", grace=10.0,
+                             pattern=SESSION_OWNER_PATTERN)
+        left = bundle_pids(app_path, SESSION_OWNER_PATTERN)
+        record("session owner gone", 1 if left else 0, "", "", pids=killed, left=left)
+        if left:
+            finish("fail: stop the app session's owner")
 if launchable_cleanup:
     try:
         LAUNCH_STARTED = time.time()
@@ -1484,14 +1538,43 @@ if args.model_stub:
             return "failed" if state.get("status") == "error" or state.get("state") == "failed" else None
         found = poll(600, 5, machine_of_chat)
         machine = found if found and found != "failed" else v2_machine_by_title(args.tag)
+    chat_reason = "" if machine else v2_chat_failure(thread_for_machine)
     record("cloud start-chat (machine for the model stub)", 0 if machine else (code or 1), "",
-           "" if machine else failure_text(err, out_text), machine_id=clean(machine or "") or None,
+           "" if machine else "; ".join(x for x in (failure_text(err, out_text), chat_reason) if x),
+           machine_id=clean(machine or "") or None,
            thread_id=clean(holder.get("thread_id") or "") or None,
            elapsed_ms=round((time.monotonic() - stub_started) * 1000))
     if not machine:
         finish("fail: Cloud v2 made no machine for the model stub")
-    home_code, home_out, home_err = poll(900, 10, lambda: (lambda r: r if r[0] == 0 and r[1].startswith("/") else None)(
-        v2_exec(machine, 'printf %s "$HOME"', timeout=120))) or (1, "", "the machine ran no command in 900 s")
+    # The last refusal is kept: run 48195994091 (staging codex) recorded only "ran no command in 900 s", so
+    # whether exec was refused, timed out or ran a failing shell could not be told from its evidence.
+    exec_tries: list[tuple[int, str, str]] = []
+
+    # Run 48245890635 (staging codex) asked 80 times in 900 s and was answered machine.not_found every time: the
+    # machine the chat named had left the list. Six not-founds in a row (about a minute) end the wait, and the red
+    # names the machine's listed state and the chat's own error instead of a quarter hour of the same refusal.
+    gone_after = 6
+
+    def home_answer():
+        answer = v2_exec(machine, 'printf %s "$HOME"', timeout=120)
+        exec_tries.append(answer)
+        if answer[0] == 0 and answer[1].startswith("/"):
+            return answer
+        if len(exec_tries) >= gone_after and all(t[0] == 5 for t in exec_tries[-gone_after:]):
+            return "gone"
+        return None
+
+    exec_started = time.monotonic()
+    found_home = poll(900, 10, home_answer)
+    if found_home and found_home != "gone":
+        home_code, home_out, home_err = found_home
+    else:
+        last_code, last_out, last_err = exec_tries[-1] if exec_tries else (1, "", "no exec was tried")
+        home_code, home_out = 1, ""
+        waited = round(time.monotonic() - exec_started)
+        home_err = (f"the machine ran no command in {waited} s ({len(exec_tries)} tries; the last: exit {last_code}: "
+                    f"{clean(last_err or last_out, 400) or 'no output'}); machine: {v2_machine_state(machine)}; "
+                    f"chat: {v2_chat_failure(thread_for_machine or holder.get('thread_id'))}")
     record("machine answers exec (model stub)", home_code, home_out, home_err)
     if home_code != 0:
         v2_delete_titled(machine, args.tag)
@@ -1504,8 +1587,20 @@ if args.model_stub:
     install = proof_model_stub.install_command(claude_chat(args.agent), STUB_NONCE, turn_script,
                                                claude_key=CLAUDE_TOKEN if claude_chat(args.agent) else "",
                                                codex_auth="" if claude_chat(args.agent) else CODEX_AUTH)
-    code, said, err = poll(120, 10, lambda: (lambda r: r if r[0] == 0 and "stub-ready" in r[1] else None)(
-        v2_exec(machine, install, timeout=120))) or (1, "", "the model stub did not start on the machine in 120 s")
+    # The last attempt's answer is kept: run 48187765568 (prod) failed here with only "did not start in 120 s",
+    # the install's own "stub-down" lines and the exec refusal dropped (hq failure-drops-its-reason.md).
+    stub_tries: list[tuple[int, str, str]] = []
+
+    # One exec may take its whole bound on a new machine; the window holds several tries (each install starts a
+    # fresh stub and points the agent at the newest one), not one 120 s exec inside a 120 s window.
+    def stub_install():
+        result = v2_exec(machine, install, timeout=90)
+        stub_tries.append(result)
+        return result if result[0] == 0 and "stub-ready" in result[1] else None
+    code, said, err = poll(300, 10, stub_install) or (
+        lambda last: (last[0] or 1, last[1], f"the model stub did not start on the machine in 300 s "
+                      f"({len(stub_tries)} tries; the last: exit {last[0]}: {clean((last[2] or last[1])[-600:])})"))(
+        stub_tries[-1] if stub_tries else (1, "", ""))
     record("model stub on the machine", 0 if "stub-ready" in said else 1, clean(said[-400:]), err if code else "",
            guest_home=proof_model_stub.GUEST_HOME)
     if "stub-ready" not in said:
