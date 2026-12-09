@@ -2645,6 +2645,7 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         "auto-resume-nightly-notarization.yml staple-stapled: runs-on[0]",
         "auto-resume-nightly-notarization.yml verify-stapled: runs-on[0]",
         "auto-resume-nightly-notarization.yml generate-deltas: runs-on[0]",
+        "cloud-rd-link-readback.yml readback: runs-on[0]",
         "cloud-chat-proof.yml proof-staging: runs-on[0]",
         "cloud-chat-proof.yml proof-prod: runs-on[0]",
         # The staging agent account signs in on an ephemeral VM (#49943), as cloud-rd-link-readback.

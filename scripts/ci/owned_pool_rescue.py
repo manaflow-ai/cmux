@@ -319,6 +319,10 @@ UNRESCUED_WORKFLOW_PATHS = {
         "its one pair job takes the owned side label only while CI_BLACKSMITH_MACOS is off (note-350) and the "
         "declared macos_26 pool otherwise, so a stuck or refused job ends at its 75-minute timeout and a person "
         "dispatches it again",
+    ".github/workflows/auto-journey.yml":
+        "a manual feat-cmux-next journey (lane broker dispatch, nothing gates on it): its one job takes the "
+        "declared macos_26 pool, or the owned side label only while CI_BLACKSMITH_MACOS is off (note-350), so a "
+        "stuck or refused job ends at its 90-minute timeout and the dispatcher re-dispatches it",
     ".github/workflows/first-user-journey-ios.yml":
         "feat-cmux-next only (main's copy only dispatches it), nightly and manual, no pull request: the walk asks "
         "the CI controller for its own per-run grant label (cmux-<run>-<attempt>-mac with one simulator), which no "
