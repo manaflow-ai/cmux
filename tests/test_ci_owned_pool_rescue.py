@@ -4258,6 +4258,19 @@ class Nightly(unittest.TestCase):
         self.assertEqual(rescue.job_pool(control), "gcp-linux-control")
         self.assertIsNone(rescue.job_pool({**control, "labels": ["ubuntu-24.04"]}))
 
+    def test_ci_v2_mac_labels_are_owned_pools(self):
+        # Runs 48207745461, 48207748109 and 48207754034 (2026-12-09): a disk refusal on cmux-mac went unrescued.
+        refused = {"name": "typecheck", "labels": ["cmux-mac"], "status": "completed"}
+        self.assertEqual(rescue.job_pool(refused), "cmux-mac")
+        self.assertEqual(rescue.job_pool({**refused, "labels": ["cmux-48207745461-1-mac"]}), "cmux-48207745461-1-mac")
+        self.assertIsNone(rescue.job_pool({**refused, "labels": ["macos-15"]}))
+        for path in (".github/workflows/relay-tls.yml", ".github/workflows/terminal-hang-diagnostics.yml",
+                     ".github/workflows/measure-swift-typecheck.yml"):
+            with self.subTest(path=path):
+                self.assertIn(path, rescue.SIDE_WORKFLOW_PATHS)
+                self.assertIn(path, rescue.OWNED_EVERY_ATTEMPT_PATHS)
+                self.assertNotIn(path, rescue.UNRESCUED_WORKFLOW_PATHS)
+
     def test_a_started_next_decide_protects_later_queued_delivery_work(self):
         decide = {**job("decide", status="completed", runner="mini"),
                   "conclusion": "success", "started_at": stamp(10), "completed_at": stamp(20)}

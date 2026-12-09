@@ -467,6 +467,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pr_runner_pool import (  # noqa: E402
     MAX_QUEUE_ROUNDS, QUEUE_ROUND_MINUTES, RUNNER_LABEL_PREFIX, nightly_dedicated, parse_queue_rounds, persistent)
 from delivery_workflows import delivers, is_delivery_event, is_delivery_run  # noqa: E402
+import mac_grants  # noqa: E402
 import owned_pool_sources  # noqa: E402
 import pr_runner_pool  # noqa: E402
 import simple_pool_picker  # noqa: E402
@@ -590,6 +591,9 @@ SIDE_WORKFLOW_PATHS = frozenset({
     ".github/workflows/relay-tls.yml",
     ".github/workflows/remote-daemon.yml",
     ".github/workflows/terminal-hang-diagnostics.yml",
+    # feat-cmux-next only; its typecheck job takes `cmux-mac` on every attempt (#75070), so a refused one is
+    # re-run on the owned Macs like relay-tls.yml's.
+    ".github/workflows/measure-swift-typecheck.yml",
     # Its full-text job takes the side label on attempt 1 (on both branches).
     ".github/workflows/test-feed-reply-providers.yml",
     # feat-cmux-next's manual Cloud chat proof: both proof jobs take the owned gui pool on attempt 1 while
@@ -610,6 +614,10 @@ OWNED_EVERY_ATTEMPT_PATHS = frozenset({
     ".github/workflows/cmux-next-pr-autofix.yml",
     ".github/workflows/cmux-rd-windows.yml",
     ".github/workflows/macos-cross-parity.yml",
+    # Their Mac jobs ask for plain `cmux-mac` on every attempt since #75070 (feat-cmux-next).
+    ".github/workflows/measure-swift-typecheck.yml",
+    ".github/workflows/relay-tls.yml",
+    ".github/workflows/terminal-hang-diagnostics.yml",
 })
 # cmux-next is the side lane whose placement and retry route are minis-first;
 # other side workflows keep their existing fallback policy.
@@ -691,9 +699,6 @@ UNRESCUED_WORKFLOW_PATHS = {
         "feat-cmux-next only; on a pull request of over 300 changed files or a full-ci/dev-build label it calls ci.yml "
         "and the guard workflows inside its own run, whose owned route comes from ci.yml's portable placement; a "
         "person re-runs the pull request's checks, and the next push supersedes the run",
-    ".github/workflows/measure-swift-typecheck.yml":
-        "feat-cmux-next only; type-checks scripts/measure/*.swift on a Mac when a pull request touches them, on the "
-        "light side lane only on attempt 1 while vars.CI_PR_POOL_OWNED is 1; a re-run takes the paid macOS pool",
     ".github/workflows/ios-link-ffi-cache-seed.yml":
         "feat-cmux-next only; a push-time cache seed for the iOS link FFI whose Mac fallback job takes the side "
         "lane (vars.CI_SIDE_LANE_LABELS) and nothing waits on; every restoring job still builds on a miss, and the "
@@ -987,11 +992,18 @@ def job_pool(job: Mapping[str, Any]) -> str | None:
     glaeda's sim-first label (pr_runner_pool.SIM_FIRST_LABEL) is requested alone by a simulator job
     ios_runner_pool.py placed there, so a job queued on it past the budget, held in its setup or
     refused is moved to retry_runs_on like one on a pool label.
+
+    The CI v2 Mac labels (mac_grants: plain `cmux-mac` and the per-run `cmux-<run>-<attempt>-mac`) are owned Macs
+    too: since #75070 relay-tls.yml, terminal-hang-diagnostics.yml and measure-swift-typecheck.yml ask for
+    `cmux-mac` on every attempt, and the runner hook's disk refusal (JOB_DISK_PEAK_REFUSES) of such a job counts
+    on this rescue to re-run it on a host with room. Unrecognized, the sweeper ended each watch with "no job of
+    the run asked for a persistent pool" and runs 48207745461, 48207748109 and 48207754034 stayed red.
     """
     for label in job.get("labels") or []:
         if (persistent(str(label)) or pr_runner_pool.sim_first(str(label))
                 or TRUSTED_LABEL.fullmatch(str(label)) or LANE_LABEL.fullmatch(str(label))
                 or pr_runner_pool.version_free(str(label))
+                or str(label) == mac_grants.MAC_LABEL or mac_grants.is_grant_label(label)
                 or job.get("name") == "decide" and nightly_control_label(label)
                 or nightly_dedicated(str(label))):
             return str(label)
