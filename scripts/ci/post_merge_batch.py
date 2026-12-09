@@ -82,6 +82,9 @@ DEFAULT_EVERY_MERGES = 100
 # A batch run's run-name starts with this; a probe's with PROBE (the workflow's run-name).
 BATCH = "batch"
 PROBE = "probe"
+LINUX_BATCH_SUITE = "pr-pipeline-linux"
+# Distinguish Linux probes run before the pool mirror honored the requested checkout SHA.
+LINUX_PROBE_VERSION = "checkout-v2"
 # Runs read back to find the last batch run where a job ran, a page at a time (GitHub's largest page).
 RUNS_PAGE = 100
 # The judge reads back this many batch runs (about a day at one every ~55 min), paging past the probes between them,
@@ -1246,19 +1249,23 @@ REUSE_LOOKUP_WAIT = 60.0
 def reusable_run(args: argparse.Namespace, suites: dict[str, Suite]) -> tuple[str, str]:
     """The earlier run of this same probe (same title: suite, job, commit) whose verdict this run reads instead of
     running the suite again, and why; ("", "") when it runs the suite. The dispatch's own reuse input wins (a judge
-    that already had the verdict but could not read its origin run sends it). A confirm run never reuses: its whole
-    point is another render. A hot swap out probe never does either: its tree is not the commit's. Gallery-health
-    commit 72157adeb82 rendered twice (runs 45955682014 and 45961171063, 11-27, 7 runner-hours each) for one verdict."""
+    that already had the verdict but could not read its origin run sends it), after validating the verdict for Linux.
+    Confirm runs need another verdict, and hot swap out probes test a modified tree, so neither reuses.
+    Gallery-health commit 72157adeb82 rendered twice (runs 45955682014 and 45961171063, 11-27, 7 runner-hours each)
+    for one verdict."""
     if getattr(args, "confirm", "") or getattr(args, "pieces", ""):
         return "", ""
-    if str(getattr(args, "reuse", "") or "").isdigit():
-        return str(args.reuse), "the dispatch named it"
+    reuse = str(getattr(args, "reuse", "") or "")
+    if reuse.isdigit() and args.suite != LINUX_BATCH_SUITE:
+        return reuse, "the dispatch named it"
     probe = Probe(args.suite, getattr(args, "job", "") or "", args.only or "", args.probe_sha, args.good or "", "", "",
                   states=getattr(args, "states", "") or "")
     budget = API_WAIT_BUDGET["seconds"]
     API_WAIT_BUDGET["seconds"] = min(budget, REUSE_LOOKUP_WAIT)
     try:
         runs = list_runs(args.repo, args.branch)
+        if reuse.isdigit():
+            runs = sorted(runs, key=lambda run: str(run["id"]) != reuse)
 
         def jobs_of(rid: int) -> tuple[dict[str, tuple[str, str]], bool]:
             return suite_verdicts(run_jobs(args.repo, rid), suites), True
@@ -1365,6 +1372,8 @@ class Probe:
         extra |= {"step": self.step} if self.step else {}
         extra |= {"reuse": self.reuse} if self.reuse else {}
         extra |= {"states": self.states, "states_key": self.states_key} if self.states else {}
+        if self.suite == LINUX_BATCH_SUITE:
+            extra["checkout_version"] = LINUX_PROBE_VERSION
         return extra | {
             "mode": PROBE,
             "suite": self.suite,
@@ -1496,7 +1505,7 @@ def gallop_target(suite: str, name: str, only: str, first_red: str, probes: list
             if lo == last_red:
                 return back(first_red, hi) or at, hi, "tooling"
             n, at = lo, back(first_red, lo)
-        prefix = f"{PROBE} {suite} {only or 'all'} at {at}"
+        prefix = probe_prefix(suite, only) + at
         verdict = ""
         for p in probes:
             title = p.get("display_title") or ""
@@ -1601,7 +1610,8 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
             if kind == "probe":
                 galloping[leg_key] = name  # only while its gallop probes: a leg that found its green holds no other
                 key = (suite, only, at, first["head_sha"])
-                if key not in seen and not any(p.get("status") != "completed" and (p.get("display_title") or "").startswith(f"{PROBE} {suite} {only or 'all'} at ")
+                prefix = probe_prefix(suite, only)
+                if key not in seen and not any(p.get("status") != "completed" and (p.get("display_title") or "").startswith(prefix)
                                                for p in probes):
                     seen.add(key)
                     gallops.append((name, suite, at, first["head_sha"], n))
@@ -1611,11 +1621,11 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
         key = (suite, only, good, first["head_sha"])
         if key in seen:
             continue
-        prefix = f"{PROBE} {suite} {only or 'all'} at "
+        prefix = probe_prefix(suite, only)
         mine = [p for p in probes if (p.get("display_title") or "").startswith(prefix)
                 and (p.get("created_at") or "") > (first.get("created_at") or "")]
         # A lone probe that fell back to the whole suite (cmd_judge) goes on as `all`: a running one is this job's chain too.
-        running = mine + ([p for p in probes if (p.get("display_title") or "").startswith(f"{PROBE} {suite} all at ")
+        running = mine + ([p for p in probes if (p.get("display_title") or "").startswith(probe_prefix(suite, ""))
                            and (p.get("created_at") or "") > (first.get("created_at") or "")] if only.startswith(LONE_PREFIX) else [])
         if any(p.get("status") != "completed" for p in running):
             skip[name] = "a probe of it is still running"
@@ -1968,9 +1978,14 @@ SERVER_ERROR = re.compile(r"HTTP 5\d\d|Server Error", re.I)
 DISPATCH_WAITS = (15, 45)
 
 
+def probe_prefix(suite: str, only: str) -> str:
+    version = f"{LINUX_PROBE_VERSION} " if suite == LINUX_BATCH_SUITE else ""
+    return f"{PROBE} {version}{suite} {only or 'all'} at "
+
+
 def probe_title(probe: Probe) -> str:
     """The probe run's title (the workflow's run-name for a probe dispatch)."""
-    return (f"{PROBE} {probe.suite} {probe.only or 'all'} at {probe.sha}" + (f" confirm {probe.confirm}" if probe.confirm else "")
+    return (probe_prefix(probe.suite, probe.only) + probe.sha + (f" confirm {probe.confirm}" if probe.confirm else "")
             + (f" states {probe.states_key}" if probe.states else ""))
 
 
@@ -2229,10 +2244,11 @@ def job_probes_per_day() -> int:
 
 def job_probes_today(runs: list[dict], suite: str, only: str, now: datetime) -> int:
     """Probe runs of suite job only (all its confirm and states runs too) created in the 24 h before now."""
-    prefix = f"{PROBE} {suite} {only or 'all'} at "
+    # The old probes still consumed today's budget even though their verdicts are no longer read.
+    prefixes = (probe_prefix(suite, only), f"{PROBE} {suite} {only or 'all'} at ")
     count = 0
     for r in runs:
-        if not (r.get("display_title") or "").startswith(prefix):
+        if not (r.get("display_title") or "").startswith(prefixes):
             continue
         try:
             if (now - parse_time(r.get("created_at") or "")).total_seconds() < 86400:
