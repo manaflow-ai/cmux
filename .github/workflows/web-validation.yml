@@ -88,9 +88,16 @@ jobs:
         run: bun run vercel-build
 
   tests:
-    name: web-tests
+    name: web-tests (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.required == 'true' && github.event_name != 'pull_request' && github.event_name != 'merge_group'
+    # The whole Bun suite in one process outgrew an 8 GB runner: main run 48272511885 (2026-12-09) was
+    # SIGKILLed 8 min into `bun run test` on nscloud 4x8. ci-web.yml's web-tests already runs the same
+    # suite in four shards; this job does the same, and the instant-navigation tests run once, on shard 1.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/4", "2/4", "3/4", "4/4"]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
     defaults:
@@ -109,9 +116,12 @@ jobs:
           bun-version: "1.3.14"
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
-      - run: bun run test
+        if: matrix.shard == '1/4'
+      - run: ./scripts/run-tests.sh --shard "${{ matrix.shard }}"
       - run: bunx playwright install --with-deps chromium
+        if: matrix.shard == '1/4'
       - run: bun run test:instant
+        if: matrix.shard == '1/4'
         env:
           CMUX_INSTANT_SKIP_TYPECHECK: "1"
 
