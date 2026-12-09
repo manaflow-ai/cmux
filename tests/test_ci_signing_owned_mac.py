@@ -412,6 +412,9 @@ def check(documents: dict[str, dict]) -> tuple[list[str], int]:
             if (workflow, name) in SHARED_NIGHTLY_SPARKLE_JOBS:
                 failures.extend(f"{label}: {why}" for why in shared_nightly_sparkle_failures(job))
                 continue
+            if (workflow, name) in SHARED_NIGHTLY_SPARKLE_JOBS:
+                failures.extend(f"{label}: {why}" for why in shared_nightly_sparkle_failures(job))
+                continue
             runs_on = runs_on_text(job)
             if runs_on is None:
                 if workflow_jobs.audited_matrix(workflow, name) is None:
