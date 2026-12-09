@@ -1050,7 +1050,7 @@ impl Hub {
         if !resumed && control != Control::Web && super::forum::slash_command(&blocks).is_none() {
             self.prefetch_into(session, &text, &turn_id, &mut blocks).await;
         } else {
-            *session.prefetch.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            session.prefetch.lock().unwrap_or_else(|e| e.into_inner()).turn = None;
         }
         // A person's first prompt that is a task asks for a plan and a stop (`plan_first.rs`).
         if !resumed
