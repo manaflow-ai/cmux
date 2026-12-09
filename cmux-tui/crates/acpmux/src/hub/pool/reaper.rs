@@ -132,6 +132,7 @@ mod tests {
         let child_rss = tree_rss_bytes(child.id());
         let combined = tree_rss_bytes(self_pid);
         let _ = child.kill();
+        // bounded: SIGKILL was sent immediately above; child exits synchronously.
         let _ = child.wait();
         assert!(child_rss > 0, "spawned child must report nonzero RSS");
         assert!(combined >= child_rss, "parent tree RSS must cover child RSS");

@@ -34,9 +34,6 @@ pub struct Command {
     /// descriptor 0.
     pub(crate) stdin_path: Option<PathBuf>,
     pub(crate) stdout: Option<Stdio>,
-    /// [`Command::open_stdout_path`]: a path the child opens read-write as
-    /// descriptor 1 (used for PTY stdout without `pre_exec`).
-    pub(crate) stdout_path: Option<PathBuf>,
     pub(crate) stderr: Option<Stdio>,
     pub(crate) process_group: Option<i32>,
     pub(crate) new_session: bool,
@@ -78,7 +75,6 @@ impl Command {
             stdin: None,
             stdin_path: None,
             stdout: None,
-            stdout_path: None,
             stderr: None,
             process_group: None,
             new_session: false,
@@ -197,19 +193,8 @@ impl Command {
     }
 
     /// The child's stdout (default: inherit; `output` defaults to piped).
-    /// Replaces an earlier [`Command::open_stdout_path`].
     pub fn stdout(&mut self, stdio: impl Into<Stdio>) -> &mut Self {
         self.stdout = Some(stdio.into());
-        self.stdout_path = None;
-        self
-    }
-
-    /// Have the child open `path` read-write as its descriptor 1. With
-    /// [`Command::new_session`] and a PTY slave path, that terminal becomes the
-    /// child's controlling terminal without `fork` or `TIOCSCTTY`.
-    pub fn open_stdout_path(&mut self, path: impl AsRef<Path>) -> &mut Self {
-        self.stdout_path = Some(path.as_ref().to_owned());
-        self.stdout = None;
         self
     }
 
@@ -252,8 +237,14 @@ impl Command {
         self
     }
 
-    /// Clear Darwin `PRIO_DARWIN_BG` before the child executes its first instruction
-    /// (`POSIX_SPAWN_START_SUSPENDED` + `setpriority(PRIO_DARWIN_PROCESS, pid, 0)` + `SIGCONT`).
+    /// Clear **external** Darwin `PRIO_DARWIN_BG` (`TASK_POLICY_EXTERNAL`) before the child
+    /// executes its first instruction (`POSIX_SPAWN_START_SUSPENDED` +
+    /// `setpriority(PRIO_DARWIN_PROCESS, pid, 0)` + `SIGCONT`).
+    ///
+    /// XNU does not allow another process to clear an internal/self-set `PRIO_DARWIN_BG`
+    /// (`setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG)`) or an inherited `IOPOL_UTILITY`
+    /// disk tier: callers that must spawn children at normal CPU/disk class must not enter
+    /// self-set `PRIO_DARWIN_BG` or `IOPOL_UTILITY` before spawning them (see `agent_host::host`).
     /// No-op off macOS.
     #[cfg(unix)]
     pub fn clear_darwin_bg(&mut self) -> &mut Self {
@@ -343,11 +334,10 @@ impl Command {
         if self.stdin.is_none() && self.stdin_path.is_none() {
             self.stdin = Some(Stdio::null());
         }
-        if self.stdout.is_none() && self.stdout_path.is_none() {
-            self.stdout = Some(Stdio::piped());
-        }
-        if self.stderr.is_none() {
-            self.stderr = Some(Stdio::piped());
+        for stream in [&mut self.stdout, &mut self.stderr] {
+            if stream.is_none() {
+                *stream = Some(Stdio::piped());
+            }
         }
         self.spawn()?.wait_with_output()
     }
@@ -370,11 +360,10 @@ impl Command {
         if self.stdin.is_none() && self.stdin_path.is_none() {
             self.stdin = Some(Stdio::null());
         }
-        if self.stdout.is_none() && self.stdout_path.is_none() {
-            self.stdout = Some(Stdio::piped());
-        }
-        if self.stderr.is_none() {
-            self.stderr = Some(Stdio::piped());
+        for stream in [&mut self.stdout, &mut self.stderr] {
+            if stream.is_none() {
+                *stream = Some(Stdio::piped());
+            }
         }
         let mut child = self.spawn_leading()?;
         let started = Instant::now();
@@ -471,7 +460,9 @@ impl Command {
         if let Some(dir) = &self.cwd {
             command.current_dir(dir);
         }
+        #[cfg(unix)]
         let stdout_was_none = self.stdout.is_none();
+        #[cfg(unix)]
         let stderr_was_none = self.stderr.is_none();
         if let Some(stdio) = self.stdin.take() {
             command.stdin(stdio.into_std());
@@ -488,8 +479,6 @@ impl Command {
         let mut cwd_fd_owned = self.cwd_fd.take();
         #[cfg(unix)]
         let stdin_path_owned = self.stdin_path.take();
-        #[cfg(unix)]
-        let stdout_path_owned = self.stdout_path.take();
         #[cfg(windows)]
         let contain = contain || self.owned;
         #[cfg(windows)]
@@ -520,7 +509,6 @@ impl Command {
             if self.new_session
                 || !inherit_owned.is_empty()
                 || stdin_path_owned.is_some()
-                || stdout_path_owned.is_some()
                 || cwd_fd_owned.is_some()
                 || self.nice_floor.is_some()
                 || self.reset_signals
@@ -574,20 +562,9 @@ impl Command {
                         .map_err(|_| {
                             io::Error::new(io::ErrorKind::InvalidInput, "a NUL byte in a path")
                         })?,
-                        stdout_was_none && stdout_path_owned.is_none(),
+                        stdout_was_none,
                         stderr_was_none,
                     )),
-                    None => None,
-                };
-                let stdout_path = match &stdout_path_owned {
-                    Some(path) => Some(
-                        std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(
-                            path.as_os_str(),
-                        ))
-                        .map_err(|_| {
-                            io::Error::new(io::ErrorKind::InvalidInput, "a NUL byte in a path")
-                        })?,
-                    ),
                     None => None,
                 };
                 let inherit: Vec<(RawFd, RawFd)> =
@@ -624,18 +601,6 @@ impl Command {
                                 }
                             }
                             if fd > 2 {
-                                libc::close(fd);
-                            }
-                        }
-                        if let Some(path) = &stdout_path {
-                            let fd = libc::open(path.as_ptr(), libc::O_RDWR);
-                            if fd < 0 {
-                                return Err(io::Error::last_os_error());
-                            }
-                            if fd != 1 && libc::dup2(fd, 1) < 0 {
-                                return Err(io::Error::last_os_error());
-                            }
-                            if fd != 1 {
                                 libc::close(fd);
                             }
                         }
@@ -755,4 +720,61 @@ fn read_to_end_on_thread<R: io::Read + Send + 'static>(
         let read = pipe.read_to_end(&mut bytes).map(|_| bytes);
         let _ = tx.send((stdout, read));
     });
+}
+
+#[cfg(all(test, unix))]
+mod unix_tests {
+    use super::Command;
+    use std::io::Read;
+    use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
+
+    /// When `cwd_fd`'s raw fd collides with an `inherit_fd` target fd, neither `fchdir` nor
+    /// the inherited descriptor clobbers the other (both macOS `addfchdir_np` ordering and
+    /// Linux `dup_above` relocation).
+    #[test]
+    fn current_dir_fd_and_inherit_fd_do_not_clobber_when_cwd_fd_equals_target_fd() {
+        const TARGET: RawFd = 778;
+        let dir = std::env::temp_dir().join(format!(
+            "cmux-proc-cwd-collide-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let canonical = std::fs::canonicalize(&dir).unwrap();
+        let dir_file = std::fs::File::open(&dir).unwrap();
+        // Place the directory descriptor directly at TARGET so its raw fd collides with inherit_fd.
+        // SAFETY: dup2 onto TARGET (unused by other tests) and mark close-on-exec.
+        let colliding_cwd_fd = unsafe {
+            assert_eq!(libc::dup2(dir_file.as_raw_fd(), TARGET), TARGET);
+            assert_eq!(libc::fcntl(TARGET, libc::F_SETFD, libc::FD_CLOEXEC), 0);
+            OwnedFd::from_raw_fd(TARGET)
+        };
+        drop(dir_file);
+        let mut fds = [0; 2];
+        // SAFETY: pipe fills two descriptors.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // SAFETY: two freshly created descriptors owned here.
+        let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        for fd in [read.as_raw_fd(), write.as_raw_fd()] {
+            // SAFETY: F_SETFD on our owned pipe descriptors.
+            assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) }, 0);
+        }
+
+        let mut cmd = Command::new("python3");
+        cmd.args([
+            "-c",
+            &format!("import os; print(os.getcwd()); os.write({TARGET}, b'ok-fd\\n')"),
+        ]);
+        cmd.cwd_fd = Some(colliding_cwd_fd);
+        cmd.inherit_fd(write.as_fd(), TARGET).unwrap();
+        drop(write);
+        let out = cmd.output().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), canonical.to_string_lossy());
+        let mut inherited = String::new();
+        std::fs::File::from(read).read_to_string(&mut inherited).unwrap();
+        assert_eq!(inherited, "ok-fd\n");
+    }
 }

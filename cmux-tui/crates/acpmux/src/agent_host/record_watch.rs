@@ -123,14 +123,15 @@ impl SharedKqueueWatcher {
         &self,
         entries: Vec<(PathBuf, std::fs::File, u32)>,
         on_change: Box<dyn FnMut() -> bool + Send>,
-    ) -> (Option<u64>, std::collections::HashSet<PathBuf>) {
+    ) -> (Option<u64>, std::collections::HashMap<PathBuf, (u64, u64)>) {
         use std::os::fd::AsRawFd;
+        use std::os::unix::fs::MetadataExt;
         let watch_id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let udata = (watch_id as usize) as *mut libc::c_void;
         let kq_raw = self.kq.as_raw_fd();
         let mut guard = self.watches.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut files = Vec::with_capacity(entries.len());
-        let mut watched_paths = std::collections::HashSet::with_capacity(entries.len());
+        let mut watched_identities = std::collections::HashMap::with_capacity(entries.len());
         for (path, file, fflags) in entries {
             let ident = file.as_raw_fd() as usize;
             match kevent_change(
@@ -142,14 +143,16 @@ impl SharedKqueueWatcher {
                 udata,
             ) {
                 Ok(()) => {
+                    if let Ok(meta) = file.metadata().or_else(|_| std::fs::metadata(&path)) {
+                        watched_identities.insert(path, (meta.dev(), meta.ino()));
+                    }
                     files.push(file);
-                    watched_paths.insert(path);
                 }
                 Err(e) => tracing::warn!("shared kqueue cannot register watch fd: {e}"),
             }
         }
         if files.is_empty() {
-            return (None, watched_paths);
+            return (None, watched_identities);
         }
         guard.insert(
             watch_id,
@@ -158,7 +161,7 @@ impl SharedKqueueWatcher {
                 callback: std::sync::Arc::new(std::sync::Mutex::new(Some(on_change))),
             },
         );
-        (Some(watch_id), watched_paths)
+        (Some(watch_id), watched_identities)
     }
 
     fn remove(&self, watch_id: u64) {
@@ -202,13 +205,14 @@ impl DirWatch {
         Self::start_native_with_watched(dirs, false, on_change).0
     }
 
-    /// Like [`Self::start`], also returning the exact subset of `dirs` whose kqueue vnode watch
-    /// actually succeeded so callers can retry any failed directory later.
+    /// Like [`Self::start`], also returning each watched path's `(dev, ino)` from the opened
+    /// kqueue descriptor so callers can detect unlinked/recreated directories without re-arming
+    /// healthy watches on partial open failures.
     #[cfg(target_os = "macos")]
     pub(crate) fn start_with_watched(
         dirs: &[PathBuf],
         on_change: impl FnMut() -> bool + Send + 'static,
-    ) -> (Option<Self>, std::collections::HashSet<PathBuf>) {
+    ) -> (Option<Self>, std::collections::HashMap<PathBuf, (u64, u64)>) {
         Self::start_native_with_watched(dirs, false, on_change)
     }
 
@@ -228,10 +232,10 @@ impl DirWatch {
         dirs: &[PathBuf],
         identities_only: bool,
         on_change: impl FnMut() -> bool + Send + 'static,
-    ) -> (Option<Self>, std::collections::HashSet<PathBuf>) {
+    ) -> (Option<Self>, std::collections::HashMap<PathBuf, (u64, u64)>) {
         use std::os::unix::fs::OpenOptionsExt;
         let Some(shared) = SharedKqueueWatcher::global() else {
-            return (None, std::collections::HashSet::new());
+            return (None, std::collections::HashMap::new());
         };
         // NOTE_EXTEND and NOTE_ATTRIB: a watched file (the harness profile
         // watch) that is truncated or grows without a NOTE_WRITE.
@@ -267,7 +271,7 @@ impl DirWatch {
             }
         }
         if opened_entries.is_empty() {
-            return (None, std::collections::HashSet::new());
+            return (None, std::collections::HashMap::new());
         }
         let (watch_id, watched) = shared.register(opened_entries, Box::new(on_change));
         (watch_id.map(|watch_id| Self { watch_id }), watched)
@@ -506,13 +510,22 @@ fn wait_shared_events(kq: std::os::fd::RawFd) {
             let done = {
                 let mut cb_guard = cb_arc.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 match cb_guard.as_mut() {
-                    Some(cb) => {
-                        let done = cb();
-                        if done {
-                            *cb_guard = None;
+                    Some(cb) => match std::panic::catch_unwind(std::panic::AssertUnwindSafe(cb)) {
+                        Ok(done) => {
+                            if done {
+                                *cb_guard = None;
+                            }
+                            done
                         }
-                        done
-                    }
+                        Err(_) => {
+                            tracing::error!(
+                                watch_id,
+                                "shared kqueue watcher callback panicked; removing watch"
+                            );
+                            *cb_guard = None;
+                            true
+                        }
+                    },
                     None => true,
                 }
             };

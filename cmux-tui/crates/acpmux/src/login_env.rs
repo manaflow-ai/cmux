@@ -636,6 +636,11 @@ async fn run_shell(shell: &str, marker: &str, limit: Duration) -> Option<String>
                 cmd.env(key, v);
             }
         }
+        for (key, v) in std::env::vars_os() {
+            if key.to_str().is_some_and(|k| k.starts_with("LC_")) {
+                cmd.env(key, v);
+            }
+        }
         cmd.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
             .env("SHELL", shell)
             .env("ACPMUX_LOGIN_ENV", "0");

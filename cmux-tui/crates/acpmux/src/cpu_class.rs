@@ -34,13 +34,13 @@
 //!
 //! 1. The harness starts at the daemon's class (its agent host starts there too and takes no
 //!    utility clamp, `qos.rs`: a person waits on a start) and keeps no background class it would
-//!    inherit: between fork and exec it
-//!    clears one set on its starter by the starter itself (an agent host under
-//!    `ACPMUX_QOS=background`, [`start_at_normal`]), and right after the spawn the daemon clears
-//!    one that another process set ([`clear_running`]; a process cannot clear that one itself).
-//!    The exec and the harness's own start run at normal CPU class. Its disk I/O goes back to the
-//!    default tier at its exec (`qos::default_disk_io`): its agent host's `IOPOL_UTILITY` is
-//!    throttled behind any default-tier disk work, and a terminal's shell does not take it.
+//!    inherit: on macOS, zero-`fork` `posix_spawn` uses [`start_at_normal_cmux`]
+//!    (`POSIX_SPAWN_START_SUSPENDED` + clearing external `PRIO_DARWIN_BG` + nice floor `0` +
+//!    `SIGCONT`), and `agent_host::host` defers `qos::enter(Role::AgentHost)` (`IOPOL_UTILITY`)
+//!    until after spawning the harness so the harness starts on the default disk I/O tier without
+//!    needing `fork` + `pre_exec` `qos::default_disk_io()` (non-macOS Unix uses
+//!    [`start_at_normal`]). Right after the spawn the daemon also calls [`clear_running`].
+//!    Callers must not enter self-set/internal `PRIO_DARWIN_BG` before spawning a normal harness.
 //! 2. Once the session's start is over (its `initialize` and `session/new` or `session/load`
 //!    answered, `hub/lifecycle.rs` `ensure_child`), the daemon puts the running harness in its
 //!    class ([`CpuClass::enter`]): `setpriority(PRIO_DARWIN_PROCESS, pid, PRIO_DARWIN_BG)`, which
@@ -244,8 +244,12 @@ impl CpuClass {
 }
 
 /// Zero-`fork()` version of [`start_at_normal`] for [`cmux_process::Command`]: clears any
-/// inherited Darwin background class and floors nice at `0` using `POSIX_SPAWN_START_SUSPENDED`
-/// on macOS (without `fork()` or `posix_spawnattr_set_qos_class_np`).
+/// inherited **external** Darwin `PRIO_DARWIN_BG` (`TASK_POLICY_EXTERNAL`) and floors nice at `0`
+/// using `POSIX_SPAWN_START_SUSPENDED` + `setpriority` + `SIGCONT` on macOS (without `fork()`).
+///
+/// XNU does not allow another process to clear internal/self-set `PRIO_DARWIN_BG` or inherited
+/// `IOPOL_UTILITY`; callers (`agent_host::host`) must defer `qos::enter(Role::AgentHost)` until
+/// after spawning the harness and must not self-enter `PRIO_DARWIN_BG` before spawn.
 pub fn start_at_normal_cmux(cmd: &mut cmux_process::Command) {
     #[cfg(unix)]
     {

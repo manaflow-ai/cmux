@@ -21,6 +21,8 @@ struct OrphanState {
     /// Generation of the active reaper task (`0` when no task is running).
     running_gen: u64,
     next_gen: u64,
+    /// True while the single detached fallback OS reaper thread is draining `pids`.
+    fallback_running: bool,
 }
 
 /// Process-wide `SIGCHLD`-driven orphan reaper for dropped unwaited [`AsyncChild`] handles.
@@ -57,44 +59,110 @@ fn reap_ready(pids: &mut Vec<libc::pid_t>) {
 }
 
 impl OrphanQueue {
+    /// Spawns at most one detached fallback OS reaper thread to drain `pids` when no live Tokio
+    /// runtime reaper task can service them (e.g. drop outside a runtime, or after the runtime
+    /// that owned `running_gen` shut down).
+    fn spawn_fallback_thread(&'static self) {
+        let spawned =
+            std::thread::Builder::new().name("acpmux-orphan-reap".into()).spawn(move || {
+                struct FallbackReset(&'static Mutex<OrphanState>);
+                impl Drop for FallbackReset {
+                    fn drop(&mut self) {
+                        let mut guard =
+                            self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        guard.fallback_running = false;
+                    }
+                }
+                let _reset = FallbackReset(&self.state);
+                loop {
+                    let empty = {
+                        let mut guard =
+                            self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        reap_ready(&mut guard.pids);
+                        if guard.pids.is_empty() {
+                            guard.fallback_running = false;
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if empty {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+            });
+        if spawned.is_err() {
+            let mut guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.fallback_running = false;
+        }
+    }
+
     fn enqueue(&'static self, pid: libc::pid_t, runtime: Option<&tokio::runtime::Handle>) {
         if pid <= 0 {
             return;
         }
         let handle = runtime.cloned().or_else(|| tokio::runtime::Handle::try_current().ok());
-        let (still_pending, spawn_gen) = {
+        let (still_pending, spawn_gen, need_fallback) = {
             let mut guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.pids.push(pid);
             reap_ready(&mut guard.pids);
             if guard.pids.is_empty() {
-                (false, None)
-            } else if guard.running_gen == 0 && handle.is_some() {
-                guard.next_gen = guard.next_gen.wrapping_add(1).max(1);
-                let my_gen = guard.next_gen;
-                guard.running_gen = my_gen;
-                (true, Some(my_gen))
+                (false, None, false)
+            } else if guard.running_gen == 0 {
+                if handle.is_some() {
+                    guard.next_gen = guard.next_gen.wrapping_add(1).max(1);
+                    let my_gen = guard.next_gen;
+                    guard.running_gen = my_gen;
+                    (true, Some(my_gen), false)
+                } else if !guard.fallback_running {
+                    guard.fallback_running = true;
+                    (true, None, true)
+                } else {
+                    (true, None, false)
+                }
             } else {
-                (true, None)
+                (true, None, false)
             }
         };
         if !still_pending {
             return;
         }
+        if need_fallback {
+            self.spawn_fallback_thread();
+            return;
+        }
         self.wake.notify_one();
         if let (Some(my_gen), Some(handle)) = (spawn_gen, handle) {
-            struct Reset<'a>(&'a Mutex<OrphanState>, u64);
-            impl Drop for Reset<'_> {
+            struct Reset(&'static OrphanQueue, u64);
+            impl Drop for Reset {
                 fn drop(&mut self) {
-                    let mut guard =
-                        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if guard.running_gen == self.1 {
-                        guard.running_gen = 0;
+                    let need_fallback = {
+                        let mut guard =
+                            self.0.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if guard.running_gen == self.1 {
+                            guard.running_gen = 0;
+                        }
+                        reap_ready(&mut guard.pids);
+                        if guard.running_gen == 0
+                            && !guard.pids.is_empty()
+                            && !guard.fallback_running
+                        {
+                            guard.fallback_running = true;
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if need_fallback {
+                        self.0.spawn_fallback_thread();
                     }
                 }
             }
             // Construct before `spawn` so even if the runtime is shutting down and drops
-            // the future without ever polling it, `running_gen` is still cleared.
-            let reset = Reset(&self.state, my_gen);
+            // the future without ever polling it, `running_gen` is cleared and remaining PIDs
+            // hand off to the single fallback reaper thread.
+            let reset = Reset(self, my_gen);
             handle.spawn(async move {
                 let _reset = reset;
                 let Ok(mut sigchld) = signal(SignalKind::child()) else {
@@ -492,5 +560,69 @@ mod tests {
         let pid = child.id().expect("pid") as libc::pid_t;
         child.kill().await.expect("kill");
         assert!(pid_reaped(pid), "explicitly killed child pid {pid} must be reaped");
+    }
+
+    fn wait_for_reap_blocking(pid: libc::pid_t) -> bool {
+        for _ in 0..100 {
+            if pid_reaped(pid) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        pid_reaped(pid)
+    }
+
+    #[test]
+    fn async_child_drop_after_spawning_runtime_shutdown_reaps_without_zombie() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let child = rt.block_on(async {
+            let mut cmd = cmux_process::Command::new("/bin/sh");
+            cmd.args(["-c", "sleep 0.05; exit 0"])
+                .stdin(cmux_process::Stdio::null())
+                .stdout(cmux_process::Stdio::null())
+                .stderr(cmux_process::Stdio::null());
+            AsyncChild::spawn(&mut cmd, false, "test drop after rt shutdown").expect("spawn")
+        });
+        let pid = child.id().expect("pid") as libc::pid_t;
+        // Shut down the runtime BEFORE dropping the child: fallback reaper must still reap it.
+        drop(rt);
+        drop(child);
+        assert!(
+            wait_for_reap_blocking(pid),
+            "child pid {pid} dropped after runtime shutdown leaked as a zombie"
+        );
+    }
+
+    #[test]
+    fn async_child_drop_across_two_runtimes_when_first_shuts_down_reaps_without_zombie() {
+        let rt1 = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let rt2 = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let pid1 = rt1.block_on(async {
+            let mut cmd = cmux_process::Command::new("/bin/sh");
+            cmd.args(["-c", "sleep 0.1; exit 0"])
+                .stdin(cmux_process::Stdio::null())
+                .stdout(cmux_process::Stdio::null())
+                .stderr(cmux_process::Stdio::null());
+            let child = AsyncChild::spawn(&mut cmd, false, "rt1 orphan").expect("spawn");
+            let pid = child.id().expect("pid") as libc::pid_t;
+            drop(child);
+            pid
+        });
+        let pid2 = rt2.block_on(async {
+            let mut cmd = cmux_process::Command::new("/bin/sh");
+            cmd.args(["-c", "sleep 0.1; exit 0"])
+                .stdin(cmux_process::Stdio::null())
+                .stdout(cmux_process::Stdio::null())
+                .stderr(cmux_process::Stdio::null());
+            let child = AsyncChild::spawn(&mut cmd, false, "rt2 orphan").expect("spawn");
+            let pid = child.id().expect("pid") as libc::pid_t;
+            drop(child);
+            pid
+        });
+        // Shut down rt1 while both children are still running; Reset::drop must hand off to fallback.
+        drop(rt1);
+        assert!(wait_for_reap_blocking(pid1), "rt1 child pid {pid1} leaked as a zombie");
+        assert!(wait_for_reap_blocking(pid2), "rt2 child pid {pid2} leaked as a zombie");
+        drop(rt2);
     }
 }

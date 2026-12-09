@@ -25,7 +25,6 @@
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-#[cfg(not(unix))]
 use std::process::Stdio;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -385,32 +384,75 @@ async fn run_prompt(
     {
         prompt = format!("{text}\n\n{prompt}");
     }
-    #[cfg(unix)]
-    let (mut child, master) = {
-        let mut cmd = cmux_process::Command::new(&options.command[0]);
-        cmd.args(&options.command[1..])
-            .current_dir(cwd)
-            .env("NO_COLOR", "1")
-            .stderr(cmux_process::Stdio::piped());
-        if options.prompt_arg {
-            cmd.arg(&prompt).stdin(cmux_process::Stdio::null());
-        } else {
-            cmd.stdin(cmux_process::Stdio::piped());
+    type BoxWrite = Box<dyn tokio::io::AsyncWrite + Unpin + Send>;
+    type BoxRead = Box<dyn tokio::io::AsyncRead + Unpin + Send>;
+    enum PromptChild {
+        #[cfg(unix)]
+        Cmux(crate::async_spawn::AsyncChild),
+        Tokio(tokio::process::Child),
+    }
+    impl PromptChild {
+        fn take_stdin(&mut self) -> Option<BoxWrite> {
+            match self {
+                #[cfg(unix)]
+                Self::Cmux(c) => c.stdin.take().map(|s| Box::new(s) as BoxWrite),
+                Self::Tokio(c) => c.stdin.take().map(|s| Box::new(s) as BoxWrite),
+            }
         }
-        let tty = if options.tty {
-            Some(attach_tty_cmux(&mut cmd).map_err(|e| format!("opening a terminal: {e}"))?)
-        } else {
-            cmd.stdout(cmux_process::Stdio::piped());
-            None
-        };
-        let child = crate::async_spawn::AsyncChild::spawn(&mut cmd, true, "cli-agent")
-            .map_err(|e| format!("starting {}: {e}", options.command[0]))?;
-        // Drop the parent's copy of the slave fd now that the child has opened it.
-        let master = tty.map(|(master, _slave)| master);
-        (child, master)
-    };
-    #[cfg(not(unix))]
-    let (mut child, master) = {
+        fn take_stdout(&mut self) -> Option<BoxRead> {
+            match self {
+                #[cfg(unix)]
+                Self::Cmux(c) => c.stdout.take().map(|s| Box::new(s) as BoxRead),
+                Self::Tokio(c) => c.stdout.take().map(|s| Box::new(s) as BoxRead),
+            }
+        }
+        fn take_stderr(&mut self) -> Option<BoxRead> {
+            match self {
+                #[cfg(unix)]
+                Self::Cmux(c) => c.stderr.take().map(|s| Box::new(s) as BoxRead),
+                Self::Tokio(c) => c.stderr.take().map(|s| Box::new(s) as BoxRead),
+            }
+        }
+        async fn kill(&mut self) -> std::io::Result<()> {
+            match self {
+                #[cfg(unix)]
+                Self::Cmux(c) => c.kill().await,
+                Self::Tokio(c) => c.kill().await,
+            }
+        }
+        async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+            match self {
+                #[cfg(unix)]
+                Self::Cmux(c) => c.wait().await,
+                Self::Tokio(c) => c.wait().await,
+            }
+        }
+    }
+
+    // Non-TTY Unix runs use `cmux_process::Command` (zero-fork `posix_spawn` on macOS).
+    // `--tty` needs `setsid()` + `ioctl(1, TIOCSCTTY, 0)` so non-shell binaries can open
+    // `/dev/tty` on macOS XNU (`POSIX_SPAWN_SETSID` + `addopen(1, slave)` leaves `tty=??`).
+    let (mut child, master) = if cfg!(unix) && !options.tty {
+        #[cfg(unix)]
+        {
+            let mut cmd = cmux_process::Command::new(&options.command[0]);
+            cmd.args(&options.command[1..])
+                .current_dir(cwd)
+                .env("NO_COLOR", "1")
+                .stdout(cmux_process::Stdio::piped())
+                .stderr(cmux_process::Stdio::piped());
+            if options.prompt_arg {
+                cmd.arg(&prompt).stdin(cmux_process::Stdio::null());
+            } else {
+                cmd.stdin(cmux_process::Stdio::piped());
+            }
+            let child = crate::async_spawn::AsyncChild::spawn(&mut cmd, true, "cli-agent")
+                .map_err(|e| format!("starting {}: {e}", options.command[0]))?;
+            (PromptChild::Cmux(child), None)
+        }
+        #[cfg(not(unix))]
+        unreachable!()
+    } else {
         let mut cmd = tokio::process::Command::new(&options.command[0]);
         cmd.args(&options.command[1..])
             .current_dir(cwd)
@@ -429,10 +471,11 @@ async fn run_prompt(
             None
         };
         let child = cmd.spawn().map_err(|e| format!("starting {}: {e}", options.command[0]))?;
+        // The terminal's other end now lives only in the child: its exit ends the reads.
         drop(cmd);
-        (child, master)
+        (PromptChild::Tokio(child), master)
     };
-    if let Some(mut stdin) = child.stdin.take() {
+    if let Some(mut stdin) = child.take_stdin() {
         // A line-reading program (unii) ignores input without a final newline.
         let mut text = prompt.clone();
         if !text.ends_with('\n') {
@@ -443,7 +486,7 @@ async fn run_prompt(
             let _ = stdin.shutdown().await;
         });
     }
-    let mut stderr = child.stderr.take();
+    let mut stderr = child.take_stderr();
     let stderr_tail = tokio::spawn(async move {
         let mut buf = Vec::new();
         if let Some(e) = stderr.as_mut() {
@@ -471,7 +514,7 @@ async fn run_prompt(
     let mut lines = match master {
         Some(master) => read_lines(master),
         None => {
-            let stdout = child.stdout.take().expect("piped stdout");
+            let stdout = child.take_stdout().expect("piped stdout");
             let (line_tx, line_rx) = mpsc::unbounded_channel();
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stdout).lines();
@@ -565,21 +608,16 @@ const TTY_DRAIN: std::time::Duration = std::time::Duration::from_secs(2);
 /// `cmux_pty::TERMINAL_IDENTITY`: changing what the program sees would
 /// change the text this parses.
 #[cfg(unix)]
-fn attach_tty_cmux(
-    cmd: &mut cmux_process::Command,
-) -> std::io::Result<(std::fs::File, std::os::fd::OwnedFd)> {
-    use std::ffi::CStr;
-    use std::os::fd::{FromRawFd, OwnedFd};
-    use std::os::unix::ffi::OsStrExt;
+fn attach_tty(cmd: &mut tokio::process::Command) -> std::io::Result<std::fs::File> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     let (mut master, mut slave) = (-1, -1);
-    let mut name = [0 as libc::c_char; 256];
     let mut size = libc::winsize { ws_row: 50, ws_col: 160, ws_xpixel: 0, ws_ypixel: 0 };
-    // SAFETY: openpty writes two descriptors and NUL-terminates the slave path in `name`.
+    // SAFETY: openpty writes two descriptors it opened; they are owned below.
     let rc = unsafe {
         libc::openpty(
             &mut master,
             &mut slave,
-            name.as_mut_ptr(),
+            std::ptr::null_mut(),
             std::ptr::null_mut(),
             // A raw pointer: macOS takes `*mut winsize`, Linux `*const`.
             std::ptr::addr_of_mut!(size),
@@ -590,20 +628,23 @@ fn attach_tty_cmux(
     }
     // SAFETY: both descriptors are open and nothing else owns them.
     let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-    // Mark both ends close-on-exec immediately so concurrent spawns (especially on non-Apple Unix)
-    // cannot leak the PTY master/slave descriptors.
-    for fd in [std::os::fd::AsRawFd::as_raw_fd(&master), std::os::fd::AsRawFd::as_raw_fd(&slave)] {
-        // SAFETY: F_SETFD on freshly created descriptors owned here.
-        if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
+    // SAFETY: mark PTY master close-on-exec immediately so concurrent spawns never inherit it.
+    if unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+        return Err(std::io::Error::last_os_error());
     }
-    // SAFETY: `openpty` NUL-terminated `name` on success.
-    let slave_path = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(
-        unsafe { CStr::from_ptr(name.as_ptr()) }.to_bytes(),
-    ));
-    cmd.new_session().open_stdout_path(&slave_path);
-    Ok((std::fs::File::from(master), slave))
+    cmd.stdout(Stdio::from(slave));
+    // SAFETY: setsid and ioctl are async-signal-safe. The child makes its
+    // stdout (the terminal) its controlling terminal, so a program that
+    // opens /dev/tty writes to it.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() < 0 || libc::ioctl(1, libc::TIOCSCTTY as _, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok(std::fs::File::from(master))
 }
 
 #[cfg(not(unix))]

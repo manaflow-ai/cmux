@@ -89,3 +89,70 @@ fn nice_floor_and_clear_darwin_bg_spawn_suspended_and_resume() {
     let got: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
     assert_eq!(got, target);
 }
+
+/// Puts a helper child into **external** `PRIO_DARWIN_BG` (`TASK_POLICY_EXTERNAL`) from this test
+/// process and verifies that a grandchild spawned by that helper without `.clear_darwin_bg()`
+/// inherits background priority (`pri <= 4`), while one spawned with `.clear_darwin_bg()` starts
+/// at normal priority (`pri > 4`).
+#[test]
+fn clear_darwin_bg_clears_inherited_external_darwin_bg() {
+    use crate::Stdio;
+    use std::io::{BufRead, BufReader, Write};
+
+    const ROLE_ENV: &str = "CMUX_PROCESS_TEST_DARWIN_BG_ROLE";
+    if std::env::var(ROLE_ENV).as_deref() == Ok("parent") {
+        let mut stdout = std::io::stdout().lock();
+        writeln!(stdout, "READY").unwrap();
+        stdout.flush().unwrap();
+        drop(stdout);
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).unwrap();
+
+        let read_pri = |clear_bg: bool| -> i32 {
+            let mut cmd = Command::new("/bin/sh");
+            cmd.args(["-c", "ps -o pri= -p $$"]);
+            if clear_bg {
+                cmd.clear_darwin_bg();
+            }
+            let out = cmd.output().unwrap();
+            assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+        };
+        let bg_pri = read_pri(false);
+        let normal_pri = read_pri(true);
+        assert!(bg_pri <= 4, "expected inherited external PRIO_DARWIN_BG pri <= 4, got {bg_pri}");
+        assert!(
+            normal_pri > 4,
+            "expected clear_darwin_bg() to restore normal pri > 4, got {normal_pri}"
+        );
+        return;
+    }
+
+    let exe = std::env::current_exe().unwrap();
+    let mut helper = Command::new(exe);
+    helper
+        .args([
+            "--exact",
+            "spawn_apple::daemon_spawn::clear_darwin_bg_clears_inherited_external_darwin_bg",
+            "--nocapture",
+        ])
+        .env(ROLE_ENV, "parent")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = helper.spawn().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut ready = String::new();
+    reader.read_line(&mut ready).unwrap();
+    assert_eq!(ready.trim(), "READY", "helper did not report ready");
+    // SAFETY: put our unreaped child process into external PRIO_DARWIN_BG (`TASK_POLICY_EXTERNAL`).
+    let rc = unsafe {
+        libc::setpriority(libc::PRIO_DARWIN_PROCESS, child.id() as libc::id_t, libc::PRIO_DARWIN_BG)
+    };
+    assert_eq!(rc, 0, "setpriority(PRIO_DARWIN_BG) failed: {}", std::io::Error::last_os_error());
+    child.stdin.as_mut().unwrap().write_all(b"GO\n").unwrap();
+    let mut stderr = String::new();
+    child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+    let status = child.wait().unwrap();
+    assert!(status.success(), "helper failed ({status}): {stderr}");
+}

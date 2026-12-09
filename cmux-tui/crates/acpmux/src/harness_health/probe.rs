@@ -154,6 +154,7 @@ fn end_group(child: &mut cmux_process::Child) {
         unsafe { libc::killpg(pid, libc::SIGKILL) };
     }
     let _ = child.kill();
+    // bounded: SIGKILL was sent immediately above; child exits synchronously.
     let _ = child.wait();
 }
 
@@ -161,6 +162,7 @@ fn end_group(child: &mut cmux_process::Child) {
 #[cfg(not(unix))]
 fn end_group(child: &mut std::process::Child) {
     let _ = child.kill();
+    // bounded: SIGKILL was sent immediately above; child exits synchronously.
     let _ = child.wait();
 }
 
