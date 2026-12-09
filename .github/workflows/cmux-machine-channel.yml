@@ -69,6 +69,13 @@ on:
     branches: [feat-cmux-next]
     paths-ignore:
       - "cmux-tui/docs/**"
+  workflow_dispatch:
+    inputs:
+      build:
+        description: "Build the current feat-cmux-next tip"
+        required: false
+        default: ""
+        type: string
   # pr-router.yml's caller job (scripts/ci/pr_router.json): a full-tier pull request head, built and never pointed.
   # The router's route job answers the plan (scripts/ci/cmux-machine-channel-pr-plan.sh) and passes it here, so
   # the plan job takes no runner on a pull request; with no answer (build empty) the plan job runs it instead.
