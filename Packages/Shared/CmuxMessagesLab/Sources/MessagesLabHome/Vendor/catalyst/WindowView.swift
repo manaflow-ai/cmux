@@ -520,8 +520,13 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         guard on != holdsShortRowsTop else { return }
         holdsShortRowsTop = on
         guard !on, topAlignsShortRows, heldRowsTop != rowsTopInset else { return }
+        placeShortRows { heldRowsTop = rowsTopInset }
+    }
+    /// cmux: the short rows' anchor changed (`change` sets it): the rows take their new place at once, with no
+    /// motion, and a scrolled list keeps its first visible row.
+    private func placeShortRows(_ change: () -> Void) {
         let anchor = visibleAnchor()
-        heldRowsTop = rowsTopInset
+        change()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layout.bottomPad = bounds.height - anchorY
@@ -537,17 +542,10 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
     /// cmux: sets ``topAlignsShortRows``; the rows take their new place at once.
     func setTopAlignsShortRows(_ on: Bool) {
         guard on != topAlignsShortRows else { return }
-        let anchor = visibleAnchor()
-        topAlignsShortRows = on
-        heldRowsTop = on ? rowsTopInset : 0
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layout.bottomPad = bounds.height - anchorY
-        _ = layout.rebaseIfNeeded()
-        layout.invalidateLayout()
-        restore(anchor)
-        updateThumb()
-        CATransaction.commit()
+        placeShortRows {
+            topAlignsShortRows = on
+            heldRowsTop = on ? rowsTopInset : 0
+        }
     }
     /// cmux: room kept clear under the newest row (Home's toasts over the chat, PaneHost.extraRowsBottom): the
     /// rows' anchor rises by it. 0: none (Messages).
@@ -602,7 +600,12 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
     /// cmux: the oldest row's top at rest, from the window's top. Messages: 8 pt under its 80 pt
     /// header. A Home pane with no header puts the rows near the top (HeaderGlass.swift `useBareTop`).
     var rowsTopInset: CGFloat = Fixture.headerHeight + 8 {
-        didSet { if topAlignsShortRows { heldRowsTop = holdsShortRowsTop ? max(heldRowsTop, rowsTopInset) : rowsTopInset } }
+        didSet {
+            guard topAlignsShortRows else { return }
+            let top = holdsShortRowsTop ? max(heldRowsTop, rowsTopInset) : rowsTopInset
+            // At once: the host's layout pass that follows places rows only when the pane's size changed.
+            if top != heldRowsTop { placeShortRows { heldRowsTop = top } }
+        }
     }
     /// cmux: the top of the transcript's visible area (Messages: its header's bottom, 80 pt).
     var visibleTop: CGFloat { rowsTopInset - 8 }
