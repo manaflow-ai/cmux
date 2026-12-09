@@ -832,6 +832,23 @@ class UnstartedRunTests(unittest.TestCase):
         jobs = [live_job("publish_done"), live_job("queued_deltas")]
         self.assertFalse(watch.run_is_building(live_run(), jobs, NOW))
 
+    def test_the_finish_tail_never_blocks_the_next_installable_build(self):
+        finish = self.live(
+            run_minutes_ago=1,
+            status="in_progress",
+            event="workflow_dispatch",
+            display_title="Finish a published nightly-next build (release, deltas, notes, PR comments)",
+        )
+        advisory = live_job("mac_build_done", name="publish-release-notes", status="in_progress",
+                            conclusion=None, completed_at=None)
+        self.assertFalse(watch.run_is_building(finish, [advisory], NOW))
+        gh, answer = self.guard([finish], [advisory])
+        self.assertEqual(answer, f"dispatched nightly-next-tick.yml for {self.TIP}")
+        self.assertEqual(len(gh.dispatched), 1)
+
+        push = dict(finish, event="push")
+        self.assertTrue(watch.run_is_building(push, [advisory], NOW))
+
     def test_a_tip_older_than_twenty_minutes_is_built_however_fresh_the_feed(self):
         """A feed published a minute ago may carry a commit from long before the tip."""
         gh = self.Gh(self, [], [])
