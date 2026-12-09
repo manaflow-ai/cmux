@@ -1018,7 +1018,7 @@ class PathRoutingStructure(unittest.TestCase):
         self.assertNotIn("same-tree-cmux-tui", swift["needs"])
         # Only `path`, which names where the tree would be and never fetches or waits (#26809's broad pass
         # reads it once so every shard sees the same tree), and a `fetch` that looks once and never waits
-        # (CMUX_TUI_TREE_WAIT_SECONDS=0 in the same step: the CloudBringBack cases, 2026-12-02).
+        # (CMUX_TUI_TREE_WAIT_SECONDS=0 in the same step; the CloudBringBack cases did, until #76577).
         for step in swift["steps"]:
             run = step.get("run", "")
             calls = re.findall(r"pin-cmux-tui\.sh(?:[ \t]+(\S+))?", run)
@@ -1039,8 +1039,6 @@ class PathRoutingStructure(unittest.TestCase):
         self.assertIn("SWIFT_PRIORITY_FILTER", script)
         self.assertIn("--skip", script)
         self.assertIn("priority", script.lower())
-        cloud = next(step for step in swift["steps"] if step.get("name") == "Run CloudBringBack cases in fresh processes")
-        self.assertNotIn("!contains(env.SWIFT_PRIORITY_FILTER, 'CloudBringBackTests')", cloud["if"])
 
     def test_generated_files_are_checked_outside_the_package_tests(self):
         """a925bd9 went red when PRs that skipped swift test landed a stale export."""
