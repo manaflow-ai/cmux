@@ -1082,7 +1082,8 @@ export class HarnessSwitch {
         isEffortOption({ id: pick.configId }) &&
         pick.value !== ULTRACODE &&
         offered?.find((option) => option.id === ULTRACODE)?.currentValue === "on";
-      const switchId = pick.value === ULTRACODE && offered?.some((option) => option.id === ULTRACODE) ? ULTRACODE : undefined;
+      const switchId =
+        pick.value === ULTRACODE && offered?.some((option) => option.id === ULTRACODE) ? ULTRACODE : undefined;
       const drawn = switchId ? { configId: ULTRACODE, value: "on" } : pick;
       const current = offered?.find((option) => option.id === drawn.configId)?.currentValue ?? undefined;
       if (!switchesModel && !ultracodeWasOn && current === drawn.value) continue;

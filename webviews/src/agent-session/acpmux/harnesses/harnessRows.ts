@@ -129,18 +129,18 @@ export function harnessRows(
       const status: HarnessStatus = verdict
         ? verdictStatus(verdict, entry.unavailable)
         : !entry.installed
-        ? checking
-          ? "checking"
-          : "notInstalled"
-        : !checked
-          ? "checking"
-          : needsLogin(checked.auth)
-            ? "signIn"
-            : // Ready only on evidence of a sign-in: an answer without one (no `auth`, unknown, or a
-              // state this page does not know) is not ready, and the row offers its fix instead.
-              checked.auth !== "signedIn" || entry.unavailable
-              ? "unavailable"
-              : "ready";
+          ? checking
+            ? "checking"
+            : "notInstalled"
+          : !checked
+            ? "checking"
+            : needsLogin(checked.auth)
+              ? "signIn"
+              : // Ready only on evidence of a sign-in: an answer without one (no `auth`, unknown, or a
+                // state this page does not know) is not ready, and the row offers its fix instead.
+                checked.auth !== "signedIn" || entry.unavailable
+                ? "unavailable"
+                : "ready";
       return {
         harness,
         name: entry.name,
