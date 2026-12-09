@@ -58,16 +58,6 @@ pub(crate) fn agents_no_new_privs(flag: &std::path::Path) -> bool {
     }
 }
 
-/// prctl(PR_SET_NO_NEW_PRIVS): async-signal-safe, for a `pre_exec`.
-#[cfg(target_os = "linux")]
-pub(crate) fn set_no_new_privs() -> std::io::Result<()> {
-    // SAFETY: prctl with integer arguments touches no Rust state.
-    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
-}
-
 /// Start a host for `spec` and return its record once the harness runs.
 ///
 /// The start has no time budget (P-AUSTIN B10). It ends on a signal from the
@@ -92,7 +82,7 @@ pub async fn spawn_with_fds(
 ) -> Result<HostRecord> {
     // The build-session kill switch: no host and no harness (cx-9ettq).
     crate::launch_policy::refuse_if_disabled()?;
-    let mut cmd = tokio::process::Command::new(launcher.program());
+    let mut cmd = cmux_process::Command::new(launcher.program());
     cmd.arg0(&launcher.exe)
         .args(&launcher.prefix)
         .arg(HOST_ARG)
@@ -101,10 +91,10 @@ pub async fn spawn_with_fds(
         // child environment arrives over the private bootstrap pipe.
         .env_clear()
         .envs(crate::agent::host_environment())
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(false);
+        .stdin(cmux_process::Stdio::piped())
+        .stdout(cmux_process::Stdio::piped())
+        .stderr(cmux_process::Stdio::null())
+        .new_session();
     // Debug builds only: the hello-stall test seam (`host.rs`) names a folder
     // of marker files and carries no authority; release builds have no seam.
     #[cfg(debug_assertions)]
@@ -124,50 +114,21 @@ pub async fn spawn_with_fds(
     if let Some(pid) = std::env::var_os(crate::owner_exit::TEST_OWNER_PID_ENV) {
         cmd.env(crate::owner_exit::TEST_OWNER_PID_ENV, pid);
     }
-    // Above every target number first, so no dup2 below overwrites a source not moved yet.
-    let high: Vec<std::os::fd::OwnedFd> = fds
-        .iter()
-        .map(|fd| {
-            // SAFETY: fcntl F_DUPFD_CLOEXEC on a descriptor the caller holds open.
-            let raw = unsafe { libc::fcntl(*fd, libc::F_DUPFD_CLOEXEC, 64) };
-            if raw < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            // SAFETY: a new descriptor owned here.
-            Ok(unsafe { <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(raw) })
-        })
-        .collect::<std::io::Result<_>>()
-        .context("dup the inherited descriptors")?;
-    let inherit: Vec<std::os::fd::RawFd> =
-        high.iter().map(std::os::fd::AsRawFd::as_raw_fd).collect();
-    let no_new_privs = agents_no_new_privs(std::path::Path::new(AGENTS_NO_NEW_PRIVS_FLAG));
-    // SAFETY: setsid and dup2 are async-signal-safe and touch no Rust state. The host
-    // leads its own session so it outlives the controller and its group.
-    unsafe {
-        cmd.pre_exec(move || {
-            if libc::setsid() < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            for (i, fd) in inherit.iter().enumerate() {
-                // dup2 leaves the copy open across exec.
-                if libc::dup2(*fd, 3 + i as libc::c_int) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-            }
-            #[cfg(target_os = "linux")]
-            if no_new_privs {
-                set_no_new_privs()?;
-            }
-            #[cfg(not(target_os = "linux"))]
-            let _ = no_new_privs;
-            Ok(())
-        });
+    for (i, &fd) in fds.iter().enumerate() {
+        // SAFETY: caller holds `fd` open for the duration of `spawn_with_fds`; `inherit_fd`
+        // duplicates it into an owned copy before returning.
+        let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
+        cmd.inherit_fd(borrowed, 3 + i as libc::c_int).context("dup the inherited descriptors")?;
     }
-    let child = cmd
-        .spawn()
-        .map_err(|e| crate::agent::spawn_error(&format!("start {}", launcher.exe.display()), e))?;
-    // The child has its copies.
-    drop(high);
+    if agents_no_new_privs(std::path::Path::new(AGENTS_NO_NEW_PRIVS_FLAG)) {
+        cmd.no_new_privs();
+    }
+    let child = crate::async_spawn::AsyncChild::spawn(
+        &mut cmd,
+        false,
+        "agent host outlives bootstrap handle",
+    )
+    .map_err(|e| crate::agent::spawn_error(&format!("start {}", launcher.exe.display()), e))?;
     // Until it answers, the host is ended with this start: a caller that
     // stops waiting leaves no host behind.
     let mut host = Bootstrapping::new(child)?;
@@ -222,14 +183,14 @@ pub async fn spawn(_launcher: &HostLauncher, _spec: &SpawnSpec) -> Result<HostRe
 /// its start given up and runs on; tokio reaps it in the background.
 #[cfg(unix)]
 struct Bootstrapping {
-    child: Option<tokio::process::Child>,
-    stdin: tokio::process::ChildStdin,
-    stdout: tokio::process::ChildStdout,
+    child: Option<crate::async_spawn::AsyncChild>,
+    stdin: tokio::net::unix::pipe::Sender,
+    stdout: tokio::net::unix::pipe::Receiver,
 }
 
 #[cfg(unix)]
 impl Bootstrapping {
-    fn new(mut child: tokio::process::Child) -> Result<Self> {
+    fn new(mut child: crate::async_spawn::AsyncChild) -> Result<Self> {
         let pipes = child.stdin.take().zip(child.stdout.take());
         let Some((stdin, stdout)) = pipes else {
             let _ = child.start_kill();
@@ -239,10 +200,12 @@ impl Bootstrapping {
     }
 
     fn pid(&self) -> Option<u32> {
-        self.child.as_ref().and_then(tokio::process::Child::id)
+        self.child.as_ref().and_then(crate::async_spawn::AsyncChild::id)
     }
 
-    fn pipes(&mut self) -> (&mut tokio::process::ChildStdin, &mut tokio::process::ChildStdout) {
+    fn pipes(
+        &mut self,
+    ) -> (&mut tokio::net::unix::pipe::Sender, &mut tokio::net::unix::pipe::Receiver) {
         (&mut self.stdin, &mut self.stdout)
     }
 
@@ -255,7 +218,7 @@ impl Bootstrapping {
     }
 
     /// The host answered: it is no longer ended with this start.
-    fn answered(mut self) -> Option<tokio::process::Child> {
+    fn answered(mut self) -> Option<crate::async_spawn::AsyncChild> {
         self.child.take()
     }
 }
