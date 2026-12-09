@@ -108,7 +108,7 @@ jobs:
           - agent: codex
             model: stub
             crons: ["7,22,37,52 * * * *"]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     # The cmux-tui build (warm from the rust cache) comes before the journey's own 25 minutes.
     timeout-minutes: 75
     environment: cmux-next-cloud-journey
@@ -266,6 +266,12 @@ jobs:
           # `v0-rust-journey-...` entry that nothing read (feat-cmux-next tests/test_ci_no_run_scoped_cache_keys.py).
           shared-key: journey-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           add-rust-environment-hash-key: false
+      - name: Free cmux-tui target disk before build
+        if: env.SELECTED == 'true'
+        continue-on-error: true
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target
+        run: python3 scripts/ci/cargo-disk-room.py
       - name: Build the shipped Linux cmux-tui
         id: build-cmux-tui
         if: env.SELECTED == 'true'
@@ -278,6 +284,7 @@ jobs:
           CMUX_TUI_BUILD_COMMIT: ${{ steps.journey-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
+          CARGO_INCREMENTAL: "0"
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
         run: |
@@ -510,7 +517,7 @@ jobs:
   # the production API or checks out a PR head.
   preclaim:
     if: github.repository_owner == 'manaflow-ai' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next') && inputs.preclaim
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 60
     environment: cmux-next-vm-image-dev
     permissions:
@@ -537,6 +544,10 @@ jobs:
           use-cache: false
       - name: Restore the Zig global cache
         uses: ./.github/actions/zig-global-cache
+      - name: Free cmux-tui target disk before build
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target
+        run: python3 scripts/ci/cargo-disk-room.py
       - name: Build the shipped Linux cmux-tui
         id: build-cmux-tui
         working-directory: cmux-tui
@@ -544,6 +555,7 @@ jobs:
           CMUX_TUI_BUILD_COMMIT: ${{ steps.preclaim-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
+          CARGO_INCREMENTAL: "0"
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
         run: |

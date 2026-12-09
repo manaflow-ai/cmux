@@ -1394,8 +1394,19 @@ jobs:
       - name: Run the contributor static preflight
         # The recipe is read-only and each check owns its temporary state, so
         # bounded overlap cuts the Linux gate's wall time without changing
-        # which checks run. Keep verify-local's local default serial.
-        run: python3 scripts/verify-local.py --jobs 4
+        # which selected checks run. On a pull request (or a push with a
+        # usable predecessor), select checks by their declared inputs; unknown
+        # paths still fall back to the full recipe inside verify-local.py.
+        # Manual dispatches and shallow checkouts keep the old full-recipe
+        # behavior when no comparison commit is available.
+        env:
+          STATIC_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
+        run: |
+          if [ -n "$STATIC_BASE" ] && git cat-file -e "$STATIC_BASE^{commit}" 2>/dev/null; then
+            python3 scripts/verify-local.py --affected "$STATIC_BASE" --jobs 4
+          else
+            python3 scripts/verify-local.py --all --jobs 4
+          fi
 
       - name: Check agent hook docs against the catalog
         run: python3 scripts/check-agent-hook-docs.py

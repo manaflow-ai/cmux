@@ -119,7 +119,7 @@ jobs:
             npm_target: darwin-x64
             executable: coderouter
             maturin_container: "off"
-          - runner: cmux-gcp-secret-jit-x64
+          - runner: cmux-need-secret
             rust_target: x86_64-unknown-linux-gnu
             npm_target: linux-x64
             executable: coderouter

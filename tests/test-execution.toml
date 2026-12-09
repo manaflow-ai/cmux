@@ -2731,3 +2731,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_apt_ensure.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cla_guard_lander_successor.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_no_provider_named_runs_on.py"
+lane = "linux-guard"

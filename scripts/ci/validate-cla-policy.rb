@@ -92,6 +92,19 @@ CLA_ACTION_RUNNER_SUCCESSOR_PINS = [
     317432cd2145726daadec61cd3a6d84674197374ac92bf66ba09c8f6761853cc
     6ef80bb2ccae3cc83aef8dc345ae7a5774ea2b81e4c941397ceaba244508e391
   ].freeze,
+  # The lander-bot allowlist successor of the fork-head-mint cla.yml
+  # (2026-12-08, cmux#77429 at 4ed3bcf9be, on cmux#77419's bytes): the same
+  # action, steps, comments, runner guard and runs-on; the only change is
+  # allowlist-ids gaining 358218193, cmux-agents-lander[bot], so the
+  # merge-main-into-head commits the land queue and GitHub's update-branch make
+  # stop failing CLA. Moving main to these bytes still needs a trusted
+  # exact-head review. Listed before the owned one-job pin so the transition
+  # matrix keeps reading the last two entries.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    187d3203758bb8d2ee1e7c80fc1181eba29d405220b9c2c016278e3b3dfa4296
+    ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
+  ].freeze,
   # The owned one-job successor of the variable-free gate cla.yml
   # (2026-12-04: GCP CI is at zero, so cmux-gcp-gate-jit-x64 has no one-job VM
   # left; owned elastic one-job runners (<box>-el-<n>) took the label and the
@@ -373,11 +386,11 @@ CLA_SIGNATURES_PATH_PATTERN = %r{\Asignatures/version[0-9]+(?:\.[0-9]+)?/cla\.js
 # (the #13871 guard); any other bytes, earlier ones included, need a trusted
 # review. tests/test_cla_guard_metadata_routing.py keeps this equal to the
 # workflow's digest.
-EXPECTED_GUARD_WORKFLOW_DIGEST = "cf76988e8189c87443815d582bc00dea25f469e3b43864a825d38840ae80b261"
+EXPECTED_GUARD_WORKFLOW_DIGEST = "e6a3d555b4fafca58f7a20d592d9a67c96a29a0497eb6f36e4e293a53d412ad4"
 # The guard workflow remains pinned to its reviewed immutable bytes. The CLA
 # policy itself is validated structurally, then authorized by an exact-head
 # trusted review.
-EXPECTED_GUARD_SCRIPT_DIGEST = "abf4af49acd6545be211787a82cc5cbbcfef6e829bedc5e6522214b6b31a5723"
+EXPECTED_GUARD_SCRIPT_DIGEST = "cdac16d07dd772429b4d084bbe1ea3aace1b1767bb3db29587265418463bebbb"
 # Migration marker for the base v2 guard validator. That validator requires
 # the literal EXPECTED_WORKFLOW_DIGEST while it checks this candidate. The v3
 # validator does not use this inert marker for policy authorization.
@@ -4193,11 +4206,15 @@ begin
 rescue APIReadError => error
   warn "::error::#{error.message}"
   exit 1
-rescue PolicyError
+rescue PolicyError => error
   # Candidate-controlled API, YAML, and shell diagnostics must not be copied
   # into a public check annotation. Keep the check deterministic and generic;
   # maintainers can reproduce the exact revision locally from the PR URL.
   warn "::error::CLA policy validation rejected the proposed policy"
+  # Only the guard's own fixed rule text is printed. Under frozen_string_literal
+  # a literal message is frozen and an interpolated one (which can carry
+  # candidate-controlled bytes) is not, so those stay out of the annotation.
+  warn "::error::Rejected by rule: #{error.message}" if error.message.frozen?
   exit 1
 rescue StandardError
   warn "::error::CLA policy validation could not complete"

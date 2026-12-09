@@ -36,6 +36,8 @@ EXEMPT = {
     "nightly.yml:pick-classic-sign-runner": NIGHTLY_MAIN,
     "nightly.yml:prepare-nightly-variant": NIGHTLY_MAIN,
     "nightly.yml:publish-nightly": NIGHTLY_MAIN,
+    "nightly.yml:build-nightly-app": NIGHTLY_MAIN + ("; github.token reads only the free /rate_limit "
+                                                    "(gh_budget_wait --reserve) before the second attestation"),
     "nightly.yml:verify-signed-nightly": NIGHTLY_MAIN + "; its artifact waits poll every 10 s to a 5100 s deadline",
     "storage-maintenance.yml:r2-binaries": "job route permits only the daily 07:53 schedule or manual dispatch; not hourly",
     "storage-maintenance.yml:pr-media": "job route permits only the Monday 06:41 schedule or manual dispatch; not hourly",

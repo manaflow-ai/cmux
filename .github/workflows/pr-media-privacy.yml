@@ -84,7 +84,7 @@ jobs:
     if: ${{ needs.check.outputs.changed == 'true' }}
     # Reads PR_MEDIA_PRIVATE_TERMS, so it runs on a one-job ephemeral Linux VM (the trusted selector), never the
     # persistent pool (tests/test_ci_fork_runner_routing.py secret-runner rule).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 20
     permissions:
       contents: write
@@ -159,8 +159,10 @@ jobs:
           # the gate's own removal commit when that sits right on the scanned tip.
           git push --force origin "$MARKER:refs/pr-media-privacy/scanned"
 
+      # Keep scanner findings visible in the run summary; fail only when content remains or was unreadable.
+      # Keep scanner findings visible in the run summary; fail only when content remains or was unreadable.
       - name: Fail when private names were found
-        if: ${{ steps.scan.outputs.status != '0' }}
+        if: ${{ steps.scan.outputs.blocking == 'true' }}
         run: |
-          echo "::error title=pr-media privacy::Private names were found on pr-media, or a file could not be read; see the annotations and the job summary."
+          echo "::error title=pr-media privacy::Private names remain on pr-media, or a file could not be read; see the annotations and the job summary."
           exit 1
