@@ -129,6 +129,15 @@ extension TerminalAttachment {
             guard scoped(fast.surface.map(SurfaceID.init(rawValue:))) else { return nil }
             return DecodedAttachLine(event: .output(data, colors: nil), generation: fast.generation)
         }
+        // An `attach-frames-v1` OUTPUT frame: the payload is the PTY bytes as they are.
+        if name == LineTransport.outputFrameEvent {
+            guard let frame = AttachOutputFrame(message: line) else {
+                let count = undecodableLines.add(1, ordering: .relaxed).newValue
+                decodeLogger.error("attach frame failed to decode (\(count) so far)")
+                return nil
+            }
+            return DecodedAttachLine(event: .output(frame.payload, colors: nil), frameOffset: frame.offset)
+        }
         let decoder = WireCoding.decoder()
         do {
             switch name {
@@ -183,10 +192,13 @@ extension TerminalAttachment {
                 let scope = try decoder.decode(SurfaceScoped.self, from: line)
                 guard scoped(scope.surface) else { return nil }
                 return DecodedAttachLine(event: .closed(.overflow))
-            // "digest" (idle drift check): comparing it needs the view to
-            // encode its own READY (plans/cmux-next/ghostty-next.md section 2,
-            // "Drift repair"); until the view does, drift is repaired only by
-            // the next attach or grid snapshot. Not a view event.
+            case "digest":
+                // The idle drift check. Its `sha256` (of the host's READY encoding) cannot be compared: the view
+                // applies its own colors and cursor. Its `screen` (the policy-free screen digest) can; a host
+                // older than the screen digest sends none, and the line is then not a view event.
+                let digest = try decoder.decode(TerminalScreenDigest.Line.self, from: line)
+                guard scoped(digest.surface), let screen = digest.digest else { return nil }
+                return DecodedAttachLine(event: .digest(screen), generation: screen.generation)
             default:
                 return nil
             }

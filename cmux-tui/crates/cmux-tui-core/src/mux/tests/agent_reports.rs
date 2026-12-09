@@ -173,8 +173,7 @@ fn raw_and_resource_agent_reports_share_durable_order_across_restart() {
         serde_json::json!([hook["result"]["value"].clone()])
     );
 
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let registry = WorkspaceRegistry::open(&root, session).unwrap();
     let reopened = Mux::from_workspace_registry(
@@ -215,8 +214,7 @@ fn raw_and_resource_agent_reports_share_durable_order_across_restart() {
     );
     assert_eq!(reopened.resource_agent_projection_count_for_test().unwrap(), 1);
 
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -503,6 +501,47 @@ fn agent_session_id_follows_the_hook_session_on_the_agent_roster() {
     assert_eq!(snapshot_agents()[0]["extra"]["agent_session_id"], "claude-session-2");
 }
 
+/// A Claude hook from inside a subagent (or a `--agent` session) names the
+/// subagent's type in `agent_type`. The terminal still runs Claude: the
+/// roster and the relaunch record keep the hook's adapter as the harness, so
+/// a respawn after a crash or a reboot resumes `claude --resume <id>`
+/// instead of finding no harness called `general-purpose`.
+#[test]
+fn a_subagent_hook_keeps_the_adapter_as_the_terminal_harness() {
+    let mux = test_mux();
+    let surface = mux.new_workspace(None, None).unwrap();
+    let terminal_id = surface.terminal_public_id().cloned().unwrap();
+    let append = |event: &str, key: &str, native: Value| {
+        mux.append_journal_ingress(&claude_hook(&terminal_id, event, native), "test", key).unwrap();
+    };
+    let session = "0b8c7a1e-3d2f-4a6b-9c1d-2e3f4a5b6c7d";
+    append("SessionStart", "hook-1", serde_json::json!({"session_id":session}));
+    append("UserPromptSubmit", "hook-2", serde_json::json!({"session_id":session}));
+    append(
+        "PermissionRequest",
+        "hook-3",
+        serde_json::json!({
+            "session_id": session,
+            "agent_id": "a1b2c3",
+            "agent_type": "general-purpose",
+            "tool_name": "Bash",
+        }),
+    );
+    settled(&mux);
+
+    let agents = crate::resource_api::public_session_snapshot(&mux).unwrap()["agents"].clone();
+    assert_eq!(agents[0]["state"], "blocked", "the subagent hook was applied");
+    assert_eq!(agents[0]["extra"]["agent"], "claude");
+
+    let registry = mux.workspace_registry.lock().unwrap();
+    let host_terminal_id = registry.terminal_host_id(&terminal_id).unwrap().unwrap();
+    let record = registry
+        .terminal_relaunch_record(&host_terminal_id)
+        .unwrap()
+        .expect("the terminal has a relaunch record");
+    assert_eq!(record.agent, Some(("claude".to_string(), session.to_string())));
+}
+
 /// Detected, socket, and session-less hook agents publish no session id.
 #[test]
 fn agent_session_id_is_absent_without_a_hook_session() {
@@ -615,8 +654,7 @@ fn agent_session_id_survives_restart() {
     .unwrap();
     let before = crate::resource_api::public_session_snapshot(&mux).unwrap()["agents"].clone();
     assert_eq!(before[0]["extra"]["agent_session_id"], "claude-durable");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let registry = WorkspaceRegistry::open(&root, session).unwrap();
     let reopened = Mux::from_workspace_registry(
@@ -638,8 +676,7 @@ fn agent_session_id_survives_restart() {
     );
     assert_eq!(listed["result"], before);
 
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -697,7 +734,59 @@ fn a_checkpoint_keeps_no_last_reply_of_an_agent() {
     assert_eq!(agents[0]["extra"]["agent_session_id"], "claude-checkpoint");
     assert!(!captured.state.to_string().contains("CHECKPOINT_REPLY_SENTINEL"));
 
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// cmux#49392: a terminal whose only tab is not its runtime's own placement (its first tab
+/// closed after a reopen or projection gave it another; a restore does the same) still shows its
+/// agent there. A report through the runtime's surface, as the hook path makes, names the
+/// tab's surface and the terminal in `agent-changed`, as `list-agents` does, so the app finds
+/// the tab and draws the agent's mark instead of a bare terminal.
+#[test]
+fn agent_events_name_the_tab_a_reopened_terminal_shows_in() {
+    let mux = test_mux();
+    let first = mux.new_workspace(None, None).unwrap().id;
+    let pane = mux.with_state(|state| state.pane_of(first)).unwrap();
+    let terminal_id = mux.surface(first).unwrap().terminal_public_id().unwrap().clone();
+    mux.resource_project_terminal_selected(
+        crate::ResourceSelectors {
+            terminal: Some(terminal_id.to_string()),
+            ..Mux::ordinary_resource_selectors()
+        },
+        mux.resource_selectors_for_pane(Some(pane)).unwrap(),
+        1,
+        None,
+        None,
+        &WorkspaceMutation::daemon_local("agent-view-surface-test"),
+    )
+    .unwrap();
+    let view = mux.with_state(|state| state.panes[&pane].tabs[1]);
+    assert_ne!(view, first);
+    assert!(mux.close_surface(first).unwrap());
+    let content = ContentPublicId::Terminal(terminal_id.clone());
+    assert_eq!(mux.with_state(|state| state.placements_of_content(&content).to_vec()), [view]);
+    // The precondition of the bug: the runtime's surface is not the tab's.
+    let runtime = mux.resource_surface_for_terminal(&terminal_id).unwrap();
+    assert_ne!(runtime, view, "the terminal's runtime keeps its first surface id");
+
+    let events = mux.subscribe();
+    let record = mux
+        .report_agent(runtime, AgentState::Working, AgentSource::Socket, Some("s".into()))
+        .unwrap();
+    assert_eq!(record.surface, view);
+    let changed = events
+        .try_iter()
+        .find_map(|event| match event {
+            MuxEvent::AgentChanged { surface, terminal_id, .. } => Some((surface, terminal_id)),
+            _ => None,
+        })
+        .expect("the report announces the agent");
+    assert_eq!(changed.0, view, "agent-changed names the tab's surface");
+    assert_eq!(changed.1.as_deref(), Some(terminal_id.as_str()));
+    // The roster's owner folds the report's echo after the report answered.
+    assert!(mux.settle_agent_roster_for_test(), "the agent roster's owner settles");
+    let listed = mux.list_agents(None, None);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].surface, view, "list-agents and agent-changed name one surface");
 }

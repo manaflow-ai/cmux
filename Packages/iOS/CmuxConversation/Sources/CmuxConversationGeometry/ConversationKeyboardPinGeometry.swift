@@ -27,6 +27,12 @@ public enum ConversationKeyboardPinGeometry {
     /// line's 4 pt, the docked drop, and the field's 4 pt inset in the composer.
     public static let dockedFieldGap: CGFloat = 4 - dockedDrop + 4
 
+    /// How far the field's bottom edge rests below the bottom safe-area edge with no keyboard:
+    /// the rest drop, less the base line's 4 pt and the field's 4 pt inset (Messages' 6 pt into
+    /// the home indicator's area). A host whose bottom safe area ends at a bar of its own (a tab
+    /// bar) adds it to that safe area to keep the field off the bar.
+    public static let restingFieldDrop: CGFloat = restDrop - 4 - 4
+
     /// The keyboard layout guide's dismiss padding for a field this tall.
     ///
     /// Messages sets the padding to its entry view's height (ChatKit,

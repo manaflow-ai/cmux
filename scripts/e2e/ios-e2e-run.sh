@@ -190,8 +190,32 @@ wait_mac_output() {
 ensure_terminal_keyboard() {
   if "$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null | grep -qF "Show Keyboard"; then
     "$AXE" tap --id terminal.inputAccessory.hideKeyboard --udid "$SIM_UDID"
-    sleep 1
+    wait_keyboard_up
   fi
+}
+
+# After the keyboard toggle: until the accessory no longer offers "Show Keyboard" (the keyboard is up), at most
+# 10 s. Best-effort: input_ready's typed self-check is the real gate.
+wait_keyboard_up() {
+  local deadline=$(( $(date +%s) + 10 ))
+  while (( $(date +%s) < deadline )); do
+    "$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null | grep -qF "Show Keyboard" || return 0
+    sleep 0.25
+  done
+  echo "warn: the keyboard did not come up within 10s of its toggle" >&2
+  return 0
+}
+
+# After a tap on the terminal surface: until it is first responder, which shows its input accessory bar
+# (the hide/show keyboard button). Best-effort: input_ready's typed self-check below retries the tap.
+wait_terminal_focus() {
+  local deadline=$(( $(date +%s) + 10 ))
+  while (( $(date +%s) < deadline )); do
+    "$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null | grep -qF "terminal.inputAccessory.hideKeyboard" && return 0
+    sleep 0.25
+  done
+  echo "warn: the terminal's input accessory bar never showed within 10s of the tap" >&2
+  return 0
 }
 
 # A preceding real-use workload can leave the phone on the workspace list.
@@ -199,12 +223,45 @@ ensure_terminal_keyboard() {
 # trying to attach terminal input. The row identifier is part of the app's
 # accessibility contract, so this does not depend on screen coordinates or on
 # whichever workspace happened to be selected by an earlier workload.
+# The first sign-in asks for notification permission (PushRegistration.start); the system alert covers
+# the app, and its rows are not in the accessibility tree while it shows. Run 48049421757 failed preflight
+# with that alert up. Same answer as ios/scripts/appstore-shots.sh: Allow, best effort.
+dismiss_system_alert() {
+  local ui="$1"
+  if grep -qF "Would Like to Send You Notifications" < <(printf '%s\n' "$ui"); then
+    "$AXE" tap --label "Allow" --udid "$SIM_UDID" >/dev/null 2>&1 || true
+    return 0
+  fi
+  return 1
+}
+
+# The sign-in gate (mobile-dev-launch.sh's app receipt) proves the phone is signed in, not that the
+# Mac's workspaces have reached it yet: run 48049421757 read the list once, 39 s after launch, and
+# found Home empty. Wait for the first row, at most CMUX_E2E_ROW_WAIT_SECONDS (default 120). Row ids
+# can carry a U+001F Mac namespace, so they are read up to the next quote or space.
+first_workspace_row() {
+  local wait_s="${CMUX_E2E_ROW_WAIT_SECONDS:-120}" deadline ui row
+  deadline=$(( $(date +%s) + wait_s ))
+  while :; do
+    ui="$("$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null || true)"
+    if ! dismiss_system_alert "$ui"; then
+      row="$(grep -oE 'MobileWorkspaceRow-[^"[:space:]]+' < <(printf '%s\n' "$ui") | head -1 || true)"
+      [[ -n "$row" ]] && { printf '%s\n' "$row"; return 0; }
+    fi
+    (( $(date +%s) < deadline )) || break
+    sleep 1
+  done
+  printf '%s\n' "$ui" > "$EVIDENCE_DIR/no-workspace-row-ui.txt"
+  return 1
+}
+
 terminal_surface_visible() {
   "$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null \
     | grep -qF "MobileTerminalSurface"
 }
 
 ensure_terminal_surface() {
+  dismiss_system_alert "$("$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null || true)" || true
   if [[ -z "$WORKSPACE_ID" ]]; then
     terminal_surface_visible && return 0
   elif terminal_surface_visible; then
@@ -234,11 +291,11 @@ ensure_terminal_surface() {
     # workspace suffix appears, preserving any U+001F Mac namespace for AXe.
     for _ in {1..12}; do
       ui_dump="$($AXE describe-ui --udid "$SIM_UDID" 2>/dev/null || true)"
-      if grep -qF "MobileWorkspaceRow-$WORKSPACE_ID" <<<"$ui_dump"; then
+      if grep -qF "MobileWorkspaceRow-$WORKSPACE_ID" < <(printf '%s\n' "$ui_dump"); then
         row_id="MobileWorkspaceRow-$WORKSPACE_ID"
         break
       fi
-      row_id="$(grep -oE 'MobileWorkspaceRow-[^"[:space:]]+' <<<"$ui_dump" \
+      row_id="$(grep -oE 'MobileWorkspaceRow-[^"[:space:]]+' < <(printf '%s\n' "$ui_dump") \
         | grep -F -- "$WORKSPACE_ID" | head -1 || true)"
       [[ -n "$row_id" ]] && break
       "$AXE" gesture scroll-up --udid "$SIM_UDID" >/dev/null 2>&1 || true
@@ -246,11 +303,9 @@ ensure_terminal_surface() {
     done
     [[ -n "$row_id" ]] || fail "target workspace row is not visible: MobileWorkspaceRow-$WORKSPACE_ID"
   else
-    row_id="$("$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null \
-      | grep -oE 'MobileWorkspaceRow-[A-Za-z0-9._:-]+' \
-      | head -1 || true)"
+    row_id="$(first_workspace_row || true)"
   fi
-  [[ -n "$row_id" ]] || fail "workspace list is visible but no MobileWorkspaceRow was exposed"
+  [[ -n "$row_id" ]] || fail "no MobileWorkspaceRow within ${CMUX_E2E_ROW_WAIT_SECONDS:-120}s of preflight: the signed-in phone lists none of the Mac's workspaces (UI tree: no-workspace-row-ui.txt)"
   echo "opening workspace row: $row_id"
   "$AXE" tap --id "$row_id" --wait-timeout 15 --poll-interval 0.25 \
     --udid "$SIM_UDID" >/dev/null
@@ -271,7 +326,8 @@ wait_for_app_ready_trace() {
   [[ -n "$data_container" ]] || return 1
   local log_path="$data_container/Library/Application Support/cmux-debug.log"
   local surface_prefix="${target_surface:0:8}"
-  surface_prefix="${surface_prefix,,}"
+  # tr, not ${x,,}: a macOS runner's /bin/bash is 3.2.
+  surface_prefix="$(printf '%s' "$surface_prefix" | tr '[:upper:]' '[:lower:]')"
   local deadline=$(( $(date +%s) + STEP_TIMEOUT ))
   while (( $(date +%s) < deadline )); do
     if [[ -f "$log_path" ]]; then
@@ -352,12 +408,12 @@ input_ready() {
 }
 ensure_terminal_surface
 "$AXE" tap --id MobileTerminalSurface --udid "$SIM_UDID" >/dev/null 2>&1 || true
-sleep 1
+wait_terminal_focus
 ensure_terminal_keyboard
 if ! input_ready; then
   "$AXE" tap --id MobileTerminalSurface --udid "$SIM_UDID" >/dev/null 2>&1 || true
   "$AXE" tap --id terminal.inputAccessory.hideKeyboard --udid "$SIM_UDID" >/dev/null 2>&1 || true
-  sleep 1
+  wait_keyboard_up
   input_ready || fail "terminal input never became ready (two attempts)"
 fi
 step_done
@@ -446,7 +502,7 @@ step "replay-after-reconnect"
 BACKGROUND_STARTED="$(monotonic_seconds)"
 if (( BACKGROUND_SECONDS > 0 )); then
   echo "== backgrounded for ${BACKGROUND_SECONDS}s"
-  sleep "$BACKGROUND_SECONDS"
+  sleep "$BACKGROUND_SECONDS"  # sleep-ok: how long the app stays backgrounded is the scenario itself
 fi
 FOREGROUND_STARTED="$(monotonic_seconds)"
 TRACE_LOG_PATH=""
@@ -464,12 +520,12 @@ wait_phone "$MARKC"   # session replay re-renders the pre-background history
 # input with the same tap + typed self-check used in preflight.
 ensure_terminal_surface
 "$AXE" tap --id MobileTerminalSurface --udid "$SIM_UDID" >/dev/null 2>&1 || true
-sleep 1
+wait_terminal_focus
 ensure_terminal_keyboard
 if ! input_ready; then
   "$AXE" tap --id MobileTerminalSurface --udid "$SIM_UDID" >/dev/null 2>&1 || true
   "$AXE" tap --id terminal.inputAccessory.hideKeyboard --udid "$SIM_UDID" >/dev/null 2>&1 || true
-  sleep 1
+  wait_keyboard_up
   input_ready || fail "terminal input never recovered after relaunch"
 fi
 APP_FOREGROUND_SECONDS=""

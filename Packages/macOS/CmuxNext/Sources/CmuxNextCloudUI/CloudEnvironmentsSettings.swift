@@ -1,3 +1,4 @@
+import CmuxNextCloud
 public import Foundation
 public import Observation
 
@@ -5,6 +6,12 @@ public import Observation
 /// environments through the Cloud app server (`cloud.environment.*` on CloudDO), on the cmux-next
 /// Cloud path only. Save is a plain mutation; Build and Delete are money and destructive ops, so the
 /// person confirms natively first. The list is read on open and on Refresh; nothing polls.
+///
+/// Settings > Cloud > Default Image (`cloud.defaultImage`, cmux#51731) rebuilds by itself: the image's
+/// snapshot goes stale when the base image it was built on is rebaked (its build digest, the design's
+/// section 3), as it is when the agents a Cloud machine carries change. A read that finds the Default
+/// Image stale builds it again with no confirmation (picking it as the Default Image is the person's
+/// ask for it to stay current), once per stale read; any other environment's Build still asks.
 ///
 /// The app passes JSON (`Data`) through its seams, so this type needs no wire or daemon types:
 ///
@@ -18,9 +25,11 @@ public import Observation
 @MainActor @Observable
 public final class CloudEnvironmentsSettings {
     /// What `cmux.settings.environments.state` answers.
-    public struct State: Encodable, Equatable, Sendable {
+    public nonisolated struct State: Encodable, Equatable, Sendable {
         /// False on the classic Cloud path or while signed out: the card explains instead.
         public var available = false
+        /// The Cloud app server does not serve environments in this version.
+        public var unsupported = false
         public var loading = false
         public var environments: [CloudEnvironmentRow] = []
         /// The last refresh's failure.
@@ -28,7 +37,7 @@ public final class CloudEnvironmentsSettings {
     }
 
     /// A run's answer: nil error on success and on a declined confirmation.
-    public struct Result: Encodable, Equatable, Sendable {
+    public nonisolated struct Result: Encodable, Equatable, Sendable {
         public var error: String?
     }
 
@@ -91,25 +100,30 @@ public final class CloudEnvironmentsSettings {
         }
     }
 
-    private struct ListAnswer: Decodable { var environments: [CloudEnvironmentRow] }
-
     private func refresh() async throws {
         state.loading = true
         defer { state.loading = false }
         do {
-            let answer = try JSONDecoder().decode(ListAnswer.self, from: try await list())
-            state = State(available: true, environments: answer.environments)
+            let answer = try CloudEnvironmentsCodec.decodeList(try await list())
+            state = State(available: true, environments: answer)
+        } catch let failure as CloudAppOpFailure
+            where failure.code == "cmux.cloud.unsupported" || failure.code == "cmux.cloud.unknown_op"
+                || failure.message == "cloud.environment.list is not available yet" {
+            state = State(unsupported: true)
         } catch {
-            state.available = true
-            state.error = String(describing: error)
+            state = State(available: true, environments: state.environments, error: String(describing: error))
             throw error
         }
     }
 
     /// `cloud.environment.set`'s params for a Save: only the fields the page sent; an empty repo clears it.
     static func saveArgs(_ request: CloudEnvironmentsRun) throws -> Data {
-        try JSONEncoder().encode(SaveArgs(request: request))
+        try CloudEnvironmentsCodec.encodeSave(request)
     }
+}
+
+private nonisolated enum CloudEnvironmentsCodec {
+    private struct ListAnswer: Decodable { var environments: [CloudEnvironmentRow] }
 
     private struct SaveArgs: Encodable {
         let request: CloudEnvironmentsRun
@@ -125,5 +139,13 @@ public final class CloudEnvironmentsSettings {
             try c.encodeIfPresent(request.setupScript, forKey: .setupScript)
             try c.encodeIfPresent(request.env, forKey: .env)
         }
+    }
+
+    static func decodeList(_ data: Data) throws -> [CloudEnvironmentRow] {
+        try JSONDecoder().decode(ListAnswer.self, from: data).environments
+    }
+
+    static func encodeSave(_ request: CloudEnvironmentsRun) throws -> Data {
+        try JSONEncoder().encode(SaveArgs(request: request))
     }
 }

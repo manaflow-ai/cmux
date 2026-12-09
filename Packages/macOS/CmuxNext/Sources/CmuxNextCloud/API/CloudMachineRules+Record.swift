@@ -1,4 +1,4 @@
-import CmuxNextDaemon
+public import CmuxNextDaemon
 public import Foundation
 
 /// The record's rules, each one call into cmux-cloud-machine (`rules.rs`, `cap.rs`, `limits.rs`);
@@ -16,7 +16,9 @@ extension CloudMachine {
         struct Request: Encodable { var record: CloudMachine, current: CloudMachine, connectedSinceRead: Bool }
         struct Reply: Decodable { var machine: CloudMachine }
         let request = Request(record: self, current: current, connectedSinceRead: connectedSinceRead)
-        return CloudMachineRules().call("cloud_machine_listed", request, as: Reply.self)?.machine ?? self
+        var listed = CloudMachineRules().call("cloud_machine_listed", request, as: Reply.self)?.machine ?? self
+        listed.environmentId = environmentId ?? current.environmentId
+        return listed
     }
 
     /// What a session does when this record replaces one whose status was `previous`.
@@ -38,24 +40,56 @@ extension CloudMachine {
         return CloudMachineRules().call("cloud_machine_holds_connect", request, as: Reply.self)?.holds ?? shownStatus.isChanging
     }
 
+    /// The machine's status as the person sees it: the API record, except that a connected daemon is a running
+    /// machine. A create response has no status (decoded as provisioning) and the list is not polled, so the record
+    /// alone said "provisioning" after the terminal worked.
+    public func effectiveStatus(daemonConnected: Bool) -> Status {
+        (shownStatus == .provisioning || shownStatus == .unknown) && daemonConnected ? .running : shownStatus
+    }
+
+    /// What a person's resume that waits to dial does with this record (`CloudMachineSession.attach`, cmux#66354):
+    /// dial on the first record that reads the machine started, not on the start's answer; keep waiting while the
+    /// platform still reads it paused.
+    public func resumeDial(waiting: Bool) -> (dial: Bool, waiting: Bool) {
+        struct Request: Encodable { var machine: CloudMachine, waiting: Bool }
+        struct Reply: Decodable { var dial: Bool, waiting: Bool }
+        let reply = CloudMachineRules().call("cloud_machine_resume_dial", Request(machine: self, waiting: waiting), as: Reply.self)
+        return reply.map { ($0.dial, $0.waiting) } ?? (false, false)
+    }
+
+    /// The harnesses whose credentials `identity`'s daemon takes at a chat's start (`CloudMachineSession`): none
+    /// unless it serves credentials; a subscription's every harness, else only those that need no subscription.
+    public nonisolated static func confirmedCredentialHarnesses(identity: DaemonIdentity?, subscription: Bool) -> Set<String>? {
+        let capability = AgentSessionAttachClient.credentialsCapability(harness: nil, nativeKey: true, subscription: subscription)
+        guard let identity, identity.supports(capability) else { return nil }
+        let prefix = "agent-session-start-endpoint-harness:"
+        return Set(identity.capabilities.compactMap { value in
+            guard value.hasPrefix(prefix) else { return nil }
+            let harness = String(value.dropFirst(prefix.count))
+            return subscription || ["gemini", "grok", "antigravity", "opencode"].contains(harness) ? harness : nil
+        })
+    }
+
     /// This machine's entry in `cmux link start-chat plan`'s `machines`.
     public func startChatPlanEntry(connected: Bool, chats: Int?) -> [String: Any] {
         struct Request: Encodable { var machine: CloudMachine, connected: Bool, chats: Int? }
         struct Reply: Decodable { var entry: JSONValue }
         let reply = CloudMachineRules().call("cloud_machine_plan_entry", Request(machine: self, connected: connected, chats: chats), as: Reply.self)
-        guard let data = reply.flatMap({ try? JSONEncoder().encode($0.entry) }),
-              let entry = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            return ["id": id, "title": title, "status": shownStatus.rawValue, "connected": connected]
-        }
+        let data = reply.flatMap { try? JSONEncoder().encode($0.entry) }
+        var entry = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+            ?? ["id": id, "title": title, "status": shownStatus.rawValue, "connected": connected]
+        entry["environment"] = environmentId
         return entry
     }
 
-    /// The name a new machine gets when the person typed none: `base` when no title in `taken`
-    /// is it, else the first free `numbered(n)` from 2.
-    public static func defaultName(taken: some Sequence<String>, base: String, numbered: (Int) -> String) -> String {
+    /// The name a new machine gets when the person typed none: the chat's repo or folder name when it is made for
+    /// a chat in `folder` ("cmux", then "cmux 2"; cmux-cloud-machine `rules::default_name_for`), else `base` when
+    /// no title in `taken` is it, else the first free `numbered(n)` from 2. Leo, 2026-12-03, on a move chip
+    /// that said "Cloud Machine 7": "why is it called cloud machine 7 anyways".
+    public static func defaultName(taken: some Sequence<String>, base: String, numbered: (Int) -> String, folder: String? = nil) -> String {
         let taken = Array(taken)
         let candidates = [base] + (2...(taken.count + 2)).map(numbered)
-        let reply = CloudMachineRules().call("cloud_machine_default_name", DefaultNameRequest(taken: taken, candidates: candidates),
+        let reply = CloudMachineRules().call("cloud_machine_default_name", DefaultNameRequest(taken: taken, candidates: candidates, folder: folder),
                                              as: DefaultNameReply.self)
         return reply?.name ?? base
     }
@@ -73,6 +107,7 @@ extension Collection<CloudMachine> {
 private struct DefaultNameRequest: Encodable {
     var taken: [String]
     var candidates: [String]
+    var folder: String?
 }
 
 private struct DefaultNameReply: Decodable { var name: String? }

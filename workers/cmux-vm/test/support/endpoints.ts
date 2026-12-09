@@ -20,6 +20,7 @@ export const VM_ENDPOINTS: ReadonlyArray<VmEndpointCase> = [
   { name: "getVmInstanceIdentity", method: "GET", template: "/v1/vms/{vmId}/identity", path: (id) => `/v1/vms/${id}/identity`, scope: "vm:read" },
   { name: "statFile", method: "GET", template: "/v1/vms/{vmId}/files/stat", path: (id) => `/v1/vms/${id}/files/stat?path=%2Fsrv%2Fteam`, scope: "vm:files" },
   { name: "retireVm", method: "POST", template: "/v1/vms/{vmId}/retire", path: (id) => `/v1/vms/${id}/retire`, scope: "vm:write" },
+  { name: "setVmIdleTimeout", method: "POST", template: "/v1/vms/{vmId}/idle-timeout", path: (id) => `/v1/vms/${id}/idle-timeout`, scope: "vm:write", json: { idleTimeoutSeconds: 60 } },
   { name: "resizeVm", method: "POST", template: "/v1/vms/{vmId}/resize", path: (id) => `/v1/vms/${id}/resize`, scope: "vm:write", json: { resources: { vcpus: 8 } } },
   { name: "replaceVmHttpsProxy", method: "PUT", template: "/v1/vms/{vmId}/https-proxies/{hostname}",
     path: (id) => `/v1/vms/${id}/https-proxies/api.example.test`, scope: "vm:network", json: { destination: "https://proxy.example.test" } },
@@ -61,6 +62,20 @@ export const VM_ENDPOINTS: ReadonlyArray<VmEndpointCase> = [
     method: "GET",
     template: "/v1/vms/{vmId}/files/entries",
     path: (id) => `/v1/vms/${id}/files/entries?path=%2Ftmp`,
+    scope: "vm:files",
+  },
+  {
+    name: "searchFiles",
+    method: "GET",
+    template: "/v1/vms/{vmId}/files/search",
+    path: (id) => `/v1/vms/${id}/files/search?path=%2Ftmp&query=needle`,
+    scope: "vm:files",
+  },
+  {
+    name: "seedFileReplica",
+    method: "POST",
+    template: "/v1/vms/{vmId}/files/replica",
+    path: (id) => `/v1/vms/${id}/files/replica?path=%2Ftmp`,
     scope: "vm:files",
   },
   // Snapshots and terminals (slice S3a).

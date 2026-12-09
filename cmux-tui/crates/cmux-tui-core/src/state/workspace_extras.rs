@@ -1,7 +1,7 @@
 //! The state fields of workspace values (`extra`), read for many workspaces at one time.
 //!
 //! A workspace value shows its state rows in `extra`: its presentation (title, color, icon,
-//! description, task status), the ephemeral flag, its kind and app, its agent folder, the
+//! description, task status and pin, the ephemeral flag, its kind and app, its agent folder, the
 //! provenance of its name, who made it, and its key. Reading them takes one statement for each
 //! state table (7 statements), whatever the number of workspaces: each statement takes the ids as
 //! one JSON array (`json_each`) and finds the rows of each id through the primary key of each
@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 
 /// `workspace-description-v1`, `workspace-status-v1` and the identity fields: absent until set.
 const PRESENTATION: &str =
-    "SELECT entry.value, p.title, p.color, p.icon, p.description, p.task_status
+    "SELECT entry.value, p.title, p.color, p.icon, p.description, p.task_status, p.pinned
      FROM json_each(?1) AS entry
      CROSS JOIN resource_workspaces AS rw ON rw.public_id = entry.value
      CROSS JOIN workspace_presentation AS p ON p.workspace_key = rw.workspace_key";
@@ -50,7 +50,8 @@ const NAME: &str = "SELECT entry.value, w.name_source, w.name_revision
 
 /// `workspace-created-by-v1`: no row for a workspace made before it. The creator's public id is
 /// NULL when the row names no creator or when that workspace does not live.
-const CREATED_BY: &str = "SELECT entry.value, c.kind, c.session, creator.public_id
+const CREATED_BY: &str = "SELECT entry.value, c.kind, c.session, creator.public_id,
+       c.session_name, c.host, c.purpose
      FROM json_each(?1) AS entry
      CROSS JOIN resource_workspaces AS rw ON rw.public_id = entry.value
      CROSS JOIN workspace_created_by AS c ON c.workspace_key = rw.workspace_key
@@ -111,6 +112,9 @@ pub(crate) fn workspace_extras(connection: &Connection, ids: &[&str]) -> anyhow:
                 fields.insert(name.into(), json!(value));
             }
         }
+        if row.get::<_, i64>(6)? != 0 {
+            fields.insert("pinned".into(), json!(true));
+        }
         Ok(())
     })?;
     read(connection, EPHEMERAL, &ids, &mut extras, |row, fields| {
@@ -146,6 +150,11 @@ pub(crate) fn workspace_extras(connection: &Connection, ids: &[&str]) -> anyhow:
             row.get::<_, String>(1)?,
             row.get::<_, Option<String>>(3)?,
             row.get::<_, Option<String>>(2)?,
+            super::created_by::Detail {
+                session_name: row.get(4)?,
+                host: row.get(5)?,
+                purpose: row.get(6)?,
+            },
         );
         fields.insert("created_by".into(), created_by);
         Ok(())

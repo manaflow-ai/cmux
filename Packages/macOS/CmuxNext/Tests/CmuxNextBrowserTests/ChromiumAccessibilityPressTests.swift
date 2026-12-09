@@ -10,7 +10,7 @@ import Testing
 /// tell the page's click tracker before they press, which records the press as the page's gesture.
 /// The stand-in class is a fresh `NSAccessibilityElement` subclass with its own press, as
 /// `BrowserAccessibilityCocoa` is one.
-@MainActor @Suite(.closesItsWindows) struct ChromiumAccessibilityPressTests {
+@MainActor @Suite(.closesItsWindows, .inTreePagesOff) struct ChromiumAccessibilityPressTests {
     private typealias Press = @convention(c) (AnyObject, Selector) -> Bool
     private typealias Action = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
 
@@ -94,7 +94,7 @@ import Testing
         }
         let tracker = CEFLinkClickTracker()
         var gestures: [Int32] = []
-        tracker.onGesture = { gestures.append($0) }
+        tracker.onGesture = { browser, _ in gestures.append(browser) }
         tracker.startRecordingClicks {
             [CEFClickTarget(browser: 7, hostWindow: ObjectIdentifier(host), frame: CGRect(x: 100, y: 100, width: 400, height: 300))]
         }

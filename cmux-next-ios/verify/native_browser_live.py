@@ -13,8 +13,8 @@ headless simulator driven with AXe (accessibility taps on that simulator only).
    (`browser.native`), with the Mac button (`browser.mirror`) and the sign-in caveat toast.
 3. The address bar navigates the phone's page (iana.org); the Mac's page stays put.
 4. The Mac button: back to the mirror, and the Mac's tab now shows iana.org.
-5. The Mac's own localhost (a server on 127.0.0.1 of the rig Mac) mirrors; Open on iPhone
-   refuses it with "is on <Mac>. It can only be mirrored."
+5. The Mac's own localhost (a server on 127.0.0.1 of the rig Mac) mirrors; a Mac that
+   doesn't forward localhost has no Open on iPhone row for it.
 6. On the phone, an unreachable tailnet host shows "This iPhone can't reach", with Try Again
    and Mirror from <Mac>; a plain http:// page says iOS opens only secure pages here.
 7. The app relaunches: the tab is still on the iPhone.
@@ -214,10 +214,15 @@ def main():  # noqa: C901 - one live scenario
         address(f"localhost:{port}")
         c["mirrored_mac_localhost"] = bool(sim.ocr_find("Served", timeout=45))
         result["shots"]["06-mirrored-localhost"] = sim.shot("06-mirrored-mac-localhost")
-        sim.tap_el(page_menu("Open on iPhone"))
-        toast = wait_for(lambda: sim.find(contains="can only be mirrored"), 6)
-        c["localhost_refused_with_reason"] = bool(toast)
-        notes["localhost_toast"] = toast[0].label if toast else None
+        # A Mac that forwards localhost offers it (the page loads through the forwarder); one
+        # that doesn't has no row that could only refuse (redundant-UI audit).
+        sim.tap_q(label="Page Menu", timeout=15)
+        time.sleep(0.8)
+        offered = [e for e in sim.find(contains="Open on iPhone") if e.frame[2] > 80]
+        notes["localhost_open_on_iphone_row"] = bool(offered)
+        # Close the menu: a tap on the page's middle, outside the menu at the top.
+        sim.tap(200, 600)
+        time.sleep(0.6)
         c["localhost_stays_mirrored"] = mirrored_shown()
         result["shots"]["07-localhost-refused"] = sim.shot("07-localhost-stays-mirrored")
 

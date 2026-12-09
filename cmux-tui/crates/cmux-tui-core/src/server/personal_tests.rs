@@ -2,6 +2,7 @@
 //! plans/cmux-next/data-model.md section 3).
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn run(mux: &Arc<Mux>, request: Value) -> anyhow::Result<Value> {
     let writer = MessageWriter::new(QueuedSink {
@@ -265,7 +266,13 @@ fn sessions_register_import_once_and_forget() {
     assert_eq!(put["session"]["migrated"], false);
     let listed = run(&mux, json!({"cmd":"list-personal"})).unwrap();
     let follows_of = |id: &str| {
-        listed["profiles"].as_array().unwrap().iter().find(|profile| profile["id"] == id).unwrap()["follows"].clone()
+        listed["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|profile| profile["id"] == id)
+            .unwrap()["follows"]
+            .clone()
     };
     assert!(follows_of("default").as_array().unwrap().contains(&json!("remote-1")));
     assert_eq!(follows_of("prof_work"), json!(["remote-1"]));
@@ -361,6 +368,34 @@ fn put_session_records_this_daemons_whole_capability_list() {
         .find(|session| session["session_id"] == "remote-1")
         .expect("the session is in the registry");
     assert_eq!(recorded["capabilities"], capabilities);
+}
+
+/// A daemon advertises one `agent-session-start-endpoint-harness:NAME`
+/// capability per harness it can start with an endpoint credential. The
+/// registry refused the `:` ("must be 1-64 of [a-z0-9._-]"), so the app's
+/// `put-session` failed on every such daemon and the machine was left out of
+/// the restore registry.
+#[test]
+fn put_session_accepts_endpoint_harness_capabilities() {
+    let mux = personal_mux();
+    let capabilities = json!([
+        "agent-session-start-endpoint-harness:gemini",
+        "agent-session-start-endpoint-harness:opencode",
+        "profiles-v1"
+    ]);
+    let put = run(
+        &mux,
+        json!({"cmd":"put-session","session_id":"remote-1","transport":{"kind":"ssh","host":"build-box"},
+               "capabilities":capabilities}),
+    )
+    .expect("put-session accepts a harness capability with a colon");
+    assert_eq!(put["session"]["capabilities"], capabilities);
+    let refused = run(
+        &mux,
+        json!({"cmd":"put-session","session_id":"remote-2","transport":{"kind":"ssh","host":"build-box"},
+               "capabilities":[":leading-colon"]}),
+    );
+    assert!(refused.is_err(), "a token still starts with a letter");
 }
 
 /// `personal-mixed-order-v1`: groups and loose workspaces share one
@@ -459,4 +494,75 @@ fn a_personal_workspace_keeps_its_own_remote_localhost_choice() {
     let cleared = set(json!({"remote_localhost": null}));
     assert!(cleared["workspace"]["remote_localhost"].is_null(), "null does not clear the choice");
     assert_eq!(listed(&mux)["theme"], "Nord");
+}
+
+/// `forget-session` takes the machine's sidebar rows with its record: its
+/// machine section with everything in it and its pinned workspace (issue
+/// 74711: sections of deleted Cloud machines outlived them until the sidebar
+/// refused new ones). A section whose record was already gone goes too, and
+/// this Mac's own section never does.
+#[test]
+fn forgetting_a_session_takes_its_sidebar_section_and_placements() {
+    use cmux_layout_reducer::sidebar_doc::{Doc, PINNED_SECTION_ID, machine_section_id};
+    let mux = personal_mux();
+    let own =
+        run(&mux, json!({"cmd":"identify"})).unwrap()["registry_id"].as_str().unwrap().to_string();
+    run(&mux, json!({"cmd":"put-session","session_id":"remote-1","transport":{"kind":"cloud","machine":"vm-1"}}))
+        .unwrap();
+    let apply = |ops: Value| {
+        mux.state_sidebar_apply(
+            &WorkspaceMutation::local("forget-session-sidebar-test", crate::Actor::local_user()),
+            "sidebar.apply",
+            json!({ "ops": ops }).as_object().unwrap(),
+        )
+        .unwrap();
+    };
+    apply(json!([
+        {"op": "adopt", "refs": [
+            {"session_id": "remote-1", "workspace_id": "ws_a"},
+            {"session_id": "remote-1", "workspace_id": "ws_b"},
+            {"session_id": "remote-2", "workspace_id": "ws_c"},
+        ]},
+    ]));
+    let doc = || -> Doc {
+        mux.read_registry_state(|connection| {
+            crate::state::sidebar_doc_store::with_doc(connection, |doc| Ok(doc.clone()))
+        })
+        .unwrap()
+    };
+    let pinned = doc()
+        .section_items(&machine_section_id("remote-1"))
+        .iter()
+        .find(|item| item.body.workspace().is_some_and(|r| r.workspace_id == "ws_b"))
+        .map(|item| item.id.clone())
+        .unwrap();
+    apply(json!([{"op": "pin", "items": [pinned.clone()]}]));
+    assert_eq!(doc().item(&pinned).unwrap().section, PINNED_SECTION_ID);
+
+    // The app forgets with `force` (a pinned workspace would refuse otherwise).
+    let forgotten =
+        run(&mux, json!({"cmd":"forget-session","session_id":"remote-1","force":true})).unwrap();
+    assert_eq!(forgotten["changed"], true);
+    let after = doc();
+    assert!(after.machine_section("remote-1").is_none(), "the section outlived its machine");
+    assert!(after.item(&pinned).is_none(), "its pinned workspace stayed");
+    assert!(
+        after
+            .items_unordered()
+            .all(|item| item.body.workspace().is_none_or(|r| r.session_id != "remote-1"))
+    );
+    assert!(after.machine_section("remote-2").is_some(), "another machine's section went");
+
+    // No record left (it outlived its record before this fix): the section still goes.
+    let forgotten = run(&mux, json!({"cmd":"forget-session","session_id":"remote-2"})).unwrap();
+    assert_eq!(forgotten["changed"], true);
+    assert!(doc().machine_section("remote-2").is_none());
+    // Again: nothing changes.
+    let again = run(&mux, json!({"cmd":"forget-session","session_id":"remote-2"})).unwrap();
+    assert_eq!(again["changed"], false);
+
+    // This Mac's own section is never forgotten from the sidebar.
+    let before = doc().machine_section(&own).map(|section| section.id.clone());
+    let _ = run(&mux, json!({"cmd":"forget-session","session_id":own}));
+    assert_eq!(doc().machine_section(&own).map(|section| section.id.clone()), before);
 }

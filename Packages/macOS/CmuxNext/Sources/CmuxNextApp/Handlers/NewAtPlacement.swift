@@ -84,7 +84,7 @@ enum NewAtPlacement {
             terminal.opensTerminal = true
             PaneHandlers.split(ctx, terminal, direction: direction(edge))
             return true
-        case ("terminal", .column(let left)): return registry.perform(left ? "newColumnLeft" : "newColumn", invocation: aimed)
+        case ("terminal", .column(let left)): var terminal = aimed; terminal.opensTerminal = true; return registry.perform(left ? "newColumnLeft" : "newColumn", invocation: terminal)
         case ("terminal", .row): return registry.perform("newRow", invocation: aimed)
         case ("terminal", .tab):
             // In this pane, as asked: newSurface would follow `newTerminal.opensWorkspace`.
@@ -95,7 +95,8 @@ enum NewAtPlacement {
         case ("browser", .tab): return registry.perform("openBrowser", invocation: aimed)
         case ("newTabPage", .split(let edge)):
             // Left and above split right or below, then swap back, as Split Left does.
-            return NewTabPage.split(pane, edge: edge == "left" || edge == "right" ? .right : .bottom, swapsBack: edge == "left" || edge == "top")
+            return NewTabPage.split(pane, edge: edge == "left" || edge == "right" ? .right : .bottom, swapsBack: edge == "left" || edge == "top",
+                                    startAs: NewTabPage.startAs(from: pane))
         case ("newTabPage", .tab):
             pane.newTabPage()
             return true
@@ -112,14 +113,12 @@ enum NewAtPlacement {
     /// A new chat made in its own split (`conversation-tab-split-v1`), its pane and the chain's even
     /// sizing shown in this frame and committed with the daemon's answer, as a split's New Tab Page is.
     @MainActor private static func chatInSplit(_ pane: PaneController, direction: SplitDirection) -> Bool {
-        let layout = pane.workspace?.layoutModel
-        let sizing = layout?.splitSizingChanges(splitting: pane.layoutPaneID, axis: direction == .right ? .horizontal : .vertical) ?? []
-        let shown = layout?.showSplitSizing(sizing)
-        let cancel = { if let shown { layout?.cancelSplitSizing(shown) } }
-        let started = pane.services.agentTabs.openTab(in: pane, seed: pane.agentSeedFromSelectedTab(), select: false, split: direction,
-                                                      then: { _ in if let shown { layout?.commitSplitSizing(shown) } }, failed: { cancel() })
+        let layout = pane.workspace?.layoutModel, sizingPolicy = LayoutSizingCoordinator.splitPolicy(daemon: pane.daemon, layoutModel: layout)
+        let shown = sizingPolicy != nil ? nil : layout?.showSplitSizing(splitting: pane.layoutPaneID, axis: direction == .right ? .horizontal : .vertical)
+        let started = pane.services.agentTabs.openTab(in: pane, seed: pane.agentSeedFromSelectedTab(), select: false, split: direction, sizing: sizingPolicy,
+                                                      then: { _ in layout?.settleSplitSizing(shown, landed: true) }, failed: { layout?.settleSplitSizing(shown, landed: false) })
         guard started else {
-            cancel()
+            layout?.settleSplitSizing(shown, landed: false)
             return true // refused with its reason (AgentTabStore.openTab)
         }
         BenchSpans.measure("split.layout") { pane.workspace?.applyCurrent() }
@@ -158,10 +157,11 @@ enum NewAtPlacement {
             }
         case "newTabPage":
             // The page shows only after its move: it takes no held keys (focusesPage false); the move focuses it.
+            let inheritsChat = switch op { case .split, .column, .row: true; default: false }
             NewTabPage.split(pane, edge: .right, focusesPage: false, placed: { [weak pane] key in
                 guard let pane else { return }
                 place({ services.locateTab(key, onMachine: machineID) }, from: pane, op, ctx) { [weak pane] _ in pane?.dockFinished(key) }
-            })
+            }, startAs: inheritsChat ? NewTabPage.startAs(from: pane) : nil)
         default:
             break
         }
@@ -176,11 +176,11 @@ enum NewAtPlacement {
         // surface index is not observed): every wait reads it, as LinkOpener's do.
         let listed = { @MainActor in _ = store.tabListRevision; return locate() }
         let outcome = MoveOutcome()
-        let rowHeight = source.workspace?.layoutModel.newRowHeight(below: source.layoutPaneID) ?? 1000
-        // main-hop-allow: the action's effect already ran in its turn (the tab is made); this tracked work only waits
-        // for the store to list the tab and then sends one daemon move, as NewTabPage.moveToSplit does. Each wakeup is
-        // one locateTab lookup, and both waits end at `listLimit` (DemandTimer).
-        services.registry.track(Task { @MainActor () -> ActionWorkFailure? in
+        let rowHeight = source.workspace?.layoutModel.newRowHeight(below: source.layoutPaneID) ?? 1000, content = source.workspace
+        let previous: ActionWork? = if case .split = op { content?.pendingCreate } else { nil }
+        // main-hop-allow: effect already ran; tracked work waits for store to list tab and moves it.
+        let work: ActionWork = Task { @MainActor () -> ActionWorkFailure? in
+            _ = await previous?.value
             guard await within(listLimit, { listed() != nil }), case let (tab, home)? = listed() else {
                 finished(false)
                 return "new: the new tab did not open"
@@ -218,7 +218,7 @@ enum NewAtPlacement {
             // The tab was made unselected and its move does not focus it: focus it where it landed.
             _ = registry.perform("tab.focus", invocation: onTab)
             return nil
-        })
+        }; if case .split = op { content?.pendingCreate = work }; services.registry.track(work)
     }
 
     /// A move's refusal, which ends its wait (observed).

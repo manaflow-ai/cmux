@@ -19,11 +19,13 @@
 //! Unknown and unowned ids give the same `remote_denied`, so a peer cannot
 //! probe which objects exist.
 
+#[cfg(unix)]
+use crate::server::native_owner::MuxNativeOwnerExt;
 pub(super) mod conversations;
 pub(super) mod gate;
-pub(super) mod participants;
+pub mod participants;
 pub(super) mod project;
-mod revocation;
+pub mod revocation;
 
 use std::sync::Arc;
 use std::sync::PoisonError;
@@ -78,7 +80,7 @@ pub(super) fn denied() -> anyhow::Error {
 /// Who a conversation request comes from (section 2). There is no default:
 /// a remote connection without a peer record has no principal.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Principal {
+pub enum Principal {
     /// The Mac's own user (`user_local`) on a trusted local connection.
     Local,
     /// A local connection bound to an agent or another person `participant`
@@ -122,22 +124,13 @@ impl super::ClientRegistry {
     }
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub trait MuxRemoteRelayExt {
     /// True for a client that gets the remote gates: it came through the
     /// remote entry, it has a peer record, or the registry does not list it
     /// at all. An unregistered id fails closed: it is never trusted as
     /// local (a frame racing its connection's disconnect, a stray id).
-    pub(super) fn is_remote_client(&self, client: u64) -> bool {
-        match self.control_clients.transport_of(client) {
-            // A poisoned peers lock cannot say the client has no peer
-            // record: remote (fail closed).
-            Some(ClientTransport::Unix | ClientTransport::WebSocket) => {
-                self.remote_relay().peer_checked(client).map_or(true, |peer| peer.is_some())
-            }
-            Some(ClientTransport::Remote) | None => true,
-        }
-    }
-
+    fn is_remote_client(&self, client: u64) -> bool;
     /// Record the verified link peer of remote connection `client` and bind
     /// its participant `remote_<install>`. Refuses, and records nothing,
     /// when the install may not open new streams (section 10) or a relay
@@ -150,14 +143,67 @@ impl Mux {
     /// first (and this refuses it). The binding goes first: a refused peer
     /// insert removes it again, so a refusal leaves no record, and nothing
     /// here panics while the revocation lock is held.
-    pub(crate) fn bind_remote_peer(&self, client: u64, peer: &LinkPeer) -> Result<(), BindRefused> {
-        self.bind_remote_peer_checked(client, peer, false)
-    }
-
+    fn bind_remote_peer(&self, client: u64, peer: &LinkPeer) -> Result<(), BindRefused>;
     /// Bind a peer whose entry stamp was made by a verified Cloud link token.
     /// This is the authority used by the Cloud mobile carrier; the capability
     /// in `set-client-info` is only a negotiation marker.
-    pub(crate) fn bind_remote_peer_checked(
+    fn bind_remote_peer_checked(
+        &self,
+        client: u64,
+        peer: &LinkPeer,
+        cloud_token: bool,
+    ) -> Result<(), BindRefused>;
+    /// True only for a remote stream admitted with a verified Cloud link
+    /// token.  Poisoned state denies the stream.
+    #[cfg(unix)]
+    fn cloud_token_client(&self, client: u64) -> bool;
+    #[cfg(unix)]
+    fn forget_cloud_token_client(&self, client: u64);
+    #[cfg(not(unix))]
+    fn cloud_mobile_client(&self, _client: u64) -> bool;
+    /// The only remote client admitted to the native Cloud mobile surface:
+    /// its capability was negotiated on a stream stamped by a verified link
+    /// token.  Caller-supplied identity fields never participate.
+    #[cfg(unix)]
+    fn cloud_mobile_client(&self, client: u64) -> bool;
+    /// The principal of `client` for one frame, checked now: a remote
+    /// principal also needs its install's revocation policy to allow its
+    /// open streams (a revoked install, or one past the 72 h offline limit,
+    /// is refused even before its streams close). A poisoned relay lock
+    /// refuses (fail closed).
+    fn frame_principal(&self, client: u64) -> Option<Principal>;
+    /// The principal of `client`, or `None` for a remote connection without
+    /// a peer record and any other connection that is not trusted local
+    /// (refused, never `user_local`).
+    fn principal(&self, client: u64) -> Option<Principal>;
+    /// The conversation principal of `client` as a participant id:
+    /// `user_local`, the bound agent, or `remote_<install>`. A connection
+    /// without a principal (a remote one without a peer record, or one that is
+    /// not trusted local) gets [`NO_PRINCIPAL`], which names no participant,
+    /// so it fails closed and never falls back to `user_local`.
+    fn conversation_principal(&self, client: u64) -> String;
+    /// Install the pairing records (`cmux server pair`) the owner scope
+    /// reads.
+    fn set_pairing_records(&self, records: Arc<dyn crate::PairingRecords>);
+}
+
+impl MuxRemoteRelayExt for Mux {
+    fn is_remote_client(&self, client: u64) -> bool {
+        match self.control_clients().transport_of(client) {
+            // A poisoned peers lock cannot say the client has no peer
+            // record: remote (fail closed).
+            Some(ClientTransport::Unix | ClientTransport::WebSocket) => {
+                self.remote_relay().peer_checked(client).map_or(true, |peer| peer.is_some())
+            }
+            Some(ClientTransport::Remote) | None => true,
+        }
+    }
+
+    fn bind_remote_peer(&self, client: u64, peer: &LinkPeer) -> Result<(), BindRefused> {
+        self.bind_remote_peer_checked(client, peer, false)
+    }
+
+    fn bind_remote_peer_checked(
         &self,
         client: u64,
         peer: &LinkPeer,
@@ -193,17 +239,15 @@ impl Mux {
         Ok(())
     }
 
-    /// True only for a remote stream admitted with a verified Cloud link
-    /// token.  Poisoned state denies the stream.
     #[cfg(unix)]
-    pub(super) fn cloud_token_client(&self, client: u64) -> bool {
+    fn cloud_token_client(&self, client: u64) -> bool {
         lock_checked(&self.remote_relay().cloud_token_clients, RelayLock::Peers)
             .ok()
             .is_some_and(|clients| clients.contains(&client))
     }
 
     #[cfg(unix)]
-    pub(super) fn forget_cloud_token_client(&self, client: u64) {
+    fn forget_cloud_token_client(&self, client: u64) {
         if let Ok(mut clients) =
             lock_checked(&self.remote_relay().cloud_token_clients, RelayLock::Peers)
         {
@@ -212,19 +256,16 @@ impl Mux {
     }
 
     #[cfg(not(unix))]
-    pub(super) fn cloud_mobile_client(&self, _client: u64) -> bool {
+    fn cloud_mobile_client(&self, _client: u64) -> bool {
         // The agent-session carrier is unix only.
         false
     }
 
-    /// The only remote client admitted to the native Cloud mobile surface:
-    /// its capability was negotiated on a stream stamped by a verified link
-    /// token.  Caller-supplied identity fields never participate.
     #[cfg(unix)]
-    pub(super) fn cloud_mobile_client(&self, client: u64) -> bool {
+    fn cloud_mobile_client(&self, client: u64) -> bool {
         if !self.is_remote_client(client)
             || !self.cloud_token_client(client)
-            || !self.control_clients.supports_capability(
+            || !self.control_clients().supports_capability(
                 client,
                 crate::server::agent_session_attach::CLOUD_MOBILE_CHAT_CAPABILITY,
             )
@@ -243,12 +284,7 @@ impl Mux {
         }
     }
 
-    /// The principal of `client` for one frame, checked now: a remote
-    /// principal also needs its install's revocation policy to allow its
-    /// open streams (a revoked install, or one past the 72 h offline limit,
-    /// is refused even before its streams close). A poisoned relay lock
-    /// refuses (fail closed).
-    pub(super) fn frame_principal(&self, client: u64) -> Option<Principal> {
+    fn frame_principal(&self, client: u64) -> Option<Principal> {
         let principal = self.principal(client)?;
         if let Principal::Remote(peer) = &principal {
             let revocation =
@@ -260,15 +296,12 @@ impl Mux {
         Some(principal)
     }
 
-    /// The principal of `client`, or `None` for a remote connection without
-    /// a peer record and any other connection that is not trusted local
-    /// (refused, never `user_local`).
-    pub(super) fn principal(&self, client: u64) -> Option<Principal> {
+    fn principal(&self, client: u64) -> Option<Principal> {
         // A poisoned peers lock gives no principal, never a local one.
         if let Some(peer) = self.remote_relay().peer_checked(client).ok()? {
             return Some(Principal::Remote(peer));
         }
-        if !self.control_clients.is_owner_client(client) {
+        if !self.control_clients().is_owner_client(client) {
             return None;
         }
         // A poisoned bindings lock gives no principal, never `user_local`.
@@ -278,18 +311,11 @@ impl Mux {
         })
     }
 
-    /// The conversation principal of `client` as a participant id:
-    /// `user_local`, the bound agent, or `remote_<install>`. A connection
-    /// without a principal (a remote one without a peer record, or one that is
-    /// not trusted local) gets [`NO_PRINCIPAL`], which names no participant,
-    /// so it fails closed and never falls back to `user_local`.
-    pub(crate) fn conversation_principal(&self, client: u64) -> String {
+    fn conversation_principal(&self, client: u64) -> String {
         self.principal(client).map_or_else(|| NO_PRINCIPAL.to_string(), Principal::participant)
     }
 
-    /// Install the pairing records (`cmux server pair`) the owner scope
-    /// reads.
-    pub fn set_pairing_records(&self, records: Arc<dyn crate::PairingRecords>) {
+    fn set_pairing_records(&self, records: Arc<dyn crate::PairingRecords>) {
         // Safety: this replaces the whole value, and the lock stays poisoned,
         // so every owner read still fails closed (`owner_user`).
         *self.remote_relay().pairing.lock().unwrap_or_else(PoisonError::into_inner) = Some(records);
@@ -422,25 +448,32 @@ pub(super) fn handle_connection_message(
     writer: &MessageWriter,
     scheduler: &Arc<super::ConnectionSurfaceScheduler>,
 ) -> bool {
-    let transport = mux.control_clients.transport_of(client).unwrap_or(ClientTransport::Remote);
+    let transport = mux.control_clients().transport_of(client).unwrap_or(ClientTransport::Remote);
     super::handle_connection_frame(mux, client, transport, message, writer, scheduler)
 }
 
+/// Tests' half of [`MuxRemoteRelayExt`].
 #[cfg(test)]
-impl Mux {
+pub(crate) trait MuxRemoteRelayTestExt {
     /// Tests: make the fixed id `client` a registered trusted-local
     /// connection, so in-process tests that dispatch with a literal id get
     /// local trust only as a registered client (an unregistered id fails
     /// closed).
-    pub(super) fn local_test_client(&self, client: u64) -> u64 {
-        if self.control_clients.transport_of(client).is_none() {
+    fn local_test_client(&self, client: u64) -> u64;
+}
+
+#[cfg(test)]
+impl MuxRemoteRelayTestExt for Mux {
+    fn local_test_client(&self, client: u64) -> u64 {
+        if self.control_clients().transport_of(client).is_none() {
             let sink = super::QueuedSink {
                 outbound: Arc::new(super::BoundedOutbound::default()),
                 control: None,
             };
-            let id = self.control_clients.register(ClientTransport::Unix, MessageWriter::new(sink));
+            let id =
+                self.control_clients().register(ClientTransport::Unix, MessageWriter::new(sink));
             let mut state =
-                self.control_clients.state.lock().unwrap_or_else(PoisonError::into_inner);
+                self.control_clients().state.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(record) = state.clients.remove(&id) {
                 state.clients.entry(client).or_insert(record);
             }
@@ -485,7 +518,7 @@ fn set_client_info(
     if capabilities.iter().flatten().any(|c| !gate::REMOTE_CAPABILITIES.contains(&c.as_str())) {
         return Err(denied());
     }
-    mux.control_clients.set_info(client, name, None, capabilities)?;
+    mux.control_clients().set_info(client, name, None, capabilities)?;
     Ok(json!({}))
 }
 

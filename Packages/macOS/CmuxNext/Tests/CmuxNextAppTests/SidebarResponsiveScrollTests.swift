@@ -56,6 +56,21 @@ struct SidebarResponsiveScrollTests {
         #expect(phases == [.began, .changed, .changed, .ended])
     }
 
+    /// Over a list that fits (nothing to scroll), a start more up than sideways does not lock the gesture as a
+    /// scroll: it pages once it goes sideways (Lucas 2026-12-05: "a sensitivity issue with horizontal scrolling").
+    @Test func overAListThatFitsAnUpwardStartStillPagesTheSpaces() {
+        let scroll = SidebarScrollView(frame: NSRect(x: 0, y: 0, width: 260, height: 400))
+        scroll.documentView = Rows(frame: NSRect(x: 0, y: 0, width: 260, height: 120))
+        #expect(!scroll.scrollsVertically)
+        #expect(list().scrollsVertically)
+        var phases: [ProfileSwipeTracker.Phase] = []
+        scroll.onHorizontalScroll = { phase, _, _ in phases.append(phase) }
+        scroll.scrollWheel(with: event(dx: 2, dy: 8, phase: .began))
+        for _ in 0..<3 { scroll.scrollWheel(with: event(dx: -20, dy: 0, phase: .changed)) }
+        scroll.scrollWheel(with: event(dx: 0, dy: 0, phase: .ended))
+        #expect(phases == [.began, .changed, .changed, .ended])
+    }
+
     /// A swipe that pages keeps the gesture to its end, however its later events drift: AppKit,
     /// once it had the gesture, would keep its end from the pager and leave the spaces half moved
     /// (review of #34648).
@@ -140,12 +155,12 @@ struct SidebarResponsiveScrollTests {
         #expect(sideways.isHorizontal && !sideways.isVertical)
 
         var down = ProfileSwipeTracker()
-        _ = down.feed(deltaX: 2, deltaY: -6, phase: .began)
+        _ = down.feed(deltaX: 2, deltaY: -12, phase: .began)
         #expect(down.isVertical && !down.isHorizontal)
 
-        // Diagonal, not mostly sideways: it scrolls, as it did.
+        // Diagonal, more down than sideways: it scrolls.
         var diagonal = ProfileSwipeTracker()
-        _ = diagonal.feed(deltaX: 9, deltaY: 5, phase: .began)
+        _ = diagonal.feed(deltaX: 5, deltaY: 9, phase: .began)
         #expect(diagonal.isVertical && !diagonal.isHorizontal)
     }
 }

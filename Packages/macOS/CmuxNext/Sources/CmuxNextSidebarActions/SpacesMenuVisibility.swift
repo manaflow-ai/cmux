@@ -1,39 +1,65 @@
 public import CmuxNextActions
 import CmuxNextSidebar
 
-/// Keeps spaces out of the menus until the person has a second one, by the sidebar strip's own rule.
+/// Keeps spaces out of the menus while the sidebar hides its space switcher, and until the person has a second space.
 ///
-/// Lawrence 2026-11-20: "hide spaces by default, but people can still cmd shift p new space". With fewer than two
-/// spaces (``ProfileBarLogic/isVisible(profileCount:)``) the Window menu shows no New, Previous or Next Space, the
-/// sidebar's menu no New Space or New Incognito Space, and the workspace and group menus no Move or Duplicate to
-/// Space. The command palette, the keys (the key router runs them before any menu), the CLI and MCP keep every
-/// space action, so New Space is one Cmd-Shift-P away, and the space it makes brings every row back at the next look.
+/// Lawrence 2026-11-20: "hide spaces by default, but people can still cmd shift p new space", and 2026-12-01: "it
+/// should only be hidden by default in the bottom center of the sidebar. but user should still be able to make spaces
+/// via cmd shift p". While `sidebar.showSpaces` is off (the default) every space row leaves the menu bar and the
+/// right-click menus. With fewer than two spaces (``ProfileBarLogic/isVisible(profileCount:)``) the Window menu shows
+/// no New, Previous or Next Space, and the workspace and group menus no Move or Duplicate to Space (the sidebar's own
+/// menu lists no space row at all since cmux#50116). The command palette, the keys (the key router runs them before any menu), the
+/// CLI and MCP keep every space action either way, so New Space is one Cmd-Shift-P away, and Show Spaces brings the
+/// switcher back.
 ///
 /// ```swift
-/// SpacesMenuVisibility { spacesOfTheActiveWindow().count }.install(in: registry)
+/// SpacesMenuVisibility(switcherShown: { showSpaces }) { spacesOfTheActiveWindow().count }.install(in: registry)
 /// ```
 @MainActor
 public struct SpacesMenuVisibility {
-    /// The menu rows that advertise spaces.
+    /// The menu rows that advertise spaces, hidden until a second space.
     static let menuRows: [ActionID] = [
         "space.new", "space.newIncognito", "space.previous", "space.next",
         "workspace.moveToSpace", "workspace.duplicateToSpace", "workspaceGroup.moveToSpace",
     ]
 
+    /// Space actions outside the `space.` prefix: they make a space or move something into another one.
+    static let crossDomainRows: [ActionID] = [
+        "workspace.moveToSpace", "workspace.unpinFromSpace", "workspace.duplicateToSpace",
+        "workspaceGroup.moveToSpace", "tab.moveToSpace", "browser.link.openInNewSpace",
+        "browserProfile.setSpaceDefault", "browserProfile.clearSpaceDefault", "sidebar.section.toggleSpaceScope",
+    ]
+
+    /// Every row the hidden switcher keeps out of the menus: each `space.` action but the theme rows (Settings edits
+    /// the shown space's theme through them), and ``crossDomainRows``.
+    static func switcherRows(in registry: ActionRegistry) -> [ActionID] {
+        registry.descriptors.map(\.id).filter {
+            $0.rawValue.hasPrefix("space.") && $0.rawValue != "space.setTheme" && $0.rawValue != "space.clearTheme"
+        } + crossDomainRows
+    }
+
+    private let switcherShown: @MainActor () -> Bool
     private let spaceCount: @MainActor () -> Int
 
-    /// - Parameter spaceCount: How many spaces the window the person acts in lists in its space bar (a normal
-    ///   window lists no incognito space). Read each time a menu is built or opens.
-    public init(spaceCount: @escaping @MainActor () -> Int) {
+    /// - Parameters:
+    ///   - switcherShown: Whether the sidebar shows its space switcher (`sidebar.showSpaces`).
+    ///   - spaceCount: How many spaces the window the person acts in lists in its space bar (a normal
+    ///     window lists no incognito space). Both are read each time a menu is built or opens.
+    public init(switcherShown: @escaping @MainActor () -> Bool, spaceCount: @escaping @MainActor () -> Int) {
+        self.switcherShown = switcherShown
         self.spaceCount = spaceCount
     }
 
-    /// Hides the space rows from every menu of `registry` while the person has fewer than two spaces.
+    /// Hides the space rows from every menu of `registry` while the switcher is hidden, and the ``menuRows`` while
+    /// the person has fewer than two spaces.
     ///
     /// Call it after the space actions are bound: it decorates their bound actions.
     /// - Parameter registry: The app's action registry.
     public func install(in registry: ActionRegistry) {
-        let spaceCount = spaceCount
+        let (switcherShown, spaceCount) = (switcherShown, spaceCount)
+        for id in Self.switcherRows(in: registry) {
+            ActionTargetVisibility.hideFromMenus(id, in: registry) { !switcherShown() }
+        }
         for id in Self.menuRows {
             ActionTargetVisibility.hideFromMenus(id, in: registry) { !ProfileBarLogic.isVisible(profileCount: spaceCount()) }
         }

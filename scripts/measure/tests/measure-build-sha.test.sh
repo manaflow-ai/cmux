@@ -4,6 +4,7 @@
 # a measure script only at a landed commit. A stand-in repo: commit A's reload.sh and drivers print "A", commit B's
 # "B"; the checkout sits at B. A bad sha is refused with exit 2 before anything builds, and with no build= each
 # script builds its own checkout as before.
+# bash32-parse: skip (scripts/measure/tests/run-all.sh runs it on Linux; ${a^^})
 set -euo pipefail
 
 # shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
@@ -18,7 +19,7 @@ git_fixture_init "$repo"
 git -C "$repo" config user.email test@example.com
 git -C "$repo" config user.name test
 cp "$measure/relaunch-restore.sh" "$measure/instant-new-surfaces.sh" "$measure/app-at-commit.sh" \
-  "$measure/require-chromium.sh" "$repo/scripts/measure/"
+  "$measure/require-chromium.sh" "$measure/remove-scratch.sh" "$repo/scripts/measure/"
 # The host probes relaunch-restore.sh prints first (macOS tools).
 for tool in sysctl sw_vers launchctl; do
   printf '#!/usr/bin/env bash\necho stub\n' >"$root/bin/$tool"

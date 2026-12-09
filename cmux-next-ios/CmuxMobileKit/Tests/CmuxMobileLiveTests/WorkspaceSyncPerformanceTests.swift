@@ -46,7 +46,7 @@ import Testing
             inspect()
         }
         #endif
-        await sync.bind(daemon, macID: "benchmark")
+        await sync.bind(daemon, macID: "benchmark", owner: MockMacLink())
         try await setup.wait()
         let initialFetches = await daemon.fullFetches
         let initialPublications = snapshots
@@ -55,7 +55,7 @@ import Testing
         do {
             for tick in 0..<ticks {
                 // Pacing is the workload, never the drain/synchronization oracle.
-                try await Task.sleep(for: interval)
+                try await Task.sleep(for: interval) // test: the workload's pacing (ten batches a second), not a wait
                 try await daemon.emit(tick: tick)
             }
             try await converged.wait()
@@ -78,11 +78,11 @@ import Testing
             #endif
         } catch {
             await sync.daemon?.close()
-            await sync.bind(nil, macID: "benchmark")
+            await sync.unbind()
             throw error
         }
         await sync.daemon?.close()
-        await sync.bind(nil, macID: "benchmark")
+        await sync.unbind()
     }
 
     private static func threadCPU() throws -> Double {
@@ -102,32 +102,22 @@ private enum WorkspaceBenchmarkError: Error {
     case timeout, notMainThread, clock, malformedRequest
 }
 
-/// A publication-driven barrier, with a failure deadline and cancellation of
-/// its one deadline task. No yield/poll loop makes a missing callback pass.
+/// A publication-driven barrier: only ``signal()`` (a publication) ends a wait, so a missing
+/// callback never passes. Its watchdog counts only time the test process was awake
+/// (``AwakeDeadline``) and ends a wait that would hang with `timeout`. It was 10 s of wall clock,
+/// which a busy runner spent before the 32 agents' last batch was published (T38: `.timeout` on
+/// a loaded fleet Mac, with the counts it asserts fine).
 @MainActor
 private final class WorkspaceBenchmarkSignal {
     private var signaled = false
-    private var continuation: CheckedContinuation<Void, any Error>?
-    private var deadline: Task<Void, Never>?
 
-    func signal() {
-        signaled = true
-        deadline?.cancel()
-        deadline = nil
-        continuation?.resume()
-        continuation = nil
-    }
+    func signal() { signaled = true }
 
     func wait() async throws {
-        if signaled { return }
-        try await withCheckedThrowingContinuation { continuation in
-            self.continuation = continuation
-            deadline = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(10)) } catch { return }
-                self?.continuation?.resume(throwing: WorkspaceBenchmarkError.timeout)
-                self?.continuation = nil
-                self?.deadline = nil
-            }
+        var watchdog = AwakeDeadline(.seconds(45))
+        while !signaled {
+            guard watchdog.hasTimeLeft() else { throw WorkspaceBenchmarkError.timeout }
+            try await Task.sleep(for: .milliseconds(5)) // test: the poll interval of a watchdog wait, not a timing
         }
     }
 }

@@ -16,9 +16,11 @@ use serde_json::{Value, json};
 
 use super::grants::Grant;
 use super::host::{Exit, HostProcess};
+use super::mirror::Origin;
 use super::supervisor::{
-    ApiError, Host, HostKey, HostState, Inner, MAX_CRASHES, Mount, MountKey, Out, Supervisor,
+    ApiError, HostKey, HostState, Inner, MAX_CRASHES, Mount, MountKey, Out, Responder, Supervisor,
 };
+use super::timer::TimerId;
 use crate::backoff::Backoff;
 use cmux_json::JsonSet as _;
 
@@ -29,8 +31,9 @@ const HEALTHY_AFTER: Duration = Duration::from_secs(30);
 const MAX_SUBSCRIPTIONS: usize = 256;
 
 impl Supervisor {
-    /// `apps-mount`. `context.preview = true` runs an app that is not
-    /// installed with no grants and no storage (store previews).
+    /// `apps-mount` from no gesture: what an app, a script or a test asks.
+    /// Only the tests call it; the daemon passes its origin to `mount_as`.
+    #[cfg(test)]
     pub fn mount(
         &self,
         client: u64,
@@ -38,6 +41,22 @@ impl Supervisor {
         app: &str,
         interface: &str,
         context: Value,
+    ) -> Result<Value, ApiError> {
+        self.mount_as(client, mount_id, app, interface, context, Origin::Script)
+    }
+
+    /// `apps-mount`. `context.preview = true` runs an app that is not
+    /// installed with no grants and no storage (store previews).
+    /// `context.surface = "overlay"` opens the app's overlay, which only the
+    /// person's own gesture (`origin` user) may do (`overlay.rs`).
+    pub fn mount_as(
+        &self,
+        client: u64,
+        mount_id: &str,
+        app: &str,
+        interface: &str,
+        context: Value,
+        origin: Origin,
     ) -> Result<Value, ApiError> {
         if mount_id.is_empty() || mount_id.len() > 128 {
             return Err(ApiError::new("bad-request", "mount_id must be 1 to 128 bytes"));
@@ -50,6 +69,7 @@ impl Supervisor {
                 .packages
                 .get(app)
                 .ok_or_else(|| ApiError::new("apps.unknown", "no such app"))?;
+            super::overlay::admit(package, interface, &context, origin)?;
             let export = package.export_for(interface).ok_or_else(|| {
                 ApiError::new(
                     "apps.interface",
@@ -67,7 +87,9 @@ impl Supervisor {
             }
             // Safe mode: no host, no stream, no mount; the place shows its
             // native view (R5).
-            if inner.safe_mode.is_some() && super::safe_mode::holds_off(package) {
+            if super::safe_mode_bisect::held_off(&inner, app)
+                && super::safe_mode::holds_off(package)
+            {
                 return Err(ApiError::new("apps.safe_mode", super::safe_mode::OFF));
             }
             // Paused by its budget: no host until Resume (budget.rs).
@@ -103,8 +125,14 @@ impl Supervisor {
             // A view mounted again under its id (Reload) keeps its old scene
             // on screen until this one: its first scene replaces it.
             let replacing = inner.mounts.contains_key(&key);
+            // A Reload keeps the pane's open (`pane_flow.rs`): it binds again below.
+            inner.pane_opens.detach(&key);
+            let mut context = context;
+            // A Reload keeps the view's kept state (`view_state.rs`).
+            super::view_state::carry(inner.mounts.get(&key), app, &export, &mut context);
             let mut outs = self.unmount_locked(&mut inner, &key);
             let host_key = HostKey { app: app.to_string(), preview };
+            self.pane_mount_bind_locked(&mut inner, &key, &host_key, interface, &mut context);
             if !preview {
                 self.note_launch_mount_locked(&mut inner, app);
             }
@@ -183,6 +211,8 @@ impl Supervisor {
 
     pub(super) fn unmount_locked(&self, inner: &mut Inner, key: &MountKey) -> Vec<Out> {
         let Some(mount) = inner.mounts.remove(key) else { return vec![] };
+        self.pane_mount_gone_locked(inner, key, &mount.host.app);
+        self.signals_mount_gone(key);
         self.cancel_widget_timers(mount.widget.as_ref());
         if let Some(process) = inner.hosts.get(&mount.host).and_then(|h| h.process.clone()) {
             process.send(&ToHost::Unmount { mount: key.wire() });
@@ -246,7 +276,9 @@ impl Supervisor {
             return self.fail_host_locked(inner, key, "the app is gone");
         };
         // Every path to a host (mount, run, restart) ends here.
-        if inner.safe_mode.is_some() && super::safe_mode::holds_off(&package) {
+        if super::safe_mode_bisect::held_off(inner, &key.app)
+            && super::safe_mode::holds_off(&package)
+        {
             return self.end_host_locked(inner, key, super::safe_mode::OFF, "off");
         }
         if !key.preview && inner.ladders.get(&key.app).is_some_and(|l| l.paused.is_some()) {
@@ -291,7 +323,13 @@ impl Supervisor {
             Err(error) => return self.fail_host_locked(inner, key, &format!("spawn: {error}")),
         };
         self.host_spawns.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        process.send(&super::load_trial::init_message(&package, main, &grant));
+        let settings = super::app_settings::effective(&package, inner.mirror.apps.get(&key.app));
+        let mut init = super::load_trial::init_message(&package, main, &grant, settings);
+        if let ToHost::Init { state, .. } = &mut init {
+            // `cmux.state` values the last process kept (a reload or regrant restart).
+            *state = inner.hosts.get(key).and_then(|host| host.kept_state.clone());
+        }
+        process.send(&init);
         // The package may have been saved since a mount (a local reload): its
         // interface may now name another export, or be gone, which fails the
         // mount the way `mount` refuses it.
@@ -337,6 +375,7 @@ impl Supervisor {
         host.state = HostState::Starting;
         host.grant = grant;
         host.subs.clear();
+        host.streams.clear();
         host.ready_at = None;
         host.inflight = 0;
         host.print = print;
@@ -412,6 +451,7 @@ impl Supervisor {
             || !host.runs.is_empty()
             || !host.queued_runs.is_empty()
             || host.inflight > 0
+            || !host.streams.is_empty()
             || host.idle.is_some()
         {
             return vec![];
@@ -442,6 +482,7 @@ impl Supervisor {
             && !busy
             && host.runs.is_empty()
             && host.inflight == 0
+            && host.streams.is_empty()
         {
             self.stop_host_locked(&mut inner, key);
         }
@@ -492,6 +533,7 @@ impl Supervisor {
         outs.extend(self.cancel_page_calls_locked(inner, Some(app), reason));
         if let Some(host) = inner.hosts.get_mut(&key) {
             host.grant = Grant { revoked: true, ..Grant::default() };
+            host.streams.clear();
             outs.extend(host.queued_runs.drain(..).map(|run| run.refuse("apps.disabled", reason)));
             for (_, respond) in host.runs.drain() {
                 outs.push(Out::Respond(respond, Err(ApiError::new("apps.disabled", reason))));
@@ -511,6 +553,8 @@ impl Supervisor {
         let mut outs = self.cancel_page_calls_locked(inner, Some(app), "grants_changed");
         let Some(host) = inner.hosts.get_mut(&key) else { return outs };
         host.grant = grant;
+        // A stream opened under the old grant does not outlive it.
+        host.streams.clear();
         if let Some(timer) = host.idle.take() {
             self.timers.cancel(timer);
         }
@@ -589,12 +633,36 @@ impl Supervisor {
             FromHost::Subscribe { sub, stream, .. } => {
                 self.subscribe_locked(inner, key, sub, stream)
             }
+            FromHost::Watch { watch, name, params, mount, every_seconds } => {
+                self.watch_locked(inner, key, watch, &name, params, mount, every_seconds)
+            }
+            FromHost::Unwatch { watch, refresh } => {
+                self.unwatch_locked(inner, key, watch, refresh);
+                vec![]
+            }
             FromHost::Unsubscribe { sub } => {
-                inner.hosts.get_mut(key).expect("host").subs.remove(&sub);
+                let host = inner.hosts.get_mut(key).expect("host");
+                host.subs.remove(&sub);
+                host.streams.remove(&sub);
                 // An `onEvent` host with no subscription left may idle out.
                 self.idle_check_locked(inner, key)
             }
+            FromHost::Open { cb, sub, name, params, options } => {
+                self.open_stream_locked(inner, key, cb, sub, name, params, options)
+            }
+            FromHost::Consumed { sub } => Self::stream_consumed_locked(inner, key, sub),
             FromHost::Log { level, message } => self.log_locked(inner, &key.app, &level, message),
+            FromHost::State { values } => {
+                // The host caps it; checked again because the VM is untrusted.
+                let bytes = values.to_string().len();
+                if let Some(why) = cmux_app_host::protocol::kept_state_refusal(&values, bytes) {
+                    return self.log_locked(inner, &key.app, "warn", why);
+                }
+                if let Some(host) = inner.hosts.get_mut(key) {
+                    host.kept_state = Some(values);
+                }
+                vec![]
+            }
             FromHost::Done { cb, ok, body } => {
                 let host = inner.hosts.get_mut(key).expect("host");
                 let Some(respond) = host.runs.remove(&cb) else { return vec![] };
@@ -637,16 +705,27 @@ impl Supervisor {
         stream: String,
     ) -> Vec<Out> {
         let host = &inner.hosts[key];
-        if !Self::stream_readable(inner, key, host, &stream) || host.subs.len() >= MAX_SUBSCRIPTIONS
+        // An app with settings of its own hears `settings.changed` for them without
+        // `settings:read`; cmux's settings still reach it only with that scope (publish checks it).
+        let own_settings = stream == super::app_settings::STREAM
+            && inner.catalog.packages.get(&key.app).is_some_and(super::app_settings::declares);
+        if !(own_settings || Self::stream_readable(inner, key, host, &stream))
+            || host.subs.len() >= MAX_SUBSCRIPTIONS
         {
             return vec![];
         }
         let host = inner.hosts.get_mut(key).expect("host");
         let inventory = stream == super::subscriptions::INVENTORY_STREAM;
+        let typing = stream == super::subscriptions::TERMINAL_INPUT_STREAM;
         let liveness = Out::StreamLiveness { key: key.clone(), sub, stream: stream.clone() };
         host.subs.insert(sub, stream);
         if inventory {
             return vec![];
+        }
+        // Fed by the person-typing signal, not the daemon's change events: it counts keys only
+        // while an app listens.
+        if typing {
+            return vec![Out::InputDemand];
         }
         if inner.events_started {
             return vec![liveness];
@@ -685,6 +764,8 @@ impl Supervisor {
                 return;
             };
             host.process = None;
+            host.streams.clear();
+            self.signals_host_gone(key);
             if let Some(timer) = host.idle.take() {
                 self.timers.cancel(timer);
             }
@@ -736,6 +817,8 @@ impl Supervisor {
             ladder.healthy();
         }
         let host = inner.hosts.get_mut(key).expect("host");
+        // State that may have broken the script is not handed to the next host.
+        host.kept_state = None;
         if healthy {
             host.backoff.reset();
             host.crashes = 0;
@@ -818,8 +901,54 @@ impl Supervisor {
             return;
         }
         let inner = self.inner.lock().unwrap();
+        self.signals_pushed_locked(&inner, stream);
         Self::publish_stream_locked(&inner, stream, body);
     }
+
+    /// Publishes `body` to `stream`'s readable subscribers; true when at least one heard it
+    /// (`terminal.input` disarms its signal after a window no app heard).
+    pub fn publish_heard(&self, stream: &str, body: Value) -> bool {
+        let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Self::publish_stream_locked(&inner, stream, body) > 0
+    }
+}
+
+/// One app's host record: its current process and what that process holds.
+pub(super) struct Host {
+    pub generation: u64,
+    pub process: Option<Arc<HostProcess>>,
+    pub state: HostState,
+    pub grant: Grant,
+    pub subs: HashMap<u64, String>,
+    pub runs: HashMap<u64, Responder>,
+    /// The gesture token of each run that has one, revoked at its `done`.
+    pub run_gestures: HashMap<u64, String>,
+    /// Unsent runs for the replacement, separate from the outgoing process's responders.
+    pub queued_runs: Vec<super::runs::PendingRun>,
+    pub next_cb: u64,
+    pub idle: Option<TimerId>,
+    pub backoff: Backoff,
+    pub crashes: u32,
+    /// When the current process answered `ready`; a crash after a long
+    /// healthy run starts the backoff over.
+    pub ready_at: Option<Instant>,
+    /// App calls being worked on (at most the VM's 64; the supervisor checks
+    /// again because the VM is untrusted).
+    pub inflight: usize,
+    /// A local app's folder fingerprint when this process loaded it: a
+    /// mount without an error keeps those files as the last good version
+    /// (`rollback.rs`). `None` for other apps.
+    pub print: Option<u64>,
+    /// Kept up by the manifest's `activation` (`activation.rs`): stopped
+    /// when the app may no longer run in the background.
+    pub background: bool,
+    /// The last `state` the host sent (`cmux.state`), in memory only. A
+    /// restart of this record (a local reload, a grant change) hands it to
+    /// the next host's `init`; a crash drops it, and it goes with the record
+    /// when the app stops, is removed or idles out.
+    pub kept_state: Option<Value>,
+    /// Streams the app opened (`streams.rs`), by sub; dropping one closes it.
+    pub streams: HashMap<u64, super::streams::OpenStream>,
 }
 
 pub(super) fn new_host() -> Host {
@@ -840,10 +969,12 @@ pub(super) fn new_host() -> Host {
         inflight: 0,
         print: None,
         background: false,
+        kept_state: None,
+        streams: HashMap::new(),
     }
 }
 
-fn find_mount(inner: &Inner, key: &HostKey, wire: &str) -> Option<MountKey> {
+pub(super) fn find_mount(inner: &Inner, key: &HostKey, wire: &str) -> Option<MountKey> {
     inner.mounts.iter().find(|(k, m)| m.host == *key && k.wire() == wire).map(|(k, _)| k.clone())
 }
 

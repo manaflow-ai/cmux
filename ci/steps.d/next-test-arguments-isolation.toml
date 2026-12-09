@@ -1,0 +1,21 @@
+# Leo, 2026-11-29: "this is lint level stuff you would've seen block scompiles and thereforeshouldnt merge". cmux#67167
+# put a main-actor static in @Test(arguments:) and feat-cmux-next's CmuxNextAppTests did not compile for 3 h 45 min:
+# the only check that compiles a pull request's test targets (fleet test-compile) runs once at the ready-to-land
+# label, and the head that merged was pushed after it. This reads the source in seconds on every Swift test change and
+# on its landing head (land_gate).
+[step.next-test-arguments-isolation]
+job = "linux"
+timeout = 300
+title = "Test arguments read no main-actor value"
+about = "check-test-arguments-isolation.py: no @Test(arguments:) that reads a main-actor static or a default-main-actor file-scope value, the Swift 6 'expression is async' compile error of cmux#67167 (the cmux-next.yml checks step of the same name)"
+land_gate = true
+inputs = [
+  "Packages/**/Tests/**/*.swift",
+  "Packages/**/Package.swift",
+  "scripts/cmux-next/check-test-arguments-isolation.py",
+  "scripts/cmux-next/tests/test_check_test_arguments_isolation.py",
+]
+run = '''
+python3 -I scripts/cmux-next/tests/test_check_test_arguments_isolation.py
+python3 -I scripts/cmux-next/check-test-arguments-isolation.py --root .
+'''

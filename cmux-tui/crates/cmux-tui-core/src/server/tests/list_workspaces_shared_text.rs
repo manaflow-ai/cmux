@@ -9,6 +9,7 @@
 //! The count is a count of serializations, so a loaded host does not change it.
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 use crate::state::conversation_tabs_store::{
     AGENT_SESSION_TABS_CAPABILITY, CLOSED_CONVERSATION_TABS_CAPABILITY,
     CONVERSATION_TABS_CAPABILITY, PAGE_TABS_CAPABILITY,
@@ -35,7 +36,7 @@ impl Connection {
             QueuedSink { outbound: outbound.clone(), control: None },
             render.clone(),
         );
-        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
         let connection = Self { client, writer, outbound };
         if !capabilities.is_empty() {
             let info = connection.ask(
@@ -217,7 +218,8 @@ fn the_readers_of_one_build_share_one_text_for_each_tab_projection() {
 fn value_path_reply(mux: &Arc<Mux>, connection: &Connection, id: Option<Value>) -> String {
     let lines_written = connection.writer.lines_written();
     let data =
-        cmd_workspaces::list_workspaces(mux, connection.client, lines_written, None, None).unwrap();
+        cmd_workspaces::list_workspaces(mux, connection.client, lines_written, None, None, None)
+            .unwrap();
     let response = Response {
         id,
         ok: true,

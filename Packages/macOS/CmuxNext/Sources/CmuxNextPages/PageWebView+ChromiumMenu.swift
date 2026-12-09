@@ -8,16 +8,16 @@ import Foundation
 // page's calls as the person's gesture, as in the WebKit view (``PageWKWebView``).
 extension PageWebView {
     /// A real key or mouse event reached the Chromium page at `uptime` (`systemUptime`).
-    func chromiumUserInput(at uptime: TimeInterval) {
+    func chromiumUserInput(at uptime: TimeInterval, press: Bool = false) {
         chromiumUserEventUptime = uptime
-        noteTouch()
+        noteTouch(press: press)
     }
 
     /// The uptime of the person's key or mouse event within `seconds`, in whichever engine shows
     /// the page, else nil: what backs `PageCallContext.userGesture`.
     func recentUserGestureEvent(within seconds: TimeInterval = 1,
                                 now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval? {
-        guard chromiumSession != nil else { return webView.recentUserGestureEvent(within: seconds, now: now) }
+        guard chromiumSession != nil else { return webViewIfLoaded?.recentUserGestureEvent(within: seconds, now: now) }
         guard let last = chromiumUserEventUptime, now - last <= seconds else { return nil }
         return last
     }
@@ -56,8 +56,8 @@ extension PageWebView {
         // menu was open), and on the agent chat inside a main-actor job after `chromiumMenuWait`
         // (the main queue does not drain inside its own job, so every main-actor reply, transcript
         // update and Chromium event waited behind the open menu). The click that closed the menu
-        // then waited for that backlog: "clicking out of a fucking context menu is sometimes slow
-        // as fucking balls" (Leo, 2026-10-29). From a callout the menu's tracking loop keeps the
+        // then waited for that backlog: "clicking out of a context menu is sometimes slow
+        // as balls" (Leo, 2026-10-29). From a callout the menu's tracking loop keeps the
         // main queue and the pump running, as WebContextMenu and BrowserContextMenuBuilder do.
         let point = NSPoint(x: request.location.x, y: request.location.y)
         MainRunLoopBlock.perform { [weak self] in
@@ -89,6 +89,7 @@ extension PageWebView {
     public func selectedText() async -> String {
         let script = "String(getSelection())"
         guard let page = chromiumSession?.page else {
+            guard let webView = webViewIfLoaded else { return "" }
             return (try? await webView.evaluateJavaScript(script)) as? String ?? ""
         }
         guard let json = try? await page.devTools("Runtime.evaluate", params: ["expression": script, "returnByValue": true]) else { return "" }
@@ -99,11 +100,27 @@ extension PageWebView {
     /// responder action, in whichever engine shows it: the page never reads the pasteboard.
     public func performEdit(_ action: Selector) {
         guard chromiumSession != nil else {
-            NSApp.sendAction(action, to: webView, from: nil)
+            if let webView = webViewIfLoaded { NSApp.sendAction(action, to: webView, from: nil) }
             return
         }
+        if action == #selector(NSTextView.pasteAsPlainText(_:)) { return chromiumPasteAndMatchStyle() }
         // The Chromium page has the keys in its own window: its view is the first responder there.
         if action == #selector(NSText.paste(_:)) { chromiumPasted() }
         NSApp.sendAction(action, to: nil, from: nil)
+    }
+
+    /// Edit > Paste and Match Style (⇧⌘V, ⌥⇧⌘V) in the Chromium page: Chromium's own command, sent with the ⇧⌘V key as
+    /// trusted page input. The page hears the key (it marks the paste plain and, with the keyboard outside a field,
+    /// moves it to its prompt, as for Cmd-V), then Chromium pastes the pasteboard's text alone. Chromium's own
+    /// `pasteAndMatchStyle:` on its view is off outside an editable field, and the page never sees a key from the menu.
+    public func chromiumPasteAndMatchStyle() {
+        guard let page = chromiumSession?.page else { return }
+        chromiumUserInput(at: ProcessInfo.processInfo.systemUptime)
+        let key: [String: any Sendable] = ["key": "V", "code": "KeyV", "windowsVirtualKeyCode": 86, "nativeVirtualKeyCode": 9,
+                                           "modifiers": 12]
+        let down = page.startDevTools("Input.dispatchKeyEvent", params: key.merging(["type": "rawKeyDown", "commands": ["pasteAndMatchStyle"]]) { $1 })
+        let up = page.startDevTools("Input.dispatchKeyEvent", params: key.merging(["type": "keyUp"]) { $1 })
+        // task-owner: one paste per menu choice or key; ends with the page's two answers
+        Task { _ = try? await down(); _ = try? await up() }
     }
 }

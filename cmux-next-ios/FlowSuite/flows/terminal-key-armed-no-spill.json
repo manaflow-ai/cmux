@@ -1,0 +1,17 @@
+{
+  "id": "terminal-key-armed-no-spill",
+  "title": "An armed or locked modifier key on the terminal key row (⌃ ⌥ ⌘ ⇧, one or two at once) lights only itself: the keys beside it keep the glass they have with nothing armed, at rest and scrolled, keyboard up and down, light and dark",
+  "source": [
+    "regression:terminal-key-armed-no-spill",
+    "aziz:2026-12-06"
+  ],
+  "ui": [
+    "TerminalKeyGlassSpillUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/KeyBar/TerminalKeyBar.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/KeyBar/Joystick.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PressFillStyle.swift",
+    "cmux-next-ios/UITests/TerminalKeyGlassSpillUITests.swift"
+  ]
+}

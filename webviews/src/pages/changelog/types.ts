@@ -110,12 +110,6 @@ export interface ReleaseNotes {
   summary?: SummaryLine[];
 }
 
-/** `cmux.changelog.reel {build}`: the build's nightly reel, a video the page links (never in the
-    signed notes; the host reads the build's reel.json, ReleaseMediaStore.swift), else null. */
-export interface ReelResult {
-  url: string | null;
-}
-
 /** The page design (Debug Settings `whatsNew.design`, route `design=`): the What's New sheet is the
     default (2026-10-31, msg 19251, cmux-shots/whatsnew-variations); the Ledger (u5099) before it. */
 export type ChangelogDesign = "sheet" | "ledger" | "journal" | "rail" | "digest";
@@ -135,4 +129,4 @@ export type SheetLayout = "inline" | "stack" | "grid";
 export type SheetLinks = "hover" | "end" | "row";
 /** How a highlight's before/after pair shows (MediaCompare.tsx; the route's `compare=`, for the
     gallery): a split the person drags (default), the two side by side, or a Before / After toggle. */
-export type CompareMode = "slider" | "side" | "toggle";
+export type { CompareMode } from "../../ui/MediaCompare";

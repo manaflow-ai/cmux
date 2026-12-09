@@ -78,6 +78,33 @@ mod windows {
         fn LocalFree(memory: *mut c_void) -> *mut c_void;
     }
 
+    /// DPAPI flag prohibiting interactive UI prompts in background/service contexts.
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+
+    /// RAII guard for a DPAPI `LocalAlloc` buffer. Zeroizes decrypted plaintext
+    /// before releasing the allocation with `LocalFree`.
+    struct LocalBuffer {
+        data: *mut u8,
+        len: usize,
+        zeroize_on_drop: bool,
+    }
+
+    impl Drop for LocalBuffer {
+        fn drop(&mut self) {
+            if !self.data.is_null() {
+                if self.zeroize_on_drop && self.len > 0 {
+                    // SAFETY: `self.data` is a live DPAPI-allocated buffer of `self.len` bytes.
+                    let slice = unsafe { std::slice::from_raw_parts_mut(self.data, self.len) };
+                    zeroize::Zeroize::zeroize(slice);
+                }
+                // SAFETY: DPAPI's allocation must be released with LocalFree once.
+                unsafe {
+                    LocalFree(self.data.cast());
+                }
+            }
+        }
+    }
+
     pub(super) fn crypt(bytes: &[u8], seal: bool) -> Result<Vec<u8>> {
         let input = Blob {
             len: u32::try_from(bytes.len())
@@ -86,7 +113,7 @@ mod windows {
         };
         let mut output = Blob { len: 0, data: std::ptr::null_mut() };
         // SAFETY: input lives across the call; optional parameters are null.
-        // DPAPI allocates output with LocalAlloc. UI is forbidden (flag 1).
+        // DPAPI allocates output with LocalAlloc. UI is forbidden (`CRYPTPROTECT_UI_FORBIDDEN`).
         let ok = unsafe {
             if seal {
                 CryptProtectData(
@@ -95,7 +122,7 @@ mod windows {
                     std::ptr::null(),
                     std::ptr::null_mut(),
                     std::ptr::null_mut(),
-                    1,
+                    CRYPTPROTECT_UI_FORBIDDEN,
                     &mut output,
                 )
             } else {
@@ -105,36 +132,25 @@ mod windows {
                     std::ptr::null(),
                     std::ptr::null_mut(),
                     std::ptr::null_mut(),
-                    1,
+                    CRYPTPROTECT_UI_FORBIDDEN,
                     &mut output,
                 )
             }
         };
-        if ok == 0 || output.data.is_null() {
+        if ok == 0 || (output.len > 0 && output.data.is_null()) {
             return Err(Error::verification("server.pair.key_protection_failed"));
         }
-        // SAFETY: successful DPAPI output is a live buffer of output.len bytes.
-        let result =
-            unsafe { std::slice::from_raw_parts(output.data, output.len as usize).to_vec() };
-        // SAFETY: DPAPI's allocation must be released with LocalFree once.
-        unsafe {
-            LocalFree(output.data.cast());
+        let guard =
+            LocalBuffer { data: output.data, len: output.len as usize, zeroize_on_drop: !seal };
+        if guard.len == 0 {
+            return Ok(Vec::new());
         }
+        // SAFETY: successful DPAPI output with len > 0 is a live buffer of `guard.len` bytes.
+        let result = unsafe { std::slice::from_raw_parts(guard.data, guard.len).to_vec() };
         Ok(result)
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn server_pairing_key_protection_roundtrips_and_refuses_another_protection_kind() {
-        let plaintext = b"owned fixture private material";
-        let (kind, bytes) = seal(plaintext).unwrap();
-        assert_eq!(open(kind, &bytes).unwrap(), plaintext);
-        assert!(open("unknown-protection", &bytes).is_err());
-        #[cfg(windows)]
-        assert_ne!(bytes, plaintext);
-    }
-}
+#[path = "protect_tests.rs"]
+mod tests;

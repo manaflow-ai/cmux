@@ -74,13 +74,21 @@ while IFS= read -r path; do
   if git diff --quiet "$merge_base" "$base_ref" -- "$path"; then
     continue
   fi
+  # A merge that equals the base for this path kept nothing stale, even when the
+  # PR side is the same content (a PR stacked on a base PR that squash-merged).
+  if git diff --quiet "$base_ref" "$merge_ref" -- "$path"; then
+    continue
+  fi
   if git diff --quiet "$pr_parent" "$merge_ref" -- "$path"; then
     stale+=("$path (merge snapshot kept the PR side)")
   fi
 done < <(git diff --name-only "$merge_base" "$base_ref" -- "${paths[@]}")
 
 if (( ${#stale[@]} )); then
-  mapfile -t stale < <(printf '%s\n' "${stale[@]}" | sort -u)
+  # A read loop, not mapfile: cmux-next-pr-autofix.yml's action-exports job runs this on a Mac, under /bin/bash 3.2.
+  sorted=()
+  while IFS= read -r line; do sorted+=("$line"); done < <(printf '%s\n' "${stale[@]}" | sort -u)
+  stale=("${sorted[@]}")
   {
     echo "generator merge snapshot is stale: it kept the PR side for a base input:"
     printf '  %s\n' "${stale[@]}"

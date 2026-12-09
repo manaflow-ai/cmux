@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Projection window (cmuxterm-hq#7149 row L10): a worktree's change in a window of the running NIGHTLY.
 
-Leo, 2026-11-05: "It's like a binary. Like, did you hit it? Did you not fucking hit it?" On a fresh home
+Leo, 2026-11-05: "It's like a binary. Like, did you hit it? Did you not hit it?" On a fresh home
 (fresh_home_launch_smoke.py launches the app, as the nightly gate does), with this checkout as the worktree:
 
   1. starts the worktree's webviews dev server (`bun run dev`) behind a logging TCP proxy, so every file the

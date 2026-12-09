@@ -68,8 +68,10 @@ final class AgentDriveIndicatorView: ClickableButton {
         nameLabel.setString(variant == .capsule ? shown.map { Self.shortName($0.name) } ?? "" : "")
         nameLabel.isHidden = variant != .capsule
         let summary = drivers.map(Strings.presenceLine).joined(separator: "\n")
-        themedToolTip = drivers.isEmpty ? nil : summary + "\n" + Strings.driveClickHint
+        // No tooltip: it sits on a workspace row, whose hover card names who drives what (a1315's cut 3: rows carry
+        // no tooltips). VoiceOver hears who drives and what a click does.
         setAccessibilityLabel(drivers.isEmpty ? nil : summary)
+        setAccessibilityHelp(drivers.isEmpty ? nil : Strings.driveClickHint)
         setAccessibilityRole(.button)
         needsLayout = true
         needsDisplay = true
@@ -196,7 +198,7 @@ final class AgentDriveIndicatorView: ClickableButton {
 
     @objc private func pressed() {
         guard let shown else { return }
-        menu(for: shown).popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY + Metrics.space1), in: self)
+        menu(for: shown).popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY + PopupPlacement.defaultGap), in: self)
     }
 
     /// Go to the agent's tab, then Stop when the row can stop what it drives; one pair per driver.

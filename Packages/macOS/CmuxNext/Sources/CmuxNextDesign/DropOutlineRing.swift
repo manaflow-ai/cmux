@@ -57,21 +57,33 @@ public final class DropOutlineRing {
             applyTheme()
         }
         guard self.rect != rect else { return }
-        let appearing = self.rect == nil
-        if appearing {
-            place(rect.insetBy(dx: rect.width * appearInset, dy: rect.height * appearInset), cornerRadius, animated: false, spring)
-        }
-        place(rect, cornerRadius, animated: animated, spring)
+        let shownOpacity = (Motion.presentationValue(layer, "opacity") as? NSNumber)?.floatValue ?? layer.opacity
+        let appearing = self.rect == nil && shownOpacity <= 0.001
+        let start = appearing ? rect.insetBy(dx: rect.width * appearInset, dy: rect.height * appearInset) : nil
+        place(rect, cornerRadius, from: start, animated: animated, spring)
         if appearing || layer.opacity < 1 {
             if animated { Motion.panes.set(layer, "opacity", to: NSNumber(value: 1), fade: .fadeIn) } else { setNow("opacity", NSNumber(value: 1)) }
+        } else if !animated {
+            setNow("opacity", NSNumber(value: 1))
         }
         self.rect = rect
     }
 
+    /// Fades the ring out where it shows now, or removes it at once. A ring already fading out still goes at once
+    /// on an unanimated hide (a drop or a cancel after a refused target).
     public func hide(animated: Bool) {
-        guard rect != nil else { return }
+        guard rect != nil else {
+            if !animated { setNow("opacity", NSNumber(value: 0)) }
+            return
+        }
         rect = nil
-        if animated { Motion.panes.set(layer, "opacity", to: NSNumber(value: 0), fade: .fadeOut) } else { setNow("opacity", NSNumber(value: 0)) }
+        guard animated else { return setNow("opacity", NSNumber(value: 0)) }
+        // A show just before this hide (a target the App refuses) moved the ring's springs there: it would slide onto
+        // that target while it fades. It stops where it shows and fades in place.
+        for key in ["bounds", "position", "cornerRadius"] {
+            if let shown = Motion.presentationValue(layer, key) { setNow(key, shown) }
+        }
+        Motion.panes.set(layer, "opacity", to: NSNumber(value: 0), fade: .fadeOut)
     }
 
     /// Re-reads the colors; call inside the host view's theme scope.
@@ -83,19 +95,24 @@ public final class DropOutlineRing {
         }
     }
 
-    private func place(_ rect: CGRect, _ radius: CGFloat, animated: Bool, _ spring: MotionSpring) {
-        let bounds = NSValue(rect: CGRect(origin: .zero, size: rect.size))
-        let position = NSValue(point: CGPoint(x: rect.midX, y: rect.midY))
-        let corner = NSNumber(value: Double(max(0, min(radius, min(rect.width, rect.height) / 2))))
+    private static func geometry(for rect: CGRect, radius: CGFloat) -> (bounds: NSValue, position: NSValue, corner: NSNumber) {
+        (NSValue(rect: CGRect(origin: .zero, size: rect.size)),
+         NSValue(point: CGPoint(x: rect.midX, y: rect.midY)),
+         NSNumber(value: Double(max(0, min(radius, min(rect.width, rect.height) / 2)))))
+    }
+
+    private func place(_ rect: CGRect, _ radius: CGFloat, from startRect: CGRect? = nil, animated: Bool, _ spring: MotionSpring) {
+        let target = Self.geometry(for: rect, radius: radius)
         guard animated else {
-            setNow("bounds", bounds)
-            setNow("position", position)
-            setNow("cornerRadius", corner)
+            setNow("bounds", target.bounds)
+            setNow("position", target.position)
+            setNow("cornerRadius", target.corner)
             return
         }
-        Motion.panes.set(layer, "bounds", to: bounds, spring: spring)
-        Motion.panes.set(layer, "position", to: position, spring: spring)
-        Motion.panes.set(layer, "cornerRadius", to: corner, spring: spring)
+        let start = startRect.map { Self.geometry(for: $0, radius: radius) }
+        Motion.panes.set(layer, "bounds", to: target.bounds, spring: spring, from: start?.bounds)
+        Motion.panes.set(layer, "position", to: target.position, spring: spring, from: start?.position)
+        Motion.panes.set(layer, "cornerRadius", to: target.corner, spring: spring, from: start?.corner)
     }
 
     private func setNow(_ keyPath: String, _ value: Any) {

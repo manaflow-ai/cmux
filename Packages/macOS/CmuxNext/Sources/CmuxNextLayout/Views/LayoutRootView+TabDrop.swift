@@ -102,11 +102,13 @@ extension LayoutRootView {
 
     /// Hides the drop highlight `updateTabDrag` showed, for a zone the App
     /// refuses: it draws nothing. The drag goes on, and the zone held near
-    /// its line stays for the next hit test.
+    /// its line stays for the next hit test. It fades, not snaps: a target
+    /// shown again during the fade (a pane drag that crosses its own pane)
+    /// moves the ring from where it is, and does not grow in again.
     public func hideTabDragHighlight() {
         tabDragRefusedTarget = tabDragShownTarget
         tabDragHighlightOnScreen = nil
-        if highlight.hide(animated: false) { driver.start() }
+        if highlight.hide(animated: canAnimate) { driver.start() }
     }
 
     /// Labels the current drop preview with why a drop there is refused
@@ -150,34 +152,51 @@ extension LayoutRootView {
 
     // MARK: NSDraggingDestination
 
-    private func tabID(from info: any NSDraggingInfo) -> TabID? {
-        info.draggingPasteboard.string(forType: LayoutTabDrag.pasteboardType).map(TabID.init(rawValue:))
+    /// The current drag's contents, read from its pasteboard once per drag (`appKitDrag`).
+    private func dragContents(_ info: any NSDraggingInfo) -> LayoutAppKitDrag {
+        if let drag = appKitDrag, drag.sequence == info.draggingSequenceNumber { return drag }
+        let board = info.draggingPasteboard
+        let tab = board.string(forType: LayoutTabDrag.pasteboardType).map(TabID.init(rawValue:))
+        // A URL another app (or a web page) drags here, when the App takes link drops.
+        let link = linkDropHandler != nil && tab == nil
+            ? (board.readObjects(forClasses: [NSURL.self], options: nil) as? [URL])?.first : nil
+        let drag = LayoutAppKitDrag(sequence: info.draggingSequenceNumber, tab: tab, link: link)
+        appKitDrag = drag
+        return drag
+    }
+
+    private func tabID(from info: any NSDraggingInfo) -> TabID? { dragContents(info).tab }
+
+    private func linkURL(from info: any NSDraggingInfo) -> URL? { dragContents(info).link }
+
+    /// May the link drop on `target`: the App's answer, asked once per target in a drag.
+    private func linkTakes(_ url: URL, _ target: DropTarget) -> Bool {
+        if let answer = appKitDrag?.answers[target] { return answer }
+        let answer = linkDropHandler?(url, target, false) == true
+        appKitDrag?.answers[target] = answer
+        return answer
     }
 
     override public func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        draggingUpdated(sender)
-    }
-
-    /// A URL another app (or a web page) drags here, when the App takes link drops.
-    private func linkURL(from info: any NSDraggingInfo) -> URL? {
-        guard linkDropHandler != nil, tabID(from: info) == nil else { return nil }
-        return (info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL])?.first
+        appKitDrag = nil
+        return draggingUpdated(sender)
     }
 
     override public func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let location = sender.draggingLocation
         if let url = linkURL(from: sender) {
             // A link from outside: the same zones as a tab; the App says which it can open.
-            guard let target = updateTabDrag(TabID("link-drop"), locationInWindow: sender.draggingLocation) else {
+            guard let target = updateTabDrag(TabID("link-drop"), locationInWindow: location) else {
                 hideHighlight()
                 return []
             }
-            guard linkDropHandler?(url, target, false) == true else {
+            guard linkTakes(url, target) else {
                 hideTabDragHighlight()
                 return []
             }
             return .copy
         }
-        guard let tab = tabID(from: sender), updateTabDrag(tab, locationInWindow: sender.draggingLocation) != nil else {
+        guard let tab = tabID(from: sender), updateTabDrag(tab, locationInWindow: location) != nil else {
             hideHighlight()
             return []
         }
@@ -185,10 +204,16 @@ extension LayoutRootView {
     }
 
     override public func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        appKitDrag = nil
         cancelTabDrag()
     }
 
+    override public func draggingEnded(_ sender: any NSDraggingInfo) {
+        appKitDrag = nil
+    }
+
     override public func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        defer { appKitDrag = nil }
         if let url = linkURL(from: sender) {
             let target = updateTabDrag(TabID("link-drop"), locationInWindow: sender.draggingLocation)
             cancelTabDrag()
@@ -202,4 +227,15 @@ extension LayoutRootView {
     override public func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
         cancelTabDrag()
     }
+}
+
+/// What an AppKit drag over the layout carries, read once per drag (`LayoutRootView.appKitDrag`).
+struct LayoutAppKitDrag {
+    let sequence: Int
+    /// The dragged tab (a tab strip's own drag), or nil.
+    let tab: TabID?
+    /// The URL another app or a web page drags, when the App takes link drops and no tab is dragged.
+    let link: URL?
+    /// The App's answer for the link, per target the drag has been over.
+    var answers: [DropTarget: Bool] = [:]
 }

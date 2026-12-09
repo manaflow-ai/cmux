@@ -1,0 +1,20 @@
+{
+  "family": "window_record",
+  "ops": {
+    "window_record.delete": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "4a046ad62486ba54"
+    },
+    "window_record.list": {
+      "source": "local",
+      "class": "read",
+      "digest": "0ff0382b06c43371"
+    },
+    "window_record.put": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "aa3bdbfa7718571b"
+    }
+  }
+}

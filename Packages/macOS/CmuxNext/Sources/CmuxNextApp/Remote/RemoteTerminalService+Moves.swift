@@ -101,10 +101,12 @@ extension RemoteTerminalService {
     ///
     /// `name` is the tab's own name (what `open-remote` finds it by the next time), `command` is typed
     /// into the new shell, `ratio` is the split's share for the new pane and `keepFocus` leaves the
-    /// user's focus where it was (daemons without `tab-split-keep-focus-v1` take focus anyway).
+    /// user's focus where it was (daemons without `tab-split-keep-focus-v1` take focus anyway). `typing` is typed
+    /// as is, with no newline added (a New Tab page's `!command`).
     func openTerminal(on machine: DaemonService, in pane: PaneModel, home: DaemonService, cwd: String?,
                       splitting direction: SplitDirection? = nil, name tabName: String? = nil, command: String? = nil,
-                      ratio: Double? = nil, keepFocus: Bool = false) -> ActionWorkFailure? {
+                      ratio: Double? = nil, keepFocus: Bool = false, typing: String? = nil, placed: (@MainActor (SurfaceID) -> Void)? = nil,
+                      finished: (@MainActor (SurfaceID?) -> Void)? = nil) -> ActionWorkFailure? {
         // Only the tab's session stores the reference; the terminal's session
         // needs no new capability.
         guard home.supports(DaemonCapability.remoteTerminalTabs.rawValue) else {
@@ -116,12 +118,20 @@ extension RemoteTerminalService {
         let paneHandle = pane.handle
         let detached = machine.supports(DaemonCapability.detachedTerminals.rawValue)
         let existing = machine.store.workspaces.first { $0.key != nil }?.key
+        let controller = services.paneController(for: pane)
+        let targetSize: CellSize? = if let direction {
+            controller.flatMap { paneProjectedSplitTerminalSize($0, axis: direction == .right ? .horizontal : .vertical, ratio: ratio ?? 0.5) }
+                ?? servicesSinglePaneTerminalSize(services)
+        } else {
+            controller?.newTerminalSize ?? servicesSinglePaneTerminalSize(services)
+        }
         services.registry.track(Task { [weak self] in
+            var createdSurface: SurfaceID?; defer { finished?(createdSurface) }
             do {
                 let terminal: TerminalID
                 let resource: ResourceID?
                 if detached {
-                    let created = try await machineConnection.createDetachedTerminal(cwd: cwd)
+                    let created = try await machineConnection.createDetachedTerminal(cwd: cwd, size: targetSize)
                     (terminal, resource) = (created.terminalID, created.terminalResourceID)
                 } else {
                     var key = existing
@@ -131,7 +141,7 @@ extension RemoteTerminalService {
                         (key, scratch) = (created.key, created.key)
                     }
                     guard let key else { return ActionWorkFailure("open terminal on machine: no workspace") }
-                    (terminal, resource) = try await machineConnection.createUnplacedTerminal(in: key, cwd: cwd)
+                    (terminal, resource) = try await machineConnection.createUnplacedTerminal(in: key, cwd: cwd, size: targetSize)
                     if let scratch { _ = try? await machineConnection.closeWorkspace(scratch) }
                 }
                 let ref = RemoteTerminalRef(sessionID: session, terminalID: terminal, sessionName: name)
@@ -143,10 +153,11 @@ extension RemoteTerminalService {
                     _ = try await homeConnection.moveTabToSplit(created.surface, pane: paneHandle, edge: direction == .right ? .right : .bottom,
                                                                 ratio: ratio, keepFocus: keepFocus)
                 }
+                createdSurface = created.surface; placed?(created.surface)
                 // The terminal exists and is placed; a command that cannot be typed is reported, not rolled back.
-                if let command {
+                if let text = command.map({ $0 + "\n" }) ?? typing, !text.isEmpty {
                     guard let resource else { return ActionWorkFailure(RemoteStrings.machineHasNoTerminal) }
-                    try await machineConnection.writeTerminal(resource, text: command + "\n")
+                    try await machineConnection.writeTerminal(resource, text: text)
                 }
                 return nil
             } catch {

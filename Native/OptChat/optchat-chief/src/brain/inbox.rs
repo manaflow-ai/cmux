@@ -12,7 +12,7 @@
 use cmux_chief::rules::{PAGE, message_text};
 
 use crate::wake::chief_wakes;
-use cmux_conversation::{Change, Message, Op, Part};
+use cmux_conversation::{Change, Message, Op};
 
 use super::{Brain, Source};
 use crate::daemon::{DaemonEvent, OpError};
@@ -56,6 +56,9 @@ impl Brain {
                         }
                         self.state.awaiting.clear();
                         self.state.stopped_reply = None;
+                        // The guard counts per conversation (budget_hold.rs).
+                        self.guard_rows.clear();
+                        self.state.budget_hold = false;
                     }
                     self.state.conversation = Some(conversation.id.clone());
                     self.save();
@@ -257,9 +260,28 @@ impl Brain {
                 self.settle_acks();
             }
         } else if message.edited_at.is_some() {
+            if !self.queue.iter().any(is_it) {
+                return;
+            }
             let text = message_text(message);
+            let parent_lookup = if message.reply_to.is_some() {
+                self.reply_parent_message(&message.conversation, message, None)
+            } else {
+                super::replies::ReplyParentLookup::Unavailable
+            };
+            let parent_message = match &parent_lookup {
+                super::replies::ReplyParentLookup::Found(m) => Some(m),
+                _ => None,
+            };
+            let framed = self.reply_framed(
+                self.summary.as_ref(),
+                &message.conversation,
+                message,
+                parent_message,
+                &text,
+            );
             for q in self.queue.iter_mut().filter(|q| is_it(q)) {
-                q.text = super::images::logged_text(&text, &q.images);
+                q.text = super::images::logged_text(&framed, &q.images);
             }
         }
     }
@@ -268,6 +290,7 @@ impl Brain {
         if message.author == self.settings.membership.participant {
             self.mux_messages.insert(message.id.clone());
         }
+        self.guard_row(&message);
         if self.daemon.is_none() || message.seq <= self.handled {
             return;
         }
@@ -320,6 +343,11 @@ impl Brain {
                 }
                 self.summary = Some(summary);
                 self.handled = from;
+                // The guard's count from what the snapshot holds (a host that
+                // starts with the guard closed holds at once, budget_hold.rs).
+                for m in messages.iter().chain(pending.iter()) {
+                    self.guard_row(m);
+                }
                 // A deletion made while the brain was not listening (a restart,
                 // a lost connection): the newest page's retracted messages go
                 // through the live path, which writes each one once.
@@ -351,8 +379,17 @@ impl Brain {
         }
         self.handled = message.seq;
         self.note_main_message(&message);
-        // A reply's parent first, so the log holds what the reply points at.
-        self.note_reply_parent(&message);
+        // A reply's parent first, so the log holds what the reply points at and
+        // the queued user message carries the inline reply context.
+        let reply_parent = if message.reply_to.is_some()
+            && message.author != self.settings.membership.participant
+            && message.retracted_at.is_none()
+        {
+            self.reply_parent_message(&message.conversation, &message, None)
+        } else {
+            super::replies::ReplyParentLookup::Unavailable
+        };
+        self.note_reply_parent(&message, &reply_parent);
         if message.author == self.settings.membership.participant {
             // a455: the Chief learns of a bubble posted in its name that it did not write.
             self.note_host_post(&message);
@@ -361,9 +398,8 @@ impl Brain {
             return;
         };
         let text = message_text(&message);
-        let has_images = message.parts.iter().any(|part| {
-            matches!(part, Part::Attachment { mime_type, .. } if mime_type.starts_with("image/"))
-        });
+        // Images, and videos by their poster frame.
+        let has_images = message.parts.iter().any(super::images::is_image_part);
         let has_files = message.parts.iter().any(super::files::is_file_part);
         let summary_cmd = summary.clone();
         if self.try_command(&summary_cmd, &message, &text, None) {
@@ -470,6 +506,17 @@ impl Brain {
             } else {
                 framed
             };
+            let parent_msg = match &reply_parent {
+                super::replies::ReplyParentLookup::Found(m) => Some(m),
+                _ => None,
+            };
+            let framed = self.reply_framed(
+                Some(summary),
+                &message.conversation,
+                &message,
+                parent_msg,
+                &framed,
+            );
             let logged =
                 super::files::logged_text(&super::images::logged_text(&framed, &images), &files);
             self.posted

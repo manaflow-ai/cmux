@@ -15,6 +15,7 @@ use crate::conversation_store::ConversationEvent;
 use crate::conversation_store::runs::{
     MAX_RUN_PAGE, MAX_RUNS_PAGE, RunInput, RunStatus, StepInput, valid_key,
 };
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// `conversation-run-append`, `conversation-runs`, `conversation-run` and the
 /// `conversation-run-changed` event on `subscribe` for a connection that
@@ -26,7 +27,6 @@ pub const CONVERSATION_RUN_ANSWERS_CAPABILITY: &str = "conversation-run-answers-
 /// `conversation-run-append`: the bound agent's own run (`run.id` and the
 /// summary fields it sets) and up to 64 steps, each replaced by id.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct AppendParams {
     conversation: String,
     run: Value,
@@ -38,7 +38,6 @@ pub(super) struct AppendParams {
 /// `before_started_at`), or the runs of the given reply keys (`turns`, at
 /// most 200).
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct RunsParams {
     conversation: String,
     #[serde(default)]
@@ -54,7 +53,6 @@ pub(super) struct RunsParams {
 /// `conversation-run`: one run and its steps written after `after_rev`
 /// (default 0: every step), oldest write first, `limit` 1-500 (default 500).
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct RunParams {
     conversation: String,
     run: String,
@@ -66,7 +64,7 @@ pub(super) struct RunParams {
 
 fn require_local(mux: &Mux, client: u64) -> anyhow::Result<()> {
     anyhow::ensure!(
-        mux.control_clients.is_owner_client(client) && !mux.is_remote_client(client),
+        mux.control_clients().is_owner_client(client) && !mux.is_remote_client(client),
         "conversation runs require a trusted local connection"
     );
     Ok(())

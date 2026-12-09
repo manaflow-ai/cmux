@@ -1,5 +1,5 @@
 //! Resume of a stopped sub-session (`subsession_resume.rs`), and a parent's Stop that stops only
-//! the parent's own turn, never its sub-sessions' (Leo, 2026-11-12: "EVERYTHING FUCKING STOPPED
+//! the parent's own turn, never its sub-sessions' (Leo, 2026-11-12: "EVERYTHING STOPPED
 //! WHEN I STOPPED YOU").
 
 use crate::config::{Config, StoreMode};
@@ -42,7 +42,13 @@ async fn child_of(hub: &Arc<Hub>, parent: &Session) -> Arc<Session> {
 }
 
 fn by_person() -> RetryBy {
-    RetryBy { control: Control::Local, trust_gate: false, full_access_device: None, from: None }
+    RetryBy {
+        control: Control::Local,
+        trust_gate: false,
+        full_access_device: None,
+        from: None,
+        person: true,
+    }
 }
 
 fn text(t: &str) -> Vec<Value> {

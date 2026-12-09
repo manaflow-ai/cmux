@@ -15,6 +15,10 @@ import CmuxNextCompat
 /// resumes its chat on its next prompt, a turn running then is cut. Only a daemon
 /// that keeps neither (a memory store without agent hosts) keeps running until it
 /// exits on its own: its chats would be lost (``keepsItsChats(agentHosts:chatsOnDisk:)``).
+///
+/// A daemon from an older macOS login session is handed off the same way (``LoginSessions``): a
+/// WindowServer crash or a log out ends the login, the app quits, and the daemon keeps running in
+/// the ended session, where its agents cannot read the login keychain or the user's preferences.
 nonisolated enum AcpmuxVersionHandoff {
     enum Decision: Equatable, Sendable {
         case keep(String)
@@ -68,13 +72,15 @@ nonisolated enum AcpmuxVersionHandoff {
     }
 
     /// Whether a lookup that may start daemons stops the one `status` describes: another build or a
-    /// replaced bundle (``decide(_:_:_:chatsOnDisk:replaced:)``), or another agent launch policy
-    /// (``launchPolicyDiffers(daemon:environment:)``) when its chats survive the restart.
-    static func restarts(_ status: AcpmuxStatus, bundled: String?, replaced: Bool, policyDiffers: Bool) -> Bool {
+    /// replaced bundle (``decide(_:_:_:chatsOnDisk:replaced:)``), or, when its chats survive the
+    /// restart, another agent launch policy (``launchPolicyDiffers(daemon:environment:)``) or an
+    /// older login session (``LoginSessions/outlived(_:)``).
+    static func restarts(_ status: AcpmuxStatus, bundled: String?, replaced: Bool, policyDiffers: Bool,
+                         outlivedLogin: Bool = false) -> Bool {
         if decide(status.build, bundled, status.agentHosts, chatsOnDisk: status.chatsOnDisk, replaced: replaced) == .restart {
             return true
         }
-        return policyDiffers && keepsItsChats(agentHosts: status.agentHosts, chatsOnDisk: status.chatsOnDisk)
+        return (policyDiffers || outlivedLogin) && keepsItsChats(agentHosts: status.agentHosts, chatsOnDisk: status.chatsOnDisk)
     }
 
     /// Whether daemon `pid` runs an executable whose file is gone: the app's bundle was replaced
@@ -117,16 +123,22 @@ nonisolated enum AcpmuxVersionHandoff {
     /// a replaced bundle's executable, and keeps its agents across a restart.
     /// Returns true when it stopped that daemon, so the caller starts the
     /// bundled one.
-    static func handOffIfStale(_ status: AcpmuxStatus, environment: AcpmuxEnvironment, daemons: AcpmuxLocalDaemons) async -> Bool {
+    static func handOffIfStale(_ status: AcpmuxStatus, environment: AcpmuxEnvironment, daemons: AcpmuxLocalDaemons,
+                               sessions: LoginSessions = .live) async -> Bool {
         let bundled = await bundledBuild(environment)
         AgentPaneLaunchTimings.shared.mark("acpmux.bundled_build_read")
         let isReplaced = runsReplacedExecutable(status, environment: environment, log: true)
         let policy = launchPolicyDiffers(daemon: status.agentLaunch, environment: environment.childEnvironment)
-        guard restarts(status, bundled: bundled, replaced: isReplaced, policyDiffers: policy), let pid = status.pid else {
+        let outlived = sessions.outlived(status)
+        guard restarts(status, bundled: bundled, replaced: isReplaced, policyDiffers: policy, outlivedLogin: outlived),
+              let pid = status.pid else {
             return false
         }
         if policy {
             logger.info("acpmux \(pid) runs agent launch \(status.agentLaunch ?? "?", privacy: .public); this app's is \(AcpmuxEnvironment.agentLaunchDisabled(environment.childEnvironment) ? "deny" : "allow", privacy: .public)")
+        }
+        if outlived {
+            logger.info("acpmux \(pid) runs in login session \(status.guiSession.map(String.init) ?? "?", privacy: .public); this app's is \(sessions.app().map(String.init) ?? "?", privacy: .public)")
         }
         let key = handOffKey(environment, bundled: bundled, pid: pid)
         // The key is used up and Settings' daemon line marked restarting in one step, so a read
@@ -142,11 +154,24 @@ nonisolated enum AcpmuxVersionHandoff {
             logger.error("acpmux \(pid) at \(environment.socketPath, privacy: .public) still runs build \(status.build ?? "?", privacy: .public) after this app handed that socket off to \(bundled ?? "?", privacy: .public) once")
             return false
         }
+        guard daemons.claimAutomaticStop(home: environment.home, pid: pid, why: "runs build \(status.build ?? "?")") else {
+            // Not handed off: the socket's one handoff stays for a lookup once the window has room.
+            handedOff.withLock { keys in
+                keys.remove(key)
+                daemons.mark(home: environment.home, restarting: false)
+            }
+            return false
+        }
         logger.info("acpmux \(pid) runs build \(status.build ?? "?", privacy: .public)\(isReplaced ? " from a replaced bundle" : "", privacy: .public)\(status.agentHosts ? "" : " without agent hosts; its chats resume from disk", privacy: .public); handing off to \(bundled ?? "?", privacy: .public)")
-        let trigger = isReplaced ? "replaced executable" : policy ? "agent launch policy differs" : "another build"
+        let trigger = isReplaced ? "replaced executable" : policy ? "agent launch policy differs"
+            : outlived ? "older login session" : "another build"
+        let reason = "version handoff: \(trigger) (build \(status.build ?? "?") -> \(bundled ?? "?"))"
+        // A replaced bundle's daemon swaps to the installed build itself, make-before-break. Not one
+        // from an ended login: the build it starts would inherit that session too, so this app
+        // stops it and starts the bundled build in its own.
+        if isReplaced, !outlived, await swapReplaced(environment, pid: pid, reason: reason) { return true }
         do {
-            try await handOffShutdown(environment, pid: pid,
-                                      reason: "version handoff: \(trigger) (build \(status.build ?? "?") -> \(bundled ?? "?"))")
+            try await handOffShutdown(environment, pid: pid, reason: reason)
             AgentPaneLaunchTimings.shared.mark("acpmux.handoff_shutdown_sent")
         } catch {
             logger.error("acpmux handoff request failed: \(String(describing: error), privacy: .public); the next lookup tries again")
@@ -163,6 +188,38 @@ nonisolated enum AcpmuxVersionHandoff {
         let exited = await AgentPaneProcessExit(pid: pid).event(within: .seconds(15))
         if !exited { daemons.mark(home: environment.home, restarting: false) }
         return exited
+    }
+
+    /// How long a replaced daemon's own swap may take: the new build's `--version` (10 s), its
+    /// take-over start asking for the home (15 s), and the old daemon's stop (acpmux
+    /// `daemon/exe_swap.rs` `READY_WITHIN`, `HANDOVER_WITHIN`).
+    static let swapWithin: Duration = .seconds(45)
+
+    /// For daemon `pid`, whose executable an update replaced: asks it to swap to the installed
+    /// build itself (``AcpmuxStatusClient/swapOrStop(socketPath:home:reason:deadline:)``) instead of
+    /// stopping it. The app cannot check that daemon, so cannot hand it this launch's person key;
+    /// its stop left every chat with no daemon until the app's next one started (Leo's NIGHTLY,
+    /// 2026-11-22 23:44Z, 4.6 s), and a new build that does not run then had none at all. The old
+    /// daemon serves until the new one takes the home. True once `pid` exited (the installed build
+    /// serves the home, or starts to); false when the ask did not reach it or its swap did not end
+    /// within ``swapWithin``: the caller stops it as before.
+    static func swapReplaced(_ environment: AcpmuxEnvironment, pid: Int32, reason: String) async -> Bool {
+        let swapping: Bool
+        do {
+            swapping = try await AcpmuxStatusClient.swapOrStop(socketPath: environment.socketPath, home: environment.home,
+                                                               reason: reason, deadline: AcpmuxEnvironment.answerDeadline)
+        } catch {
+            logger.error("acpmux \(pid) swap request failed: \(String(describing: error), privacy: .public); stopping it instead")
+            return false
+        }
+        // A daemon from before `swapIfReplaced` took the ask as a stop: wait for it as for one.
+        let within: Duration = swapping ? swapWithin : .seconds(15)
+        if await AgentPaneProcessExit(pid: pid).event(within: within) {
+            logger.info("acpmux \(pid) runs a replaced bundle; \(swapping ? "it swapped to the installed build" : "it stopped", privacy: .public)")
+            return true
+        }
+        logger.error("acpmux \(pid) runs a replaced bundle and did not \(swapping ? "swap" : "stop", privacy: .public) within \(String(describing: within), privacy: .public); stopping it")
+        return false
     }
 
     /// Stops `environment`'s daemon `pid` for a handoff: `_acpmux/shutdown` (agents kept), and when
@@ -200,11 +257,13 @@ nonisolated enum AcpmuxVersionHandoff {
     /// ``AcpmuxDaemonSummary``): whether it runs a replaced bundle's executable, and whether
     /// ``handOffIfStale(_:environment:daemons:)`` would stop it now. An attached daemon is never
     /// handed off (a lookup never starts or stops one), nor a socket this launch handed off once.
-    static func handsOff(_ status: AcpmuxStatus, environment: AcpmuxEnvironment,
-                         bundled: String?) -> (replaced: Bool, handsOff: Bool) {
+    static func handsOff(_ status: AcpmuxStatus, environment: AcpmuxEnvironment, bundled: String?,
+                         sessions: LoginSessions = .live) -> (replaced: Bool, handsOff: Bool) {
         let isReplaced = runsReplacedExecutable(status, environment: environment, log: false)
         let policy = launchPolicyDiffers(daemon: status.agentLaunch, environment: environment.childEnvironment)
-        guard !environment.isAttached, restarts(status, bundled: bundled, replaced: isReplaced, policyDiffers: policy),
+        let outlived = sessions.outlived(status)
+        guard !environment.isAttached,
+              restarts(status, bundled: bundled, replaced: isReplaced, policyDiffers: policy, outlivedLogin: outlived),
               let pid = status.pid else { return (isReplaced, false) }
         let key = handOffKey(environment, bundled: bundled, pid: pid)
         return (isReplaced, !handedOff.withLock { $0.contains(key) })
@@ -286,6 +345,27 @@ public nonisolated struct AgentPaneProcessExit: Sendable {
                 return
             }
             if kill(pid, 0) != 0 && errno == ESRCH { finish(true) }
+        }
+    }
+}
+
+extension AcpmuxEnvironment {
+    /// Before an update's quit: the relaunched app is expected, so the daemon serves on through
+    /// the gap instead of stopping 2 s after this app is gone, and follows the new app once it
+    /// connects (acpmux `daemon/owner_relaunch.rs`: `owner-relaunch.json` in the acpmux home, as
+    /// `acpmux daemon expect-relaunch` writes it). Without it every update stopped the daemon.
+    /// Atomic; a failure only logs: the daemon then stops as on a quit and the app starts it again. The encode and
+    /// the write run off the main actor; the quit awaits them, so the marker is on disk before the app goes.
+    @concurrent nonisolated public func expectRelaunch(within seconds: Int = 60, reason: String = "an app update") async {
+        let untilMs = Int((Date().timeIntervalSince1970 + Double(min(max(seconds, 1), 300))) * 1000)
+        let body: [String: Any] = ["untilMs": untilMs, "reason": reason, "pid": Int(getpid())]
+        let url = home.appendingPathComponent("owner-relaunch.json", isDirectory: false)
+        do {
+            let data = try JSONSerialization.data(withJSONObject: body)
+            try data.blockingWrite(to: url, options: .atomic)
+        } catch {
+            Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.acpmux")
+                .error("relaunch marker not written: \(String(describing: error), privacy: .public)")
         }
     }
 }

@@ -45,6 +45,9 @@ let gatewayOutage = "(turn failed on claude: API Error: 503 no non-exhausted cla
             ("Repeated 529 Overloaded errors. The API is at capacity — this is usually temporary. Try again in a moment.", .modelBusy),
             ("API Error: 429 rate limit exceeded", .modelBusy),
             ("API Error: 401 {\"type\":\"authentication_error\"}", .modelSignIn),
+            ("Failed to authenticate: OAuth session expired and could not be refreshed", .modelSignIn),
+            ("HTTP 502: Failed to authenticate: OAuth session expired and could not be refreshed", .modelUnreachable),
+            ("API Error: 504 Gateway Timeout: authentication_error", .modelUnreachable),
             ("the harness exited with status 2", .other),
             // A port is not a status code.
             ("harness crashed at 10.0.0.4:14290", .other),

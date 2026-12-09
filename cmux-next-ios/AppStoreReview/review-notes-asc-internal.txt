@@ -1,0 +1,51 @@
+## App Review notes for cmux INTERNAL (dev.cmux.app.internal, App Store Connect app 6791408425, the
+## TestFlight configuration). `asc_review_package.py --config TestFlight --app 6791408425 sync-notes`
+## writes this file to App Store Connect: lines starting "##" are dropped, each {{NAME}} is filled
+## from App Store Connect's App Review Information, and an empty value stops the run.
+## Every double-quoted label must be a string the release app shows (tests/test_asc_review_package.py).
+## The public app (com.cmux.app) uses review-notes-asc.txt. Billing is off in every build
+## (BillingGate.billingEnabled = false), so these notes promise no plan or purchase
+## (app_review_gate.py iap.review-notes, lane internal-submission).
+cmux for iPhone is a client for cmux on the user's own Macs, signed in to the same cmux account (4.2.7), not a remote desktop, screen mirror or cloud thin client. The app draws workspaces, terminals and agent chats itself from the Mac's data; commands and agents run on the Mac. Only a browser or simulator tab shows what the Mac renders, as video. It connects directly when it can, else through a relay that forwards the encrypted traffic without reading it. Screen sharing is not in this version. The demo account is already paired with a demo Mac named MacBook Pro, so the review needs no Mac, VPN or setup. On iPad it runs in iPhone compatibility mode; the steps are the same.
+
+What changed for submission a334b604-3956-4911-bd57-ee9eba14753b:
+- 2.1(b) and 3.1.2(c): this version sells nothing. The in-app purchases are removed from the app and from the submission: no plan, price or purchase screen, and no StoreKit call. Every description links the Terms of Use and the Privacy Policy.
+- 5.1.1(v): account deletion is in the app (steps at the end).
+
+Earlier resolutions: 2.5.2: no downloaded or executed code. VPN: no Network Extension or VPN entitlement. 1.5: Support URL https://cmux.com/support.
+
+Sign in (there is no password):
+1. Launch cmux INTERNAL and tap "Continue with email". On "What's your email?", enter {{DEMO_ACCOUNT_EMAIL}} and tap "Continue".
+2. The app emails a one-time code. Open this public inbox in Safari: {{MAILINATOR_PUBLIC_INBOX_URL}} (no sign-in needed). The newest email's subject holds the code.
+3. Type the code on "Check your email". If no code arrives within two minutes, tap "Resend code".
+
+First launch:
+- A short tour of four pages: tap "Skip" (or "Continue" on each page).
+- "Choose a space" does not appear for the demo account.
+- On "Connect your Mac", the demo Mac already shows "MacBook Pro is ready": tap "Continue".
+- If "See what needs you, as it happens" appears, tap "Turn on notifications" or "Not now".
+
+## REVIEW DEMO STEPS: START. The review path: the demo account's demo Mac (its workspaces,
+## terminals and browser tabs) and its Chief, with no Mac and no setup.
+Review path (no Mac needed):
+1. Open "Workspaces". It lists the MacBook Pro's three workspaces: website, api-server and notes.
+2. Tap website. Its terminal shows recent commands. Type a command in the message box (ls -la, git status or echo hi) and tap send; the terminal answers.
+3. Tap "Tabs" (top right), then the web page tab next to zsh. The page opens in the app. A browser tab is a web browser: its address bar opens any website.
+4. Go back and open the "Chief" tab. Send it a message, such as "How do I open a browser tab?". It answers.
+## REVIEW DEMO STEPS: END
+
+Chief and AI (5.1.2(i), 1.2): the demo account's Chief is a demonstration: it answers on the iPhone and sends nothing to any server or AI model, so it asks no consent. For every other account, the first message to Chief shows "Chief Uses AI", naming the third-party AI Chief uses (Anthropic by default); nothing is sent until the user taps "Agree and Send". Chief's info page (tap its name atop the chat) has "Share Messages with AI" and "Report a Response…".
+
+Account deletion (please try it last; it deletes the demo account): in "Settings", tap the account row at the top to open "Account", then "Delete Account", then "Delete Account" again on "Delete your cmux account?". It deletes the account and its data and signs out; signing in again with the demo email makes a new account with the same demo.
+
+Permissions (optional, asked on first use):
+- Notifications: during setup.
+- Camera: a photo for a message, or a Mac's invite code ("Scan QR on your Mac" in "Devices").
+- Photos: attaching or saving images.
+- Face ID: only with "Require Face ID" on in Settings.
+- Local Network: a direct link to a Mac on the same network.
+
+Purchases:
+- This version sells nothing: it offers no purchase, no subscription and no external purchase link.
+
+Contact during review: {{REVIEW_CONTACT_EMAIL}}, {{REVIEW_CONTACT_PHONE}}

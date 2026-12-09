@@ -1,10 +1,11 @@
 package import AppKit
+import CmuxNextCompat
 package import CmuxNextDaemonService
 import CmuxNextDesign
 import Observation
 
 /// Invite People (design chat-multiplayer.md 2, "Invite people"): one chat's invited accounts, an
-/// email or @handle field, a Can talk / Can view picker and Invite; each invitee's row has its role
+/// email or @handle field, a Can send / Can view picker and Invite; each invitee's row has its role
 /// and a quiet destructive Remove. A centered dialog over the window, like Share cmux, opened by
 /// Invite People… (the tab menu, the palette). AppKit (plans/cmux-next/no-swiftui-DESIGN.md).
 ///
@@ -100,19 +101,28 @@ package final class AgentShareInviteCard: NSView, NSTextFieldDelegate {
     // MARK: Following the model
 
     private func follow(_ chain: Int) {
-        guard chain == generation, window != nil else { return }
-        withObservationTracking {
+        guard chain == generation, window != nil else {
+            if chain == generation { modelTracking = nil } // the card left its window: its end cancels it
+            return
+        }
+        modelTracking = CancellableTracking.track {
             update()
         } onChange: { [weak self] in
             // task-owner: one redraw per model change; ends when the card leaves its window
             Task { @MainActor [weak self] in self?.follow(chain) }
-        }
+        }.registration.held
     }
+
+    /// The armed tracking of the model: one at a time (a new chain's replaces the last one's), cancelled when the card
+    /// is released.
+    private var modelTracking: CancellableTracking.Held?
 
     /// Draws the model: the field (only when it differs, so typing keeps its caret), the role, Invite,
     /// the status line and the rows (rebuilt only when they or a running Remove changed).
     func update() {
         if field.stringValue != model.account { field.stringValue = model.account }
+        rolePopup.itemArray.first { $0.representedObject as? String == "drive" }?.isHidden =
+            model.account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if let item = rolePopup.itemArray.first(where: { $0.representedObject as? String == model.role }), rolePopup.selectedItem !== item {
             rolePopup.select(item)
         }
@@ -142,6 +152,7 @@ package final class AgentShareInviteCard: NSView, NSTextFieldDelegate {
         let sheet = self.model
         for row in rows {
             let view = AgentShareInviteRowView(account: row.account, detail: sheet.rowDetail(row), removeTitle: sheet.removeTitle,
+                                               removeLabel: sheet.removeAccessibilityLabel(row.account),
                                                isRemoving: removing.contains(row.account)) {
                 // task-owner: one Remove; the model ignores a second press for the same account meanwhile
                 Task { await sheet.remove(row.account) }
@@ -219,7 +230,7 @@ package final class AgentShareInviteCard: NSView, NSTextFieldDelegate {
         field.setAccessibilityLabel(model.accountPlaceholder)
         let box = ThemedFieldBox(field: field, height: 24 * Typography.userScale)
         box.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        for role in ["talk", "view"] {
+        for role in ["talk", "view", "drive"] {
             rolePopup.addItem(withTitle: model.roleTitle(role))
             rolePopup.lastItem?.representedObject = role
         }

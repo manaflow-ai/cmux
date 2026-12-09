@@ -1,0 +1,11 @@
+{
+  "date": "2026-11-29",
+  "row": "app_lines",
+  "allow": 272,
+  "why": "A Cloud machine the app's list left out (just after a relaunch, or a list blip) was refused as 'No Cloud machine has the id' or dropped while it ran. The fix confirms by the machine's own record before refusing or removing, on every App path that names a machine: CloudService's list reconcile and record read-order tickets, CloudHandlers' bind and effect binds, start chat/session, move, bring back and secret delivery. Each of those is App state (CloudService, MachineRegistry sessions, ActionRegistry tracked work) that CmuxNextCloud cannot reach, and the language-boundaries rule keeps CmuxNextCloud Rust-only, so the decision cannot move into a Swift package below the App. The lines are the record confirm, the omission check and its ordering (CloudMachineConfirm, beside CloudMachineStage), and the confirm wiring at each refusal site; the regression tests sit in CmuxNextAppTests and are not counted.",
+  "author": "cloud-lane-vm-vanishes app fork (claude opus 5.5)",
+  "owner": "cloud-lane-vm-vanishes lane",
+  "receipt": "Review (claude opus general-purpose subagent, independent read of the full diff): SHIP at 53a899e0739d31696c2d194c351d6a3d3ff5c597",
+  "expiry": "2026-12-29",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
+}

@@ -27,6 +27,36 @@ unsafe extern "C" {
     fn SessionGetInfo(session: i32, session_id: *mut u32, attributes: *mut u32) -> i32;
 }
 
+// Only `checked` outside tests calls these (through `window_server_session_gone`).
+#[cfg(not(test))]
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGSessionCopyCurrentDictionary() -> *const std::ffi::c_void;
+}
+
+#[cfg(not(test))]
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(cf: *const std::ffi::c_void);
+}
+
+/// Whether this process's login has no window server session: `CGSessionCopyCurrentDictionary`
+/// is NULL. In a login that ended it is (seen 2026-12-04 in an ended session 100024, where
+/// `launchctl print gui/<uid>` also failed, "141: Reentrancy avoided", so the login at the
+/// screen could not be read from there). The login at the screen, and a fast user switch's
+/// login in the background, get their session's dictionary.
+#[cfg(not(test))]
+fn window_server_session_gone() -> bool {
+    // SAFETY: no arguments; the result is a +1 CFDictionary or NULL.
+    let dict = unsafe { CGSessionCopyCurrentDictionary() };
+    if dict.is_null() {
+        return true;
+    }
+    // SAFETY: `dict` is the non-NULL +1 reference the copy returned, released once.
+    unsafe { CFRelease(dict) };
+    false
+}
+
 /// Whether this process's security session reaches the login GUI (and so the
 /// login keychain). None when it cannot be read (`SessionGetInfo` failed).
 pub(crate) fn in_login_session() -> Option<bool> {
@@ -35,6 +65,225 @@ pub(crate) fn in_login_session() -> Option<bool> {
     // SAFETY: both out pointers are valid for the call.
     let status = unsafe { SessionGetInfo(CALLER_SECURITY_SESSION, &mut id, &mut attributes) };
     (status == 0).then_some(attributes & HAS_GRAPHIC_ACCESS != 0)
+}
+
+/// This process's security session id (the audit session id) when that session has graphic
+/// access: a GUI login, current or ended. None for an ssh session (no graphic access; its
+/// keychain gap is `in_login_session`'s false, with its own fix) and when it cannot be read.
+/// `daemon status` reports it (`guiSession`): the app hands off a daemon whose GUI login is not
+/// its own, and keeps one an ssh login started.
+pub(crate) fn own_gui_session_id() -> Option<u32> {
+    let mut id = 0u32;
+    let mut attributes = 0u32;
+    // SAFETY: both out pointers are valid for the call.
+    let status = unsafe { SessionGetInfo(CALLER_SECURITY_SESSION, &mut id, &mut attributes) };
+    (status == 0 && attributes & HAS_GRAPHIC_ACCESS != 0).then_some(id)
+}
+
+/// The audit session id in `launchctl print gui/<uid>`'s `security context` block
+/// (`asid = 103876`): the login now at the screen. Only the domain's own block counts (one
+/// level in), only once it closes, and only with exactly one `asid`: a nested or cut-off
+/// block reads as unknown.
+pub(crate) fn domain_session_id(print: &str) -> Option<u32> {
+    let mut depth = 0usize;
+    // The depth the domain's security context opened at, and the asids read inside it.
+    let mut context: Option<(usize, Vec<&str>)> = None;
+    for line in print.lines().map(str::trim) {
+        if line == "}" {
+            if let Some((at, asids)) = &context
+                && *at == depth
+            {
+                return match asids.as_slice() {
+                    [one] => one.parse().ok(),
+                    _ => None,
+                };
+            }
+            depth = depth.saturating_sub(1);
+            continue;
+        }
+        if let Some((at, asids)) = &mut context
+            && depth == *at
+            && let Some(asid) = line.strip_prefix("asid = ")
+        {
+            asids.push(asid.trim());
+        }
+        if line.ends_with('{') {
+            depth += 1;
+            if depth == 2 && context.is_none() && line.starts_with("security context") {
+                context = Some((depth, Vec::new()));
+            }
+        }
+    }
+    None
+}
+
+/// A daemon whose login ended: the session it runs in, and the login at the screen now (None
+/// when launchd could not be read from the ended login, which happens there).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Ended {
+    pub(crate) daemon: u32,
+    pub(crate) login: Option<u32>,
+}
+
+/// Whether a daemon in session `daemon` outlived its login, with `login` the session of the
+/// GUI login now: both known and not equal. When the login at the screen does not read,
+/// `window_server_gone` (this session has no window server session) still proves it. No GUI
+/// login, or a session that does not read, is never an ended login: nothing is said on a guess.
+pub(crate) fn ended_verdict(
+    daemon: Option<u32>,
+    login: Option<u32>,
+    window_server_gone: bool,
+) -> Option<Ended> {
+    match (daemon, login) {
+        (Some(daemon), Some(login)) if daemon != login => {
+            Some(Ended { daemon, login: Some(login) })
+        }
+        (Some(daemon), None) if window_server_gone => Some(Ended { daemon, login: None }),
+        _ => None,
+    }
+}
+
+/// How long one answer of [`ended`] is reused: a burst of failing turns asks launchd once.
+const ENDED_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// A known answer of [`ended`]: when it was read (for reuse, and as Unix ms for `daemon
+/// status`) and what it found. An answer that could not be read is never kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Checked {
+    pub(crate) at: std::time::Instant,
+    pub(crate) at_ms: u64,
+    /// This daemon's GUI session (`own_gui_session_id`).
+    pub(crate) daemon: u32,
+    /// The login at the screen (`domain_session_id`); None when launchd did not answer and the
+    /// window server proved this login ended.
+    pub(crate) login: Option<u32>,
+    pub(crate) ended: Option<Ended>,
+}
+
+/// Held for a whole check, so concurrent failing turns run one `launchctl` and the rest reuse it.
+static CHECKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// The last known answer. Its own lock, held only to copy: `daemon status` reads it from the
+/// runtime and never waits on a check in flight.
+static LAST: std::sync::Mutex<Option<Checked>> = std::sync::Mutex::new(None);
+
+/// Whether this daemon outlived the macOS login it started in (a WindowServer crash or a log
+/// out ends the login; the daemon keeps running in the ended session, where its agents read
+/// neither the login keychain nor the user's preferences, and every Claude turn fails "Not
+/// logged in", 2026-12-03). Its `in_login_session` still says true: an ended session keeps its
+/// graphic access bit, so this compares session ids with the login launchd has at the screen.
+/// Asked only after a failure that may come from it, never at rest; one `launchctl print`,
+/// reused for [`ENDED_FOR`]. Blocking: call it off the runtime.
+pub(crate) fn ended() -> Option<Ended> {
+    checked().and_then(|c| c.ended)
+}
+
+/// The same cached check as [`ended`], with both session ids: adoption ends a host only from
+/// a daemon that is the login at the screen (`hub/login_hosts.rs`). None when either id does
+/// not read. Blocking: call it off the runtime.
+pub(crate) fn checked() -> Option<Checked> {
+    // Tests never read this machine's login: a hub test's failing turn or adoption would run
+    // `launchctl` and write the kept answer the reuse tests check (`checked_with` is what they
+    // test, and adoption tests inject their reads).
+    #[cfg(test)]
+    return None;
+    #[cfg(not(test))]
+    checked_with(std::time::Instant::now(), crate::store::now_ms(), || {
+        // A daemon outside a GUI login (an ssh login) has no login to have outlived: no
+        // `launchctl` for it, on every failing turn or adoption.
+        let Some(own) = own_gui_session_id() else { return (None, None, false) };
+        let login = gui_domain_print(&gui_domain()).as_deref().and_then(domain_session_id);
+        // Asked only when launchd did not answer: inside an ended login it does not.
+        let gone = login.is_none() && window_server_session_gone();
+        (Some(own), login, gone)
+    })
+}
+
+/// [`ended`] at `now` with what `read` finds (this daemon's GUI session, the login at the
+/// screen, whether this session's window server session is gone), for tests.
+#[cfg(test)]
+pub(crate) fn ended_with(
+    now: std::time::Instant,
+    now_ms: u64,
+    read: impl FnOnce() -> (Option<u32>, Option<u32>, bool),
+) -> Option<Ended> {
+    checked_with(now, now_ms, read).and_then(|c| c.ended)
+}
+
+/// [`checked`] at `now` with what `read` finds: the kept answer while it is fresh, else a new
+/// read, kept only when this daemon's session read and either the login read or the window
+/// server proved the login ended.
+pub(crate) fn checked_with(
+    now: std::time::Instant,
+    now_ms: u64,
+    read: impl FnOnce() -> (Option<u32>, Option<u32>, bool),
+) -> Option<Checked> {
+    let _checking = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
+    let fresh = |c: &Checked| now.saturating_duration_since(c.at) < ENDED_FOR;
+    if let Some(kept) = last_checked().filter(fresh) {
+        return Some(kept);
+    }
+    let (Some(daemon), login, window_server_gone) = read() else { return None };
+    let ended = ended_verdict(Some(daemon), login, window_server_gone);
+    if login.is_none() && ended.is_none() {
+        return None;
+    }
+    let checked = Checked { at: now, at_ms: now_ms, daemon, login, ended };
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(checked);
+    Some(checked)
+}
+
+/// The last known answer of [`ended`], without asking again: `daemon status` reports it and
+/// never runs `launchctl` itself (the app reads the status on every lookup).
+pub(crate) fn last_checked() -> Option<Checked> {
+    *LAST.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Forgets the kept answer (tests: each starts from no check).
+#[cfg(test)]
+pub(crate) fn forget_checked() {
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Whether an agent's error is one an ended login session causes besides "Not logged in":
+/// Codex's "Failed to synchronize managed preferences" (it cannot reach the user's preferences
+/// daemon) and the keychain's errSecInteractionNotAllowed.
+pub(crate) fn says_session_lost(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    m.contains("failed to synchronize managed preferences")
+        || m.contains("errsecinteractionnotallowed")
+        || m.contains("user interaction is not allowed")
+}
+
+/// `TASK_AUDIT_TOKEN` (mach/task_info.h).
+const TASK_AUDIT_TOKEN: u32 = 15;
+
+unsafe extern "C" {
+    static mach_task_self_: u32;
+    fn task_name_for_pid(target: u32, pid: i32, name: *mut u32) -> i32;
+    fn task_info(task: u32, flavor: u32, info: *mut u32, count: *mut u32) -> i32;
+    fn mach_port_deallocate(task: u32, name: u32) -> i32;
+}
+
+/// The audit session process `pid` runs in (`val[6]` of its audit token): the login it belongs
+/// to. A login that ended keeps its id, so a process left in it reads that old id. None when it
+/// cannot be read (the process is gone, or the kernel refused its task name port).
+pub(crate) fn audit_session_of(pid: u32) -> Option<u32> {
+    let pid = i32::try_from(pid).ok().filter(|pid| *pid > 0)?;
+    let mut task = 0u32;
+    // SAFETY: `mach_task_self_` is set before main runs; the out pointer is valid for the call.
+    if unsafe { task_name_for_pid(mach_task_self_, pid, &mut task) } != 0 {
+        return None;
+    }
+    let mut token = [0u32; 8];
+    let mut count = token.len() as u32;
+    // SAFETY: `token` holds `count` words, which is TASK_AUDIT_TOKEN_COUNT.
+    let status = unsafe { task_info(task, TASK_AUDIT_TOKEN, token.as_mut_ptr(), &mut count) };
+    // SAFETY: `task` is the send right `task_name_for_pid` gave this process.
+    unsafe { mach_port_deallocate(mach_task_self_, task) };
+    if status != 0 || count as usize != token.len() {
+        return None;
+    }
+    token.get(6).copied()
 }
 
 /// How long one `launchctl` call may take before it is killed: a stalled launchd never holds a
@@ -85,6 +334,11 @@ pub(crate) fn launchctl(args: &[&str], budget: std::time::Duration) -> Result<(b
 }
 
 /// The user's GUI launchd domain, `gui/<uid>`.
+/// Whether the user's `gui/<uid>` domain exists: someone is logged in at the screen. Blocking.
+pub(crate) fn gui_login_exists() -> bool {
+    gui_domain_print(&gui_domain()).is_some()
+}
+
 fn gui_domain() -> String {
     // SAFETY: getuid has no preconditions.
     format!("gui/{}", unsafe { libc::getuid() })
@@ -180,6 +434,9 @@ pub(crate) fn start_in_login_session(
 ) -> Result<Started> {
     use super::login_placement::{Placement, own_home, placement};
     let (here, own) = (in_login_session(), own_home(home, &crate::config::default_home()));
+    // A login that ended keeps its graphic access bit: a command run there is outside the login
+    // at the screen, so its daemon goes to that login when launchd answers.
+    let here = if here == Some(true) && ended().is_some() { Some(false) } else { here };
     let domain = gui_domain();
     // Only asked when it decides anything (one `launchctl print`).
     let domain_print =
@@ -222,7 +479,7 @@ pub(crate) fn start_in_login_session(
     // daemon needs to find its home and the agent CLIs (no secrets on disk).
     // Both against this command's folder: launchd starts the job in `/`.
     let cwd = std::env::current_dir().context("this command's folder")?;
-    let socket = std::env::var_os("ACPMUX_SOCKET");
+    let socket = crate::config::env_path("ACPMUX_SOCKET");
     let mut env: Vec<(String, String)> =
         super::login_placement::daemon_env(home, socket.as_deref(), &cwd)
             .into_iter()
@@ -295,23 +552,6 @@ fn job_plist(label: &str, argv: &[String], env: &[(String, String)], log: &Path)
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_job_loads_only_in_the_aqua_session_and_escapes_its_values() {
-        let p = job_plist(
-            "com.cmux.acpmux.daemon.x",
-            &["/Apps/a&b/acpmux".into(), "daemon".into(), "run".into()],
-            &[("ACPMUX_HOME".into(), "/h/<x>".into())],
-            Path::new("/h/daemon.log"),
-        );
-        assert!(p.contains("<key>LimitLoadToSessionType</key><string>Aqua</string>"));
-        assert!(p.contains(
-            "<string>/Apps/a&amp;b/acpmux</string><string>daemon</string><string>run</string>"
-        ));
-        assert!(p.contains("<key>ACPMUX_HOME</key><string>/h/&lt;x&gt;</string>"));
-        assert!(p.contains("<key>KeepAlive</key><false/>"));
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "login_session_tests.rs"]
+mod tests;

@@ -6,7 +6,7 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 OUT=$TMP/out
 # Dry-run validates intent and must not create archive or call any helper.
 output=$($SCRIPT --dry-run --host mini --tag showcase-test --checkout /tmp/checkout --out-root "$OUT")
-grep -q 'dry run (no effects)' <<<"$output"
+grep -q 'dry run (no effects)' < <(printf '%s\n' "$output")
 test ! -e "$OUT"
 grep -q -- "REPAIR.md" "$SCRIPT"
 # Artifact bytes must be pulled on the capture host; the dispatching machine never relays an app zip.

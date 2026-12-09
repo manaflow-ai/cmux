@@ -1,15 +1,21 @@
 // Leo, 2026-10-22, searching the command palette for "TICK RAIL" and getting No Results: "doesn't
-// show as an option". The chat's edge (the prompt rail of ticks, the full map, or nothing) is one
+// show as an option". The chat's edge (the prompt rail of ticks, or nothing) is one
 // setting, Settings > Agent Chat > Chat Minimap (`agentPane.display.minimap`), whose values are the
 // `thread-minimap-layout` experiment's arms and whose default is its default arm, so the row never
 // says one thing while the chat shows another. The palette and Settings search find it under the
 // words people use for it.
 import { afterAll, describe, expect, test } from "bun:test";
 import exported from "../../schemas/settings/settings-schema.json";
-import { threadMinimapLayout } from "../src/agent-session/acpmux/threadMinimap/layout.experiment";
-import { MINIMAP_KEY, resolveThreadMinimapArm } from "../src/agent-session/acpmux/chatDisplay";
-import { armIds } from "../src/experiments/experiment";
 import { installDom } from "../src/pages/settings/testDom";
+import { importWithDom } from "./support/importWithDom";
+
+const { threadMinimapLayout } = await importWithDom(
+  () => import("../src/agent-session/acpmux/threadMinimap/layout.experiment"),
+);
+const { MINIMAP_KEY, resolveThreadMinimapArm } = await importWithDom(
+  () => import("../src/agent-session/acpmux/chatDisplay"),
+);
+const { armIds } = await importWithDom(() => import("../src/experiments/experiment"));
 
 type Text = { text: string; key: string | null };
 type Row = {
@@ -43,9 +49,12 @@ describe("the Chat Minimap row is the experiment's arms", () => {
   });
 
   // The key was an on/off toggle before it was this choice: `true` drew the full map and `false` left
-  // the chat to the experiment. A settings file the toggle wrote keeps meaning the same thing.
-  test("a value the old toggle wrote keeps its meaning", () => {
-    expect(resolveThreadMinimapArm({ [MINIMAP_KEY]: true })).toBe("full");
+  // the chat to the experiment. Full Map was a choice until 2026-12-08 (Leo: "let's get rid of it
+  // for now as a setting"). A file either wrote keeps a minimap: the rail.
+  test("a value the old toggle or the removed Full Map wrote reads as the rail", () => {
+    expect(minimap?.choices?.map((choice) => choice.value)).not.toContain("full");
+    expect(resolveThreadMinimapArm({ [MINIMAP_KEY]: true })).toBe("compact");
+    expect(resolveThreadMinimapArm({ [MINIMAP_KEY]: "full" })).toBe("compact");
     expect(resolveThreadMinimapArm({ [MINIMAP_KEY]: false })).toBeNull();
   });
 });

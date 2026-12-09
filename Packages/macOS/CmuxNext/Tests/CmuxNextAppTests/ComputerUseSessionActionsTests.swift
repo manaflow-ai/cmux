@@ -171,10 +171,18 @@ struct ComputerUseSessionActionsTests {
         #expect(sessions.stopped.isEmpty)
     }
 
-    @Test func aSessionWithoutATerminalSaysSo() async {
+    /// An agent chat's session (no terminal) whose chat is gone names the chat session, not a terminal (cmux#74746).
+    @Test func aChatSessionWhoseChatIsGoneSaysChatSession() async {
         var session = Self.newer
         session.terminalID = nil
         let registry = Self.registry(FakeSessions([session]), FakeFocus())
+        #expect(await Self.run("computerUseFocusCallingTerminal", registry) == ComputerUseSessionStrings.noCallingChat)
+    }
+
+    @Test func aTerminalSessionWhoseTerminalIsGoneSaysTerminal() async {
+        let focus = FakeFocus()
+        focus.finds = false
+        let registry = Self.registry(FakeSessions([Self.newer]), focus)
         #expect(await Self.run("computerUseFocusCallingTerminal", registry) == ComputerUseSessionStrings.noCallingTerminal)
     }
 

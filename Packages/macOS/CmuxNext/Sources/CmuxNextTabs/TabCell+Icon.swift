@@ -8,17 +8,16 @@ extension TabCell {
         switch item.icon {
         case .none:
             // A pinned tab is icon-only: without an icon of its own it shows a pin.
-            if item.isPinned, item.tint == nil {
-                return TabPackIconCache.shared.image(name: .statePinned, tint: tint, size: metrics.iconSize, scale: scale)
-                    ?? TabSymbolCache.shared.image(named: "pin.fill", tint: tint, pointSize: Metrics.smallIconSize, size: metrics.iconSize, scale: scale)
-            }
-            // A colored tab with no icon shows its color as a dot.
-            guard item.tint != nil else { return nil }
-            return TabSymbolCache.shared.image(named: "circle.fill", tint: tint, pointSize: Metrics.smallIconSize * 0.6,
-                                               size: metrics.iconSize, scale: scale)
+            // An unpinned tab with no icon draws none: its glass tint (`TabCell+Glass`) says its color.
+            guard item.isPinned else { return nil }
+            return TabPackIconCache.shared.image(name: .statePinned, tint: tint, size: metrics.iconSize, scale: scale)
+                ?? TabSymbolCache.shared.image(named: "pin.fill", tint: tint, pointSize: Metrics.smallIconSize, size: metrics.iconSize, scale: scale)
         case .image(let image): return image.cgImage
         case .agentMark(let brand):
             return TabAgentMarkCache.shared.image(brand: brand, tint: tint, size: metrics.iconSize, scale: scale)
+                ?? TabPackIconCache.shared.image(name: .tabTerminal, tint: tint, size: metrics.iconSize, scale: scale)
+        case .terminalAgentMark(let brand):
+            return TabAgentMarkCache.shared.image(brand: brand, tint: tint, size: metrics.iconSize, scale: scale, terminal: metrics.terminalAgentMarks)
                 ?? TabPackIconCache.shared.image(name: .tabTerminal, tint: tint, size: metrics.iconSize, scale: scale)
         case .icon(let name):
             // The pack fills the icon box; without a drawing, the catalog's SF Symbol at text size.

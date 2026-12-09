@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 public import AppKit
 import Foundation
 
@@ -17,6 +18,7 @@ public extension NSApplication {
             guard NSApp.isRunning else {
                 refusedTerminations.append(site)
                 let stack = asker.joined(separator: "\n")
+                // concurrency-allow: a test process only (no app runs): the line names in the test log who asked to quit
                 FileHandle.standardError.write(Data("NSApp.terminate refused: the app is not running (a test process); asked at \(site) by\n\(stack)\n".utf8))
                 return
             }
@@ -28,3 +30,4 @@ public extension NSApplication {
     /// Call sites whose quit `terminateFromRunLoop` refused because the app never ran (tests).
     @MainActor static var refusedTerminations: [String] = []
 }
+#endif

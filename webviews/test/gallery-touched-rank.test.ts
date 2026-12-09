@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type EntryRoots, touchedEntries } from "../scripts/gallery/touched";
+import { type EntryRoots, loadEntryRoots, touchedEntries } from "../scripts/gallery/touched";
 
 // A small source tree, read from memory: the summary card with its own gallery and stylesheet,
 // a neighbour in the same folder, a gallery that names the card, a component two imports away
@@ -88,18 +88,18 @@ test("a change that re-renders everything still ranks the specific change first"
 });
 
 test("an asset a component loads with new URL(..., import.meta.url) touches the entries that reach it", () => {
-  // ChiefDock.tsx loads its mascots this way; the import scan used to miss them, so a changed
-  // mascot rendered no entry (review of #36741).
+  // The import scan used to miss assets loaded this way, so a changed picture rendered no entry
+  // (review of #36741).
   const dockFiles: Record<string, string> = {
-    "dock/ChiefDock.tsx": `const fox = new URL("./mascots/Fox.png", import.meta.url).href;`,
-    "dock/mascots/Fox.png": "png",
+    "dock/ChiefDock.tsx": `const fox = new URL("./art/Fox.png", import.meta.url).href;`,
+    "dock/art/Fox.png": "png",
     "dock/dock.gallery.ts": `import "../fixtures/acpmux";`,
     "fixtures/acpmux.ts": "export const chat = 1;",
   };
   const dockRead = (file: string) => (file.startsWith(`${SRC}/`) ? dockFiles[file.slice(SRC.length + 1)] : undefined);
   const result = touchedEntries(
     [entry("agent-pane.dock", "dock/dock.gallery.ts", ["dock/ChiefDock.tsx"])],
-    ["webviews/src/dock/mascots/Fox.png"],
+    ["webviews/src/dock/art/Fox.png"],
     { ...options, read: dockRead, paneStylesheets: () => [] },
   );
   expect(result.entries).toEqual(["agent-pane.dock"]);
@@ -116,4 +116,22 @@ test("a string catalog under webviews/src renders every entry", () => {
   const result = touchedEntries(entries, ["webviews/src/summary/Localizable.xcstrings"], options);
   expect(result.all).toBe(true);
   expect(result.entries).toHaveLength(5);
+});
+
+test("the postcss config and its plugins render every entry", () => {
+  for (const file of ["webviews/postcss.config.mjs", "webviews/scripts/postcss/splitHasLists.mjs"])
+    expect(touchedEntries(entries, [file], options).all).toBe(true);
+});
+
+test("a gallery file that does not load is named and skipped; the other entries still rank", async () => {
+  // 2026-11-27 a duplicate `const name` in one gallery file rejected the whole run, so ~100 pushes on that tree
+  // got no preview of any entry ("has already been declared at .../ClaudeConnectRow.gallery.tsx").
+  const load = async (file: string) => {
+    if (file.endsWith("broken.gallery.ts")) throw new SyntaxError('"name" has already been declared');
+    return { default: { id: `agent-pane.${file.split("/").at(-1)!.split(".")[0]}`, host: "agent-pane", covers: [] } };
+  };
+  const { entries: loaded, unloaded } = await loadEntryRoots(["/s/a.gallery.ts", "/s/broken.gallery.ts"], load);
+  expect(loaded.map((e) => e.id)).toEqual(["agent-pane.a"]);
+  expect(unloaded).toEqual([{ file: "/s/broken.gallery.ts", error: '"name" has already been declared' }]);
+  await expect(loadEntryRoots(["/s/broken.gallery.ts"], load)).rejects.toThrow("no gallery file loads");
 });

@@ -88,10 +88,8 @@ final class TerminalEntry {
     let session: TerminalSession
     let io: DaemonTerminalIO
     /// Set while the terminal is a provisional split's (S3): the view attaches once the
-    /// daemon's tab replaces the provisional one (``confirm(validity:target:themeKey:store:)``).
+    /// daemon's tab replaces the provisional one (``confirm(validity:target:store:)``).
     private(set) var gate: TerminalTargetGate?
-    /// The key of this terminal's own theme; a provisional split's moves to its daemon terminal at the confirm.
-    private(set) var themeKey: TerminalThemeKey
     /// A provisional view waits for its tab's daemon surface (``TabContentCache/awaitConfirm(_:of:daemon:)``).
     var confirmation: Task<Void, Never>?
     weak var confirming: TabModel? // the tab record that task watches
@@ -107,13 +105,12 @@ final class TerminalEntry {
     // action runs; a main-actor deinit's hop traps there (cx-t7hu).
     nonisolated deinit {}
 
-    init(validity: String, session: TerminalSession, io: DaemonTerminalIO, themeKey: TerminalThemeKey, store: DaemonStore,
+    init(validity: String, session: TerminalSession, io: DaemonTerminalIO, store: DaemonStore,
          surface: SurfaceID, gate: TerminalTargetGate? = nil) {
         self.validity = validity
         self.session = session
         self.io = io
         self.gate = gate
-        self.themeKey = themeKey
         themeBinding = TerminalThemeBinding(scope: themeScope, session: session)
         themeScope.root(session.view)
         watch = TerminalLinkWatch(store: store, surface: surface, io: io, session: session)
@@ -121,22 +118,23 @@ final class TerminalEntry {
 
     /// The daemon's tab replaced the provisional one: the same view and session attach to it,
     /// and keys typed meanwhile reach it in order.
-    func confirm(validity: String, target: TerminalAttachment.Target, themeKey: TerminalThemeKey, store: DaemonStore) {
+    func confirm(validity: String, target: TerminalAttachment.Target, store: DaemonStore) {
         guard let gate else { return }
         self.validity = validity
-        self.themeKey = themeKey
         self.gate = nil
         watch.stop()
         watch = TerminalLinkWatch(store: store, surface: target.surface, io: io, session: session)
         gate.resolve(target)
     }
 
-    func close() {
+    /// `handingOffInput`: returns the keys queued before the view went live, for its replacement (`TabContentCache`).
+    @discardableResult func close(handingOffInput: Bool = false) -> [Data] {
         gate?.cancel()
         confirmation?.cancel()
         watch.stop()
         session.close()
-        io.close()
+        let held = io.close(handingOffInput: handingOffInput)
         session.view.removeFromSuperview() // parked hidden in a pane until now
+        return held
     }
 }

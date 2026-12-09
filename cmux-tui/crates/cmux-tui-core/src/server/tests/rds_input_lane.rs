@@ -65,7 +65,7 @@ impl TypingConnection {
         let (sent, input) = mpsc::channel();
         terminal.replace_input_writer_for_test(Box::new(TimedInput(sent)));
         let (writer, outbound) = captured_writer();
-        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
         attach_test_view(&mux, client, terminal.id, &writer);
         // The view reports its size, as the app's view does: its grid is then decided and applied, so a key's sizing
         // note is skipped through the settled-grid check, not only while no view counts.
@@ -141,7 +141,7 @@ impl TypingConnection {
 type Holder = fn(&Arc<Mux>, &dyn Fn());
 
 fn hold_client_registry(mux: &Arc<Mux>, hold: &dyn Fn()) {
-    let _held = mux.control_clients.state.lock().unwrap_or_else(|e| e.into_inner());
+    let _held = mux.control_clients().state.lock().unwrap_or_else(|e| e.into_inner());
     hold();
 }
 
@@ -164,7 +164,7 @@ fn hold_link_peers(mux: &Arc<Mux>, hold: &dyn Fn()) {
 }
 
 fn hold_proxy_authors(mux: &Arc<Mux>, hold: &dyn Fn()) {
-    mux.control_clients.agent_sessions.hold_proxy_authors_for_test(hold);
+    mux.control_clients().agent_sessions.hold_proxy_authors_for_test(hold);
 }
 
 fn hold_creating_inputs(mux: &Arc<Mux>, hold: &dyn Fn()) {
@@ -442,7 +442,7 @@ fn the_persons_keys_answer_when_taken_and_other_writes_when_written() {
     assert_eq!(reply, crate::surface::InputReply::Accepted, "the person's key waits for its write");
     let (script_writer, _script_outbound) = captured_writer();
     let script =
-        connection.mux.control_clients.register(ClientTransport::Unix, script_writer.clone());
+        connection.mux.control_clients().register(ClientTransport::Unix, script_writer.clone());
     let (_, reply) =
         cmd_terminal_io::input_surface(&connection.mux, script, &script_writer, connection.surface)
             .unwrap();
@@ -484,7 +484,7 @@ fn an_activity_subscriber_hears_the_persons_keys_on_both_arms() {
         let (subscriber_writer, subscriber_outbound) = captured_writer();
         let subscriber = connection
             .mux
-            .control_clients
+            .control_clients()
             .register(ClientTransport::Unix, subscriber_writer.clone());
         let snapshot = handle_command(
             &connection.mux,
@@ -525,6 +525,103 @@ fn an_activity_subscriber_hears_the_persons_keys_on_both_arms() {
     }
 }
 
+/// `terminal.input` (server/activity/input_signal.rs): with an app listening, a person's keys reach it as `{terminal, count}`
+/// on both arms, at once for the first key and in one trailing event for the keys of the window after it; an
+/// unattached connection's `send` (an agent, a script) never counts; and a window no app heard disarms the signal,
+/// so a key costs one atomic load again.
+#[test]
+fn terminal_input_hears_the_persons_keys_with_counts_and_never_automation() {
+    for lane in [false, true] {
+        let connection = TypingConnection::open_with(lane);
+        let terminal = connection
+            .mux
+            .surface(connection.surface)
+            .unwrap()
+            .terminal_public_id()
+            .unwrap()
+            .as_str()
+            .to_owned();
+        let (heard, events) = mpsc::channel::<Value>();
+        let listening = Arc::new(AtomicBool::new(true));
+        let listen = Arc::clone(&listening);
+        connection.mux.activity.input.arm(move || {
+            Box::new(move |body| {
+                let on = listen.load(Ordering::SeqCst);
+                if on {
+                    let _ = heard.send(body);
+                }
+                on
+            })
+        });
+        connection.submit("first", b'1');
+        connection.settle(&["first"]);
+        let first = events
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap_or_else(|_| panic!("lane {lane}: no event"));
+        assert_eq!(first, json!({"terminal": terminal, "count": 1}), "lane {lane}");
+        for (i, byte) in [b'a', b'b', b'c'].into_iter().enumerate() {
+            let id = format!("k{i}");
+            connection.submit(&id, byte);
+            connection.settle(&[id.as_str()]);
+        }
+        let mut counted = 0;
+        while counted < 3 {
+            let event = events
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap_or_else(|_| panic!("lane {lane}: {counted} of 3 keys heard"));
+            assert_eq!(event["terminal"], terminal, "lane {lane}");
+            counted += event["count"].as_u64().unwrap();
+        }
+        assert_eq!(counted, 3, "lane {lane}: every key counted once");
+
+        // Automation: a connection that never attached sends to the same terminal.
+        let (agent_writer, agent_outbound) = captured_writer();
+        let agent =
+            connection.mux.control_clients().register(ClientTransport::Unix, agent_writer.clone());
+        let agent_scheduler = Arc::new(ConnectionSurfaceScheduler::new(
+            connection.mux.surface_operation_admission.clone(),
+        ));
+        let line =
+            json!({"id": "agent", "cmd": "send", "surface": connection.surface, "text": "x"})
+                .to_string();
+        assert!(handle_connection_frame(
+            &connection.mux,
+            agent,
+            ClientTransport::Unix,
+            &line,
+            &agent_writer,
+            &agent_scheduler
+        ));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            match agent_outbound.try_pop() {
+                Some(reply) if reply.contains("\"agent\"") => break,
+                _ => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        assert!(
+            events.recv_timeout(activity::input_signal::WINDOW * 4).is_err(),
+            "lane {lane}: an unattached send counted as the person's typing"
+        );
+
+        // Nobody heard the next window: the signal disarms and later keys are not counted.
+        listening.store(false, Ordering::SeqCst);
+        connection.submit("unheard", b'u');
+        connection.settle(&["unheard"]);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while connection.mux.activity.input.is_armed() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            !connection.mux.activity.input.is_armed(),
+            "lane {lane}: a window no app heard left the signal armed"
+        );
+        agent_scheduler.finish_and_wait();
+        disconnect_client(&connection.mux, agent, false);
+        connection.close();
+    }
+}
+
 /// One step of a sizing scenario for [`grid_trace`].
 #[derive(Clone, Copy, Debug)]
 enum SizingStep {
@@ -545,7 +642,7 @@ fn grid_trace(lane: bool, policy: &Value, other: &Value, steps: &[SizingStep]) -
     let mux = connection.mux.clone();
     let surface = connection.surface;
     let (other_writer, _other_outbound) = captured_writer();
-    let other_client = mux.control_clients.register(ClientTransport::Unix, other_writer.clone());
+    let other_client = mux.control_clients().register(ClientTransport::Unix, other_writer.clone());
     let mut info = other.clone();
     info["cmd"] = json!("set-client-info");
     handle_command(&mux, other_client, json_command(info), &other_writer).unwrap();
@@ -652,7 +749,7 @@ fn after_another_views_click_a_key_takes_the_grid_back() {
         let surface = first.surface;
         mux.pin_latest_size_policy_for_test(surface);
         let (second_writer, _second_outbound) = captured_writer();
-        let second = mux.control_clients.register(ClientTransport::Unix, second_writer.clone());
+        let second = mux.control_clients().register(ClientTransport::Unix, second_writer.clone());
         attach_test_view(&mux, second, surface, &second_writer);
         mux.resize_surface_for_client(surface, first.client, 100, 30).unwrap();
         mux.resize_surface_for_client(surface, second, 60, 20).unwrap();

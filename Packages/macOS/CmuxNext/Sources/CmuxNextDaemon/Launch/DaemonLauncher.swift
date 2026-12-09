@@ -150,9 +150,11 @@ public struct DaemonLauncher: Sendable {
         let binary = try resolveBinary(bundle: bundle, environment: processEnvironment)
         DaemonLaunchTimings.shared.mark("daemon.binary_resolved")
         let (session, stateDirectory) = appNames(build: build, applicationSupport: applicationSupport, log: true)
-        let keyStore = FrontendInstallKeyStores.forApp(stateDirectory: stateDirectory)
+        let keyStore = FrontendInstallKeyStores.forApp(stateDirectory: stateDirectory, session: session, nextSupport: nextSupport(applicationSupport))
         let configuration = Configuration(binary: binary, session: session, stateDirectory: stateDirectory,
-                                          rememberedSocket: socketMemory.socket(session: session),
+                                          rememberedSocket: socketMemory.socket(session: session).flatMap {
+                                              DaemonLaunchRules.rememberedSocketFits($0, home: processEnvironment["HOME"]) ? $0 : nil
+                                          },
                                           installKey: keyStore?.loadOrCreate(),
                                           binaryIsBundled: isBundledBinary(binary, bundle: bundle), webSocketPageOrigins: webSocketPageOrigins)
         var overrides = terminalEnvironment
@@ -239,7 +241,7 @@ public struct DaemonLauncher: Sendable {
     /// (``ChiefHome``) makes the owner this build's alone, so no other build or space shares it.
     public static func chiefEnvironment(_ base: [String: String]) -> [String: String] {
         let kept = ["HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "SHELL", "CMUX_TUI_CHIEF_TOOLS_SOCKET",
-                    "CMUX_TUI_CHIEF_BRAINS", buildSpaceKey]
+                    "CMUX_TUI_CHIEF_BRAINS", buildSpaceKey, egressModeKey]
         var environment = base.filter { kept.contains($0.key) }
         // The same absolute path the app's terminals and daemon get (``SettingsFileOverride``).
         let home = base["HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -258,6 +260,8 @@ public struct DaemonLauncher: Sendable {
 
     /// The variable that carries a build's cloud data space to its Rust children (cmux-tui `cmux-build-space`).
     public static let buildSpaceKey = "CMUX_BUILD_SPACE"
+    /// The build's egress mode (`LaunchIdentity.egressModeKey`), kept for every Rust child so it enforces as the app does.
+    public static let egressModeKey = "CMUX_EGRESS"
 
     /// The app launcher's `server ensure` environment: the login
     /// environment `cache` has now (`LoginEnvironmentCache.immediate()`:
@@ -295,9 +299,18 @@ public struct DaemonLauncher: Sendable {
         if let resources = bundle.resourceURL {
             let bundled = resources.appendingPathComponent("bin/cmux-tui")
             searched.append(bundled.path)
+            // A copy Sparkle unpacked to install from is deleted after the install: a daemon started
+            // from it keeps running a stale binary no `cmux app try` can name. The installed app,
+            // relaunched by the updater, starts the daemon from its own bin.
+            if isUpdaterStagingPath(bundled.path) { throw DaemonError.binaryNotFound(searched: searched) }
             if fileManager.isExecutableFile(atPath: bundled.path) { return bundled }
         }
         throw DaemonError.binaryNotFound(searched: searched)
+    }
+
+    /// True when `path` is inside Sparkle's installer staging folder (`org.sparkle-project.Sparkle`).
+    public static func isUpdaterStagingPath(_ path: String) -> Bool {
+        URL(fileURLWithPath: path).pathComponents.contains("org.sparkle-project.Sparkle")
     }
 
     /// True when `binary` is `bundle`'s `Contents/Resources/bin/cmux-tui`.
@@ -371,7 +384,16 @@ public struct DaemonLauncher: Sendable {
         // XDG_RUNTIME_DIR would win over TMPDIR in cmux-tui's socket lookup.
         environment["XDG_RUNTIME_DIR"] = nil
         environment["TMPDIR"] = configuration.runtimeBase.path
+        Self.applyRuntimeScope(to: &environment)
         return environment
+    }
+
+    /// `CMUX_TUI_RUNTIME_SCOPE`: the owner's socket directory is scoped by this app's HOME when it is not the
+    /// account's own, so an app on another HOME (a fresh-HOME launch check, an isolated profile) starts and
+    /// reaches its own owner and never the one of another app of the same user. The usual single app has no
+    /// scope, so its socket keeps the path it always had. Always set or cleared, never inherited.
+    static func applyRuntimeScope(to environment: inout [String: String]) {
+        environment["CMUX_TUI_RUNTIME_SCOPE"] = DaemonLaunchRules.runtimeScope(home: environment["HOME"])
     }
 
     /// Returns the live endpoint: a running owner from `server status`
@@ -379,6 +401,12 @@ public struct DaemonLauncher: Sendable {
     /// which spawns one with the provider's environment. The app's provider
     /// (`appEnvironment`) never waits for the login shell.
     public func ensure() async throws -> EnsureResult {
+        try await ensure(takingOverFrom: nil)
+    }
+
+    /// `ensure`, or with `takingOverFrom` a new owner that takes the session over warm from that
+    /// running owner (`--take-over-from`, RFD 0082 path 4): never the running owner as the answer.
+    func ensure(takingOverFrom takeOver: DaemonIdentity?) async throws -> EnsureResult {
         if let stateDirectory = configuration.stateDirectory {
             try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
@@ -388,9 +416,10 @@ public struct DaemonLauncher: Sendable {
         // by the previous app launch; terminal processes never receive the
         // one-shot launcher marker.
         let environment = await ensureEnvironment()
-        if environment["CMUX_NEXT_CLOUD_LAUNCHER"] != "1",
+        if takeOver == nil, environment["CMUX_NEXT_CLOUD_LAUNCHER"] != "1",
            let running = await runningOwner() {
             health?.note(.ready(pid: running.pid))
+            DaemonLaunchTimings.shared.mark(DaemonLaunchTimings.reused)
             return running
         }
         async let reapGrace = supportsReapGrace()
@@ -401,7 +430,8 @@ public struct DaemonLauncher: Sendable {
         // killed every owner of a 59 GB registry partway through its restore
         // (2026-11-08). An external binary may lack the option; the cap bounds it.
         let progress = configuration.binaryIsBundled
-        let arguments = Self.ensureArguments(configuration, reapGrace: await reapGrace, progress: progress)
+        let arguments = Self.ensureArguments(configuration, reapGrace: await reapGrace, progress: progress,
+                                             takeOverFrom: takeOver.map { "\($0.pid):\($0.generation.rawValue)" })
         let reports = progress ? ensureOutcome.restoreReporter() : nil
         defer { reports?.end() }
         DaemonLaunchTimings.shared.mark("daemon.ensure_start")
@@ -417,12 +447,13 @@ public struct DaemonLauncher: Sendable {
                 stdin: configuration.installKey?.payload,
                 timeout: progress ? nil : max(ensureTimeout, Self.ensureRestoreCap),
                 progressIdle: progress ? ensureTimeout : nil,
-                progressed: note.map { note in { @Sendable in note.progressed() } },
-                stdoutLine: reports?.line,
+                // App health counts stdout restore lines, not stderr: a refused replace's JSON error is no start.
+                stdoutLine: reports.map { r in { @Sendable line in r.line(line); note?.progressed() } },
                 clock: clock
             )
             let ensured = try Self.parseEnsure(result)
             note?.end(.ready(pid: ensured.pid))
+            DaemonLaunchTimings.shared.mark(ensured.status == "started" ? DaemonLaunchTimings.spawned : DaemonLaunchTimings.reused)
             return ensured
         } catch {
             note?.end(.exited)
@@ -434,12 +465,13 @@ public struct DaemonLauncher: Sendable {
     /// says whether the binary accepts `--terminal-reap-grace-seconds`
     /// (``supportsReapGrace()``); a client without it refuses the option.
     static func ensureArguments(_ configuration: Configuration, reapGrace: Bool = true,
-                                progress: Bool = false) -> [String] {
+                                progress: Bool = false, takeOverFrom: String? = nil) -> [String] {
         ["--session", configuration.session, "--json", "server", "ensure"]
             + (reapGrace ? ["--terminal-reap-grace-seconds", String(configuration.terminalReapGraceSeconds)] : [])
             + (configuration.installKey == nil ? [] : ["--install-key-stdin"])
             + (configuration.exitWithProcess.map { ["--exit-with-pid", String($0)] } ?? [])
             + (progress ? ["--restore-progress"] : []) + pageListenerArguments(configuration)
+            + (takeOverFrom.map { ["--take-over-from", $0] } ?? [])
     }
 
     /// `server status`: the running owner, or nil when none runs (or the
@@ -451,6 +483,7 @@ public struct DaemonLauncher: Sendable {
         if let configFile = configuration.configFile { environment["CMUX_TUI_CONFIG"] = configFile.path }
         environment["XDG_RUNTIME_DIR"] = nil
         environment["TMPDIR"] = configuration.runtimeBase.path
+        Self.applyRuntimeScope(to: &environment)
         DaemonLaunchTimings.shared.mark("daemon.status_start")
         defer { DaemonLaunchTimings.shared.mark("daemon.status_end") }
         guard let result = try? await ProcessRunner.run(
@@ -512,6 +545,7 @@ public struct DaemonLauncher: Sendable {
             if let path = remembered.take() {
                 if DaemonSocketMemory.acceptsConnections(path) {
                     DaemonLaunchTimings.shared.mark("daemon.remembered_socket")
+                    DaemonLaunchTimings.shared.mark(DaemonLaunchTimings.reused)
                     return DaemonEndpoint(socketPath: path)
                 }
             }
@@ -520,8 +554,12 @@ public struct DaemonLauncher: Sendable {
     }
 
     /// Asks the running owner to exit (version handoff), then ensures a new
-    /// one from this binary. PTY hosts survive and are adopted.
+    /// one from this binary. PTY hosts survive and are adopted. An owner with
+    /// `daemon-takeover-v1` is taken over warm instead, with no stop.
     public func restartDaemon(identity: DaemonIdentity, using connection: DaemonConnection) async throws -> EnsureResult {
+        if configuration.binaryIsBundled, identity.supports(Self.takeOverCapability) {
+            return try await ensure(takingOverFrom: identity)
+        }
         _ = try await connection.request(ShutdownDaemonRequest(pid: identity.pid, generation: identity.generation))
         return try await ensure()
     }

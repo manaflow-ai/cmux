@@ -1,4 +1,5 @@
 #!/bin/sh
+# tooling-steps runs: scripts/cmux-next/web-bundle-key.py scripts/cmux-next/sync-app-runtime.sh
 # Builds every web bundle the cmux-next app ships, from the current sources:
 # the agent pane, the React pages, Agent Activity, the
 # webviews app (diff, markdown and editor pages) and the Chief memory inspector,
@@ -28,6 +29,9 @@
 set -eu
 
 ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
+# An inherited `BUN_OPTIONS=--preload PATH` would fail every bun install here; this joins it to --preload=PATH,
+# and gives bun a writable temp dir (EACCES on Hetzner slots).
+. "$ROOT/scripts/lib/bun-options.sh"
 MODE=build
 OUT_ROOT=""
 REPORT_DIR="${CMUX_BUNDLE_REPORT_DIR:-}"
@@ -132,6 +136,22 @@ if [ -z "$OUT_ROOT" ] && [ -n "$STORE_SYNC" ]; then
   "$STORE_SYNC" --store
 fi
 
+# The Cloud v2 bridge (build-cloud-v2-bridge.sh) is built here too, in-tree only, so every app
+# build path has it before the Xcode phase that bundles it (bundle-acpmux.sh), whose PATH may
+# lack bun. It has its own key, so it is checked on every run, whether or not the web bundles
+# are current or restored. No bun here: the web build below reports that; the phase then says
+# the app has no Cloud.
+BRIDGE_BUILD="$ROOT/scripts/cmux-next/build-cloud-v2-bridge.sh"
+if [ -z "$OUT_ROOT" ] && [ -x "$BRIDGE_BUILD" ] && [ -f "$ROOT/cloud-ts/apps/cmux-bridge/src/main.ts" ]; then
+  if "$BRIDGE_BUILD" --verify >/dev/null 2>&1; then
+    :
+  elif command -v bun >/dev/null 2>&1; then
+    if [ "$MODE" = force ]; then "$BRIDGE_BUILD" --force; else "$BRIDGE_BUILD"; fi
+  else
+    echo "warning: no bun on PATH: the Cloud v2 bridge is not built (scripts/cmux-next/build-cloud-v2-bridge.sh)" >&2
+  fi
+fi
+
 # A tree built elsewhere for this source key (cmux-next.yml's Linux web-bundles job caches
 # `--out-root` builds by `web-bundle-key.py --source`): check it is complete, install it
 # and stamp it, so the build below and every later build path skip. The caller restores
@@ -144,6 +164,12 @@ if [ "$MODE" = from ]; then
   done
   # The check an in-tree build runs (build-optchat-inspector-web.sh --check): the page the
   # prebuilt tree generated for this source key must be the committed one.
+  # A pull request build that left optional pages out (scripts/ci/oops/isolate.py) is installed only where
+  # such a build may run; a strict build (nightly, release, a push, a local build) builds every page itself.
+  if [ -s "$FROM_ROOT/$PAGES/__oops-dropped" ] && ! python3 "$ROOT/scripts/ci/oops/isolate.py" allowed | grep -q '^allowed'; then
+    echo "error: $FROM_ROOT left out optional pages ($(tr '\n' ' ' < "$FROM_ROOT/$PAGES/__oops-dropped")); this build compiles every page: build the web bundles instead" >&2
+    exit 1
+  fi
   if ! cmp -s "$FROM_ROOT/$INSPECTOR/index.html" "$ROOT/$INSPECTOR/index.html"; then
     echo "error: generated file is stale; run scripts/cmux-next/build-optchat-inspector-web.sh and commit: $INSPECTOR/index.html" >&2
     exit 1
@@ -161,6 +187,14 @@ if [ "$MODE" = from ]; then
   python3 "$KEY" "$ROOT" --stamp > "$STAMP.tmp"
   mv "$STAMP.tmp" "$STAMP"
   echo "web bundles restored ($(cut -c1-12 "$STAMP"))"
+  exit 0
+fi
+
+# The common case, a reload with no web change: the stamp still matches, so neither bun install nor
+# gen-strings runs (about 5 s on a warm tree). gen-strings' tables are made from inputs the source key
+# hashes, and installed node_modules means an earlier build here made them.
+if [ -z "$OUT_ROOT" ] && [ -z "$REPORT_DIR" ] && [ "$MODE" = build ] && [ -d "$ROOT/webviews/node_modules" ] && current; then
+  echo "web bundles are current ($(cut -c1-12 "$STAMP"))"
   exit 0
 fi
 
@@ -200,23 +234,69 @@ if [ -n "$REPORT_DIR" ]; then
   mkdir -p "$REPORT_DIR"
   export CMUX_BUNDLE_REPORT_DIR="$REPORT_DIR" CMUX_PAGES_METAFILE="$REPORT_DIR/pages.json"
 fi
-"$ROOT/scripts/cmux-next/build-agent-pane-web.sh" --out "$(out "$PANE")"
+# The builders run at once (ci-runner-min-per-day-100k; Leo, 2026-11-29: "de facto, im asking for 99% fewer
+# minutes of ci time, period."): each writes only its own --out and its own mktemp folder, and the shared
+# inputs are ready above (node_modules from the install, every strings table from the full gen-strings).
+# CMUX_WEB_BUNDLES_PREPARED tells them so: the pane and pages builders skip their own gen-strings rerun
+# (a write of the same tables another builder is reading) and the webviews app its own `bun install`.
+# A builder run alone still prepares its inputs. Each builder's output is held in a file and printed whole
+# when it ends, with its wall time; any failure fails the build, after every builder has ended.
+export CMUX_WEB_BUNDLES_PREPARED=1
+LOGS="$(mktemp -d)"
+trap 'rm -rf "$LOGS"' EXIT
+now() { perl -MTime::HiRes=time -e 'printf "%.1f", time'; }
+BUILDERS=""
+# spawn NAME COMMAND...: starts one builder in the background.
+spawn() {
+  name="$1"; shift
+  (
+    started="$(now)"
+    status=0
+    "$@" > "$LOGS/$name.log" 2>&1 || status=$?
+    printf '%s %s\n' "$status" "$(perl -e 'printf "%.1f", $ARGV[1] - $ARGV[0]' "$started" "$(now)")" > "$LOGS/$name.done"
+  ) &
+  BUILDERS="$BUILDERS $name:$!"
+}
+spawn agent-pane "$ROOT/scripts/cmux-next/build-agent-pane-web.sh" --out "$(out "$PANE")"
 # The Pages build also bundles the artifact iframe runtime; a report run records that graph too.
 # It goes to this builder alone: the webviews app names its own sidecar, so no two share a file.
 if [ -n "$REPORT_DIR" ]; then
-  CMUX_ARTIFACT_RUNTIME_METAFILE="$REPORT_DIR/pages-artifact-runtime.json" \
+  spawn pages env CMUX_ARTIFACT_RUNTIME_METAFILE="$REPORT_DIR/pages-artifact-runtime.json" \
     "$ROOT/scripts/cmux-next/build-pages-web.sh" --out "$(out "$PAGES")"
 else
-  "$ROOT/scripts/cmux-next/build-pages-web.sh" --out "$(out "$PAGES")"
+  spawn pages "$ROOT/scripts/cmux-next/build-pages-web.sh" --out "$(out "$PAGES")"
 fi
-"$ROOT/scripts/cmux-next/build-agent-activity-web.sh" --out "$(out "$ACTIVITY")"
-"$ROOT/scripts/build-webviews-app.sh" --skip-checks --out "$(out "$APP")"
+spawn agent-activity "$ROOT/scripts/cmux-next/build-agent-activity-web.sh" --out "$(out "$ACTIVITY")"
+spawn webviews-app "$ROOT/scripts/build-webviews-app.sh" --skip-checks --out "$(out "$APP")"
 # In-tree, the committed page was checked above.
 if [ -n "$OUT_ROOT" ]; then
-  "$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --out "$(out "$INSPECTOR")"
+  spawn optchat-inspector "$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --out "$(out "$INSPECTOR")"
+fi
+failed=""
+for entry in $BUILDERS; do
+  name="${entry%%:*}"
+  wait "${entry#*:}" || true
+  status=1; took="?"
+  [ -s "$LOGS/$name.done" ] && read -r status took < "$LOGS/$name.done"
+  echo "== $name (${took} s, exit $status)"
+  cat "$LOGS/$name.log"
+  [ "$status" = 0 ] || failed="$failed $name"
+done
+if [ -n "$failed" ]; then
+  echo "error: web bundle builders failed:$failed" >&2
+  exit 1
+fi
+# An --out-root build (the PR-time compile preflight) writes its own inspector page and
+# skipped the in-tree --check above; compare that page with the committed one, so a
+# change to its inputs (sources, styles, webviews/bun.lock's esbuild) cannot merge stale.
+if [ -n "$OUT_ROOT" ] && ! cmp -s "$OUT_ROOT/$INSPECTOR/index.html" "$ROOT/$INSPECTOR/index.html"; then
+  echo "error: generated file is stale; run scripts/cmux-next/build-optchat-inspector-web.sh and commit: $INSPECTOR/index.html" >&2
+  exit 1
 fi
 
-if [ -z "$OUT_ROOT" ]; then
+if [ -z "$OUT_ROOT" ] && [ -s "$ROOT/$PAGES/__oops-dropped" ]; then
+  echo "web bundles built without the optional pages $(tr '\n' ' ' < "$ROOT/$PAGES/__oops-dropped")(ci-oops; not stamped, so the next build rebuilds them)"
+elif [ -z "$OUT_ROOT" ]; then
   python3 "$KEY" "$ROOT" --stamp > "$STAMP.tmp"
   mv "$STAMP.tmp" "$STAMP"
   echo "web bundles built ($(cut -c1-12 "$STAMP"))"

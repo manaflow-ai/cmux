@@ -43,6 +43,8 @@ fn key_for(profile: &HarnessProfile, model: Option<&str>) -> PoolKey {
         settings_file: PathBuf::new(),
         model,
         effort,
+        binding: None,
+        session_rules: None,
     }
 }
 
@@ -55,7 +57,7 @@ fn command_line_model(profile: &HarnessProfile, draft: &SessionMeta) -> Option<S
         false,
         Some("fresh"),
         Some("default"),
-        crate::claude_stdio::OWN_MODE,
+        crate::claude_stdio::unchosen_mode(profile),
         Some(&model),
     );
     let at = plan.args.iter().position(|a| a == "--model")?;
@@ -99,7 +101,7 @@ fn a_chat_never_takes_an_agent_pooled_on_another_model() {
     match pool.take(&key_for(&p, Some("claude-haiku-5-5"))) {
         Take::Ready(p) => panic!("a Haiku chat took {p}, an agent started on Sonnet"),
         Take::Warming(_) => panic!("a Haiku chat waited on an agent starting on Sonnet"),
-        Take::Discard(_) | Take::Miss => {}
+        Take::Discard(..) | Take::Miss => {}
     }
     // Nor does a chat on the harness's default take a Sonnet agent, or the other way round.
     let mut pool: Pool<&'static str> = Pool::new(Duration::from_secs(600));

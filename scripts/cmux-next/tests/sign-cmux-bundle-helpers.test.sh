@@ -43,7 +43,7 @@ make_app "$APP" com.cmuxterm.app.nightly
 out=$(sign "$APP" "$TMP/nightly.log") || fail "signing failed: $out"
 for f in "$APP"/Contents/Resources/libexec/* "$APP"/Contents/Resources/bin/cmux "$APP"/Contents/Resources/bin/cmux-diff-sidecar "$APP"/Contents/Resources/bin/cmux-app-host; do
   rel="${f#"$APP"/Contents/Resources/}"
-  grep -q "^==> signing .*$rel" <<<"$out" || fail "output does not list $rel: $out"
+  grep -q "^==> signing .*$rel" < <(printf '%s\n' "$out") || fail "output does not list $rel: $out"
   grep -q -- "--sign Developer ID Application: Test (TEAMID1234) .*$f\$" "$TMP/nightly.log" \
     || fail "$rel was not signed with the team identity"
 done

@@ -30,7 +30,29 @@ describe("first-load record", () => {
       shifts: 0,
       blank: 0,
       why: "",
+      painted: -1,
+      seen: 0,
+      seenWhy: "",
+      seenAt: -1,
+      seenPx: 0,
     });
+  });
+
+  test("only what moved after the host was told the page shows the chat counts as seen", () => {
+    const fields = firstLoadFields(
+      [
+        frame(40),
+        frame(56, { composer: { top: 640, height: 136 } }),
+        frame(72, { composer: { top: 620, height: 156 } }),
+      ],
+      60,
+    );
+    expect(fields?.shifts).toBe(2);
+    expect(fields?.painted).toBe(60);
+    expect(fields?.seen).toBe(1);
+    expect(fields?.seenWhy).toBe("composer top");
+    expect(fields?.seenAt).toBe(12);
+    expect(fields?.seenPx).toBe(-20);
   });
 
   test("a composer that moves after the first paint counts, by kind only", () => {
@@ -236,5 +258,27 @@ describe("first-load watch at rest", () => {
     expect(page.records).toHaveLength(1);
     expect(page.records[0]!.shifts).toBe(3);
     expect(page.records[0]!.why).toBe("composer top");
+  });
+
+  test("the reader's first wheel ends the watch: a scroll after it reads no row boxes", () => {
+    const page = new FakePage();
+    watchFirstLoad(page.win, (fields) => page.records.push(fields));
+    page.advanceTo(100);
+    page.mutate(() => {
+      page.rows = A_ROWS;
+    });
+    page.advanceTo(300);
+    page.dispatch("wheel");
+    expect(page.records).toHaveLength(1);
+    page.counting = true;
+    for (let at = 316; at < 2_000; at += 16) {
+      page.mutate(() => {
+        page.rows = page.rows.map((row) => ({ ...row, top: row.top - 40 }));
+      });
+      page.dispatch("scroll");
+      page.advanceTo(at);
+    }
+    expect(page.wakeups).toBe(0);
+    expect(page.records).toHaveLength(1);
   });
 });

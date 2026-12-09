@@ -2,7 +2,7 @@
 // host's iPhone card (host lists `iphone`), which follows the host live; Accounts no longer has it.
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
-import type { IPhoneHostState } from "./ops";
+import type { IPhoneHostState, IPhoneStandbyState } from "./ops";
 import { installDom } from "./testDom";
 
 const restore = installDom();
@@ -63,10 +63,8 @@ test("Mobile is its own category with the allow switch; Accounts has no iPhone c
   await act(async () => page.provider.setHost({ ...page.provider.host, iphone: state }));
   await settle();
   expect(page.container.querySelector('[data-row-key="mobile.allowIPhoneConnections"]')).not.toBeNull();
-  // The terminal sizing policy row sits under the iPhone card's More Options (the page's first);
+  // The terminal sizing policy row sits directly on Mobile in Phase 1;
   // its priority order is set on the phone and stays hidden here.
-  await act(async () => page.container.querySelector<HTMLElement>(".more-options")!.click());
-  await settle();
   expect(page.container.querySelector('[data-row-key="mobile.terminalSizing"]')).not.toBeNull();
   expect(page.container.querySelector('[data-row-key="mobile.terminalSizingOrder"]')).toBeNull();
   expect(card(page.container)).not.toBeNull();
@@ -278,5 +276,55 @@ test("signed out, the status row offers Sign In, which runs the app's Sign In", 
   await act(async () => page.provider.setHost({ ...page.provider.host, iphone: { ...state, sign_in: null } }));
   await settle();
   expect(card(page.container)!.querySelector('[data-action="sign-in"]')).toBeNull();
+  page.unmount();
+});
+
+const standbyOff: IPhoneStandbyState = {
+  title: "Starting cmux From Your Phone",
+  line: null,
+  state: null,
+  sleep_title: "When This Mac Sleeps",
+  sleep: "While this Mac is asleep, your phone can't wake it or start cmux on it. Wake for network access is off.",
+};
+
+test("the standby line shows only while it applies, and the sleep line says a phone cannot wake the Mac", async () => {
+  const page = await renderPage({ path: "/settings/mobile" });
+  await act(async () => page.provider.setHost({ ...page.provider.host, iphone: state }));
+  await settle();
+  let element = card(page.container)!;
+  // An older app sends neither line.
+  expect(element.querySelector("[data-mobile-standby]")).toBeNull();
+  expect(element.querySelector("[data-mobile-sleep]")).toBeNull();
+  // Off by default: the sleep line, but no standby line.
+  await act(async () => page.provider.setHost({ ...page.provider.host, iphone: { ...state, standby: standbyOff } }));
+  await settle();
+  element = card(page.container)!;
+  expect(element.querySelector("[data-mobile-standby]")).toBeNull();
+  expect(element.querySelector("[data-mobile-sleep]")!.textContent).toContain("When This Mac Sleeps");
+  const on =
+    "On. When cmux isn't open, your paired phones can start it in the background. Last started from “Aziz's iPhone”.";
+  await act(async () =>
+    page.provider.setHost({
+      ...page.provider.host,
+      iphone: { ...state, standby: { ...standbyOff, line: on, state: "on" } },
+    }),
+  );
+  await settle();
+  element = card(page.container)!;
+  const row = element.querySelector<HTMLElement>("[data-mobile-standby]")!;
+  expect(row.dataset.mobileStandby).toBe("on");
+  expect(row.textContent).toContain("Starting cmux From Your Phone");
+  expect(row.textContent).toContain("Last started from “Aziz's iPhone”.");
+  expect(element.querySelector("[data-mobile-sleep]")!.textContent).toContain("your phone can't wake it");
+  const waiting = "Waiting for you to allow cmux in System Settings > General > Login Items.";
+  await act(async () =>
+    page.provider.setHost({
+      ...page.provider.host,
+      iphone: { ...state, standby: { ...standbyOff, line: waiting, state: "needs_approval" } },
+    }),
+  );
+  await settle();
+  const waitingRow = card(page.container)!.querySelector<HTMLElement>("[data-mobile-standby]")!;
+  expect(waitingRow.dataset.mobileStandby).toBe("needs_approval");
   page.unmount();
 });

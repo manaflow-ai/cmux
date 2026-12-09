@@ -29,7 +29,7 @@ import { backgroundTurnLook, drawsBackgroundTurnLines } from "./backgroundTurnLo
 const run = (description: string, command: string): AcpmuxActivity =>
   tool(command, "execute", "completed", { description, command, output: "ok\n", exitCode: 0 });
 
-const SENDER = "gcp-agent-lane-2/cloud-clouddo";
+const SENDER = "box-agent-lane-2/cloud-clouddo";
 const RECEIVED = "cloud-clouddo: backend.yml is green at 4f2a91c, the candidate is ready to promote.";
 
 const rows = () => [
@@ -100,7 +100,7 @@ const snapshot = () => {
 
 export default agentPaneEntry({
   id: "agent-pane.transcript-system-rows",
-  title: "Transcript system rows: received line, Scheduled check, a run and a compaction on one pitch",
+  title: "Transcript system rows: received line, a run and a compaction on one pitch",
   area: "Agent pane",
   height: 700,
   covers: [
@@ -111,12 +111,12 @@ export default agentPaneEntry({
   ],
   variants: {
     "leo-capture": {
-      note: 'Leo\'s capture in order: a reply\'s end, a received line, a "." reply (draws nothing), "Scheduled check", "Ran 2 commands" opened and "Compaction ended", flush on the 22 pitch.',
+      note: 'Leo\'s capture in order: a reply\'s end, a received line, a "." reply (draws nothing), "Ran 2 commands" opened and "Compaction ended", flush on the 22 pitch. The quiet "Scheduled check" folds into its turn\'s Worked for and draws no line of its own (#53268).',
       snapshot: snapshot(),
       play: openRun,
     },
     "scheduled-check-hover": {
-      note: '"Scheduled check" under the pointer: its words light all the way through, as "Ran 2 commands" does, not only its chevron (Leo, 2026-11-09: "this scheduled check thing isn\'t highlighted all the way through like other tool calls are").',
+      note: 'Was: "Scheduled check" under the pointer, its words lit all the way through as "Ran 2 commands" does (Leo, 2026-11-09: "this scheduled check thing isn\'t highlighted all the way through like other tool calls are"). Since #53268 the quiet line folds into its turn\'s Worked for and draws no line, so the play has nothing to hover.',
       snapshot: snapshot(),
       play: async (ctx) => {
         // The line look's line (backgroundTurnLook.experiment.ts); the inline look draws none.

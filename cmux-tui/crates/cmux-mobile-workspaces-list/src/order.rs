@@ -1,0 +1,342 @@
+//! One Mac's rows in its sidebar's order, worked out with the Mac's own
+//! engine: the sidebar document's view (`sidebar_doc::view`) and its
+//! projection into the list's nodes (`sidebar_doc::project`), the same two
+//! calls the Mac app's sidebar reads, then each group's sort
+//! (`sidebar_doc_listing::ordered`).
+//!
+//! - **Pinned**: the Pinned band's workspaces of this Mac, in document
+//!   order (a pinned group's members too, after their group's place).
+//! - **Rows**: the Mac's machine section as the Mac lists it: a loose
+//!   workspace, a group header with its workspace members right after it
+//!   (in the group's sort), a nested group after its parent's members, as
+//!   `project` lists them. Links, tabs and apps are not drawn on the phone.
+//!   A group with no live member keeps its place as a header alone.
+//! - **Elsewhere**: this Mac's workspaces placed in a custom section follow
+//!   the machine section, in document order; the live workspaces the
+//!   document does not place yet go right before the archived tail, where
+//!   the Mac's view puts them (and where adopting them puts them).
+//! - With no document (an older Mac): the live order as the app gave it.
+//!
+//! Folding is the phone's own: every group is read open and the phone's
+//! folds hide members here, so a group's member count is the same folded
+//! or not.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
+
+use cmux_layout_reducer::sidebar_doc::project::{self, Node};
+use cmux_layout_reducer::sidebar_doc::view::{self, LiveWorkspace, ViewRequest, WindowFilter};
+use cmux_layout_reducer::sidebar_doc::{Doc, PINNED_SECTION_ID, machine_section_id};
+use cmux_layout_reducer::sidebar_doc_listing::{self, Sort, SortMember};
+
+/// A live workspace of one Mac, as the order reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveRow {
+    /// The daemon key (the app's `Workspace.id`).
+    pub id: Arc<str>,
+    /// The workspace's resource id: what the sidebar document refers to it by.
+    pub resource: Option<Arc<str>>,
+    pub title: Arc<str>,
+    /// Latest activity, seconds since 1970 (a Recent sort).
+    pub last_activity: Option<f64>,
+}
+
+/// One entry of a Mac's order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    Workspace {
+        id: Arc<str>,
+        depth: u8,
+        /// Under a group folded on this phone (itself or an ancestor).
+        hidden: bool,
+        /// The entry index of the group header it is listed under.
+        group: Option<usize>,
+    },
+    Group {
+        item: Arc<str>,
+        name: Arc<str>,
+        depth: u8,
+        folded: bool,
+        /// Under a group folded on this phone.
+        hidden: bool,
+        /// The entry index of its parent group's header.
+        parent: Option<usize>,
+    },
+}
+
+/// A Mac's order: its pinned workspaces and its rows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MacOrder {
+    pub pinned: Vec<Arc<str>>,
+    pub rows: Vec<Entry>,
+    /// A group in this Mac's document sorts by name or recency: a title or
+    /// an activity change can move a row.
+    pub sorts_by_value: bool,
+}
+
+/// The phone's folds of one Mac: group item id -> folded.
+pub type Folds = HashMap<String, bool>;
+
+/// Finder-like order of two titles: case-insensitive, digit runs by value.
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return a.cmp(b),
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                let mut left = String::new();
+                while let Some(c) = x.peek().copied().filter(char::is_ascii_digit) {
+                    left.push(c);
+                    x.next();
+                }
+                let mut right = String::new();
+                while let Some(d) = y.peek().copied().filter(char::is_ascii_digit) {
+                    right.push(d);
+                    y.next();
+                }
+                let (l, r) = (left.trim_start_matches('0'), right.trim_start_matches('0'));
+                let by_value = l.len().cmp(&r.len()).then_with(|| l.cmp(r));
+                if by_value != Ordering::Equal {
+                    return by_value;
+                }
+            }
+            (Some(c), Some(d)) => {
+                let by_char = c.to_lowercase().cmp(d.to_lowercase());
+                if by_char != Ordering::Equal {
+                    return by_char;
+                }
+                x.next();
+                y.next();
+            }
+        }
+    }
+}
+
+/// `session`'s order in `doc` over its live rows (in the app's live order).
+pub fn mac_order<'a>(
+    session: &str,
+    doc: Option<&Doc>,
+    live: &'a [LiveRow],
+    folds: &Folds,
+) -> MacOrder {
+    let Some(doc) = doc else {
+        let rows = live
+            .iter()
+            .map(|row| Entry::Workspace {
+                id: row.id.clone(),
+                depth: 0,
+                hidden: false,
+                group: None,
+            })
+            .collect();
+        return MacOrder { pinned: Vec::new(), rows, sorts_by_value: false };
+    };
+    let by_resource: HashMap<&'a str, &'a LiveRow> =
+        live.iter().filter_map(|row| row.resource.as_deref().map(|r| (r, row))).collect();
+    let request = ViewRequest {
+        live: live
+            .iter()
+            .filter_map(|row| {
+                Some(LiveWorkspace {
+                    session_id: session.to_owned(),
+                    workspace_id: row.resource.as_deref()?.to_owned(),
+                    title: Some(row.title.to_string()),
+                })
+            })
+            .collect(),
+        window: WindowFilter { room: None, sessions: Some(vec![session.to_owned()]) },
+        filter: None,
+        // Every group open: the phone folds its own.
+        collapsed: Some(Vec::new()),
+    };
+    let rows = view::view(doc, &request);
+    let projection = project::project(doc, &rows);
+    let machine = machine_section_id(session);
+    let mut listed: HashSet<&'a str> = HashSet::new();
+    let mut out = MacOrder::default();
+
+    // Pinned: this Mac's live workspaces in the Pinned band, in document order.
+    for row in rows.iter().filter(|row| row.section == PINNED_SECTION_ID && !row.dimmed) {
+        let Some(reference) = &row.reference else { continue };
+        if reference.session_id != session {
+            continue;
+        }
+        if let Some(live) = by_resource.get(reference.workspace_id.as_str())
+            && listed.insert(live.id.as_ref())
+        {
+            out.pinned.push(live.id.clone());
+        }
+    }
+
+    let archived: HashSet<&str> = projection.archived.iter().map(String::as_str).collect();
+    let pinned_in_group: HashSet<&str> =
+        projection.pinned_in_group.iter().map(String::as_str).collect();
+    let sorts: BTreeMap<&str, Sort> = projection
+        .group_sorts
+        .iter()
+        .filter_map(|(group, sort)| {
+            let sort = match sort.as_str() {
+                "name" => Sort::Name,
+                "recent" => Sort::Recent,
+                _ => return None,
+            };
+            Some((group.as_str(), sort))
+        })
+        .collect();
+    out.sorts_by_value = !sorts.is_empty();
+    let unplaced: Vec<&'a LiveRow> = projection
+        .unplaced
+        .iter()
+        .filter(|reference| reference.session_id == session)
+        .filter_map(|reference| by_resource.get(reference.workspace_id.as_str()).copied())
+        .collect();
+    let mut unplaced_done = unplaced.is_empty();
+    let push_unplaced = |out: &mut MacOrder, listed: &mut HashSet<&'a str>| {
+        for live in &unplaced {
+            if listed.insert(live.id.as_ref()) {
+                out.rows.push(Entry::Workspace {
+                    id: live.id.clone(),
+                    depth: 0,
+                    hidden: false,
+                    group: None,
+                });
+            }
+        }
+    };
+
+    // Rows: the machine section's nodes as the Mac lists them.
+    let nodes = projection.machines.get(session).map(Vec::as_slice).unwrap_or_default();
+    // Group item -> its header's entry index and whether its members are hidden.
+    let mut headers: HashMap<&str, (usize, bool)> = HashMap::new();
+    for node in nodes {
+        match node {
+            Node::Workspace { reference, item } => {
+                if !unplaced_done && archived.contains(item.as_str()) {
+                    push_unplaced(&mut out, &mut listed);
+                    unplaced_done = true;
+                }
+                let Some(live) = by_resource.get(reference.workspace_id.as_str()) else { continue };
+                if listed.insert(live.id.as_ref()) {
+                    out.rows.push(Entry::Workspace {
+                        id: live.id.clone(),
+                        depth: 0,
+                        hidden: false,
+                        group: None,
+                    });
+                }
+            }
+            Node::Group { group } => {
+                if group.section != machine {
+                    continue;
+                }
+                if !unplaced_done && group.depth == 0 && archived.contains(group.id.as_str()) {
+                    push_unplaced(&mut out, &mut listed);
+                    unplaced_done = true;
+                }
+                let parent = group.parent.as_deref().and_then(|p| headers.get(p).copied());
+                let hidden = parent.is_some_and(|(_, members_hidden)| members_hidden);
+                let folded = folds.get(&group.id).copied().unwrap_or(group.collapsed);
+                let at = out.rows.len();
+                headers.insert(group.id.as_str(), (at, hidden || folded));
+                out.rows.push(Entry::Group {
+                    item: Arc::from(group.id.as_str()),
+                    name: Arc::from(group.name.as_str()),
+                    depth: group.depth,
+                    folded,
+                    hidden,
+                    parent: parent.map(|(index, _)| index),
+                });
+                let mut members: Vec<(&LiveRow, SortMember)> = group
+                    .members
+                    .iter()
+                    .filter_map(|member| {
+                        let live = by_resource.get(member.reference.workspace_id.as_str())?;
+                        Some((
+                            *live,
+                            SortMember {
+                                pinned: pinned_in_group.contains(member.item.as_str()),
+                                archived: archived.contains(member.item.as_str())
+                                    || archived.contains(group.id.as_str()),
+                                name_rank: 0,
+                                last_activity: live.last_activity,
+                            },
+                        ))
+                    })
+                    .collect();
+                if let Some(&sort) = sorts.get(group.id.as_str()) {
+                    if sort == Sort::Name {
+                        // Equal titles share a rank; each new title is the next rank.
+                        let mut by_name: Vec<&mut (&LiveRow, SortMember)> =
+                            members.iter_mut().collect();
+                        by_name.sort_by(|a, b| natural_cmp(&a.0.title, &b.0.title));
+                        let mut rank = 0i64;
+                        let mut previous: Option<&str> = None;
+                        for member in by_name {
+                            let title = member.0.title.as_ref();
+                            if previous
+                                .is_some_and(|p| natural_cmp(p, title) != std::cmp::Ordering::Equal)
+                            {
+                                rank += 1;
+                            }
+                            member.1.name_rank = rank;
+                            previous = Some(title);
+                        }
+                    }
+                    let keys: Vec<SortMember> =
+                        members.iter().map(|(_, key)| key.clone()).collect();
+                    let order = sidebar_doc_listing::ordered(sort, &keys);
+                    members = order.into_iter().filter_map(|i| members.get(i).cloned()).collect();
+                }
+                for (live, _) in members {
+                    if listed.insert(live.id.as_ref()) {
+                        out.rows.push(Entry::Workspace {
+                            id: live.id.clone(),
+                            depth: group.depth.saturating_add(1),
+                            hidden: hidden || folded,
+                            group: Some(at),
+                        });
+                    }
+                }
+            }
+            Node::Link { .. } => {}
+        }
+    }
+    if !unplaced_done {
+        push_unplaced(&mut out, &mut listed);
+    }
+    // Elsewhere: this Mac's workspaces placed in another section, in document order.
+    for row in &rows {
+        if row.section == machine || row.section == PINNED_SECTION_ID || row.dimmed {
+            continue;
+        }
+        let Some(reference) = &row.reference else { continue };
+        if reference.session_id != session {
+            continue;
+        }
+        if let Some(live) = by_resource.get(reference.workspace_id.as_str())
+            && listed.insert(live.id.as_ref())
+        {
+            out.rows.push(Entry::Workspace {
+                id: live.id.clone(),
+                depth: 0,
+                hidden: false,
+                group: None,
+            });
+        }
+    }
+    // Live rows the document cannot name (no resource id yet): last, in live order.
+    for live in live {
+        if live.resource.is_none() && listed.insert(live.id.as_ref()) {
+            out.rows.push(Entry::Workspace {
+                id: live.id.clone(),
+                depth: 0,
+                hidden: false,
+                group: None,
+            });
+        }
+    }
+    out
+}

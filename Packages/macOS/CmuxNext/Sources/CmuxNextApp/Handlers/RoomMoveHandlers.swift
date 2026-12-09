@@ -45,7 +45,7 @@ enum RoomMoveHandlers {
             // document: the document's own write goes after it, or it could win and leave the workspaces behind.
             let document = context.services.sidebarDoc.store, from = document?.groupRoom(id.rawValue)
             context.services.registry.track(Task { @MainActor in
-                if let failed = await home.failure("update-personal-group", { try await $0.updatePersonalGroup(id, room: target) }) { return failed }
+                if let failed = await home.moveGroupToSpace(id, members: [], to: target) { return failed }
                 document?.moveGroup(id.rawValue, toSpace: target.rawValue, from: from)
                 return nil
             })
@@ -76,8 +76,9 @@ enum RoomMoveHandlers {
             do {
                 let id = try await windows.createWorkspace(spawn, on: daemon, into: target)
                 guard let connection = daemon.connection, directories.count > 1 else { return nil }
+                let targetSize = (windows.controller(for: target) ?? windows.active).flatMap { windowSinglePaneTerminalSize($0) }
                 for cwd in directories.dropFirst() {
-                    _ = try await connection.createTerminal(in: WorkspaceKey(rawValue: id), cwd: cwd ?? nil)
+                    _ = try await connection.createTerminal(in: WorkspaceKey(rawValue: id), cwd: cwd ?? nil, size: targetSize)
                 }
                 return nil
             } catch {

@@ -15,17 +15,13 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// `$XDG_RUNTIME_DIR/cmux/browser-host.sock`, else `$TMPDIR/cmux-<uid>/browser-host.sock`.
+/// The host a client reaches (`cmux_tui_platform::browser_host_socket`, one
+/// rule with the `cmux` MCP server and acpmux): the host of the daemon named
+/// in `CMUX_TUI_SOCKET` (a link followed) when it runs one, else
+/// `CMUX_BROWSER_HOST_SOCKET`, else `$XDG_RUNTIME_DIR/cmux/browser-host.sock`,
+/// else `$TMPDIR/cmux-<uid>/browser-host.sock`.
 pub fn default_socket_path() -> PathBuf {
-    if let Some(path) = std::env::var_os("CMUX_BROWSER_HOST_SOCKET").filter(|p| !p.is_empty()) {
-        return PathBuf::from(path);
-    }
-    let base = match std::env::var_os("XDG_RUNTIME_DIR").filter(|p| !p.is_empty()) {
-        Some(dir) => PathBuf::from(dir).join("cmux"),
-        // SAFETY: getuid(2) has no failure modes or memory effects.
-        None => std::env::temp_dir().join(format!("cmux-{}", unsafe { libc::getuid() })),
-    };
-    base.join("browser-host.sock")
+    cmux_tui_platform::browser_host_socket::resolve_current().0
 }
 
 /// Binds the socket, replacing a stale one. One host per socket: a lock
@@ -311,105 +307,9 @@ fn peer_uid(stream: &UnixStream) -> Option<libc::uid_t> {
 }
 
 #[cfg(test)]
-mod inherited_listener_tests {
-    use super::*;
-    use std::os::fd::AsRawFd;
-
-    #[test]
-    fn sealing_sets_close_on_exec_on_every_inherited_descriptor() {
-        let file = std::fs::File::open("/dev/null").unwrap();
-        // A leaked copy without close-on-exec, as a launcher would pass it.
-        // SAFETY: fcntl(2) and close(2) on our own fds.
-        let leaked = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD, 3) };
-        assert!(leaked >= 3);
-        assert_eq!(unsafe { libc::fcntl(leaked, libc::F_GETFD) } & libc::FD_CLOEXEC, 0);
-        seal_inherited_descriptors().unwrap();
-        let flags = unsafe { libc::fcntl(leaked, libc::F_GETFD) };
-        assert_ne!(flags & libc::FD_CLOEXEC, 0, "the leaked descriptor closes on exec");
-        assert!(unsafe { libc::fcntl(0, libc::F_GETFD) } >= 0, "stdin stays open");
-        unsafe { libc::close(leaked) };
-    }
-
-    #[test]
-    fn an_inherited_listener_closes_on_exec_again() {
-        let dir = std::env::temp_dir().join(format!("cmux-bh-inherit-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let listener = UnixListener::bind(dir.join("s.sock")).unwrap();
-        // As the daemon passes it: a copy without close-on-exec.
-        // SAFETY: fcntl(2) on our own fds.
-        let passed = unsafe { libc::fcntl(listener.as_raw_fd(), libc::F_DUPFD, 3) };
-        assert!(passed >= 3);
-        assert_eq!(unsafe { libc::fcntl(passed, libc::F_GETFD) } & libc::FD_CLOEXEC, 0);
-        let inherited = inherited_listener(passed).unwrap();
-        let flags = unsafe { libc::fcntl(inherited.as_raw_fd(), libc::F_GETFD) };
-        assert_ne!(flags & libc::FD_CLOEXEC, 0, "close-on-exec is set again");
-        drop(inherited);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[path = "server_inherited_listener_tests.rs"]
+mod inherited_listener_tests;
 
 #[cfg(test)]
-mod provider_listener_tests {
-    use super::*;
-    use crate::provider::{Frame, PROVIDER_VERSION, ProviderSecret, read_frame, write_frame};
-
-    fn hello(secret: &str) -> Frame {
-        Frame::Hello {
-            version: PROVIDER_VERSION,
-            provider_id: "app".into(),
-            install_id: "install".into(),
-            secret: ProviderSecret::new(secret),
-            engines: vec!["cef".into()],
-            tabs: Vec::new(),
-        }
-    }
-
-    /// Sends hello and returns the stream when the host answered hello.ack.
-    fn dial(path: &Path, secret: &str) -> Option<UnixStream> {
-        let mut stream = UnixStream::connect(path).unwrap();
-        stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
-        write_frame(&mut stream, &hello(secret)).unwrap();
-        match read_frame(&mut stream) {
-            Ok(Some(Frame::HelloAck { .. })) => Some(stream),
-            _ => None,
-        }
-    }
-
-    #[test]
-    fn the_provider_listener_needs_the_secret_and_takes_one_provider_at_a_time() {
-        let dir = std::env::temp_dir().join(format!("cmux-bh-provider-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("browser-host-provider.sock");
-        let listener = bind(&path, true).unwrap();
-        let slot: crate::engines::ProviderSlot = Arc::default();
-        let secret = "s".repeat(40);
-        let (thread_slot, thread_secret) = (slot.clone(), ProviderSecret::new(secret.clone()));
-        std::thread::spawn(move || {
-            serve_providers(listener, thread_secret, thread_slot, Arc::from("agent"))
-        });
-        assert!(dial(&path, "wrong-secret-wrong-secret-wrong-secret").is_none());
-        assert!(slot.lock().unwrap().is_none());
-        let first = dial(&path, &secret).expect("the right secret is accepted");
-        // The slot is set right after hello.ack; wait for it without sleeping.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while slot.lock().unwrap().is_none() && std::time::Instant::now() < deadline {
-            std::thread::yield_now();
-        }
-        assert!(slot.lock().unwrap().is_some());
-        assert!(
-            dial(&path, &secret).is_none(),
-            "a second provider is refused while the first is live"
-        );
-        drop(first);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while slot.lock().unwrap().as_ref().is_some_and(|p| p.closed_reason().is_none())
-            && std::time::Instant::now() < deadline
-        {
-            std::thread::yield_now();
-        }
-        assert!(dial(&path, &secret).is_some(), "a new provider replaces a closed one");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[path = "server_provider_listener_tests.rs"]
+mod provider_listener_tests;

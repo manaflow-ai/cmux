@@ -4,11 +4,11 @@ public import Foundation
 public nonisolated enum BrowserNewTabDisposition: Hashable, Sendable {
     /// A new selected tab next to the opener (plain `target=_blank`).
     case foregroundTab
-    /// A new unselected tab (middle click; Cmd-click with Chrome's mapping).
+    /// A new unselected tab (Cmd-click and middle click, Chrome's defaults).
     case backgroundTab
-    /// Where the host puts every link the person opens (cmux's Cmd-click,
-    /// `browser.links.cmdClick`; the host's one rule, `layout.linkPlacement`,
-    /// the same place a terminal's Cmd-click lands).
+    /// Where the host puts every link the person opens (a `browser.links.*`
+    /// choice; the host's one rule, `layout.linkPlacement`, the same place a
+    /// terminal's Cmd-click lands).
     case linkPlacement
     /// `window.open` with window features (OAuth, payment popups). Callers may
     /// show it as a tab or a small floating pane; it keeps `window.opener`.
@@ -83,6 +83,13 @@ public enum BrowserTabIntent {
     /// A design mode message from the top frame's isolated world (`BrowserDesignModeScript`):
     /// the runtime's `{type, ...}` as JSON. The host's design mode controller reads it.
     case designMode(Data)
+    /// A Developer Tools row of the tab's own chrome (the DevTools divider's menu): the host runs
+    /// the command's registry action (``WebDevToolsCommand/actionID``) on this tab, as the palette
+    /// does.
+    case devTools(WebDevToolsCommand)
+    /// A row of the Back or Forward button's entry menu: the host runs the palette's Go Back or
+    /// Forward to… (`browser.goToHistoryEntry`) on this tab, `offset` entries away.
+    case goToHistoryEntry(offset: Int)
 }
 
 /// Receives intents from a tab.

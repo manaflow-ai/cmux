@@ -55,7 +55,8 @@ import CmuxNextWakeupsTestSupport
         #expect(!h.updater.stagedRefresh.hasFreshRead(h.updater))
         h.updater.installClicked()
         #expect(await eventually { installs() == 1 }, "the click did not install the staged build")
-        #expect(h.feed.fetches == 1, "a read older than \(StagedUpdateRefresh.clickReadFreshness) s was trusted at the click")
+        // #66176: the click installs in the same turn and reads the feed again behind it, never before it.
+        #expect(await eventually { h.feed.fetches == 1 }, "a read older than \(StagedUpdateRefresh.clickReadFreshness) s was trusted at the click")
     }
 
     /// A read for another ring never decides the click: the person picked a ring after it.

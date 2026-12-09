@@ -39,7 +39,15 @@ extension ActionRegistry {
     /// workspace (classic Home): refused before any window change.
     public func install(_ rules: ActionTopPageRules) {
         topPageRules = rules
-        for descriptor in descriptors where descriptor.opensWorkspaceContent || descriptor.targets == [.tab] {
+        applyTopPageRules(to: descriptors.map(\.id))
+    }
+
+    /// The rules of ``install(_:)`` for `ids` bound since (the launch's binders that run after its first frame,
+    /// `AppActions.bindDeferred`): a reason set on an unbound id is lost, so each late bind takes it here. Nothing
+    /// before ``install(_:)``.
+    public func applyTopPageRules(to ids: some Sequence<ActionID>) {
+        guard topPageRules != nil else { return }
+        for descriptor in ids.compactMap(descriptor(for:)) where descriptor.opensWorkspaceContent || descriptor.targets == [.tab] {
             let opens = descriptor.opensWorkspaceContent
             let previous = action(for: descriptor.id)?.targetUnavailableReason
             ActionTargetReasons.set(descriptor.id, in: self) { [weak self] invocation in

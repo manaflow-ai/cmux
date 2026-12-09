@@ -1,4 +1,3 @@
-import AuthenticationServices
 import CMUXAuthCore
 import Foundation
 import Testing
@@ -44,11 +43,14 @@ import Testing
         #expect(harness.flow.signInIsSlow)
         #expect(harness.factory.sessions.count == 1)
 
+        // A second Sign In reuses the handed-off attempt and shows its page again (#68064): no new
+        // session, the same state, so the late callback below still completes the first attempt.
         harness.flow.beginSignIn()
         await Task.yield()
 
         #expect(harness.factory.sessions.count == 1)
-        #expect(harness.openedURLs.count == 1)
+        #expect(harness.openedURLs.count == 2)
+        #expect(harness.openedURLs.last == harness.openedURLs.first)
 
         let callbackResult = await harness.flow.handleCallbackURL(harness.callbackURL(state: callbackState))
 

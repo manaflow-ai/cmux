@@ -127,8 +127,7 @@ fn a_lone_pinned_column_survives_a_restart_outside_the_viewport_record() {
         "the dock keeps its id"
     );
     drop(created);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     assert_eq!(stored_viewport_json(&root, &session).columns.len(), 2);
     let registry = WorkspaceRegistry::open(&root, &session).unwrap();
@@ -161,8 +160,7 @@ fn a_lone_dock_record_that_no_longer_matches_the_screen_is_dropped() {
     assert!(stored_screen(&root, &session).viewport.columns.is_empty());
     let mux = open_restart_mux(&root, &session);
     assert!(columns(&mux).is_empty(), "the screen loads as a plain tree");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -183,8 +181,7 @@ fn a_lone_dock_whose_id_an_older_build_unparked_is_dropped_and_the_screen_stays_
     let created = mux.new_pane_right(pane, 0.5, Some((38, 22)));
     assert!(created.is_ok(), "the screen is still writable: {:?}", created.err());
     drop(created);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let registry = WorkspaceRegistry::open(&root, &session).unwrap();
     let left = registry.query_text_for_test("SELECT COUNT(*) || '' FROM resource_lone_docks");
     assert_eq!(left.unwrap(), "0", "the stale record went with the next write");

@@ -15,7 +15,7 @@ import Testing
 ///
 /// The rule: a panel that holds a press stays shown, takes the mouse and keeps its parent until the release; the
 /// release applies the catchers' last update.
-@MainActor @Suite(.serialized, .closesItsWindows) struct DividerCatcherHoldsPressTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct DividerCatcherHoldsPressTests {
     final class Panes: LayoutPaneContentProvider {
         func makeContentView(for pane: PaneID) -> NSView { NSView() }
     }

@@ -8,7 +8,7 @@ import Testing
 /// hid a tab's dialog and the next show asked the drawing for a new view, loading a page per switch
 /// while the old one was never given back. The host now asks its drawing for one view per dialog,
 /// hands the keyboard to the drawing on every show, and gives the view back only when the dialog ends.
-@MainActor @Suite(.closesItsWindows) struct DialogOverlayDrawingTests {
+@MainActor @Suite(.closesItsWindows, .inTreePagesOff) struct DialogOverlayDrawingTests {
     /// Counts what the host asks of its drawing.
     @MainActor private final class Drawing: CmuxDialogDrawing {
         var attached = 0, focused = 0, detached = 0

@@ -31,6 +31,13 @@
    "family": "action"
   },
   {
+   "name": "action.add.circle",
+   "meaning": "Add (in a circle)",
+   "sf": "plus.circle",
+   "family": "action.add",
+   "alias": false
+  },
+  {
    "name": "action.close",
    "meaning": "Close / dismiss / stop loading",
    "sf": "xmark",
@@ -119,6 +126,13 @@
    "meaning": "Remove / declined / forget",
    "sf": "minus.circle",
    "family": "action"
+  },
+  {
+   "name": "action.remove.line",
+   "meaning": "Remove, decrease (a bare minus)",
+   "sf": "minus",
+   "family": "action.remove",
+   "alias": false
   },
   {
    "name": "action.reset",
@@ -242,7 +256,7 @@
   },
   {
    "name": "agent.fork",
-   "meaning": "Fork the agent conversation into a new chat (to the right/left/above/below).",
+   "meaning": "Fork the agent conversation into a new chat (to the right/left/above/below): the split arrow Claude and Codex draw for branching a chat, a stem that runs on up and right while a detached arm peels off down and right.",
    "sf": "arrow.branch",
    "family": "agent",
    "overrides": [
@@ -272,6 +286,19 @@
    "meaning": "Agent session as a history kind (History page and palette rows, next to terminal/browser kinds).",
    "sf": "sparkles",
    "family": "agent"
+  },
+  {
+   "name": "agent.switch",
+   "meaning": "A chat switched to another agent's model (the transcript's Switched models line).",
+   "sf": "arrow.left.arrow.right",
+   "family": "agent"
+  },
+  {
+   "name": "alarm",
+   "meaning": "Alarm",
+   "sf": "alarm",
+   "family": "alarm",
+   "alias": false
   },
   {
    "name": "app.cmux",
@@ -405,7 +432,7 @@
   },
   {
    "name": "browser.extensions.manage",
-   "meaning": "Extensions menu Manage extensions (Chrome kSettingsChromeRefreshOldIcon)",
+   "meaning": "Extensions menu Manage extensions (Chrome kSettingsIcon)",
    "sf": "gearshape",
    "family": "browser.extensions",
    "source": "chromium",
@@ -413,7 +440,7 @@
   },
   {
    "name": "browser.extensions.sidepanel",
-   "meaning": "Extensions menu row: open the extension's side panel (Chrome kDockToRightOldIcon)",
+   "meaning": "Extensions menu row: open the extension's side panel (Chrome kDockToRightIcon)",
    "sf": "sidebar.right",
    "family": "browser.extensions",
    "source": "chromium",
@@ -421,7 +448,7 @@
   },
   {
    "name": "browser.extensions.webstore",
-   "meaning": "Extensions menu footer: get extensions from the Chrome Web Store (Chrome kStorefrontOldIcon)",
+   "meaning": "Extensions menu footer: get extensions from the Chrome Web Store (Chrome kStorefrontIcon)",
    "sf": "storefront",
    "family": "browser.extensions",
    "source": "chromium",
@@ -429,7 +456,7 @@
   },
   {
    "name": "browser.find.next",
-   "meaning": "Find bar next match (Chrome kKeyboardArrowDownChromeRefreshOldIcon)",
+   "meaning": "Find bar next match (Chrome kKeyboardArrowDownIcon)",
    "sf": "chevron.down",
    "family": "browser.find",
    "source": "chromium",
@@ -437,7 +464,7 @@
   },
   {
    "name": "browser.find.previous",
-   "meaning": "Find bar previous match (Chrome kKeyboardArrowUpChromeRefreshOldIcon)",
+   "meaning": "Find bar previous match (Chrome kKeyboardArrowUpIcon)",
    "sf": "chevron.up",
    "family": "browser.find",
    "source": "chromium",
@@ -451,7 +478,7 @@
   },
   {
    "name": "browser.menu.cast",
-   "meaning": "Page menu Cast (Chrome kCastChromeRefreshOldIcon)",
+   "meaning": "Page menu Cast (Chrome kCastIcon)",
    "sf": "airplayvideo",
    "family": "browser.menu",
    "source": "chromium",
@@ -473,7 +500,7 @@
   },
   {
    "name": "browser.omnibox.dangerous",
-   "meaning": "Address bar Dangerous site (Chrome kDangerousChromeRefreshOldIcon)",
+   "meaning": "Address bar Dangerous site (Chrome kDangerousFilledIcon)",
    "sf": "exclamationmark.triangle.fill",
    "family": "browser.omnibox",
    "source": "chromium",
@@ -481,7 +508,7 @@
   },
   {
    "name": "browser.omnibox.notsecure",
-   "meaning": "Address bar Not secure (Chrome kNotSecureWarningChromeRefreshOldIcon)",
+   "meaning": "Address bar Not secure (Chrome kWarningIcon)",
    "sf": "exclamationmark.triangle",
    "family": "browser.omnibox",
    "source": "chromium",
@@ -489,7 +516,7 @@
   },
   {
    "name": "browser.omnibox.pageinfo",
-   "meaning": "Address bar site info on a secure page, the tune icon (Chrome kSecurePageInfoChromeRefreshOldIcon)",
+   "meaning": "Address bar site info on a secure page, the tune icon (Chrome kPageInfoCustomIcon)",
    "sf": "slider.horizontal.3",
    "family": "browser.omnibox",
    "source": "chromium",
@@ -497,7 +524,7 @@
   },
   {
    "name": "browser.omnibox.search",
-   "meaning": "Address bar and suggestion row search: the rounded loupe Helium draws (Chrome kSearchIcon, search.icon at tag 157.0.8103.79)",
+   "meaning": "Address bar and suggestion row search (Chrome kSearchIcon)",
    "sf": "magnifyingglass",
    "family": "browser.omnibox",
    "source": "chromium",
@@ -505,7 +532,7 @@
   },
   {
    "name": "browser.omnibox.star",
-   "meaning": "Address bar Bookmark this tab (Chrome kStarChromeRefreshOldIcon)",
+   "meaning": "Address bar Bookmark this tab (Chrome kStarIcon)",
    "sf": "star",
    "family": "browser.omnibox",
    "source": "chromium",
@@ -513,7 +540,7 @@
   },
   {
    "name": "browser.omnibox.star.active",
-   "meaning": "Address bar page is bookmarked (Chrome kStarActiveChromeRefreshOldIcon)",
+   "meaning": "Address bar page is bookmarked (Chrome kStarFilledIcon)",
    "sf": "star.fill",
    "family": "browser.omnibox.star",
    "source": "chromium",
@@ -527,7 +554,7 @@
   },
   {
    "name": "browser.tab.audio",
-   "meaning": "Tab is playing audio (Chrome kVolumeUpChromeRefreshOldIcon)",
+   "meaning": "Tab is playing audio (Chrome kVolumeUpIcon)",
    "sf": "speaker.wave.2",
    "family": "browser.tab",
    "source": "chromium",
@@ -535,7 +562,7 @@
   },
   {
    "name": "browser.tab.muted",
-   "meaning": "Tab audio is muted (Chrome kVolumeOffChromeRefreshOldIcon)",
+   "meaning": "Tab audio is muted (Chrome kVolumeOffIcon)",
    "sf": "speaker.slash",
    "family": "browser.tab",
    "source": "chromium",
@@ -543,7 +570,7 @@
   },
   {
    "name": "browser.tab.pause",
-   "meaning": "Media controls Pause (Chrome kPauseOldIcon)",
+   "meaning": "Media controls Pause (Chrome kPauseIcon)",
    "sf": "pause.fill",
    "family": "browser.tab",
    "source": "chromium",
@@ -551,7 +578,7 @@
   },
   {
    "name": "browser.tab.play",
-   "meaning": "Media controls Play (Chrome kPlayArrowOldIcon)",
+   "meaning": "Media controls Play (Chrome kPlayArrowIcon)",
    "sf": "play.fill",
    "family": "browser.tab",
    "source": "chromium",
@@ -559,7 +586,7 @@
   },
   {
    "name": "browser.toolbar.back",
-   "meaning": "Browser toolbar Back (Chrome kBackArrowChromeRefreshOldIcon)",
+   "meaning": "Browser toolbar Back (Chrome kArrowBackIcon)",
    "sf": "chevron.backward",
    "family": "browser.toolbar",
    "source": "chromium",
@@ -567,7 +594,7 @@
   },
   {
    "name": "browser.toolbar.bookmarks",
-   "meaning": "Browser toolbar Favorites / bookmarks panel (Chrome kBookmarksSidePanelRefreshOldIcon)",
+   "meaning": "Browser toolbar Favorites / bookmarks panel (Chrome kHotelClassIcon)",
    "sf": "book",
    "family": "browser.toolbar",
    "source": "chromium",
@@ -575,7 +602,7 @@
   },
   {
    "name": "browser.toolbar.close",
-   "meaning": "Browser chrome close / dismiss (find bar, notices; Chrome kCloseChromeRefreshOldIcon)",
+   "meaning": "Browser chrome close / dismiss (find bar, notices; Chrome kCloseIcon)",
    "sf": "xmark",
    "family": "browser.toolbar",
    "source": "chromium",
@@ -583,7 +610,7 @@
   },
   {
    "name": "browser.toolbar.devtools",
-   "meaning": "Browser toolbar Developer tools (Chrome kCodeChromeRefreshOldIcon)",
+   "meaning": "Browser toolbar Developer tools (Chrome kCodeIcon)",
    "sf": "chevron.left.forwardslash.chevron.right",
    "family": "browser.toolbar",
    "source": "chromium",
@@ -591,14 +618,14 @@
   },
   {
    "name": "browser.toolbar.downloads",
-   "meaning": "Browser toolbar Downloads button (Chrome kDownloadToolbarButtonChromeRefreshOldIcon)",
+   "meaning": "Browser toolbar Downloads button (Chrome kDownloadIcon)",
    "sf": "arrow.down.to.line",
    "family": "browser.toolbar",
    "source": "chromium"
   },
   {
    "name": "browser.toolbar.downloads.active",
-   "meaning": "Browser toolbar Downloads while a download runs (Chrome kDownloadInProgressChromeRefreshOldIcon)",
+   "meaning": "Browser toolbar Downloads while a download runs (Chrome kArrowDownwardAltIcon)",
    "sf": "arrow.down",
    "family": "browser.toolbar.downloads",
    "source": "chromium",
@@ -606,7 +633,7 @@
   },
   {
    "name": "browser.toolbar.extensions",
-   "meaning": "Browser toolbar Extensions button, the puzzle (Chrome kExtensionChromeRefreshOldIcon)",
+   "meaning": "Browser toolbar Extensions button, the puzzle (Chrome kChromeExtensionIcon)",
    "sf": "puzzlepiece.extension",
    "family": "browser.toolbar",
    "source": "chromium"
@@ -621,7 +648,7 @@
   },
   {
    "name": "browser.toolbar.forward",
-   "meaning": "Browser toolbar Forward (Chrome kForwardArrowChromeRefreshOldIcon)",
+   "meaning": "Browser toolbar Forward (Chrome kArrowForwardIcon)",
    "sf": "chevron.forward",
    "family": "browser.toolbar",
    "source": "chromium",
@@ -629,7 +656,7 @@
   },
   {
    "name": "browser.toolbar.media",
-   "meaning": "Browser toolbar media controls (Chrome kMediaToolbarButtonChromeRefreshOldIcon)",
+   "meaning": "Browser toolbar media controls (Chrome kQueueMusicIcon)",
    "sf": "music.note.list",
    "family": "browser.toolbar",
    "source": "chromium",
@@ -637,7 +664,7 @@
   },
   {
    "name": "browser.toolbar.more",
-   "meaning": "Browser toolbar More / app menu, three vertical dots (Chrome kBrowserToolsChromeRefreshOldIcon)",
+   "meaning": "Browser toolbar More / app menu, three vertical dots (Chrome kMoreVertIcon)",
    "sf": "ellipsis",
    "family": "browser.toolbar",
    "source": "chromium",
@@ -645,7 +672,7 @@
   },
   {
    "name": "browser.toolbar.opennewtab",
-   "meaning": "Open in a new tab (side panel; Chrome kOpenInNewChromeRefreshOldIcon)",
+   "meaning": "Open in a new tab (side panel; Chrome kOpenInNewIcon)",
    "sf": "arrow.up.forward.square",
    "family": "browser.toolbar",
    "source": "chromium",
@@ -653,7 +680,7 @@
   },
   {
    "name": "browser.toolbar.pin",
-   "meaning": "Pin (extensions menu, side panel; Chrome kKeepOldIcon)",
+   "meaning": "Pin (extensions menu, side panel; Chrome kKeepIcon)",
    "sf": "pin",
    "family": "browser.toolbar",
    "source": "chromium",
@@ -661,7 +688,7 @@
   },
   {
    "name": "browser.toolbar.profile",
-   "meaning": "Browser toolbar profile / avatar (Chrome kAccountCircleChromeRefreshOldIcon)",
+   "meaning": "Browser toolbar profile / avatar (Chrome kAccountCircleIcon)",
    "sf": "person.crop.circle",
    "family": "browser.toolbar",
    "source": "chromium",
@@ -669,7 +696,7 @@
   },
   {
    "name": "browser.toolbar.reload",
-   "meaning": "Browser toolbar Reload (Chrome kReloadChromeRefreshOldIcon)",
+   "meaning": "Browser toolbar Reload (Chrome kRefreshIcon)",
    "sf": "arrow.clockwise",
    "family": "browser.toolbar",
    "source": "chromium",
@@ -677,7 +704,7 @@
   },
   {
    "name": "browser.toolbar.stop",
-   "meaning": "Browser toolbar Stop loading (Chrome kNavigateStopChromeRefreshOldIcon)",
+   "meaning": "Browser toolbar Stop loading (Chrome kCloseIcon)",
    "sf": "xmark",
    "family": "browser.toolbar",
    "source": "chromium",
@@ -685,7 +712,7 @@
   },
   {
    "name": "browser.toolbar.unpin",
-   "meaning": "Unpin a pinned item (extensions menu, side panel; Chrome kKeepOffOldIcon)",
+   "meaning": "Unpin a pinned item (extensions menu, side panel; Chrome kKeepOffIcon)",
    "sf": "pin.slash",
    "family": "browser.toolbar",
    "source": "chromium",
@@ -693,7 +720,7 @@
   },
   {
    "name": "browser.toolbar.zoom.in",
-   "meaning": "Page zoomed in (Chrome kZoomPlusChromeRefreshOldIcon)",
+   "meaning": "Page zoomed in (Chrome kZoomInIcon)",
    "sf": "plus.magnifyingglass",
    "family": "browser.toolbar.zoom",
    "source": "chromium",
@@ -701,7 +728,7 @@
   },
   {
    "name": "browser.toolbar.zoom.out",
-   "meaning": "Page zoomed out (Chrome kZoomMinusChromeRefreshOldIcon)",
+   "meaning": "Page zoomed out (Chrome kZoomOutIcon)",
    "sf": "minus.magnifyingglass",
    "family": "browser.toolbar.zoom",
    "source": "chromium",
@@ -719,6 +746,20 @@
    "sf": "questionmark.square.dashed",
    "family": "browserprofile",
    "denseStyle": "solid"
+  },
+  {
+   "name": "calendar",
+   "meaning": "Calendar, date",
+   "sf": "calendar",
+   "family": "calendar",
+   "alias": false
+  },
+  {
+   "name": "calendar.clock",
+   "meaning": "Calendar event time",
+   "sf": "calendar.badge.clock",
+   "family": "calendar",
+   "alias": false
   },
   {
    "name": "checkbox.off",
@@ -1010,6 +1051,13 @@
    "family": "filter"
   },
   {
+   "name": "flag",
+   "meaning": "Flag, important",
+   "sf": "flag",
+   "family": "flag",
+   "alias": false
+  },
+  {
    "name": "folder",
    "meaning": "Folder / directory / reveal in Finder.",
    "sf": "folder",
@@ -1019,7 +1067,10 @@
    "name": "git.branch",
    "meaning": "Session is on a git branch.",
    "sf": "questionmark.square.dashed",
-   "family": "git"
+   "family": "git",
+   "overrides": [
+    "arrow.triangle.branch"
+   ]
   },
   {
    "name": "git.issue",
@@ -1093,6 +1144,13 @@
    "meaning": "Ungroup workspaces",
    "sf": "square.stack.3d.up.slash",
    "family": "group"
+  },
+  {
+   "name": "heart",
+   "meaning": "Favorite, health",
+   "sf": "heart",
+   "family": "heart",
+   "alias": false
   },
   {
    "name": "history",
@@ -1461,6 +1519,26 @@
    "denseStyle": "solid"
   },
   {
+   "name": "prompt.save",
+   "meaning": "Save a message as a prompt for the / menu",
+   "sf": "questionmark.square.dashed",
+   "family": "prompt"
+  },
+  {
+   "name": "radio.off",
+   "meaning": "Option not chosen, todo not done (an empty ring)",
+   "sf": "circle",
+   "family": "radio",
+   "alias": false
+  },
+  {
+   "name": "radio.on",
+   "meaning": "Chosen option (filled dot in a ring)",
+   "sf": "largecircle.fill.circle",
+   "family": "radio",
+   "alias": false
+  },
+  {
    "name": "remote.display",
    "meaning": "Remote desktop / a machine's display (Remote View)",
    "sf": "display",
@@ -1695,6 +1773,12 @@
    "family": "space"
   },
   {
+   "name": "sparkles",
+   "meaning": "Sparkles (Chief Activity and other AI actions).",
+   "sf": "sparkles",
+   "family": "sparkles"
+  },
+  {
    "name": "state.changed",
    "meaning": "Changed (debug)",
    "sf": "pencil.circle",
@@ -1809,6 +1893,13 @@
   {
    "name": "status.progress",
    "meaning": "Busy with known progress: ring",
+   "sf": "questionmark.square.dashed",
+   "family": "status",
+   "denseStyle": "solid"
+  },
+  {
+   "name": "status.question",
+   "meaning": "An agent's question waits for your answer (Needs your input)",
    "sf": "questionmark.square.dashed",
    "family": "status",
    "denseStyle": "solid"
@@ -2237,6 +2328,132 @@
    "meaning": "Open in trailing tab",
    "sf": "questionmark.square.dashed",
    "family": "view.tab"
+  },
+  {
+   "name": "weather.cloud.bolt",
+   "meaning": "Thunderstorm",
+   "sf": "cloud.bolt",
+   "family": "weather.cloud",
+   "alias": false
+  },
+  {
+   "name": "weather.cloud.bolt.rain",
+   "meaning": "Thunderstorm with rain",
+   "sf": "cloud.bolt.rain",
+   "family": "weather.cloud.bolt",
+   "alias": false
+  },
+  {
+   "name": "weather.cloud.drizzle",
+   "meaning": "Drizzle",
+   "sf": "cloud.drizzle",
+   "family": "weather.cloud",
+   "alias": false
+  },
+  {
+   "name": "weather.cloud.fog",
+   "meaning": "Fog",
+   "sf": "cloud.fog",
+   "family": "weather.cloud",
+   "alias": false
+  },
+  {
+   "name": "weather.cloud.heavyrain",
+   "meaning": "Heavy rain",
+   "sf": "cloud.heavyrain",
+   "family": "weather.cloud",
+   "alias": false
+  },
+  {
+   "name": "weather.cloud.moon",
+   "meaning": "Partly cloudy (night)",
+   "sf": "cloud.moon",
+   "family": "weather.cloud",
+   "alias": false
+  },
+  {
+   "name": "weather.cloud.rain",
+   "meaning": "Rain",
+   "sf": "cloud.rain",
+   "family": "weather.cloud",
+   "alias": false
+  },
+  {
+   "name": "weather.cloud.sleet",
+   "meaning": "Sleet",
+   "sf": "cloud.sleet",
+   "family": "weather.cloud",
+   "alias": false
+  },
+  {
+   "name": "weather.cloud.snow",
+   "meaning": "Snow",
+   "sf": "cloud.snow",
+   "family": "weather.cloud",
+   "alias": false
+  },
+  {
+   "name": "weather.cloud.sun",
+   "meaning": "Partly cloudy (day)",
+   "sf": "cloud.sun",
+   "family": "weather.cloud",
+   "alias": false
+  },
+  {
+   "name": "weather.humidity",
+   "meaning": "Humidity",
+   "sf": "humidity",
+   "family": "weather",
+   "alias": false
+  },
+  {
+   "name": "weather.moon.stars",
+   "meaning": "Clear night",
+   "sf": "moon.stars",
+   "family": "weather.moon",
+   "alias": false
+  },
+  {
+   "name": "weather.snowflake",
+   "meaning": "Snow, freezing",
+   "sf": "snowflake",
+   "family": "weather",
+   "alias": false
+  },
+  {
+   "name": "weather.sunrise",
+   "meaning": "Sunrise",
+   "sf": "sunrise",
+   "family": "weather",
+   "alias": false
+  },
+  {
+   "name": "weather.sunset",
+   "meaning": "Sunset",
+   "sf": "sunset",
+   "family": "weather",
+   "alias": false
+  },
+  {
+   "name": "weather.thermometer",
+   "meaning": "Temperature",
+   "sf": "thermometer.medium",
+   "family": "weather",
+   "alias": false
+  },
+  {
+   "name": "weather.umbrella",
+   "meaning": "Chance of rain",
+   "sf": "umbrella",
+   "family": "weather",
+   "alias": false
+  },
+  {
+   "name": "weather.wind",
+   "meaning": "Wind",
+   "sf": "wind",
+   "family": "weather",
+   "alias": false
   },
   {
    "name": "window.new",

@@ -29,7 +29,7 @@ fn mux(label: &str) -> Arc<Mux> {
 fn connect(mux: &Arc<Mux>, transport: ClientTransport) -> Conn {
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients.register(transport, writer.clone());
+    let client = mux.control_clients().register(transport, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     Conn { client, writer, outbound, scheduler }
@@ -102,6 +102,7 @@ fn create(mux: &Arc<Mux>, conn: &Conn, name: &str, key: &str) -> String {
 
 #[test]
 fn the_persons_page_websocket_renames_a_chief_but_cannot_plant_or_widen_one() {
+    let _multi = crate::chief_policy::TestMultipleChiefsGuard::enable();
     for page in [None, Some("home-channels")] {
         let mux = mux(page.unwrap_or("nopage"));
         let page_ws = websocket(&mux, page);
@@ -208,6 +209,7 @@ fn the_persons_page_websocket_renames_a_chief_but_cannot_plant_or_widen_one() {
 
 #[test]
 fn a_paired_device_a_bound_agent_and_another_page_are_refused() {
+    let _multi = crate::chief_policy::TestMultipleChiefsGuard::enable();
     let mux = mux("refused");
     let list = v2("chief.profile.list", &params(json!({})), None, None);
     let make = v2(
@@ -220,9 +222,9 @@ fn a_paired_device_a_bound_agent_and_another_page_are_refused() {
     // A paired device: a pairing-store credential, with no page Origin and
     // with a home-channels Origin it sent itself (a native client can).
     let paired = websocket(&mux, None);
-    mux.control_clients.mark_person(paired.client);
+    mux.control_clients().mark_person(paired.client);
     let spoofed = connect(&mux, ClientTransport::WebSocket);
-    mux.control_clients.mark_person(spoofed.client);
+    mux.control_clients().mark_person(spoofed.client);
     set_page(&mux, spoofed.client, "home-channels".to_owned());
     // The daemon's own credential with a page Origin but no page-bound credential.
     let unscoped = connect(&mux, ClientTransport::WebSocket);
@@ -275,6 +277,7 @@ fn a_poisoned_bindings_lock_refuses_the_page() {
 
 #[test]
 fn the_host_page_relay_creates_teaches_widens_and_deletes_only_with_the_persons_gesture() {
+    let _multi = crate::chief_policy::TestMultipleChiefsGuard::enable();
     let mux = mux("gesture");
     let app = connect(&mux, ClientTransport::Unix);
     set_role_for_test(&mux, app.client, "main");
@@ -387,6 +390,7 @@ fn ledger_actors(mux: &Arc<Mux>) -> Vec<String> {
 
 #[test]
 fn a_page_write_is_recorded_as_the_page_and_no_page_field_stands_in_for_the_gesture() {
+    let _multi = crate::chief_policy::TestMultipleChiefsGuard::enable();
     let mux = mux("audit");
     let no_page = websocket(&mux, None);
     let channels = websocket(&mux, Some("home-channels"));
@@ -461,4 +465,46 @@ fn a_page_write_is_recorded_as_the_page_and_no_page_field_stands_in_for_the_gest
         &v2("chief.profile.get", &params(json!({"chief": id})), None, None),
     ));
     assert_eq!(kept["tools"], json!(["chiefs", "spawn", "tell", "workspaces"]), "{kept}");
+}
+
+#[test]
+fn single_chief_policy_disables_create_and_strips_chiefs_tool_by_default() {
+    let _off = crate::chief_policy::TestMultipleChiefsGuard::disable();
+    let mux = mux("single-chief-default");
+    let owner = connect(&mux, ClientTransport::Unix);
+    let refused = send(
+        &mux,
+        &owner,
+        &v2("chief.profile.create", &params(json!({"display_name": "Extra"})), Some("c1"), None),
+    );
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(refused["error"]["details"]["reason"], "multiple_chiefs_disabled", "{refused}");
+
+    let adopted = send(
+        &mux,
+        &owner,
+        &v2(
+            "chief.profile.adopt",
+            &params(json!({"participant_id": "agent_extra"})),
+            Some("a1"),
+            None,
+        ),
+    );
+    assert_eq!(adopted["ok"], false, "{adopted}");
+    assert_eq!(adopted["error"]["details"]["reason"], "multiple_chiefs_disabled", "{adopted}");
+
+    let listed = ok(&send(&mux, &owner, &v2("chief.profile.list", &params(json!({})), None, None)));
+    let chiefs = listed["chiefs"].as_array().unwrap();
+    assert_eq!(chiefs.len(), 1, "{listed}");
+    assert_eq!(chiefs[0]["id"], "agent_mux", "{listed}");
+    let tools = chiefs[0]["tools"].as_array().unwrap();
+    assert!(!tools.iter().any(|t| t == "chiefs"), "chiefs tool must be stripped: {listed}");
+
+    let got = ok(&send(
+        &mux,
+        &owner,
+        &v2("chief.profile.get", &params(json!({"chief": "agent_mux"})), None, None),
+    ));
+    let got_tools = got["tools"].as_array().unwrap();
+    assert!(!got_tools.iter().any(|t| t == "chiefs"), "chiefs tool must be stripped: {got}");
 }

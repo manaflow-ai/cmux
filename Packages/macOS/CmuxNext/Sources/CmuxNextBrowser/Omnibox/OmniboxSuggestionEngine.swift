@@ -74,7 +74,7 @@ public final class OmniboxSuggestionEngine {
     /// pending intent), so an owner that answers late (H3) never shows them again.
     private(set) var pendingDeletes: Set<String> = []
 
-    public init(resolver: OmniboxResolver = OmniboxResolver(), providers: [any BrowserSuggestionProvider] = [], maxResults: Int = 8,
+    public init(resolver: OmniboxResolver = OmniboxResolver(), providers: [any BrowserSuggestionProvider] = [], maxResults: Int = 6,
                 history: (any OmniboxHistorySource)? = nil) {
         self.resolver = resolver
         self.providers = providers
@@ -149,6 +149,8 @@ public final class OmniboxSuggestionEngine {
             ? self.remote : nil
         let engine = resolver.searchEngine, hidden = pendingDeletes
         let probe = IntranetHostProbe.candidate(text) == nil ? nil : intranetProbe
+        // The words the rows answer: a forced search's query without its `?`.
+        let input = if case .search(let words, _)? = resolver.destination(for: text) { words } else { text }
         let intranetHosts = resolver.intranetHosts
         let task = Task {
             guard var rows = await local.run(query) else { return continuation.finish() }
@@ -162,7 +164,7 @@ public final class OmniboxSuggestionEngine {
                 rows = OmniboxPhaseA.merging(rows, extra, maxRows: maxRows)
             }
             guard !Task.isCancelled, request.gate.isCurrent(request.generation) else { return continuation.finish() }
-            continuation.yield(.local(rows))
+            continuation.yield(.local(OmniboxEmphasis.stamped(rows, input: input)))
             // A bare word: ask DNS (bounded by the probe's timeout); when the
             // answer changes what the word is, the rows lead with the new answer.
             if let probe {
@@ -174,13 +176,13 @@ public final class OmniboxSuggestionEngine {
                     }
                     if !hidden.isEmpty { fresh.removeAll { $0.kind == .history && hidden.contains(BrowserHistoryRanker.dedupeKey(for: $0.url)) } }
                     rows = extra.isEmpty ? fresh : OmniboxPhaseA.merging(fresh, extra, maxRows: maxRows)
-                    continuation.yield(.local(rows))
+                    continuation.yield(.local(OmniboxEmphasis.stamped(rows, input: input)))
                 }
             }
             let answer = rows.first { $0.kind == .answer }?.content
             if let remote, let more = await Self.remoteRows(text, engine: engine, remote: remote, answer: answer),
                !Task.isCancelled, request.gate.isCurrent(request.generation) {
-                continuation.yield(.more(more, capacity: maxRows))
+                continuation.yield(.more(OmniboxEmphasis.stamped(more, input: input), capacity: maxRows))
             }
             continuation.finish()
         }
@@ -220,6 +222,7 @@ public final class OmniboxSuggestionEngine {
         maxResults = configuration.maxRows
         sources = OmniboxSource.defaultOrder + (configuration.calculator ? [.calculator] : [])
         if display.showsFullURLs != configuration.showFullURLs { display.showsFullURLs = configuration.showFullURLs }
+        if display.quietIcons != configuration.quietIcons { display.quietIcons = configuration.quietIcons }
     }
 
     /// Enter loaded typed text as `url`.

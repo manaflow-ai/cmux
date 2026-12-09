@@ -168,9 +168,17 @@ export function codeViewUnsafeCSS(): string {
       cursor: text;
     }
     /* The page's selection (desktop.css), which does not reach into this shadow root: the fill fit
-       to the surface under it (ui/adaptiveSelection.ts), else the Ghostty config's color. */
+       to the surface under it (ui/adaptiveSelection.ts), else the Ghostty config's color; opaque
+       while annotations show (below). */
     ::selection {
-      background-color: var(--cmux-selection-fill, var(--cmux-text-selection, Highlight));
+      background-color: var(--cv-diff-selection-solid, var(--cmux-selection-fill, var(--cmux-text-selection, Highlight)));
+    }
+    /* An annotation's words while its editor is open (annotations/AnnotationOverlay.tsx): the
+       page's ::highlight rule does not reach into this shadow root. It and the selection above are
+       opaque while annotations show (diff-viewer/solidAnnotationFills.ts), so a changed word's own
+       tint never shows under them as a second, stronger fill. */
+    ::highlight(cmux-response-annotation) {
+      background-color: var(--cv-diff-annotation-solid, var(--cv-annotation-highlight));
     }
     /* A line listener (Cmd-click opens the file, openFile.ts) makes Pierre show a pointer on
        every line; the text cursor stays, since a plain click selects text. */
@@ -191,6 +199,7 @@ export function codeViewUnsafeCSS(): string {
       display: flex;
       align-items: stretch;
       background-color: var(--cmux-diff-header-bg, var(--cmux-diff-solid-bg));
+      /* one-material-allow: the diff viewer's own film under its sticky file header (--cmux-diff-glass-filter, set by the see-through diff theme), not a floating surface */
       -webkit-backdrop-filter: var(--cmux-diff-glass-filter, none);
       backdrop-filter: var(--cmux-diff-glass-filter, none);
       border-bottom: 1px solid var(--cmux-diff-border);
@@ -356,6 +365,7 @@ export function fileTreeUnsafeCSS(): string {
     }
     [data-file-tree-sticky-overlay-content] {
       background-color: var(--cmux-diff-files-sticky-bg, var(--cmux-diff-files-bg, var(--cmux-diff-solid-bg))) !important;
+      /* one-material-allow: the file tree's sticky rows under the diff viewer's own film, not a floating surface */
       -webkit-backdrop-filter: var(--cmux-diff-glass-filter, none);
       backdrop-filter: var(--cmux-diff-glass-filter, none);
       box-shadow: 0 1px 0 var(--trees-border-color);

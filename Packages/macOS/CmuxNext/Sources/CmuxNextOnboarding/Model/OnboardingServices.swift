@@ -17,8 +17,13 @@ public protocol OnboardingServices: AnyObject {
     /// the Mac's password (LocalAuthentication). False when the person
     /// cancels or fails; nothing is read then.
     func authorizePasswordRead(reason: String) async -> Bool
-    /// Opens a URL with the system (System Settings panes).
+    /// Opens a URL with the system (System Settings panes), in front.
     func openExternal(_ url: URL)
+    /// Sign in to cmux (the onboarding Cloud screens): cmux.com's sign-in page in the browser.
+    func signInToCmux()
+    /// A cmux NEXT plan's checkout (`next_plus`, `next_pro`, `next_max`), or with nil the billing page,
+    /// on cmux.com in the browser (the Pricing Wall and the Cloud screens).
+    func openBilling(plan: String?)
     /// Import from Another Browser… (cx-d0d.65): the browser's export steps,
     /// then the files it exported, into `profile` (nil: the default profile).
     /// Reads no browser's own data, so it works where detection finds nothing.
@@ -50,22 +55,23 @@ public protocol OnboardingServices: AnyObject {
     /// The installed agent CLIs and their sign-ins, or nil when this app has no acpmux.
     var agentSignIns: (any AgentSignInSource)? { get }
 
-    // cmux Tools
-    /// The `agents.cmuxMcp` answer and `cmux setup mcp`'s report, or nil when this app has no bundled CLI.
-    var agentTools: (any AgentToolsSource)? { get }
-
     // Make cmux Yours
     /// The first run's choices (how the person works, density, background), or nil when this app has no settings owner.
     var firstRunChoices: (any FirstRunChoicesSource)? { get }
+    /// Make cmux Yours' split: this install's bundle and its walk records, or nil when this app logs none
+    /// (default: this Mac's log file, `IntroWalkSplitLog.defaultFile`).
+    var introWalkSplit: (any IntroWalkSplitSource)? { get }
 }
 
 public extension OnboardingServices {
     var computerUsePermissions: (any ComputerUsePermissionSource)? { nil }
     var agentSignIns: (any AgentSignInSource)? { nil }
-    var agentTools: (any AgentToolsSource)? { nil }
     var firstRunChoices: (any FirstRunChoicesSource)? { nil }
+    var introWalkSplit: (any IntroWalkSplitSource)? { IntroWalkSplitLog() }
     func canImportPasswords() async -> Bool { false }
     func importFromFiles(into profile: String?) {}
+    func signInToCmux() {}
+    func openBilling(plan: String?) {}
     func browsersAwaitingAccess() async -> [ImportBrowser] { [] }
     func requestFolderAccess(for browser: ImportBrowser) async -> Bool { false }
     func accessFolder(for browser: ImportBrowser) -> URL? { nil }

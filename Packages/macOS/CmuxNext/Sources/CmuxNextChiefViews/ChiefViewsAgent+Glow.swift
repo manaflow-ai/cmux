@@ -21,10 +21,7 @@ extension BackdropAgentGlow.Agent {
     @MainActor
     public static func current(workspaces: [(WorkspaceModel, DaemonService)], machineName: (DaemonService) -> String?,
                                localMachine: String, lanes: AgentLaneStore = .shared) -> [Self] {
-        let lane = { (session: String, level: BackdropAgentGlow.Level) in
-            Self(machine: lanes.links(session)?.peer ?? localMachine, level: level)
-        }
-        var agents = lanes.waitingSessions.map { lane($0, .needsYou) } + lanes.workingSessions.map { lane($0, .working) }
+        var agents = Self.lanes(localMachine: localMachine, lanes: lanes)
         for (workspace, daemon) in workspaces {
             let machine = machineName(daemon) ?? daemon.machineID
             for tab in workspace.screens.flatMap(\.panes).flatMap(\.tabs) {
@@ -38,6 +35,17 @@ extension BackdropAgentGlow.Agent {
             }
         }
         return agents
+    }
+
+    /// The lanes that work or wait, each on its machine: ``AgentLaneStore/waitingSessions`` and
+    /// ``AgentLaneStore/workingSessions`` (written only when a session starts or stops either) and each one's
+    /// ``AgentLaneStore/links(_:)``. The work grows with the agents at work, never with the session's tabs.
+    @MainActor
+    static func lanes(localMachine: String, lanes: AgentLaneStore) -> [Self] {
+        let lane = { (session: String, level: BackdropAgentGlow.Level) in
+            Self(machine: lanes.links(session)?.peer ?? localMachine, level: level)
+        }
+        return lanes.waitingSessions.map { lane($0, .needsYou) } + lanes.workingSessions.map { lane($0, .working) }
     }
 }
 
@@ -54,24 +62,27 @@ nonisolated final class AgentGlowReader: Sendable {
 extension ChiefViewsHost {
     /// This host with the window backdrops' glow (``BackdropAgentGlow``) following its machines, for
     /// as long as the host is kept. Off, the stream reads the switch and nothing else; on, it reads
-    /// the agents' states (``BackdropAgentGlow/Agent/current(workspaces:machineName:localMachine:lanes:)``)
-    /// and writes ``DesignSettings/agentGlow`` only when the glow changes.
+    /// the lanes that work or wait and the terminal agents' machines and levels (``AgentGlowTerminals``, kept
+    /// from one workspace's change at a time) and writes ``DesignSettings/agentGlow`` only when the glow changes.
     ///
     /// - Parameter localMachine: this Mac's name (its daemon's), the machine of its own chats.
     @MainActor
     public func followingAgentGlow(localMachine: @escaping @MainActor () -> String?, _ design: DesignSettings = .shared,
-                                   theme: ThemeStore = ThemeScope.app.store) -> Self {
-        let (workspaces, machineName) = (workspaces, machineName)
+                                   theme: ThemeStore = ThemeScope.app.store, lanes: AgentLaneStore = .shared) -> Self {
         var host = self
+        let terminals = AgentGlowTerminals(enabled: { design.agentGlowEnabled }, workspaces: workspaces, machineName: machineName)
+        terminals.start()
         host.agentGlow = AgentGlowReader(Task {
             for await glow in ObservationStream({ () -> BackdropAgentGlow in
                 guard design.agentGlowEnabled else { return .calm }
-                let agents = BackdropAgentGlow.Agent.current(workspaces: workspaces(), machineName: machineName,
-                                                             localMachine: localMachine() ?? "")
+                let agents = BackdropAgentGlow.Agent.lanes(localMachine: localMachine() ?? "", lanes: lanes) + terminals.agents
                 return BackdropAgentGlow(agents: agents) { MachineColor(name: $0).rgb(tokens: theme.tokens, overrides: theme.machineColors) }
             }) where design.agentGlow != glow {
                 design.agentGlow = glow
             }
+            // The host was released (its reader cancels this task): the terminals' feed, which holds its own tasks
+            // until it is stopped, stops with it.
+            terminals.stop()
         })
         return host
     }

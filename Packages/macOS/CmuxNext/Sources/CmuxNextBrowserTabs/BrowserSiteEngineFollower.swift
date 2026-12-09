@@ -6,7 +6,7 @@ public import Foundation
 /// `browser.siteEngines` rule says so (``BrowserSiteEngineNavigation``,
 /// https://github.com/manaflow-ai/cmux/issues/45018). The host supplies the rules, what it knows
 /// of a page's tab, and the reopen; this owns the per-page memory (the last committed page, a
-/// typed address, a kept `window.opener`).
+/// typed address, a kept `window.opener`, the sign-ins under way).
 ///
 /// A check runs on its own turn after the commit, never inside the observed read that reported it,
 /// and once per committed address. A page whose tab is not a pane's tab yet (a stand-in waiting for
@@ -33,9 +33,11 @@ public final class BrowserSiteEngineFollower {
         var keepsOpener = false
         /// A move that waited for the page's tab (a stand-in).
         var pending: URL?
+        var signIns = BrowserSignInLegs()
     }
 
     private let rules: @MainActor () -> BrowserSiteEngines
+    private let mode: @MainActor () -> BrowserDRMFallback
     private let tab: @MainActor (any BrowserTab) -> Tab?
     private let reopen: @MainActor (any BrowserTab, URL, _ background: Bool) -> Void
     private let memories = NSMapTable<AnyObject, Memory>.weakToStrongObjects()
@@ -43,11 +45,16 @@ public final class BrowserSiteEngineFollower {
     /// - Parameters:
     ///   - rules: The live `browser.siteEngines`.
     ///   - tab: The page's tab, nil while it has none.
-    ///   - reopen: Opens the address in a WebKit tab after the page's tab (behind it when
-    ///     `background`) and closes the Chromium tab.
-    public init(rules: @escaping @MainActor () -> BrowserSiteEngines, tab: @escaping @MainActor (any BrowserTab) -> Tab?,
+    ///   - mode: The live DRM fallback mode (the `browser.drmFallback` variant), read at each commit:
+    ///     `off` moves only a tab's first or typed page; the others also a page reached from another site
+    ///     (``BrowserDRMFallback/movesOnArrival``).
+    ///   - reopen: Moves the page's tab to WebKit at the address (in place, or a WebKit tab after it,
+    ///     behind it when `background`, as the host decides).
+    public init(rules: @escaping @MainActor () -> BrowserSiteEngines, mode: @escaping @MainActor () -> BrowserDRMFallback,
+                tab: @escaping @MainActor (any BrowserTab) -> Tab?,
                 reopen: @escaping @MainActor (any BrowserTab, URL, _ background: Bool) -> Void) {
         self.rules = rules
+        self.mode = mode
         self.tab = tab
         self.reopen = reopen
     }
@@ -62,7 +69,7 @@ public final class BrowserSiteEngineFollower {
         }
         let known = remembered(page)
         if let pending = known.pending {
-            check(pending, page: page, fresh: true)
+            check(pending, page: page, from: nil, signInLeg: false)
         } else if known.last == nil, page.state.phase == .committed || page.state.phase == .finished, let url = page.state.url {
             committed(url, page: page)
         }
@@ -81,17 +88,21 @@ public final class BrowserSiteEngineFollower {
         known.last = url
         let fresh = known.typed || !Self.isWeb(previous)
         known.typed = false
-        check(url, page: page, fresh: fresh)
+        let signInLeg = known.signIns.commit(url, after: previous)
+        check(url, page: page, from: fresh ? nil : previous, signInLeg: signInLeg)
     }
 
-    private func check(_ url: URL, page: any BrowserTab, fresh: Bool) {
+    /// `from`: the page the tab came from, nil when it arrived fresh (its first web page, a typed address).
+    private func check(_ url: URL, page: any BrowserTab, from: URL?, signInLeg: Bool) {
         // task-owner: one check after the observed read that reported the commit (a reopen makes tabs).
         Task { [weak self, weak page] in
             guard let self, let page else { return }
             let known = remembered(page)
             known.pending = nil
-            var move = BrowserSiteEngineNavigation(siteEngine: rules().engine(for: url), engineIsChromium: page.engineKind == .cef,
-                                                   arrivedFresh: fresh, keepsOpener: known.keepsOpener, enginePinned: false,
+            let engines = rules()
+            var move = BrowserSiteEngineNavigation(siteEngine: engines.engine(for: url), engineIsChromium: page.engineKind == .cef,
+                                                   enteredSite: from.map { mode().movesOnArrival && engines.engine(for: $0) != .webkit } ?? true,
+                                                   signInLeg: signInLeg, keepsOpener: known.keepsOpener, enginePinned: false,
                                                    alreadyReopened: false, agentDriven: page.isAgentDriven)
             guard move.reopensInWebKit, page.state.url == url else { return }
             guard let found = tab(page) else { known.pending = url; return }

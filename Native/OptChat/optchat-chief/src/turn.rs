@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
+use cmux_chief::acp::AcpmuxEvent;
+use optchat_core::Kind;
 use optchat_host::{NewMessage, OptChat};
 use serde_json::Value;
 
@@ -54,6 +56,12 @@ pub struct Interrupt {
     /// A person's message joined the running wake run: its cost limit no
     /// longer applies (`Budget`).
     budget_lifted: AtomicBool,
+    /// A tool call of the running turn has started and has no result yet
+    /// (the runner's fold, after each fetch). A person's steer that Claude
+    /// Code has not read by the deadline waits while this holds: Claude Code
+    /// reads it when the call ends, and cutting the turn would kill the call
+    /// (issue 74440: a `gh issue create` cut mid-run filed a duplicate).
+    tool_running: AtomicBool,
     /// The running acpmux turn's signals, woken on a request.
     wake: Mutex<Option<Sender<TurnSignal>>>,
     /// Wakes [`Interrupt::wait`] on a request.
@@ -124,8 +132,25 @@ impl Interrupt {
         self.signal();
     }
 
-    /// Whether a cancel this interrupt caused leaves a session the next turn
-    /// may take.
+    /// `request`, but the session may serve the next turn, and a running
+    /// tool call finishes first: a person's newer message that cannot reach
+    /// the turn. The runner cancels once no tool call runs (as for the
+    /// owner's `chief.stop`), so the message never kills in-flight work.
+    pub fn request_resumable(&self) {
+        self.keeps_session.store(true, Ordering::SeqCst);
+        self.signal();
+    }
+
+    /// The runner's fold says whether a tool call runs now.
+    pub fn set_tool_running(&self, running: bool) {
+        self.tool_running.store(running, Ordering::SeqCst);
+    }
+
+    /// Whether the running turn has a tool call without a result.
+    pub fn tool_running(&self) -> bool {
+        self.tool_running.load(Ordering::SeqCst)
+    }
+
     /// The turn's running work moved to the background (`steer.rs`).
     pub fn set_moved_work(&self) {
         self.moved_work.store(true, Ordering::SeqCst);
@@ -221,7 +246,7 @@ fn acpmux_forced_end(answer: &Value) -> bool {
 }
 
 /// Everything a turn needs, decided by the brain.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct TurnStart {
     /// The reply's idempotency key: `turn:optchat:<first new message id>`.
     pub key: String,
@@ -257,6 +282,11 @@ pub struct TurnStart {
     /// (`engine::permission_mode`, cmux#37392; Manual runs under `ask`);
     /// None (a turn that carries another person's text): the session's own.
     pub permission_mode: Option<String>,
+    /// Shared endpoint health, so a refused primary start contributes to the
+    /// gateway-wide threshold rather than only this turn's retry loop.
+    pub gateway: Option<std::sync::Arc<crate::gateway::GatewayHealth>>,
+    /// A gateway outage may run this turn on the direct Messages API engine.
+    pub engine_override: Option<crate::brain::Engine>,
 }
 
 /// A turn's cost limit and the rates that price its tokens as they come.
@@ -515,6 +545,7 @@ pub fn is_transient_session_failure(error: &str) -> bool {
 fn new_session_with_retry(
     agents: &dyn AgentPort,
     spec: &SessionSpec,
+    gateway: Option<&crate::gateway::GatewayHealth>,
     interrupt: &Interrupt,
     deadline: Option<Instant>,
     keep_waiting: &mut dyn FnMut(Duration) -> bool,
@@ -535,6 +566,10 @@ fn new_session_with_retry(
         {
             return Err(error);
         }
+        let wait = gateway.map_or(wait, |gateway| {
+            gateway.record_refusal(&spec.name, &error);
+            gateway.retry_wait().max(wait)
+        });
         note(&error, wait);
         // A bounded wait that a stop request ends early (never a poll).
         if interrupt.wait(wait) {
@@ -689,6 +724,7 @@ pub fn run_with_drafts(
             let created = new_session_with_retry(
                 agents,
                 &spec,
+                start.gateway.as_deref(),
                 interrupt,
                 deadline,
                 &mut keep_waiting,
@@ -727,8 +763,22 @@ pub fn run_with_drafts(
             }
         }
     };
-    // A kept session's earlier turns are in the log already.
-    let after = reused.map_or(0, |r| r.kept.after);
+    if spec.harness.starts_with("claude")
+        && start
+            .gateway
+            .as_ref()
+            .is_some_and(|gateway| matches!(gateway.route(), crate::gateway::GatewayRoute::Primary))
+        && let Some(gateway) = &start.gateway
+    {
+        gateway.mark_healthy();
+    }
+    // A kept session's earlier turns are in the log already. What it did
+    // since, outside any turn (an agent's report acpmux prompted it with),
+    // is logged now and is never this turn's reply (issue 74440).
+    let after = match reused {
+        Some(r) => fold_between_turns(agents, chat, &session, r.kept.after, &start.key, log),
+        None => 0,
+    };
     let mut fold = TurnFold::after(after);
     // acpmux resolves a name that is also a family through its preference
     // list: the session's own harness is what answers.
@@ -882,6 +932,9 @@ pub fn run_with_drafts(
         for event in agents.events(&session, fold.seq())? {
             entries.extend(fold.apply(&event));
         }
+        // The brain reads it when a person's steer is past its deadline: a
+        // running call is never cut for a message (`brain/steer.rs`).
+        interrupt.set_tool_running(fold.tool_running());
         crate::trace::tools(trace, &scope, fold.take_tool_traces());
         if fold.seq() != before {
             // The entries and the position they reach, in one transaction.
@@ -1346,6 +1399,88 @@ fn append_folded(
     }
 }
 
+/// Logs what a kept turn session did after its turn's last folded event
+/// `after` and before the next turn's prompt; the seq the next turn folds
+/// after. acpmux prompts a session with a message for it while no Chief turn
+/// runs (a `cmux agents chat` child's report goes back to the turn session
+/// that started it), and Claude Code answers there; before, the next turn
+/// folded those events as its own, posted that stale answer as its reply to
+/// an unrelated message, and ended on the stale `turn_end` (issue 74440).
+/// The answer was never posted, so it is logged as a note, not as `talk`;
+/// its tool calls ran and are logged as such (section 7).
+fn fold_between_turns(
+    agents: &dyn AgentPort,
+    chat: &OptChat,
+    session: &str,
+    after: u64,
+    key: &str,
+    log: &dyn Fn(&str),
+) -> u64 {
+    let events = match agents.events(session, after) {
+        Ok(events) => events,
+        Err(e) => {
+            log(&format!(
+                "turn {key}: reading the kept session's events since its last turn: {e}"
+            ));
+            return after;
+        }
+    };
+    let Some(last) = events.iter().map(|e| e.seq).max().filter(|s| *s > after) else {
+        return after;
+    };
+    let entries = between_turn_entries(&events, after);
+    log(&format!(
+        "turn {key}: the kept session {session} ran outside a turn (events {}..={last}); logged, not posted",
+        after + 1
+    ));
+    append_folded(chat, Some(session), &entries, last, log);
+    last
+}
+
+/// The log entries of a kept session's events after `after` that no turn
+/// prompted: each prompt as a note naming where it came from, each answer
+/// as a note saying it was not posted, tool calls and results as they are.
+pub fn between_turn_entries(events: &[AcpmuxEvent], after: u64) -> Vec<Entry> {
+    let mut out = Vec::new();
+    let mut fold = TurnFold::after(after);
+    let push = |out: &mut Vec<Entry>, entries: Vec<Entry>| {
+        for e in entries {
+            out.push(match e.kind {
+                Kind::Talk => Entry {
+                    kind: Kind::Note,
+                    text: format!(
+                        "[between turns] The turn session answered this outside a turn; it was not posted: {}",
+                        e.text
+                    ),
+                },
+                _ => e,
+            });
+        }
+    };
+    for event in events.iter().filter(|e| e.seq > after) {
+        if event.dir == "mux" && event.kind == "user_message" {
+            let entries = fold.finish(None);
+            push(&mut out, entries);
+            fold = TurnFold::after(event.seq);
+            let text = crate::agent_chat::prompt_text(&event.msg);
+            if !text.is_empty() {
+                out.push(Entry {
+                    kind: Kind::Note,
+                    text: format!(
+                        "[between turns] The turn session got this outside a turn: {text}"
+                    ),
+                });
+            }
+            continue;
+        }
+        let entries = fold.apply(event);
+        push(&mut out, entries);
+    }
+    let entries = fold.finish(None);
+    push(&mut out, entries);
+    out
+}
+
 /// Folds the rest of an orphaned turn into the log, then removes its
 /// session. Err leaves the orphan for the next connect. It resumes after
 /// the later of the orphan's saved position and the stored fold position.
@@ -1387,25 +1522,17 @@ pub const CAPACITY_MAX_WAIT: Duration = Duration::from_secs(2 * 60 * 60);
 /// (503) and the API's overload (529), at their "retry after Ns", else
 /// [`CAPACITY_DEFAULT_WAIT`]. None for any other error.
 pub fn capacity_retry_after(error: &str) -> Option<Duration> {
-    let lower = error.to_ascii_lowercase();
-    // An overload without a retry-after stays the turn's error (the shared
-    // corpus, cmux-chief-corpus/1, pins "(turn failed: ...)" for it).
-    let capacity = lower.contains("no non-exhausted")
-        || ((lower.contains("overloaded")
-            || lower.contains("api error: 529")
-            || lower.contains("api error: 503"))
-            && lower.contains("retry after"));
-    if !capacity {
+    // What the error says is read once for acpmux, the compactor and this turn
+    // (cmux_upstream_error; ask-616b73f6bc): "HTTP 529 ...; retry-after: 30" waits here as
+    // it does there. An overload without a retry-after stays the turn's error (the shared
+    // corpus, cmux-chief-corpus/1, pins "(turn failed: ...)" for it); the subrouter's
+    // exhausted pool waits even unnamed.
+    let wait = cmux_upstream_error::retry_after(error);
+    let exhausted = error.to_ascii_lowercase().contains("no non-exhausted");
+    if !(exhausted || cmux_upstream_error::is_capacity(error) && wait.is_some()) {
         return None;
     }
-    let seconds = lower.find("retry after ").and_then(|at| {
-        let digits: String = lower[at + 12..]
-            .chars()
-            .take_while(char::is_ascii_digit)
-            .collect();
-        digits.parse::<u64>().ok()
-    });
-    Some(seconds.map_or(CAPACITY_DEFAULT_WAIT, Duration::from_secs))
+    Some(wait.unwrap_or(CAPACITY_DEFAULT_WAIT))
 }
 
 /// Runs `outcome`'s turn again while its route refuses it for want of

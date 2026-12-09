@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextLaunchImages
 import CmuxNextLayout
 import CmuxNextSidebar
 import CmuxNextControl
@@ -52,6 +53,12 @@ final class WindowRecordSaver {
         snapshot: { [weak self] images, socketPath in
             self?.host?.launchRecordSnapshot(images: images, socketPath: socketPath) ?? LaunchRecordSnapshot()
         })
+    private(set) lazy var launchImages = WindowLaunchImages(windows: { [weak self] in self?.owner?.launchImageWindows ?? [] }, // stage 0's frames
+        isTerminating: { [weak self] in self?.owner?.isTerminating ?? true }, work: work,
+        image: { [weak self] window in guard let services = self?.host else { return nil }; return try? await AppWindowImage(services: services).capture(window, overlays: false) }, record: launchRecord, bundleID: host?.environment.launch.bundleID)
+    /// Every window's layout, for the next launch to draw already placed.
+    private(set) lazy var layoutCache = LayoutCacheWriter(bundleID: host?.environment.launch.bundleID, work: work,
+        restored: { [weak self] in self?.host?.windows.restored ?? false }, snapshot: { [weak self] in self?.host?.layoutCacheJSON() })
     private var selectedTabsCache: [String: TabSelectionRecord] = [:]
     /// Panes whose remembered tab a record build read on the main thread (`SpaceSwitchRecordSaveTests`).
     var paneReads: Int { selectedTabsCache.values.reduce(0) { $0 + $1.paneReads } }
@@ -67,14 +74,16 @@ final class WindowRecordSaver {
     func stateDidChange(_ state: WindowState) {
         guard let manager = owner else { return }
         guard manager.restored, !manager.isTerminating else { return }
+        layoutCache.note()
         requestSave()
     }
 
     /// A frame change: save once it has settled for 500 ms.
-    func geometryDidChange(_ state: WindowState) {
+    func geometryDidChange(_ state: WindowState, moved: Bool = true) {
         guard let manager = owner else { return }
+        if moved, !manager.restored, state.id == manager.launchWindowID { manager.launchFrameGuard.noteGeometryChanged() }
         guard manager.restored, !manager.isTerminating else { return }
-        geometryTimer.schedule(after: .milliseconds(500)) { @MainActor [weak self] in self?.requestSave() }
+        layoutCache.note(); geometryTimer.schedule(after: .milliseconds(500)) { @MainActor [weak self] in self?.requestSave() }
     }
 
     func scheduleSave() {
@@ -116,7 +125,7 @@ final class WindowRecordSaver {
     }
 
     private func requestSave() {
-        launchRecord.schedule()
+        launchRecord.schedule(); launchImages.windowsChanged()
         saves.requested = true
         if let ticket = services?.daemon.openTicket() { saves.tickets.append(ticket) }
         scheduleDrain()
@@ -173,6 +182,7 @@ final class WindowRecordSaver {
         DebugPaneFocus.noteMainWork("record_saves")
         manager.captureGeometry()
         let records = currentRecords()
+        let instances = manager.spaceInstances.bySpace
         // The front open window's place, kept once its record is pruned (`WindowStateDocument.lastFrame`).
         let front = records.filter { !$0.isClosed && $0.frame != nil }.min { $0.order < $1.order }
         // Keys on every machine, plus those whose machine has not loaded yet
@@ -182,14 +192,14 @@ final class WindowRecordSaver {
         do {
             try await windowState.update { document in
                 document.windows = records
+                document.spaceInstances = instances
                 document.prune(liveWorkspaces: live)
                 if let front {
                     document.lastFrame = front.frame
                     document.lastDisplay = front.display
                 }
             }
-            await mirror(records)
-            return nil
+            return await mirror(records) // a record the daemon refused fails the save (`WindowRecordMirror`)
         } catch {
             services.daemon.logger.error("window state save failed: \(String(describing: error), privacy: .public)")
             return error
@@ -197,12 +207,13 @@ final class WindowRecordSaver {
     }
 
     /// Mirrors the windows into the daemon's window records (`WindowRecordMirror`).
-    private func mirror(_ records: [WindowRecord]) async {
-        guard let services else { return }
+    private func mirror(_ records: [WindowRecord]) async -> (any Error)? {
+        guard let services else { return nil }
         let daemon = services.daemon
         guard daemon.supports(DaemonCapability.windowRecords.rawValue), let connection = daemon.connection,
-              let install = try? await services.cloud.installID() else { return }
-        await recordMirror.sync(records, installID: install, client: connection.state) { message in
+              let install = try? await services.cloud.installID() else { return nil }
+        let patches = daemon.supports(DaemonCapability.windowRecordPatch.rawValue)
+        return await recordMirror.sync(records, installID: install, client: connection.state, patches: patches) { message in
             daemon.logger.error("\(message, privacy: .public)")
         }
     }
@@ -259,38 +270,38 @@ extension AppServices {
         get async { await daemon.connection?.endpoint?.socketPath }
     }
 
+    private func orderedNormalControllers() -> [WindowController] {
+        let recency = Dictionary(windows.registry.value.recency.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+        return windows.controllers.filter { !windows.isIncognito(window: $0.state.id) }.sorted { (recency[$0.state.id] ?? recency.count) < (recency[$1.state.id] ?? recency.count) }
+    }
+
     func launchRecordSnapshot(images: [String: LaunchRecordImage], socketPath: String) -> LaunchRecordSnapshot {
-        let manager = windows
-        let front = manager.active
-        let controllers = manager.controllers.filter { !manager.isIncognito(window: $0.state.id) }
-        let ordered = controllers.filter { $0 === front } + controllers.filter { $0 !== front }
-        let shown = Set(ordered.flatMap { $0.mountedContents.filter { !$0.isParked }.map { $0.workspace.id } })
-        var seen = Set<String>()
-        let sidebars = ordered.flatMap { controller in
-            let model = controller.sidebar.model
-            let sidebar = SidebarSnapshot(sections: model.sections, profiles: model.profiles, activeProfileID: model.activeProfileID)
-            return sidebar.sections.flatMap(\.nodes).flatMap { $0.workspace.map { [$0] } ?? $0.group?.workspaces ?? [] }
-        }.filter { !shown.contains($0.id) && seen.insert($0.id).inserted }
-            .map { LaunchRecordSidebarSnapshot(id: $0.id, title: $0.title, iconKey: $0.icon ?? "") }
+        let ordered = orderedNormalControllers()
+        // The windows only, no row of any sidebar: the record's size follows the windows on screen (`LaunchRecordSnapshot`).
         let windows = ordered.compactMap { controller -> LaunchRecordWindowSnapshot? in
             guard let window = controller.window else { return nil }
-            let image = images[controller.state.id]
-            let color = controller.themeScope.tokens.surfaceBackground
-            let rgba = (Self.launchRecordByte(color.red), Self.launchRecordByte(color.green), Self.launchRecordByte(color.blue), Self.launchRecordByte(color.alpha))
             let tabs = controller.mountedContents.filter { !$0.isParked }.flatMap { content in
                 content.panes.values.filter { !$0.view.isHiddenOrHasHiddenAncestor }.compactMap { $0.stripModel.selectedID?.rawValue }
             }
-            let display = (window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
-            return LaunchRecordWindowSnapshot(id: controller.state.id, frame: window.frame, displayID: display,
-                backgroundRGBA: rgba, barRGBA: rgba, imageKey: image?.key ?? "",
-                imagePixelSize: (image?.pixelWidth ?? 0, image?.pixelHeight ?? 0),
-                workspaceID: controller.state.workspaceID ?? "", tabIDs: tabs)
+            return WindowLaunchImages.snapshot(id: controller.state.id, window: window, background: controller.themeScope.tokens.surfaceBackground,
+                image: images[controller.state.id], workspaceID: controller.state.workspaceID ?? "", tabIDs: tabs)
         }
-        return LaunchRecordSnapshot(windows: windows, sidebarRows: sidebars, sessionSocketPath: socketPath)
+        return LaunchRecordSnapshot(windows: windows, sessionSocketPath: socketPath)
     }
 
-    private static func launchRecordByte(_ component: Double) -> UInt8 {
-        let rounded = (min(1, max(0, component)) * 255).rounded()
-        return UInt8(exactly: rounded) ?? 0
+    /// The layout cache for every window but incognito ones, front first (LayoutCacheWriter): gathered on main, encoded off it.
+    /// TODO: each pane's kind, scroll, terminal grid and chat anchor; the sidebar's scroll; pictures.
+    func layoutCacheJSON() -> (@Sendable () -> String?)? {
+        let layouts = orderedNormalControllers().compactMap { controller -> LayoutCacheWindow? in
+            guard let window = controller.window else { return nil }
+            let color = controller.themeScope.tokens.surfaceBackground, content = controller.content
+            let panes = content?.layoutModel.layoutCacheNode { id in
+                content?.panes[id].flatMap { LayoutCacheWindow.contentFrame(of: $0.view, in: window) }
+            }
+            return .gather(window, id: controller.state.id, surface: [color.red, color.green, color.blue, color.alpha],
+                           sidebarWidth: controller.state.sidebarWidth ?? Double(controller.sidebar.model.width),
+                           sidebarCollapsed: controller.sidebar.model.isHidden, workspaceId: controller.state.workspaceID ?? "", panes: panes)
+        }
+        let document = LayoutCacheDocument.current(layouts); return { LayoutCacheFFI.json(document) }
     }
 }

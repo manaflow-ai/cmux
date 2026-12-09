@@ -6,6 +6,7 @@
 //! the old one (user requirement 2026-10-02).
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 struct Wire {
     mux: Arc<Mux>,
@@ -233,6 +234,104 @@ fn a_column_move_takes_the_callers_pane_id() {
     assert_eq!(refused["ok"], false, "{refused}");
     assert!(refused["error"].to_string().contains("pane_id_exists"), "{refused}");
     assert_eq!(wire.tabs(alone), vec![lone]);
+}
+
+/// `move-tab-to-split` `pane_id` (`tab-split-client-pane-v1`): Move Tab to New Split shows its
+/// pane before the reply, so the daemon's new pane carries the id the app minted for its
+/// provisional one; a malformed or used id is refused and the tab stays where it was.
+#[test]
+fn a_split_move_takes_the_callers_pane_id() {
+    assert!(advertised_capabilities(false).contains(&TAB_SPLIT_CLIENT_PANE_CAPABILITY));
+    let mut wire = Wire::new();
+    let first = wire.mux.new_workspace(None, Some((80, 22))).unwrap().id;
+    let pane = wire.mux.with_state(|state| state.pane_of(first).unwrap());
+    let moved = wire.mux.new_tab(Some(pane), None, Some((80, 22))).unwrap().id;
+    let minted = "pane_fedcba9876543210fedcba9876543210";
+    let public_of = |wire: &Wire, pane: PaneId| {
+        wire.mux.with_state(|state| {
+            state
+                .resource_indexes
+                .panes
+                .iter()
+                .find(|(_, id)| **id == pane)
+                .map(|(public, _)| public.as_str().to_string())
+        })
+    };
+    let pane_count = |wire: &Wire| wire.mux.with_state(|state| state.panes.len());
+    let before = pane_count(&wire);
+
+    let malformed = wire.send(json!({
+        "cmd": "move-tab-to-split", "surface": moved, "pane": pane, "edge": "right",
+        "pane_id": "not-a-pane",
+    }));
+    assert_eq!(malformed["ok"], false, "{malformed}");
+    assert!(malformed["error"].to_string().contains("is not a pane id"), "{malformed}");
+    assert_eq!(wire.tabs(pane), vec![first, moved]);
+    assert_eq!(pane_count(&wire), before);
+
+    let response = wire.send(json!({
+        "cmd": "move-tab-to-split", "surface": moved, "pane": pane, "edge": "right",
+        "pane_id": minted, "transaction": "split-keyed",
+    }));
+    assert_eq!(response["ok"], true, "{response}");
+    let new_pane: PaneId = serde_json::from_value(response["data"]["pane"].clone()).unwrap();
+    assert_eq!(wire.tabs(new_pane), vec![moved]);
+    assert_eq!(wire.tabs(pane), vec![first]);
+    assert_eq!(public_of(&wire, new_pane).as_deref(), Some(minted));
+
+    // The same id again: refused with `pane_id_exists`, no pane made, the tab stays in its pane.
+    let other = wire.mux.new_tab(Some(pane), None, Some((80, 22))).unwrap().id;
+    let before = pane_count(&wire);
+    let reused = wire.send(json!({
+        "cmd": "move-tab-to-split", "surface": other, "pane": pane, "edge": "bottom",
+        "pane_id": minted,
+    }));
+    assert_eq!(reused["ok"], false, "{reused}");
+    assert!(reused["error"].to_string().contains("pane_id_exists"), "{reused}");
+    assert_eq!(wire.tabs(pane), vec![first, other]);
+    assert_eq!(pane_count(&wire), before);
+
+    // The id of a pane that closed since is still refused (a deleted resource keeps its id).
+    let back = wire.send(json!({"cmd": "move-tab", "surface": moved, "pane": pane, "index": 0}));
+    assert_eq!(back["ok"], true, "{back}");
+    assert!(wire.mux.with_state(|state| !state.panes.contains_key(&new_pane)), "the pane closed");
+    let deleted = wire.send(json!({
+        "cmd": "move-tab-to-split", "surface": moved, "pane": pane, "edge": "right",
+        "pane_id": minted,
+    }));
+    assert_eq!(deleted["ok"], false, "{deleted}");
+    assert!(deleted["error"].to_string().contains("pane_id_exists"), "{deleted}");
+
+    // With respawn (a pane's only tab on its own edge) the new pane takes the id too, and a used
+    // id is refused before the fresh tab is made.
+    let lone = wire.mux.new_workspace(None, Some((80, 22))).unwrap().id;
+    let alone = wire.mux.with_state(|state| state.pane_of(lone).unwrap());
+    let refused = wire.send(json!({
+        "cmd": "move-tab-to-split", "surface": lone, "pane": alone, "edge": "right",
+        "respawn": {"kind": "terminal"}, "pane_id": minted,
+    }));
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(refused["error"].to_string().contains("pane_id_exists"), "{refused}");
+    assert_eq!(wire.tabs(alone), vec![lone]);
+    let second = "pane_00112233445566778899aabbccddeeff";
+    let respawned = wire.send(json!({
+        "cmd": "move-tab-to-split", "surface": lone, "pane": alone, "edge": "right",
+        "respawn": {"kind": "terminal", "cwd": std::env::temp_dir().to_string_lossy()},
+        "pane_id": second,
+    }));
+    assert_eq!(respawned["ok"], true, "{respawned}");
+    let split_pane: PaneId = serde_json::from_value(respawned["data"]["pane"].clone()).unwrap();
+    assert_eq!(wire.tabs(split_pane), vec![lone]);
+    assert_eq!(public_of(&wire, split_pane).as_deref(), Some(second));
+
+    // Without the field the daemon mints the id, as before.
+    let plain = wire.mux.new_tab(Some(pane), None, Some((80, 22))).unwrap().id;
+    let response = wire
+        .send(json!({"cmd": "move-tab-to-split", "surface": plain, "pane": pane, "edge": "left"}));
+    assert_eq!(response["ok"], true, "{response}");
+    let daemon_pane: PaneId = serde_json::from_value(response["data"]["pane"].clone()).unwrap();
+    let daemon_id = public_of(&wire, daemon_pane).unwrap();
+    assert!(daemon_id.starts_with("pane_") && daemon_id != minted && daemon_id != second);
 }
 
 #[test]

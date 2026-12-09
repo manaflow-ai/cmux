@@ -1,5 +1,6 @@
 {
  "title": "Resume a Claude Code session from New Tab (user 2026-11-20: \"resuming claude sessions needs to 'just work'\"): /resume <id>, a pasted id, claude -r <id>, and an unknown id; the chat's transcript is in another folder than the workspace's",
+ "env": {"CMUX_IN_TREE_PAGES": "0"},
  "harnessFixture": {
   "harnesses": {
    "claude": {

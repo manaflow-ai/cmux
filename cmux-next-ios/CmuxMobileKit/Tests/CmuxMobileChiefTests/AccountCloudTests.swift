@@ -156,9 +156,19 @@ import Testing
         #expect(!model.canAct)
     }
 
-    @Test func anErroredGitHubConnectionCanConnectAgain() {
+    @Test func anErroredGitHubConnectionSaysSoAndCanConnectAgain() {
         let value = Data(#"{"connections":[{"provider":"github","status":"error"}],"providers":[{"provider":"github","configured":true}]}"#.utf8)
-        #expect(GitHubConnect.state(value) == .notConnected)
+        #expect(GitHubConnect.state(value) == .error)
+    }
+
+    @Test func aSuspendedOrUninstalledGitHubConnectionNeedsReconnecting() {
+        let value = Data(#"{"connections":[{"provider":"github","status":"needs_reauth"}],"providers":[{"provider":"github","configured":true}]}"#.utf8)
+        #expect(GitHubConnect.state(value) == .needsReauth)
+        // An active connection beside it still reads connected, and a pending link reads pending.
+        let both = Data(#"{"connections":[{"provider":"github","status":"needs_reauth"},{"provider":"github","status":"active","account_login":"acme"}],"providers":[{"provider":"github","configured":true}]}"#.utf8)
+        #expect(GitHubConnect.state(both) == .connected(["acme"]))
+        let linking = Data(#"{"connections":[{"provider":"github","status":"needs_reauth"},{"provider":"github","status":"pending"}],"providers":[{"provider":"github","configured":true}]}"#.utf8)
+        #expect(GitHubConnect.state(linking) == .pending)
     }
 
     @Test func signedOutSaysSo() async {
@@ -210,34 +220,5 @@ import Testing
         #expect(opened.isEmpty)
         #expect(model.state == .connected(["octo"]))
         #expect(Service.ops == ["integration.list"])
-    }
-}
-
-/// Delete Conversation from List and Show Hidden Conversations, kept per account.
-@MainActor
-@Suite struct HomeHiddenConversationsTests {
-    static func row(_ id: String, at seconds: TimeInterval) -> MacHomeRow {
-        let stamp = Date(timeIntervalSince1970: seconds).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-        return MacHomeRow(wire: ["id": id, "kind": "direct", "name": id, "activity_at": stamp])! // crash-allow: test fixture
-    }
-
-    @Test func aHiddenRowComesBackWithANewerMessageAndPerAccount() throws {
-        let defaults = try #require(UserDefaults(suiteName: "hidden-\(UUID().uuidString)"))
-        let hidden = HomeHiddenConversations(defaults: defaults)
-        hidden.use(account: "user_a")
-        let rows = [Self.row("c1", at: 100), Self.row("c2", at: 100)]
-        hidden.hide(rows[0])
-        #expect(hidden.visible(rows).map(\.id) == ["c2"])
-        #expect(hidden.hiddenCount(in: rows) == 1)
-        // A newer message brings it back.
-        #expect(hidden.visible([Self.row("c1", at: 101)]).map(\.id) == ["c1"])
-        // Another account has its own list; the first account's comes back from disk.
-        hidden.use(account: "user_b")
-        #expect(hidden.visible(rows).count == 2)
-        let again = HomeHiddenConversations(defaults: defaults)
-        again.use(account: "user_a")
-        #expect(again.visible(rows).map(\.id) == ["c2"])
-        again.showAll()
-        #expect(again.visible(rows).count == 2)
     }
 }

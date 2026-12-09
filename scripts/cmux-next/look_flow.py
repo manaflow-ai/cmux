@@ -1,0 +1,178 @@
+"""A look's flow, picked from what the change touches.
+
+A look with no --state used to walk the same two screens (a New Tab, Settings) whatever the PR changed, so a fix to
+how the composer's box moves when an attachment goes in or out got two pictures of pages it never touched. A flow is
+data: scripts/cmux-next/look-flows/NAME.json, one file per flow the look can drive,
+
+    {"name": "composer-attachment", "why": "...", "paths": ["webviews/src/agent-session/acpmux/composer/**"],
+     "steps": [nightly_steps steps], "cleanup"?: [steps], "engine"?: "webkit"|"chromium"}
+
+`paths` are globs over the change's own paths (the plan's `changed`: fork..head); `*` stays inside a folder, `**`
+crosses them. The flow with the most matching paths is the look's (ties: the name that sorts first); no match, the
+generic walk. The steps run twice, on the NIGHTLY copy before the change goes in and again after, each recorded as a
+clip of the copy's window (hot-verify.py Video), so a change in motion shows as two clips and two GIFs.
+
+A step string "${look:fixture}" is the path of a small PNG the look writes for the run (fixture_png): the flow
+attaches it to a composer with the app's own Insert Photo action, so nothing of the person's is read.
+
+The files a flow leaves in the look's out/ (hot-verify.py FLOW_DIR):
+
+    flow/before.mp4  flow/after.mp4  the copy's window while the steps ran, before and after the change
+    flow/before.gif  flow/after.gif  the same, as a GIF a PR comment shows inline (make_gif; needs ffmpeg)
+    flow/before-NAME.png  flow/after-NAME.png  each `shot` step, before and after
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import struct
+import subprocess
+import zlib
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FLOW_DIR = HERE / "look-flows"
+FIXTURE_TOKEN = "${look:fixture}"
+NAME = re.compile(r"[a-z][a-z0-9-]{0,47}")
+KEYS = {"name", "why", "paths", "steps", "engine", "cleanup"}
+ENGINES = ("webkit", "chromium")
+# A GIF a comment embeds: GitHub shows one of a few MB; the look keeps its bound under that.
+GIF_MAX_BYTES = 2_500_000
+GIF_WIDTH = 720
+GIF_FPS = 12
+
+
+class FlowError(ValueError):
+    """A flow manifest that is not one."""
+
+
+def problems(manifest: object) -> list[str]:
+    """What is wrong with MANIFEST (a parsed flow file), empty when it is a flow."""
+    if not isinstance(manifest, dict):
+        return ["a flow is a JSON object"]
+    out = [f"unknown key {key!r}" for key in sorted(set(manifest) - KEYS)]
+    name = manifest.get("name")
+    if not isinstance(name, str) or not NAME.fullmatch(name):
+        out.append("name is lowercase words and dashes")
+    if not isinstance(manifest.get("why"), str) or not manifest["why"].strip():
+        out.append("why says what the flow shows and which change picks it")
+    paths = manifest.get("paths")
+    if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p and not p.startswith("/")
+                                                           for p in paths):
+        out.append("paths is a non-empty list of relative globs")
+    steps = manifest.get("steps")
+    if not isinstance(steps, list) or not steps:
+        out.append("steps is a non-empty list")
+    elif not any(isinstance(s, dict) and "shot" in s for s in steps):
+        out.append("steps take at least one shot")
+    cleanup = manifest.get("cleanup", [])
+    if not isinstance(cleanup, list) or not all(isinstance(s, dict) for s in cleanup):
+        out.append("cleanup is a list of steps")
+    if manifest.get("engine", "webkit") not in ENGINES:
+        out.append(f"engine is one of {', '.join(ENGINES)}")
+    return out
+
+
+def load_flows(directory: Path = FLOW_DIR) -> list[dict]:
+    """Every flow in DIRECTORY, by name; a file that is not a flow raises FlowError naming it (a broken flow must
+    not quietly turn into the generic walk)."""
+    flows = []
+    for path in sorted(directory.glob("*.json")) if directory.is_dir() else []:
+        try:
+            manifest = json.loads(path.read_text())
+        except (OSError, ValueError) as error:
+            raise FlowError(f"{path.name}: {error}") from error
+        bad = problems(manifest)
+        if bad:
+            raise FlowError(f"{path.name}: {'; '.join(bad)}")
+        if manifest["name"] != path.stem:
+            raise FlowError(f"{path.name}: name {manifest['name']!r} is not the file's name")
+        flows.append(manifest)
+    return flows
+
+
+def glob_re(pattern: str) -> re.Pattern:
+    out, index = "", 0
+    while index < len(pattern):
+        if pattern.startswith("**/", index):
+            out, index = out + "(?:.*/)?", index + 3
+        elif pattern.startswith("**", index):
+            out, index = out + ".*", index + 2
+        elif pattern[index] == "*":
+            out, index = out + "[^/]*", index + 1
+        elif pattern[index] == "?":
+            out, index = out + "[^/]", index + 1
+        else:
+            out, index = out + re.escape(pattern[index]), index + 1
+    return re.compile(out)
+
+
+def matched(flow: dict, changed: list[str]) -> list[str]:
+    """The paths of CHANGED the flow's globs match, in order."""
+    globs = [glob_re(p) for p in flow["paths"]]
+    return [path for path in changed if any(g.fullmatch(path) for g in globs)]
+
+
+def select(flows: list[dict], changed: list[str]) -> tuple[dict | None, list[str]]:
+    """(the flow the change picks, its matching paths), or (None, []): the flow with the most matching paths."""
+    best, best_paths = None, []
+    for flow in flows:
+        paths = matched(flow, changed)
+        if len(paths) > len(best_paths):
+            best, best_paths = flow, paths
+    return best, best_paths
+
+
+def materialize(value, fixture: Path):
+    """VALUE (a flow's steps) with FIXTURE_TOKEN replaced by FIXTURE's path, in every string."""
+    if isinstance(value, str):
+        return value.replace(FIXTURE_TOKEN, str(fixture))
+    if isinstance(value, list):
+        return [materialize(v, fixture) for v in value]
+    if isinstance(value, dict):
+        return {k: materialize(v, fixture) for k, v in value.items()}
+    return value
+
+
+def fixture_png(dest: Path, width: int = 320, height: int = 200) -> Path:
+    """A deterministic PNG at DEST: a plain gradient, so the chip has something to show and no one's file is read."""
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        for x in range(width):
+            rows += bytes((40 + 180 * x // width, 90 + 120 * y // height, 200 - 120 * x // width))
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+    data = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b""))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    return dest
+
+
+def make_gif(mp4: Path, gif: Path, ffmpeg: str | None = None) -> str | None:
+    """GIF from MP4 (ffmpeg palettegen/paletteuse, GIF_FPS, GIF_WIDTH wide, looping), under GIF_MAX_BYTES (narrower and
+    slower until it fits). None when GIF was written; else why not."""
+    ffmpeg = ffmpeg or shutil.which("ffmpeg")
+    if not ffmpeg:
+        return "no ffmpeg here to make a GIF"
+    why = "no GIF made"
+    for fps, width in ((GIF_FPS, GIF_WIDTH), (10, 560), (8, 440), (6, 320)):
+        filters = (f"fps={fps},scale={width}:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];"
+                   "[b][p]paletteuse=dither=bayer:bayer_scale=4")
+        try:
+            done = subprocess.run([ffmpeg, "-y", "-v", "error", "-i", str(mp4), "-filter_complex", filters,
+                                   "-loop", "0", str(gif)], capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.SubprocessError) as error:
+            return f"ffmpeg: {error}"
+        if done.returncode != 0 or not gif.is_file() or gif.stat().st_size == 0:
+            why = (done.stderr or done.stdout or f"ffmpeg exited {done.returncode}").strip()[-200:]
+            continue
+        if gif.stat().st_size <= GIF_MAX_BYTES:
+            return None
+        why = f"the GIF was {gif.stat().st_size >> 10} KiB at {width} px, over {GIF_MAX_BYTES >> 10}"
+    gif.unlink(missing_ok=True)
+    return why

@@ -10,6 +10,7 @@ import http.client
 import json
 import mimetypes
 import os
+import re
 import signal
 import sys
 import time
@@ -140,6 +141,7 @@ def _build_signed_request(
     request_headers = {name.title(): value for name, value in headers.items() if name != "host"}
     request_headers["Authorization"] = authorization
     request_body = body if method not in {"GET", "HEAD"} else None
+    # user-agent: R2's signed S3 API, no CDN
     return urllib.request.Request(url, data=request_body, headers=request_headers, method=method)
 
 
@@ -229,6 +231,16 @@ def main() -> int:
         help="Refuse to overwrite an immutable object; accept an identical existing object",
     )
     parser.add_argument(
+        "--preflight-only",
+        action="store_true",
+        help="Read an immutable object and exit without writing. Requires --expected-sha256.",
+    )
+    parser.add_argument(
+        "--expected-sha256",
+        metavar="HEX",
+        help="Expected SHA-256 for --preflight-only",
+    )
+    parser.add_argument(
         "--conflict-exit-code",
         type=int,
         help="With --write-once: exit with this code, with no immutable-r2-conflict annotation, when the "
@@ -257,6 +269,10 @@ def main() -> int:
         parser.error("--file and --cache-control are required for an upload")
     if args.replace_sha256 and args.write_once:
         parser.error("--replace-sha256 and --write-once are exclusive")
+    if args.preflight_only and (not args.expected_sha256 or not re.fullmatch(r"[0-9a-f]{64}", args.expected_sha256)):
+        parser.error("--preflight-only requires a 64-character lowercase --expected-sha256")
+    if args.preflight_only and args.replace_sha256:
+        parser.error("--preflight-only and --replace-sha256 are exclusive")
     if not args.content_type:
         content_type, encoding = mimetypes.guess_type(args.file)
         # A compressed file is not the unencoded type returned by guess_type.
@@ -271,6 +287,18 @@ def main() -> int:
         amz_date = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
     body_digest = hashlib.sha256(body).hexdigest()
+    if args.preflight_only:
+        amz_date = os.environ.get("CMUX_R2_UPLOAD_AMZ_DATE")
+        if not amz_date:
+            amz_date = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        try:
+            present = _read_existing_object(args, amz_date=amz_date, expected_digest=args.expected_sha256)
+        except ImmutableConflict as error:
+            _report_immutable_conflict(error)
+            return 1
+        print(json.dumps({"key": args.key, "expected_sha256": args.expected_sha256,
+                          "present": present, "preflight_only": True}, sort_keys=True))
+        return 0
     if args.dry_run_json:
         request = _build_signed_request(
             args,
@@ -391,6 +419,25 @@ def _download(args: argparse.Namespace) -> int:
         signal.signal(signal.SIGALRM, previous)
 
 
+def _size_deadline(started: float, deadline: float, expected: str | None) -> None:
+    """Stretch this attempt's alarm to what the object's size needs at the slowest
+    rate that is not a trickle. A flat 300 s was sized for a 30 MB binary; the
+    305 MB nightly-next DMG read back at about 1 MB/s ran past it on
+    all four attempts and the build never reached the feed (run 47636171499,
+    2026-12-06). A trickle (4-35 KB/s) still trips it."""
+    if expected is None or not expected.isdigit():
+        return
+    floor_rate = float(os.environ.get("CMUX_R2_DOWNLOAD_MIN_BYTES_PER_SECOND", str(256 * 1024)))
+    if floor_rate <= 0:
+        return
+    needed = int(expected) / floor_rate
+    if needed <= deadline:
+        return
+    remaining = started + needed - time.monotonic()
+    if remaining > 0:
+        signal.setitimer(signal.ITIMER_REAL, remaining)
+
+
 def _download_attempts(args: argparse.Namespace, attempts: int, retry_delay: float, partial: str,
                        deadline: float) -> int:
     for attempt in range(1, attempts + 1):
@@ -398,11 +445,13 @@ def _download_attempts(args: argparse.Namespace, attempts: int, retry_delay: flo
             "%Y%m%dT%H%M%SZ"
         )
         try:
+            started = time.monotonic()
             signal.setitimer(signal.ITIMER_REAL, deadline)
             try:
                 get = _build_signed_request(args, b"", amz_date, method="GET")
                 with _open_signed_request(get, timeout=60) as response, open(partial, "wb") as out:
                     expected = response.headers.get("Content-Length")
+                    _size_deadline(started, deadline, expected)
                     size = 0
                     while chunk := response.read1(1 << 16):
                         out.write(chunk)

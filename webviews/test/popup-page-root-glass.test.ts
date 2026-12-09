@@ -22,9 +22,6 @@ const POPUP_PAGES: Record<string, string[]> = {
     "pages/site-data/styles.css",
     "pages/certificate/styles.css",
     "browser-chrome/page-info/pageInfoWindows.css",
-    // The Import Cookies card (pages/cookie-import) in its native glass card.
-    "pages/cookie-import/styles.css",
-    "browser-chrome/cookie-import/cookieImport.css",
   ],
   "Packages/macOS/CmuxNext/Sources/CmuxNextApp/IconPicker/IconPickerService.swift": ["pages/icon-picker/styles.css"],
   // Home's Set Up cmux card (SetupCardHost): the card floats on the chat's backdrop.
@@ -32,7 +29,7 @@ const POPUP_PAGES: Record<string, string[]> = {
     "ui/ui.css",
     "pages/shared/pageBase.css",
     "pages/setup-card/styles.css",
-    "pages/home-messages/cards/cards.css",
+    "pages/setup-card/cards.css",
   ],
   "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/GroupEditor/GroupEditorService.swift": [
     "pages/group-editor/styles.css",
@@ -48,11 +45,15 @@ const POPUP_PAGES: Record<string, string[]> = {
     "pages/changelog/updateSurfaces.css",
     "pages/changelog/surface.css",
   ],
-  // The floating web card host (server cards): the panel's glass is the page's background.
-  "Packages/macOS/CmuxNext/Sources/CmuxNextPages/WebCard/WebCardPanel.swift": [
+  // The menu bar popover's server cards (ServerPanelPopover): the popover's glass is the page's background.
+  "Packages/macOS/CmuxNext/Sources/CmuxNextServer/ServerPage/ServerPanelPopover.swift": [
     "pages/shared/pageBase.css",
     "ui/ui.css",
     "pages/server-cards/styles.css",
+  ],
+  // The Liquid Glass parity playground's WebKit column: a page over the native glass it is compared with.
+  "Packages/macOS/CmuxNext/Sources/CmuxNextPages/GlassParity/GlassParityPlayground.swift": [
+    "pages/glass-parity/styles.css",
   ],
 };
 

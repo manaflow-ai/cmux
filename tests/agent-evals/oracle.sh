@@ -41,19 +41,27 @@ case "$task" in
     run_in "$term" "echo EVAL_REUSE_OK"
     ;;
   subagents-right)
-    tabs=()
+    tabs=() terms=()
     for role in build test lint; do
       read -r tab term < <(open_right); refocus
       j tab "$tab" rename "$role" > /dev/null
       run_in "$term" "cmux-eval-agent --role $role"
-      tabs+=("$tab")
+      tabs+=("$tab") terms+=("$term:$role")
     done
-    sleep 2
+    # Until each helper has started (its terminal shows "agent ROLE ready"), 20 s each.
+    for tr in "${terms[@]}"; do
+      ready=0
+      for _ in $(seq 1 200); do
+        j terminal "${tr%%:*}" screen read | jq -r .text | grep -q "agent ${tr#*:} ready" && { ready=1; break; }
+        sleep 0.1
+      done
+      [ "$ready" = 1 ] || { echo "oracle: helper ${tr#*:} never printed its ready line" >&2; exit 1; }
+    done
     j tab group create --tabs "$(IFS=,; echo "${tabs[*]}")" --name "Helpers" > /dev/null
     ;;
   group-workspaces)
     for topic in api web; do
-      g=$(j workspace group create --name "${topic^^}" | jq -r .value.id)
+      g=$(j workspace group create --name "$(printf '%s' "$topic" | tr '[:lower:]' '[:upper:]')" | jq -r .value.id)
       j workspace list | jq -r --arg p "$topic:" '.[] | select(.name | startswith($p)) | .id' | while read -r ws; do
         j workspace group "$g" add --workspace "$ws" > /dev/null
       done
