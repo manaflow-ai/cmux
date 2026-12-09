@@ -11,6 +11,7 @@ import { type ReasoningSliderStyle, type HarnessPlacement } from "./composerSett
 import { harnessIcon } from "../shared/harnessIcons";
 import { newestFirst } from "./modelRank";
 import type { ClaudeConnectRowProps } from "./claudeConnect";
+import { accountRulePick } from "./pickRule";
 
 /// What the model button's menu lists (Leo 2026-10-20: every composer's one model control): the
 /// harness's top models, numbered, then Effort, More models and Account submenus, then Fast mode.
@@ -38,7 +39,12 @@ export type QuickMenu = {
     sliderStyle?: ReasoningSliderStyle;
   };
   /// The chat's accounts (acpmux routes); absent for a chat with no session yet or off this Mac.
-  account?: { sessionId: string; accounts: ChatAccounts };
+  account?: {
+    sessionId: string;
+    accounts: ChatAccounts;
+    current?: import("./pickRule").RulePick;
+    land?(pick: import("./pickRule").RulePick): void;
+  };
   /// How the chat's agent signs in, as acpmux reports it (the session's `authSource`, as `/status`
   /// shows it): "SR2 account pool (sr2 claude)", "Claude subscription (keychain)". The Account row and card
   /// name it while no account route is bound, in place of a "CLI login" the harness may not have
@@ -563,7 +569,7 @@ export function useAccountList(open: boolean, account: QuickMenu["account"]) {
     setSwitchFailed(false);
     setPicked(false);
   }, [sessionId]);
-  const pick = (routeId: string | null) => {
+  const pick = async (routeId: string | null) => {
     if (!sessionId || !accounts) return;
     const forSession = sessionId;
     setPicked(true);
@@ -579,9 +585,18 @@ export function useAccountList(open: boolean, account: QuickMenu["account"]) {
     // Tab, a switch back from another harness, a relaunch): acpmux's family binding, once this chat
     // moved. Back on the default needs no binding.
     const family = list?.family;
-    accounts.set(sessionId, routeId).then(
+    const answer = accounts.nextPick
+      ? await accounts.nextPick(account.current ?? {}, { kind: "account", account: routeId }).catch(() => undefined)
+      : undefined;
+    if (answer?.reason) accounts.notice?.(answer.reason);
+    const ruled = accountRulePick(routeId, answer);
+    const landed = ruled.account === undefined ? null : ruled.account;
+    accounts.set(sessionId, landed).then(
       () => {
-        if (routeId && family) void accounts.setDefault?.(family, routeId).catch(() => undefined);
+        if (answer) account.land?.(ruled);
+        if (pickFor.current === forSession && landed !== routeId)
+          setList((old) => (old ? { ...old, active: landed ?? undefined, scope: landed ? "chat" : undefined } : old));
+        if (landed && family) void accounts.setDefault?.(family, landed).catch(() => undefined);
         if (pickFor.current === forSession) setSwitchFailed(false);
       },
       () => {

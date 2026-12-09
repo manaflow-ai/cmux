@@ -55,6 +55,8 @@ export interface AgentRow {
   offersSignIn: boolean;
   icon: HostImage | null;
   install?: AgentInstall;
+  /** acpmux's single detection verdict; absent with an older daemon. */
+  verdict?: "missing" | "installed-signed-out" | "needs-update" | "ready";
 }
 
 export interface AgentsState {

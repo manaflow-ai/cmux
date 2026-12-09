@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { AccountSignInTransport } from "../../pages/shared/signIn/useAccountSignIn";
+import type { RuleChange, RuleOutcome, RulePick } from "./pickRule";
 
 /// One account a chat can run on: an acpmux route (`_acpmux/route/list`, routes.rs) that serves
 /// the chat's harness family, such as a direct subscription, an API key, or a subrouter.
@@ -40,6 +41,8 @@ export type ChatAccounts = {
   /// `routeId` null puts the chat back on its default (workspace, family or global binding, else
   /// the harness login). acpmux restarts the harness on it and resumes the same session.
   set(sessionId: string, routeId: string | null): Promise<void>;
+  nextPick?(current: RulePick, change: RuleChange): Promise<RuleOutcome | undefined>;
+  notice?(reason: string): void;
   /// Makes `routeId` the account every new chat of `family` starts on (acpmux's family binding),
   /// so a harness comes back on the account picked last on it (cmux#74125).
   setDefault?(family: string, routeId: string): Promise<void>;

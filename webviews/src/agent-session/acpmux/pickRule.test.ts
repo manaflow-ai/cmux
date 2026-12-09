@@ -5,11 +5,20 @@
 import { expect, test } from "bun:test";
 import { composerPickerEntries } from "./composerPickerEntries";
 import { applySwitch, HarnessSwitch, type SwitchPort } from "./harnessSwitch";
-import type { HarnessHealth } from "./harnessHealthNoticeModel";
+import { installedHere, type HarnessHealth } from "./harnessHealthNoticeModel";
 import { harnessRows } from "./harnesses/harnessRows";
 import type { AcpmuxSnapshot } from "./model";
 import type { PickerCatalog } from "./modelCatalogData";
-import { askNextPick, pickOffers, type RuleChange, type RuleOutcome, type RulePick } from "./pickRule";
+import {
+  askNextPick,
+  pickOffers,
+  type RuleChange,
+  type RuleOutcome,
+  type RulePick,
+  accountRulePick,
+  reasoningRuleLevel,
+} from "./pickRule";
+import { trailingFor } from "../../pages/onboarding/AgentsStep";
 
 type Asked = { current: RulePick; change: RuleChange };
 
@@ -222,4 +231,19 @@ test("an acpmux lost while it answers the rule is asked again on the next client
   ]);
   expect(started).toEqual(["opus-5"]);
   expect(harnessSwitch.view().intent?.config.model).toBe("opus-5");
+});
+
+test("the account card lands exactly acpmux's atomic answer", () => {
+  const answer = { pick: { account: "work", family: "claude", model: "sonnet-5", reasoning: "medium" } };
+  expect(accountRulePick("personal", answer)).toEqual(answer.pick);
+});
+
+test("the reasoning chip keeps acpmux's refused level", () => {
+  expect(reasoningRuleLevel("ultra", { pick: { reasoning: "high" }, reason: "Ultra is unavailable" })).toBe("high");
+});
+
+test("picker, Settings and onboarding read one verdict for the same health row", () => {
+  const row = { id: "claude", path: "/bin/claude", auth: "signedIn" as const, verdict: "ready" as const };
+  expect(installedHere(false, row)).toBe(true);
+  expect(trailingFor({ id: row.id, name: "Claude", auth: row.auth, offersSignIn: true, icon: null, verdict: row.verdict })).toBe("none");
 });

@@ -92,3 +92,11 @@ export async function askNextPick(
     return undefined;
   }
 }
+
+/** One atomic account answer: old acpmux keeps the requested account and changes nothing else. */
+export const accountRulePick = (requested: string | null, answer: RuleOutcome | undefined): RulePick =>
+  answer?.pick ?? { account: requested ?? undefined };
+
+/** A refused reasoning answer keeps the level acpmux returned; old acpmux keeps the person's request. */
+export const reasoningRuleLevel = (requested: string, answer: RuleOutcome | undefined): string =>
+  answer?.pick.reasoning ?? requested;

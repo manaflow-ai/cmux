@@ -29,6 +29,7 @@ import {
   type ReadinessRow,
 } from "../shared/signIn/ProviderReadiness";
 import { useSignInStrings } from "../shared/signIn/strings";
+import { installedHere } from "../../agent-session/acpmux/harnessHealthNoticeModel";
 
 /** How the agent list is drawn (the gallery compares them; `list` ships). */
 export type AgentsLook = "cards" | "list" | "compact";
@@ -40,6 +41,14 @@ type Trailing = "signIn" | "install" | "retry" | "installing" | "none";
 
 export function trailingFor(row: AgentRow): Trailing {
   const install = row.install;
+  if (row.verdict) {
+    const installed = installedHere(install?.state === "installed", row);
+    if (!installed) {
+      if (install?.state === "installing") return "installing";
+      return install?.state === "failed" ? "retry" : "install";
+    }
+    return row.verdict === "installed-signed-out" ? "signIn" : "none";
+  }
   if (install != null && install.state !== "installed") {
     if (install.state === "installing") return "installing";
     return install.state === "failed" ? "retry" : "install";

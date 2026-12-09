@@ -213,6 +213,7 @@ import { usePickerCatalog } from "./modelCatalogHost";
 import { workedProfiles } from "./modelCatalogData";
 import { isDefaultChoice } from "./defaultChoice";
 import { applySwitch, browserSwitchClock, HarnessSwitch } from "./harnessSwitch";
+import { pickOffers } from "./pickRule";
 import { liveAsk } from "./liveAsk";
 import { NewChatPrewarm, type PrewarmTarget } from "./newChatPrewarm";
 import { harnessModeName, highestMode } from "./harnessModes";
@@ -2398,6 +2399,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               return readChatAccounts(await client.routes(sessionId));
             },
             set: switchRoute,
+            nextPick: async (current, change) => {
+              const client = directClient.current;
+              if (!client) return undefined;
+              const health = Object.fromEntries(
+                healthRowsRef.current
+                  .filter(
+                    (row): row is { id: string } =>
+                      !!row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string",
+                  )
+                  .map((row) => [row.id, row]),
+              ) as Record<string, import("./harnessHealthNoticeModel").HarnessHealth>;
+              return client.nextPick(current, change, pickOffers(catalogRef.current, health));
+            },
+            notice: notices.transient,
             setDefault: async (family, routeId) => {
               const client = directClient.current;
               if (!client) throw new Error("acpmux.notConnected");
