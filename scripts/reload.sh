@@ -1767,10 +1767,27 @@ fi
 exec 3>&1 4>&2
 exec >>"$RELOAD_LOG" 2>&1
 
+# Bound the log. A failed Swift build on a fleet Mac wrote one 21.8 GB log here (2026-12-09) and filled the disk. The next
+# reload truncates it, but nothing stopped one run's growth, so a watcher empties it past CMUX_RELOAD_LOG_CAP_MB (default
+# 1024) and says so; the writers hold it open for append, so they carry on at the start. reload_finalize stops the watcher.
+RELOAD_LOG_CAP_BYTES=$(( ${CMUX_RELOAD_LOG_CAP_MB:-1024} * 1048576 ))
+RELOAD_LOG_WATCHER_PID=
+(
+  while kill -0 "$$" 2>/dev/null; do
+    sleep 5
+    size=$(stat -f %z "$RELOAD_LOG" 2>/dev/null || stat -c %s "$RELOAD_LOG" 2>/dev/null || echo 0)
+    if [[ "$size" =~ ^[0-9]+$ ]] && (( size > RELOAD_LOG_CAP_BYTES )); then
+      echo "==> reload log passed $(( RELOAD_LOG_CAP_BYTES / 1048576 )) MB and was emptied; earlier output is gone" > "$RELOAD_LOG"
+    fi
+  done
+) </dev/null &
+RELOAD_LOG_WATCHER_PID=$!
+
 reload_finalize() {
   local rc=$?
   trap - EXIT
   exec 1>&3 2>&4
+  [[ -n "${RELOAD_LOG_WATCHER_PID:-}" ]] && kill "$RELOAD_LOG_WATCHER_PID" 2>/dev/null
   local elapsed=$(( $(date +%s) - RELOAD_START_TIME ))
   if [[ "$rc" -ne 0 ]]; then
     if [[ "$XCODEBUILD_STARTED" -eq 1 && "$XCODEBUILD_OUTPUT_VALID" -ne 1 ]]; then
@@ -1781,7 +1798,7 @@ reload_finalize() {
       echo "==> removed incomplete staged tagged app" >&2
     fi
     if [[ -s "$RELOAD_LOG" ]]; then
-      cat "$RELOAD_LOG" >&2
+      tail -c 67108864 "$RELOAD_LOG" >&2  # the last 64 MB: a whole 21 GB log once went to the terminal and a file
     fi
     echo "" >&2
     echo "==> reload FAILED (exit $rc) after ${elapsed}s" >&2
