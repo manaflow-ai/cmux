@@ -7948,7 +7948,7 @@ a.cv-sha:focus-visible {
   color: var(--agent-on-accent, light-dark(#fff, #141413));
   font-weight: 500;
   box-shadow: none;
-  transition: background-color 120ms ease-out;
+  transition: background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out);
 }
 .acpmux-render-card-head .acpmux-render-card-run:hover {
   background: color-mix(in srgb, var(--agent-text) 80%, transparent);
