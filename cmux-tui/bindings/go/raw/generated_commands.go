@@ -33098,6 +33098,173 @@ func (value *SetWindowTitleRequest) UnmarshalJSON(data []byte) error {
 
 type SetWindowTitleResult = EmptyResult
 
+// SetWorkspaceMachineRequest is the exact set-workspace-machine wire payload.
+type SetWorkspaceMachineRequest struct {
+	Environment  Presence[string]     `json:"-"`
+	Machine      Presence[string]     `json:"-"`
+	SessionID    Presence[string]     `json:"-"`
+	Step         WorkspaceMachineStep `json:"step"`
+	WorkspaceKey string               `json:"workspace_key"`
+}
+
+func (value SetWorkspaceMachineRequest) MarshalJSON() ([]byte, error) {
+	type wire SetWorkspaceMachineRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Environment.IsAbsent() {
+		delete(object, "environment")
+	} else if value.Environment.IsNull() {
+		object["environment"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Environment.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetWorkspaceMachineRequest.Environment: %w", err)
+		}
+		object["environment"] = encodedField
+	}
+	if value.Machine.IsAbsent() {
+		delete(object, "machine")
+	} else if value.Machine.IsNull() {
+		object["machine"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Machine.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetWorkspaceMachineRequest.Machine: %w", err)
+		}
+		object["machine"] = encodedField
+	}
+	if value.SessionID.IsAbsent() {
+		delete(object, "session_id")
+	} else if value.SessionID.IsNull() {
+		object["session_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.SessionID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetWorkspaceMachineRequest.SessionID: %w", err)
+		}
+		object["session_id"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *SetWorkspaceMachineRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode SetWorkspaceMachineRequest: expected object")
+	}
+	var fields struct {
+		Environment  Presence[string]      `json:"environment"`
+		Machine      Presence[string]      `json:"machine"`
+		SessionID    Presence[string]      `json:"session_id"`
+		Step         *WorkspaceMachineStep `json:"step"`
+		WorkspaceKey *string               `json:"workspace_key"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode SetWorkspaceMachineRequest: %w", err)
+	}
+	type wire SetWorkspaceMachineRequest
+	var decoded wire
+	decoded.Environment = fields.Environment
+	decoded.Machine = fields.Machine
+	decoded.SessionID = fields.SessionID
+	if fields.Step == nil {
+		return fmt.Errorf("decode SetWorkspaceMachineRequest: required field step is missing or null")
+	}
+	decoded.Step = *fields.Step
+	if fields.WorkspaceKey == nil {
+		return fmt.Errorf("decode SetWorkspaceMachineRequest: required field workspace_key is missing or null")
+	}
+	decoded.WorkspaceKey = *fields.WorkspaceKey
+	*value = SetWorkspaceMachineRequest(decoded)
+	return nil
+}
+
+type SetWorkspaceMachineResult = JSONValue
+
+type SetWorkspaceMachineOptions struct {
+	Environment Presence[string] `json:"-"`
+	Machine     Presence[string] `json:"-"`
+	SessionID   Presence[string] `json:"-"`
+}
+
+func (value SetWorkspaceMachineOptions) MarshalJSON() ([]byte, error) {
+	type wire SetWorkspaceMachineOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Environment.IsAbsent() {
+		delete(object, "environment")
+	} else if value.Environment.IsNull() {
+		object["environment"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Environment.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetWorkspaceMachineOptions.Environment: %w", err)
+		}
+		object["environment"] = encodedField
+	}
+	if value.Machine.IsAbsent() {
+		delete(object, "machine")
+	} else if value.Machine.IsNull() {
+		object["machine"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Machine.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetWorkspaceMachineOptions.Machine: %w", err)
+		}
+		object["machine"] = encodedField
+	}
+	if value.SessionID.IsAbsent() {
+		delete(object, "session_id")
+	} else if value.SessionID.IsNull() {
+		object["session_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.SessionID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetWorkspaceMachineOptions.SessionID: %w", err)
+		}
+		object["session_id"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *SetWorkspaceMachineOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode SetWorkspaceMachineOptions: expected object")
+	}
+	var fields struct {
+		Environment Presence[string] `json:"environment"`
+		Machine     Presence[string] `json:"machine"`
+		SessionID   Presence[string] `json:"session_id"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode SetWorkspaceMachineOptions: %w", err)
+	}
+	type wire SetWorkspaceMachineOptions
+	var decoded wire
+	decoded.Environment = fields.Environment
+	decoded.Machine = fields.Machine
+	decoded.SessionID = fields.SessionID
+	*value = SetWorkspaceMachineOptions(decoded)
+	return nil
+}
+
 // SetWorkspaceMetadataRequest is the exact set-workspace-metadata wire payload.
 type SetWorkspaceMetadataRequest struct {
 	Color              Presence[string] `json:"-"`
@@ -41739,6 +41906,18 @@ func (c *Client) SetViewportPaneWidth(ctx context.Context, pane ID, width float3
 func (c *Client) SetWindowTitle(ctx context.Context, title string) error {
 	err := c.requestGenerated(ctx, commandMetadata["set-window-title"], "set-window-title", map[string]any{"title": title}, nil)
 	return err
+}
+
+// SetWorkspaceMachine sends set-workspace-machine. Protocol v12; authority control.
+func (c *Client) SetWorkspaceMachine(ctx context.Context, workspaceKey string, step WorkspaceMachineStep, options SetWorkspaceMachineOptions) (SetWorkspaceMachineResult, error) {
+	var result SetWorkspaceMachineResult
+	params, err := mergeCommandParams(map[string]any{"workspace_key": workspaceKey, "step": step}, options)
+	if err != nil {
+		err = fmt.Errorf("%w: encode set-workspace-machine parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["set-workspace-machine"], "set-workspace-machine", params, &result)
+	return result, err
 }
 
 // SetWorkspaceMetadata sends set-workspace-metadata. Protocol v12; authority control.

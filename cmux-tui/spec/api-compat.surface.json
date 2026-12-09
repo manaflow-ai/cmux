@@ -18727,6 +18727,35 @@
         "required": true
       }
     },
+    "request:set-workspace-machine": {
+      "/environment": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/machine": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/session_id": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/step": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "claim",
+          "running",
+          "pause",
+          "resume",
+          "delete"
+        ]
+      },
+      "/workspace_key": {
+        "ty": "string",
+        "required": true
+      }
+    },
     "request:set-workspace-metadata": {
       "/color": {
         "ty": "string",
@@ -30174,6 +30203,12 @@
       }
     },
     "response:set-window-title": {},
+    "response:set-workspace-machine": {
+      "/data": {
+        "ty": "json",
+        "required": true
+      }
+    },
     "response:set-workspace-metadata": {
       "/data": {
         "ty": "json",

@@ -41,6 +41,8 @@ final class MachineRegistry {
     private(set) var ssh = KeyedList<SSHMachineSession>()
     /// Paired servers whose Chief brain session the app shows (`ServerReachService`).
     private(set) var servers = KeyedList<ServerMachineSession>()
+    /// The Cloud machines of Cloud Spaces (`CloudService.spaceMachines`), set once at Cloud start.
+    var cloudSpace: CloudSpaceMachines?
 
     /// Whether an administrator turned off a feature (`DisabledFeatures`):
     /// a Cloud machine is not reachable with `cloud` off, an SSH machine
@@ -63,7 +65,7 @@ final class MachineRegistry {
     var daemons: [DaemonService] { [local] + remoteDaemons }
 
     /// Every daemon that is not the local one.
-    var remoteDaemons: [DaemonService] { ssh.map(\.daemon) + servers.map(\.daemon) }
+    var remoteDaemons: [DaemonService] { ssh.map(\.daemon) + servers.map(\.daemon) + (cloudSpace?.machines.map(\.daemon) ?? []) }
 
     func sshSession(_ machineID: String) -> SSHMachineSession? {
         ssh[key: machineID]
@@ -76,11 +78,12 @@ final class MachineRegistry {
     /// The machine's daemon even while its feature is turned off (its
     /// endpoint refuses); for routing that must not fall back to this Mac.
     func anyDaemon(machine machineID: String) -> DaemonService? {
-        machineID == Self.localID ? local : sshSession(machineID)?.daemon ?? server(machineID)?.daemon
+        machineID == Self.localID ? local : sshSession(machineID)?.daemon ?? server(machineID)?.daemon ?? cloudSpace?.machine(machineID)?.daemon
     }
 
     func daemon(machine machineID: String) -> DaemonService? {
         if machineID == Self.localID { return local }
+        if let cloud = cloudSpace?.machine(machineID) { return isFeatureDisabled(.cloud) ? nil : cloud.daemon }
         // A server's session rides the remote-hosts carrier.
         return isFeatureDisabled(.remoteHosts) ? nil : sshSession(machineID)?.daemon ?? server(machineID)?.daemon
     }
@@ -95,7 +98,7 @@ final class MachineRegistry {
     /// The short name on a remote machine's tabs: the host (never the
     /// session), or the server's name.
     func machineBadge(_ machineID: String) -> String? {
-        sshSession(machineID)?.host.destination.displayName ?? server(machineID)?.name
+        sshSession(machineID)?.host.destination.displayName ?? server(machineID)?.name ?? cloudSpace?.machine(machineID)?.label
     }
 
     /// The machine name on the tabs of `machineID`'s tree: nil for a tree that runs on this
@@ -108,7 +111,7 @@ final class MachineRegistry {
 
     /// The sidebar name of a remote machine, nil for local.
     func machineName(_ machineID: String) -> String? {
-        sshSession(machineID)?.host.label ?? server(machineID)?.name
+        sshSession(machineID)?.host.label ?? server(machineID)?.name ?? cloudSpace?.machine(machineID)?.label
     }
 
     /// The name a tab's machine badge takes its color from (`TabItem.machineName`): the sidebar
@@ -167,6 +170,7 @@ final class MachineRegistry {
     /// The first remote daemon, in `remoteDaemons` order, that `holds` accepts; it builds no array.
     func firstRemote(where holds: (DaemonService) -> Bool) -> DaemonService? {
         ssh.lazy.map(\.daemon).first(where: holds) ?? servers.lazy.map(\.daemon).first(where: holds)
+            ?? cloudSpace?.machines.lazy.map(\.daemon).first(where: holds)
     }
 
     /// The daemon of agent tab `tab`, whose record names a host other than this Mac (its chat

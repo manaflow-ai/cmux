@@ -83,6 +83,8 @@ public final class PersonalStore {
     public internal(set) var terminalThemes: [String: [String: String]] = [:]
     /// Browser profile records (`browser-profiles-v1`), in order.
     public internal(set) var browserProfiles: [BrowserProfileSnapshot] = []
+    /// The cmux Cloud machine of each workspace that has one (`personal-workspace-machine-v1`), by workspace key.
+    public internal(set) var workspaceMachines: [String: WorkspaceMachineRecord] = [:]
     /// Groups a client is deleting because they lost their last member
     /// (cx-rcby). Client state, never from the daemon: the sidebar hides an
     /// ending group that shows no member until the delete lands.
@@ -320,5 +322,7 @@ extension DaemonStore {
         }
         if store.terminalThemes != terminals { store.terminalThemes = terminals }
         if store.browserProfiles != state.browserProfiles { store.browserProfiles = state.browserProfiles }
+        let machines = Dictionary(state.workspaceMachines.map { ($0.workspaceKey, $0) }, uniquingKeysWith: { first, _ in first })
+        if store.workspaceMachines != machines { store.workspaceMachines = machines }
     }
 }

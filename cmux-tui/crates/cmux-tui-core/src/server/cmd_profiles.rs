@@ -206,3 +206,18 @@ pub(super) fn set_personal_terminal(
 ) -> anyhow::Result<Value> {
     personal::set_terminal(mux, &session_id, &terminal_key, theme.as_deref())
 }
+
+pub(super) fn set_workspace_machine(mux: &Arc<Mux>, command: Command) -> anyhow::Result<Value> {
+    let Command::SetWorkspaceMachine { workspace_key, step, machine, environment, session_id } =
+        command
+    else {
+        anyhow::bail!("set_workspace_machine takes set-workspace-machine");
+    };
+    let step = crate::workspace_registry::WorkspaceMachineStep::from_wire(
+        &step,
+        machine,
+        environment,
+        session_id,
+    )?;
+    personal::set_workspace_machine(mux, &workspace_key, step)
+}

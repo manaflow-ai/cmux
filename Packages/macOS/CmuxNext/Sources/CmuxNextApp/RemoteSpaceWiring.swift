@@ -1,10 +1,13 @@
 import CmuxNextActions
+import CmuxNextAppCore
+import CmuxNextBridge
 import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextPalette
 import CmuxNextRemote
 import CmuxNextServer
+import CmuxNextSidebar
 import CmuxNextWakeups
 import Foundation
 
@@ -57,7 +60,27 @@ final class RemoteSpaceWiring {
         guard resolution.isRemote else { return (nil, false, nil) }
         guard case .cloud = resolution else { return (coordinator.daemonOrWait(for: space, windowID: windowID), true, nil) }
         guard let cloud = services?.cloud else { return (nil, true, nil) }
-        return (nil, true, cloudSpace.newWorkspaceRefusal(signedIn: cloud.isSignedIn, unavailableReason: cloud.unavailableReason))
+        return (nil, true, cloudSpace.newWorkspaceRefusal(signedIn: cloud.isSignedIn, unavailableReason: cloud.unavailableReason,
+                                                          byPerson: ActionRunScope.isPersonsAction()))
+    }
+
+    /// New Workspace in a Cloud Space (S20-S26): its row shows at once as Starting…, a new machine boots from the Space's
+    /// environment, and the workspace opens on that machine in `window`, pinned to the Space. A failure removes the row
+    /// and says the service's reason; it never opens on This Mac. False when `space` is no Cloud Space.
+    func startCloudWorkspace(_ spawn: WorkspaceSpawn, space: ProfileID, window: String?) -> Bool {
+        guard case .cloud(let environment, let label) = coordinator.resolution(for: space), let services else { return false }
+        let spaces = services.cloud.spaceMachines, key = spawn.key ?? WorkspaceKey.generate(), name = spawn.name ?? label ?? environment
+        var spawn = spawn
+        spawn.key = key
+        spawn.profile = space
+        spawn.name = name
+        var face = SidebarMapping.shared.creatingRow(id: key.rawValue, machine: .local, name: name, opensPage: false)
+        face.status = CloudStrings.spaceStarting
+        let rows = PendingWorkspaceRows.shared, start = spawn
+        if let window { rows.add(PendingWorkspaceRow(id: key.rawValue, window: window, machine: .local, face: face, slot: spawn.slot, byDefault: nil), name: name) }
+        services.registry.track(spaces.open(environment: environment, label: label ?? environment, workspace: key.rawValue, name: name,
+                                            ended: { rows.remove(key.rawValue) }) { _ = try await services.windows.createWorkspace(start, on: $0, into: window) })
+        return true
     }
 
     /// A Cloud Space's environment list and refusals, over the cmux Cloud app's ops.

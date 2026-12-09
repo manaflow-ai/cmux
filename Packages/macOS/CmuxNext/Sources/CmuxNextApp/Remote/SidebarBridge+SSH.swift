@@ -15,12 +15,23 @@ extension SidebarBridge {
         return SidebarMachine(id: MachineID(session.machineID), name: session.host.label, kind: .ssh, status: status, detail: tooltip)
     }
 
+    /// A Cloud Space machine's header: its life while it has no daemon to reach, else its link's state.
+    static func cloudSpaceMachine(_ cloud: CloudSpaceMachine) -> SidebarMachine {
+        machine(for: cloud.daemon, name: cloud.label, kind: .cloud).cloudLife(cloud.status, problem: cloud.problem)
+    }
+
+    /// Each remote daemon's sidebar section header: the SSH machines, then the Cloud Space machines.
+    static func remoteHeaders(_ machines: MachineRegistry) -> [(DaemonService, SidebarMachine, Bool, String?)] {
+        machines.ssh.map { ($0.daemon, sshMachine($0, machines: machines), true, String?.none) }
+            + (machines.cloudSpace?.machines.map { ($0.daemon, cloudSpaceMachine($0), true, String?.none) } ?? [])
+    }
+
     /// The header the sidebar draws for machine `machineID` (a Cloud machine, an SSH host or a paired server), built
     /// by the functions `sections` uses: the one read of a machine's link state, for the sidebar and the agent pane's
     /// composer strip (``AgentPaneMachineLink``). Nil for this Mac and a machine the app does not know.
     static func machineHeader(_ machineID: String, in machines: MachineRegistry) -> SidebarMachine? {
         if let ssh = machines.sshSession(machineID) { return sshMachine(ssh, machines: machines) }
-        return machines.server(machineID)?.sidebarMachine(machines: machines)
+        return machines.server(machineID)?.sidebarMachine(machines: machines) ?? machines.cloudSpace?.machine(machineID).map(cloudSpaceMachine)
     }
 
     /// Machine `machineID`'s link for an agent pane's composer strip: the header's same word (a link on its way reads connected).

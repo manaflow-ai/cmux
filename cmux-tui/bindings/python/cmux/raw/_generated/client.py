@@ -828,6 +828,9 @@ class GeneratedClientMixin:
     def set_window_title(self, title: str) -> EmptyResult:
         return self._invoke_command('set-window-title', SetWindowTitleRequest(title=title))
 
+    def set_workspace_machine(self, step: WorkspaceMachineStep, workspace_key: str, *, environment: Union[str, None, MissingType] = MISSING, machine: Union[str, None, MissingType] = MISSING, session_id: Union[str, None, MissingType] = MISSING) -> JsonValue:
+        return self._invoke_command('set-workspace-machine', SetWorkspaceMachineRequest(step=step, workspace_key=workspace_key, environment=environment, machine=machine, session_id=session_id))
+
     def set_workspace_metadata(self, workspace: Union[Id, None, MissingType] = MISSING, *, color: Union[str, None, MissingType] = MISSING, expected_generation: Union[str, None, MissingType] = MISSING, expected_revision: Union[int, None, MissingType] = MISSING, icon: Union[str, None, MissingType] = MISSING, keep_awake: Union[bool, None, MissingType] = MISSING, key: Union[str, None, MissingType] = MISSING, marked_unread: Union[bool, None, MissingType] = MISSING, mutation_id: Union[str, None, MissingType] = MISSING, origin: Union[str, None, MissingType] = MISSING, pinned: Union[bool, None, MissingType] = MISSING, title: Union[str, None, MissingType] = MISSING) -> JsonValue:
         return self._invoke_command('set-workspace-metadata', SetWorkspaceMetadataRequest(workspace=workspace, color=color, expected_generation=expected_generation, expected_revision=expected_revision, icon=icon, keep_awake=keep_awake, key=key, marked_unread=marked_unread, mutation_id=mutation_id, origin=origin, pinned=pinned, title=title))
 
@@ -1242,6 +1245,7 @@ GeneratedClientMixin.set_terminal_keep.__cmux_command__ = COMMANDS['set-terminal
 GeneratedClientMixin.set_terminal_tail_pin.__cmux_command__ = COMMANDS['set-terminal-tail-pin']
 GeneratedClientMixin.set_viewport_pane_width.__cmux_command__ = COMMANDS['set-viewport-pane-width']
 GeneratedClientMixin.set_window_title.__cmux_command__ = COMMANDS['set-window-title']
+GeneratedClientMixin.set_workspace_machine.__cmux_command__ = COMMANDS['set-workspace-machine']
 GeneratedClientMixin.set_workspace_metadata.__cmux_command__ = COMMANDS['set-workspace-metadata']
 GeneratedClientMixin.shell_read.__cmux_command__ = COMMANDS['shell-read']
 GeneratedClientMixin.shell_run.__cmux_command__ = COMMANDS['shell-run']

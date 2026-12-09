@@ -578,6 +578,7 @@
       "set-terminal-tail-pin",
       "set-viewport-pane-width",
       "set-window-title",
+      "set-workspace-machine",
       "set-workspace-metadata",
       "shell-read",
       "shell-run",

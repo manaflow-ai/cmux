@@ -172,6 +172,7 @@ extension AppActions {
                 services.registry.refuse(spaceRefusal)
                 return
             }
+            if services.remoteSpaces.startCloudWorkspace(spawn, space: spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile, window: pick) { return }
             services.registry.track(Task { ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected) })
             return
         }

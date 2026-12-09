@@ -67,7 +67,7 @@ extension DaemonCapability {
 
     /// Served only by the local (home) daemon; a remote machine's daemon never needs them.
     public static let homeOnly: [String] = names([.profiles, .personalTerminals, .browserProfiles, .bookmarks,
-                                                  .localConversations, .sessionIcon])
+                                                  .localConversations, .sessionIcon, .personalWorkspaceMachine])
     /// Written to the local daemon's personal rows instead of each machine's
     /// daemon once the local daemon serves `profiles-v1`.
     public static let personalOnHome: [String] = names([.workspaceGroups, .savedTabGroups])

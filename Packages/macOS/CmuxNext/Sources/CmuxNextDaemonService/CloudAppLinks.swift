@@ -1,4 +1,4 @@
-import CmuxNextCloud
+public import CmuxNextCloud
 import CmuxNextDaemon
 import Foundation
 import os
@@ -7,13 +7,13 @@ import os
 /// sessions (contract 2.3, C13b): its ops go through `apps-run` on the local
 /// daemon, and its `cloud.link.changed` events come back on the same
 /// connection as `apps-server-event`.
-enum CloudAppLinks {
+public enum CloudAppLinks {
     private nonisolated static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud")
 
     /// Subscribes `local`'s connection to app events again: the daemon sends
     /// them only to a connection that sent an `apps-` request, and a
     /// reconnected local connection is a new client.
-    static func resubscribe(local: DaemonService) async {
+    public static func resubscribe(local: DaemonService) async {
         guard let connection = local.connection else { return }
         _ = try? await connection.request(AppsTerminalLinksRequest())
     }
@@ -21,7 +21,7 @@ enum CloudAppLinks {
     /// The text a session shows after its link ended: what failed, then the
     /// next step ("click Connect"; v1 does not reconnect by itself). A
     /// failed check's own words stay in the log (``logEnded(_:)``).
-    static func endedMessage(_ error: any Error) -> String {
+    public static func endedMessage(_ error: any Error) -> String {
         switch error as? CloudLinkError {
         case .revoked?: CloudStrings.linkRevoked
         case .disconnected?, nil: CloudLinkError.droppedReason(error).map(CloudStrings.linkDisconnected(because:)) ?? CloudStrings.linkDisconnected
@@ -37,7 +37,10 @@ enum CloudAppLinks {
     }
 
     /// Logs why a link ended, with the details ``endedMessage(_:)`` leaves out (error level: a shipped build keeps no info).
-    static func logEnded(_ error: any Error) {
+    public static func logEnded(_ error: any Error) {
         logger.error("cloud link ended: \(String(describing: error), privacy: .public)")
     }
+
+    /// Runs Cloud app ops on `local`'s current connection (``CloudAppOpRunner``).
+    public static func ops(local: DaemonService) -> CloudAppOp { CloudAppOpRunner { await local.connection }.op }
 }

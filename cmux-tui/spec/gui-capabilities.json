@@ -363,6 +363,10 @@
       "(plans/cmux-next/data-model.md): a remote daemon never needs these.",
       "Per-terminal themes in personal state (`set-personal-terminal`)."
     ]},
+    {"case": "personalWorkspaceMachine", "wire": "personal-workspace-machine-v1", "tier": "optional", "doc": [
+      "The cmux Cloud machine that owns a workspace, in personal state",
+      "(`set-workspace-machine`, `list-personal.workspace_machines`)."
+    ]},
     {"case": "browserProfiles", "wire": "browser-profiles-v1", "tier": "optional", "doc": [
       "Browser profile records in personal state (plans/cmux-next/data-model.md 5)."
     ]},

@@ -912,6 +912,9 @@ fn dispatch_command(
         Command::SetPersonalTerminal { session_id, terminal_key, theme } => {
             cmd_profiles::set_personal_terminal(mux, session_id, terminal_key, theme)
         }
+        command @ Command::SetWorkspaceMachine { .. } => {
+            cmd_profiles::set_workspace_machine(mux, command)
+        }
         Command::ListWorkspaceGroups => cmd_workspaces::list_workspace_groups(mux),
         Command::CreateWorkspaceGroup { name, group, color, collapsed, index } => {
             cmd_workspaces::create_workspace_group(mux, name, group, color, collapsed, index)

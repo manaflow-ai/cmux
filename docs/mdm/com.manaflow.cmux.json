@@ -4178,6 +4178,14 @@
       "title" : "Cloud GitHub Auth Mode",
       "type" : "string"
     },
+    "cloud.spaceIdlePauseMinutes" : {
+      "default" : 30,
+      "description" : "A Cloud machine that a workspace in a Cloud Space started pauses after this many minutes with no one attached and no agent running. It resumes when you open the workspace.",
+      "maximum" : 1440,
+      "minimum" : 5,
+      "title" : "Pause Idle Space Machines After",
+      "type" : "number"
+    },
     "cloud.useMyGitHubLogin" : {
       "default" : false,
       "description" : "Off by default. Turn this on to carry this Mac’s GitHub CLI (gh) login to your own Cloud machines as a fallback when the cmux GitHub App does not cover a repository. Team policies always win. To remove a shared login, run cmux github login forget on that machine.",
@@ -7215,7 +7223,7 @@
     },
     "sidebar.profileMenu.style" : {
       "default" : "app",
-      "description" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out.",
+      "description" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out.",
       "enum" : [
         "app",
         "account"

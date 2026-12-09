@@ -2170,6 +2170,8 @@ export type WorkspaceGroup = {
   "name": string;
 };
 
+export type WorkspaceMachineStep = "claim" | "running" | "pause" | "resume" | "delete";
+
 export type WorkspaceMutationResult = {
   "changed"?: boolean;
   /** close-workspace with end_terminals and report_closed_ids: the closed.list groups the close stored, oldest first; closed.reopen of each restores exactly what it closed. */

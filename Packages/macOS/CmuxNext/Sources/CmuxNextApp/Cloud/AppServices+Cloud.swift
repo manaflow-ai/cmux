@@ -42,6 +42,9 @@ extension AppServices {
     /// Starts Cloud and keeps the registry context current.
     func startCloud() -> Task<Void, Never> {
         cloud.planObserved = { [weak self] in self?.paidPlanObserved($0) }
+        cloud.spaceMachines.ownerState = { [weak self] key, daemon in self.map { CloudSpaceOwnerState(key, on: daemon, doc: $0.sidebarDoc) } ?? .unknown }
+        cloud.spaceMachines.idleMinutes = { [weak self] in self?.settings?.snapshot.root.value(at: ["cloud", "spaceIdlePauseMinutes"])?.intValue ?? 30 }
+        cloud.spaceMachines.machineSize = { [weak self] in self?.settings.flatMap { CloudNewWorkspaceSetting().defaultMachineShape(in: $0.snapshot.root) } }
         cloud.start()
         iphone.pairedQuitRecord = agentPaneStateLoss
         iphone.wire(auth: cloud.auth, daemon: daemon, acpmuxHost: { [weak self] in self?.agentTabs.host }, acpmuxEnvironment: QuitAgents.environment(self),
