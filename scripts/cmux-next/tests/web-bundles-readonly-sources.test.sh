@@ -62,4 +62,5 @@ git -C "$src" check-ignore -q "$STRINGS" || fail "$STRINGS is not ignored"
 git -C "$src" check-ignore -q "$INSPECTOR" || fail "$INSPECTOR is not ignored"
 ! git -C "$src" ls-files --error-unmatch "$INSPECTOR" >/dev/null 2>&1 || fail "$INSPECTOR is committed; it is build output (RFD 0048)"
 
+
 echo "web-bundles-readonly-sources: ok"
