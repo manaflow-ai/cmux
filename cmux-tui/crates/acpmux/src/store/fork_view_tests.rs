@@ -919,9 +919,11 @@ fn contention_under_stop_and_checkpoint() {
         v.sort_by(f64::total_cmp);
         v.get(((v.len().max(1) - 1) as f64 * q) as usize).copied().unwrap_or(-1.0)
     };
-    let (mut reads, mut stops) = std::thread::scope(|sc| {
-        sc.spawn(|| {
+    let (mut reads, mut stops, mut scans) = std::thread::scope(|sc| {
+        let scanner = sc.spawn(|| {
+            let mut took = Vec::new();
             while !done.load(Ordering::SeqCst) {
+                let t = Instant::now();
                 crate::qos::background(|| {
                     view.scan_kinds("big", &["agent_message_chunk"], &mut |_| {
                         std::thread::sleep(Duration::from_millis(1));
@@ -929,8 +931,10 @@ fn contention_under_stop_and_checkpoint() {
                     })
                 })
                 .unwrap();
+                took.push(t.elapsed().as_secs_f64() * 1000.0);
                 std::thread::sleep(Duration::from_millis(500));
             }
+            took
         });
         let stopper = sc.spawn(|| {
             let mut took = Vec::new();
@@ -965,7 +969,7 @@ fn contention_under_stop_and_checkpoint() {
         std::thread::sleep(Duration::from_secs(seconds));
         done.store(true, Ordering::SeqCst);
         let reads: Vec<f64> = readers.into_iter().flat_map(|r| r.join().unwrap()).collect();
-        (reads, stopper.join().unwrap())
+        (reads, stopper.join().unwrap(), scanner.join().unwrap())
     });
     let line = serde_json::json!({
         "seconds": seconds,
@@ -976,6 +980,9 @@ fn contention_under_stop_and_checkpoint() {
         "stops": stops.len(),
         "stop_p50_ms": quantile(&mut stops, 0.5),
         "stop_max_ms": quantile(&mut stops, 1.0),
+        "scans": scans.len(),
+        "scan_p50_ms": quantile(&mut scans, 0.5),
+        "scan_max_ms": quantile(&mut scans, 1.0),
     });
     println!("FORK-LOCK {line}");
 }

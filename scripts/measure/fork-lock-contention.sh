@@ -20,10 +20,15 @@ command -v cargo >/dev/null || ./scripts/install-rust-ci.sh
 export PATH="$HOME/.cargo/bin:$PATH"
 files=(cmux-tui/crates/acpmux/src/worker_lock.rs cmux-tui/crates/acpmux/src/worker_lock_tests.rs
   cmux-tui/crates/acpmux/src/store/fork_view.rs cmux-tui/crates/acpmux/src/qos.rs)
-run() {
+log="${TMPDIR:-/tmp}/fork-lock-contention.log"; : >"$log"
+run() { # the whole cargo output goes to $log; a failed build or test prints its tail and stops
+  local status=0
   (cd cmux-tui && FORK_LOCK_SECONDS="$seconds" RUSTFLAGS="${RUSTFLAGS:-} --cfg acpmux_tests_rest" \
-    cargo test --locked -p acpmux --lib contention_under_stop_and_checkpoint -- --ignored --nocapture 2>&1) \
-    | sed -n "s/^FORK-LOCK /FORK-LOCK $1 /p"
+    cargo test --locked -p acpmux --lib contention_under_stop_and_checkpoint -- --ignored --nocapture) \
+    >>"$log" 2>&1 || status=$?
+  if (( status )); then echo "fork-lock-contention.sh: $1 failed (exit $status); last lines of $log:" >&2
+    tail -40 "$log" >&2; exit "$status"; fi
+  sed -n "s/^FORK-LOCK /FORK-LOCK $1 /p" "$log" | tail -1
 }
 if [[ -z "$base" ]]; then run after; exit 0; fi
 git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --quiet --depth=1 origin "$base"
