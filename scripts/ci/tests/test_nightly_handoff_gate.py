@@ -44,7 +44,11 @@ class NightlyHandoffGateTests(unittest.TestCase):
             ("push", "refs/heads/main", "", "", "", "", "", False),
         )
         for event_name, ref, handoff, schedule, build_only, seed_only, fast_build, expected in cases:
-            repository = "example/cmux" if ref == "refs/heads/main" and event_name == "push" and not handoff else "manaflow-ai/cmux"
+            repository = (
+                "example/cmux"
+                if ref == "refs/heads/main" and event_name == "push" and not handoff
+                else "manaflow-ai/cmux"
+            )
             with self.subTest(event_name=event_name, ref=ref, schedule=schedule):
                 self.assertEqual(
                     MODULE.blocks_classic_publication(
