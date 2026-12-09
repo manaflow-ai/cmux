@@ -145,7 +145,9 @@ class RunnerSetTests(unittest.TestCase):
         runs_on = runs_on_text(job, "pr-checks.yml#advisory")
         self.assertNotIn("cmux-need-gate-control", runs_on)
         # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to (cmux-need-secret since #68244).
-        self.assertTrue(runs_on.endswith("'cmux-need-secret' }}"), runs_on)
+        # #77009: attempt 1 asks for it; only a stalled job's re-run spills to a fresh Namespace VM.
+        self.assertRegex(runs_on, r"github\.run_attempt == 1 && 'cmux-need-secret' \|\| 'nscloud-[a-z0-9.-]+' \}\}$"
+                         r"|'cmux-need-secret' \}\}$", runs_on)
         self.assertNotIn("vars.", runs_on)
         for persistent in ("RUNNER_POOLS", "cmux-linux", "cmux-fleet-linux-x64"):
             self.assertNotIn(persistent, runs_on)
