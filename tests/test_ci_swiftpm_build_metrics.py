@@ -66,8 +66,9 @@ ld: symbol(s) not found for architecture arm64
 clang: error: linker command failed with exit code 1 (use -v to see invocation)
 """
 
-# A swift that fails the link with STALE_LINK while FAKE_STALE (a path) exists, or always with
-# FAKE_STALE_ALWAYS, and counts its runs in FAKE_RUNS.
+# A swift that fails the link with STALE_LINK while FAKE_STALE (a path) exists, or fails with a
+# stale explicit module while FAKE_EXPLICIT_STALE exists. FAKE_STALE_ALWAYS keeps the link failure
+# on both attempts. Every invocation counts in FAKE_RUNS.
 FAKE_LINKING_SWIFT = """#!/usr/bin/env python3
 import os, pathlib, sys
 if sys.argv[1:] == ['--version']:
@@ -82,8 +83,16 @@ if os.environ.get('FAKE_STALE_ALWAYS') or pathlib.Path(os.environ['FAKE_STALE'])
     if os.environ.get('FAKE_LINK_SIGNAL'):
         os.kill(os.getpid(), int(os.environ['FAKE_LINK_SIGNAL']))
     sys.exit(1)
+if os.environ.get('FAKE_EXPLICIT_STALE') and pathlib.Path(os.environ['FAKE_EXPLICIT_STALE']).exists():
+    sys.stdout.write(os.environ['FAKE_EXPLICIT_OUTPUT'])
+    sys.stdout.flush()
+    sys.exit(1)
 print('Build complete! (0.1s)')
 """
+
+STALE_EXPLICIT = ("error: file '/tmp/CmuxNextAppUI/include/cmux_layout_reducer_ffi.h' has been modified "
+                  "since the module file '/tmp/CmuxNextAppUI/SwiftExplicitPrecompiledModules/"
+                  "CCmuxLayoutReducerFFI.pcm' was built\n")
 
 # Every wrapper run ends within this, with any process it started.
 RUN_TIMEOUT_SECONDS = 120
@@ -324,6 +333,28 @@ class SwiftPMBuildMetricsTests(unittest.TestCase):
         return {"FAKE_RUNS": str(self.runs), "FAKE_STALE": str(debug / "CmuxNextAgentPane.build/AcpmuxHarnessList.swift.o"),
                 "FAKE_LINK_OUTPUT": STALE_LINK, **environment}
 
+    def explicit_module_build(self):
+        target = Path(self.temporary.name) / "spm-scratch/key/Packages__macOS__CmuxNext"
+        for relative in (
+            "out/Products/debug/include/CCmuxLayoutReducerFFI/cmux_layout_reducer_ffi.h",
+            "out/Intermediates.noindex/SwiftExplicitPrecompiledModules/CCmuxLayoutReducerFFI.pcm",
+            "out/Intermediates.noindex/ExplicitPrecompiledModules/CCmuxLayoutReducerFFI.scan",
+            "out/ModuleCache.noindex/module.pcm",
+            "debug/CmuxNextAppUI.build/App.swift.o",
+        ):
+            path = target / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("stale")
+        (self.package / ".build").symlink_to(target, target_is_directory=True)
+        swift = self.bin / "swift"
+        swift.write_text(FAKE_LINKING_SWIFT)
+        swift.chmod(0o755)
+        self.runs = Path(self.temporary.name) / "runs"
+        marker = target / "out/Intermediates.noindex/SwiftExplicitPrecompiledModules/CCmuxLayoutReducerFFI.pcm"
+        return target, {"FAKE_RUNS": str(self.runs), "FAKE_STALE": str(target / "never"),
+                        "FAKE_LINK_OUTPUT": STALE_LINK, "FAKE_EXPLICIT_STALE": str(marker),
+                        "FAKE_EXPLICIT_OUTPUT": STALE_EXPLICIT}
+
     def test_stale_link_modules_are_the_symbol_owner_and_the_referencing_objects(self):
         debug = self.stale_build()
         modules = METRICS.stale_link_modules(self.package / ".build", STALE_LINK.splitlines())
@@ -349,6 +380,21 @@ class SwiftPMBuildMetricsTests(unittest.TestCase):
         self.assertTrue((debug / "CmuxNextSidebar.build/primary.priors").is_file())
         self.assertIn(b"Stale SwiftPM objects", result.stderr)
         self.assertIn(b"Undefined symbols for architecture arm64", (self.output / "swift-test.log").read_bytes())
+
+    def test_stale_explicit_modules_clear_build_outputs_and_build_once_more(self):
+        target, environment = self.explicit_module_build()
+        result, receipt = self.run_build(**environment)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.runs.read_text().count("run"), 2)
+        self.assertEqual(receipt["attempts"], 2)
+        self.assertEqual(receipt["stale_module_retry"], {
+            "detected": True, "first_exit_code": 1, "crashed": False,
+            "cleared": ["debug", "out"],
+        })
+        self.assertFalse((target / "out").exists())
+        self.assertFalse((target / "debug").exists())
+        self.assertTrue((target / "artifacts").exists() is False)
+        self.assertIn(b"Stale SwiftPM explicit modules", result.stderr)
 
     def test_a_link_failure_that_survives_the_clear_is_not_retried_again(self):
         debug = self.stale_build()
