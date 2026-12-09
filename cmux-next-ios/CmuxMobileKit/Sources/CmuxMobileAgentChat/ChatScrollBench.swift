@@ -1106,6 +1106,9 @@ final class ChatScrollBench: NSObject {
         let store = list.store
         let wall = max(stats.seconds, 0.001)
         var line: [String: Any] = [
+            // When the step began, as the system's uptime: the stall log's lines (`PerfStallSampler`) carry the
+            // same clock, so a held frame's stack is found by its time (`slow.atMs` is from here).
+            "stepUptime": num(stepStart, 3),
             "phase": step.name, "pass": pass, "frames": stats.frames, "s": num(stats.seconds),
             "hitch": ["over20": stats.over20, "over33": stats.over33, "over100": stats.over100,
                       "worstMs": num(stats.worstFrameMs, 1)] as [String: Any],
