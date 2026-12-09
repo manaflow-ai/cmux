@@ -139,7 +139,6 @@ paths = [
   "cmux-tui/bindings/**",
   "Packages/macOS/CmuxNext/Sources/CmuxNextBridge/**",
   "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeRules.swift",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/WelcomeRule.swift",
   "**/*FFI*.swift",
 ]
 
@@ -214,7 +213,6 @@ budget = "bytes sent per sidebar row <= 2 KB at 1,104 rows x 5 Chiefs, 160 KB cm
 [[area]]
 name = "Swift↔Rust bridge"
 paths = [
-  "Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/WelcomeRule.swift",
   "cmux-tui/crates/cmux-home-rules",
   "cmux-tui/crates/cmux-app-ffi",
 ]
@@ -240,12 +238,6 @@ paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextBridge/SidebarMapping+Face.swi
 situations = ["bridge", "main-thread"]
 benches = ["ChiefFaceFlushBenchTests"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextBridgeTests"]
-
-[[area]]
-name = "Chief pictures"
-paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/ChiefMascotPicks.swift"]
-situations = ["main-thread"]
-benches = ["ChiefFaceFlushBenchTests"]
 
 [[area]]
 name = "Agent pane transport (daemon → pane)"
@@ -864,7 +856,7 @@ paths = [
 ]
 benches = ["first-run-one-screen-nightly", "next-first-run-setup-nightly", "onboarding-new-person-production", "agent-shortcut-found-nightly"]
 tests = [
-  "swift test --package-path Packages/macOS/CmuxNext --filter 'FirstRunSetupTests|OnboardingAgentsStepTests|OnboardingAccountSignInTests|MessageChiefGlobalHotKeyTests'",
+  "swift test --package-path Packages/macOS/CmuxNext --filter 'FirstRunSetupTests|OnboardingAgentsStepTests|OnboardingAccountSignInTests'",
   "bash scripts/ci/run-webviews-tests.sh pages/onboarding/",
 ]
 budget = "each probe ok on the newest nightly run: a clean Mac reaches a first agent reply with at most one decision before the composer, and the agent shortcut is offered in one click"
@@ -1994,10 +1986,6 @@ paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextChecklist/**"]
 name = "swift:CmuxNextChiefMemory"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextChiefMemory/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextChiefMemoryTests"]
-
-[[unit]]
-name = "swift:CmuxNextChiefPetWiring"
-paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/**"]
 
 [[unit]]
 name = "swift:CmuxNextChiefViews"

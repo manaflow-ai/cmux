@@ -113,6 +113,8 @@ OWNED_SECRET_JOBS = {
     'nightly-next-one': "builds, signs and publishes nightly-next in one job on cmux15's signer label (NIGHTLY_NEXT_ONE_JOB)",
     'nightly-next-hedge': "nightly-next-one's unsigned compile on the signer Mac the pick did not take (hedge_pin); "
                           "its GH_TOKEN_SPARES gh steps, no signing secret",
+    'nightly-next-build': "nightly-next-prebuild's steps on the nightly-only pool, off every signer: no signing key or environment secret; "
+                          "its GH_TOKEN_SPARES gh steps only",
     'nightly-next-prebuild': "nightly-next-one's compile on the signing Mac as the non-admin compile-guest user: no signing key or environment secret; "
                              "its GH_TOKEN_SPARES gh steps only",
     'sign-live-code-variant': "signs, notarizes and publishes nightly-next-one's live code variant on the same signer label",

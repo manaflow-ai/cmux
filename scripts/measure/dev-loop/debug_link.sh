@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# goal dev-loop-ceiling, loop debug_link: what a one-file Swift edit costs in the Debug build developers run
+# (scripts/reload.sh --tag --build-only), split by xcodebuild's own task categories (-showBuildTimingSummary): Swift
+# compile, the CmuxNextApp.framework link (Ld), the copy into the app, codesign and script phases. Leo, 2026-12-08:
+# "what even causes us to need to rebuild the whole app JUST for swift/its ui".
+#
+#   scripts/measure/dev-loop/debug_link.sh OUT [N]          (from the repo root on a fleet Mac)
+#   cmux-ci run --class exclusive --measurement --script scripts/measure/dev-loop-ceiling.sh --ref <sha> \
+#     --arg=.build/dlc --arg=5 --arg=debug_link --artifact .build/dlc
+#
+# Arms: DLC_LINK_ARMS, `;`-separated; each arm is `name=SETTING=VALUE,SETTING=VALUE` (no settings: the checkout's
+# own Debug settings), handed to reload.sh as CMUX_RELOAD_XCODEBUILD_SETTINGS. Default: below. Every
+# arm builds in one DerivedData, one after another on one Mac: a cold build first, then one switch build per arm
+# (its settings in place, not timed as a round), then N rounds of one private declaration appended to a leaf UI
+# file (CmuxNextDesign, which the app and most UI modules import) and a rebuild. Its interface does not change, so
+# the round is the floor a Swift UI edit pays: one module's compile, the framework's relink, embed, sign.
+# Writes OUT/debug_link.json (schema dev-loop-ceiling/loop/v1) and OUT/debug_link-<arm>-<round>.log.
+set -uo pipefail
+
+out="${1:-.build/dlc-debug_link}"
+n="${2:-5}"
+mkdir -p "$out"
+out="$(cd "$out" && pwd)"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+edited="Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Text/TitleRoll.swift"
+backup="$out/TitleRoll.swift.orig"
+# 2026-12-08 step e07450a3 (29003fe5bf): DEAD_CODE_STRIPPING=NO, LD_DONT_RUN_DEDUPLICATION=YES and
+# COMPILER_INDEX_STORE_ENABLE=NO each left a one-line edit at ~280 s (no-op ~96 s): the link is not the cost. These
+# arms test the compile side: testability (internal decls in every swiftmodule, so a private edit may still change
+# what dependents import) and explicit module builds (a dependency scan on every build, the no-op's suspect).
+default_arms="base=;notestability=ENABLE_TESTABILITY=NO;noexplicit=SWIFT_ENABLE_EXPLICIT_MODULES=NO"
+arms="${DLC_LINK_ARMS:-$default_arms}"
+dd="$out/DerivedData"
+
+restore() {
+  if [[ -f "$backup" ]]; then cp "$backup" "$edited" && rm -f "$backup"; fi
+}
+trap restore EXIT
+trap 'restore; exit 130' INT TERM
+cp "$edited" "$backup" || { echo "debug_link: no $edited" >&2; exit 1; }
+
+export CMUX_DEV_BACKEND_MODE=local
+# -showBuildTimingSummary on every build (reload.sh), the per-category seconds each round reports.
+export CMUX_SWIFT_INCREMENTAL_DIAGNOSTICS=1
+rows="$out/debug_link.rows"
+: >"$rows"
+
+build() { # ARM SETTINGS LABEL -> appends one row: arm label rc wall_s log
+  local arm="$1" settings="$2" label="$3" log="$out/debug_link-$1-$3.log" t0 t1 rc
+  t0=$(/usr/bin/python3 -c 'import time; print(time.time())')
+  CMUX_RELOAD_XCODEBUILD_SETTINGS="$settings" \
+    scripts/reload.sh --tag dlc-link --build-only --no-global-cli-links --derived-data "$dd" >"$log" 2>&1
+  rc=$?
+  t1=$(/usr/bin/python3 -c 'import time; print(time.time())')
+  # reload.sh keeps xcodebuild's own output (the timing summary) in the log it names; the next build reuses it.
+  local xlog
+  xlog="$(sed -n 's/^==> log: //p' "$log" | tail -1)"
+  if [[ -n "$xlog" && -f "$xlog" ]]; then cp "$xlog" "$out/debug_link-$arm-$label.xcodebuild.log"; fi
+  printf '%s\t%s\t%s\t%s\t%s\n' "$arm" "$label" "$rc" \
+    "$(/usr/bin/python3 -c "print(round($t1 - $t0, 2))")" "$log" >>"$rows"
+  echo "debug_link: $arm $label rc=$rc $(/usr/bin/python3 -c "print(round($t1 - $t0, 1))") s"
+  # The split on stdout too: run as the step's own script, it reaches the step log even when no artifact comes back.
+  /usr/bin/python3 -I "$here/debug_link/report.py" --categories "$out/debug_link-$arm-$label.xcodebuild.log" || true
+  return "$rc"
+}
+
+rc=0
+first=1
+IFS=';' read -ra arm_list < <(printf '%s\n' "$arms")
+for spec in "${arm_list[@]}"; do
+  arm="${spec%%=*}"
+  settings="${spec#*=}"
+  settings="${settings//,/ }"
+  cp "$backup" "$edited"
+  if [[ $first -eq 1 ]]; then
+    build "$arm" "$settings" cold || rc=1
+    first=0
+  fi
+  build "$arm" "$settings" switch || rc=1
+  build "$arm" "$settings" noop || rc=1
+  for ((i = 1; i <= n; i++)); do
+    printf '\nprivate let dlcDebugLinkEdit%s = %s\n' "$i" "$RANDOM" >>"$edited"
+    build "$arm" "$settings" "edit$i" || rc=1
+  done
+done
+restore
+
+/usr/bin/python3 -I "$here/debug_link/report.py" "$rows" "$out/debug_link.json" "$n" || rc=1
+exit "$rc"

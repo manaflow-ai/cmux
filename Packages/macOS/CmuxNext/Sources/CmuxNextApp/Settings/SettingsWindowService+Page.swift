@@ -92,8 +92,6 @@ extension SettingsWindowService {
             section("import_suggestions") { _ in ["import_suggestions": ImportSuggestionsCenter.shared.settingsJSON] },
             section("web_updates") { _ in ["web_updates": WebUpdates.shared.pageJSON] },
             section("app_update") { ["app_update": $0.services.updater.settingsPageJSON] },
-            // Chief > Voice input: home.voiceInput, null where the tunable does not exist (Release).
-            section("voice_input") { _ in ["voice_input": ChiefVoiceInputPageRoute().hostJSON] },
             // Settings > Menus: every right-click menu's rows and the person's arrangement of it.
             section("context_menus") { ["context_menus": $0.contextMenusRoute.hostJSON] },
             section("settings_file") { ["settings_file": $0.services.settings.map { .string($0.file.url.path(percentEncoded: false)) } ?? .null] },
