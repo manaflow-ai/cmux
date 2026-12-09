@@ -173,6 +173,21 @@ fn a_phones_held_back_review_says_why() {
     assert_eq!(sent["value"]["cleared"], json!(["a", "b"]), "{sent}");
 }
 
+/// T45: a review from a phone the person removed from this Mac says so in the phone's words,
+/// never naming acpmux or its reason code. Nothing went out, so the key is free for the next try.
+#[test]
+fn a_removed_phones_review_says_the_phone_was_removed() {
+    let session = session("removed");
+    let handed = RefCell::new(Vec::new());
+    let refused = send(&session, &request("Review", KEY), Handover::PhoneRemoved, &handed);
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.details["reason"], "send_failed", "{refused:?}");
+    let copy = "nothing was sent: this phone was removed from this Mac";
+    assert_eq!(refused.details["extra"]["message"], copy, "{refused:?}");
+    let sent = send(&session, &request("Review", KEY), Handover::Delivered, &handed).unwrap();
+    assert_eq!(sent["value"]["cleared"], json!(["a", "b"]), "{sent}");
+}
+
 #[test]
 fn prompt_ids_are_raw_and_stable_across_sessions() {
     let first = session("first");
