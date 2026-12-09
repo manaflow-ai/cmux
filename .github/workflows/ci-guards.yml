@@ -1982,6 +1982,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_only_files_stay_guarded.py
 
+      - name: Validate registered mobilekit linux projection imports
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_mobilekit_linux_projection_imports.py
+
       - name: Validate registered ios kit live test sleeps
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_kit_live_test_sleeps.py
