@@ -257,6 +257,16 @@ async fn every_carry_of_the_phones_turn_ends_once_its_full_access_ended() {
 const LIMIT: &str =
     "API Error: Request rejected (429) · This request would exceed your account's rate limit";
 
+/// The phone's turn in `s` cut by the account's rate limit, its continuation waiting
+/// `retry_after` seconds for the reset.
+async fn cut_by_the_limit(f: &mut Fixture, s: &str, retry_after: u64) {
+    f.hub.config.write().await.auto_resume_delays_ms = Some(vec![25, 25, 25, 25]);
+    let mut cut = prompt(s, &format!("recover-once: {LIMIT}; Retry-After: {retry_after}"));
+    cut["_meta"] = json!({"acpmux": {"promptId": "p-cut"}});
+    let r = f.phone.call(method::SESSION_PROMPT, cut).await;
+    assert!(r.get("error").is_some(), "{r}");
+}
+
 /// Review of #77642 at 433441ed, F4: turning the phone's Full access off while the continuation
 /// of its cut turn waits out the chat's rate limit ends that continuation only. The hold stays to
 /// its reset: the Mac app's prompt queued behind it starts no turn before the reset, then runs
@@ -264,12 +274,8 @@ const LIMIT: &str =
 #[tokio::test]
 async fn turning_the_phone_off_ends_its_continuation_and_keeps_the_rate_limit_hold() {
     let mut f = fixture("rate-swept").await;
-    f.hub.config.write().await.auto_resume_delays_ms = Some(vec![25, 25, 25, 25]);
     let s = f.phone.started(&f.d, "fagent").await;
-    let mut cut = prompt(&s, &format!("recover-once: {LIMIT}; Retry-After: 4"));
-    cut["_meta"] = json!({"acpmux": {"promptId": "p-cut"}});
-    let r = f.phone.call(method::SESSION_PROMPT, cut).await;
-    assert!(r.get("error").is_some(), "{r}");
+    cut_by_the_limit(&mut f, &s, 4).await;
     let scheduled = first(&mut f.person, &s, "auto_resume_scheduled", 10, |_| true).await;
     assert_eq!(scheduled["reason"], "rate_limit", "{scheduled}");
     let held = first(&mut f.person, &s, "rate_limit_held", 1, |_| true).await;
@@ -301,5 +307,33 @@ async fn turning_the_phone_off_ends_its_continuation_and_keeps_the_rate_limit_ho
     assert!(started.at >= until, "it started before the reset: {} < {until}", started.at);
     let said = log.iter().filter(|e| e.kind == "user_message").find(macs).expect("its words");
     assert!(!said.msg.to_string().contains("HTTP 429"), "it took the continuation's words");
+    done(f).await;
+}
+
+/// Review of #77642 at 1810c8a7, F2: in a chat the person's Stop parked on the rate limit, the
+/// phone's continuation ends when its Full access does, and leaves no words behind: the person's
+/// own prompt that takes the chat back runs alone, without "your previous turn was cut off".
+#[tokio::test]
+async fn the_phones_continuation_refused_in_a_parked_chat_leaves_no_words() {
+    let mut f = fixture("rate-parked").await;
+    let s = f.phone.started(&f.d, "fagent").await;
+    cut_by_the_limit(&mut f, &s, 600).await;
+    first(&mut f.person, &s, "auto_resume_scheduled", 10, |_| true).await;
+    let r = f.person.call(method::SESSION_CANCEL, json!({"sessionId": s})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let parked = first(&mut f.person, &s, "rate_limit_parked", 10, |_| true).await;
+    assert_eq!(parked["why"], "stopped", "{parked}");
+    full_access_off(&mut f).await;
+    let resumed = |m: &Value| m["promptId"].as_str().is_some_and(|p| p.starts_with("p-cut~"));
+    let refused = first(&mut f.person, &s, "prompt_refused", 10, resumed).await;
+    assert_eq!(refused["data"]["reason"], "remote.full_access_ended", "{refused}");
+    let r = f.person.call(method::SESSION_PROMPT, prompt(&s, "from-the-mac")).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let log = f.hub.events(&s, 0, 10_000).unwrap();
+    let unparked = log.iter().find(|e| e.kind == "rate_limit_unparked").expect("taken back");
+    assert_eq!(unparked.msg["continues"], false, "{}", unparked.msg);
+    let macs = |e: &&acpmux::store::EventRecord| e.msg.to_string().contains("from-the-mac");
+    let said = log.iter().filter(|e| e.kind == "user_message").find(macs).expect("its words");
+    assert!(!said.msg.to_string().contains("HTTP 429"), "it took the refused words: {}", said.msg);
     done(f).await;
 }

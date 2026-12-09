@@ -379,8 +379,7 @@ pub(super) struct CutTurn<'a> {
     pub prompt_id: &'a str,
     pub turn_id: &'a str,
     pub control: Control,
-    /// The phone served as the app that sent its Local prompt (`PromptOptions::full_access_device`):
-    /// its continuation is that phone's too, checked again at its dispatch. None for any other.
+    /// The phone served as the app that sent its Local prompt, whose continuation it is; else None.
     pub device: Option<&'a str>,
     pub trust_gate: bool,
     pub error: &'a str,
@@ -1078,9 +1077,8 @@ impl Hub {
                 return;
             };
             if set {
-                // Its wait may shorten the chat's idle period (`idle_governor.rs`): the reaper
-                // takes the new deadline. The phone's that sent its prompt ends it early when
-                // that phone's Full access does (`phone_sweep.rs`).
+                // Its wait may shorten the chat's idle period: the reaper takes the new deadline
+                // (`idle_governor.rs`). Its phone's Full access ending ends it (`phone_sweep.rs`).
                 hub.idle_wake.notify_one();
                 hub.phone_wait(&session, control, device.as_deref(), &wake);
                 hub.wait_retry(&session, &turn_id, reason, next_at, &wake).await;
@@ -1862,6 +1860,10 @@ impl Hub {
                 self.lift_rate_hold(session, why);
             }
         };
+        // Again: a compaction's continuation comes here straight, and nothing awaits to the fold.
+        if let Some(e) = self.phone_as_app_ended(cut.control, cut.device) {
+            return self.phone_continuation_ended(session, &cut, attempt, &e);
+        }
         let fired_gen = match self.fire_pending(session, cut_turn) {
             Ok(fired_gen) => fired_gen,
             // Stop or close took it, or a newer turn replaced it.

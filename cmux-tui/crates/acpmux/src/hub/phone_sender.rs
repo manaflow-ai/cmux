@@ -11,11 +11,14 @@
 //! - Read back, the name is the live phone record of that name, unless the person removed a phone
 //!   of that name since the record was written (`Pairing::phone_named`): then no device, and the
 //!   run is refused (`remote.full_access_ended`).
-//! - A record written before records named their sender has no [`KEY`]. Read back once, it runs as
-//!   the daemon before ran it: a queued prompt, its copy put back in the queue, a continuation or a
-//!   carried turn for no machine (the Mac app's), a Retry for the device it recorded
-//!   (`auto_resume/restore.rs`). So a phone's prompt queued before the update, whose phone is
-//!   turned off or removed before it runs, still runs once, as it would have before.
+//! - A record written before records named their sender has no [`KEY`]. Read back, at every
+//!   restart until it runs, it runs as the daemon before ran it: a queued prompt, its copy put back
+//!   in the queue, a continuation or a carried turn for no machine (the Mac app's), a Retry for the
+//!   credential it recorded (`auto_resume/restore.rs`). So a phone's prompt queued before the
+//!   update, whose phone is turned off or removed before it runs, still runs once, as it would have
+//!   before; the phone's Retry runs only while that credential is still live with Full access on
+//!   (or the one that replaced it since this daemon started). One whose credential this daemon
+//!   does not know is refused saying it is from before the update ([`BEFORE_UPDATE`]).
 
 use crate::hub::{Control, Hub};
 use serde_json::{Value, json};
@@ -27,6 +30,20 @@ pub(in crate::hub) const KEY: &str = "phoneAsApp";
 /// The sender of a Local run whose phone was removed since it was kept: no device has this id or
 /// this name, so it stays refused when it is written again.
 const PHONE_GONE: &str = "acpmux:phone-removed";
+
+/// The sender of a Local Retry recorded before records named theirs whose credential this daemon
+/// does not know (replaced before the update, or removed): no device has this id, so it is refused
+/// as that credential was, with copy that says why ([`refusal`]).
+const BEFORE_UPDATE: &str = "acpmux:before-the-update";
+
+/// Why a run the phone served as the app sent as `device` is refused once its Full access ended
+/// (`Hub::phone_as_app_ended`).
+pub(in crate::hub) fn refusal(device: &str) -> &'static str {
+    if device == BEFORE_UPDATE {
+        return "this Retry was from before the update; send it again";
+    }
+    "this phone's Full access ended after it sent this (turned off on the Mac, the phone removed, or it reconnected too many times since); send it again"
+}
 
 impl Hub {
     /// What a record of a run under `control` keeps of its sender `device` ([`KEY`]): for a Local
@@ -120,6 +137,14 @@ impl Hub {
         let sender = self.restored_phone(&e.msg, control, e.at);
         queued[KEY] = self.phone_record(control, sender.as_deref());
         Some(queued)
+    }
+
+    /// The device a Local Retry recorded before [`KEY`] runs for: the credential `id` it recorded
+    /// while this daemon knows it (`Pairing::phone_name`, which follows a reissue since this daemon
+    /// started), else [`BEFORE_UPDATE`]: as refused, saying why.
+    pub(in crate::hub) fn recorded_retry_device(&self, id: Option<&str>) -> Option<String> {
+        let known = |d: &str| self.pairing.phone_name(d).map(|_| d.to_owned());
+        id.map(|d| known(d).unwrap_or_else(|| BEFORE_UPDATE.to_owned()))
     }
 
     /// The live phone record named `name` for a run kept since `at`, else [`PHONE_GONE`]. A

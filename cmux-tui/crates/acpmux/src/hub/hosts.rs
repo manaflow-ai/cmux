@@ -1224,7 +1224,7 @@ impl Hub {
                                 prompt_id: &prompt_id,
                                 turn_id: &turn_id,
                                 control,
-                                device: device.as_deref(),
+                                device: device.as_deref().filter(|_| control == Control::Local),
                                 trust_gate,
                                 error,
                                 not_before: *not_before,

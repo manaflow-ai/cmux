@@ -4,10 +4,14 @@
 //! reset, a continuation that ends well and the person's Retry are driven. Nothing is refused or
 //! lost; everything runs with the authority the daemon before gave it: a queued prompt, an
 //! unread steer and its copy, a carried turn and a continuation as the Mac app's, a Retry for the
-//! device it recorded, so the Retry of a phone whose Full access is off is refused; and the
-//! continuation folded at the reset goes into a prompt that runs.
+//! device it recorded, so the Retry of a phone whose Full access is off is refused, as is one
+//! whose credential this daemon does not know; a Web turn's continuation for no machine, though
+//! its turn named one (the owner's phone); and the continuation folded at the reset goes into a
+//! prompt that runs. A Web turn a restart adopts goes on for no machine too (`durable_agents`
+//! `adopted_overload.rs`).
 //!
-//! The same test passes at the commit this branch is based on, with its API: the daemon before.
+//! The first test passes at the commit this branch is based on, with its API: the daemon before.
+//! The second is this update's: the refusal of that unknown credential's Retry says why.
 
 use super::*;
 use std::time::Duration;
@@ -124,18 +128,21 @@ fn restored(s: &Session) -> Vec<(String, Control, Option<String>, bool)> {
 async fn a_log_written_before_the_update_restores_as_the_daemon_before_read_it() {
     use crate::config::{Config, StoreMode};
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
-    let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
+    // Web turns run in the folder: a Web root, in an asking mode.
+    let root = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+    let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake",
+        "webRoots": [root], "webAskingModes": {"fake": ["normal", "strict"]}});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;
     let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     let hub = Hub::new(cfg, store);
     let mut chats = Vec::new();
-    for _ in 0..7 {
+    for _ in 0..9 {
         let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
         chats.push(hub.new_session(req).await.unwrap());
     }
-    let [queue, carry, rate, cont, retry, on, off] =
-        <[Arc<Session>; 7]>::try_from(chats).unwrap_or_else(|_| panic!("seven chats"));
+    let [queue, carry, rate, cont, retry, on, off, web, old] =
+        <[Arc<Session>; 9]>::try_from(chats).unwrap_or_else(|_| panic!("nine chats"));
     // A Mac that paired two phones; one's Full access is off now.
     let (phone_on, _) = hub.pairing.issue_phone("phone-on").unwrap();
     let (phone_off, _) = hub.pairing.issue_phone("phone-off").unwrap();
@@ -188,14 +195,29 @@ async fn a_log_written_before_the_update_restores_as_the_daemon_before_read_it()
             "control": "local", "trustGate": false, "person": true, "fullAccessDevice": phone.id});
         hub.append(s, "mux", "auto_resume_manual", manual);
     }
+    // A phone's Retry under a credential the Mac app replaced before the update: unknown here.
+    failed(&hub, &old, "mcut", "stream disconnected");
+    let manual = json!({"turnId": "t-mcut", "promptId": "mcut", "manualPromptId": "mcut~resume-1",
+        "error": "stream disconnected", "control": "local", "trustGate": false, "person": true,
+        "fullAccessDevice": "dv-replaced-before-the-update"});
+    hub.append(&old, "mux", "auto_resume_manual", manual);
+    // A Web turn of the owner's phone with Full access, open when the daemon stopped.
+    hub.append(&web, "mux", "user_message", old_record("wlead", false, json!({"control": "web"})));
+    let wlead = json!({"turnId": "t-wlead", "promptId": "wlead", "control": "web",
+        "trustGate": true, "device": phone_on.id});
+    hub.append(&web, "mux", "turn_started", wlead);
 
     // The restart into the update: the open carried turn is settled and continued, each queue
     // restored, every chat's policy held again (with what an ended phone sent), queues resumed.
     let continued = hub.log_restart_continuation(&carry, "t-carried").expect("continued");
-    let unknown = json!({"turnId": "t-carried", "promptId": "carried", "status": "failed",
-        "detail": "outcome_unknown", "errorText": "the daemon restarted before this turn settled"});
-    hub.append_unknown_outcome(&carry, unknown);
-    let all = [&queue, &carry, &rate, &cont, &retry, &on, &off].map(|s| (*s).clone());
+    let wcontinued = hub.log_restart_continuation(&web, "t-wlead").expect("continued");
+    for (s, turn, prompt) in [(&carry, "t-carried", "carried"), (&web, "t-wlead", "wlead")] {
+        let unknown = json!({"turnId": turn, "promptId": prompt, "status": "failed",
+            "detail": "outcome_unknown",
+            "errorText": "the daemon restarted before this turn settled"});
+        hub.append_unknown_outcome(s, unknown);
+    }
+    let all = [&queue, &carry, &rate, &cont, &retry, &on, &off, &web, &old].map(|s| (*s).clone());
     for s in &all {
         hub.restore_queue(s);
     }
@@ -208,6 +230,8 @@ async fn a_log_written_before_the_update_restores_as_the_daemon_before_read_it()
     assert_eq!(restored(&rate), [mac("rperson", true)], "held behind the rate limit");
     assert_eq!(restored(&cont), [mac("cperson", true)], "held behind the cut turn");
     assert_eq!(restored(&retry), [mac("tperson", true)], "held behind the cut turn");
+    let none = (wcontinued.clone(), Control::Web, None, false);
+    assert_eq!(restored(&web), [none], "the Web turn's continuation names no machine");
     hub.resume_restored(&all);
     let unread = json!({"error": {"message": crate::claude_stdio::STEER_NO_TURN}});
     hub.steer_answered_unread(&queue, Some("steer"), &unread);
@@ -245,9 +269,57 @@ async fn a_log_written_before_the_update_restores_as_the_daemon_before_read_it()
     assert!(completed(&hub, &on, "mcut").await, "the Retry of the phone that is on did not run");
     assert!(names(&hub, &off, "remote.full_access_ended").await, "the off phone's Retry ran");
     assert!(!completed(&hub, &off, "mcut").await, "the off phone's Retry ran as the Mac app");
-    for s in [&queue, &carry, &rate, &cont, &retry, &on] {
+    assert!(names(&hub, &old, "remote.full_access_ended").await, "the unknown Retry ran");
+    assert!(!completed(&hub, &old, "mcut").await, "the unknown Retry ran as the Mac app");
+    assert!(completed(&hub, &web, &wcontinued).await, "the Web turn did not go on");
+    for s in [&queue, &carry, &rate, &cont, &retry, &on, &web] {
         assert_eq!(refusals(&hub, s), Vec::<Value>::new(), "{}", s.id);
         assert!(s.queue().is_empty(), "{}: {:?}", s.id, restored(s));
     }
+    hub.shutdown_all().await;
+}
+
+/// Review of #77642 at 1810c8a7, F4: a phone's Retry recorded before the update names its
+/// credential, which the Mac app replaces at each launch and reconnect, and this daemon's map of
+/// replaced credentials starts empty. One this daemon does not know is refused as before, saying
+/// it is from before the update, not that the phone reconnected too many times. One it knows,
+/// whose Full access is off, still says that.
+#[tokio::test]
+async fn a_retry_from_before_the_update_whose_credential_is_unknown_says_so() {
+    use crate::config::{Config, StoreMode};
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
+    let mut cfg: Config = serde_json::from_value(cfg).unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let (phone_off, _) = hub.pairing.issue_phone("phone-off").unwrap();
+    drop(hub.pairing.set_full_access(&phone_off.id, false).unwrap());
+    let mut chats = Vec::new();
+    for device in ["dv-replaced-before-the-update", phone_off.id.as_str()] {
+        let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+        let s = hub.new_session(req).await.unwrap();
+        failed(&hub, &s, "mcut", "stream disconnected");
+        let manual = json!({"turnId": "t-mcut", "promptId": "mcut",
+            "manualPromptId": "mcut~resume-1", "error": "stream disconnected",
+            "control": "local", "trustGate": false, "person": true, "fullAccessDevice": device});
+        hub.append(&s, "mux", "auto_resume_manual", manual);
+        hub.restore_queue(&s);
+        chats.push(s);
+    }
+    hub.resume_restored(&chats);
+    // What each record of the refusal said.
+    let said = |s: &Session| {
+        let events = hub.events(&s.id, 0, 10_000).unwrap();
+        let all = events.iter().map(|e| e.msg.to_string());
+        all.filter(|m| m.contains("remote.full_access_ended")).collect::<Vec<_>>()
+    };
+    for (s, copy) in chats.iter().zip(["from before the update", "turned off on the Mac"]) {
+        assert!(names(&hub, s, "remote.full_access_ended").await, "{copy}: it ran");
+        let refusals = said(s);
+        assert!(refusals.iter().any(|m| m.contains(copy)), "{copy}: {refusals:?}");
+    }
+    let unknown = said(&chats[0]);
+    assert!(!unknown.iter().any(|m| m.contains("reconnected")), "{unknown:?}");
     hub.shutdown_all().await;
 }

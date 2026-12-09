@@ -680,11 +680,8 @@ impl Hub {
             return None;
         }
         Some(
-            RpcError::new(
-                -32000,
-                "this phone's Full access ended after it sent this (turned off on the Mac, the phone removed, or it reconnected too many times since); send it again",
-            )
-            .with_data(json!({"reason": "remote.full_access_ended"})),
+            RpcError::new(-32000, super::remote_floor::phone_sender::refusal(device))
+                .with_data(json!({"reason": "remote.full_access_ended"})),
         )
     }
 

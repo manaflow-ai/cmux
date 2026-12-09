@@ -125,11 +125,12 @@ impl Hub {
     }
 
     /// Attempt `attempt` of `cut`, refused with `e` before it ran: the Full access of the phone
-    /// that sent the cut turn ended while it waited (`phone_sweep.rs`). Before a compaction or a
-    /// fold, so none of its words goes into another's turn; logged as its dispatch logs a
-    /// refusal. A rate-limit hold it waited on stays to its reset, which the hold's timer ends
-    /// (`rate_hold.rs` `RateHold::alone`): what the Mac app and agents queued waits for it.
-    fn phone_continuation_ended(
+    /// that sent the cut turn ended while it waited (`phone_sweep.rs`) or compacted. Before a
+    /// compaction or a fold, so none of its words goes into another's turn; logged as its
+    /// dispatch logs a refusal. A rate-limit hold it waited on stays, to its reset or, parked,
+    /// until a retry or the person's prompt (`rate_hold.rs` `RateHold::alone`): what the Mac app
+    /// and agents queued waits for it, and runs without the continuation's words.
+    pub(super) fn phone_continuation_ended(
         &self,
         session: &Session,
         cut: &CutTurn<'_>,

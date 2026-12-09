@@ -102,8 +102,9 @@ where a section below says otherwise, this section wins.
   (`Hub::phone_as_app_ended`, `hub/phone_sweep.rs`): a queued prompt or one sent as a steer
   before its turn showed, a steer its agent has not read (taken back), a message a bridged
   chat's rate-limit hold keeps, the continuation of its cut turn (also one that starts to wait as
-  the sweep runs; only that continuation ends, and the chat's rate-limit hold stays to its
-  reset). A queued prompt is read again under the lock that takes it out: one the Mac app edited
+  the sweep runs, or that a compaction sends; only that continuation ends: the chat's rate-limit
+  hold stays, held to its reset or parked until a retry or the person's own prompt, and no turn
+  carries the continuation's words). A queued prompt is read again under the lock that takes it out: one the Mac app edited
   meanwhile is the Mac's and stays. The phone sends it again under the rules it has now. Each is
   checked again as it runs, also when it runs later: a carried turn at every carry, a first send
   or model retry, a handoff the phone started, a prompt the phone edited or sent now (the
@@ -115,15 +116,19 @@ where a section below says otherwise, this section wins.
   record is the newest to name the sender: an edit (whose editor it names), a copy put back in the
   queue (a lost start, an unread steer), a cut turn's continuation, the turn result that names a
   carried turn. A phone removed and paired again under its name before that record is the phone
-  that sent it. A carried turn or a continuation of a Web turn names no machine.
-- **Records from before the update (a one-time migration):** a record written before records
-  named their sender (no `phoneAsApp`) restores exactly as the daemon before did: a queued
-  prompt, an unread steer and its copy put back in the queue, a carried turn and a continuation
-  run for no machine (the Mac app's); a Retry that waited runs for the device it recorded, so the
-  phone's Retry is refused once that phone's Full access is off. So a phone's prompt queued before
-  the update, whose phone is turned off or removed before that prompt runs, still runs once, as it
-  would have before. Only records written before the update; every record the new daemon writes
-  names its sender and takes every check above.
+  that sent it. A carried turn or a continuation of a Web turn names no machine, also one a
+  restart adopted (`hub/hosts.rs`).
+- **Records from before the update (a migration):** a record written before records named their
+  sender (no `phoneAsApp`) restores exactly as the daemon before did, at every restart until it
+  runs: a queued prompt, an unread steer and its copy put back in the queue, a carried turn and a
+  continuation run for no machine (the Mac app's); a Retry that waited runs for the credential it
+  recorded, so the phone's Retry runs only while that credential is still live with Full access on
+  (or the credential that replaced it since this daemon started). The Mac app issues the phone a
+  new credential at each launch and reconnect, and this daemon does not know one replaced before
+  it started: such a Retry is refused, as before, with "this Retry was from before the update; send
+  it again". So a phone's prompt queued before the update, whose phone is turned off or removed
+  before that prompt runs, still runs once, as it would have before. Only records written before
+  the update; every record the new daemon writes names its sender and takes every check above.
 
 ## Who the peer is
 

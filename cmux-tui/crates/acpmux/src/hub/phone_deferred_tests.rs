@@ -282,7 +282,9 @@ async fn a_restored_edit_is_its_editors_as_of_the_edit() {
 /// A Web turn's continuation runs for no machine: only the phone served as the app's Local turn
 /// keeps its sender across a cut (`CutTurn::device`), as only a Local record names one after a
 /// restart. Kept, a Web turn's Full-access machine would carry on a turn another Web client
-/// steered since (no machine's then) as that machine's, outside the chat's asking mode.
+/// steered since (no machine's then) as that machine's, outside the chat's asking mode. So does
+/// one a restart adopted (`durable_agents` `adopted_overload.rs`) or continued from its log
+/// (`phone_upgrade_tests.rs`).
 #[tokio::test]
 async fn a_web_turns_continuation_names_no_machine() {
     let (hub, s) = chat().await;

@@ -271,11 +271,12 @@ impl Hub {
             let Some(_error) = text("error") else { return };
             let from = text("from").map(str::to_owned);
             // A Local one's sender by its phone's record name (`phone_sender.rs`). One from before
-            // records named it runs for the device it recorded, as it did then: the phone's Retry
-            // only while that phone's Full access holds, and one that names none is the Mac's.
+            // records named it runs for the credential it recorded, as it did then: the phone's
+            // Retry only while that one's Full access holds; one that names none is the Mac's.
             let named = saved.get(crate::hub::remote_floor::phone_sender::KEY).is_some();
             let full_access_device = match Control::from_recorded(Some(&control)) {
                 Control::Local if named => self.restored_phone(&saved, Control::Local, saved_at),
+                Control::Local => self.recorded_retry_device(text("fullAccessDevice")),
                 _ => text("fullAccessDevice").map(str::to_owned),
             };
             // Recorded since the rate-limit gate (`retry_turn.rs` `retry_rate_gate`); an older

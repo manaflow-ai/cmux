@@ -199,6 +199,8 @@ struct HoldState {
     timer: bool,
     /// A continuation waits for the deadline and ends the hold itself.
     continuation: bool,
+    /// Its continuation was refused unsent ([`RateHold::alone`]): no turn carries its words.
+    refused: bool,
     /// Turns in a row that failed on the limit; a turn that ends well clears them.
     strikes: u32,
     /// Since when the chat is parked (Unix ms): held with no deadline until a retry or the
@@ -251,12 +253,13 @@ impl RateHold {
         s.until.is_some() || s.parked.is_some() || s.strikes > 0
     }
 
-    /// The hold for `turn` outlives its continuation, which ended unsent (`compact_first.rs`):
-    /// its timer ends it at the reset. True when that came already, and it ends now.
+    /// The hold for `turn` outlives its continuation, refused unsent (`compact_first.rs`), and no
+    /// turn carries its words: its timer ends it at the reset. True when that came: it ends now.
     pub(super) fn alone(&self, turn: &str) -> bool {
         let mut s = self.lock();
         let ours = s.turn.as_deref() == Some(turn);
         s.continuation &= !ours;
+        s.refused |= ours;
         ours && s.until.is_some_and(|until| now_ms() >= until)
     }
 }
@@ -275,7 +278,7 @@ impl Hub {
         let spawn = {
             let mut s = hold.lock();
             s.turn = Some(turn.to_owned());
-            s.continuation = continuation;
+            (s.continuation, s.refused) = (continuation, false);
             // Parked: no deadline, no timer, until a retry or the person's own prompt.
             if s.parked.is_some() {
                 return;
@@ -407,7 +410,7 @@ impl Hub {
                 return;
             }
             s.until = None;
-            s.continuation = false;
+            (s.continuation, s.refused) = (false, false);
             s.revive = None;
             (s.turn.take(), s.strikes)
         };
@@ -642,10 +645,10 @@ impl Hub {
     /// unparked, its strikes at most one short of parking again. Whatever a person's Stop held
     /// goes in now: the person acted. Its waiting continuation goes on now (compacted first
     /// past [`COMPACT_BEFORE_TOKENS`]) and folds what queued into its one turn
-    /// ([`Hub::rate_hold_due`]). With none waiting the hold ends, and when anything queued the
-    /// queue's next turn carries the continuation's words. None when the chat is not parked.
+    /// ([`Hub::rate_hold_due`]). With none waiting the hold ends and the queue's next turn carries
+    /// its words, unless it was refused ([`RateHold::alone`]). None when the chat is not parked.
     pub(super) fn unpark_rate_hold(&self, session: &Arc<Session>, why: &str) -> Option<Unparked> {
-        let (turn, waits, strikes) = {
+        let (turn, waits, strikes, refused) = {
             let mut s = session.rate_hold.lock();
             s.parked?;
             s.parked = None;
@@ -654,7 +657,7 @@ impl Hub {
             if s.continuation {
                 s.until = Some(now_ms());
             }
-            (s.turn.clone(), s.continuation, s.strikes)
+            (s.turn.clone(), s.continuation, s.strikes, s.refused)
         };
         self.append(
             session,
@@ -671,7 +674,7 @@ impl Hub {
             return Some(Unparked::Continues(turn.unwrap_or_default()));
         }
         let queued = session.queue().iter().any(|q| !q.aside());
-        if queued {
+        if queued && !refused {
             let error = session
                 .meta()
                 .last_turn
