@@ -460,7 +460,7 @@ jobs:
   judge-early:
     needs: [plan, drill, ghosttykit-release-check, swift-acpmux-protocol, tooling-tests, rust-workspaces, cmux-tui-windows-check, gallery-health, fast-tier, cmux-tui-sdks, pr-pipeline-mac, web]
     if: ${{ !cancelled() && inputs.mode != 'probe' && needs.plan.result == 'success' && format('{0}', vars.POST_MERGE_EARLY_JUDGE) == '1' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 70  # the judge waits up to 65 min for a spent rate limit's reset (post_merge_batch.py budgets)
     # The read App's key lives in ci-routing-agent, which serves the base; elsewhere (a drill branch) the mint
     # finds no key and the reads fall back to GITHUB_TOKEN.
