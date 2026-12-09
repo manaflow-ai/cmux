@@ -31,6 +31,8 @@ public nonisolated struct TabDragGhostMotion: Sendable, Equatable {
     private var preview = true
     /// The cardness the last target asked for, preview or not.
     private var requestedCardness: CGFloat
+    /// The pointer's x at the last target that named one (``setTarget(_:cardness:opacity:scale:jump:velocity:pointerX:)``).
+    private var pointerX: CGFloat?
 
     /// Spring for jumps between targets (`Motion` `.track`; `.settle` for a landing).
     public var rectSpring: SpringParameters
@@ -60,8 +62,20 @@ public nonisolated struct TabDragGhostMotion: Sendable, Equatable {
     /// (points per second) is the pointer's at a release: the ghost leaves
     /// with it instead of stopping dead, as far as it points at the target
     /// and cannot take an edge of the ghost past it (``step(_:)``).
+    ///
+    /// `pointerX`: the pointer's x this target follows. A jump from one strip slot to another (a held reorder passes a
+    /// tab) springs only what the slot changed, its row and its size. The pointer's own travel since the last target
+    /// is followed exactly first, as between two targets of one slot: sprung with the jump, it left the tab behind
+    /// the pointer by as far as the pointer had gone since the last frame (79 pt after five refreshes with no frame)
+    /// and let it creep back.
     public mutating func setTarget(_ rect: CGRect, cardness: CGFloat, opacity: CGFloat = 1, scale: CGFloat = 1, jump: Bool,
-                                   velocity: CGVector = .zero) {
+                                   velocity: CGVector = .zero, pointerX: CGFloat? = nil) {
+        if jump, cardness == 0, requestedCardness == 0, let pointerX, let last = self.pointerX, pointerX != last {
+            let followed = CmuxTabDragRect(targetRect.offsetBy(dx: pointerX - last, dy: 0))
+            let (shownOpacity, shownScale) = (self.opacity.target, self.scale.target)
+            mutate { cmux_tab_drag_ghost_motion_set_target(&$0, followed, 0, shownOpacity, shownScale, 0, CmuxTabDragPoint(x: 0, y: 0)) }
+        }
+        self.pointerX = pointerX
         mutate {
             cmux_tab_drag_ghost_motion_set_target(&$0, CmuxTabDragRect(rect), cardness, opacity, scale, jump ? 1 : 0,
                                                   CmuxTabDragPoint(x: velocity.dx, y: velocity.dy))
