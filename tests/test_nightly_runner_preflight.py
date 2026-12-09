@@ -366,7 +366,11 @@ class Wiring(unittest.TestCase):
         self.assertLessEqual(set(job["permissions"].items()), {("issues", "write"), ("contents", "read")})
         # 3 minutes: #75070 folded the one-mini mode (vars.CI_NIGHTLY_MINI, set nowhere) out of the expression.
         self.assertEqual(job["timeout-minutes"], "${{ 3 }}")
-        text = json.dumps(job)
+        # The one secret: the generated cmux-infra ci-stable overlay step (cmux-infra cmux/live_ref_steps.py) after the
+        # preflight checkout, so the preflight runs current CI scripts; its read token reaches no other step.
+        overlay = [s for s in job["steps"] if s.get("name", "").startswith("Run cmux-infra's CI scripts at ci-stable")]
+        self.assertEqual([s["env"]["CI_INFRA_TOKEN"] for s in overlay], ["${{ secrets.CI_INFRA_READ_TOKEN }}"])
+        text = json.dumps({**job, "steps": [s for s in job["steps"] if s not in overlay]})
         self.assertNotIn("secrets.", text)
         self.assertNotRegex(text, r"cancel|gh run|actions/runs")
         self.assertIn("/scripts/ci/deadline_http.py", next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))["with"]["sparse-checkout"])
