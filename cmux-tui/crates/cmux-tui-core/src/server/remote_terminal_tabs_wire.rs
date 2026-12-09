@@ -3,8 +3,12 @@
 //! `update-remote-terminal-tab`, `remote-terminal-snapshot`, and the
 //! `kind:"remote-terminal"` tab with its `remote` object in the tree. The
 //! daemon stores the reference and never attaches, spawns or bootstraps the
-//! terminal; the app attaches on the terminal's own session.
+//! terminal; the app attaches on the terminal's own session. With `split`
+//! (`remote-terminal-tab-split-v1`) the tab is made in a new pane split from
+//! `pane`, as `new-frontend-browser-tab {pane, split}` does, so a client can
+//! show that pane before the terminal's own session answers.
 
+use super::conversation_tabs_wire::ConversationTabSplitParams;
 use super::*;
 use crate::state::remote_terminal_tabs_store::{RemoteTerminalRecord, RemoteTerminalUpdate};
 
@@ -21,7 +25,16 @@ pub(super) struct NewParams {
     cols: Option<u16>,
     #[serde(default)]
     rows: Option<u16>,
+    /// `remote-terminal-tab-split-v1`: with `pane`, the tab goes in a new
+    /// pane split from it (`{direction, pane_id?, split_id?, around?, sizing?}`).
+    #[serde(default)]
+    split: Option<ConversationTabSplitParams>,
 }
+
+/// `new-remote-terminal-tab {pane, split}`: the tab is created in a new pane
+/// on one side of `pane`, in one `pane.split` commit whose one `pane-added`
+/// delta holds the pane with the tab; `pane` never lists it.
+pub(crate) const REMOTE_TERMINAL_TAB_SPLIT_CAPABILITY: &str = "remote-terminal-tab-split-v1";
 
 #[derive(Deserialize)]
 pub(super) struct UpdateParams {
@@ -44,10 +57,12 @@ pub(super) fn create(
     actor: &crate::Actor,
     params: NewParams,
 ) -> anyhow::Result<Value> {
-    let NewParams { session_id, terminal_id, session_name, pane, title, cols, rows } = params;
+    let NewParams { session_id, terminal_id, session_name, pane, title, cols, rows, split } =
+        params;
     let record = RemoteTerminalRecord { session_id, terminal_id, session_name, title };
     let size = paired_surface_size("new-remote-terminal-tab", cols, rows)?;
-    let surface = mux.new_remote_terminal_tab_as(actor, pane, record, size)?;
+    let split = split.map(|split| split.tab_split(pane)).transpose()?;
+    let surface = mux.new_remote_terminal_tab_as(actor, pane, split, record, size)?;
     let identity = surface.resource_identity();
     let (workspace, pane) = cmd_tabs::surface_placement(mux, surface.id);
     Ok(json!({
@@ -72,3 +87,7 @@ pub(super) fn snapshot(mux: &Arc<Mux>, params: SnapshotParams) -> anyhow::Result
     let snapshot = mux.remote_terminal_snapshot(params.surface)?;
     Ok(json!({"surface": params.surface, "snapshot": snapshot}))
 }
+
+#[cfg(test)]
+#[path = "remote_terminal_split_tests.rs"]
+mod split_tests;

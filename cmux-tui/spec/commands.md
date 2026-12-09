@@ -3133,7 +3133,7 @@ object{surface:Id, history:object|null}
 | --- | --- |
 | name | `new-remote-terminal-tab` |
 | status | implemented |
-| since | protocol 12 additive extension; capability `remote-terminal-tabs-v1` |
+| since | protocol 12 additive extension; capability `remote-terminal-tabs-v1` (`split`: `remote-terminal-tab-split-v1`) |
 
 Creates a tab that references terminal `terminal_id` on another session
 `session_id` (plans/cmux-next/data-model.md 1.2). The frontend attaches to
@@ -3159,6 +3159,15 @@ Params:
 | `pane` | `Id` | default active pane | Destination pane |
 | `title` | string | optional | At most 2048 characters, no control characters |
 | `cols`, `rows` | uint16 | optional, together | Initial size hint |
+| `split` | object | optional | `{direction, pane_id, split_id, around, sizing}`, only with `pane`: the tab goes in a new pane on that side of `pane`; capability `remote-terminal-tab-split-v1` |
+
+With `remote-terminal-tab-split-v1`, an optional `split` takes the same object
+as `new-frontend-browser-tab {pane, split}`: the tab is created directly in a
+new pane on the `direction` side (`right`, `down`, `left` or `up`) of `pane`,
+under the caller-minted `pane_id` and `split_id` when given, in one
+`pane.split` commit whose one `pane-added` delta holds the pane with the tab.
+`pane` never lists the tab. A client can show that pane before the other
+session has the terminal, and attach once it does.
 
 Result:
 

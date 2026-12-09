@@ -63,12 +63,16 @@ impl Mux {
     }
 
     /// Create a tab in `pane` (default: the active pane) that references
-    /// terminal `record.terminal_id` on session `record.session_id`. A failed
-    /// creation removes the stored reference.
+    /// terminal `record.terminal_id` on session `record.session_id`. With
+    /// `split` (`remote-terminal-tab-split-v1`) the tab is made in a new pane
+    /// split from `split.pane` instead, in one `pane.split` commit whose one
+    /// `pane-added` delta holds the pane with the tab. A failed creation
+    /// removes the stored reference.
     pub(crate) fn new_remote_terminal_tab_as(
         self: &Arc<Self>,
         actor: &Actor,
         pane: Option<PaneId>,
+        split: Option<TabSplit>,
         record: RemoteTerminalRecord,
         size: Option<(u16, u16)>,
     ) -> anyhow::Result<Arc<Surface>> {
@@ -95,13 +99,11 @@ impl Mux {
             "frontend_browser_id".to_string(),
             Value::String(browser_id.as_str().to_string()),
         )]);
-        let created = self.new_browser_tab_with_fields_as(
-            actor,
-            REMOTE_TERMINAL_TAB_URL.to_string(),
-            pane,
-            size,
-            fields,
-        );
+        let url = REMOTE_TERMINAL_TAB_URL.to_string();
+        let created = match split {
+            Some(split) => self.split_tab_pane_with_fields_as(actor, split, url, fields, size),
+            None => self.new_browser_tab_with_fields_as(actor, url, pane, size, fields),
+        };
         match created {
             Ok(surface) => {
                 if let Some(runtime) = surface.as_browser()

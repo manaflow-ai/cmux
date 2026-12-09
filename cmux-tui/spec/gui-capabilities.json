@@ -157,6 +157,10 @@
       "`new-frontend-browser-tab {pane, split}`: a browser tab in a new split, in one daemon",
       "commit and one `pane-added` delta (a link opened to the right never shows in its pane first)."
     ]},
+    {"case": "remoteTerminalTabSplit", "wire": "remote-terminal-tab-split-v1", "tier": "optional", "doc": [
+      "`new-remote-terminal-tab {pane, split}`: a tab of another computer's terminal in a new split, in one",
+      "daemon commit and one `pane-added` delta (a split from that terminal shows before the computer answers)."
+    ]},
     {"case": "workspaceFirstTab", "wire": "workspace-first-tab-v1", "tier": "optional", "doc": [
       "`create-workspace {first_tab}`: a workspace and its first browser tab in one request (a new",
       "browser workspace never holds a terminal first)."
