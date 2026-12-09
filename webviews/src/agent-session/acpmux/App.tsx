@@ -2521,6 +2521,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       authority: trustAuthority,
       visit: trustVisit,
       reread: newTabAdoptions,
+      runs: promptCount > 0 || snapshot.isWorking || (snapshot.summary?.turnCount ?? 0) > 0,
     },
     answersTrust,
     !directClient.current?.trustPeer && healthLocal && snapshot.origin !== "remote" && snapshot.origin !== "peer",
