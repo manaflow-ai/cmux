@@ -14,8 +14,9 @@ import XCTest
 /// Each case focuses the field, then holds a finger on it for `hold` seconds while the test takes
 /// screenshots (the hold is played through XCTest's runner session without waiting for it, see
 /// `FieldHold`; XCUITest takes no screenshot while its own press runs), and once more after the lift.
-/// It reads the field beside the finger and the field's left edge in each frame against the frame
-/// before the touch: the field must light (or grow) under the finger and not stay lit after the lift.
+/// It reads the field beside the finger, the field's left edge and the whole field in each frame
+/// against the frame before the touch: the field must light (or grow) under the finger and not stay
+/// lit after the lift.
 /// Every frame and its numbers are attachments (`touch-SURFACE-LOOK-PHASE-MS`), for the PR's crops.
 final class ComposerTouchLightUITests: XCTestCase {
     override func setUp() {
@@ -31,6 +32,9 @@ final class ComposerTouchLightUITests: XCTestCase {
     static let minLift: Double = 4
     /// Or how far its edge must move out (pt): the interactive glass grows about 1.6 pt a side.
     static let minGrow: Double = 1
+    /// Or how much the whole field must change (mean luma): the drawn light moves it 7 over dark, the
+    /// system glass 13 to 21; a field that takes no touch moved at most 2 (its caret, the keyboard).
+    static let minFieldChange: Double = 4
     /// After the lift the field is no brighter than it was by more than this (luma). It may be darker:
     /// the edit menu a press brings up can shade it.
     static let restDrift: Double = 2
@@ -133,7 +137,8 @@ final class ComposerTouchLightUITests: XCTestCase {
         /// Luma (0-255) of the field beside the finger: two 3 pt squares 30 pt to its left and right,
         /// clear of the caret (the light's 230 pt glow is within 1 of its center there).
         var nearFinger: Double
-        /// Where the field's left edge reads brightest, in pt from its resting edge (negative: out).
+        /// Where the field's left edge is on its middle row (the steepest change in luma), in pt from
+        /// where the field should be (negative: out).
         var edge: Double
         /// The mean luma change over the field, against the frame before the touch.
         var fieldDiff: Double
@@ -176,9 +181,10 @@ final class ComposerTouchLightUITests: XCTestCase {
         // While held: every frame from when the hold was sent to when it was played out.
         let held = frames.filter { $0.phase.hasPrefix("1-held") }
         let lift = held.map { $0.nearFinger - rest.frame.nearFinger }.max() ?? 0
-        let grow = held.map { -$0.edge }.max() ?? 0
-        let summary = String(format: "%@ rest=%.1f lift=%.1f grow=%.2f held-frames=%d after=%.1f lifted=%.2f",
-                             name, rest.frame.nearFinger, lift, grow, held.count, after?.frame.nearFinger ?? -1, lifted)
+        let grow = held.map { rest.frame.edge - $0.edge }.max() ?? 0
+        let change = held.map(\.fieldDiff).max() ?? 0
+        let summary = String(format: "%@ rest=%.1f lift=%.1f grow=%.2f change=%.1f held-frames=%d after=%.1f lifted=%.2f",
+                             name, rest.frame.nearFinger, lift, grow, change, held.count, after?.frame.nearFinger ?? -1, lifted)
         print("CMUX_TOUCH_LIGHT \(summary)")
         let note = XCTAttachment(string: summary + "\n" + frames.map {
             String(format: "%@ t=%.3f nearFinger=%.1f edge=%.2f fieldDiff=%.2f", $0.phase, $0.t, $0.nearFinger, $0.edge, $0.fieldDiff)
@@ -193,8 +199,8 @@ final class ComposerTouchLightUITests: XCTestCase {
             add(data)
         }
         XCTAssertFalse(held.isEmpty, "\(name): no frame while the finger was down (\(summary))")
-        XCTAssertTrue(lift >= Self.minLift || grow >= Self.minGrow,
-                      "\(name): the field does not light under the finger: +\(Int(lift)) beside the finger, edge out \(String(format: "%.2f", grow)) pt (\(summary))")
+        XCTAssertTrue(lift >= Self.minLift || grow >= Self.minGrow || change >= Self.minFieldChange,
+                      "\(name): the field does not light under the finger: +\(Int(lift)) beside the finger, edge out \(String(format: "%.2f", grow)) pt, field changed \(String(format: "%.1f", change)) (\(summary))")
         if let after {
             XCTAssertLessThanOrEqual(after.frame.nearFinger - rest.frame.nearFinger, Self.restDrift,
                                      "\(name): the light stays after the lift (\(summary))")
@@ -223,12 +229,13 @@ final class ComposerTouchLightUITests: XCTestCase {
                 }
             }
         }
-        // The left edge on the field's middle row: the brightest point from 4 pt out to 3 pt in.
+        // The left edge on the field's middle row: the steepest change in luma from 6 pt out to 4 pt in
+        // (over a light page the field is as bright as the page; its rim and shadow still change).
         let step = 1 / CGFloat(scale)
-        var edge: CGFloat = 0, brightest = -1.0
-        for offset in stride(from: CGFloat(-4), through: 3, by: step) {
-            let value = luma(glass.minX + offset, glass.midY)
-            if value > brightest { brightest = value; edge = offset }
+        var edge: CGFloat = 0, steepest = -1.0
+        for offset in stride(from: CGFloat(-6), through: 4, by: step) {
+            let value = abs(luma(glass.minX + offset + step, glass.midY) - luma(glass.minX + offset - step, glass.midY))
+            if value > steepest { steepest = value; edge = offset }
         }
         var diff = 0.0, samples = 0.0
         if let reference {
@@ -268,9 +275,11 @@ final class FieldHold {
         let synthesize = NSSelectorFromString("synthesizeEvent:completion:")
         guard session.responds(to: synthesize), let sessionType = object_getClass(session),
               let imp = class_getMethodImplementation(sessionType, synthesize) else { return nil }
-        // Moves in place every 1/30 s keep the touch alive, then the lift.
+        // Moves in place every 1/30 s keep the touch alive, then the lift. The last move comes before
+        // the lift: a path takes no event at an offset before its last one, and lead + hold * n / n can
+        // round above lead + hold (0.3 + 0.4 did).
         let steps = max(1, Int(hold * 30))
-        for step in 1...steps {
+        for step in 1..<steps {
             kit.move(path, to: point, at: lead + hold * Double(step) / Double(steps))
         }
         unsafeBitCast(kit.liftIMP, to: AzizFlings.Kit.Offset.self)(path, NSSelectorFromString("liftUpAtOffset:"), lead + hold)
