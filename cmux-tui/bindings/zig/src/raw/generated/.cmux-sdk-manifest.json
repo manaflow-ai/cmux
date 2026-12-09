@@ -7,12 +7,12 @@
     },
     {
       "path": "protocol.zig",
-      "sha256": "38022e9e84d412bba6cf940507c1f0166cf2e03f3f21fdd0c80a8fbeadac69f0",
-      "size": 469197
+      "sha256": "12688c6c4458f02d99de69115fe24ec85e01255e4241806c6c8a2cb5f492d69d",
+      "size": 470828
     }
   ],
   "format": 1,
-  "ir_sha256": "bc1756793d28b53b996f6c746a97e361aa429fee545b6ffa421a55343a8704ce",
+  "ir_sha256": "6108a0b59b95244e3f6e97480ee64f96e5bae6cde9adc04aae568af494fa4353",
   "language": "zig",
   "mux_protocol": 12,
   "schema_version": 2

@@ -827,8 +827,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "27effdec14a2a0678be2149a78190c5ab4496f1ee45bbd0c0d2f6fc289f9856e",
-      "size": 89717
+      "sha256": "33cf81fc240061ea5f7342c6723a1ccff9d5cf176030ce6ee2eef06726d45e6a",
+      "size": 89988
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -1557,8 +1557,8 @@
     },
     {
       "path": "GeneratedCmuxClient.java",
-      "sha256": "9ea08f4397a846ba18ded0e899f705fc509e976b11e7e7bb796e178928e9d20b",
-      "size": 75940
+      "sha256": "c29290868449b4c52fc864d7ec1822b893c233b7c97e2cfe8fac1a393686a462",
+      "size": 76176
     },
     {
       "path": "GetBlobRequest.java",
@@ -2392,7 +2392,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "855deba9467b2f6f2eb72f2d20a21b9f987899c2252e9af5799d806543e1f700",
+      "sha256": "d794d24b7e88328bebb1a84f931aa5f6885707e6c76527f0e55b2d517078a008",
       "size": 8753
     },
     {
@@ -3169,6 +3169,11 @@
       "path": "SetWindowTitleRequest.java",
       "sha256": "5eac6261d6384c422c517ca06b9f05034be307b9b8747830dcbb7f1c1ad8e9f5",
       "size": 2021
+    },
+    {
+      "path": "SetWorkspaceMachineRequest.java",
+      "sha256": "b422781bb31d285025a9f93be781ea8e7d45bda3df2fba586d151a7fc50b091f",
+      "size": 5010
     },
     {
       "path": "SetWorkspaceMetadataRequest.java",
@@ -3961,6 +3966,11 @@
       "size": 901
     },
     {
+      "path": "WorkspaceMachineStep.java",
+      "sha256": "b37e0b03369d14db482c6789a60b9d73e1578d2fcae83091866d64b82178e44c",
+      "size": 988
+    },
+    {
       "path": "WorkspaceMovedEvent.java",
       "sha256": "b2778e7b77085090f2aaf43c4efdd22e851b8ba4d2fbbd8ac6ee4c154f4e89be",
       "size": 7434
@@ -4002,7 +4012,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "bc1756793d28b53b996f6c746a97e361aa429fee545b6ffa421a55343a8704ce",
+  "ir_sha256": "6108a0b59b95244e3f6e97480ee64f96e5bae6cde9adc04aae568af494fa4353",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

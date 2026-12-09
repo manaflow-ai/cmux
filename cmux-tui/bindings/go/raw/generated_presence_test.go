@@ -41309,6 +41309,162 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "transaction", true, "1")
 	})
+	t.Run("SetWorkspaceMachineRequest.Environment", func(t *testing.T) {
+		var missing SetWorkspaceMachineRequest
+		if err := json.Unmarshal([]byte("{\"step\":\"claim\",\"workspace_key\":\"value\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Environment.IsAbsent() {
+			t.Fatal("Environment did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "environment", false, "")
+		var nullValue SetWorkspaceMachineRequest
+		if err := json.Unmarshal([]byte("{\"step\":\"claim\",\"workspace_key\":\"value\",\"environment\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Environment.IsNull() {
+			t.Fatal("Environment did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "environment", true, "null")
+		var presentValue SetWorkspaceMachineRequest
+		if err := json.Unmarshal([]byte("{\"step\":\"claim\",\"workspace_key\":\"value\",\"environment\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Environment.Get(); !ok {
+			t.Fatal("Environment did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "environment", true, "\"value\"")
+	})
+	t.Run("SetWorkspaceMachineRequest.Machine", func(t *testing.T) {
+		var missing SetWorkspaceMachineRequest
+		if err := json.Unmarshal([]byte("{\"step\":\"claim\",\"workspace_key\":\"value\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Machine.IsAbsent() {
+			t.Fatal("Machine did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "machine", false, "")
+		var nullValue SetWorkspaceMachineRequest
+		if err := json.Unmarshal([]byte("{\"step\":\"claim\",\"workspace_key\":\"value\",\"machine\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Machine.IsNull() {
+			t.Fatal("Machine did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "machine", true, "null")
+		var presentValue SetWorkspaceMachineRequest
+		if err := json.Unmarshal([]byte("{\"step\":\"claim\",\"workspace_key\":\"value\",\"machine\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Machine.Get(); !ok {
+			t.Fatal("Machine did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "machine", true, "\"value\"")
+	})
+	t.Run("SetWorkspaceMachineRequest.SessionID", func(t *testing.T) {
+		var missing SetWorkspaceMachineRequest
+		if err := json.Unmarshal([]byte("{\"step\":\"claim\",\"workspace_key\":\"value\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.SessionID.IsAbsent() {
+			t.Fatal("SessionID did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "session_id", false, "")
+		var nullValue SetWorkspaceMachineRequest
+		if err := json.Unmarshal([]byte("{\"step\":\"claim\",\"workspace_key\":\"value\",\"session_id\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.SessionID.IsNull() {
+			t.Fatal("SessionID did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "session_id", true, "null")
+		var presentValue SetWorkspaceMachineRequest
+		if err := json.Unmarshal([]byte("{\"step\":\"claim\",\"workspace_key\":\"value\",\"session_id\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.SessionID.Get(); !ok {
+			t.Fatal("SessionID did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "session_id", true, "\"value\"")
+	})
+	t.Run("SetWorkspaceMachineOptions.Environment", func(t *testing.T) {
+		var missing SetWorkspaceMachineOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Environment.IsAbsent() {
+			t.Fatal("Environment did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "environment", false, "")
+		var nullValue SetWorkspaceMachineOptions
+		if err := json.Unmarshal([]byte("{\"environment\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Environment.IsNull() {
+			t.Fatal("Environment did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "environment", true, "null")
+		var presentValue SetWorkspaceMachineOptions
+		if err := json.Unmarshal([]byte("{\"environment\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Environment.Get(); !ok {
+			t.Fatal("Environment did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "environment", true, "\"value\"")
+	})
+	t.Run("SetWorkspaceMachineOptions.Machine", func(t *testing.T) {
+		var missing SetWorkspaceMachineOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Machine.IsAbsent() {
+			t.Fatal("Machine did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "machine", false, "")
+		var nullValue SetWorkspaceMachineOptions
+		if err := json.Unmarshal([]byte("{\"machine\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Machine.IsNull() {
+			t.Fatal("Machine did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "machine", true, "null")
+		var presentValue SetWorkspaceMachineOptions
+		if err := json.Unmarshal([]byte("{\"machine\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Machine.Get(); !ok {
+			t.Fatal("Machine did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "machine", true, "\"value\"")
+	})
+	t.Run("SetWorkspaceMachineOptions.SessionID", func(t *testing.T) {
+		var missing SetWorkspaceMachineOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.SessionID.IsAbsent() {
+			t.Fatal("SessionID did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "session_id", false, "")
+		var nullValue SetWorkspaceMachineOptions
+		if err := json.Unmarshal([]byte("{\"session_id\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.SessionID.IsNull() {
+			t.Fatal("SessionID did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "session_id", true, "null")
+		var presentValue SetWorkspaceMachineOptions
+		if err := json.Unmarshal([]byte("{\"session_id\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.SessionID.Get(); !ok {
+			t.Fatal("SessionID did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "session_id", true, "\"value\"")
+	})
 	t.Run("SetWorkspaceMetadataRequest.Color", func(t *testing.T) {
 		var missing SetWorkspaceMetadataRequest
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -58078,6 +58234,18 @@ func TestGeneratedRequiredFieldsRejectOmission(t *testing.T) {
 			t.Fatal("missing required field title decoded successfully")
 		}
 	})
+	t.Run("SetWorkspaceMachineRequest.Step", func(t *testing.T) {
+		var decoded SetWorkspaceMachineRequest
+		if err := json.Unmarshal([]byte("{\"workspace_key\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field step decoded successfully")
+		}
+	})
+	t.Run("SetWorkspaceMachineRequest.WorkspaceKey", func(t *testing.T) {
+		var decoded SetWorkspaceMachineRequest
+		if err := json.Unmarshal([]byte("{\"step\":\"claim\"}"), &decoded); err == nil {
+			t.Fatal("missing required field workspace_key decoded successfully")
+		}
+	})
 	t.Run("ShellReadRequest.Run", func(t *testing.T) {
 		var decoded ShellReadRequest
 		if err := json.Unmarshal([]byte("{}"), &decoded); err == nil {
@@ -67351,6 +67519,18 @@ func TestGeneratedRequiredNonnullableFieldsRejectNull(t *testing.T) {
 			t.Fatal("required non-nullable field title accepted null")
 		}
 	})
+	t.Run("SetWorkspaceMachineRequest.Step", func(t *testing.T) {
+		var decoded SetWorkspaceMachineRequest
+		if err := json.Unmarshal([]byte("{\"step\":null,\"workspace_key\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field step accepted null")
+		}
+	})
+	t.Run("SetWorkspaceMachineRequest.WorkspaceKey", func(t *testing.T) {
+		var decoded SetWorkspaceMachineRequest
+		if err := json.Unmarshal([]byte("{\"step\":\"claim\",\"workspace_key\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field workspace_key accepted null")
+		}
+	})
 	t.Run("ShellReadRequest.Run", func(t *testing.T) {
 		var decoded ShellReadRequest
 		if err := json.Unmarshal([]byte("{\"run\":null}"), &decoded); err == nil {
@@ -69985,6 +70165,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValues(t *testing.T) {
 			t.Fatal("invalid constrained field dir decoded successfully")
 		}
 	})
+	t.Run("SetWorkspaceMachineRequest.Step", func(t *testing.T) {
+		var decoded SetWorkspaceMachineRequest
+		if err := json.Unmarshal([]byte("{\"step\":\"__cmux_invalid__\",\"workspace_key\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("invalid constrained field step decoded successfully")
+		}
+	})
 	t.Run("SplitRequest.Dir", func(t *testing.T) {
 		var decoded SplitRequest
 		if err := json.Unmarshal([]byte("{\"dir\":\"__cmux_invalid__\",\"pane\":1}"), &decoded); err == nil {
@@ -71373,6 +71559,16 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 			t.Fatal("invalid constrained field dir encoded successfully")
 		}
 	})
+	t.Run("SetWorkspaceMachineRequest.Step", func(t *testing.T) {
+		var decoded SetWorkspaceMachineRequest
+		if err := json.Unmarshal([]byte("{\"step\":\"claim\",\"workspace_key\":\"value\"}"), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		decoded.Step = WorkspaceMachineStep("__cmux_invalid__")
+		if _, err := json.Marshal(decoded); err == nil {
+			t.Fatal("invalid constrained field step encoded successfully")
+		}
+	})
 	t.Run("SplitRequest.Dir", func(t *testing.T) {
 		var decoded SplitRequest
 		if err := json.Unmarshal([]byte("{\"dir\":\"right\",\"pane\":1}"), &decoded); err != nil {
@@ -71671,12 +71867,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2021
-	generatedOptionalNullableFieldCount    = 1403
+	generatedFieldShapeCount               = 2027
+	generatedOptionalNullableFieldCount    = 1409
 	generatedRequiredNullableFieldCount    = 181
 	generatedOptionalNonnullableFieldCount = 437
-	generatedRequiredFieldCount            = 1685
-	generatedRequiredNonnullableFieldCount = 1504
-	generatedConstrainedFieldCount         = 149
-	generatedEncodedConstrainedFieldCount  = 149
+	generatedRequiredFieldCount            = 1687
+	generatedRequiredNonnullableFieldCount = 1506
+	generatedConstrainedFieldCount         = 150
+	generatedEncodedConstrainedFieldCount  = 150
 )
