@@ -91,7 +91,7 @@ moved again. The sweeper stops after attempt 2 and cannot issue a redundant
 attempt 4.
 
 Dispatch runs (DISPATCH_WORKFLOW_PATHS) are watched the same way; see below
-for the iOS and Iroh release gate workflows. A stuck dispatch run that
+for the iOS workflows. A stuck dispatch run that
 finished some other way (a newer dispatch in its concurrency group cancelled
 it) is not re-run, since that would cancel the newer one. Its watch lasts
 E2E_WATCH_LIMIT_SECONDS, since its test job queues only after a sibling wait
@@ -109,7 +109,7 @@ the older commit behind it in main's CI concurrency group. A refused job's
 failed jobs are re-run whether or not main moved, so a fleet refusal never
 leaves main's run red.
 
-Dispatches of test-ios.yml and ios-screenshots.yml are watched exactly like an
+Dispatches of test-ios.yml and cmux-next-ios-kit.yml are watched exactly like an
 E2E run (DISPATCH_WORKFLOW_PATHS). Their `runner` job runs ios_runner_pool.py,
 which may put the iOS jobs on an owned pool with the glaeda-ios-sim capability
 label, and uploads the same marker; from attempt 2 on every macOS job takes
@@ -121,11 +121,13 @@ alone) is an owned job here too (job_pool()): queued past the budget, held in
 its runner's setup for CPU units past SETUP_WAIT_SECONDS, or refused, it is
 moved to retry_runs_on like a job on the pool label.
 
-Dispatches of iroh-release-gate.yml are watched the same way. Its `runner`
-job runs e2e_runner_pool.py for the Tailscale version-skew job alone, and
-only takes an owned pool with a machine free now (no queue rounds), so that
-job rarely waits. The re-run of failed and cancelled jobs puts everything on
-Blacksmith.
+Runs of ios-screenshots.yml, iroh-release-gate.yml and cmux-next-dev-daily.yml
+are not watched (CONTROLLER_GRANT_WORKFLOW_PATHS): their Mac jobs take a CI
+controller grant (mac_grants.py's `cmux-mac`, or the per-run
+`cmux-<run>-<attempt>-mac`), and none has a `runner` picker job or uploads a
+marker any more (cmux#75690). The controller hands each job a one-job runner and
+its label bound re-runs a job no Mac took, so that is the rescue for them; a
+watch here would only wait for a picker that never runs.
 
 Side-lane workflows (SIDE_WORKFLOW_PATHS) have no picker. On attempt 1 of a
 trusted run (a same-repository pull request, or a push, schedule or
@@ -231,6 +233,7 @@ runners PR runs queue on, so they are moved to Blacksmith more often).
 from __future__ import annotations
 
 import argparse
+import base64
 import dataclasses
 import datetime as dt
 import http.client
@@ -257,13 +260,21 @@ IOS_TEST_WORKFLOW_PATH = ".github/workflows/test-ios.yml"
 IOS_SCREENSHOTS_WORKFLOW_PATH = ".github/workflows/ios-screenshots.yml"
 IOS_KIT_WORKFLOW_PATH = ".github/workflows/cmux-next-ios-kit.yml"
 IROH_RELEASE_GATE_WORKFLOW_PATH = ".github/workflows/iroh-release-gate.yml"
-# The DEV publisher's runner job offers its secret-free verify job to an owned
-# Mac while one is free, then leaves the workflow's Blacksmith fallback.
+# The DEV publisher: its verify job takes a controller grant (`cmux-mac`).
 CMUX_NEXT_DEV_DAILY_WORKFLOW_PATH = ".github/workflows/cmux-next-dev-daily.yml"
-# workflow_dispatch runs watched as dispatch runs: each has a `runner` job that
-# picks the pool and uploads the marker.
-DISPATCH_WORKFLOW_PATHS = (IOS_TEST_WORKFLOW_PATH, IOS_SCREENSHOTS_WORKFLOW_PATH, IROH_RELEASE_GATE_WORKFLOW_PATH,
-                           CMUX_NEXT_DEV_DAILY_WORKFLOW_PATH, IOS_KIT_WORKFLOW_PATH)
+# workflow_dispatch runs watched as dispatch runs: each has a `runner` job
+# (E2E_PICKER_JOB) that picks the pool and uploads the marker.
+DISPATCH_WORKFLOW_PATHS = (IOS_TEST_WORKFLOW_PATH, IOS_KIT_WORKFLOW_PATH)
+# Workflows whose Mac jobs take a CI controller grant instead of a picker's pool
+# (mac_grants.py: `cmux-mac`, or the per-run `cmux-<run>-<attempt>-mac`). cmux#75690
+# moved ios-screenshots.yml there and removed its `runner` job; the DEV daily's and
+# the Iroh release gate's went the same way. No picker runs and no marker is
+# uploaded, so the controller rescues them: it gives each job a one-job runner and
+# its label bound re-runs a job no Mac took. target_from_event() leaves them to it.
+# tests/test_ci_workflow_run_sources.py derives both lists' membership from each
+# workflow's jobs (a marker-uploading `runner` job, or a grant label in runs-on).
+CONTROLLER_GRANT_WORKFLOW_PATHS = (IOS_SCREENSHOTS_WORKFLOW_PATH, IROH_RELEASE_GATE_WORKFLOW_PATH,
+                                   CMUX_NEXT_DEV_DAILY_WORKFLOW_PATH)
 # Workflows whose picker may queue a run's jobs on an owned pool within
 # CI_PR_POOL_QUEUE_ROUNDS (ios_runner_pool.py reads it since run 36136190497).
 QUEUEING_WORKFLOW_PATHS = (CI_WORKFLOW_PATH, IOS_TEST_WORKFLOW_PATH)
@@ -343,10 +354,6 @@ UNRESCUED_WORKFLOW_PATHS = {
         "feat-cmux-next only, informational (continue-on-error, not required): its loop job takes the owned side "
         "label on attempt 1 while CI_PR_POOL_OWNED is 1 and MACOS_RUNNER_26 or Blacksmith macOS 26 on a re-run, so "
         "a stuck or refused job ends at its 180-minute timeout and the next push or a person's re-run moves it",
-    ".github/workflows/cloud-rd-link-readback.yml":
-        "a manual feat-cmux-next readback: its one job takes the owned side label on attempt 1 while "
-        "CI_PR_POOL_OWNED is 1 and the declared macos_26 pool on a re-run, so a stuck or refused job ends at its "
-        "75-minute timeout and the person re-runs it on Blacksmith",
     ".github/workflows/gateway-e2e.yml":
         "a manual proof (the inference gateway on an owned Mac on the tailnet): its mac job holds the dev stack pair "
         "and must stay on an owned Mac to reach the subscription router, so a Blacksmith rescue could only fail it; "
@@ -396,10 +403,6 @@ UNRESCUED_WORKFLOW_PATHS = {
         "a manual feat-cmux-next measurement (RFD 0223 rows 5 and 8, workflow_dispatch only, nothing gates on it): its "
         "pair job takes the owned side label only while CI_BLACKSMITH_MACOS is off and the declared macos_26 pool "
         "otherwise, so a stuck or refused job ends at its 75-minute timeout and the person re-dispatches it",
-    ".github/workflows/measure-swift-typecheck.yml":
-        "a path-filtered 15-minute type-check of scripts/measure/*.swift: attempt 1 takes the light mini when "
-        "CI_PR_POOL_OWNED allows and a re-run (attempt 2 on) takes the declared macos_15 pool, so a stuck or "
-        "refused job ends at its timeout and a person's re-run lands off the minis",
 }
 SIDE_WORKFLOW_PATHS = frozenset({
     # cmux NEXT Stable: its UI tests, suites, perf and dry-run signing take the owned gui pool on attempt 1
@@ -523,6 +526,16 @@ REFUSAL_SECONDS = 360
 # the bot's, on Blacksmith.
 LAST_OWNED_ATTEMPT = 2
 RESCUE_ACTOR = "github-actions[bot]"
+# A cmux-next pull-request run can be re-placed while its current attempt is
+# active.  Twenty minutes is long enough to absorb a normal owned-pool burst,
+# while preventing a saturated label from holding the PR indefinitely.
+OWNED_REPLACE_SECONDS = 20 * 60
+CMUX_NEXT_LAST_PLACED_ATTEMPT = 3
+CMUX_NEXT_PLACEMENT_JOB = "cmux-next macOS placement"
+CMUX_NEXT_ATTEMPT_3_PLACEMENT = (
+    "github.run_attempt == 1 || contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), "
+    "github.triggering_actor)"
+)
 
 
 def owned_rerun(run: Mapping[str, Any]) -> bool:
@@ -696,6 +709,16 @@ def queued_seconds(job: Mapping[str, Any], now: dt.datetime, first_seen: dt.date
     return 0.0 if since is None else max(0.0, (now - since).total_seconds())
 
 
+def long_owned_wait(target: "Target", job: Mapping[str, Any], now: dt.datetime,
+                    first_seen: dt.datetime | None = None) -> bool:
+    """Whether a cmux-next PR job has waited long enough to refresh placement."""
+    label = queued_pool(job, include_blacksmith_macos=False)
+    return (target.path == CMUX_NEXT_WORKFLOW_PATH and bool(target.pr_number)
+            and target.attempt < CMUX_NEXT_LAST_PLACED_ATTEMPT
+            and bool(label and label.startswith("glaeda-"))
+            and queued_seconds(job, now, first_seen) >= OWNED_REPLACE_SECONDS)
+
+
 def job_budget(job: Mapping[str, Any], budget_seconds: int, *, deadline: dt.datetime | None,
                floor_seconds: int | None, first_seen: dt.datetime | None = None) -> int:
     """A job's budget, cut so a job queued late is still judged before the watch ends.
@@ -797,14 +820,19 @@ def assess(jobs: Sequence[Mapping[str, Any]], *, now: dt.datetime, budget_second
            floor_seconds: int | None = None, allow_running_rescue: bool = False,
            judged: Callable[[Mapping[str, Any]], bool] | None = None,
            include_blacksmith_macos: bool = False,
-           health_snapshot: Mapping[str, Any] | None = None) -> Look:
+           health_snapshot: Mapping[str, Any] | None = None,
+           placement_wait: bool = False) -> Look:
     """One look at the judged jobs of a run on a persistent pool."""
     seen = first_seen or {}
     owned = [job for job in jobs if job_pool(job) and (judged is None or judged(job))]
     waiting = [job for job in jobs if queued_pool(job, include_blacksmith_macos=include_blacksmith_macos)
                and (judged is None or judged(job)) and waiting_for_runner(job)]
-    budgets = {id(job): job_budget(job, budget_seconds, deadline=deadline, floor_seconds=floor_seconds,
-                                   first_seen=seen.get(job.get("id"))) for job in waiting}
+    budgets = {}
+    for job in waiting:
+        wait_budget = (OWNED_REPLACE_SECONDS if placement_wait and job_pool(job)
+                       and str(job_pool(job)).startswith("glaeda-") else budget_seconds)
+        budgets[id(job)] = job_budget(job, wait_budget, deadline=deadline, floor_seconds=floor_seconds,
+                                      first_seen=seen.get(job.get("id")))
     stuck = [job for job in waiting if queued_seconds(job, now, seen.get(job.get("id"))) >= budgets[id(job)]]
     if include_blacksmith_macos:
         for job in waiting:
@@ -1070,6 +1098,12 @@ class GitHub:
     def branch_head(self, branch: str) -> str:
         return str(((self.request("GET", f"/branches/{branch}") or {}).get("commit") or {}).get("sha") or "")
 
+    def workflow_file(self, path: str, ref: str) -> str:
+        """Read a workflow at the run's head, without assuming the default branch copy."""
+        encoded = (self.request("GET", f"/contents/{urllib.parse.quote(path, safe='/')}?ref={urllib.parse.quote(ref)}")
+                   or {}).get("content") or ""
+        return base64.b64decode("".join(str(encoded).split())).decode("utf-8") if encoded else ""
+
     def cancel(self, run_id: int) -> None:
         self.request("POST", f"/actions/runs/{run_id}/cancel")
 
@@ -1081,6 +1115,10 @@ class GitHub:
 
     def rerun_failed(self, run_id: int, next_attempt: int) -> None:
         self.request("POST", f"/actions/runs/{run_id}/rerun-failed-jobs")
+
+    def rerun_job(self, run_id: int, job_id: int, next_attempt: int) -> None:
+        """Re-run a completed placement job and its dependent jobs."""
+        self.request("POST", f"/actions/jobs/{job_id}/rerun")
 
 @dataclasses.dataclass
 class Target:
@@ -1138,12 +1176,20 @@ def never_fails_over(path: str, event: str | None) -> bool:
     return not event or event in {"delivery", "repository_dispatch", "workflow_run", "workflow_call"}
 
 
+def controller_grant_reason(path: str) -> str:
+    """Why a run of a CONTROLLER_GRANT_WORKFLOW_PATHS workflow is not watched here."""
+    return (f"{path} takes a CI controller grant, not a pool picker: it has no `{E2E_PICKER_JOB}` job and "
+            "uploads no marker, and the controller's label bound re-runs a job no Mac took")
+
+
 def target_from_event(event: Mapping[str, Any], repository: str) -> Target | str:
     """The CI, E2E, iOS or nightly run to watch, or why this event is not one."""
     run = event.get("workflow_run") or {}
     path = run.get("path")
     if path == NIGHTLY_WORKFLOW_PATH:
         return nightly_target(run, repository)
+    if path in CONTROLLER_GRANT_WORKFLOW_PATHS:
+        return controller_grant_reason(path)
     side = path in SIDE_WORKFLOW_PATHS
     if path != CI_WORKFLOW_PATH and path not in DISPATCH_WORKFLOW_PATHS and not side:
         return (f"started by {path or 'an unknown workflow'}, not {CI_WORKFLOW_PATH}, {NIGHTLY_WORKFLOW_PATH}, "
@@ -1337,7 +1383,7 @@ def watch(api: GitHub, target: Target, *, budget_seconds: int,
                 if job_pool(job) and waiting_for_runner(job):
                     first_seen.setdefault(job.get("id"), seen_at)
             health = None
-            if target.side and not target.nightly and any(
+            if target.side and not target.nightly and not (target.path == CMUX_NEXT_WORKFLOW_PATH and target.pr_number) and any(
                     job_pool(job) and waiting_for_runner(job)
                     and queued_seconds(job, seen_at, first_seen.get(job.get("id"))) >= OWNED_HEALTH_QUEUE_SECONDS
                     for job in jobs):
@@ -1347,7 +1393,8 @@ def watch(api: GitHub, target: Target, *, budget_seconds: int,
                           allow_running_rescue=target.side and not target.nightly,
                           judged=nightly_watched if target.nightly else None,
                           include_blacksmith_macos=target.side and not target.nightly,
-                          health_snapshot=health)
+                          health_snapshot=health,
+                          placement_wait=target.path == CMUX_NEXT_WORKFLOW_PATH and bool(target.pr_number))
             if look.action == "refused" and not finished and seen_at < deadline and not target.main and target.path != IOS_KIT_WORKFLOW_PATH:
                 # GitHub re-runs no job of a run still in progress (403 "already
                 # running", for one job or the failed ones), and cancelling
@@ -1465,9 +1512,31 @@ def started_delivery_work(api: GitHub, target: Target, sleep: Callable[[float], 
     return ", ".join(sorted(started))
 
 
+def placement_job_for_rescue(api: GitHub, target: Target, jobs: Sequence[Mapping[str, Any]],
+                             sleep: Callable[[float], None], log: Callable[[str], None]) -> int | None:
+    """Return the successful placement job to re-run, or None when the head is not proven safe."""
+    if (target.path != CMUX_NEXT_WORKFLOW_PATH or not target.pr_number
+            or target.attempt >= CMUX_NEXT_LAST_PLACED_ATTEMPT):
+        return None
+    found = [job for job in jobs if job.get("name") == CMUX_NEXT_PLACEMENT_JOB
+             and job.get("id") is not None]
+    if len(found) != 1 or found[0].get("status") != "completed" or found[0].get("conclusion") != "success":
+        return None
+    reader = getattr(api, "workflow_file", None)
+    if reader is None:
+        return None
+    workflow = read(lambda: reader(CMUX_NEXT_WORKFLOW_PATH, target.head_sha), sleep, log)
+    if not workflow or "macos-placement:" not in workflow:
+        return None
+    if target.attempt >= 2 and CMUX_NEXT_ATTEMPT_3_PLACEMENT not in workflow:
+        return None
+    return int(found[0]["id"])
+
+
 def rescue(api: GitHub, target: Target, *, now: Callable[[], dt.datetime], sleep: Callable[[float], None],
            log: Callable[[str], None], failed_only: bool = False,
-           deadline: dt.datetime | None = None, refused: bool | None = None, refusal: bool = False) -> str:
+           deadline: dt.datetime | None = None, refused: bool | None = None, refusal: bool = False,
+           placement: bool = False) -> str:
     """Retry completed refusals; never cancel an active current-head PR. Returns what happened.
 
     `failed_only` (a refused job) re-runs only the failed and cancelled jobs,
@@ -1538,7 +1607,13 @@ def rescue(api: GitHub, target: Target, *, now: Callable[[], dt.datetime], sleep
             return "not rescued: the run already finished"
         api.rerun_failed(target.run_id, target.attempt + 1)
         return f"re-ran the failed jobs of run {target.run_id}; {next_attempt(target)}"
-    if target.pr_number and target.path != IOS_KIT_WORKFLOW_PATH:
+    placement_job_id = None
+    if placement:
+        jobs = read(lambda: api.jobs(target.run_id, target.attempt), sleep, log)
+        placement_job_id = placement_job_for_rescue(api, target, jobs, sleep, log)
+        if placement_job_id is None:
+            return ("not rescued: the current pull-request run has no proven successful placement job at its head")
+    if target.pr_number and target.path != IOS_KIT_WORKFLOW_PATH and placement_job_id is None:
         # Actions cannot re-run a queued job while its run is active, and a
         # job-level retry would retain the successful upstream placement.
         # Never cancel an open PR at its current head to obtain a new attempt.
@@ -1576,6 +1651,10 @@ def rescue(api: GitHub, target: Target, *, now: Callable[[], dt.datetime], sleep
     moved = "" if keep_main else pull_moved(api, target, sleep, log)
     if moved:
         return f"cancelled but not re-run: {moved}"
+    if placement_job_id is not None:
+        api.rerun_job(target.run_id, placement_job_id, target.attempt + 1)
+        return (f"re-ran placement job {placement_job_id} of run {target.run_id}; "
+                "its dependent jobs get fresh owned-pool placement")
     if failed_only:
         api.rerun_failed(target.run_id, target.attempt + 1)
         return f"re-ran the failed jobs of run {target.run_id}; {next_attempt(target)}"
@@ -1730,7 +1809,9 @@ def follow(client: GitHub, target: Target, *, seconds: int, queue_rounds: str | 
         result = rescue(client, target, now=clock, sleep=rescue_sleep, log=log, failed_only=failed_only,
                         deadline=rescue_deadline,
                         refused=(outcome == "refused") if target.e2e or target.side else None,
-                        refusal=outcome == "refused")
+                        refusal=outcome == "refused",
+                        placement=(outcome == "rescue" and target.path == CMUX_NEXT_WORKFLOW_PATH
+                                   and bool(target.pr_number) and " queued on " in reason))
         log(result)
         # Only an E2E full re-run picks a new runner in this watch. Other CI
         # re-runs are resumed by the sweeper through owned_reruns().

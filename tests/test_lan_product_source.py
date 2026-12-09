@@ -297,7 +297,7 @@ class LanSourceClassTests(unittest.TestCase):
                    "EXPECTED_SHA256": "inner", "CMUX_PRODUCT_CONTRACT": "c", "CMUX_PRODUCT_SOURCE_REVISION": "r",
                    "CMUX_PRODUCT_PRODUCER_RUN_ID": "1", "CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT": "1",
                    "CMUX_PEER_PRODUCT_HIT": "true", "CMUX_PEER_PRODUCT_SOURCE": "lan"}
-            result = subprocess.run(["bash", "-c", prefix + "exit 0\n"], env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", "-c", prefix + "exit 0\n"], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         record = json.loads(next(line.split(" ", 1)[1] for line in result.stdout.splitlines()
                                  if line.startswith("CMUX_TEST_PRODUCT_RESTORE ")))
         self.assertEqual((record["route"], record["peer_source"]), ("lan", "lan"))

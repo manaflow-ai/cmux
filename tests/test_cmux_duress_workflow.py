@@ -76,7 +76,7 @@ def check_deltas() -> list[str]:
             (prev / "scenarios.jsonl").write_text(json.dumps({"scenario": "lag", "result": {"verdict": "fail", "wall_ms": 10}}) + "\n")
             (prev / "run-id").write_text("41")
             env = {**os.environ, "OUT": str(out), "PREV": str(prev), "GITHUB_STEP_SUMMARY": str(work / "summary")}
-            done = subprocess.run([sys.executable, "-c", deltas_script()], env=env, capture_output=True, text=True, check=False)
+            done = subprocess.run([sys.executable, "-c", deltas_script()], env=env, capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
             done.stdout += (work / "summary").read_text() if (work / "summary").is_file() else ""
             return done
 
@@ -111,7 +111,7 @@ def main() -> int:
             "GITHUB_STEP_SUMMARY": str(work / "summary"),
         }
         done = subprocess.run(
-            ["bash", "-c", replay_script()], cwd=work, env=env, capture_output=True, text=True, check=False
+            ["bash", "-c", replay_script()], cwd=work, env=env, capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL
         )
         out = runner_temp / "duress-scenarios"
         broken = (out / "broken.txt").read_text()
