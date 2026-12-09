@@ -286,6 +286,11 @@ if [ -n "$failed" ]; then
   echo "error: web bundle builders failed:$failed" >&2
   exit 1
 fi
+# No bundle may still read import.meta.env: a builder that leaves it as written ships an
+# undefined read (cmux#50616's agent pane sat on "Reconnecting..."). Before the stamp, so a
+# failed check rebuilds next time.
+python3 -I "$ROOT/scripts/cmux-next/check-bundle-import-meta-env.py" \
+  "$(out "$PANE")" "$(out "$PAGES")" "$(out "$ACTIVITY")" "$(out "$APP")"
 
 if [ -z "$OUT_ROOT" ] && [ -s "$ROOT/$PAGES/__oops-dropped" ]; then
   echo "web bundles built without the optional pages $(tr '\n' ' ' < "$ROOT/$PAGES/__oops-dropped")(ci-oops; not stamped, so the next build rebuilds them)"
