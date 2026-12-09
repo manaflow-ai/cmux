@@ -75,7 +75,7 @@
     "@orpc/tanstack-query": "^1.14.7",
     "@orpc/zod": "^1.14.7",
     "@oslojs/otp": "1.1.0",
-    "@sentry/nextjs": "10.63.0",
+    "@sentry/nextjs": "10.75.2",
     "@t3-oss/env-nextjs": "^0.13.10",
     "@tanstack/query-core": "5.103.1",
     "@tanstack/react-query": "5.103.1",
