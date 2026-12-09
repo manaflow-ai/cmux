@@ -1437,7 +1437,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             surface.following = false
             // The chat's first turns are on disk: the list becomes its first page, already laid
             // out, and the reader is put on it (no scroll through rows that are not there).
-            if list.showOldest({ [weak self] in self?.landAtTop() }) { return }
+            if list.showOldest({ [weak self] in
+                guard let self else { return }
+                self.landAtTop()
+                // Turns before that page are still on the Mac: the jump goes on to them.
+                self.topIntent = self.list.readOlderForTop()
+                self.topIntentOldest = self.list.oldestTurnShown
+            }) { return }
             list.prepareTop()
             view.layoutIfNeeded()
             // The top of the rows held: with room kept above them for turns not held
