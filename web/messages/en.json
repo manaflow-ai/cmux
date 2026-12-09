@@ -5316,6 +5316,14 @@
             "title": "Chromium browser",
             "body": "Browser tabs run Chromium, the engine Chrome is built on, with DevTools (⌥⌘I) and profiles. Any tab or site can use WebKit instead."
           },
+          "browserUse": {
+            "title": "Agents use the browser",
+            "body": "Agents drive browser tabs: open pages, click, type, read the console and network, and check their own work."
+          },
+          "computerUse": {
+            "title": "Computer use",
+            "body": "Agents can see and use the other apps on your Mac in the background, without taking your mouse or keyboard."
+          },
           "extensions": {
             "title": "Chrome extensions",
             "body": "Install them from the Chrome Web Store: password managers, ad blockers and developer tools work. Import cookies from Chrome so tabs start signed in."

@@ -3576,6 +3576,14 @@
             "title": "Chromium-nettleser",
             "body": "Nettleserfaner kjører Chromium, motoren Chrome er bygget på, med DevTools (⌥⌘I) og profiler. Hver fane eller hvert nettsted kan bruke WebKit i stedet."
           },
+          "browserUse": {
+            "title": "Agenter bruker nettleseren",
+            "body": "Agenter styrer nettleserfaner: åpner sider, klikker, skriver, leser konsollen og nettverket og sjekker sitt eget arbeid."
+          },
+          "computerUse": {
+            "title": "Databruk",
+            "body": "Agenter kan se og bruke de andre appene på Macen din i bakgrunnen, uten å ta musen eller tastaturet ditt."
+          },
           "extensions": {
             "title": "Chrome-utvidelser",
             "body": "Installer dem fra Chrome Web Store: passordbehandlere, annonseblokkere og utviklerverktøy fungerer. Importer informasjonskapsler fra Chrome, så faner starter pålogget."

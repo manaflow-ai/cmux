@@ -3581,6 +3581,14 @@
             "title": "Navigateur Chromium",
             "body": "Les onglets de navigateur tournent sous Chromium, le moteur de Chrome, avec les DevTools (⌥⌘I) et des profils. Chaque onglet ou site peut utiliser WebKit à la place."
           },
+          "browserUse": {
+            "title": "Les agents utilisent le navigateur",
+            "body": "Les agents pilotent les onglets du navigateur : ouvrir des pages, cliquer, saisir, lire la console et le réseau, et vérifier leur propre travail."
+          },
+          "computerUse": {
+            "title": "Utilisation de l'ordinateur",
+            "body": "Les agents peuvent voir et utiliser les autres apps de votre Mac en arrière-plan, sans prendre votre souris ni votre clavier."
+          },
           "extensions": {
             "title": "Extensions Chrome",
             "body": "Installez-les depuis le Chrome Web Store : gestionnaires de mots de passe, bloqueurs de publicité et outils de développement fonctionnent. Importez les cookies de Chrome pour que les onglets démarrent connectés."

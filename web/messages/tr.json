@@ -3577,6 +3577,14 @@
             "title": "Chromium tarayıcı",
             "body": "Tarayıcı sekmeleri, Chrome'un temelindeki motor olan Chromium ile çalışır; DevTools (⌥⌘I) ve profiller de vardır. İstediğiniz sekme veya site bunun yerine WebKit kullanabilir."
           },
+          "browserUse": {
+            "title": "Ajanlar tarayıcıyı kullanır",
+            "body": "Ajanlar tarayıcı sekmelerini yönetir: sayfa açar, tıklar, yazar, konsolu ve ağı okur ve kendi işlerini kontrol eder."
+          },
+          "computerUse": {
+            "title": "Bilgisayar kullanımı",
+            "body": "Ajanlar Mac'inizdeki diğer uygulamaları arka planda görüp kullanabilir; farenizi ya da klavyenizi almaz."
+          },
           "extensions": {
             "title": "Chrome uzantıları",
             "body": "Chrome Web Store'dan yükleyin: parola yöneticileri, reklam engelleyiciler ve geliştirici araçları çalışır. Sekmelerin oturum açık başlaması için çerezleri Chrome'dan içe aktarın."

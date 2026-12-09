@@ -3579,6 +3579,14 @@
             "title": "Przeglądarka Chromium",
             "body": "Karty przeglądarki działają na Chromium, silniku, na którym zbudowano Chrome, z DevTools (⌥⌘I) i profilami. Każda karta lub strona może zamiast tego używać WebKit."
           },
+          "browserUse": {
+            "title": "Agenci korzystają z przeglądarki",
+            "body": "Agenci sterują kartami przeglądarki: otwierają strony, klikają, piszą, czytają konsolę i ruch sieciowy oraz sprawdzają własną pracę."
+          },
+          "computerUse": {
+            "title": "Obsługa komputera",
+            "body": "Agenci mogą widzieć i używać innych aplikacji na Twoim Macu w tle, bez zabierania myszy ani klawiatury."
+          },
           "extensions": {
             "title": "Rozszerzenia Chrome",
             "body": "Instaluj je z Chrome Web Store: menedżery haseł, blokery reklam i narzędzia deweloperskie działają. Zaimportuj ciasteczka z Chrome, aby karty startowały zalogowane."

@@ -3579,6 +3579,14 @@
             "title": "Chromium preglednik",
             "body": "Kartice preglednika pokreće Chromium, pokretač na kojem je napravljen Chrome, uz DevTools (⌥⌘I) i profile. Svaka kartica ili stranica može umjesto toga koristiti WebKit."
           },
+          "browserUse": {
+            "title": "Agenti koriste preglednik",
+            "body": "Agenti upravljaju tabovima preglednika: otvaraju stranice, klikću, kucaju, čitaju konzolu i mrežu i provjeravaju svoj rad."
+          },
+          "computerUse": {
+            "title": "Korištenje računara",
+            "body": "Agenti mogu vidjeti i koristiti druge aplikacije na vašem Macu u pozadini, bez preuzimanja miša ili tastature."
+          },
           "extensions": {
             "title": "Chrome ekstenzije",
             "body": "Instalirajte ih iz Chrome Web Store: menadžeri lozinki, blokatori reklama i alati za programere rade. Uvezite kolačiće iz Chromea pa kartice počinju prijavljene."

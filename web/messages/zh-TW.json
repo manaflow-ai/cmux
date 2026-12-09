@@ -3578,6 +3578,14 @@
             "title": "Chromium 瀏覽器",
             "body": "瀏覽器分頁執行 Chromium，也就是 Chrome 所用的引擎，並提供 DevTools（⌥⌘I）和設定檔。任何分頁或網站都可以改用 WebKit。"
           },
+          "browserUse": {
+            "title": "代理使用瀏覽器",
+            "body": "代理可以操作瀏覽器分頁：開啟頁面、點擊、輸入、讀取主控台與網路，並檢查自己的工作。"
+          },
+          "computerUse": {
+            "title": "電腦操作",
+            "body": "代理可以在背景查看並使用 Mac 上的其他 App，不會佔用你的滑鼠和鍵盤。"
+          },
           "extensions": {
             "title": "Chrome 擴充功能",
             "body": "從 Chrome Web Store 安裝：密碼管理工具、廣告封鎖工具和開發者工具都能用。從 Chrome 匯入 Cookie，分頁開啟時就已登入。"

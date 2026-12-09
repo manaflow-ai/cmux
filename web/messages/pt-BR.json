@@ -3579,6 +3579,14 @@
             "title": "Navegador Chromium",
             "body": "As abas do navegador rodam Chromium, o motor sobre o qual o Chrome é feito, com DevTools (⌥⌘I) e perfis. Qualquer aba ou site pode usar WebKit no lugar."
           },
+          "browserUse": {
+            "title": "Agentes usam o navegador",
+            "body": "Os agentes controlam abas do navegador: abrem páginas, clicam, digitam, leem o console e a rede e conferem o próprio trabalho."
+          },
+          "computerUse": {
+            "title": "Uso do computador",
+            "body": "Os agentes podem ver e usar os outros apps do seu Mac em segundo plano, sem tomar seu mouse ou teclado."
+          },
           "extensions": {
             "title": "Extensões do Chrome",
             "body": "Instale pela Chrome Web Store: gerenciadores de senhas, bloqueadores de anúncios e ferramentas de desenvolvedor funcionam. Importe cookies do Chrome para que as abas já abram com login."

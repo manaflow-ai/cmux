@@ -3579,6 +3579,14 @@
             "title": "Chromium-Browser",
             "body": "Browser-Tabs laufen mit Chromium, der Engine, auf der Chrome basiert, mit DevTools (⌥⌘I) und Profilen. Jeder Tab und jede Website kann stattdessen WebKit nutzen."
           },
+          "browserUse": {
+            "title": "Agenten nutzen den Browser",
+            "body": "Agenten steuern Browser-Tabs: Seiten öffnen, klicken, tippen, Konsole und Netzwerk lesen und ihre eigene Arbeit prüfen."
+          },
+          "computerUse": {
+            "title": "Computer-Nutzung",
+            "body": "Agenten können die anderen Apps auf Ihrem Mac im Hintergrund sehen und bedienen, ohne Ihnen Maus oder Tastatur wegzunehmen."
+          },
           "extensions": {
             "title": "Chrome-Erweiterungen",
             "body": "Installieren Sie sie aus dem Chrome Web Store: Passwortmanager, Werbeblocker und Entwicklertools funktionieren. Importieren Sie Cookies aus Chrome, damit Tabs bereits angemeldet starten."

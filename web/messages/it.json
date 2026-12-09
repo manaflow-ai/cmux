@@ -3579,6 +3579,14 @@
             "title": "Browser Chromium",
             "body": "Le schede del browser usano Chromium, il motore su cui è costruito Chrome, con DevTools (⌥⌘I) e profili. Ogni scheda o sito può usare WebKit al suo posto."
           },
+          "browserUse": {
+            "title": "Gli agenti usano il browser",
+            "body": "Gli agenti guidano le schede del browser: aprono pagine, cliccano, scrivono, leggono console e rete e controllano il proprio lavoro."
+          },
+          "computerUse": {
+            "title": "Uso del computer",
+            "body": "Gli agenti possono vedere e usare le altre app del tuo Mac in background, senza prenderti mouse o tastiera."
+          },
           "extensions": {
             "title": "Estensioni di Chrome",
             "body": "Installale dal Chrome Web Store: gestori di password, ad blocker e strumenti per sviluppatori funzionano. Importa i cookie da Chrome così le schede partono già con l'accesso effettuato."

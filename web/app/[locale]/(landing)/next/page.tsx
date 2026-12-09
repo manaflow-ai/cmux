@@ -60,8 +60,8 @@ export async function generateMetadata({
 
 // The order follows the pitch, "the open-source multiplexer for agentic
 // work": what cmux brings together (agent chats, Chief coordinating them,
-// terminals, browser, extensions, any machine, layout, the iPhone app, open
-// source), why it is a multiplexer and not an OS, then the layout details,
+// terminals, browser, agents using the browser and the computer, extensions,
+// any machine, layout, the iPhone app, open source), why it is a multiplexer and not an OS, then the layout details,
 // notification rings and programmability; everything else is one line near
 // the bottom.
 const ONE_APP = [
@@ -69,6 +69,8 @@ const ONE_APP = [
   "chief",
   "ghostty",
   "chromium",
+  "browserUse",
+  "computerUse",
   "extensions",
   "machines",
   "layout",

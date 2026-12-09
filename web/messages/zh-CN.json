@@ -3579,6 +3579,14 @@
             "title": "Chromium 浏览器",
             "body": "浏览器标签页运行 Chromium，也就是 Chrome 所用的引擎，带 DevTools（⌥⌘I）和配置文件。任意标签页或网站也可改用 WebKit。"
           },
+          "browserUse": {
+            "title": "agent 使用浏览器",
+            "body": "agent 可以操作浏览器标签页：打开页面、点击、输入、读取控制台和网络，并检查自己的工作。"
+          },
+          "computerUse": {
+            "title": "电脑操作",
+            "body": "agent 可以在后台查看和使用 Mac 上的其他应用，不会占用你的鼠标和键盘。"
+          },
           "extensions": {
             "title": "Chrome 扩展",
             "body": "从 Chrome Web Store 安装：密码管理器、广告拦截器和开发者工具都能用。从 Chrome 导入 Cookie，标签页打开时即已登录。"

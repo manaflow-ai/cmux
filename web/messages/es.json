@@ -3578,6 +3578,14 @@
             "title": "Navegador Chromium",
             "body": "Las pestañas del navegador usan Chromium, el motor sobre el que está hecho Chrome, con DevTools (⌥⌘I) y perfiles. Cualquier pestaña o sitio puede usar WebKit en su lugar."
           },
+          "browserUse": {
+            "title": "Los agentes usan el navegador",
+            "body": "Los agentes manejan pestañas del navegador: abren páginas, hacen clic, escriben, leen la consola y la red y revisan su propio trabajo."
+          },
+          "computerUse": {
+            "title": "Uso del ordenador",
+            "body": "Los agentes pueden ver y usar las demás apps de tu Mac en segundo plano, sin quitarte el ratón ni el teclado."
+          },
           "extensions": {
             "title": "Extensiones de Chrome",
             "body": "Instálalas desde la Chrome Web Store: los gestores de contraseñas, los bloqueadores de anuncios y las herramientas para desarrolladores funcionan. Importa las cookies de Chrome para que las pestañas empiecen con la sesión iniciada."
