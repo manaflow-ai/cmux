@@ -43,7 +43,7 @@ class LateJobOverlay(unittest.TestCase):
         self.assertNotIn('fail "fetching cmux-infra $sha failed"', self.body)
         self.assertIn('public_route "$(refused "$work/lsr.err")"', self.body)
         self.assertIn('public_route "no CI_INFRA_READ_TOKEN', self.body)
-        self.assertIn('public_route "fetching cmux-infra $sha failed"', self.body)
+        self.assertIn('public_route "fetching cmux-infra $sha failed after its retries"', self.body)
 
     def test_the_refusal_is_named(self) -> None:
         self.assertRegex(self.body, r"could not read Username\|")
@@ -51,7 +51,7 @@ class LateJobOverlay(unittest.TestCase):
 
     def test_the_public_route_is_cmux_own_published_branch_never_a_pull_requests(self) -> None:
         self.assertIn("https://github.com/manaflow-ai/cmux.git", self.body)
-        self.assertIn("origin refs/heads/ci-infra/stable", self.body)
+        self.assertIn("eager \"public fetch\" refs/heads/ci-infra/stable", self.body)
         self.assertIn(".cmux-infra-sha", self.body)
         self.assertNotRegex(self.body, r"github\.(head_ref|event\.pull_request)")
         # The public route serves ci-stable only; a frozen sha stays cmux-infra's.
@@ -133,7 +133,7 @@ class StalledFetchStillLaysTheTree(unittest.TestCase):
     def test_checkout_never_fetches_lazily(self):
         body = overlay_run()
         self.assertIn("remote.origin.promisor false", body)
-        self.assertIn("--no-write-fetch-head --filter=blob:none origin $oids", body)
+        self.assertIn("--no-write-fetch-head --filter=blob:none --refetch origin $oids", body)
         self.assertNotIn("g checkout -q --detach FETCH_HEAD", body)
 
 

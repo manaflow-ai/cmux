@@ -438,7 +438,7 @@ jobs:
             h=$("${gx[@]}" rev-parse FETCH_HEAD) && oids=$("${gx[@]}" ls-tree -r "$h" -- "$@" | awk '$2 == "blob" {print $3}') \
               && [ -n "$oids" ] || return 1
             # shellcheck disable=SC2086 # one want per blob
-            tries "$what blobs" "${gx[@]}" fetch -q --no-tags --no-write-fetch-head --filter=blob:none origin $oids || return 1
+            tries "$what blobs" "${gx[@]}" fetch -q --no-tags --no-write-fetch-head --filter=blob:none --refetch origin $oids || return 1
             "${gx[@]}" config remote.origin.promisor false && "${gx[@]}" checkout -q --detach "$h"
           }
           job_git_count=${GIT_CONFIG_COUNT:-0}
