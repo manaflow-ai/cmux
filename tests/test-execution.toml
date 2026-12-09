@@ -1073,6 +1073,10 @@ path = "tests/test_ios_testflight_external_distribution.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_asc_assign_internal_group_retry.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_testflight_notes.py"
 lane = "linux-guard"
 
