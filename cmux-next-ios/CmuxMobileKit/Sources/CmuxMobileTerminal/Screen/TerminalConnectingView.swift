@@ -22,11 +22,19 @@ public struct TerminalConnectingView: View {
     /// Whether a page with no frame draws the skeleton (a warm surface that
     /// keeps its own live rows draws nothing over them).
     let showsPlaceholder: Bool
+    /// How far above this view's bottom edge the page's rows end. A grid card does not know this
+    /// value and therefore draws to its bottom.
+    let rowsLift: CGFloat?
+    /// The Mac's terminal theme. A skeleton uses its background instead of assuming black.
+    let theme: CmuxMobileTerminalTheme?
 
-    public init(topInset: CGFloat = 0, lastFrame: UIImage? = nil, showsPlaceholder: Bool = true) {
+    public init(topInset: CGFloat = 0, lastFrame: UIImage? = nil, showsPlaceholder: Bool = true,
+                rowsLift: CGFloat? = nil, theme: CmuxMobileTerminalTheme? = nil) {
         self.topInset = topInset
         self.lastFrame = lastFrame
         self.showsPlaceholder = showsPlaceholder
+        self.rowsLift = rowsLift
+        self.theme = theme
     }
 
     /// What the view draws: the cached frame wins; the skeleton only with no
@@ -40,6 +48,10 @@ public struct TerminalConnectingView: View {
     static func content(hasLastFrame: Bool, showsPlaceholder: Bool) -> Content {
         if hasLastFrame { return .lastFrame }
         return showsPlaceholder ? .skeleton : .nothing
+    }
+
+    static func coverBottom(height: CGFloat, rowsLift: CGFloat?) -> CGFloat {
+        max(0, height - max(0, rowsLift ?? 0))
     }
 
     /// Line widths of the skeleton, as fractions of the width: a prompt, some
@@ -73,13 +85,26 @@ public struct TerminalConnectingView: View {
                             .interpolation(.medium)
                             .frame(width: proxy.size.width,
                                    height: proxy.size.width * lastFrame.size.height / max(1, lastFrame.size.width))
-                            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+                            .frame(width: proxy.size.width,
+                                   height: Self.coverBottom(height: proxy.size.height, rowsLift: rowsLift),
+                                   alignment: .top)
                             .clipped()
+                            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
                     }
                     .accessibilityHidden(true)
                 }
             case .skeleton:
-                skeleton
+                GeometryReader { proxy in
+                    ZStack(alignment: .top) {
+                        if let ground = theme?.backgroundColor { Color(uiColor: ground) }
+                        skeleton
+                    }
+                    .frame(width: proxy.size.width,
+                           height: Self.coverBottom(height: proxy.size.height, rowsLift: rowsLift),
+                           alignment: .top)
+                    .clipped()
+                }
+                .accessibilityHidden(true)
             case .nothing:
                 EmptyView()
             }
@@ -135,7 +160,8 @@ struct TerminalPageCover: View {
         switch Self.shown(model.connectionState, hasFrame: model.coldFrame != nil) {
         case .frame, .skeleton:
             TerminalConnectingView(topInset: layout.topInset, lastFrame: model.coldFrame,
-                                   showsPlaceholder: !model.connectionState.keepsWarmFrame)
+                                   showsPlaceholder: !model.connectionState.keepsWarmFrame,
+                                   theme: model.hostTheme)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .ignoresSafeArea()
                 .transition(.identity)

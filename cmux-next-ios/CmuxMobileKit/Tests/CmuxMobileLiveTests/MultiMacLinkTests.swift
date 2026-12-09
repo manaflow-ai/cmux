@@ -236,6 +236,32 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         #expect(live.terminalSession(tabID: "s1", programName: "zsh", macID: "m2")?.macName == "MacBook Pro")
     }
 
+    /// A restored terminal page of an unfocused Mac attaches when that Mac's tree changes, even
+    /// when the focused Mac's surface map and workspace rows remain unchanged.
+    @Test func anyMacsTerminalSurfacesChangingIsObservable() async throws {
+        let key = "cmuxMobile.live.mac.t-multimac"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = emptyStore()
+        let live = coordinator(store: store, dialer: PerMacDialer(screens: ["m1": "first Mac", "m2": "second Mac"]))
+        defer { live.stop() }
+        live.showing(macIDs: nil)
+        await settle { live.hasLiveSession(tabID: "s1", macID: "m1") && live.hasLiveSession(tabID: "s1", macID: "m2") }
+        live.select(macID: "m1")
+        await drain()
+        #expect(live.focusedMacID == "m1")
+        #expect(live.terminalSurfacesRevision >= 2)
+        let other = try #require(live.sessions["m2"])
+        var tree = try #require(other.tree)
+        let before = live.terminalSurfacesRevision
+        other.tree = tree
+        #expect(live.terminalSurfacesRevision == before)
+        tree.surfaces["s42"] = 42
+        other.tree = tree
+        #expect(live.terminalSurfacesRevision == before + 1)
+        #expect(live.hasLiveSession(tabID: "s42", macID: "m2"))
+    }
+
     /// A notification names the originating Mac. A stale push cannot use a
     /// tab on another Mac, including when the same surface id exists on both.
     @Test func notificationDestinationIsScopedToItsMac() async throws {

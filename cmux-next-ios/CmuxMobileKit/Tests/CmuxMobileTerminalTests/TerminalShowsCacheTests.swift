@@ -38,6 +38,13 @@ import UIKit
         #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: false) == .nothing)
     }
 
+    @Test func theCoverEndsAtTheComposerTop() {
+        #expect(TerminalConnectingView.coverBottom(height: 800, rowsLift: 120) == 680)
+        #expect(TerminalConnectingView.coverBottom(height: 800, rowsLift: nil) == 800)
+        #expect(TerminalConnectingView.coverBottom(height: 800, rowsLift: -5) == 800)
+        #expect(TerminalConnectingView.coverBottom(height: 100, rowsLift: 300) == 0)
+    }
+
     /// Connection changes keep the cached frame (only drawn live rows replace it).
     @Test func connectionChangesKeepTheCachedFrame() {
         let model = makeModel()

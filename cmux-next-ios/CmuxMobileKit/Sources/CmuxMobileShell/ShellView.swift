@@ -306,6 +306,9 @@ private struct WorkspaceDataObserver: ViewModifier {
             .onChange(of: shell.live?.workspaces.tree?.surfaces ?? [:]) { _, _ in
                 shell.terminalTabs.liveDataChanged()
             }
+            .onChange(of: shell.live?.terminalSurfacesRevision ?? 0) { _, _ in
+                shell.terminalTabs.liveDataChanged()
+            }
             .onChange(of: shell.store.workspacesRevision) { _, _ in
                 // A terminal page shown before the tree arrived (a launch
                 // restore) attaches now (design/terminal R1-0).
