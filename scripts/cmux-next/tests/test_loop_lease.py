@@ -187,5 +187,117 @@ class UnreachableHost(unittest.TestCase):
             loop.remote("down", ["status"], check=True)
 
 
+class LeaseRollback(unittest.TestCase):
+    """A lease whose setup fails or raises hands the slot back: 2026-12-09, `lease` died on the capture gate's
+    FileNotFoundError (the gate was looked up beside the host's single-file copy of loop.py) while the lease stayed
+    recorded, so the caller got an error for a slot it held. Handbook: cmuxterm-hq
+    docs/handbook/lease-recorded-before-setup.md."""
+
+    STUBS = ("preempt_keep_warm", "fetch_target", "remote_apply", "health", "shot", "app_commit", "web_up",
+             "wait_healthy", "remake_side")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_home = os.environ.get("HOME")
+        os.environ["HOME"] = self.tmp.name
+        self.p = loop.slot_paths("a")
+        self.p["cache"].mkdir(parents=True)
+        loop.save_state(self.p, {"slot": "a", "ready": True, "built_sha": "x", "last": {"ts": time.time()}})
+        self.saved = {k: getattr(loop, k) for k in self.STUBS}
+        loop.preempt_keep_warm = lambda p: None
+        loop.fetch_target = lambda p, args: ("a" * 40, "main")
+        loop.remote_apply = lambda ns: print(json.dumps({"ok": True, "rung": "none"})) or 0
+        loop.health = lambda p, slot: {"ok": True}
+        loop.shot = lambda p, slot, png: {"ok": True, "path": png}
+        loop.app_commit = lambda p, slot: "a" * 40
+        loop.web_up = lambda state: True
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(loop, k, v)
+        if self.old_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = self.old_home
+        self.tmp.cleanup()
+
+    def lease(self, lease_id="h:a:1"):
+        args = argparse.Namespace(slot="a", id=lease_id, holder="lane-x", branch="main", pr=None, sha=None,
+                                  release=False, ttl=600)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = loop.remote_lease(args)
+        return code, json.loads(buf.getvalue().strip().splitlines()[-1])
+
+    def test_a_setup_that_raises_releases_the_lease(self):
+        def boom(p, slot, png):
+            raise FileNotFoundError(2, "No such file or directory", "/x/.cache/measure/unattended_capture.py")
+        loop.shot = boom
+        code, out = self.lease()
+        self.assertEqual(code, 1)
+        self.assertIn("FileNotFoundError", out["error"])
+        self.assertTrue(out["lease_released"])
+        self.assertIsNone(loop.read_lease(self.p))
+
+    def test_a_failed_apply_releases_the_lease(self):
+        loop.remote_apply = lambda ns: print(json.dumps({"ok": False, "error": "build failed"})) or 1
+        code, out = self.lease()
+        self.assertEqual(code, 1)
+        self.assertTrue(out["lease_released"])
+        self.assertIsNone(loop.read_lease(self.p))
+
+    def test_a_good_lease_stays_held_even_when_the_shot_is_skipped(self):
+        loop.shot = lambda p, slot, png: {"ok": False, "path": png, "skipped": True, "detail": "unattended"}
+        code, out = self.lease()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("lease_released", out)
+        self.assertEqual(loop.read_lease(self.p)["id"], "h:a:1")
+
+    def test_another_holders_lease_is_never_dropped(self):
+        loop.write_lease(self.p, {"id": "h:a:9", "holder": "other", "expires_at": time.time() + 600})
+        self.assertFalse(loop.release_own_lease(self.p, "h:a:1"))
+        self.assertEqual(loop.read_lease(self.p)["id"], "h:a:9")
+
+
+class CaptureGateOnAHost(unittest.TestCase):
+    """On a slot host loop.py runs as ~/.cache/cmux-loop/loop-<digest>.py with nothing beside it: the gate comes from
+    the slot's checkout, and a missing gate refuses the capture instead of raising."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_home = os.environ.get("HOME")
+        os.environ["HOME"] = self.tmp.name
+        copy = Path(self.tmp.name) / ".cache/cmux-loop/loop-0123456789abcdef.py"
+        copy.parent.mkdir(parents=True)
+        copy.write_bytes(SCRIPT.read_bytes())
+        spec = importlib.util.spec_from_file_location("cmux_loop_host_copy", copy)
+        self.host = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.host)
+        self.p = self.host.slot_paths("a")
+
+    def tearDown(self):
+        if self.old_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = self.old_home
+        self.tmp.cleanup()
+
+    def test_no_gate_anywhere_refuses(self):
+        refused = self.host.capture_refusal(self.p)
+        self.assertIn("capture skipped", refused)
+
+    def test_the_slot_checkouts_gate_answers(self):
+        gate = self.p["checkout"] / self.host.CAPTURE_GATE
+        gate.parent.mkdir(parents=True)
+        gate.write_text("def capture_refusal():\n    return None\n", encoding="utf-8")
+        self.assertIsNone(self.host.capture_refusal(self.p))
+
+    def test_a_broken_gate_refuses(self):
+        gate = self.p["checkout"] / self.host.CAPTURE_GATE
+        gate.parent.mkdir(parents=True)
+        gate.write_text("raise ImportError('old checkout')\n", encoding="utf-8")
+        self.assertIn("did not load", self.host.capture_refusal(self.p))
+
+
 if __name__ == "__main__":
     unittest.main()

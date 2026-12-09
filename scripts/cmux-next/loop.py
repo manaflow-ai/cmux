@@ -1853,20 +1853,39 @@ def window_title(slot: str) -> str:
     return f"cmux warm {slot}"
 
 
-def capture_refusal() -> str | None:
+CAPTURE_GATE = "scripts/measure/unattended_capture.py"
+
+
+def capture_gate_paths(p=None) -> list[Path]:
+    """Where the capture gate may be. On a slot host this file runs as ~/.cache/cmux-loop/loop-<digest>.py (remote()
+    copies this one file), so the path beside it does not exist there: the slot's checkout has the gate."""
+    paths = [Path(__file__).resolve().parents[2] / CAPTURE_GATE]
+    if p is not None:
+        paths.append(Path(p["checkout"]) / CAPTURE_GATE)
+    paths.append(Path.home() / "Projects/cmux" / CAPTURE_GATE)
+    return paths
+
+
+def capture_refusal(p=None) -> str | None:
     """scripts/measure/unattended_capture.py's verdict: on an unattended Mac without the MDM screen-capture bypass,
-    a Computer Use capture leaves macOS's acknowledgement up with nobody to answer it."""
+    a Computer Use capture leaves macOS's acknowledgement up with nobody to answer it. A gate that is missing or does
+    not load refuses (fails closed): a skipped shot costs one picture, an unanswered prompt costs the Mac's screen."""
     import importlib.util
-    gate = Path(__file__).resolve().parents[1] / "measure/unattended_capture.py"
-    spec = importlib.util.spec_from_file_location("unattended_capture", gate)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.capture_refusal()
+    gate = next((path for path in capture_gate_paths(p) if path.is_file()), None)
+    if gate is None:
+        return f"no {CAPTURE_GATE} beside the loop or in the slot checkout: capture skipped"
+    try:
+        spec = importlib.util.spec_from_file_location("unattended_capture", gate)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.capture_refusal()
+    except Exception as e:  # a gate from an older or broken checkout
+        return f"{gate}: the capture gate did not load ({type(e).__name__}: {e}): capture skipped"
 
 
 def shot(p, slot: str, out_png: str) -> dict:
     t = time.monotonic()
-    refused = capture_refusal()
+    refused = capture_refusal(p)
     if refused:
         return {"ok": False, "path": out_png, "seconds": 0.0, "detail": refused, "skipped": True}
     res = side(p, "cli", side_name(slot), "--", "computer-use", "screenshot", "--out", out_png, "--window",
@@ -1937,6 +1956,39 @@ def remote_lease(args) -> int:
             return EXIT_NONE_FREE
         write_lease(p, lease)
     out["lease"] = lease
+    # The lease is written first so no other caller takes the slot mid-setup; a setup that fails or raises hands the
+    # slot back, so a caller never holds a lease its own command reported as failed. 2026-12-09: the capture gate's
+    # FileNotFoundError ended `lease` with a traceback while the lease stayed recorded for its whole ttl.
+    # Detector: tests/test_loop_lease.py LeaseRollback.
+    try:
+        code = lease_setup(args, p, lease, out, T)
+    except BaseException as e:
+        out["lease_released"] = release_own_lease(p, args.id)
+        if isinstance(e, (KeyboardInterrupt, SystemExit)):
+            raise
+        out["ok"] = False
+        out["error"] = f"{type(e).__name__}: {e}"[-800:]
+        code = 1
+    if code != 0 and "lease_released" not in out:
+        out["lease_released"] = release_own_lease(p, args.id)
+    print(json.dumps(out))
+    return code
+
+
+def release_own_lease(p, lease_id: str | None) -> bool:
+    """Drop the slot's lease if it is still LEASE_ID's (an expired lease may have passed to another holder)."""
+    with LeaseLock(p):
+        held = read_lease(p)
+        if not held:
+            return True  # a setup step already handed it back
+        if held.get("id") == lease_id:
+            write_lease(p, None)
+            return True
+    return False
+
+
+def lease_setup(args, p, lease: dict, out: dict, T: float) -> int:
+    """Fetch, apply, health and first pixel for a lease remote_lease just wrote; fills OUT and returns the exit."""
     out["preempted"] = preempt_keep_warm(p)
     try:
         sha, label = fetch_target(p, args)
@@ -1944,7 +1996,6 @@ def remote_lease(args) -> int:
         with LeaseLock(p):
             write_lease(p, None)
         out["error"] = f"fetch: {e}"[-800:]
-        print(json.dumps(out))
         return 1
     lease["sha"] = sha
     with LeaseLock(p):
@@ -1962,7 +2013,6 @@ def remote_lease(args) -> int:
         with LeaseLock(p):
             write_lease(p, None)
         out["error"] = str(e.code)[-400:]
-        print(json.dumps(out))
         return EXIT_NONE_FREE
     finally:
         sys.stdout = real
@@ -1991,7 +2041,8 @@ def remote_lease(args) -> int:
         out["shows_note"] = ("the app runs an older build with this commit's live patches or web code on top"
                              if applied.get("rung") in ("swift-live", "web-live", "rust-swap", "none") else
                              "the app's CMUXCommit is not the leased commit")
-    out["ok"] = bool(applied.get("ok") and h["ok"] and s["ok"])
+    # A shot the capture gate skipped (an unattended Mac) is no failure of the lease: the slot is built and answers.
+    out["ok"] = bool(applied.get("ok") and h["ok"] and (s["ok"] or s.get("skipped")))
     if args.release:
         # RFD 0152's Release row: that commit's published Release app beside the slot's (`cmux app try REF --beside`;
         # it never builds here, an open PR's head goes into a NIGHTLY copy instead).
@@ -2008,7 +2059,6 @@ def remote_lease(args) -> int:
                          start_new_session=True)
         out["web"] = "starting"
     out["remote_total_s"] = round(time.monotonic() - T, 2)
-    print(json.dumps(out))
     return 0 if out["ok"] else 1
 
 
