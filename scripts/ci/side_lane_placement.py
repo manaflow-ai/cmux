@@ -1039,7 +1039,9 @@ def gateway_taken(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] |
 
 # cmux-next.yml fast-tier-fleet's `cmux-ci ... --queue-timeout`: past it the client gives up with no verdict.
 FLEET_CLIENT_QUEUE_WAIT_S = 1200
-FLEET_CONTROLLER = "http://100.89.225.106:18765"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fleet_config  # noqa: E402
+FLEET_CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 
 
 def fleet_queue_p90(env: Mapping[str, str], read: Any = None) -> float | None:

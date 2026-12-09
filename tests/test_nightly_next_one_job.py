@@ -3,8 +3,8 @@
 
 Leo, 2026-11-12: "Why isn't it just like the single machine does the thing end to end? I thought we were
 already doing that, and then we stopped doing that." With the repository variable NIGHTLY_NEXT_ONE_JOB set
-to `on`, a nightly-next push (or the loop's retry) runs decide and resolve, then one job on cmux15
-(cmux15's signer label, glaeda-trusted-next-signing) that compiles warm, prepares, signs,
+to `on`, a nightly-next push (or the loop's retry) runs decide and resolve, then one job on cmux75
+(cmux75's signer label, glaeda-trusted-next-signing) that compiles warm, prepares, signs,
 notarizes, verifies and writes the feed in one workspace: no artifact hop of the app. The split
 build/sign pipeline jobs skip in that mode, and with the variable unset they run exactly as before.
 """

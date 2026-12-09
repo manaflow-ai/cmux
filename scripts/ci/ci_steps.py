@@ -168,7 +168,9 @@ DRAIN_TIMEOUT = 30
 # Blocking steps a job runs again alone after they ran past their timeout beside others (see the module's doc).
 CONTENDED_RETRY_MAX = 2
 # The pipeline's own definition: a change to any of them routes every step, so the change runs what it moved.
-CONTROLLER = "http://100.89.225.106:18765"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fleet_config  # noqa: E402
+CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 PUBLIC_CONTROLLER = "https://gh-events.cmux.com"  # the controller's public listener (hq build-fleet/cmd/controller)
 OIDC_AUDIENCE = "cmux-ci-step-results"
 # A store call that timed out, could not connect or met a gateway's 5xx (Cloudflare's 530: origin unreachable) is

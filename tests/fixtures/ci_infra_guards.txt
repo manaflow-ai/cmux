@@ -376,6 +376,7 @@ tests/test_cmux_next_release_build_retention.py
 tests/test_cmux_next_same_tree_failed.py
 tests/test_cmux_next_same_tree_status_never_silent.py
 tests/test_cmux_next_steps_after_checkout.py
+tests/test_cmux_next_swift_suites_only.py
 tests/test_cmux_next_warm_toolchain.py
 tests/test_cmux_next_web_bundle_cache.py
 tests/test_cmux_now_epoch.py

@@ -2244,7 +2244,7 @@ def classify_web_window(head_logs: list, windows, job: str = "", base: str = "th
 # its retries spent the time budget, and jobs 129249378930 and 129359593602 were cancelled) never printed its closing
 # summary or a red file's `##[group]FAIL` log: run-webviews-tests.sh keeps each red file's raw log for that summary. Its
 # live `START` / `PASS` / `FAIL` / `TIMEOUT` lines still name every file it judged. So a cancelled shard is judged per
-# file (claude-sr2-coord, 2026-11-09: "a timed-out/cancelled shard whose failing files also fail the same way on base is
+# file (the internal-router coordinator, 2026-11-09: "a timed-out/cancelled shard whose failing files also fail the same way on base is
 # classified as base red, not 'no verdict'"): the files whose last result is FAIL, and any file it started and never
 # finished (the one running at the cancel), each red on a base webview run of the window. It is never excused when it
 # names no such file (a shard cancelled while green has no failure to share), when a file timed out on its own or the

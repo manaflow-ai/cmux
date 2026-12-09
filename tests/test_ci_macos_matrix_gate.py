@@ -5,7 +5,7 @@ NIGHTLY 4690968277401 stopped in dyld before main on every macOS 15 Mac; the fre
 nightly Mac's macOS 27 and passed it. nightly.yml's macos-matrix-nightly job runs
 scripts/ci/nightly-steps/macos-matrix-gate.sh on the VM host: it takes the DMG the signing job hands over, and for one
 macOS at a time fetches the pinned image, runs scripts/fuzz/macos-matrix/vm.sh --suite basics, and deletes the image
-(Lawrence, 2026-12-03: "the gate runs on cmux-lawrence-2 as its own fleet job, and nightly publish waits on that job's
+(Lawrence, 2026-12-03: "the gate runs on lead-mac-2 as its own fleet job, and nightly publish waits on that job's
 verdict"). These cases run its decisions (scripts/ci/macos_matrix_gate.py), the script itself with a stand-in Tart,
 and the workflow: both publish paths wait for a pass, and anything else (a fail, no job, a cancelled or skipped job,
 no verdict in time) publishes nothing.
@@ -142,7 +142,7 @@ class FakeClock:
 
 
 def job(name: str, status: str = "completed", conclusion: str | None = "success", marker: str | None = "success",
-        runner: str = "cmux-lawrence-2") -> dict:
+        runner: str = "lead-mac-2") -> dict:
     steps = [{"name": "Check every supported macOS, one at a time", "conclusion": conclusion}]
     if marker is not None:
         steps.append({"name": MARKER, "conclusion": marker})
@@ -503,7 +503,7 @@ exit 0
                         "the host's reclaimer was asked for room before the fetch was refused")
 
     def test_a_host_short_of_the_floor_makes_room_then_fetches(self) -> None:
-        """Run 47187656696 (2026-12-03): cmux-lawrence-2 had 135 GB free, 8 GB short of macOS 27's 43 GB image plus
+        """Run 47187656696 (2026-12-03): lead-mac-2 had 135 GB free, 8 GB short of macOS 27's 43 GB image plus
         the 100 GB floor; the gate refused it without asking the host's reclaimer, and the nightly was not published."""
         self.free_kb.write_text(str(135 * 10**9 // 1024))
         self.reclaim_to_kb.write_text(str(300 * 1024 * 1024))
