@@ -37,6 +37,37 @@ use std::time::Instant;
 
 const WORKSPACES: usize = 1_500;
 const TABS: usize = 3_500;
+
+/// Bench knobs (environment), each defaulting to the bench as it was:
+/// `CMUX_LIST_SYNC_BENCH_WORKSPACES` (1,500; tabs scale 7:3 with it),
+/// `CMUX_LIST_SYNC_BENCH_PAGE_KIB` (comma list of page budgets, 64: the connection's
+/// `list-workspaces-large-pages-v1` budget is 512), `CMUX_LIST_SYNC_BENCH_VARIANTS`,
+/// `CMUX_LIST_SYNC_BENCH_PROFILES` and `CMUX_LIST_SYNC_BENCH_RATES` (comma lists of names and
+/// changes a second, default all), `CMUX_LIST_SYNC_BENCH_STREAM=1` (also the streamed arm: the
+/// Mac sends each next page of the snapshot as soon as the last one is written, with no request
+/// between: the floor of any pipelining).
+fn knob(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.trim().is_empty())
+}
+
+fn workspaces() -> usize {
+    knob("CMUX_LIST_SYNC_BENCH_WORKSPACES").and_then(|v| v.parse().ok()).unwrap_or(WORKSPACES)
+}
+
+fn tabs() -> usize {
+    let workspaces = workspaces();
+    if workspaces == WORKSPACES { TABS } else { workspaces * TABS / WORKSPACES }
+}
+
+fn listed(name: &str, value: &str) -> bool {
+    knob(name).is_none_or(|list| list.split(',').any(|item| item.trim() == value))
+}
+
+fn page_kibs() -> Vec<usize> {
+    knob("CMUX_LIST_SYNC_BENCH_PAGE_KIB")
+        .map(|list| list.split(',').filter_map(|v| v.trim().parse().ok()).collect())
+        .unwrap_or_else(|| vec![64])
+}
 const CHANGES_PER_SECOND: [f64; 2] = [20.0, 8.0];
 const AWAY_SECONDS: f64 = 30.0;
 /// The mobile host's threshold (`link_deflate::MIN_BYTES`).
@@ -170,6 +201,9 @@ struct Link {
     snapshot: bool,
     /// The connection's writer: a snapshot is held on it between pages.
     writer: MessageWriter,
+    /// The streamed arm: after the first page, the Mac writes each next page as soon as it wrote
+    /// the last one, with no request from the phone (no upload, no round trip between pages).
+    stream: bool,
     mux: Arc<Mux>,
     client: u64,
     server_free: f64,
@@ -190,6 +224,7 @@ impl Link {
             profile,
             deflate: variant.deflate,
             snapshot: variant.snapshot,
+            stream: false,
             writer: writer(variant.shape),
             mux: mux.clone(),
             client: mux.local_test_client(0),
@@ -215,6 +250,11 @@ impl Link {
         let up_start = now.max(self.up_free);
         self.up_free = up_start + self.transmit(line.len() + 1);
         let arrives = self.up_free + self.profile.rtt / 2.0;
+        self.serve(churn, arrives, request)
+    }
+
+    /// The Mac writes `request`'s reply once it is free after `arrives`.
+    fn serve(&mut self, churn: &mut Churn, arrives: f64, request: Value) -> (f64, Value) {
         let start = arrives.max(self.server_free);
         churn.until(&self.mux, start);
         let command: Command = serde_json::from_value(request).unwrap();
@@ -274,7 +314,7 @@ fn pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
             None => break,
         }
     }
-    assert!(rows >= WORKSPACES / 2);
+    assert!(rows >= workspaces() / 2);
     Run {
         first_rows: first_rows.unwrap() - start,
         whole: now - start,
@@ -304,8 +344,15 @@ fn snapshot_pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
             _ => json!({"cmd": "list-workspaces", "known": {}, "limit": 100_000,
                         "snapshot": true}),
         };
-        let (at, reply) = link.send(churn, now, request);
-        now = at;
+        // Streamed: every page after the first is written by the Mac on its own, as soon as it is
+        // free (the request below stands for the Mac's own cut of the next page).
+        let (at, reply) = if link.stream && snapshot.is_some() {
+            let free = link.server_free;
+            link.serve(churn, free, request)
+        } else {
+            link.send(churn, now, request)
+        };
+        now = now.max(at);
         if reply.get("snapshot_expired").is_some() {
             (snapshot, after, rows) = (None, None, 0);
             continue;
@@ -321,7 +368,7 @@ fn snapshot_pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
             None => break,
         }
     }
-    assert!(rows >= WORKSPACES / 2);
+    assert!(rows >= workspaces() / 2);
     if let Some((epoch, seq)) = cursor {
         let (at, reply) = link.send(
             churn,
@@ -502,7 +549,7 @@ fn list_deflate_bench() {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
     ));
     let mux = open(&root);
-    for index in 0..WORKSPACES {
+    for index in 0..workspaces() {
         mux.new_workspace(
             Some(format!("Workspace {index}: a task an agent works on")),
             Some((80, 24)),
@@ -518,7 +565,7 @@ fn list_deflate_bench() {
             })
             .collect::<Vec<_>>()
     });
-    for index in 0..TABS - WORKSPACES {
+    for index in 0..tabs() - workspaces() {
         mux.new_tab_as(
             &crate::Actor::Daemon,
             Some(panes[index % panes.len()]),
@@ -534,8 +581,13 @@ fn list_deflate_bench() {
         eprintln!("{line}");
     }
     let mut clock = 0.0;
-    for (rate, profile) in
-        CHANGES_PER_SECOND.into_iter().flat_map(|rate| PROFILES.map(|profile| (rate, profile)))
+    let runs = knob("CMUX_LIST_SYNC_BENCH_RUNS").and_then(|v| v.parse().ok()).unwrap_or(1usize);
+    let stream = knob("CMUX_LIST_SYNC_BENCH_STREAM").as_deref() == Some("1");
+    for (rate, profile) in CHANGES_PER_SECOND
+        .into_iter()
+        .filter(|rate| listed("CMUX_LIST_SYNC_BENCH_RATES", &rate.to_string()))
+        .flat_map(|rate| PROFILES.map(|profile| (rate, profile)))
+        .filter(|(_, profile)| listed("CMUX_LIST_SYNC_BENCH_PROFILES", profile.name))
     {
         let mut churn = Churn::new(0x5eed, rate, clock);
         let name = format!("{}@{rate}/s", profile.name);
@@ -545,11 +597,29 @@ fn list_deflate_bench() {
                 clock += AWAY_SECONDS;
                 churn.until(&mux, clock);
             }
-            for variant in VARIANTS {
-                let mut link = Link::new(&mux, profile, variant, clock);
-                let run = pages(&mut link, &mut churn, clock);
-                clock += run.whole + 1.0;
-                lines.push(line(&name, case, variant.name, &run));
+            for variant in
+                VARIANTS.into_iter().filter(|v| listed("CMUX_LIST_SYNC_BENCH_VARIANTS", v.name))
+            {
+                for kib in page_kibs() {
+                    for streamed in [false, true] {
+                        if streamed && !(stream && variant.snapshot) {
+                            continue;
+                        }
+                        for run_index in 0..runs {
+                            let mut link = Link::new(&mux, profile, variant, clock);
+                            link.writer.set_list_page_bytes(kib * 1024);
+                            link.stream = streamed;
+                            let run = pages(&mut link, &mut churn, clock);
+                            clock += run.whole + 1.0;
+                            let arm = format!(
+                                "{}{}@{kib}KiB#{run_index}",
+                                variant.name,
+                                if streamed { "+stream" } else { "" }
+                            );
+                            lines.push(line(&name, case, &arm, &run));
+                        }
+                    }
+                }
             }
         }
         for line in &lines[at..] {

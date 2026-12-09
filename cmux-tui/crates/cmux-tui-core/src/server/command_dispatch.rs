@@ -289,6 +289,7 @@ fn dispatch_command(
                     .as_ref()
                     .filter(|snapshot| snapshot.asks())
                     .map(|snapshot| (snapshot, &writer.list_snapshots)),
+                writer.list_page_bytes(),
             ),
         },
         Command::GetFrontendProjection { frontend, scope, subject_key } => {

@@ -197,6 +197,9 @@ pub(super) struct MessageWriter {
     /// The `list-workspaces` row shape this connection declared (server/list_workspaces_page.rs):
     /// 0 whole, 1 without empty fields, 2 slim.
     pub(super) row_shape: Arc<std::sync::atomic::AtomicU8>,
+    /// The bytes of rows this connection's `limit` pages carry at most, 0 for the default
+    /// (`list-workspaces-large-pages-v1`, server/list_workspaces_page.rs).
+    pub(super) list_page_bytes: Arc<std::sync::atomic::AtomicUsize>,
     /// The connection's `list-workspaces` snapshot (`list-workspaces-snapshot-v1`,
     /// server/list_workspaces_snapshot.rs), dropped when the connection closes.
     pub(super) list_snapshots:
@@ -211,6 +214,25 @@ impl MessageWriter {
             1 => super::tree_json::RowShape::OmitEmpty,
             _ => super::tree_json::RowShape::Full,
         }
+    }
+
+    /// The bytes of rows one of this connection's `limit` pages carries at most.
+    pub(super) fn list_page_bytes(&self) -> usize {
+        match self.list_page_bytes.load(Ordering::Acquire) {
+            0 => super::list_workspaces_page::LIST_WORKSPACES_PAGE_BYTES,
+            bytes => bytes,
+        }
+    }
+
+    pub(super) fn set_large_list_pages(&self, large: bool) {
+        let bytes =
+            if large { super::list_workspaces_page::LIST_WORKSPACES_LARGE_PAGE_BYTES } else { 0 };
+        self.set_list_page_bytes(bytes);
+    }
+
+    /// The page budget itself (0: the default); the bench sweeps it.
+    pub(super) fn set_list_page_bytes(&self, bytes: usize) {
+        self.list_page_bytes.store(bytes, Ordering::Release);
     }
 
     pub(super) fn set_row_shape(&self, shape: super::tree_json::RowShape) {
@@ -244,6 +266,7 @@ impl MessageWriter {
             kind: Arc::default(),
             long: Arc::default(),
             row_shape: Arc::default(),
+            list_page_bytes: Arc::default(),
             list_snapshots: Arc::default(),
         }
     }

@@ -163,10 +163,14 @@ impl ClientRegistry {
                     || capability == super::super::phone_link::CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_SLIM_CAPABILITY
+                    || capability == super::super::LIST_WORKSPACES_LARGE_PAGES_CAPABILITY
             }));
             record.writer.negotiate_conversation_tabs(record.capabilities.iter());
             let declared =
                 |name: &str| record.capabilities.iter().any(|capability| capability == name);
+            record.writer.set_large_list_pages(declared(
+                super::super::LIST_WORKSPACES_LARGE_PAGES_CAPABILITY,
+            ));
             record.writer.set_row_shape(
                 if declared(super::super::LIST_WORKSPACES_SLIM_CAPABILITY) {
                     super::super::tree_json::RowShape::Slim

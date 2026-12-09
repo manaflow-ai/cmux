@@ -178,7 +178,7 @@ impl ListSnapshot {
     }
 
     /// The page of this snapshot from `after`: at most `limit` rows and
-    /// [`LIST_WORKSPACES_PAGE_BYTES`] of them (at least one). True with it when it holds every
+    /// `page_bytes` of them (at least one; the connection's budget). True with it when it holds every
     /// workspace.
     fn page(
         &self,
@@ -186,6 +186,7 @@ impl ListSnapshot {
         after: usize,
         shape: tree_json::RowShape,
         first: bool,
+        page_bytes: usize,
     ) -> (Value, bool) {
         let total = self.order.len();
         let from = after.min(total);
@@ -195,7 +196,7 @@ impl ListSnapshot {
             &self.decorations,
             &self.order[from..to],
             total,
-            LIST_WORKSPACES_PAGE_BYTES,
+            page_bytes,
             shape,
         );
         let next = from.saturating_add(taken);
@@ -226,6 +227,7 @@ pub(in crate::server) fn list_workspaces_snapshot_page(
     limit: usize,
     after: usize,
     shape: tree_json::RowShape,
+    page_bytes: usize,
 ) -> anyhow::Result<(Value, bool)> {
     let now = Instant::now();
     let mut held = snapshots.held.lock().recover_poison();
@@ -249,7 +251,7 @@ pub(in crate::server) fn list_workspaces_snapshot_page(
     };
     let Some(current) = held.as_mut() else { return Ok((expired_reply(), false)) };
     current.used_at = now;
-    let (reply, whole) = current.page(limit, after, shape, first);
+    let (reply, whole) = current.page(limit, after, shape, first, page_bytes);
     if reply.get("next").is_none() {
         drop(held.take());
     } else {

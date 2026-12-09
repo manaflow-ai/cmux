@@ -361,6 +361,7 @@ fn list_snapshot_memory() {
         100_000,
         0,
         tree_json::RowShape::OmitEmpty,
+        LIST_WORKSPACES_PAGE_BYTES,
     )
     .unwrap();
     warm.clear();
@@ -374,6 +375,7 @@ fn list_snapshot_memory() {
             100_000,
             0,
             tree_json::RowShape::OmitEmpty,
+            LIST_WORKSPACES_PAGE_BYTES,
         )
         .unwrap();
         assert!(held.holds());
