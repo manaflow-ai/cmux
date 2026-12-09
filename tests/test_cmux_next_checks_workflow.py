@@ -5118,12 +5118,10 @@ class FastTierCargoRoute(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(self.reaches("docs/x.md", path))
 
-    def test_a_script_entrys_folder_reaches_it(self):
-        # The pinned route (cmux-infra, synced by #76872) runs it for any change in a script entry's folder, the
-        # sibling shell fixtures included; #76669's fixture skip lives on only if cmux-infra carries it back.
+    def test_the_fast_tier_shell_fixture_does_not_reach_the_perf_script(self):
         fixture = "scripts/cmux-next/tests/fast-tier.test.sh"
-        self.assertTrue(self.reaches(fixture))
-        self.assertTrue(self.reaches("scripts/cmux-next/tests/test_perf_completeness.py"))
+        self.assertFalse(self.reaches(fixture))
+        self.assertTrue(self.reaches(fixture, "scripts/cmux-next/tests/test_perf_completeness.py"))
 
     def test_a_dependency_crate_or_tree_input_change_waits_for_the_base_run(self):
         # The feat-cmux-next push run and the merge car's cargo_affected.py test these after the merge.
