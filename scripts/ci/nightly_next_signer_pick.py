@@ -207,9 +207,13 @@ def pin_for(runner: str) -> str:
 GUEST_POOL_LABEL = "glaeda-trusted-next-compile-guest"
 
 
-def guest_pin_for(host: str, pin: str) -> str:
+def guest_pin_for(host: str, pin: str, carriers: "set[str] | None" = None) -> str:
     """The compile-only guest runner on the Mac the signer pick took, or "" when the pick is the label-alone fallback
-    (no known Mac: a guest could compile on a different Mac than the one that signs). hq compile-guest-runner.sh installs it."""
+    (no known Mac: a guest could compile on a different Mac than the one that signs). hq compile-guest-runner.sh installs it.
+    With carriers (the labels of the census runners that are not offline), "" too when no runner carries this Mac's
+    guest label: a job asking for a label nobody carries sits queued for hours for a head start nobody gets."""
+    if carriers is not None and f"glaeda-host-{host}-compile-guest" not in carriers:
+        return ""
     if not HOST_NAME.fullmatch(host or "") or pin == FALLBACK_PIN:
         return ""
     try:  # the guest goes to the Mac the pin names, never a host the pin does not
@@ -428,7 +432,7 @@ def evaluate(env: Mapping[str, str], get: Callable[[str], Any] | None = None,
 
 
 def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None,
-                 now: dt.datetime | None = None) -> tuple[tuple[str, str, str], tuple[str, str, str]]:
+                 now: dt.datetime | None = None, carriers: "set[str] | None" = None) -> tuple[tuple[str, str, str], tuple[str, str, str]]:
     """((host, pin, why), (hedge_host, hedge_pin, hedge_why)); any failure is the fallback and no hedge."""
     try:
         repo = env.get("GITHUB_REPOSITORY", "")
@@ -437,6 +441,10 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
         if document is None:
             raise LookupError("vars.CI_RUNNER_STATE is missing, stale or not a complete census")
         runners = pool.census_runners(document)
+        if carriers is not None:  # the labels a registered, not-offline census runner carries (guest_pin_for)
+            for runner in runners:
+                if str(runner.get("status") or "online") != "offline":
+                    carriers.update(labels_of(runner))
         if get is None:
             tokens = [token for token in (env.get("SPARE_READ_TOKEN", ""), env.get("GITHUB_TOKEN", "")) if token]
             if not tokens:
@@ -486,13 +494,14 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
 
 
 def main(env: Mapping[str, str] = os.environ) -> int:
-    (host, pin, why), (hedge_host, hedge_pin, hedge_why) = evaluate_all(env)
+    carriers: set[str] = set()
+    (host, pin, why), (hedge_host, hedge_pin, hedge_why) = evaluate_all(env, carriers=carriers)
     if not HOST_NAME.fullmatch(host or "") or not pin.startswith(f'["{SIGNER_LABEL}"'):
         host, pin, why = FALLBACK_HOST, FALLBACK_PIN, f"refused an unexpected pick ({host!r}, {pin!r})"
         hedge_host, hedge_pin, hedge_why = "", "", "no hedge: the pick was refused"
     if hedge_pin and (not HOST_NAME.fullmatch(hedge_host or "") or hedge_host == host or not hedge_pin.startswith(f'["{SIGNER_LABEL}",')):
         hedge_host, hedge_pin, hedge_why = "", "", f"no hedge: refused an unexpected hedge ({hedge_host!r}, {hedge_pin!r})"
-    guest_pin = guest_pin_for(host, pin)
+    guest_pin = guest_pin_for(host, pin, carriers)
     print(f"nightly-next signer: host={host} pin={pin} ({why}); hedge: {hedge_host or 'none'} ({hedge_why})")
     if env.get("GITHUB_OUTPUT"):
         with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
