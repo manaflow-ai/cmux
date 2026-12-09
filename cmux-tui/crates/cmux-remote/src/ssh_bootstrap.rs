@@ -403,6 +403,14 @@ impl SshBootstrapper {
             Some(crate::ssh_artifacts::Payload::Published(published)) => {
                 Some(crate::ssh_artifacts::fetch_published(&published).await?)
             }
+            // No manifest beside this build (a published single binary, a DEV build): a Linux
+            // host of another CPU takes this commit's (or its tree's) signed Linux release, the
+            // pin a Cloud machine's update installs, checked against that pin before upload.
+            None if remote.os == "linux" && !local.compatible_with(&remote) => {
+                crate::ssh_artifacts::pinned_linux_payload(&remote.arch, &self.config.build_identity)
+                    .await?
+                    .map(|pinned| pinned.path)
+            }
             None => None,
         };
         if artifact.is_none() && !local.compatible_with(&remote) {
