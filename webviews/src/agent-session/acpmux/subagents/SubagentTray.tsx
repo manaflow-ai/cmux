@@ -119,7 +119,8 @@ import { ResumeControl, type ResumeActions } from "./ResumeControl";
 import { canResume } from "./resumeState";
 import { useResume } from "./useResume";
 import { SubagentHarnessContext, ticking } from "./subagentGroupModel";
-import { Elapsed, ElapsedUnits } from "./Elapsed";
+import { Elapsed } from "./Elapsed";
+import { ElapsedUnits } from "./elapsedUnits";
 import { useCrownFit } from "./crownFit";
 import { commandStatus, itemStart, trayItemKey, type TrayItem, SILENT_TURN_ICON } from "./runningTray";
 import type { SilentTurn } from "../conversation/silentTurns";
@@ -1372,32 +1373,32 @@ export const SubagentTray = memo(function SubagentTray({
         <span className="acpmux-crown__vdiv" aria-hidden="true" />
         {/* Where the bar has no room for both, Hide and Panel fold into one More menu (crownFit.ts `tools`). */}
         <span className="acpmux-crown__tool-set">
-        {showHide && (
-          <Tooltip label={t("tray.tuck")}>
-            <Button
-              bare
-              type="button"
-              className="acpmux-crown__tool acpmux-running-tray__tuck"
-              aria-label={t("tray.tuck")}
-              onClick={onTuck}
-            >
-              <Icon name="action.hide" size={12} />
-            </Button>
-          </Tooltip>
-        )}
-        {showPanel && (
-          <Tooltip label={t("backgroundTasks.open")}>
-            <Button
-              bare
-              type="button"
-              className="acpmux-crown__tool acpmux-running-tray__open"
-              aria-label={t("backgroundTasks.open")}
-              onClick={onOpenPanel}
-            >
-              <Icon name="panel.right" size={12} />
-            </Button>
-          </Tooltip>
-        )}
+          {showHide && (
+            <Tooltip label={t("tray.tuck")}>
+              <Button
+                bare
+                type="button"
+                className="acpmux-crown__tool acpmux-running-tray__tuck"
+                aria-label={t("tray.tuck")}
+                onClick={onTuck}
+              >
+                <Icon name="action.hide" size={12} />
+              </Button>
+            </Tooltip>
+          )}
+          {showPanel && (
+            <Tooltip label={t("backgroundTasks.open")}>
+              <Button
+                bare
+                type="button"
+                className="acpmux-crown__tool acpmux-running-tray__open"
+                aria-label={t("backgroundTasks.open")}
+                onClick={onOpenPanel}
+              >
+                <Icon name="panel.right" size={12} />
+              </Button>
+            </Tooltip>
+          )}
         </span>
         <Menu>
           <MenuButton

@@ -6,17 +6,13 @@
 // line joins, ends or changes its words) and the second changes one text node, in place: no element is
 // added or removed, and the time's tabular figures (`acpmux-summary-meta`) keep its width from moving
 // what sits beside it.
-import { createContext, use, useState, type ReactNode } from "react";
+import { use, useState, type ReactNode } from "react";
 import { Clock } from "../../../ui/Typography";
 import { formatDuration } from "../conversation/turns";
+import { ElapsedUnits } from "./elapsedUnits";
 import { useNow } from "./subagentGroupModel";
 
-/// Inside it, an `Elapsed` draws each unit as its own span ("3h", " 57m", " 30s"), numbered by place
-/// (`data-elapsed-place`, 0 for the leading unit), so a narrow row drops whole units from the end with CSS
-/// ("3h 57m", then "3h"), never cutting a figure (the composer hat's crown, crownFit.ts). Each span is keyed
-/// by its unit, so a tick still changes one text node in place.
-export const ElapsedUnits = createContext(false);
-
+/// A duration's units, each its own span (elapsedUnits.ts).
 function DurationUnits({ text }: { text: string }): ReactNode {
   return text.split(" ").map((part, place) => (
     <span key={part.replace(/[\d.]+/g, "")} data-elapsed-place={place}>

@@ -15,61 +15,58 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
+import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { inkProblems } from "./support/inkOverlap";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
-import { warmViteServer } from "./support/warmDevServer";
-
-const WIDTHS = [320, 380, 430, 600];
-const SCALES = [1, 1.5];
-
-type Surface = {
-  entry: string;
-  entryPath: string;
-  variant: string;
-  card: string;
-  scope: string | null;
-  owners: string;
-  /** Selectors that must each draw at every width. */
-  stays: string[];
-  height: number;
-};
-
-const SURFACES: Record<string, Surface> = {
-  "composer hat": {
-    entry: "agent-pane.composer-hat-crown",
-    entryPath: "src/agent-session/acpmux/subagents/ComposerHatCrown.gallery.ts",
-    variant: "long-run-closed",
-    card: ".acpmux-running-tray",
-    scope: ".acpmux-crown__bar",
-    owners:
-      ".acpmux-crown__icon-badge, .acpmux-crown__name, .acpmux-crown__time, .acpmux-crown__state-slot, .acpmux-crown__tool, .acpmux-crown__chev",
-    stays: [
-      '.acpmux-crown__icon-badge[data-badge-kind="agents"] .acpmux-crown__sub-badge',
-      '.acpmux-crown__icon-badge[data-badge-kind="commands"] .acpmux-crown__sub-badge',
-      ".acpmux-crown__state-slot",
-      ".acpmux-crown__chev",
-    ],
-    height: 420,
-  },
-  "New Tab card": {
-    entry: "agent-pane.new-tab",
-    entryPath: "src/agent-session/acpmux/newtab/NewTabScreen.gallery.ts",
-    variant: "reasoning-chip",
-    card: ".nt-box",
-    scope: null,
-    owners: "button, [role=button], .acpmux-picker, .nt-field-slot",
-    stays: [
-      ".nt-split-plus",
-      ".nt-foot .acpmux-access-trigger > svg:first-child",
-      ".nt-foot .acpmux-model",
-      ".nt-pickers .acpmux-mic",
-      ".nt-pickers .acpmux-send",
-    ],
-    height: 640,
-  },
-};
 
 await requireBrowserLane("composer-narrow-no-overlap.browser.test.ts", async () => {
+  const WIDTHS = [320, 380, 430, 600];
+  const SCALES = [1, 1.5];
+
+  type Surface = {
+    entry: string;
+    variant: string;
+    card: string;
+    scope: string | null;
+    owners: string;
+    /** Selectors that must each draw at every width. */
+    stays: string[];
+    height: number;
+  };
+
+  const SURFACES: Record<string, Surface> = {
+    "composer hat": {
+      entry: "agent-pane.composer-hat-crown",
+      variant: "long-run-closed",
+      card: ".acpmux-running-tray",
+      scope: ".acpmux-crown__bar",
+      owners:
+        ".acpmux-crown__icon-badge, .acpmux-crown__name, .acpmux-crown__time, .acpmux-crown__state-slot, .acpmux-crown__tool, .acpmux-crown__chev",
+      stays: [
+        '.acpmux-crown__icon-badge[data-badge-kind="agents"] .acpmux-crown__sub-badge',
+        '.acpmux-crown__icon-badge[data-badge-kind="commands"] .acpmux-crown__sub-badge',
+        ".acpmux-crown__state-slot",
+        ".acpmux-crown__chev",
+      ],
+      height: 420,
+    },
+    "New Tab card": {
+      entry: "agent-pane.new-tab",
+      variant: "reasoning-chip",
+      card: ".nt-box",
+      scope: null,
+      owners: "button, [role=button], .acpmux-picker, .nt-field-slot",
+      stays: [
+        ".nt-split-plus",
+        ".nt-foot .acpmux-access-trigger > svg:first-child",
+        ".nt-foot .acpmux-model",
+        ".nt-pickers .acpmux-mic",
+        ".nt-pickers .acpmux-send",
+      ],
+      height: 640,
+    },
+  };
+
   setDefaultTimeout(300_000);
   const engines: [string, BrowserType][] = [];
   for (const [name, engine] of [
@@ -84,9 +81,10 @@ await requireBrowserLane("composer-narrow-no-overlap.browser.test.ts", async () 
   let vite: Awaited<ReturnType<typeof createServer>> | undefined;
   const browsers = new Map<string, Browser>();
   const stageURL = (surface: Surface) =>
-    `http://127.0.0.1:${(vite!.httpServer!.address() as { port: number }).port}/gallery/frame.html?${new URLSearchParams(
-      { entry: surface.entry, entryPath: surface.entryPath, variant: surface.variant, colorScheme: "dark" },
-    )}`;
+    `http://127.0.0.1:${(vite!.httpServer!.address() as { port: number }).port}${galleryFrame(surface.entry, {
+      variant: surface.variant,
+      colorScheme: "dark",
+    })}`;
 
   async function ready(page: Page) {
     // The first load can run Vite's dependency optimizer and reload mid-compile.
@@ -109,18 +107,12 @@ await requireBrowserLane("composer-narrow-no-overlap.browser.test.ts", async () 
       logLevel: "error",
     });
     await vite.listen();
-    for (const surface of Object.values(SURFACES))
-      if ((await warmViteServer(vite, `/gallery/${surface.entryPath}`)) === 0)
-        throw new Error(`warmViteServer: ${surface.entryPath} imports nothing; is it served?`);
+    const entries = Object.values(SURFACES).map((surface) => surface.entry);
     for (const [name, engine] of engines) {
       const browser = await engine.launch({ headless: true });
       browsers.set(name, browser);
-      const warm = await browser.newPage({ viewport: { width: 600, height: 480 } });
-      for (const surface of Object.values(SURFACES)) {
-        await warm.goto(stageURL(surface));
-        await ready(warm);
-      }
-      await warm.close();
+      if ((await warmGalleryFrame(vite, entries, { browser })) === 0)
+        throw new Error(`warmGalleryFrame: ${entries.join(", ")} loaded nothing; are they served?`);
     }
   });
   afterAll(async () => {
