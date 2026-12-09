@@ -4083,6 +4083,12 @@ class DetachClientRequest:
 
 
 @dataclass(frozen=True)
+class DetachedConversationRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/detached-conversation/request'
+    id: str
+
+
+@dataclass(frozen=True)
 class DeviceSetupRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/device-setup/request'
     device: str
@@ -4690,6 +4696,13 @@ class NewConversationTabResult:
 
 
 @dataclass(frozen=True)
+class NewDetachedConversationRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/new-detached-conversation/request'
+    id: str
+    harness: Union[str, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
 class NewFrontendBrowserTabRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/new-frontend-browser-tab/request'
     engine: str
@@ -4742,6 +4755,20 @@ class NewPaneRightRequest:
     tab_id: Union[str, None, MissingType] = field(default=MISSING)
     url: Union[str, None, MissingType] = field(default=MISSING)
     width: Union[float, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
+class NewRemoteTabRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/new-remote-tab/request'
+    id: str
+    kind: Literal['terminal', 'conversation']
+    session_id: str
+    session_name: str
+    pane: Union[Id, None, MissingType] = field(default=MISSING)
+    split: Union[ConversationTabSplit, None, MissingType] = field(default=MISSING)
+    cols: Union[int, None, MissingType] = field(default=MISSING)
+    rows: Union[int, None, MissingType] = field(default=MISSING)
+    title: Union[str, None, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -7531,6 +7558,7 @@ __all__ = [
     'DeleteWorkspaceGroupRequest',
     'DetachAttachedViewRequest',
     'DetachClientRequest',
+    'DetachedConversationRequest',
     'DeviceSetupRequest',
     'ExportLayoutRequest',
     'FeedLocalHandoffAbortRequest',
@@ -7606,9 +7634,11 @@ __all__ = [
     'NewBrowserTabRequest',
     'NewConversationTabRequest',
     'NewConversationTabResult',
+    'NewDetachedConversationRequest',
     'NewFrontendBrowserTabRequest',
     'NewPaneRequest',
     'NewPaneRightRequest',
+    'NewRemoteTabRequest',
     'NewRemoteTerminalTabRequest',
     'NewRowRequest',
     'NewScreenRequest',

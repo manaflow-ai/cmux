@@ -24,7 +24,7 @@ use crate::state::commit::{StateEffects, state_not_found};
 use crate::state::conversation_tabs::ConversationTabTarget;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
 use crate::state::prelude::*;
-use crate::state::remote_terminal_tabs_store::RemoteTerminalRecord;
+use crate::state::remote_terminal_tabs_store::RemoteObjectRecord;
 use crate::state::store::{StateChanges, StateCommit, state_delete, state_upsert};
 use crate::user_settings::NewWorkspacePlacement;
 use cmux_json::JsonSet as _;
@@ -715,8 +715,8 @@ impl Mux {
                 })?
             }
             Some("browser") if tab.get("remote").is_some_and(|value| !value.is_null()) => {
-                let record = RemoteTerminalRecord::from_wire(&tab["remote"])
-                    .context("the closed remote-terminal tab has no valid record")?;
+                let record = RemoteObjectRecord::from_wire(&tab["remote"])
+                    .context("the closed remote tab has no valid record")?;
                 same_id(&mut || {
                     Ok(self
                         .new_remote_terminal_tab_as(actor, Some(pane), None, record.clone(), None)?

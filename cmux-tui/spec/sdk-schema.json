@@ -1873,7 +1873,7 @@
      "presence": "optional",
      "nullable": false,
      "since": 12,
-     "description": "A remote terminal tab's record."
+     "description": "A remote-object tab's record (remote-terminal-tabs-v1): session_id, session_name, kind (terminal or conversation, remote-object-tabs-v1) and id; a terminal's also terminal_id. A conversation reference is a tab of kind conversation with this record and no conversation record."
     }
    },
    "additional_properties": false
@@ -31237,6 +31237,177 @@
    },
    "stream": null,
    "constraints": [
+    "See spec/commands.md for the result object."
+   ]
+  },
+  "new-remote-tab": {
+   "authority": "control",
+   "since": 12,
+   "capability": "remote-object-tabs-v1",
+   "request": {
+    "kind": "object",
+    "fields": {
+     "session_id": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "session_name": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "kind": {
+      "type": {
+       "kind": "enum",
+       "values": [
+        "terminal",
+        "conversation"
+       ]
+      },
+      "presence": "required",
+      "nullable": false,
+      "description": "What the tab references on that session: a terminal (by its host id) or a detached conversation (detached-conversations-v1)."
+     },
+     "id": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "required",
+      "nullable": false,
+      "description": "The terminal host id or detached conversation id: 32 lowercase hex digits."
+     },
+     "pane": {
+      "type": {
+       "kind": "ref",
+       "name": "Id"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null
+     },
+     "title": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null
+     },
+     "cols": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint16"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null
+     },
+     "rows": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint16"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null
+     },
+     "split": {
+      "type": {
+       "kind": "ref",
+       "name": "ConversationTabSplit"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "remote-object-tabs-v1",
+      "description": "With pane: the tab goes in a new pane on that side of pane, in one pane.split commit whose one pane-added delta holds the pane with the tab; pane never lists it."
+     }
+    },
+    "additional_properties": false
+   },
+   "result": {
+    "kind": "ref",
+    "name": "JsonValue"
+   },
+   "stream": null,
+   "constraints": [
+    "See spec/commands.md for the result object."
+   ]
+  },
+  "new-detached-conversation": {
+   "authority": "control",
+   "since": 12,
+   "capability": "detached-conversations-v1",
+   "request": {
+    "kind": "object",
+    "fields": {
+     "id": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "required",
+      "nullable": false,
+      "description": "Client-minted id: 32 lowercase hex digits. The same id again answers the conversation it made (replayed: true)."
+     },
+     "harness": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "description": "The agent the chat runs, as agent-session-start takes it."
+     }
+    },
+    "additional_properties": false
+   },
+   "result": {
+    "kind": "ref",
+    "name": "JsonValue"
+   },
+   "stream": null,
+   "constraints": [
+    "Trusted local clients only (the agent-session-start carrier).",
+    "See spec/commands.md for the result object."
+   ]
+  },
+  "detached-conversation": {
+   "authority": "control",
+   "since": 12,
+   "capability": "detached-conversations-v1",
+   "request": {
+    "kind": "object",
+    "fields": {
+     "id": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "required",
+      "nullable": false,
+      "description": "The detached conversation id."
+     }
+    },
+    "additional_properties": false
+   },
+   "result": {
+    "kind": "ref",
+    "name": "JsonValue"
+   },
+   "stream": null,
+   "constraints": [
+    "Trusted local clients only (the agent-session-start carrier).",
     "See spec/commands.md for the result object."
    ]
   },

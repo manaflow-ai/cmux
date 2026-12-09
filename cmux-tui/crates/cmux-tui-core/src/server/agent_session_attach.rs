@@ -1285,15 +1285,14 @@ fn credentials(
         return bad_field::refuse_field(writer, id, Some("session"));
     }
     // Check the durable identity when the client sent it. A daemon restart can reuse the surface.
-    let session =
-        mux.surface(surface).and_then(|runtime| match mux.conversation_tab_of(&runtime) {
-            Some(ConversationTabRecord::AgentSession { host, session: Some(session), .. })
-                if host == agent_session_start::store_host(mux) =>
-            {
-                Some(session)
-            }
-            _ => None,
-        });
+    let session = match super::detached_conversations_wire::agent_record_of(mux, surface) {
+        Some(ConversationTabRecord::AgentSession { host, session: Some(session), .. })
+            if host == agent_session_start::store_host(mux) =>
+        {
+            Some(session)
+        }
+        _ => None,
+    };
     let Some(session) = session.filter(|session| expected.as_ref().is_none_or(|id| id == session))
     else {
         return refuse(writer, id, Refusal::UnknownTab);
@@ -1493,8 +1492,7 @@ pub(super) fn handle_bound(
 }
 
 pub(super) fn tab_session(mux: &Mux, surface: SurfaceId) -> Option<String> {
-    let runtime = mux.surface(surface)?;
-    match mux.conversation_tab_of(&runtime)? {
+    match super::detached_conversations_wire::agent_record_of(mux, surface)? {
         ConversationTabRecord::AgentSession { session: Some(session), .. } => Some(session),
         _ => None,
     }

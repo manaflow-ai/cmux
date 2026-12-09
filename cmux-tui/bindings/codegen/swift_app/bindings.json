@@ -2441,6 +2441,55 @@
           "name": "RemoteTerminalSnapshotRequest",
           "response": "hand-written"
         },
+        "new-remote-tab": {
+          "name": "NewRemoteTabRequest",
+          "doc": [
+            "`new-remote-tab` (`remote-object-tabs-v1`): a tab of another session's terminal or detached",
+            "conversation (`kind`, `id`) in `pane`; with `split`, in a new pane split from `pane`."
+          ],
+          "order": [
+            "session_id",
+            "session_name",
+            "kind",
+            "id",
+            "pane",
+            "title",
+            "cols",
+            "rows",
+            "split"
+          ],
+          "fields": {
+            "kind": {
+              "type": "String"
+            },
+            "cols": {
+              "type": "Int"
+            },
+            "rows": {
+              "type": "Int"
+            }
+          },
+          "response": "hand-written"
+        },
+        "new-detached-conversation": {
+          "name": "NewDetachedConversationRequest",
+          "doc": [
+            "`new-detached-conversation` (`detached-conversations-v1`): a chat with no tab on this session,",
+            "under the client-minted `id`; the same id again answers the one it made."
+          ],
+          "order": [
+            "id",
+            "harness"
+          ],
+          "response": "hand-written"
+        },
+        "detached-conversation": {
+          "name": "DetachedConversationRequest",
+          "doc": [
+            "`detached-conversation` (`detached-conversations-v1`): a detached conversation's surface and session."
+          ],
+          "response": "hand-written"
+        },
         "close-pane": {
           "name": "ClosePaneRequest",
           "doc": [
@@ -5081,9 +5130,10 @@
             "remote": {
               "type": "RemoteTerminalRef",
               "lenient": true,
-              "when": "kind == .remoteTerminal",
+              "when": "kind == .remoteTerminal || kind == .conversation",
               "doc": [
-                "The terminal a `remote-terminal` tab references (`remote-terminal-tabs-v1`)."
+                "The terminal a `remote-terminal` tab references (`remote-terminal-tabs-v1`), or the detached",
+                "conversation a `conversation` tab with no record references (`remote-object-tabs-v1`)."
               ]
             },
             "conversation": {

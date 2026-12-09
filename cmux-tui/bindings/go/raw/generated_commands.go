@@ -14183,6 +14183,27 @@ func (value *DetachClientOptions) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// DetachedConversationRequest is the exact detached-conversation wire payload.
+type DetachedConversationRequest struct {
+}
+
+func (value *DetachedConversationRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode DetachedConversationRequest: expected object")
+	}
+	var fields struct {
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode DetachedConversationRequest: %w", err)
+	}
+	type wire DetachedConversationRequest
+	var decoded wire
+	*value = DetachedConversationRequest(decoded)
+	return nil
+}
+
+type DetachedConversationResult = JSONValue
+
 // DeviceSetupRequest is the exact device-setup wire payload.
 type DeviceSetupRequest struct {
 	// Turn on the agents permission (the person's click in the app).
@@ -21446,6 +21467,103 @@ func (value *NewConversationTabOptions) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// NewDetachedConversationRequest is the exact new-detached-conversation wire payload.
+type NewDetachedConversationRequest struct {
+	// The agent the chat runs, as agent-session-start takes it.
+	Harness Presence[string] `json:"-"`
+}
+
+func (value NewDetachedConversationRequest) MarshalJSON() ([]byte, error) {
+	type wire NewDetachedConversationRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Harness.IsAbsent() {
+		delete(object, "harness")
+	} else if value.Harness.IsNull() {
+		object["harness"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Harness.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode NewDetachedConversationRequest.Harness: %w", err)
+		}
+		object["harness"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *NewDetachedConversationRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode NewDetachedConversationRequest: expected object")
+	}
+	var fields struct {
+		Harness Presence[string] `json:"harness"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode NewDetachedConversationRequest: %w", err)
+	}
+	type wire NewDetachedConversationRequest
+	var decoded wire
+	decoded.Harness = fields.Harness
+	*value = NewDetachedConversationRequest(decoded)
+	return nil
+}
+
+type NewDetachedConversationResult = JSONValue
+
+type NewDetachedConversationOptions struct {
+	// The agent the chat runs, as agent-session-start takes it.
+	Harness Presence[string] `json:"-"`
+}
+
+func (value NewDetachedConversationOptions) MarshalJSON() ([]byte, error) {
+	type wire NewDetachedConversationOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Harness.IsAbsent() {
+		delete(object, "harness")
+	} else if value.Harness.IsNull() {
+		object["harness"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Harness.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode NewDetachedConversationOptions.Harness: %w", err)
+		}
+		object["harness"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *NewDetachedConversationOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode NewDetachedConversationOptions: expected object")
+	}
+	var fields struct {
+		Harness Presence[string] `json:"harness"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode NewDetachedConversationOptions: %w", err)
+	}
+	type wire NewDetachedConversationOptions
+	var decoded wire
+	decoded.Harness = fields.Harness
+	*value = NewDetachedConversationOptions(decoded)
+	return nil
+}
+
 // NewFrontendBrowserTabRequest is the exact new-frontend-browser-tab wire payload.
 type NewFrontendBrowserTabRequest struct {
 	Activate       *bool            `json:"activate,omitempty"`
@@ -22708,6 +22826,288 @@ func (value *NewPaneRightOptions) UnmarshalJSON(data []byte) error {
 	decoded.URL = fields.URL
 	decoded.Width = fields.Width
 	*value = NewPaneRightOptions(decoded)
+	return nil
+}
+
+// NewRemoteTabRequest is the exact new-remote-tab wire payload.
+type NewRemoteTabRequestKind string
+
+const (
+	NewRemoteTabRequestKindTerminal     NewRemoteTabRequestKind = "terminal"
+	NewRemoteTabRequestKindConversation NewRemoteTabRequestKind = "conversation"
+)
+
+func (value NewRemoteTabRequestKind) valid() bool {
+	switch value {
+	case NewRemoteTabRequestKindTerminal, NewRemoteTabRequestKindConversation:
+		return true
+	default:
+		return false
+	}
+}
+
+func (value NewRemoteTabRequestKind) MarshalJSON() ([]byte, error) {
+	if !value.valid() {
+		return nil, fmt.Errorf("%s has invalid value %v", "NewRemoteTabRequestKind", value)
+	}
+	return json.Marshal(string(value))
+}
+
+func (value *NewRemoteTabRequestKind) UnmarshalJSON(data []byte) error {
+	var decoded string
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	candidate := NewRemoteTabRequestKind(decoded)
+	if !candidate.valid() {
+		return fmt.Errorf("%s has invalid value %v", "NewRemoteTabRequestKind", decoded)
+	}
+	*value = candidate
+	return nil
+}
+
+type NewRemoteTabRequest struct {
+	Cols Presence[uint16] `json:"-"`
+	// What the tab references on that session: a terminal (by its host id) or a detached conversation (detached-conversations-v1).
+	Kind        NewRemoteTabRequestKind `json:"kind"`
+	Pane        Presence[ID]            `json:"-"`
+	Rows        Presence[uint16]        `json:"-"`
+	SessionID   string                  `json:"session_id"`
+	SessionName string                  `json:"session_name"`
+	// With pane: the tab goes in a new pane on that side of pane, in one pane.split commit whose one pane-added delta holds the pane with the tab; pane never lists it.
+	Split Presence[ConversationTabSplit] `json:"-"`
+	Title Presence[string]               `json:"-"`
+}
+
+func (value NewRemoteTabRequest) MarshalJSON() ([]byte, error) {
+	switch value.Kind {
+	case "terminal", "conversation":
+	default:
+		return nil, fmt.Errorf("encode NewRemoteTabRequest.Kind: invalid value %v", value.Kind)
+	}
+	type wire NewRemoteTabRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Cols.IsAbsent() {
+		delete(object, "cols")
+	} else if value.Cols.IsNull() {
+		object["cols"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Cols.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode NewRemoteTabRequest.Cols: %w", err)
+		}
+		object["cols"] = encodedField
+	}
+	if value.Pane.IsAbsent() {
+		delete(object, "pane")
+	} else if value.Pane.IsNull() {
+		object["pane"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Pane.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode NewRemoteTabRequest.Pane: %w", err)
+		}
+		object["pane"] = encodedField
+	}
+	if value.Rows.IsAbsent() {
+		delete(object, "rows")
+	} else if value.Rows.IsNull() {
+		object["rows"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Rows.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode NewRemoteTabRequest.Rows: %w", err)
+		}
+		object["rows"] = encodedField
+	}
+	if value.Split.IsAbsent() {
+		delete(object, "split")
+	} else if value.Split.IsNull() {
+		object["split"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Split.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode NewRemoteTabRequest.Split: %w", err)
+		}
+		object["split"] = encodedField
+	}
+	if value.Title.IsAbsent() {
+		delete(object, "title")
+	} else if value.Title.IsNull() {
+		object["title"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Title.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode NewRemoteTabRequest.Title: %w", err)
+		}
+		object["title"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *NewRemoteTabRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode NewRemoteTabRequest: expected object")
+	}
+	var fields struct {
+		Cols        Presence[uint16]               `json:"cols"`
+		Kind        *NewRemoteTabRequestKind       `json:"kind"`
+		Pane        Presence[ID]                   `json:"pane"`
+		Rows        Presence[uint16]               `json:"rows"`
+		SessionID   *string                        `json:"session_id"`
+		SessionName *string                        `json:"session_name"`
+		Split       Presence[ConversationTabSplit] `json:"split"`
+		Title       Presence[string]               `json:"title"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode NewRemoteTabRequest: %w", err)
+	}
+	type wire NewRemoteTabRequest
+	var decoded wire
+	decoded.Cols = fields.Cols
+	if fields.Kind == nil {
+		return fmt.Errorf("decode NewRemoteTabRequest: required field kind is missing or null")
+	}
+	decoded.Kind = *fields.Kind
+	switch decoded.Kind {
+	case "terminal", "conversation":
+	default:
+		return fmt.Errorf("decode NewRemoteTabRequest.Kind: invalid value %v", decoded.Kind)
+	}
+	decoded.Pane = fields.Pane
+	decoded.Rows = fields.Rows
+	if fields.SessionID == nil {
+		return fmt.Errorf("decode NewRemoteTabRequest: required field session_id is missing or null")
+	}
+	decoded.SessionID = *fields.SessionID
+	if fields.SessionName == nil {
+		return fmt.Errorf("decode NewRemoteTabRequest: required field session_name is missing or null")
+	}
+	decoded.SessionName = *fields.SessionName
+	decoded.Split = fields.Split
+	decoded.Title = fields.Title
+	*value = NewRemoteTabRequest(decoded)
+	return nil
+}
+
+type NewRemoteTabResult = JSONValue
+
+type NewRemoteTabOptions struct {
+	Cols Presence[uint16] `json:"-"`
+	Pane Presence[ID]     `json:"-"`
+	Rows Presence[uint16] `json:"-"`
+	// With pane: the tab goes in a new pane on that side of pane, in one pane.split commit whose one pane-added delta holds the pane with the tab; pane never lists it.
+	Split Presence[ConversationTabSplit] `json:"-"`
+	Title Presence[string]               `json:"-"`
+}
+
+func (value NewRemoteTabOptions) MarshalJSON() ([]byte, error) {
+	type wire NewRemoteTabOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Cols.IsAbsent() {
+		delete(object, "cols")
+	} else if value.Cols.IsNull() {
+		object["cols"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Cols.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode NewRemoteTabOptions.Cols: %w", err)
+		}
+		object["cols"] = encodedField
+	}
+	if value.Pane.IsAbsent() {
+		delete(object, "pane")
+	} else if value.Pane.IsNull() {
+		object["pane"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Pane.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode NewRemoteTabOptions.Pane: %w", err)
+		}
+		object["pane"] = encodedField
+	}
+	if value.Rows.IsAbsent() {
+		delete(object, "rows")
+	} else if value.Rows.IsNull() {
+		object["rows"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Rows.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode NewRemoteTabOptions.Rows: %w", err)
+		}
+		object["rows"] = encodedField
+	}
+	if value.Split.IsAbsent() {
+		delete(object, "split")
+	} else if value.Split.IsNull() {
+		object["split"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Split.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode NewRemoteTabOptions.Split: %w", err)
+		}
+		object["split"] = encodedField
+	}
+	if value.Title.IsAbsent() {
+		delete(object, "title")
+	} else if value.Title.IsNull() {
+		object["title"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Title.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode NewRemoteTabOptions.Title: %w", err)
+		}
+		object["title"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *NewRemoteTabOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode NewRemoteTabOptions: expected object")
+	}
+	var fields struct {
+		Cols  Presence[uint16]               `json:"cols"`
+		Pane  Presence[ID]                   `json:"pane"`
+		Rows  Presence[uint16]               `json:"rows"`
+		Split Presence[ConversationTabSplit] `json:"split"`
+		Title Presence[string]               `json:"title"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode NewRemoteTabOptions: %w", err)
+	}
+	type wire NewRemoteTabOptions
+	var decoded wire
+	decoded.Cols = fields.Cols
+	decoded.Pane = fields.Pane
+	decoded.Rows = fields.Rows
+	decoded.Split = fields.Split
+	decoded.Title = fields.Title
+	*value = NewRemoteTabOptions(decoded)
 	return nil
 }
 
@@ -40193,6 +40593,13 @@ func (c *Client) DetachClient(ctx context.Context, request DetachClientRequest) 
 	return err
 }
 
+// DetachedConversation sends detached-conversation. Protocol v12; authority control.
+func (c *Client) DetachedConversation(ctx context.Context) (DetachedConversationResult, error) {
+	var result DetachedConversationResult
+	err := c.requestGenerated(ctx, commandMetadata["detached-conversation"], "detached-conversation", nil, &result)
+	return result, err
+}
+
 // DeviceSetup sends device-setup. Protocol v12; authority local-admin.
 func (c *Client) DeviceSetup(ctx context.Context, device string, verb string, options DeviceSetupOptions) (DeviceSetupResult, error) {
 	var result DeviceSetupResult
@@ -40822,6 +41229,18 @@ func (c *Client) NewConversationTab(ctx context.Context, options NewConversation
 	return result, err
 }
 
+// NewDetachedConversation sends new-detached-conversation. Protocol v12; authority control.
+func (c *Client) NewDetachedConversation(ctx context.Context, options NewDetachedConversationOptions) (NewDetachedConversationResult, error) {
+	var result NewDetachedConversationResult
+	params, err := commandMap(options)
+	if err != nil {
+		err = fmt.Errorf("%w: encode new-detached-conversation parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["new-detached-conversation"], "new-detached-conversation", params, &result)
+	return result, err
+}
+
 // NewFrontendBrowserTab sends new-frontend-browser-tab. Protocol v12; authority control.
 func (c *Client) NewFrontendBrowserTab(ctx context.Context, url string, engine string, options NewFrontendBrowserTabOptions) (NewFrontendBrowserTabResult, error) {
 	var result NewFrontendBrowserTabResult
@@ -40855,6 +41274,23 @@ func (c *Client) NewPaneRight(ctx context.Context, pane ID, options NewPaneRight
 		return result, err
 	}
 	err = c.requestGenerated(ctx, commandMetadata["new-pane-right"], "new-pane-right", params, &result)
+	return result, err
+}
+
+// NewRemoteTab sends new-remote-tab. Protocol v12; authority control.
+func (c *Client) NewRemoteTab(ctx context.Context, kind NewRemoteTabRequestKind, sessionID string, sessionName string, options NewRemoteTabOptions) (NewRemoteTabResult, error) {
+	var result NewRemoteTabResult
+	switch kind {
+	case "terminal", "conversation":
+	default:
+		return result, fmt.Errorf("%w: encode new-remote-tab.kind: invalid value %v", ErrInvalidArgument, kind)
+	}
+	params, err := mergeCommandParams(map[string]any{"kind": kind, "session_id": sessionID, "session_name": sessionName}, options)
+	if err != nil {
+		err = fmt.Errorf("%w: encode new-remote-tab parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["new-remote-tab"], "new-remote-tab", params, &result)
 	return result, err
 }
 

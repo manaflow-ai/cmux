@@ -225,6 +225,7 @@ mod api_revision_wire;
 mod carrier_role;
 mod conversation_tabs_wire;
 mod conversations;
+mod detached_conversations_wire;
 mod detached_terminals;
 pub mod feed_client_ops;
 mod feed_local;
@@ -1505,6 +1506,9 @@ enum Command {
     NewRemoteTerminalTab(remote_terminal_tabs_wire::NewParams),
     UpdateRemoteTerminalTab(remote_terminal_tabs_wire::UpdateParams),
     RemoteTerminalSnapshot(remote_terminal_tabs_wire::SnapshotParams),
+    NewRemoteTab(remote_terminal_tabs_wire::NewObjectParams),
+    NewDetachedConversation(detached_conversations_wire::NewParams),
+    DetachedConversation(detached_conversations_wire::GetParams),
     NewBrowserTab {
         url: String,
         #[serde(default)]

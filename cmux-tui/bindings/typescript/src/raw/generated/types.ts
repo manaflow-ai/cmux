@@ -1717,7 +1717,7 @@ export type Tab = {
   "program_status"?: (ShownProgramStatus) | null;
   /** How the tab relaunches after a restart. */
   "relaunch"?: (JsonValue) | null;
-  /** A remote terminal tab's record. */
+  /** A remote-object tab's record (remote-terminal-tabs-v1): session_id, session_name, kind (terminal or conversation, remote-object-tabs-v1) and id; a terminal's also terminal_id. A conversation reference is a tab of kind conversation with this record and no conversation record. */
   "remote"?: JsonValue;
   "short_id"?: string;
   "size": (Size) | null;

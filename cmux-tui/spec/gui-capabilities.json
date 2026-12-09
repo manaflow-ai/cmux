@@ -161,6 +161,14 @@
       "`new-remote-terminal-tab {pane, split}`: a tab of another computer's terminal in a new split, in one",
       "daemon commit and one `pane-added` delta (a split from that terminal shows before the computer answers)."
     ]},
+    {"case": "remoteObjectTabs", "wire": "remote-object-tabs-v1", "tier": "optional", "doc": [
+      "`new-remote-tab {kind, id}`: one reference tab for another computer's terminal or detached",
+      "conversation; a conversation reference is tab kind `conversation` with `remote` and no record."
+    ]},
+    {"case": "detachedConversations", "wire": "detached-conversations-v1", "tier": "optional", "doc": [
+      "`new-detached-conversation` and `detached-conversation`: a chat with no tab on this computer that",
+      "another computer's layout shows; the agent-session verbs reach it by its surface."
+    ]},
     {"case": "workspaceFirstTab", "wire": "workspace-first-tab-v1", "tier": "optional", "doc": [
       "`create-workspace {first_tab}`: a workspace and its first browser tab in one request (a new",
       "browser workspace never holds a terminal first)."

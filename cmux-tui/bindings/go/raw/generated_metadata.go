@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "bc1756793d28b53b996f6c746a97e361aa429fee545b6ffa421a55343a8704ce"
+	SDKIRSHA256        = "fc249a1a0a655644d4b55ff5897db0826c0fb7f6c6133b69fcd1742aaf6159e4"
 )
 
 type Authority string
@@ -176,6 +176,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"delete-workspace-group":             {Name: "delete-workspace-group", GoMethod: "DeleteWorkspaceGroup", Authority: AuthorityControl, Since: 12, Capability: "workspace-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"detach-attached-view":               {Name: "detach-attached-view", GoMethod: "DetachAttachedView", Authority: AuthorityFrontend, Since: 10, Capability: "view-attachment-detach-v1", Stream: "", FieldSince: map[string]uint32{"view": 12}, FieldCapabilities: map[string]string{"view": "shared-sizing-v1"}},
 	"detach-client":                      {Name: "detach-client", GoMethod: "DetachClient", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: map[string]uint32{"by": 12, "surface": 12}, FieldCapabilities: map[string]string{"by": "shared-sizing-v1", "surface": "shared-sizing-v1"}},
+	"detached-conversation":              {Name: "detached-conversation", GoMethod: "DetachedConversation", Authority: AuthorityControl, Since: 12, Capability: "detached-conversations-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"device-setup":                       {Name: "device-setup", GoMethod: "DeviceSetup", Authority: AuthorityLocalAdmin, Since: 12, Capability: "device-setup-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"export-layout":                      {Name: "export-layout", GoMethod: "ExportLayout", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"feed-local-handoff-abort":           {Name: "feed-local-handoff-abort", GoMethod: "FeedLocalHandoffAbort", Authority: AuthorityLocalAdmin, Since: 12, Capability: "feed-local-owner-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -242,9 +243,11 @@ var commandMetadata = map[string]CommandMetadata{
 	"move-workspace-to-group":            {Name: "move-workspace-to-group", GoMethod: "MoveWorkspaceToGroup", Authority: AuthorityControl, Since: 12, Capability: "workspace-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"new-browser-tab":                    {Name: "new-browser-tab", GoMethod: "NewBrowserTab", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"new-conversation-tab":               {Name: "new-conversation-tab", GoMethod: "NewConversationTab", Authority: AuthorityControl, Since: 12, Capability: "conversation-tabs-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"agent_session": "agent-session-tabs-v1", "page": "page-tabs-v1", "place": "tab-create-place-v1", "route": "page-tab-route-v1", "split": "conversation-tab-split-v1", "transaction": "conversation-tab-transaction-v1"}},
+	"new-detached-conversation":          {Name: "new-detached-conversation", GoMethod: "NewDetachedConversation", Authority: AuthorityControl, Since: 12, Capability: "detached-conversations-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"new-frontend-browser-tab":           {Name: "new-frontend-browser-tab", GoMethod: "NewFrontendBrowserTab", Authority: AuthorityControl, Since: 12, Capability: "frontend-browser-tabs-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"place": "tab-create-place-v1", "split": "frontend-browser-tab-split-v1", "transaction": "tab-create-place-v1", "workspace": "frontend-browser-tab-workspace-v1"}},
 	"new-pane":                           {Name: "new-pane", GoMethod: "NewPane", Authority: AuthorityControl, Since: 9, Capability: "", Stream: "", FieldSince: map[string]uint32{"cwd": 12, "env": 12, "keep": 12, "pane_id": 12, "shell_args": 12, "tab_id": 12, "terminal_id": 12}, FieldCapabilities: map[string]string{"cwd": "terminal-placement-env-v1", "env": "terminal-placement-env-v1", "keep": "terminal-reap-v1", "pane_id": "split-client-keys-v1", "shell_args": "terminal-shell-args-v1", "tab_id": "split-client-keys-v1", "terminal_id": "terminal-placement-env-v1"}},
 	"new-pane-right":                     {Name: "new-pane-right", GoMethod: "NewPaneRight", Authority: AuthorityControl, Since: 9, Capability: "viewport-splits-v1", Stream: "", FieldSince: map[string]uint32{"cwd": 12, "env": 12, "keep": 12, "kind": 12, "pane_id": 12, "shell_args": 12, "side": 12, "tab_id": 12, "terminal_id": 12, "url": 12}, FieldCapabilities: map[string]string{"cwd": "terminal-placement-env-v1", "env": "terminal-placement-env-v1", "keep": "terminal-reap-v1", "kind": "pane-browser-kind-v1", "pane_id": "split-client-keys-v1", "shell_args": "terminal-shell-args-v1", "side": "column-left-v1", "tab_id": "split-client-keys-v1", "terminal_id": "terminal-placement-env-v1", "url": "pane-browser-kind-v1"}},
+	"new-remote-tab":                     {Name: "new-remote-tab", GoMethod: "NewRemoteTab", Authority: AuthorityControl, Since: 12, Capability: "remote-object-tabs-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"split": "remote-object-tabs-v1"}},
 	"new-remote-terminal-tab":            {Name: "new-remote-terminal-tab", GoMethod: "NewRemoteTerminalTab", Authority: AuthorityControl, Since: 12, Capability: "remote-terminal-tabs-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"split": "remote-terminal-tab-split-v1"}},
 	"new-row":                            {Name: "new-row", GoMethod: "NewRow", Authority: AuthorityControl, Since: 12, Capability: "rows-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"pane_id": "row-client-keys-v1", "tab_id": "row-client-keys-v1"}},
 	"new-screen":                         {Name: "new-screen", GoMethod: "NewScreen", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"env": 12, "shell_args": 12, "terminal_id": 12}, FieldCapabilities: map[string]string{"env": "screen-terminal-env-v1", "shell_args": "screen-terminal-env-v1", "terminal_id": "screen-terminal-env-v1"}},
@@ -531,7 +534,7 @@ func ProfileInfo(name Profile) (ProfileMetadata, bool) {
 }
 
 func AllCommandMetadata() []CommandMetadata {
-	result := make([]CommandMetadata, 0, 319)
+	result := make([]CommandMetadata, 0, 322)
 	result = append(result, cloneCommandMetadata(commandMetadata["ack-tab-notifications"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-screens-to-screen-group"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-tabs-to-tab-group"]))
@@ -646,6 +649,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["delete-workspace-group"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["detach-attached-view"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["detach-client"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["detached-conversation"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["device-setup"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["export-layout"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["feed-local-handoff-abort"]))
@@ -712,9 +716,11 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["move-workspace-to-group"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["new-browser-tab"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["new-conversation-tab"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["new-detached-conversation"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["new-frontend-browser-tab"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["new-pane"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["new-pane-right"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["new-remote-tab"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["new-remote-terminal-tab"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["new-row"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["new-screen"]))

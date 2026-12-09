@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "bc1756793d28b53b996f6c746a97e361aa429fee545b6ffa421a55343a8704ce" as const;
+export const SDK_IR_SHA256 = "fc249a1a0a655644d4b55ff5897db0826c0fb7f6c6133b69fcd1742aaf6159e4" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -1448,6 +1448,17 @@ export const COMMAND_METADATA = {
       "A participant that is the own view of a client with sizing-view-detach-v1 detaches that view only; the client stays connected."
     ]
   },
+  "detached-conversation": {
+    "authority": "control",
+    "since": 12,
+    "capability": "detached-conversations-v1",
+    "fields": {},
+    "stream": null,
+    "constraints": [
+      "Trusted local clients only (the agent-session-start carrier).",
+      "See spec/commands.md for the result object."
+    ]
+  },
   "device-setup": {
     "authority": "local-admin",
     "since": 12,
@@ -2231,6 +2242,17 @@ export const COMMAND_METADATA = {
       "Send conversation and owner (owner is local or cloud; conversation is a conv_ id), agent_session (agent-session-tabs-v1: host install:<id>, optional session and harness), or page (page-tabs-v1: 1 to 64 lowercase letters, digits or '-', '_', '.'): exactly one source. pane and workspace are exclusive (workspace: its active pane, or its first pane when empty). origin and mutation_id are sent together; a retry with the same pair returns the first tab with replayed:true, the same pair with another source or target fails with idempotency.conflict, and a retry after that tab closed fails with error_code frontend_browser_key_closed. split (conversation-tab-split-v1) needs pane and excludes workspace. See spec/commands.md."
     ]
   },
+  "new-detached-conversation": {
+    "authority": "control",
+    "since": 12,
+    "capability": "detached-conversations-v1",
+    "fields": {},
+    "stream": null,
+    "constraints": [
+      "Trusted local clients only (the agent-session-start carrier).",
+      "See spec/commands.md for the result object."
+    ]
+  },
   "new-frontend-browser-tab": {
     "authority": "control",
     "since": 12,
@@ -2349,6 +2371,21 @@ export const COMMAND_METADATA = {
       "terminal_id names the new terminal's host id so a caller can put it in env before the child starts; a malformed or existing id is rejected and nothing is created (terminal-placement-env-v1).",
       "kind \"browser\" requires a non-empty url and creates a browser pane at that url; url without kind \"browser\", an unknown kind, and cwd, env, keep, terminal_id or shell_args with kind \"browser\" are rejected and nothing is created (pane-browser-kind-v1).",
       "pane_id and tab_id are the caller-minted public ids of the new pane and its tab; a request that names pane_id (else terminal_id) is keyed by it: a retry of the same request returns the first result with replayed:true, another request with the same key is refused with creation.conflict, and an id that names an existing or deleted resource is refused with pane_id_exists or tab_id_exists before anything is created (split-client-keys-v1)."
+    ]
+  },
+  "new-remote-tab": {
+    "authority": "control",
+    "since": 12,
+    "capability": "remote-object-tabs-v1",
+    "fields": {
+      "split": {
+        "since": null,
+        "capability": "remote-object-tabs-v1"
+      }
+    },
+    "stream": null,
+    "constraints": [
+      "See spec/commands.md for the result object."
     ]
   },
   "new-remote-terminal-tab": {
@@ -15195,7 +15232,7 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
         }
       },
       "remote": {
-        "description": "A remote terminal tab's record.",
+        "description": "A remote-object tab's record (remote-terminal-tabs-v1): session_id, session_name, kind (terminal or conversation, remote-object-tabs-v1) and id; a terminal's also terminal_id. A conversation reference is a tab of kind conversation with this record and no conversation record.",
         "nullable": false,
         "presence": "optional",
         "since": 12,
@@ -24241,6 +24278,27 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
       "name": "EmptyResult"
     }
   },
+  "detached-conversation": {
+    "request": {
+      "additional_properties": false,
+      "fields": {
+        "id": {
+          "description": "The detached conversation id.",
+          "nullable": false,
+          "presence": "required",
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        }
+      },
+      "kind": "object"
+    },
+    "result": {
+      "kind": "ref",
+      "name": "JsonValue"
+    }
+  },
   "device-setup": {
     "request": {
       "additional_properties": false,
@@ -27047,6 +27105,37 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
       "kind": "object"
     }
   },
+  "new-detached-conversation": {
+    "request": {
+      "additional_properties": false,
+      "fields": {
+        "harness": {
+          "default": null,
+          "description": "The agent the chat runs, as agent-session-start takes it.",
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        },
+        "id": {
+          "description": "Client-minted id: 32 lowercase hex digits. The same id again answers the conversation it made (replayed: true).",
+          "nullable": false,
+          "presence": "required",
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        }
+      },
+      "kind": "object"
+    },
+    "result": {
+      "kind": "ref",
+      "name": "JsonValue"
+    }
+  },
   "new-frontend-browser-tab": {
     "request": {
       "additional_properties": false,
@@ -27540,6 +27629,102 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
     "result": {
       "kind": "ref",
       "name": "PaneSurfaceResult"
+    }
+  },
+  "new-remote-tab": {
+    "request": {
+      "additional_properties": false,
+      "fields": {
+        "cols": {
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "uint16"
+          }
+        },
+        "id": {
+          "description": "The terminal host id or detached conversation id: 32 lowercase hex digits.",
+          "nullable": false,
+          "presence": "required",
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        },
+        "kind": {
+          "description": "What the tab references on that session: a terminal (by its host id) or a detached conversation (detached-conversations-v1).",
+          "nullable": false,
+          "presence": "required",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "terminal",
+              "conversation"
+            ]
+          }
+        },
+        "pane": {
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "ref",
+            "name": "Id"
+          }
+        },
+        "rows": {
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "uint16"
+          }
+        },
+        "session_id": {
+          "nullable": false,
+          "presence": "required",
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        },
+        "session_name": {
+          "nullable": false,
+          "presence": "required",
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        },
+        "split": {
+          "capability": "remote-object-tabs-v1",
+          "default": null,
+          "description": "With pane: the tab goes in a new pane on that side of pane, in one pane.split commit whose one pane-added delta holds the pane with the tab; pane never lists it.",
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "ref",
+            "name": "ConversationTabSplit"
+          }
+        },
+        "title": {
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        }
+      },
+      "kind": "object"
+    },
+    "result": {
+      "kind": "ref",
+      "name": "JsonValue"
     }
   },
   "new-remote-terminal-tab": {

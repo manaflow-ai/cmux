@@ -18,8 +18,8 @@ use crate::resource::BrowserPublicId;
 use crate::resource::TerminalPublicId;
 use crate::state::prelude::*;
 use crate::state::remote_terminal_tabs_store::{
-    REMOTE_TERMINAL_TAB_ENGINE, REMOTE_TERMINAL_TAB_URL, RemoteTerminalChange,
-    RemoteTerminalRecord, RemoteTerminalUpdate, read_snapshot, update_remote_terminal,
+    REMOTE_TERMINAL_TAB_ENGINE, REMOTE_TERMINAL_TAB_URL, RemoteObject, RemoteObjectRecord,
+    RemoteTerminalChange, RemoteTerminalUpdate, read_snapshot, update_remote_terminal,
     write_remote_terminal,
 };
 use crate::workspace_registry::{FrontendBrowserRecord, PresentationSnapshot};
@@ -36,12 +36,16 @@ impl PresentationSnapshot {
 
     /// What a tab shows of `surface`'s title (D2): a terminal's title without
     /// its status glyphs, a page's as is. A remote-terminal tab is a terminal,
-    /// though its placeholder surface is a browser. The one rule for a tree
-    /// built from the daemon's state; `list-workspaces` applies the same rule
-    /// by the tab's kind (`TabTitle::of_kind` in `server/tree_json.rs`).
+    /// though its placeholder surface is a browser; a remote-conversation tab
+    /// is not. The one rule for a tree built from the daemon's state;
+    /// `list-workspaces` applies the same rule by the tab's kind
+    /// (`TabTitle::of_kind` in `server/tree_json.rs`).
     pub fn shown_title(&self, surface: &Surface) -> crate::TabTitle {
         let raw = surface.title();
-        if matches!(surface, Surface::Pty(_)) || self.remote_terminal_id(surface).is_some() {
+        let remote_terminal = self.remote_terminal_id(surface).is_some_and(|id| {
+            matches!(self.remote_terminals[id.as_str()].object, RemoteObject::Terminal(_))
+        });
+        if matches!(surface, Surface::Pty(_)) || remote_terminal {
             crate::TabTitle::terminal(&raw)
         } else {
             crate::TabTitle::page(&raw)
@@ -63,7 +67,8 @@ impl Mux {
     }
 
     /// Create a tab in `pane` (default: the active pane) that references
-    /// terminal `record.terminal_id` on session `record.session_id`. With
+    /// `record.object` (a terminal or a detached conversation) on session
+    /// `record.session_id`. With
     /// `split` (`remote-terminal-tab-split-v1`) the tab is made in a new pane
     /// split from `split.pane` instead, in one `pane.split` commit whose one
     /// `pane-added` delta holds the pane with the tab. A failed creation
@@ -73,7 +78,7 @@ impl Mux {
         actor: &Actor,
         pane: Option<PaneId>,
         split: Option<TabSplit>,
-        record: RemoteTerminalRecord,
+        record: RemoteObjectRecord,
         size: Option<(u16, u16)>,
     ) -> anyhow::Result<Arc<Surface>> {
         record.validate()?;
