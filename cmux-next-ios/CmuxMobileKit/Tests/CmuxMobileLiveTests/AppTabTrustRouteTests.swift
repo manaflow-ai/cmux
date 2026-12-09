@@ -43,6 +43,10 @@ import Testing
             case noList
             /// A refusal: the line's setup answer can't be read, so what it serves isn't known.
             case refused
+            /// An answer whose data is no object: nothing of what it serves can be read.
+            case notAnObject
+            /// A capabilities list that isn't one of names.
+            case badList
         }
 
         init(appTabTrust: Bool, oneAcpmux: Bool, trustRefusal: String? = nil, identify: Identify = .capabilities) {
@@ -71,6 +75,10 @@ import Testing
                     switch object["cmd"] as? String ?? "" {
                     case "identify" where identify == .refused:
                         return line(#""ok":false,"error":"identify failed","error_code":"internal""#)
+                    case "identify" where identify == .notAnObject:
+                        return line(#""ok":true,"data":"cmux-tui""#)
+                    case "identify" where identify == .badList:
+                        return line(#""ok":true,"data":{"app":"cmux-tui","protocol":12,"capabilities":"agent-session-trust-v1"}"#)
                     case "identify" where identify == .noList:
                         return line(#""ok":true,"data":{"app":"cmux-tui","protocol":12}"#)
                     case "identify":
@@ -259,12 +267,14 @@ import Testing
         #expect(mac.daemonTrustLines.isEmpty)
     }
 
-    /// Review of #75803 at dd4592bd: a line bound with a setup answer that couldn't be read has no
-    /// capabilities either, and Trust Folder went to the acpmux channel as for a daemon without the
-    /// app tab's trust. What the daemon serves isn't known there, so Trust Folder waits for the
-    /// line (offline) and records nothing, as while the line comes back.
-    @Test func trustFolderWaitsWhileTheDaemonsSetupCantBeRead() async throws {
-        let mac = Mac(appTabTrust: true, oneAcpmux: false, identify: .refused)
+    /// Reviews of #75803 at dd4592bd and e4e25d8b: a line bound with a setup answer that couldn't
+    /// be read (refused, or an identify answer that isn't one) has no capabilities either, and
+    /// Trust Folder went to the acpmux channel as for a daemon without the app tab's trust. What
+    /// the daemon serves isn't known there, so Trust Folder waits for the line (offline) and
+    /// records nothing, as while the line comes back.
+    @Test(arguments: [Mac.Identify.refused, .notAnObject, .badList])
+    func trustFolderWaitsWhileTheDaemonsSetupCantBeRead(identify: Mac.Identify) async throws {
+        let mac = Mac(appTabTrust: true, oneAcpmux: false, identify: identify)
         let (backend, hub) = try await connected(mac)
         defer { withExtendedLifetime(hub) {} }
         #expect(backend.sync.isBound && backend.sync.daemonCapabilities == nil, "bound, nothing known of what it serves")

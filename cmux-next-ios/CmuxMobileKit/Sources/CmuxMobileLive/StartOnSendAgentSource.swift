@@ -371,6 +371,8 @@ public final class StartOnSendAgentSource: AgentSessionSource {
                 try await record(cwd, self.homeConfirmed)
             } catch {
                 self.running = nil
+                // Not recorded (refused, or the line was coming back): the next message asks again.
+                self.trustAnswered.remove(cwd)
                 startLog.error("trust refused: \(UserFacingError.message(error), privacy: .public)")
                 // The Mac's own refusal, as it comes.
                 self.giveBack(AgentStartCopy.failed(UserFacingError.message(error)))

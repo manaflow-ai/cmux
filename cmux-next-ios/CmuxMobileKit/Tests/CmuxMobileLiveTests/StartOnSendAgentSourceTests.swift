@@ -298,6 +298,34 @@ import Testing
         #expect(mac.starts == 1)
     }
 
+    /// Review of #75803 at e4e25d8b: Trust Folder that wasn't recorded (refused, or the line coming
+    /// back) left the folder answered, and every later message came back "isn't trusted" with no
+    /// question. The next message asks again, and Trust Folder then starts the chat.
+    @Test func aTrustFolderNotRecordedAsksAgainOnTheNextMessage() async throws {
+        let mac = Mac([.success(.untrusted(cwd: "/Users/me/app")), .success(.untrusted(cwd: "/Users/me/app")),
+                       .success(.bound(session: "sess-9"))])
+        mac.trustRefusal = Refused()
+        let source = StartOnSendAgentSource(summary: SessionSink.summaryValue, macName: "MacBook Pro", supported: true,
+                                            hooks: mac.trustingHooks())
+        let (store, task) = store(source)
+        defer { task.cancel() }
+        source.send(prompt("hello", "p1"))
+        try await waitUntil { store.pendingPermission != nil }
+        let first = try #require(store.pendingPermission?.request)
+        store.respond(to: first, option: first.options.first)
+        try await waitUntil { store.returnedDraft != nil }
+        #expect(mac.trusted.isEmpty)
+        mac.trustRefusal = nil
+        source.send(prompt("hello again", "p2"))
+        try await waitUntil { store.pendingPermission != nil && store.pendingPermission?.request.id != first.id }
+        let again = try #require(store.pendingPermission?.request, "asked again, not given back")
+        #expect(again.heading == AgentStartCopy.trustTitle)
+        store.respond(to: again, option: again.options.first)
+        try await waitUntil { mac.sink.promptIDs == ["p2"] }
+        #expect(mac.trusted == ["/Users/me/app"])
+        #expect(mac.starts == 3)
+    }
+
     @Test func theHomeFolderAsksTheMacsQuestionAndUseHomeStartsWithItConfirmed() async throws {
         let mac = Mac([.success(.homeUnconfirmed(cwd: "/Users/me")), .success(.bound(session: "sess-3"))])
         let source = source(mac)
