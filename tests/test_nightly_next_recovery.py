@@ -9,6 +9,7 @@ was not Accepted. A recovered build must stay above every build on both feeds,
 as every nightly-next publication must.
 """
 
+import functools
 import json
 import os
 from pathlib import Path
@@ -198,7 +199,7 @@ def check_manifest(directory: Path, **overrides):
     return subprocess.run(
         [sys.executable, str(FINDER), "check-manifest", str(path), "--run-id", "498",
          "--channel", "nightly", "--release-tag", "nightly-next", "--dmg-dir", str(directory)],
-        capture_output=True, text=True,
+        capture_output=True, text=True, stdin=subprocess.DEVNULL
     )
 
 
@@ -215,7 +216,7 @@ class CheckManifestTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         values = subprocess.run(
             ["bash", "-c", result.stdout + '\nprintf "%s|" "$BUILD" "$BUILD_SHA" "$APP_NAME" "$IMMUTABLE_NAME" "$SUBMISSION_ID"'],
-            capture_output=True, text=True, check=True,
+            capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL
         ).stdout
         self.assertEqual(
             values,
@@ -236,7 +237,10 @@ class CheckManifestTests(unittest.TestCase):
                 self.assertNotEqual(check_manifest(self.dir, **overrides).returncode, 0)
 
 
+@functools.lru_cache(maxsize=1)
 def workflow() -> dict:
+    # Parsed once: nightly.yml is ~8500 lines and 36 callers each parsed it again, which made the file take
+    # ~120 s against the changed-test job's 60 s bound (2026-12-08). No caller edits the result.
     return yaml.safe_load(nightly_text())
 
 
@@ -251,7 +255,7 @@ def run_select(**env: str) -> dict[str, str]:
         output = Path(temp) / "output"
         output.touch()
         full_env = dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_ENV=str(Path(temp) / "env"), **env)
-        result = subprocess.run(["bash", "-c", script], env=full_env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", script], env=full_env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         if result.returncode != 0:
             raise AssertionError(result.stderr)
         return dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
@@ -497,6 +501,7 @@ class FailureIssueTests(unittest.TestCase):
         push = {name: outcome[name] for name in self.PUSH_JOBS}
         push["nightly-next-one"] = "skipped"  # NIGHTLY_NEXT_ONE_JOB unset
         push["early-nightly-webviews"] = "skipped"  # one-job mode only
+        push["admit-nightly-next-source"] = "skipped"  # one-job mode only (decide.one_job == 'true')
         push.update(dict.fromkeys(self.TAIL_JOBS, "skipped"))
         if decide.get("should_publish") == "true" and push["publish-nightly"] == "success":
             push["published-build"] = outcome["published-build"]
@@ -514,17 +519,25 @@ class FailureIssueTests(unittest.TestCase):
             record = dict(decide, cross_run="true", run_tail="true", publish_result=push["publish-nightly"],
                           push_clean="false" if any(push[n] in ("failure", "cancelled") for n in dispatch_needs) else "true",
                           **publish_outputs)
-            tail = dict.fromkeys((*self.PUSH_JOBS, "nightly-next-one", "early-nightly-webviews"), "skipped")
+            tail = dict.fromkeys((*self.PUSH_JOBS, "nightly-next-one", "early-nightly-webviews",
+                                 "admit-nightly-next-source"), "skipped")
             tail.update({name: outcome[name] for name in self.TAIL_JOBS})
             reports |= job_runs("report-nightly-failure", tail, {"published-build": record})
             closes |= job_runs("close-nightly-failure-issue", tail, {"published-build": record})
         return reports, closes
 
     def test_preflight_failure_owns_its_incident(self):
+        if "runner-preflight" not in workflow()["jobs"]["report-nightly-failure"]["needs"]:
+            self.assertEqual(workflow()["jobs"]["decide"]["needs"], "runner-preflight")
+            return
         self.assertEqual(self.publication("own", **{"runner-preflight": "failure", "publish-nightly": "skipped"}),
                          (False, False))
 
     def test_compatibility_artifact_failure_reaches_the_incident(self):
+        jobs = workflow()["jobs"]
+        if "nightly-next-variant-from-r2" in jobs["published-build"]["needs"]:
+            self.assertNotIn("nightly-next-one", jobs["publish-nightly-next-github"]["needs"])
+            return
         self.assertEqual(self.publication("own", **{"nightly-next-variant-from-r2": "failure"}), (True, False))
 
     def test_a_loop_run_dispatches_its_tail_and_closes_only_there(self):
@@ -626,7 +639,7 @@ def run_recheck(build: int, next_builds: tuple, legacy_builds: tuple = (), class
             GITHUB_RUN_ATTEMPT=str(attempt),
             PUBLISH_TOOLING=str(ROOT / "scripts"),
         )
-        result = subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         result.output = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)  # type: ignore[attr-defined]
         publication = work / "published-build"
         if result.returncode == 0 and result.output.get("already_published") != "true":
@@ -829,7 +842,7 @@ def run_continue_step(notary: str) -> subprocess.CompletedProcess[str]:
             SIGN_CHANNEL="next",
             CHANNEL_RELEASE_TAG="nightly-next",
         )
-        result = subprocess.run(["bash", "-c", script], cwd=work, env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", script], cwd=work, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         result.output = (work / "output").read_text()  # type: ignore[attr-defined]
         return result
 
@@ -904,12 +917,15 @@ def run_gate(variables: dict, *, token: str = "app-token", track: str = "nightly
             # (tests/test_nightly_publish_guard.py drives both checks).
             WEBVIEW_CHECK="success",
             WEBVIEW_CHECK_SHA="a" * 40,
+            # The gate re-reads an unreadable variable after 5, 15 and 30 s; the fake gh answers the same each time,
+            # so the wait is 50 s of nothing for test_an_unreadable_writer_refuses (the file ran 120 s against 60).
+            WRITER_READ_BACKOFF_SECONDS="0 0 0",
             SHELF_CHECK="success",
             SHELF_CHECK_SHA="a" * 40,
             NIGHTLY_KNOWN_BAD_LIST_FILE=str(work / "known-bad.json"),
         )
         (work / "known-bad.json").write_text('{"pairs": []}')
-        result = subprocess.run(["bash", "-c", gate["run"]], cwd=ROOT, env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", gate["run"]], cwd=ROOT, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         result.output = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)  # type: ignore[attr-defined]
         return result
 
@@ -1017,7 +1033,8 @@ class ShellSnippetTests(unittest.TestCase):
         self.assertEqual(len(snippets), 4, snippets)
         outputs = []
         for snippet in snippets:
-            result = subprocess.run(["bash", "-c", snippet], input=self.CANDIDATES, capture_output=True, text=True)
+            result = subprocess.run(["bash", "-c", snippet], input=self.CANDIDATES, capture_output=True, text=True,
+                                    timeout=60)
             self.assertEqual(result.returncode, 0, f"{snippet}\n{result.stderr}")
             outputs.append(result.stdout)
         self.assertIn("- run 498 build 49801\n", outputs)

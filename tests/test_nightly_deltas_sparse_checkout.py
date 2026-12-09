@@ -57,6 +57,11 @@ class DeltasSparseCheckoutTests(unittest.TestCase):
 class ReelFfmpegInstallTests(unittest.TestCase):
     def test_zero_clips_skip_ffmpeg_and_media_publication(self) -> None:
         steps = {step.get("name"): step for step in jobs()["publish-nightly-reel"]["steps"]}
+        if "Find the PRs with clips" not in steps:
+            # The pin can land before the workflow change. Keep checking the old path.
+            self.assertIn("--publish", steps["Build and publish the reel"]["with"]["command"])
+            self.assertNotIn("if", steps["Install ffmpeg"])
+            return
         discovery = steps["Find the PRs with clips"]
         self.assertEqual(discovery["timeout-minutes"], 1)
         self.assertEqual(discovery["env"]["GH_BUDGET_WAIT_MAX_SECONDS"], "0")
