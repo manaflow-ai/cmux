@@ -106,6 +106,10 @@ jobs:
         if: ${{ matrix.group == 'preflight' }}
         run: python3 tests/test_build_graph_health.py
 
+      - name: Validate the Swift type-check guard
+        if: ${{ matrix.group == 'preflight' }}
+        run: python3 -m unittest tests/test_swift_typecheck_guard.py
+
       - name: Stopping the fuzz app ends the shells it left in its sandbox
         if: ${{ matrix.group == 'preflight' }}
         run: python3 tests/test_fuzz_app_stop_ends_shells.py
@@ -175,6 +179,12 @@ jobs:
       - name: Validate fix-cause labels start no jobs
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_fix_cause_labels_start_no_jobs.py
+
+      # cmux-need-secret-nightly (the scaler's critical band) carries only
+      # nightly and release workflows (RFD 0185).
+      - name: Validate the nightly secret label is nightly and release only
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_nightly_label_nightly_only.py
 
       - name: Validate machine-failure detection for focused reruns
         if: ${{ matrix.group == 'ci' }}
