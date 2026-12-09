@@ -346,7 +346,7 @@ request_to() { # <body file> <curl args...>
 # CI_CACHE_R2_PART_JOBS at a time: one stream moved the 5853 MB delta in 3 min 18 s (machine channel run
 # 45998862249, x86_64, 2026-11-27), all of it before the channel could point at the new build.
 # One PUT is one stream: the cmux-tui darwin leg's 1942 MB workspace delta took 115-235 s as a single PUT
-# (~9 MB/s from the hetzner-2 runners, 2026-12-03), on the nightly's critical path because publish waits
+# (~9 MB/s from one Linux host's runners, 2026-12-03), on the nightly's critical path because publish waits
 # on the whole build job. Anything above 256 MiB now goes up in 128 MiB parts, six at a time.
 multipart_bytes="${CI_CACHE_R2_MULTIPART_BYTES:-268435456}"
 part_bytes="${CI_CACHE_R2_PART_BYTES:-134217728}"

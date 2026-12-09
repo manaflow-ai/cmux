@@ -19,6 +19,12 @@ job output, when the workflow passes it) or from this job's own build commit.
 
 Leo, 2026-12-08: signer Macs do nothing but sign; builds and compiles go elsewhere, other Macs or Linux.
 
+The build-anywhere rule (cmuxterm-hq docs/design/signer-service.md; Leo, 2026-12-09: "but it should be able to compile
+anywhere. it's just a build. like a dev build."): the signer admits a build by its digest plus its provenance, never by
+the host it ran on. The manifest also records the ref, where the build ran (clean_env) and the trust of the caches it
+read (cache_trust); take refuses a build for another or an untrusted ref, from an environment that may hold pull request
+state, or that read a cache pull request builds can write.
+
 Why: nightly-next-one held its signing Mac for 31-35 min per run, 560 s of it compiling and 284 s bundling the tui client
 (run 46210843601). Leo, 2026-11-25: "the publishing notarizing step, like that doesn't need to take over the entire
 machine ... Just keep the train going like 24/7, constantly." Leo, 2026-11-12, against splitting a job across Macs: "Why
@@ -39,12 +45,13 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from github_refusal import describe  # noqa: E402
+from github_refusal import describe, refusal  # noqa: E402
 import gh_http  # noqa: E402
 
 CONSUMER_JOB = "nightly-next-one"
@@ -79,6 +86,45 @@ POLL_SECONDS = 15
 API_ERROR_WAIT_SECONDS = 15 * 60
 
 
+# The build-anywhere rule: refs whose builds may be signed (and whose builds alone write the caches trusted builds read).
+TRUSTED_REFS = ("refs/heads/nightly-next", "refs/heads/main", "refs/heads/feat-cmux-next")
+TRUSTED_REF_PREFIXES = ("refs/heads/rc/",)
+# Nothing from a pull request job is in the build's process or tree: a fresh warm-slot clone, an ephemeral VM, or a
+# runner that never takes pull request jobs (the nightly-only pool, a signer's compile guest).
+CLEAN_ENVS = ("fresh-clone", "ephemeral-vm", "trusted-only-runner")
+# The caches the build read are written only by trusted refs' builds (pull request builds read, never write), or none.
+CACHE_TRUSTS = ("trusted-writes-only", "off")
+
+
+def trusted_ref(ref: str) -> bool:
+    return ref in TRUSTED_REFS or ref.startswith(TRUSTED_REF_PREFIXES)
+
+
+def provenance(env) -> dict:
+    """Where and from what the build ran, as the producer records it in the manifest."""
+    clean = env.get("CMUX_BUILD_CLEAN_ENV", "") or ("ephemeral-vm" if env.get("RUNNER_ENVIRONMENT") == "github-hosted"
+                                                    else "unknown")
+    cache = env.get("CMUX_CACHE_TRUST", "") or ("off" if env.get("CMUX_CI_FLEET_CACHE_OFF") == "1" else "unknown")
+    return {"ref": env.get("GITHUB_REF", ""), "clean_env": clean, "cache_trust": cache}
+
+
+def provenance_problems(manifest: dict, expected_ref: str) -> list[str]:
+    """The build-anywhere rule against a manifest; [] when the signer may sign it."""
+    problems = []
+    ref = manifest.get("ref", "")
+    if not trusted_ref(ref):
+        problems.append(f"the build ran for {ref or 'no recorded ref'}, not a trusted ref")
+    elif ref != expected_ref:
+        problems.append(f"the build ran for {ref}, not this run's {expected_ref or '(unknown)'}")
+    if manifest.get("clean_env") not in CLEAN_ENVS:
+        problems.append(f"the build's environment is {manifest.get('clean_env') or 'unrecorded'}, not one of "
+                        f"{', '.join(CLEAN_ENVS)}")
+    if manifest.get("cache_trust") not in CACHE_TRUSTS:
+        problems.append(f"the build read caches that are {manifest.get('cache_trust') or 'unrecorded'}, not one of "
+                        f"{', '.join(CACHE_TRUSTS)}")
+    return problems
+
+
 def artifact_name(run_id: str) -> str:
     return f"cmux-nightly-prebuilt-app-{run_id}"
 
@@ -86,13 +132,114 @@ def artifact_name(run_id: str) -> str:
 Fetch = Callable[[str], dict]
 
 
-def api_fetch(path: str) -> dict:
+class QuotaWait(Exception):
+    """Every token's hour is spent (or GitHub is down): wait and poll again, never compile on it while time is left.
+
+    Why: run 48218940652 (2026-12-09) compiled on the signer at 03:29Z because github.token answered "API rate limit
+    exceeded for installation" (reset 04:02Z). github.token draws on the repository's one installation bucket that
+    every workflow run in manaflow-ai/cmux shares, not on a per-run budget; the prebuild it was waiting for finished
+    10 min later. Handbook: cmuxterm-hq docs/handbook/own-run-state-read-over-the-shared-rest-bucket.md."""
+
+    def __init__(self, reset_at: float, why: str):
+        super().__init__(why)
+        self.reset_at = reset_at
+        self.why = why
+
+
+def rate_limited(code: int, headers, body: bytes) -> bool:
+    """A spent hour (429, a 403 with Remaining 0) or a secondary limit (a 403 that says "rate limit")."""
+    if code == 429:
+        return True
+    if code != 403:
+        return False
+    return (headers.get("X-RateLimit-Remaining") == "0") or b"rate limit" in (body or b"").lower()
+
+
+def reset_at(headers, now: float) -> float:
+    """When the refused token may try again: Retry-After, else X-RateLimit-Reset, else a minute."""
+    retry_after = (headers.get("Retry-After") or "").strip()
+    if retry_after.isdigit():
+        return now + max(1, int(retry_after))
+    reset = (headers.get("X-RateLimit-Reset") or "").strip()
+    if reset.isdigit():
+        return max(now + 1, float(reset) + 1)
+    return now + 60
+
+
+def open_json(path: str, token: str) -> dict:
     request = urllib.request.Request(
         os.environ.get("GITHUB_API_URL", "https://api.github.com") + path,
-        headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"},
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
     )
     # One read a poll: the wait loop asks again, so gh_http does not (tries=1, budget_s=0).
     return json.loads(gh_http.request(request, 30, raise_errors=True, tries=1, budget_s=0)[1])
+
+
+class Tokens:
+    """The take's REST reads, spread over the CI pool App tokens first (each its own hourly bucket) and github.token
+    last. A token refused for a spent hour sits out until its reset; one that cannot read (401, a 403 that is no
+    limit) is dropped. When none is left to try, fetch raises QuotaWait with the earliest reset, and makes no call
+    until then."""
+
+    def __init__(self, tokens: list[str], opener=open_json, now=time.time):
+        self.tokens = list(dict.fromkeys(t for t in tokens if t))
+        self.opener = opener
+        self.now = now
+        self.spent_until: dict[str, float] = {}
+        self.dead: set[str] = set()
+        self.last = "no token"
+
+    @classmethod
+    def from_env(cls) -> "Tokens":
+        spares = (os.environ.get("GH_TOKEN_SPARES") or "").split()
+        job = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+        return cls([*[t for t in spares if t != job], job])
+
+    def _waiting(self) -> QuotaWait | None:
+        resets = [self.spent_until[t] for t in self.tokens if t not in self.dead and t in self.spent_until]
+        if len(self.dead) == len(self.tokens):
+            return None
+        return QuotaWait(min(resets) if resets else self.now() + POLL_SECONDS, self.last)
+
+    def __call__(self, path: str) -> dict:
+        now = self.now()
+        live = [t for t in self.tokens if t not in self.dead and self.spent_until.get(t, 0) <= now]
+        for token in live:
+            try:
+                return self.opener(path, token)
+            except urllib.error.HTTPError as error:
+                try:
+                    body = error.read() or b""
+                except Exception:  # noqa: BLE001 - an unreadable body still names the status and headers
+                    body = b""
+                headers = error.headers or {}
+                self.last = f"HTTP {error.code} ({refusal(body, headers)})"
+                if rate_limited(error.code, headers, body):
+                    self.spent_until[token] = reset_at(headers, self.now())
+                elif error.code in (401, 403):
+                    self.dead.add(token)  # a pool token that expired or cannot read Actions: the next one tries
+                elif error.code >= 500:
+                    raise QuotaWait(self.now() + POLL_SECONDS, self.last) from error
+                else:
+                    raise
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+                self.last = describe(error)
+                raise QuotaWait(self.now() + POLL_SECONDS, self.last) from error
+        waiting = self._waiting()
+        if waiting is None:
+            raise RuntimeError(f"every token was refused: {self.last}")
+        raise waiting
+
+
+_tokens: Tokens | None = None
+
+
+def api_fetch(path: str) -> dict:
+    """One Tokens for the whole step, so a spent token stays out until its reset across polls."""
+    global _tokens
+    if _tokens is None:
+        _tokens = Tokens.from_env()
+    return _tokens(path)
 
 
 def jobs(fetch: Fetch, repo: str, run_id: str) -> dict[str, dict]:
@@ -147,6 +294,11 @@ def decide(fetch: Fetch, repo: str, run_id: str, waited: float, saw_start: bool)
         if has_artifact(fetch, repo, run_id):
             return "ready", saw_start
         _, job = producer_job(jobs(fetch, repo, run_id))
+    except QuotaWait as wait:
+        # A spent hour or a GitHub outage says nothing about the build: keep waiting for it, to the same bound.
+        if waited >= RUN_WAIT_SECONDS:
+            return f"compile:the API stayed refused for {int(waited)}s ({wait.why})", saw_start
+        return "wait:quota", saw_start
     except Exception as error:  # noqa: BLE001 - take_wait asks again, bounded by API_ERROR_WAIT_SECONDS
         return f"error:the API failed ({describe(error)})", saw_start
     if job is None:
@@ -166,6 +318,7 @@ def take_wait(fetch: Fetch, repo: str, run_id: str, sleep=time.sleep, clock=time
     start = clock()
     last_read = start
     saw_start = False
+    told = False
     while True:
         now = clock()
         verdict, saw_start = decide(fetch, repo, run_id, now - start, saw_start)
@@ -181,6 +334,10 @@ def take_wait(fetch: Fetch, repo: str, run_id: str, sleep=time.sleep, clock=time
             return "ready", ""
         if verdict.startswith("compile:"):
             return "compile", verdict[len("compile:"):]
+        if verdict == "wait:quota" and not told:
+            told = True
+            print("::notice title=nightly prebuild::GitHub refused the handoff read (spent hour or outage); "
+                  f"waiting for its reset, at most {RUN_WAIT_SECONDS}s in all, before compiling here")
         sleep(POLL_SECONDS)
 
 
@@ -227,13 +384,15 @@ def write_manifest(archive: Path) -> dict:
         "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
         "producer_job": os.environ.get("GITHUB_JOB", ""),
         "producer_runner": os.environ.get("RUNNER_NAME", ""),
+        **provenance(os.environ),
     }
     (archive.parent / MANIFEST_NAME).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     (archive.parent / f"{archive.name}.sha256").write_text(f"{manifest['sha256']}  {archive.name}\n")
     return manifest
 
 
-def check_handoff(download: Path, run_id: str, expected_source: str, expected_sha: str) -> dict:
+def check_handoff(download: Path, run_id: str, expected_source: str, expected_sha: str,
+                  expected_ref: str | None = None) -> dict:
     """Raise Miss unless the downloaded archive is the one its manifest, the producer's job output and this job's
     build commit name."""
     import nightly_release_product_reuse as reuse
@@ -273,6 +432,7 @@ def check_handoff(download: Path, run_id: str, expected_source: str, expected_sh
     if not expected_source or manifest.get("source_sha") != expected_source:
         problems.append(f"the manifest's source {manifest.get('source_sha')!r} is not this build's "
                         f"{expected_source or '(unknown)'}")
+    problems += provenance_problems(manifest, os.environ.get("GITHUB_REF", "") if expected_ref is None else expected_ref)
     if problems:
         raise reuse.reuse.Miss("the hand-off does not match: " + "; ".join(problems))
     return manifest
@@ -299,7 +459,8 @@ def stage_archive(run_id: str, workdir: Path, timeout: float) -> None:
         )
         manifest = check_handoff(Path(download), run_id, source_sha(), os.environ.get("PREBUILT_APP_SHA256", "").strip())
         print(f"::notice title=nightly prebuild::hand-off verified: sha256 {manifest['sha256']}, source "
-              f"{manifest['source_sha']}, built by {manifest.get('producer_job')} on {manifest.get('producer_runner')}")
+              f"{manifest['source_sha']}, built by {manifest.get('producer_job')} on {manifest.get('producer_runner')} "
+              f"({manifest.get('clean_env', 'unrecorded')}, caches {manifest.get('cache_trust', 'unrecorded')})")
         reuse.unpack(Path(download) / ARCHIVE_NAME, STAGING)
 
 

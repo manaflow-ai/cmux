@@ -5,7 +5,7 @@
 # ran the inline block.
 set -euo pipefail
 bin="$RUNNER_TEMP/checks-venv/bin"
-# A runner whose python3 ships without ensurepip (Debian/Ubuntu without python3-venv, e.g. ovh-3-6 on 11-29) cannot
+# A runner whose python3 ships without ensurepip (Debian/Ubuntu without python3-venv, e.g. a Linux host on 11-29) cannot
 # seed pip into a venv. Build the venv without pip, over the system site-packages, and install with the system pip.
 # The venv comes from python3's real file, its links resolved: a venv made through a linked python3 looks for the
 # standard library beside the link and dies (scripts/ci/venv-with-packages.sh, tests/test_ci_venv_real_python.py).

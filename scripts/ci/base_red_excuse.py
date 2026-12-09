@@ -53,7 +53,7 @@ Every run is bounded: past DEADLINE_SECONDS of wall clock (BASE_RED_EXCUSE_DEADL
 infra, not a verdict. A --sha that is one character forty times (a test's "a" * 40, an all-zero sha) is refused at
 once, before any read, unless BASE_RED_EXCUSE_FIXTURE_SHA=1 says a test fixture answers for it. 2026-11-05: a
 gh-merge-green test run's classifier, --sha aaaa... against a fake gh whose list never ended, outlived its test and ran
-for three days on gcp-agent-lane-2, holding 27.6 GB.
+for three days on a cloud lane VM, holding 27.6 GB.
 """
 from __future__ import annotations
 import os as _jd_os, sys as _jd_sys  # noqa: E402
@@ -567,7 +567,7 @@ def settle(route: str, found) -> None:
             settled_put(route, found, state)
 
 # Conditional CI reads. Every judgement is a new process, and every landing check of a head judges its reds again: on
-# 2026-11-17 (2 h to 12:58Z on cosmic-gray) this script spent 673 REST under land-judge, 402 of them a run's jobs and
+# 2026-11-17 (2 h to 12:58Z on a lead Mac) this script spent 673 REST under land-judge, 402 of them a run's jobs and
 # 133 of those the exact page read again, mostly base runs that finished long before. When the caller names a folder in
 # BASE_RED_EXCUSE_ETAGS (land-judge names its own, teamleaderleo/leo-workspace tools/land_judge/engine.py ci_etags_root), a
 # run's jobs, a run, a workflow's runs and a commit's check runs and statuses are read with the ETag of the answer kept
@@ -1443,7 +1443,7 @@ HOOK_REFUSAL = "glaeda-cmux-runner-hook: refused"
 # A step that finds its machine unfit says so in a live annotation tagged `[cmux-ci machine: KIND]` (select-ci-xcode.sh's
 # xcode-pin-missing, apt-ensure.sh's apt-provision): the host lacks what the job pins, so the red is the machine's,
 # never the PR's. cmux#62929's 'cmux-next Release compile (Xcode 26)' (run 46070277122, 2026-11-27) went to
-# aws-m4pro-7-glaeda-6, which has Xcode 26.3 and 26.6 but not the pinned 27.2; its log did not map one to one onto its
+# a cloud Mac's runner, which has Xcode 26.3 and 26.6 but not the pinned 27.2; its log did not map one to one onto its
 # steps, so it was refused own_red ("does not map one to one") and the land stopped. Read before any step mapping, only
 # on a `##[error]` line (the runner's echo of a script shows `::error::`, never `##[error]`), and refused in
 # merge_hold's setup words, which glaeda-gh reruns once per (head, run). BASE_RED_EXCUSE_MACHINE_TAG=0 turns it off.
@@ -4669,8 +4669,51 @@ def rollup_no_verdict(repo: str, rollup: dict, github) -> str | None:
         return None
 
 
+def gate_moved_needs(repo: str, sha: str, base: str | None, name: str, github) -> list[str]:
+    """The job names under run rollup NAME's needs whose gate (`if:` or `needs:`) in its workflow at head SHA differs
+    from BASE's: a need such a head skipped is skipped by the head's own, older or newer, gate, which a re-run replays.
+
+    hq#52075 and hq#52076, 2026-12-09 (run 48243374133): 'Skill documentation tests' REQUIREs 'Fleet rule lints'. Their
+    heads were 51 commits behind hq#52123, which cut that job's label gate; the old gate skipped it on a land-ci run,
+    the rollup went red with no job under it failed, and the refusal said "re-run it", which skips it again: only a
+    base merge cleared it. An ordinary path skip has the same gate on both sides and is not named here. Empty when
+    BASE is unknown or either workflow cannot be read: a read failure names no step it cannot back."""
+    if not base:
+        return []
+    contract = rollups(repo)["run"].get(name) or {}
+    workflow = contract.get("workflow")
+    if not workflow:
+        return []
+    try:
+        yaml = yaml_module()
+        at_head = _workflow(yaml, lambda file: source_text(repo, sha, f".github/workflows/{file}", github), workflow)[1]
+        at_base = _workflow(yaml, lambda file: source_text(repo, base, f".github/workflows/{file}", github), workflow)[1]
+    except Exception:  # noqa: BLE001  (an unread workflow names nothing; the re-run step stands)
+        return []
+    moved = []
+    for key, matcher in (contract.get("under") or {}).items():
+        head_job, base_job = at_head.get(key), at_base.get(key)
+        if (isinstance(head_job, dict) and isinstance(base_job, dict)
+                and (head_job.get("if"), head_job.get("needs")) != (base_job.get("if"), base_job.get("needs"))):
+            moved.extend(matcher.get("exact") or [])
+    return sorted(moved)
+
+
+def base_merge_step(verdictless: list[str], moved: list[str] | None, step: str) -> str:
+    """STEP, or, when a need holding no verdict is a skipped one whose gate moved on the base (gate_moved_needs), the
+    base merge before it: a re-run of this head's workflow skips that need again."""
+    stale = [line for line in verdictless if line.endswith(" (skipped)") and line[:-len(" (skipped)")] in (moved or ())]
+    if not stale:
+        return step
+    return (f"{', '.join(stale)} is gated differently in this head's workflow than in the base's, so this head's "
+            "workflow is behind the base and a re-run skips it again. Merge the base into the PR (`gh pr "
+            "update-branch`; a land queue's base update does the same); its next run judges it. Only if it is still "
+            f"skipped after that: {step}")
+
+
 def validate_run_rollup(name: str, children: list[dict], repo: str = HOME_REPO, rollup: dict | None = None,
-                        said: str | None = None, run_jobs: list[dict] | None = None) -> None:
+                        said: str | None = None, run_jobs: list[dict] | None = None,
+                        moved: list[str] | None = None) -> None:
     """Run rollup NAME (ci-status), red, needs a failed job under it (its needs, ROLLUPS_FILE): a red run whose only
     failed jobs are outside them did not turn it red, so its own verdict did, and nothing here can compare that.
 
@@ -4689,10 +4732,13 @@ def validate_run_rollup(name: str, children: list[dict], repo: str = HOME_REPO, 
     48195676614: 'CI fast guards' was cancelled (its 10-minute limit), ci-status failed on `fast-guards: cancelled`, a
     newer CI run passed the fast guards, so head_jobs dropped the cancelled job, CHILDREN was empty, and the refusal
     read "no failed job under its needs": the land stopped own_red on a red that a re-run clears.
+
+    MOVED is gate_moved_needs' answer: a skipped need among them is a head behind the base, whose step is the base
+    merge (base_merge_step), not a re-run that replays the skip.
     """
     if rollup is not None and refused_at_setup(rollup):
         # A runner that refused the rollup itself (a pool job hook, run 44690650796) is not "no failed job under its
-        # needs": that sent readers hunting for a missing child (claude-sr2-coord, 2026-11-20).
+        # needs": that sent readers hunting for a missing child (the coordinator, 2026-11-20).
         raise Refused(f"'{name}' was refused at setup: re-run")
     under = rollups(repo)["run"][name]["under"]
     if rollup_has_failed_need(name, children, repo):
@@ -4702,10 +4748,12 @@ def validate_run_rollup(name: str, children: list[dict], repo: str = HOME_REPO, 
     # The gate's own words first: scripts/ci/needs_verdict.py names every dependency it could not read a verdict from,
     # including a required job GitHub shows `skipped`, which head_jobs never lists as a child at all. Its caller read
     # that line (rollup_no_verdict); this decides on it.
+    verdictless = verdictless_needs(under, [*children, *(run_jobs or [])])
+    step = base_merge_step(verdictless, moved, step)
     if said is not None:
         raise Refused(f"'{name}' gave no verdict ({said[:300]}): nothing it summarizes was judged, so it is "
                       f"neither a pass nor this PR's own red; {step}")
-    if (verdictless := verdictless_needs(under, [*children, *(run_jobs or [])])):
+    if verdictless:
         raise Refused(f"'{name}' cannot be compared with the base: no job under its needs failed, and "
                       f"{', '.join(verdictless)} under them holds no verdict, which is what turned it red. This is "
                       f"not a verdict on this PR's red: {step}")
@@ -4822,10 +4870,27 @@ CHECKING_STEP = re.compile(r"\b(?:vet|tests?|build|compile|clippy|check)\b", re.
 RUNNER_OWN_STEP = re.compile(r"^(?:Set up job|Set up runner|Complete job|Complete runner|Post )")
 
 
-def format_red_hid_steps(name: str, job: dict, log: str | None = None) -> str | None:
+# A step that runs after a red is not hidden by one (2026-12-09, cmux-infra#2998 at db6b2351, run 48243548298): its
+# 'tests' job failed 'ws-check lint and ratchet sweeps' and went on (ci.yml gives every later step `if: ${{
+# !cancelled() ... }}`), and two 'Run the changed Rust crate's tests' steps were skipped by their own condition (no crate
+# changed). Those skips were read as hidden by the red, and the refusal blamed two steps that had no reason to run.
+# A skipped step whose workflow `if:` holds always(), !cancelled() or failure() would have run after the red: its
+# skip is its own condition's. Detector: cmux/tests/test_base_red_fast_gates.py StepsThatRunAfterARed.
+RUNS_AFTER_A_RED = re.compile(r"\b(?:always|failure)\(\)|!\s*cancelled\(\)")
+
+
+def runs_after_a_red(spec) -> bool:
+    """Whether workflow step SPEC (a dict, or None when unread) runs after an earlier step failed: its `if:` names
+    always(), !cancelled() or failure(). None and a step with no `if:` (success() by default) do not."""
+    return isinstance(spec, dict) and bool(RUNS_AFTER_A_RED.search(str(spec.get("if") or "")))
+
+
+def format_red_hid_steps(name: str, job: dict, log: str | None = None, specs: dict | None = None) -> str | None:
     """The refusal for a failed job whose first red step is a format or lint step that skipped a later vet, test,
     build or compile step (FORMAT_STEP, CHECKING_STEP); None for any other job. LOG, the job's log when read, adds
-    what the red step itself already compared with the merge base (merge_base_own_said)."""
+    what the red step itself already compared with the merge base (merge_base_own_said). SPECS, {step number: its
+    workflow step} (StepNames.specs) when read: a skipped step whose `if:` runs after a red (RUNS_AFTER_A_RED) was
+    skipped by its own condition, not hidden by the red."""
     if job.get("conclusion") != "failure":
         return None
     steps = [step for step in job.get("steps") or [] if not RUNNER_OWN_STEP.match(step.get("name") or "")]  # step-name: classify
@@ -4833,7 +4898,8 @@ def format_red_hid_steps(name: str, job: dict, log: str | None = None) -> str | 
     if first is None or not FORMAT_STEP.search(steps[first].get("name") or ""):  # step-name: classify
         return None
     hidden = [step.get("name") or "" for step in steps[first + 1:]  # step-name: display
-              if step.get("conclusion") == "skipped" and CHECKING_STEP.search(step.get("name") or "")]  # step-name: classify
+              if step.get("conclusion") == "skipped" and CHECKING_STEP.search(step.get("name") or "")  # step-name: classify
+              and not runs_after_a_red((specs or {}).get(step.get("number")))]
     if not hidden:
         return None
     where = f" (run {job['run_id']})" if job.get("run_id") else ""
@@ -6399,7 +6465,7 @@ def head_jobs(repo: str, sha: str, runs: list[int], checks: list[str], github, *
                 if is_aggregate(name, repo):
                     if job.get("conclusion") != "failure":
                         raise Refused(f"'{name}': the newest aggregate job is {job.get('conclusion')}, not failure")
-                    found = head_jobs(repo, sha, [job["run_id"]], [], github, ignored=ignored, seen=seen)
+                    found = head_jobs(repo, sha, [job["run_id"]], [], github, base=base, ignored=ignored, seen=seen)
                     if not found:
                         raise Refused(f"run {job['run_id']}: its aggregate check failed with no failed job to "
                                       "compare with the base")
@@ -6433,9 +6499,11 @@ def head_jobs(repo: str, sha: str, runs: list[int], checks: list[str], github, *
         for rollup in run_rollups:
             # Read here, never in the comparator: only a rollup whose needs name no failed child is judged by its
             # own `no verdict: ` line, so only then is its log read at all.
-            said = (None if rollup_has_failed_need(rollup["name"], children, repo)
-                    else rollup_no_verdict(repo, rollup, github))
-            validate_run_rollup(rollup["name"], children, repo, rollup, said, run_jobs=every_job)
+            failed_need = rollup_has_failed_need(rollup["name"], children, repo)
+            said = None if failed_need else rollup_no_verdict(repo, rollup, github)
+            validate_run_rollup(rollup["name"], children, repo, rollup, said, run_jobs=every_job,
+                                moved=None if failed_need else gate_moved_needs(repo, sha, base, rollup["name"],
+                                                                                github))
             if rollup_jobs is not None:
                 rollup_jobs.append(rollup)
     if checks:
@@ -6514,7 +6582,7 @@ def head_jobs(repo: str, sha: str, runs: list[int], checks: list[str], github, *
             if refused_at_setup(rollup):
                 raise Refused(f"'{name}' was refused at setup: re-run")
             run = rollup["run_id"]
-            found = head_jobs(repo, sha, [run], [], github, ignored=ignored, seen=seen)
+            found = head_jobs(repo, sha, [run], [], github, base=base, ignored=ignored, seen=seen)
             if not found:
                 raise Refused(f"run {run}: its aggregate check failed with no failed job to compare with the base")
             failed_need = rollup_has_failed_need(name, found, repo)
@@ -6522,7 +6590,8 @@ def head_jobs(repo: str, sha: str, runs: list[int], checks: list[str], github, *
             # The run's whole job list (a settled read, kept on this host) only when no need failed: the cancelled
             # needs head_jobs passed over are then what turned it red (validate_run_rollup's RUN_JOBS).
             validate_run_rollup(name, found, repo, rollup, said,
-                                run_jobs=None if failed_need else last_real_jobs(repo, run, github))
+                                run_jobs=None if failed_need else last_real_jobs(repo, run, github),
+                                moved=None if failed_need else gate_moved_needs(repo, sha, base, name, github))
             jobs.update((job["id"], job) for job in found)
         for guard in aggregate_jobs:
             found = head_jobs(repo, sha, [guard["run_id"]], [], github, ignored=ignored, seen=seen)
@@ -9441,7 +9510,7 @@ def web_test_verdict(repo: str, base: str, name: str, job: dict, head_log: str, 
 
 # A head shard GitHub cancelled or timed out mid-run is judged per file (test_reds.classify_web_cut_short): cmux#39676's
 # `web / react-apps-check (1)` was cancelled after 31 min (jobs 129249378930 and 129359593602) while every file it
-# failed fails on feat-cmux-next too, and every merge was refused as "no verdict" (claude-sr2-coord, 2026-11-09: "a
+# failed fails on feat-cmux-next too, and every merge was refused as "no verdict" (the coordinator, 2026-11-09: "a
 # timed-out/cancelled shard whose failing files also fail the same way on base is classified as base red, not 'no
 # verdict'"). Only a head shard (a replay's cancel leaves no charged-test verdict), only when the one step cut short is
 # its test step, and only when its log names a red file: a shard cancelled while green, in setup or in another step
@@ -10483,8 +10552,14 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                     pass
             raise Refused(own)
         if (hidden := format_red_hid_steps(name, job)) is not None:
+            try:  # the workflow's `if:`s: a step that runs after a red was skipped by its own condition (unread: as before)
+                specs = getattr(job_step_names(repo, job, github, run_reads), "specs", None)
+            except Exception:  # noqa: BLE001  unread, every skipped step is judged as before
+                specs = None
+            hidden = format_red_hid_steps(name, job, specs=specs)
+        if hidden is not None:
             try:  # its log may name the red step's own red; unread (quota, a lost log), the refusal stands without it
-                hidden = format_red_hid_steps(name, job, lost_runner_log(repo, name, job, github))
+                hidden = format_red_hid_steps(name, job, lost_runner_log(repo, name, job, github), specs)
             except Exception:  # noqa: BLE001  the refusal is the same either way; only its detail is lost
                 pass
             raise Refused(hidden)

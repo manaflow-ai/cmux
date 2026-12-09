@@ -8,10 +8,10 @@ import Testing
 /// Frames/ holds four `debug.window_snapshot` images of the journey r3-after-switch, as the P0 journey runner stored
 /// them on 2026-11-04 (cmux-ad m10 1), and a crop of one of them. In three of the frames Vision's accurate recognizer on
 /// macOS 27 finds no text at all, the same on every try (35 to 48 tries of each step on the capture minis, macOS 27.0;
-/// again on aws-m4pro-3, macOS 27.0.1),
+/// again on a cloud Mac, macOS 27.0.1),
 /// although they show the whole terminal: the journey's frame check, which wants 3 lines, failed, and the builds
 /// 15a9a010, b04b1326, 8e8f5f70 and fc51ea73 had no judgment of the journey. The fourth reads whole (23 lines).
-/// macOS 26.7 (aws-m4pro-8) reads all four whole, so without the band read these tests fail only on macOS 27: run
+/// macOS 26.7 (another cloud Mac) reads all four whole, so without the band read these tests fail only on macOS 27: run
 /// them on a macOS 27 worker (`--label macos-27`).
 @Suite(.serialized)
 struct PRMediaOCRTests {
