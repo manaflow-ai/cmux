@@ -1304,6 +1304,26 @@ class StepResultsTest(unittest.TestCase):
         return ci_steps.step_key(self.table.steps[name], self.table, files, ci_steps.head_tree(self.root), paths,
                                  self.job_env())
 
+    def test_a_path_the_step_ignores_leaves_its_key_alone(self) -> None:
+        # Replay of 216 merged heads (ci-v2 step 11): ios-kit's key moved for a SECURITY.md edit its route skips.
+        t = table('''
+            [step.s]
+            job = "linux"
+            inputs = ["pkg/**"]
+            ignore = ["pkg/*.md", "!pkg/keep.md"]
+            run = "true"
+        ''')
+        step = t.steps["s"]
+        old = [("pkg/a.swift", "100644", "1"), ("pkg/NOTE.md", "100644", "1"), ("pkg/keep.md", "100644", "1")]
+        note = [old[0], ("pkg/NOTE.md", "100644", "2"), old[2]]
+        kept = [old[0], old[1], ("pkg/keep.md", "100644", "2")]
+        key = lambda files, paths: ci_steps.step_key(step, t, files, "t", paths, {})
+        self.assertEqual(key(old, None), key(note, None))
+        self.assertEqual(key(old, ["pkg/NOTE.md"]), key(note, ["pkg/NOTE.md"]))
+        self.assertEqual(key(old, []), key(note, ["pkg/NOTE.md"]))
+        self.assertNotEqual(key(old, None), key(kept, None))
+        self.assertFalse(ci_steps.routed(step, ["pkg/NOTE.md"]))
+
     def test_reusable_excludes_event_readers_advisory_labels_and_opt_out(self) -> None:
         t = table('''
             [step.plain]

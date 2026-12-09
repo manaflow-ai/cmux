@@ -451,12 +451,19 @@ def routed(step: Step, paths: list[str] | None, pr_scope: bool = False) -> bool:
     if any(step_file(p) == step.name for p in paths):
         return True
     patterns = [glob_pattern(g) for g in step.inputs if not narrow or named_input(g)]
+    kept = ignore_filter(step)
+    return any(p.match(path) and kept(path) for path in paths for p in patterns)
+
+
+def ignore_filter(step: Step):
+    """path -> whether the step's `ignore` keeps it (a later `!glob` brings a path back): routed() and step_key()
+    both read the step's inputs through it, so a note the step ignores neither routes it nor changes its key."""
     ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(step.ignore)]
 
     def kept(path: str) -> bool:
         return next((back for back, i in ignored if i.match(path)), True)
 
-    return any(p.match(path) and kept(path) for path in paths for p in patterns)
+    return kept
 
 
 def nightly_gate_steps(table: Table, paths: list[str] | None, jobs: tuple[str, ...] | list[str] = ()) -> list[str]:
@@ -610,8 +617,9 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
     pipeline = pipeline_files(files, step.job, blocks)
     if step.inputs:
         pattern = re.compile("|".join(f"(?:{glob_pattern(g).pattern})" for g in step.inputs))
-        matched: list | str = [[path, mode, oid] for path, mode, oid in files if pattern.match(path)]
-        changed = None if paths is None else sorted(p for p in paths if pattern.match(p))
+        kept = ignore_filter(step)
+        matched: list | str = [[path, mode, oid] for path, mode, oid in files if pattern.match(path) and kept(path)]
+        changed = None if paths is None else sorted(p for p in paths if pattern.match(p) and kept(p))
     else:
         matched = tree
         changed = None if paths is None else sorted(paths)
