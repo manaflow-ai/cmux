@@ -29,6 +29,8 @@ pub struct Mirrors {
     scope: Arc<cmux_scope::Scope>,
     /// Asks GitHub how big a repository is before its first fill (`expected_fill_bytes`).
     http: Option<reqwest::Client>,
+    /// `FILL_CONCURRENCY` slots: a background fill runs only while it holds one.
+    fill_slots: Arc<tokio::sync::Semaphore>,
 }
 
 fn safe_component(s: &str) -> String {
@@ -447,6 +449,13 @@ const PARTIAL_ONLY: &str = "cmux-partial-only";
 /// One background full fill's bound; a fill cut here leaves what it already kept, and the next
 /// miss after `FILL_RETRY` starts another from there.
 const FILL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// How many mirrors fill at once on this machine. A mirror's own lock already makes one fill per
+/// repository (concurrent misses for the same repository share it); this bounds the fills across
+/// repositories. Each fill is a `git fetch` with two `remote-https` and an `index-pack`, so four
+/// repositories filling together were 15-16 processes and four concurrent pack writes on a
+/// loaded, swapping Mac, every fill 12-25 min old. A fill waiting for a slot holds nothing: a
+/// clone of its repository still goes upstream (`ensure` only try-locks).
+pub const FILL_CONCURRENCY: usize = 2;
 const FILL_RETRY: Duration = Duration::from_secs(10 * 60);
 /// How long a filled mirror's incremental fetch may hold a clone before it goes upstream.
 const SYNC_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -542,7 +551,13 @@ impl Mirrors {
             fills: Arc::new(Mutex::new(HashMap::new())),
             scope: Arc::new(cmux_scope::Scope::new("git-cache mirrors")),
             http: None,
+            fill_slots: Arc::new(tokio::sync::Semaphore::new(FILL_CONCURRENCY)),
         }
+    }
+
+    /// How many background fills run now (at most `FILL_CONCURRENCY`).
+    pub fn fills_running(&self) -> usize {
+        FILL_CONCURRENCY - self.fill_slots.available_permits()
     }
 
     /// The client a first fill asks GitHub's API for the repository's size with.
@@ -875,8 +890,22 @@ impl Mirrors {
         let keep_lock = self.keep_lock(&dir);
         let fills = self.fills.clone();
         let http = self.http.clone();
+        let slots = self.fill_slots.clone();
         self.scope.spawn_until_cancelled("fill mirror", async move {
             let mut refused = false;
+            let waited = std::time::Instant::now();
+            // The slot first, then the mirror's lock: a fill waiting for a slot keeps no lock, so
+            // the clones of its repository are never held behind other repositories' fills.
+            let Ok(_slot) = slots.acquire_owned().await else {
+                return;
+            };
+            if waited.elapsed() > Duration::from_secs(1) {
+                eprintln!(
+                    "git-cache: fill {} waited {:.1} s for one of {FILL_CONCURRENCY} fill slots",
+                    dir.display(),
+                    waited.elapsed().as_secs_f64()
+                );
+            }
             let (ok, stopped_by_floor) = {
                 let _held = lock.lock().await;
                 let (n, bytes) = clear_partial_writes_older(&dir, STALE_PARTIAL);
@@ -1195,6 +1224,55 @@ fn pack_sizes(dir: &Path) -> Vec<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn fills_across_repositories_run_at_most_fill_concurrency_at_once() {
+        // Before: every repository's fill started at once (four on a loaded Mac: 15-16 git
+        // processes). After: at most FILL_CONCURRENCY, the rest wait for a slot holding no lock.
+        let root = tempfile::tempdir().unwrap();
+        let upstream = tempfile::tempdir().unwrap();
+        let mirrors = Mirrors::new(root.path().to_owned());
+        let mut urls = Vec::new();
+        for n in 0..5 {
+            let repo = upstream.path().join(format!("r{n}.git"));
+            let ok = std::process::Command::new("git")
+                .args(["init", "-q", "--bare"])
+                .arg(&repo)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok);
+            urls.push(format!("file://{}", repo.display()));
+        }
+        // Hold every slot as running fills would, then ask for five more fills.
+        let held: Vec<_> = (0..FILL_CONCURRENCY)
+            .map(|_| mirrors.fill_slots.clone().try_acquire_owned().unwrap())
+            .collect();
+        for (n, url) in urls.iter().enumerate() {
+            mirrors.fill_later(mirrors.dir("t", &format!("o/r{n}")), url.clone(), None);
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(mirrors.fills_running(), FILL_CONCURRENCY);
+        for n in 0..5 {
+            assert!(
+                !Mirrors::filled(&mirrors.dir("t", &format!("o/r{n}"))),
+                "r{n} filled without a slot"
+            );
+        }
+        drop(held);
+        let mut peak = 0;
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while (0..5).any(|n| !Mirrors::filled(&mirrors.dir("t", &format!("o/r{n}"))))
+            && std::time::Instant::now() < deadline
+        {
+            peak = peak.max(mirrors.fills_running());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(peak <= FILL_CONCURRENCY, "peak {peak} fills at once");
+        for n in 0..5 {
+            assert!(Mirrors::filled(&mirrors.dir("t", &format!("o/r{n}"))), "r{n} never filled");
+        }
+    }
 
     #[test]
     fn dir_is_per_tenant_and_safe() {
