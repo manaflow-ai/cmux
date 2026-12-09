@@ -25,6 +25,8 @@
 .github/workflows/ci-guards.yml	workflow-guard-submodule-forward-only
 .github/workflows/ci-guards.yml	workflow-guard-tests
 .github/workflows/ci-health-report.yml	report
+.github/workflows/ci-owned-pool-rescue.yml	rescue
+.github/workflows/ci-queue-janitor.yml	sweep
 .github/workflows/ci-shed-superseded-runs.yml	shed
 .github/workflows/cloud-capture-provision.yml	provision
 .github/workflows/cloud-machine-rollout-step.yml	step
@@ -62,8 +64,10 @@
 .github/workflows/seed-swiftpm-manifests.yml	seed
 .github/workflows/stable-next-rollback.yml	rollback
 .github/workflows/stable-next-update-e2e.yml	update
+.github/workflows/stale-agent-prs.yml	stale-agent-prs
 .github/workflows/test-feed-reply-providers.yml	verify
 .github/workflows/triage-radar.yml	refresh
 .github/workflows/tui-publish-pypi.yml	publish
+.github/workflows/ui-proof-stale-sweep.yml	sweep
 .github/workflows/update-homebrew.yml	update-cask
 .github/workflows/vercel-auth-health.yml	check

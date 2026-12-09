@@ -94,7 +94,7 @@ class RetryExhausted(unittest.TestCase):
             fake.chmod(0o755)
             env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", RETRY="2", SHA=SHA, RUN_ID="7",
                        RUN_ATTEMPT="1", GITHUB_REPOSITORY="o/r")
-            subprocess.run(["bash", str(RETRY)], env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
+            subprocess.run(["bash", str(RETRY)], env=env, check=True, capture_output=True)
             called = (Path(tmp) / "called").read_text()
         self.assertIn("nightly_next_retry_exhausted.py", called)
         self.assertIn(f"--sha {SHA}", called)
@@ -115,7 +115,7 @@ class RetryExhausted(unittest.TestCase):
         fake.chmod(0o755)
         env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", RETRY="0", SHA=SHA, RUN_ID="7",
                    RUN_ATTEMPT="1", GITHUB_REPOSITORY="o/r", RETRY_BACKOFF_SECONDS=backoff)
-        return subprocess.run(["bash", str(RETRY)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        return subprocess.run(["bash", str(RETRY)], env=env, capture_output=True, text=True)
 
     def test_a_failed_dispatch_backs_off_and_tries_again(self):
         # Run 45744507889: one HTTP 500 on the dispatch ended the retry loop. Now it backs off and dispatches again,

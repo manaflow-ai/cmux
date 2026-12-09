@@ -34,24 +34,14 @@ if [ "${#missing[@]}" -gt 0 ] && [ -n "$sudo" ] && ! sudo -n true 2>/dev/null; t
   echo "::warning::ensure-swift: no sudo here, so not installing ${missing[*]}" >&2
   missing=()
 fi
-# The install goes through apt-retry.sh, not a loop of its own. This used to run a bounded `apt-get update` (80 s) three
-# times with -qq: when the Ubuntu archive stalled from a Blacksmith runner (2026-12-09 06:28-07:27Z, 5 of 9
-# mobile-core-linux runs on feat-cmux-next, e.g. cmux run 48251313906), each update hit its cap, the step spent
-# 80+5+80+10+80 = 255 s, printed no apt line, and failed "could not install libcurl4-openssl-dev". apt-retry.sh bounds
-# each call too, but moves the Ubuntu sources to the next mirror when the archive does not answer, retries a mid-sync
-# mirror, finishes a cut dpkg, and prints apt's own error. First one try on the runner's current lists with no update
-# at all (hosted images ship them; usually only the missing package itself is fetched).
 if [ "${#missing[@]}" -gt 0 ]; then
-  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  # Through scripts/ci/timeout.sh, not a bare `timeout`: macOS has none (CiScriptsCallPortableTimeout).
-  bound=(bash "$here/timeout.sh" --kill-after=10)
-  install=(-y -qq --no-install-recommends "${missing[@]}")
-  if ! "${bound[@]}" 300 $sudo env DEBIAN_FRONTEND=noninteractive \
-       apt-get install -o Acquire::Retries=3 -o Acquire::http::Timeout=30 "${install[@]}" >&2; then
-    echo "ensure-swift: ${missing[*]} not installable from the current lists; updating through apt-retry.sh" >&2
-    bash "$here/apt-retry.sh" "${install[@]}" >&2 ||
-      { echo "::error::ensure-swift: could not install ${missing[*]} (apt-retry.sh exit $?; apt's error is above)" >&2; exit 1; }
-  fi
+  bound=(bash "$(dirname "${BASH_SOURCE[0]}")/timeout.sh")
+  for try in 1 2 3; do
+    "${bound[@]}" 80 $sudo apt-get update -qq -o Acquire::Retries=3 && \
+      "${bound[@]}" 300 $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}" && break
+    [ "$try" = 3 ] && { echo "::error::ensure-swift: could not install ${missing[*]}" >&2; exit 1; }
+    sleep $((try * 5))
+  done
 fi
 
 if [ -z "$bin" ]; then

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
@@ -346,10 +346,32 @@ export function findTranscript(agent: AgentKind, home: string, cwd: string, sess
   return [];
 }
 
+/**
+ * The project folder Claude Code reads a session of `cwd` from. Claude names it from its working directory as the
+ * OS reports it, the real path: on macOS a chat started in /tmp/x runs in /private/tmp/x, so its folder is
+ * -private-tmp-x, not -tmp-x. findTranscript already looks past that spelling when the chat goes up; Bring Back
+ * wrote under the given one, so the local Claude resumed the file from before the move and never read the Cloud
+ * copy. A folder that already holds this session wins; else the real path of cwd.
+ */
+export function claudeRestoreDir(home: string, cwd: string, sessionFile?: string): string {
+  const projects = join(home, ".claude", "projects");
+  if (sessionFile && existsSync(projects)) {
+    const hit = readdirSync(projects).find((d) => existsSync(join(projects, d, sessionFile)));
+    if (hit) return join(projects, hit);
+  }
+  let real = cwd;
+  try {
+    real = realpathSync(cwd);
+  } catch {
+    // A folder that is not here yet keeps its given spelling.
+  }
+  return claudeProjectDir(home, real);
+}
+
 /** Where a transcript file belongs for a session that runs in `cwd` under `home`. */
-export function transcriptDest(agent: AgentKind, home: string, cwd: string, rel: string): string {
+export function transcriptDest(agent: AgentKind, home: string, cwd: string, rel: string, sessionFile?: string): string {
   if (isAbsolute(rel) || rel.split("/").some((p) => p === ".." || p === "")) throw new MoveError("git_failed", `bad transcript path ${rel}`);
-  return agent === "codex" ? join(home, ".codex", "sessions", rel) : join(claudeProjectDir(home, cwd), rel);
+  return agent === "codex" ? join(home, ".codex", "sessions", rel) : join(claudeRestoreDir(home, cwd, sessionFile), rel);
 }
 
 export async function uploadTranscript(io: BlobIO, files: LocalTranscriptFile[]): Promise<MoveTranscriptFile[]> {
@@ -361,8 +383,10 @@ export async function uploadTranscript(io: BlobIO, files: LocalTranscriptFile[])
 /** Write the transcript where the harness will look. A different file already there is kept as `.before-cloud-copy`. */
 export async function restoreTranscript(io: BlobIO, agent: AgentKind, home: string, cwd: string, files: MoveTranscriptFile[]): Promise<string[]> {
   const written: string[] = [];
+  // Every file of a Claude session goes in one project folder: the one its .jsonl belongs in.
+  const sessionFile = files.find((f) => f.kind === "session")?.rel;
   for (const f of files) {
-    const dest = transcriptDest(agent, home, cwd, f.rel);
+    const dest = transcriptDest(agent, home, cwd, f.rel, sessionFile);
     const tmp = `${dest}.incoming`;
     await downloadFile(io, f.blob, tmp);
     if (existsSync(dest)) {

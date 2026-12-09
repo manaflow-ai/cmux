@@ -241,6 +241,9 @@ UNWIRED: set[str] = {
     # lane = "manual" for the same rule. It checks that nightly-next-one's Release compile has its own step bound;
     # run it by hand after changing that step or the job's timeout.
     "tests/test_nightly_next_build_step_bound.py",
+    # lane = "manual" for the same rule. It runs decide's browser-import block from nightly.yml in node and
+    # checks the outputs the build and publish jobs read; run it by hand after changing that block.
+    "tests/test_nightly_next_notary_full_import.py",
     # lane = "manual" for the same rule (their tests/test-execution.toml entries say so: wiring them as
     # linux-guard reddened tooling-tests on every pull request). Run each by hand after changing what it reads:
     # .github/runners.json linux_sizes or a Blacksmith Linux runs-on (#30360);
@@ -425,41 +428,13 @@ def test_generated_manual_reasons_are_not_exemptions() -> None:
             assert registered_manual() == expected, (lane, reason)
 
 
-# cmux-infra's cmux/guards.txt links to this pinned fixture. The owner runner also copies it to the cmux root, but a
-# normal public checkout only has the fixture. Both contexts must count the same tests as wired by cmux-guards.yml.
-CMUX_INFRA_GUARDS = ROOT / "guards.txt"
-
-
-def run_by_cmux_infra() -> set[str]:
-    """The tests cmux-infra's cmux-guards.yml runs, or none where its pinned list is absent."""
-    for path in (ROOT / "tests/fixtures/ci_infra_guards.txt", CMUX_INFRA_GUARDS):
-        try:
-            lines = path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            continue
-        return {line.strip() for line in lines if line.strip() and not line.startswith("#")}
-    return set()
-
-
-def test_pin_carries_the_owner_guard_list_for_public_checks() -> None:
-    # The public pin has no root guards.txt. Its synced test must still see the owner runner's list.
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        fixture = root / "tests/fixtures/ci_infra_guards.txt"
-        fixture.parent.mkdir(parents=True)
-        fixture.write_text("# owner guards\ntests/test_guard.py\n")
-        with patch(f"{__name__}.ROOT", root), patch(f"{__name__}.CMUX_INFRA_GUARDS", root / "guards.txt"):
-            assert run_by_cmux_infra() == {"tests/test_guard.py"}
-
-
 def test_every_workflow_guard_is_run_by_a_workflow() -> None:
-    unwired = sorted(workflow_guards() - invoked_by_workflows() - run_by_cmux_infra() - UNWIRED - registered_manual())
+    unwired = sorted(workflow_guards() - invoked_by_workflows() - UNWIRED - registered_manual())
     assert not unwired, (
         "these tests read .github/workflows/ but no workflow runs them, so the "
         "invariants they assert are not enforced:\n  "
         + "\n  ".join(unwired)
-        + "\n\nList it in cmux-infra's cmux/guards.txt, add a step to ci/steps.toml or .github/workflows/ci-guards.yml, "
-        "or register it in "
+        + "\n\nAdd a step to ci/steps.toml or .github/workflows/ci-guards.yml, or register it in "
         "tests/test-execution.d/ with lane = \"manual\" and a reason (or add it to UNWIRED here) explaining why not."
     )
 
@@ -476,6 +451,8 @@ def test_allowlist_does_not_outlive_its_entries() -> None:
 
 
 if __name__ == "__main__":
-    import pytest
-
-    raise SystemExit(pytest.main([__file__]))
+    test_background_manifest_discovery_keeps_registry_lanes()
+    test_generated_manual_reasons_are_not_exemptions()
+    test_every_workflow_guard_is_run_by_a_workflow()
+    test_allowlist_does_not_outlive_its_entries()
+    print("all workflow guards are wired")

@@ -19,18 +19,6 @@ cd "$root/cmux-tui"
 # Match the cmux-tui-artifacts job environment so the extracted gate stays identical to CI.
 export CARGO_INCREMENTAL=0 CMUX_GHOSTTY_SRC="" GHOSTTY_ZIG_SOURCE=ghostty-next
 unset CMUX_ZIG ZIG
-# A small VM disk (a 67 GB loop volume held 4.9 GB at start) fills with the test binaries' debug info: job 147935090938
-# (artifacts run 48195657000) had 62 GiB free at the floor check and lost its compile to "No space left on device"
-# 14 min in (rustc-LLVM IO failure, ld Bus error), so the daemon-tests marker for that tree never came. Under
-# CMUX_DAEMON_TESTS_SLIM_BELOW_GIB (default 100) free GiB on the target's volume, build the tests with line tables
-# only, which cuts each test binary by a few times; a roomy runner keeps full debug info and its warm cache.
-# A caller's CARGO_PROFILE_DEV_DEBUG wins.
-slim_below="${CMUX_DAEMON_TESTS_SLIM_BELOW_GIB:-100}"
-free_gib=$(df -Pk "$root/cmux-tui" 2>/dev/null | awk 'NR == 2 { print int($4 / 1048576) }' || true)
-if [[ -z "${CARGO_PROFILE_DEV_DEBUG:-}" && "$slim_below" =~ ^[0-9]+$ && "$free_gib" =~ ^[0-9]+$ ]] && (( free_gib < slim_below )); then
-  export CARGO_PROFILE_DEV_DEBUG=line-tables-only
-  echo "cmux_next tests: ${free_gib} GiB free here (under ${slim_below}); building the test binaries with line tables only, not full debug info"
-fi
 # The acpmux lib test rustc alone peaked at 19.8 GiB (max RSS, `cargo test -p acpmux --no-run -j1`, run 46182122708),
 # past this job's memory.max of 14 GiB, so it was SIGKILLed at every job count (runs 46173475162, 46179078616: jobs
 # 3, 2, then 1). It is already opt-level 0. Without line tables and with 16 codegen units in place of 256 the same

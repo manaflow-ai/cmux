@@ -26,7 +26,6 @@ import fnmatch
 import hashlib
 import json
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -46,46 +45,35 @@ import job_input_fingerprint  # noqa: E402
 ARCHS = ("arm64",)
 WORKFLOW = ".github/workflows/nightly-pr-build.yml"
 
-
-def helper_profile(script: Path) -> dict[str, str]:
-    profile = re.search(r"^(?:size|release)_profile=\(([^)\n]+)\)$", script.read_text(), re.M)
-    if not profile:
-        raise ValueError(f"{script}: missing literal Cargo release profile")
-    settings = profile[1].split()
-    if any(not re.fullmatch(r"CARGO_PROFILE_RELEASE_[A-Z_]+=[a-z0-9]+", setting) for setting in settings):
-        raise ValueError(f"{script}: expected literal CARGO_PROFILE_RELEASE_* assignments")
-    return dict(setting.split("=", 1) for setting in settings)
-
-
 # Each Rust helper the Nightly bundles (scripts/ci/nightly-steps/app-build-mobile-host.sh and
 # chief-build.sh), as its build script builds it: the working directory, the cargo arguments past
-# `build --locked --release --target T`, and whether it sets a release profile.
-HELPER_RECIPES = (
+# `build --locked --release --target T`, and the release profile it sets. tests/test_nightly_pr_build.py
+# reads the build scripts and fails when one of these no longer matches them.
+HELPERS = (
     {
         "name": "cmux-rd (Screen Sharing helper)",
         "script": "scripts/cmux-next/build-screen-sharing-helper.sh",
         "dir": "cmux-tui/crates/cmux-rd-host",
         "args": ["--no-default-features", "--features", "link computer-use", "--bin", "cmux-rd"],
-        "uses_profile": True,
+        "profile": {"CARGO_PROFILE_RELEASE_LTO": "fat", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",
+                    "CARGO_PROFILE_RELEASE_DEBUG": "0"},
     },
     {
         "name": "cmux-mobile-host",
         "script": "scripts/cmux-next/build-mobile-host.sh",
         "dir": "cmux-next-ios/rust",
         "args": ["--package", "cmux-mobile-host", "--bin", "cmux-mobile-host"],
-        "uses_profile": True,
+        "profile": {"CARGO_PROFILE_RELEASE_LTO": "fat", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",
+                    "CARGO_PROFILE_RELEASE_PANIC": "abort"},
     },
     {
         "name": "optchat-chief",
         "script": "scripts/cmux-next/build-optchat-chief.sh",
         "dir": "Native/OptChat/optchat-chief",
         "args": ["--bin", "optchat-chief"],
-        "uses_profile": False,
+        "profile": {},
     },
 )
-
-HELPERS = tuple({**helper, "profile": helper_profile(ROOT / helper["script"]) if helper["uses_profile"] else {}}
-                for helper in HELPER_RECIPES)
 
 # What the helpers compile from: their trees, the cmux-tui crates they use by path, the toolchain pins
 # and this check itself. The key is these paths' object ids at the commit.
@@ -140,7 +128,7 @@ def helper_key(rev: str, root: Path = ROOT, recipe_rev: str | None = None) -> st
     ids = job_input_fingerprint.object_ids(str(root), rev, source_inputs)
     ids.update(job_input_fingerprint.object_ids(str(root), recipe,
                                                 ["scripts/ci/nightly_pr_build.py", WORKFLOW]))
-    raw = json.dumps({"job": "nightly-pr-build-helpers", "inputs": ids}, sort_keys=True)
+    raw = json.dumps({"job": "nightly-pr-build-helpers", "inputs": ids, "helpers": HELPERS}, sort_keys=True)
     return "nightly-pr-build-helpers-" + hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -157,11 +145,10 @@ def keys(rev: str, root: Path = ROOT, recipe_rev: str | None = None) -> dict[str
 
 def run_helpers(root: Path = ROOT) -> int:
     failed = []
-    for helper in HELPER_RECIPES:
+    for helper in HELPERS:
         command = ["cargo", "check", "--locked", "--release", *helper["args"]]
         print(f"::group::{helper['name']}: {' '.join(command)} (in {helper['dir']})", flush=True)
-        profile = helper_profile(root / helper["script"]) if helper["uses_profile"] else {}
-        env = {**os.environ, **profile}
+        env = {**os.environ, **helper["profile"]}
         status = subprocess.run(command, cwd=root / helper["dir"], env=env).returncode
         print("::endgroup::", flush=True)
         if status != 0:
