@@ -135,6 +135,10 @@ test("a link to MCP Servers, or to its chats switch, opens Agents with both agen
     expect(group(page.container, "claude")).not.toBeNull();
     expect(group(page.container, "codex")).not.toBeNull();
     expect(page.container.querySelector('[data-row-key="agents.mcpServers.enabled"]')).not.toBeNull();
+    const titled = [...page.container.querySelectorAll(".group-title, h2, h3")].filter(
+      (el) => el.textContent?.trim() === "MCP Servers",
+    );
+    expect(titled.length).toBe(1);
     page.unmount?.();
   }
 });
