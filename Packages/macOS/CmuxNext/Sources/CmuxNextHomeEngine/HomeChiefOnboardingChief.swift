@@ -158,7 +158,7 @@ public final class HomeChiefOnboardingChief {
         var models = [HomeChiefOnboardingEngine.Item(value: nil, title: titles.defaultModel)]
         for case .model(let item) in titles.menu.entries { models.append(.init(value: item.value, title: item.title)) }
         let modelTitle = model.map { value in models.first { $0.value == value }?.title ?? value } ?? titles.defaultModel
-        let efforts = Self.named(titles.efforts.map { HomeChiefOnboardingEngine.Item(value: $0.value, title: $0.title) })
+        let efforts = titles.namedEfforts.map { HomeChiefOnboardingEngine.Item(value: $0.value, title: $0.title) }
         let shownEffort = effort.flatMap { value in efforts.contains { $0.value == value } ? value : nil }
             ?? (harness == running ? snapshot.effective?.effort : nil)
         return HomeChiefOnboardingEngine(harnesses: harnesses, harness: harness, models: models, model: model, modelTitle: modelTitle,
@@ -187,14 +187,7 @@ public final class HomeChiefOnboardingChief {
         guard let shown else { return [] }
         let running = HomeChiefOnboardingEngine.card(for: shown.harness ?? shown.effective?.harness ?? ChiefBackend.claude.id)
         let titles = HomeChiefEngineTitles(view(of: shown, harness: harness, running: running, model: value, effort: nil, catalog: catalog))
-        return named(titles.efforts.map { HomeChiefOnboardingEngine.Item(value: $0.value, title: $0.title) }).compactMap(\.value)
-    }
-
-    /// The levels the app has a name for: one it does not know shows as its raw id ("ultra"), out of place in the
-    /// segmented row (Lucas 2026-12-08: "remove ultra from here"). Every level when it knows none.
-    static func named(_ efforts: [HomeChiefOnboardingEngine.Item]) -> [HomeChiefOnboardingEngine.Item] {
-        let named = efforts.filter { $0.title != $0.value }
-        return named.isEmpty ? efforts : named
+        return titles.namedEfforts.map(\.value)
     }
 
     /// `harness`'s models in the catalog (`_acpmux/models` `harnesses[].models`), in the catalog's top order first,

@@ -29,6 +29,7 @@ extension NewTabSparePool {
     private var parkedBusy: Bool { refills.isOpening || !services.inputDispatch.inputQuiet(for: parked.quiet) || targetLayout?.isInLayoutMotion == true || target?.inLiveResize == true }
     /// The pane the spare is parked for changed (its size, focus, selected tab; each frame of a divider drag): no layout here.
     func paneLayoutDidChange(in window: NSWindow?) {
+        onPaneLayoutChange?()
         guard let window, window === target, parking.superview != nil else { return }
         if targetIdentity != preparedFor { schedulePrepare() }
         parked.layoutChanged(moving: targetLayout?.isInLayoutMotion == true)

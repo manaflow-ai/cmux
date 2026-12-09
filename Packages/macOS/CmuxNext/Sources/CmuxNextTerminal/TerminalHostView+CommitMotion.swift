@@ -74,6 +74,26 @@ extension TerminalHostView: PaneCommitSurface {
         commitWait.report = report
         commitWait.waits += 1
     }
+
+    /// The change shows in this step, its panes placed: each terminal of this window whose frame of its new size is
+    /// drawn shows it now, with its bounds (``TerminalFramePresenter/passWithChange()``), and this one's first frame,
+    /// when it is drawn and not shown yet (``TerminalFramePresenter/showFirstFrameWithChange(_:)``: a split's new pane).
+    public func commitDidShow() {
+        guard let window else { return }
+        let presenter = TerminalFramePresenter.forWindow(window)
+        presenter.passWithChange()
+        if let current { presenter.showFirstFrameWithChange(current) }
+    }
+
+    /// A terminal that shows no frame yet and whose first one Ghostty has not drawn (a split's new pane, just made):
+    /// the change that brings its pane in waits for that frame, inside its own bound. A drawn frame is not waited
+    /// for: it shows in the change's step (``commitDidShow()``). Nothing waits for a terminal whose frames this
+    /// window's commit does not own, for a hidden one, or when no change waits for terminals (``commitReportTicks`` 0).
+    /// One ask of Ghostty, no present (``TerminalSurfaceView/awaitsFirstFrame``).
+    public var commitAwaitsFirstPicture: Bool {
+        guard Self.commitReportTicks > 0, let current else { return false }
+        return current.awaitsFirstFrame
+    }
 }
 
 /// A layout change's wait for one terminal's frame of its new size (``TerminalHostView/commitWillResize(by:ready:)``).

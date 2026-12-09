@@ -27,6 +27,51 @@ extension TerminalFramePresenter {
         (view.superview as? TerminalHostView)?.ridesCommitMotion == true
     }
 
+    /// A layout change that shows in one frame placed its panes in this step (a held snap's present:
+    /// `PaneCommitSurface.commitDidShow()`). Each terminal whose frame of its new size is drawn shows it with its
+    /// bounds now, in the step that placed its pane; every other request waits for the turn's pass, as before.
+    ///
+    /// Why not the turn's pass alone: in a film of a column's splits on a loaded Mac, read frame by frame (2026-12-08),
+    /// two splits of seven showed the new layout one refresh before their terminals' pictures of the new sizes. The
+    /// app's own record of those two counted no wait and no late frame: each terminal's frame was presented within
+    /// the refresh that placed its pane, and the main thread was busy long in both. That fits a commit that went out
+    /// between the placing step and the pass at the turn's end. What made it is not known (a commit from another
+    /// thread and a flush on the main thread both fit; neither is proven), and no build had held this change when it
+    /// was written. With the present in the placing step, the pane's new frame and the terminal's picture are set
+    /// together and nothing runs between them.
+    ///
+    /// It is ``pass()`` with these differences. It shows only what is drawn: a request whose frame is not drawn, or
+    /// whose group still waits, is left to the turn's pass and counted there. The sizes drawn ahead go after the
+    /// turn's pass, as always. A frame that lands here is not in a commit yet, so Ghostty hears of its commit only
+    /// after the turn's pass came (``pass()`` runs just before that commit): told at the next refresh, which can come
+    /// in this same turn, it could present its next frame off the main thread ahead of the bounds set here.
+    ///
+    /// One pass for the surfaces of one change: a second call without a request since does nothing. O(requests).
+    func passWithChange() {
+        guard requestedSincePass, !passesWithChange else { return }
+        passesWithChange = true
+        defer { passesWithChange = false }
+        pass()
+    }
+
+    /// A layout change placed the pane of `view` in this step, and `view` shows no frame yet (a split's new pane): its
+    /// first frame, when Ghostty has drawn it, becomes its layer's contents now, so the pane comes in with its picture
+    /// in one commit. It is what a refresh does for a watched terminal (`tick()`), in the step that places the pane
+    /// instead of at the refresh after it: the bounds already have the frame's size (they were given without a
+    /// present). The terminal is watched from here, as it is from its first size, so its commit is reported at the
+    /// refreshes after it as for any first frame (`tick()`). Nothing for a frame that is not drawn, for one drawn
+    /// ahead of its bounds, or for a terminal a request owns (the turn's pass shows it).
+    func showFirstFrameWithChange(_ view: TerminalSurfaceView) {
+        let ownership = view.frameOwnership
+        guard ownership.embedderPresents, ownership.ahead == nil, view.presentedFrame == nil, !isWaiting(view) else { return }
+        let state = view.hostFrame(present: false)
+        guard state == GHOSTTY_HOST_FRAME_READY || state == GHOSTTY_HOST_FRAME_READY_PROGRAM else { return }
+        CATransaction.lock()
+        _ = view.hostFrame(present: true)
+        CATransaction.unlock()
+        watch(view)
+    }
+
     /// Refreshes from its request that a zoom keeps a terminal's last picture for its program's repaint, at most: the
     /// count cmux#72678 had (0.3 s at 120 Hz, 0.6 s at 60 Hz). The zoom's end ends the keep sooner.
     static let repaintKeepTicks: UInt64 = 36

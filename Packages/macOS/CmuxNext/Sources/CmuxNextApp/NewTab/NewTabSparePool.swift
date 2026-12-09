@@ -49,6 +49,8 @@ final class NewTabSparePool {
     }
     /// The chat renderer recycle holds the pool empty while the old renderer exits (``holdEmpty()``).
     var held = false
+    /// Runs with every ``paneLayoutDidChange(in:)``: another page that waits at this pane's size follows it too (Settings').
+    var onPaneLayoutChange: (() -> Void)?
     let parking = PageOffscreenParking()
     /// The main window the spare parks in (the key one, or the last key one).
     private(set) weak var target: NSWindow?
