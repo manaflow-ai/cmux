@@ -3,6 +3,9 @@
 
 use super::*;
 
+#[path = "sidebar_drag_geometry_end_tests.rs"]
+mod end;
+
 fn slot(key: &str, kind: SlotKind, parent: Option<&str>, y: f64, height: f64) -> Slot {
     Slot {
         key: key.to_owned(),

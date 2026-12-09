@@ -216,39 +216,6 @@ pub struct Outline {
     pub width: f64,
 }
 
-/// A row that ends one or more groups, as a drag at that end reads it: one gap
-/// under the row means "last in the group" or "after the group".
-struct BlockEnd<'a> {
-    row: &'a Slot,
-    /// The drops that stay inside a group ending here: after the row itself,
-    /// and after each group ending here but the outermost.
-    inside: Vec<Target>,
-    /// The drop after the outermost group ending here that takes it.
-    outside: Target,
-    /// The row under the block, when a drop before it is that same place.
-    next: Option<&'a Slot>,
-}
-
-impl BlockEnd<'_> {
-    /// The y on the row's lower half, short of its bottom edge, where the row
-    /// rule answers "after the row": inside the group.
-    fn hold(&self) -> f64 {
-        (self.row.frame.max_y() - 1.0).max(self.row.frame.mid_y())
-    }
-
-    /// Whether `drop` is the place after the groups, in either of its forms.
-    fn is_outside(&self, drop: &Target) -> bool {
-        *drop == self.outside || self.next.is_some_and(|next| target(next, Zone::Before) == *drop)
-    }
-
-    /// The share of the gap under the row that is "last in the group" for a card coming down:
-    /// [`END_SPLIT`] where the gap means two places, all of it where nothing takes the drop after
-    /// the groups.
-    fn split(&self) -> f64 {
-        if self.inside.contains(&self.outside) { 1.0 } else { END_SPLIT }
-    }
-}
-
 /// The slots of one drag's base layout and its acceptance table.
 #[derive(Debug, Clone, Default)]
 pub struct Geometry {
@@ -479,15 +446,6 @@ impl Geometry {
         }
     }
 
-    /// Which of the two places at `end` the dragged rows were lifted from,
-    /// when the app named their own place ([`Self::home`]) and it is one of
-    /// them: true for a place in a group that ends there, false for the
-    /// place after the groups.
-    fn home_side(&self, end: &BlockEnd<'_>) -> Option<bool> {
-        let home = self.home.as_ref()?;
-        if end.inside.contains(home) { Some(true) } else { end.is_outside(home).then_some(false) }
-    }
-
     /// The one row of the line right under `row`, when nothing but row spacing is between them.
     fn row_under(&self, row: &Slot) -> Option<&Slot> {
         let edge = row.frame.max_y() - SAME_EDGE;
@@ -506,34 +464,6 @@ impl Geometry {
             .partition_point(|line| line.first().is_some_and(|slot| slot.frame.min_y() < edge));
         let [over] = self.lines.get(at.checked_sub(1)?)?.as_slice() else { return None };
         (row.frame.min_y() - over.frame.max_y() <= over.frame.abs_height()).then_some(over)
-    }
-
-    /// `row` as the end of the groups that end at it; none for a row that ends no group.
-    fn block_end<'a>(&'a self, row: &'a Slot) -> Option<BlockEnd<'a>> {
-        if !matches!(row.kind, SlotKind::Row | SlotKind::Group) {
-            return None;
-        }
-        let chain = self.ending_at(row);
-        let (_, inner) = chain.split_last()?;
-        if inner.is_empty() {
-            return None;
-        }
-        let outer = chain
-            .iter()
-            .rev()
-            .map(|(place, _)| place)
-            .find(|place| self.allows(place, Zone::After))?;
-        let next = self.row_under(row).filter(|next| {
-            matches!(next.kind, SlotKind::Row | SlotKind::Group)
-                && next.parent == outer.parent
-                && next.section == outer.section
-        });
-        Some(BlockEnd {
-            row,
-            inside: inner.iter().map(|(place, _)| target(place, Zone::After)).collect(),
-            outside: target(outer, Zone::After),
-            next,
-        })
     }
 
     /// Where a card at a group's end is asked, when the gap it shows is under the group's last row
@@ -559,8 +489,10 @@ impl Geometry {
     ///   point higher than resting in the gap. Coming up, the row that follows the group gives way
     ///   at its middle as every row does, so "after the group" is the half row from there to rest,
     ///   and "last in the group" the half row and the spacing above.
-    /// - Where nothing takes the drop after the groups the gap means one place, and it keeps the
-    ///   whole gap ([`BlockEnd::split`]).
+    /// - Where no group that ends there takes the drop after it, the place under the groups is
+    ///   "before the row under them" (a pinned group that ends the pinned rows: first in the list).
+    ///   Where that row takes nothing before it either, the gap means one place, and it keeps the
+    ///   whole gap ([`end::BlockEnd::split`]).
     /// - Its own place: rows lifted from this end have their gap here from the first move, so the
     ///   card rests on the boundary before it has gone anywhere, and where it rests is one of the
     ///   two places. Back there it reads that place, as a tab let go where it was picked up moves
@@ -617,7 +549,7 @@ impl Geometry {
         if stays_in {
             return Some(end.hold());
         }
-        // Out of the groups. Nothing takes the drop after them: the row rule.
+        // Out of the groups. Nothing takes the drop under them: the row rule.
         if end.inside.contains(&end.outside) {
             return None;
         }
@@ -634,9 +566,8 @@ impl Geometry {
         if !stays {
             return Some(probe);
         }
-        // The same place in the form the drag holds it.
-        let before_next = end.next.filter(|next| target(next, Zone::Before) == *current);
-        Some(before_next.map_or(max, |next| next.frame.min_y()))
+        // The same place, in the form the drag holds it where a point can read that form.
+        Some(end.outside_y(Some(current)))
     }
 
     /// Where a card that comes onto a group's end from another place is asked, when the row rule's
@@ -649,7 +580,7 @@ impl Geometry {
     /// card is still over its own place, which may be either. When the app named that place
     /// ([`Self::home_side`]) it decides here as it does there: a card from under the groups is
     /// after them while it is clear of the last row, and a card from a group's end is in the group
-    /// while it is in the gap it left, coming down or coming up.
+    /// while it is in the gap it left, coming down or coming up, whatever follows the group.
     #[allow(clippy::too_many_arguments)]
     fn entering(
         &self,
@@ -675,7 +606,7 @@ impl Geometry {
             let max = at.frame.max_y();
             let home = self.home_side(&end);
             if home == Some(false) && top >= max {
-                return Some(max);
+                return Some(end.outside_y(None));
             }
             // On the row's lower half the row rule's answer is the card's: last in the group.
             if y < max - SAME_EDGE {
@@ -696,11 +627,14 @@ impl Geometry {
         }
         let over = self.row_over(at)?;
         let end = self.block_end(over)?;
-        if end.next.is_none_or(|next| next.key != at.key) {
-            return None;
-        }
         let spacing = at.frame.min_y() - over.frame.max_y();
         let gap = over.frame.max_y() + spacing;
+        if end.next.is_none_or(|next| next.key != at.key) {
+            // What follows names no place under the groups (a pinned group right under a pinned group): a card
+            // lifted from this end is in its own place again once back in the gap it left.
+            let back = self.home_side(&end) == Some(true);
+            return (back && bottom <= gap + shift(spacing) + SAME_EDGE).then(|| end.hold());
+        }
         let Some(home) = self.home_side(&end) else {
             // A card from elsewhere. Coming up it is over what follows the group, whose own rule decides.
             if !comes_down {
@@ -1101,6 +1035,8 @@ pub fn respond(request: &Request) -> Reply {
     Reply { answers }
 }
 
+#[path = "sidebar_drag_geometry_end.rs"]
+mod end;
 #[path = "sidebar_drag_geometry_hit.rs"]
 mod hit;
 
