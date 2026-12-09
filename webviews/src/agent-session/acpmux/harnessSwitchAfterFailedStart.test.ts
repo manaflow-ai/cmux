@@ -60,6 +60,7 @@ test("a pick after a refused start draws the pick, then runs it", async () => {
     return s;
   };
   await store.switchTo("codex", "/outside", { model: "gpt-6-2-sol" }).catch(() => undefined);
+  // fixed-wait: lets the fake port deliver the store's queued replies (a macrotask), there is no event to await
   await new Promise((r) => setTimeout(r, 10));
   const failed = draw();
   expect([failed.summary?.harness, failed.switching?.phase]).toEqual(["codex", "failed"]);
@@ -71,6 +72,7 @@ test("a pick after a refused start draws the pick, then runs it", async () => {
     "starting",
   ]);
   await p.catch(() => undefined);
+  // fixed-wait: lets the fake port deliver the store's queued replies (a macrotask), there is no event to await
   await new Promise((r) => setTimeout(r, 10));
   const s = draw();
   expect(s.summary?.harness).toBe("antigravity");
