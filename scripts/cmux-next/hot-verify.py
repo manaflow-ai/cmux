@@ -1935,10 +1935,10 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
-def fetch_json(url: str) -> dict | None:
+def fetch_json(url: str, timeout: float = 60) -> dict | None:
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cmux-hot-verify"}),
-                                    timeout=60) as answer:
+                                    timeout=timeout) as answer:
             data = json.loads(answer.read())
     except (urllib.error.URLError, OSError, ValueError):
         return None
@@ -2184,12 +2184,42 @@ def tree_source_key(tree: Path, script: Path) -> str | None:
     return key
 
 
+# How long the head's published key may take to answer before the tree is hashed instead.
+HEAD_KEY_SECONDS = 3
+
+
+def head_web_key(tree: Path) -> str | None:
+    """The web source key CI published for TREE's HEAD commit (cmux-next-web-bundle-publish.yml writes
+    head/<sha>.json after it publishes a pushed commit's bundles), in one bounded fetch, when TREE is that commit
+    with no edit (clean_tree_identity) and no toolchain override; else None. web-bundle-key.py --source took 6 s
+    and 11 s for two landed feat-cmux-next commits on a Mac (2026-12-07), against the 5 s a dev build has
+    end to end (goal team-dev-build-is-swap)."""
+    if os.environ.get("CMUX_WEB_BUN_VERSION") or os.environ.get("CMUX_WEB_NODE_VERSION"):
+        return None
+    if clean_tree_identity(tree) is None:
+        return None
+    try:
+        head = git(tree, "rev-parse", "--verify", "HEAD^{commit}")
+    except (Usage, LookError, OSError, subprocess.SubprocessError):
+        return None
+    if not SHA.fullmatch(head):
+        return None
+    value = fetch_json(f"{WEB_BASE}/head/{head}.json", timeout=HEAD_KEY_SECONDS)
+    key = str((value or {}).get("key"))
+    return key if (value or {}).get("head") == head and re.fullmatch(r"[0-9a-f]{64}", key) else None
+
+
 def tree_web_key(tree: Path) -> str | None:
     """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
-    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None."""
+    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None.
+    A clean checkout of a commit CI published reads its key from head/<sha>.json instead (head_web_key): that
+    pointer is written only after the bundles are."""
     script = tree / "scripts/cmux-next/web-bundle-key.py"
     if not script.is_file():
         return None
+    published = head_web_key(tree)
+    if published:
+        return published
     key = tree_source_key(tree, script)
     if key is None:
         return None
