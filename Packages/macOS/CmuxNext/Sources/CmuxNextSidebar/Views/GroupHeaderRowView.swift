@@ -65,10 +65,10 @@ final class GroupHeaderRowView: SidebarRowView {
     /// The add button (+): a new workspace at the end of the group (cmuxterm-hq#1829,
     /// the Edge group header). Shows with the more button.
     let addButton = SidebarIconButton(plus: GroupEditorStrings.newWorkspace)
-    /// A pinned group's Unpin button (#27700): shows with the + and more, left of them, as a pinned
-    /// workspace row's does; the bar's pin is only a mark, and a click there folds the group. An
-    /// unpinned group shows none (Leo 2026-10-21: "no empty pin symbol by default"); Pin Group stays in
-    /// its menu and editor.
+    /// A pinned group's trailing Unpin button (#27700): shows with the + and more, left of them, only when the
+    /// header draws no leading pin of its own (e.g. `pinnedRowLeadsWithOwnIcon`); when the bar draws its leading
+    /// pin, that pin is its own Unpin (`SidebarPinToggle`) so there is only one Unpin button. An unpinned group
+    /// shows none (Leo 2026-10-21: "no empty pin symbol by default"); Pin Group stays in its menu and editor.
     let pinButton = SidebarIconButton.rowControl(icon: .browserToolbarUnpin, label: GroupEditorStrings.unpin)
     private var pinned = false
     var pinToggle: SidebarPinToggle? // the bar's pin as its own Unpin (`GroupHeaderRowView+PinToggle`)
@@ -299,7 +299,7 @@ final class GroupHeaderRowView: SidebarRowView {
     private var look: (style: SidebarGroupHeaderStyle, palette: GroupPalette) {
         let read = {
             // The Wallpaper palette's color too: a new desktop picture repaints the header (`DesignSettings.groupWallpaperTint`).
-            _ = (SidebarStyle.groupLineLayout, SidebarGroupGlass.tunable.value, DesignSettings.shared.groupWallpaperTint)
+            _ = (SidebarStyle.groupLineLayout, SidebarGroupGlass.tunable.value, SidebarPinnedRowLeading.tunable.value, DesignSettings.shared.groupWallpaperTint)
             return (SidebarGroupHeaderStyle.tunable.value, DesignSettings.shared.sidebarSections.groupPalette)
         }
         if let lookTracking, !lookTracking.registration.isEnded { return read() }
@@ -317,6 +317,7 @@ final class GroupHeaderRowView: SidebarRowView {
 
     override func updateLayer() {
         performWithTheme {
+            defer { pinToggle?.button.tintOverride = pin.contentTintColor }
             // The solid bar in the group's color (Lawrence 2026-10-11); hover
             // and a drop take tonal steps over it (the open editor lights its more button only).
             let tokens = themeTokens
@@ -348,7 +349,6 @@ final class GroupHeaderRowView: SidebarRowView {
             glyph.symbolInk = ink
             pin.contentTintColor = ink
             chevron.contentTintColor = ink
-            pinToggle?.button.tintOverride = ink
             moreButton.tintOverride = ink
             addButton.tintOverride = ink
             pinButton.tintOverride = ink
@@ -593,8 +593,10 @@ final class GroupHeaderRowView: SidebarRowView {
         let offersAdd = onAdd != nil
         setHoverPainted(addButton, offersAdd && showsActions, fades: fades, token: .hoverReveal)
         addButton.setAccessibilityElement(offersAdd && showsActions)
-        // A pinned group's Unpin sits left of the + (of the more when there is no +).
-        let offersUnpin = pinned && onUnpin != nil
+        // A pinned group's leading pin is its own Unpin (`SidebarPinToggle`); only a pinned header that draws no
+        // leading pin (`pinnedRowLeadsWithOwnIcon`) adds a trailing Unpin left of + / ⋮ (`SidebarTileOnePinTests`).
+        let showsPin = pinned && (!(hasIcon || leadsWithMachineMark) || !SidebarStyle.pinnedRowLeadsWithOwnIcon)
+        let offersUnpin = pinned && onUnpin != nil && !showsPin
         pinButton.frame = columns.trailingFrame(index: offersAdd ? 3 : 2, centerY: b.midY, side: control)
         setHoverPainted(pinButton, offersUnpin && showsActions, fades: fades, token: .hoverReveal)
         pinButton.setAccessibilityElement(offersUnpin && showsActions)
@@ -636,9 +638,6 @@ final class GroupHeaderRowView: SidebarRowView {
         // one text column after it, as a pinned workspace row's do (Lawrence 2026-10-28, "home and pinned are not
         // aligned"; Leo 2026-10-28, "the alignment").
         let pinSide = SidebarStyle.pinGlyphSide // Home's glyph square, as a pinned workspace row's pin (#38061)
-        // A pinned group keeps its pin, and its own icon (or a machine mark) takes the next column, as a pinned workspace
-        // row's does (`SidebarPinnedRowLeading.pinThenIcon`, #42431, #63247). The Debug `ownIcon` look draws it in the pin's place.
-        let showsPin = pinned && (!(hasIcon || leadsWithMachineMark) || !SidebarStyle.pinnedRowLeadsWithOwnIcon)
         pin.isHidden = !showsPin
         // `configure` sets the image; a density or type scale change since then moves `pinGlyphSide`.
         if showsPin, pin.image?.size.width != pinSide { pin.image = NSImage.icon(.statePinned, size: pinSide, style: .solid) }

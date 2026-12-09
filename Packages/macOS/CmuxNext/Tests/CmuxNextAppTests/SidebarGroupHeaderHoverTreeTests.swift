@@ -6,9 +6,9 @@ import Foundation
 import Testing
 
 /// HOVER COMMIT 2: a pointer crossing from one group header to the next changes paint only, as a workspace row's
-/// crossing does since #37145. A header's ⋮, + and Unpin stay in the view tree once they first showed; a hover sets
-/// their opacity only. Each `isHidden` flip changes the window's view tree, and AppKit pays for it in the frame's commit
-/// (NSWindowUpdateLayerTree / _buildLayerTree in the sweep stalls).
+/// crossing does since #37145. A header's ⋮ and + (and fallback Unpin when no leading pin draws) stay in the view
+/// tree once they first showed; a hover sets their opacity only. Each `isHidden` flip changes the window's view tree,
+/// and AppKit pays for it in the frame's commit (NSWindowUpdateLayerTree / _buildLayerTree in the sweep stalls).
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct SidebarGroupHeaderHoverTreeTests {
     /// Two pinned group headers with a + and an Unpin, one above the other, laid out in a window.
@@ -84,13 +84,14 @@ struct SidebarGroupHeaderHoverTreeTests {
             let before = Tree(root)
             cross(from: from, to: to, in: window)
             perCrossing.append(before.changes(to: Tree(root)))
-            // Not vacuous: the controls did move to the header under the pointer.
-            let pairs: [(String, NSView, NSView)] = [("⋮", to.moreButton, from.moreButton), ("+", to.addButton, from.addButton),
-                                                     ("Unpin", to.pinButton, from.pinButton)]
+            // Not vacuous: the controls did move to the header under the pointer, while the leading-pin header
+            // keeps its duplicate trailing Unpin hidden.
+            let pairs: [(String, NSView, NSView)] = [("⋮", to.moreButton, from.moreButton), ("+", to.addButton, from.addButton)]
             for (name, entered, left) in pairs {
                 #expect(shown(entered), "the hovered header shows no \(name)")
                 #expect(!shown(left), "the header the pointer left still shows its \(name)")
             }
+            #expect(!shown(to.pinButton) && !shown(from.pinButton), "a header with a leading pin showed a second Unpin")
             (from, to) = (to, from)
         }
         print("HOVER-COMMIT-2 group header tree changes per crossing: \(perCrossing)")
