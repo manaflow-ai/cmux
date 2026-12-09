@@ -176,7 +176,12 @@ fn app_origin(
 fn bridge_env(global: &GlobalArgs, exe: &Path) -> Result<Vec<(String, String)>, Value> {
     let mut env = Vec::new();
     if std::env::var_os("CMUX_CLOUD_V2_URL").is_none() {
-        let origin = app_origin(super::auth_token::app_token_in, std::thread::sleep)?;
+        // The bundle's own selection answers with no app round trip; the app's token answer is
+        // only for a cmux outside a NEXT bundle.
+        let origin = match super::cloud_environment::bundle_api_origin() {
+            Ok(origin) => origin,
+            Err(_) => app_origin(super::auth_token::app_token_in, std::thread::sleep)?,
+        };
         env.push(("CMUX_CLOUD_V2_URL".into(), cloud_v2_url(&origin)));
     }
     let token = json!([exe.to_string_lossy(), "--json", "auth", "token"]).to_string();
