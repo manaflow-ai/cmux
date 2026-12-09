@@ -995,7 +995,7 @@ public final class WorkspaceCreator {
     /// still there after a relaunch would start it a second time.
     static var draftsNotUpdated: String {
         String(localized: "mobile.workspaceCreation.task.draftsNotUpdated",
-               defaultValue: "Couldn't update this iPhone's saved drafts, so the task wasn't started. Try again.", bundle: .module)
+               defaultValue: "Couldn't update this iPhone's saved drafts, so the task wasn't started.", bundle: .module)
     }
 
     private func run(_ request: NewWorkspaceRequest, placeholder: Workspace) async {

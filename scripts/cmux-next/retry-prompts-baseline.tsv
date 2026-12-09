@@ -132,7 +132,7 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/PhoneKeys.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/HostSizePolicyModel.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacRemovalCopy.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/UserFacingError.swift	3
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceCreation.swift	2
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceCreation.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileNotifications/PushActions.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/EmailSignIn.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift	1

@@ -366,7 +366,7 @@ import Testing
             }
         }
         #expect(AgentStartCopy.trustNotRecordedFullAccess("Mac")
-                == "Mac didn't record Trust Folder for this iPhone. Trust the folder on the Mac, or turn on Full access for this iPhone in the Mac's Settings > Devices.")
+                == "Mac didn't record Trust Folder. Trust the folder on the Mac, or turn on Full access for this iPhone in the Mac's Settings > Devices.")
     }
 
     /// Review of #75803 at f0457a8a: Trust Folder the phone doesn't record for the home folder (no

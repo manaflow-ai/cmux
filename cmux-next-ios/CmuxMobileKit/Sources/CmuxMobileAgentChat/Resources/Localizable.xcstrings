@@ -3722,55 +3722,55 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ didn't record Trust Folder for this iPhone. Trust the folder on the Mac, or turn on Full access for this iPhone in the Mac's Settings > Devices."
+            "value": "%@ didn't record Trust Folder. Trust the folder on the Mac, or turn on Full access for this iPhone in the Mac's Settings > Devices."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ hat „Ordner vertrauen“ für dieses iPhone nicht gespeichert. Vertraue dem Ordner auf dem Mac oder aktiviere den Vollzugriff für dieses iPhone unter Einstellungen > Geräte auf dem Mac."
+            "value": "%@ hat „Ordner vertrauen“ nicht gespeichert. Vertraue dem Ordner auf dem Mac oder aktiviere den Vollzugriff für dieses iPhone unter Einstellungen > Geräte auf dem Mac."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ n’a pas enregistré « Faire confiance au dossier » pour cet iPhone. Faites confiance au dossier sur le Mac, ou activez l’accès complet pour cet iPhone dans Réglages > Appareils sur le Mac."
+            "value": "%@ n’a pas enregistré « Faire confiance au dossier ». Faites confiance au dossier sur le Mac, ou activez l’accès complet pour cet iPhone dans Réglages > Appareils sur le Mac."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ no registró «Confiar en la carpeta» para este iPhone. Confía en la carpeta en el Mac o activa el acceso total para este iPhone en Ajustes > Dispositivos del Mac."
+            "value": "%@ no registró «Confiar en la carpeta». Confía en la carpeta en el Mac o activa el acceso total para este iPhone en Ajustes > Dispositivos del Mac."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ はこの iPhone からの「フォルダを信頼」を記録しませんでした。Mac でフォルダを信頼するか、Mac の設定 > デバイスでこの iPhone のフルアクセスをオンにしてください。"
+            "value": "%@ は「フォルダを信頼」を記録しませんでした。Mac でフォルダを信頼するか、Mac の設定 > デバイスでこの iPhone のフルアクセスをオンにしてください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@에서 이 iPhone의 '폴더 신뢰'를 기록하지 않았습니다. Mac에서 폴더를 신뢰하거나, Mac의 설정 > 기기에서 이 iPhone의 전체 접근을 켜세요."
+            "value": "%@에서 '폴더 신뢰'를 기록하지 않았습니다. Mac에서 폴더를 신뢰하거나, Mac의 설정 > 기기에서 이 iPhone의 전체 접근을 켜세요."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 没有记录此 iPhone 的“信任文件夹”。请在 Mac 上信任该文件夹，或在 Mac 的“设置 > 设备”中为此 iPhone 打开完全访问。"
+            "value": "%@ 没有记录“信任文件夹”。请在 Mac 上信任该文件夹，或在 Mac 的“设置 > 设备”中为此 iPhone 打开完全访问。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 沒有記錄此 iPhone 的「信任資料夾」。請在 Mac 上信任該資料夾，或在 Mac 的「設定 > 裝置」中為此 iPhone 開啟完整存取。"
+            "value": "%@ 沒有記錄「信任資料夾」。請在 Mac 上信任該資料夾，或在 Mac 的「設定 > 裝置」中為此 iPhone 開啟完整存取。"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لم يسجّل %@ «الوثوق بالمجلد» من هذا الـ iPhone. ثق بالمجلد على الـ Mac، أو شغّل الوصول الكامل لهذا الـ iPhone من الإعدادات > الأجهزة على الـ Mac."
+            "value": "لم يسجّل %@ «الوثوق بالمجلد». ثق بالمجلد على الـ Mac، أو شغّل الوصول الكامل لهذا الـ iPhone من الإعدادات > الأجهزة على الـ Mac."
           }
         }
       }
