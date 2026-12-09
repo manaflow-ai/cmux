@@ -374,6 +374,22 @@ def drain_holders(busy_names: set[str],
     return out
 
 
+# DEAD_PIN: a waiting nightly-next-one pinned to a runner label that no online census runner carries never starts:
+# run 48230210811's build waited from 04:45Z on a runner label after that runner left the fleet
+# (2026-12-09), and the pick kept counting it as a claim on its Mac. Such a job holds nothing.
+def dead_pin(job: Mapping[str, Any], runners: Sequence[Mapping[str, Any]]) -> bool:
+    if job.get("status") not in WAITING or job.get("runner_name"):
+        return False
+    pinned = [str(label) for label in job.get("labels") or [] if str(label).startswith(pool.RUNNER_LABEL_PREFIX)]
+    if not pinned:
+        return False
+    live = set()
+    for runner in runners:
+        if str(runner.get("status") or "online") == "online":
+            live.update(labels_of(runner))
+    return not any(label in live for label in pinned)
+
+
 def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, Any]],
          sick: set[str] | frozenset[str] = frozenset(), pending: int = 0, *,
          warm: set[str] | frozenset[str] = frozenset()) -> tuple[str, str, str]:
@@ -396,6 +412,8 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
     for job in holders:
         if job.get("name") != ONE_JOB or job.get("status") not in (*WAITING, "in_progress"):
             continue
+        if dead_pin(job, runners):
+            continue  # DEAD_PIN: it can never start, so it holds no Mac
         host = holder_host(job, names)
         if host in claims:
             claims[host].append(job)

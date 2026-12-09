@@ -323,15 +323,27 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(len(api.paths), 4, api.paths)
         self.assertFalse(any("/runs/500/" in p or "/runs/4/" in p for p in api.paths), api.paths)
 
+    def test_a_build_pinned_to_a_runner_that_left_holds_no_mac(self):
+        """DEAD_PIN: a queued build pinned to a runner no online census runner carries never starts, so it is no
+        claim; the same build pinned to an online runner still is one."""
+        gone = one("queued", labels=(SIGNER, "glaeda-runner-signer-x-glaeda-1"))
+        self.assertTrue(pick_mod.dead_pin(gone, fleet()))
+        live = one("queued", labels=(SIGNER, "glaeda-runner-ultra1-glaeda"))
+        self.assertFalse(pick_mod.dead_pin(live, fleet()))
+        self.assertFalse(pick_mod.dead_pin(one("in_progress", runner_name="ultra1-glaeda"), fleet()))
+        self.assertFalse(pick_mod.dead_pin(one("queued"), fleet()))
+        offline = fleet(ultra1_glaeda=runner("ultra1-glaeda", status="offline"))
+        self.assertTrue(pick_mod.dead_pin(live, offline))
+
     def test_live_sibling_job_overrides_an_idle_census(self):
         """cmux#77194: a sign variant that started after the census on a sibling runner holds the Mac."""
-        runners = [runner("cmux32-glaeda"), runner("cmux32-glaeda-1"), runner("cmux15-glaeda")]
+        runners = [runner("mac32-glaeda"), runner("mac32-glaeda-1"), runner("mac15-glaeda")]
         retry = loop_run(1, event="workflow_dispatch", title="Retry nightly-next (2 of 2)")
-        variant = {"name": "sign-live-code-variant", "runner_name": "cmux32-glaeda-1"}
-        with mock.patch.object(pick_mod, "HOSTS", ("cmux32", "cmux15")):
-            for status, primary, hedge_host in (("in_progress", "cmux15", ""),
-                                                ("completed", "cmux32", "cmux15"),
-                                                ("queued", "cmux32", "cmux15")):
+        variant = {"name": "sign-live-code-variant", "runner_name": "mac32-glaeda-1"}
+        with mock.patch.object(pick_mod, "HOSTS", ("mac32", "mac15")):
+            for status, primary, hedge_host in (("in_progress", "mac15", ""),
+                                                ("completed", "mac32", "mac15"),
+                                                ("queued", "mac32", "mac15")):
                 with self.subTest(status=status):
                     api = Api([retry], {1: [dict(variant, status=status)]})
                     chosen, hedge = pick_mod.evaluate_all(env(runners), api, now=NOW)
