@@ -75,7 +75,7 @@ final class ChiefTraceFloatingPanel: NSObject, NSWindowDelegate {
         hosting = NSHostingView(rootView: root)
         hosting.translatesAutoresizingMaskIntoConstraints = false
 
-        surface = CmuxNextDesign.Glass.makeOverlayPanel(content: nil, cornerRadius: 16, interactive: true, tone: .neutral)
+        surface = CmuxNextDesign.Glass.makeOverlayPanel(content: nil, cornerRadius: 16, interactive: true, tone: .neutral) // concentric-allow: floating trace inspector NSPanel
         surface.samplesBehindWindow = true
         surface.contentView.addSubview(hosting)
         NSLayoutConstraint.activate([
