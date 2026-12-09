@@ -173,3 +173,24 @@ test("a machine woken through the API yields one sample, ready at its link", asy
     stop();
   }
 }, 30_000);
+
+test("an agent that dials in before the provider answers still leaves the provider's mark on the sample", async () => {
+  const { app, stop } = await plane(() => {});
+  try {
+    const c = app.control;
+    const { machineId, first } = await chatOn(c);
+    await c.pauseMachine(machineId);
+    // The agent dials in while the provider's resume call is still out (the fake answers 20 ms after the ask).
+    first.alive = false;
+    later(() => fakeLink(c, machineId), 5);
+    await c.resumeMachine(machineId);
+    const s = await until(() => c.resumeSamples().find((r) => r.marks.provider_resumed !== undefined));
+    expect(c.resumeSamples().length).toBe(1);
+    expect(s).toMatchObject({ machineId, threadId: null, via: "machine" });
+    expect(s.marks.linked).toBe(s.marks.ready!);
+    expect(s.marks.provider_resumed).toBeGreaterThanOrEqual(s.marks.linked!);
+    expect(s.ready_ms).toBe(s.marks.ready!);
+  } finally {
+    stop();
+  }
+}, 30_000);
