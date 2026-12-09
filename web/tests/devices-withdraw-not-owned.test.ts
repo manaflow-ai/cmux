@@ -86,6 +86,22 @@ describe("PATCH /api/devices withdrawal", () => {
     expect(withdrawals).toEqual([]);
   });
 
+  test("counts UTF-8 bytes rather than characters toward the body limit", async () => {
+    const request = new Request("https://cmux.test/api/devices", {
+      method: "PATCH",
+      headers: {
+        authorization: "Bearer access-2",
+        "x-stack-refresh-token": "refresh-2",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ deviceId: DEVICE, tag: "default", padding: "é".repeat(9_000) }),
+    });
+
+    const response = await PATCH(request);
+    expect(response.status).toBe(413);
+    expect(withdrawals).toEqual([]);
+  });
+
   test("a device the caller does not own answers success with nothing withdrawn", async () => {
     const response = await PATCH(withdrawRequest());
     expect(response.status).toBe(200);
