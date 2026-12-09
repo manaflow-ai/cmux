@@ -41,6 +41,12 @@ extension SidebarItemRowView {
                                 chip.frame.width > 0 ? chip.frame.maxX : nil, avatarView.isHidden ? nil : avatarView.frame.maxX]
         return ends.compactMap(\.self).max() ?? bandColumns(in: bounds).lead
     }
+    /// The sidebar list this item draws in (a Pinned band), if any.
+    var enclosingSidebarList: SidebarListView? {
+        var node = superview
+        while let view = node, !(view is SidebarListView) { node = view.superview }
+        return node as? SidebarListView
+    }
     /// The drawn title or caption (tests).
     var titleText: String { title.stringValue }
 }

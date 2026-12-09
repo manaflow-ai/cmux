@@ -704,8 +704,11 @@ final class GroupHeaderRowView: SidebarRowView {
         // No two icons share a box (Leo 2026-11-22: "overlapping icons"): the unread count clears while it
         // meets the chevron or a hover control, at any width.
         clearMarksMeetingIcons(keep: [chevron, moreButton, addButton, pinButton], marks: [badge], fades: false)
-        let leadingMark = ([glyph, machineMark, pin] as [NSView]).first { !$0.isHidden && $0.frame.width > 0 }
-        nameMarquee.sync(to: name, fadeStart: leadingMark?.frame.maxX ?? lead)
+        // The fade runs after the last leading mark shown (a trailing machine mark is not one).
+        let leadingMarks: [NSView] = [glyph, pin] + (leadsWithMachineMark ? [machineMark] : [])
+        let fadeStart = leadingMarks.filter { !$0.isHidden && $0.frame.width > 0 && $0.frame.maxX <= name.frame.minX }
+            .map(\.frame.maxX).max()
+        nameMarquee.sync(to: name, fadeStart: fadeStart ?? lead)
         // The members' line starts under this bar: one layer per group
         // under the rows (SidebarListView+GroupLines, cx-qno.17).
         needsDisplay = true

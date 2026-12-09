@@ -117,7 +117,10 @@ class SidebarItemRowView: NSView {
             if !isHovered { isPressed = false }
             pointerChanged()
             // A workspace tile's close and more button show on hover, and a clipped title scrolls: both in `layout()`.
-            titleMarquee.hoverChanged(isHovered && !isRenaming)
+            // Not for rows passing under a still pointer in a scroll, as a workspace row's title.
+            let list = enclosingSidebarList
+            let scrolling = list?.hoverFollowsScroll == true || list?.suppressHoverEffects == true
+            titleMarquee.hoverChanged(isHovered && !isRenaming && !scrolling)
             needsLayout = true
         }
     }
