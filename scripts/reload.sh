@@ -2014,7 +2014,7 @@ if [[ -n "${TAG_SLUG:-}" && "$BUILD_CONFIGURATION" == "Debug" && "${BENCH_HOOKS:
   # The interposable list sits at one path whose contents change (LIVE_CODE_STABLE_LIST). The path is in
   # OTHER_LDFLAGS, so a path that carried its contents' hash changed the build settings whenever the
   # CmuxNext symbols did, and Xcode made a new build description each time (16 s of "Create build
-  # description" on aws-m4pro-7, 2026-12-09, beside 95 s for a build with nothing to compile).
+  # description" on a warm fleet Mac slot, 2026-12-09, beside 95 s for a build with nothing to compile).
   LIVE_CODE_STABLE_LIST="$LIVE_CODE_DEV_DIR/interposable-current.txt"
   if [[ -z "${CMUX_LIVE_CODE_INTERPOSABLE_LIST:-}" ]]; then
     if [[ ! -s "$LIVE_CODE_STABLE_LIST" && -s "$LIVE_CODE_DEV_DIR/interposable.path" ]]; then
