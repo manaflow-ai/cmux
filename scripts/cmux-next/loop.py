@@ -818,9 +818,23 @@ def snapshot_base(p, state) -> None:
     snaps.mkdir(exist_ok=True)
     seat = p["dd"] if state.get("build") == "live" else p["dd_debug"]
     target = snaps / f"base-{seat.name}-{tip[:12]}"
-    if not target.exists():
-        run(["cp", "-c", "-R", str(seat), str(target)], check=False, timeout=600)
-        state["base_snapshot"] = str(target)
+    if target.exists() or not seat.is_dir():
+        return
+    seat_bytes = tree_bytes(seat)
+    if not seat_bytes or seat_bytes > SNAPSHOT_CAP_GB * GIB:
+        log(f"snapshot skipped for {seat}: size unknown or above {SNAPSHOT_CAP_GB:g} GiB")
+        return
+    # A base is replaceable. Retire the previous clone before placing the next one, while Busy holds the slot.
+    for old in snaps.glob(f"base-{seat.name}-*"):
+        drop(old, "superseded base snapshot", [])
+        if old.exists():
+            return
+    with tempfile.TemporaryDirectory(prefix=".base-", dir=snaps) as temp:
+        staged = Path(temp) / "snapshot"
+        result = run(["cp", "-c", "-R", str(seat), str(staged)], check=False, timeout=600)
+        if result.returncode == 0 and staged.is_dir():
+            staged.rename(target)
+            state["base_snapshot"] = str(target)
 
 
 def restore_base(p, state) -> float:
@@ -988,6 +1002,8 @@ DISK_FLOOR_GB = float(os.environ.get("LOOP_DISK_FLOOR_GB", "60"))
 CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
 CARGO_STALE_H = float(os.environ.get("LOOP_CARGO_STALE_H", "6"))
 CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
+SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
+INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
 TRY_KEEP_H = float(os.environ.get("LOOP_TRY_KEEP_H", "24"))
 SIDE_ROOT = Path.home() / "Library/Application Support/cmux-side"
 ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/disk-alarm.jsonl"
@@ -1089,9 +1105,11 @@ def trim_snapshots(p, report: list) -> None:
     """Keep the newest DerivedData base snapshot per seat; older ones are superseded."""
     snaps = p["cache"] / "snapshots"
     for seat in ("dd-live", "dd-debug"):
-        old = sorted(snaps.glob(f"base-{seat}-*"), key=lambda d: d.stat().st_mtime)[:-1]
-        for d in old:
+        copies = sorted(snaps.glob(f"base-{seat}-*"), key=lambda d: d.stat().st_mtime)
+        for d in copies[:-1]:
             drop(d, "superseded base snapshot", report)
+        if copies and tree_bytes(copies[-1]) > SNAPSHOT_CAP_GB * GIB:
+            drop(copies[-1], f"base snapshot over {SNAPSHOT_CAP_GB:g} GiB", report)
 
 
 def trim_cas(report: list) -> None:
@@ -1137,9 +1155,22 @@ def disk_alarm(free: float, report: list) -> None:
 def trim_disk(slots: list) -> dict:
     report: list = []
     for p in slots:
-        trim_snapshots(p, report)
-        if not held(p["cargo"]):
-            trim_cargo(p, report)
+        with p["lock"].open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            trim_snapshots(p, report)
+            state = load_state(p)
+            build = state.get("build")
+            if build in ("live", "debug"):
+                inactive = p["dd_debug"] if build == "live" else p["dd"]
+                if (inactive.is_dir() and
+                        inactive.stat().st_mtime < time.time() - INACTIVE_SEAT_KEEP_H * 3600 and
+                        not held(inactive)):
+                    drop(inactive, f"inactive DerivedData over {INACTIVE_SEAT_KEEP_H:g} h old", report)
+            if not held(p["cargo"]):
+                trim_cargo(p, report)
     trim_cas(report)
     trim_tries(slots, report)
     free = free_gb()
