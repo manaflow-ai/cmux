@@ -322,17 +322,6 @@
 #           simulator verdict), the screens and the recording. A simulator
 #           check that fails keeps the step green with the verdict in
 #           handoff.json, so the device app still comes back.
-#   try     (through the fleet controller until it lists try: shots try=dev, the same step)
-#           the cmux Dev iPhone app for `cmux-next-ios/scripts/try.sh`: only the
-#           unsigned device app, no simulator, no sign-in. The Demo configuration
-#           (optimized, DEBUG developer surface) with bundle dev.cmux.mobile.dev,
-#           home-screen name "cmux Dev" and this commit in Info.plist, and no dev
-#           tag: it sends no X-Cmux-Build-Space, so like the shared Demo build it
-#           pairs with the person's NIGHTLY Mac and shows their real data. Every try
-#           build has the same bundle id, so it installs over the last one and keeps
-#           its sign-in and pairing (cmuxterm-hq docs/design/ios-dev-channels.md).
-#           The artifact (evidence.zip) holds CmuxMobileApp-Dev-device-unsigned.app.zip,
-#           try.json (commit, bundle id, build seconds) and SUMMARY.md.
 #
 # Isolation: the step makes its own simulator device set under its checkout
 # (`simctl --set`), so it never lists, boots or deletes another simulator, and
@@ -441,10 +430,11 @@ if [[ "$mode" == shots && $# -eq 2 && "${2:-}" == theme-relaunch=* ]]; then
   set -- theme-relaunch "${2#theme-relaunch=}"
   mode=theme-relaunch
 fi
-# try through the shots form too (shots try=dev), until the controller lists try.
-if [[ "$mode" == shots && $# -eq 2 && "${2:-}" == try=dev ]]; then
-  set -- try
-  mode=try
+# try (also sent as `shots try=dev`) built the shared, untagged cmux Dev app for cmux-next-ios/scripts/try.sh.
+# Both are gone (2026-12-08): an iPhone dev build to hand over is the tagged hand-off, review.sh.
+if [[ "$mode" == try || ( "$mode" == shots && "${2:-}" == try=dev ) ]]; then
+  echo "cmux-next-ios-sim.sh: try mode is removed. For an iPhone dev build to hand over, run cmux-next-ios/scripts/review.sh --tag <task-slug> from the worktree" >&2
+  exit 2
 fi
 # open-live: pair-e2e (the tagged Mac app, QR pairing with no seed), then one Claude chat on that Mac
 # and RUNS launches of the phone straight into it, each timed from process start to the chat's latest
@@ -463,8 +453,8 @@ if [[ "$mode" == open-live || ( ( "$mode" == pair-e2e || "$mode" == shots ) && $
   set -- pair-e2e
   mode=pair-e2e
 fi
-case "$mode" in build|release-build|test|bench|all|pair-e2e|screen-proof|shots|clips|chief-live-perf|chief-live-perf-baseline|listperf|energy|handoff|try|theme-relaunch|ui-build) ;; *) echo "cmux-next-ios-sim.sh: MODE is build, release-build, ui-build, test, bench, all, pair-e2e, screen-proof, shots, clips, chief-live-perf, chief-live-perf-baseline, listperf, energy, handoff, try or theme-relaunch, got '$mode'" >&2; exit 2 ;; esac
-if [[ ( "$mode" == release-build || "$mode" == try ) && $# -ne 1 ]]; then
+case "$mode" in build|release-build|test|bench|all|pair-e2e|screen-proof|shots|clips|chief-live-perf|chief-live-perf-baseline|listperf|energy|handoff|theme-relaunch|ui-build) ;; *) echo "cmux-next-ios-sim.sh: MODE is build, release-build, ui-build, test, bench, all, pair-e2e, screen-proof, shots, clips, chief-live-perf, chief-live-perf-baseline, listperf, energy, handoff or theme-relaunch, got '$mode'" >&2; exit 2 ;; esac
+if [[ "$mode" == release-build && $# -ne 1 ]]; then
   echo "cmux-next-ios-sim.sh: $mode takes no further arguments" >&2; exit 2
 fi
 if [[ "$mode" == screen-proof ]]; then
@@ -494,7 +484,7 @@ if [[ "$mode" == theme-relaunch ]]; then
 fi
 # handoff's one argument: the task tag (already a slug: lowercase letters, digits, dashes).
 # With nightly=BUILD (latest or a NIGHTLY build number) it is the NIGHTLY attach instead: the untagged cmux
-# Dev app (dev.cmux.mobile.dev, the default build space a published NIGHTLY Mac is in, as try mode's) on the
+# Dev app (dev.cmux.mobile.dev, the default build space a published NIGHTLY Mac is in) on the
 # simulator, signed in from the step's session, attached to a side copy of that NIGHTLY's terminal on this
 # Mac, both screens recorded (scripts/ci/cmux_next_nightly_attach.py). Leo, 2026-11-28 (ask-ef11d55db3):
 # "can't connect to cosmic-gray (NIGHTLY) on my connected iphone". Send it with
@@ -507,8 +497,8 @@ if [[ "$mode" == handoff ]]; then
   handoff_tag="${2#tag=}"
   [[ $# -eq 3 ]] && handoff_nightly="${3#nightly=}"
   # The one tag rule of every build entry point (reload.sh, review.sh): a canonical tag (its own slug, so
-  # no two spellings share the space dev:<tag>), and none of the reserved ones: default, dev (the cmux Dev
-  # app, try mode, which shows the person's real data), demo and prod (demo-build.sh's installs).
+  # no two spellings share the space dev:<tag>), and none of the reserved ones: default, dev (the untagged cmux
+  # Dev app of the NIGHTLY attach, which shows the person's real data), demo and prod (demo-build.sh's installs).
   # shellcheck source=scripts/lib/mobile-attach.sh
   source "$(dirname "${BASH_SOURCE[0]}")/../lib/mobile-attach.sh"
   cmux_attach_validate_dev_tag "$handoff_tag" || { echo "cmux-next-ios-sim.sh: handoff tag=$handoff_tag refused" >&2; exit 2; }
@@ -973,10 +963,6 @@ cleanup() {
     note "- host fault: the disk is full (No space left on device): $enospc_line. No verdict (exit 75): run it again on a host with room" || true
     result=75
   fi
-  # try: a host that could not set up (exit 3) is no verdict on the head. cmux-next-ios-try-ahead.yml hands the
-  # verdict to the controller (report_check.go), which posts 69 as neutral and 3 as failure, and the picker
-  # (try.sh list) would then call a head that builds "failed".
-  if [[ "$mode" == try && "$result" == 3 ]]; then result=69; fi
   if [[ -n "${CMUX_IOS_CLOUD_PROOF_FILE:-}" || "${CMUX_IOS_OWNER_ACCESS_PROOF:-0}" == 1 ]]; then
     python3 -I scripts/ci/cmux_next_cloud_pair_proof.py --export-out "$out" --status "$result" || result=1
   fi
@@ -1032,12 +1018,30 @@ sim_create() {
 }
 sim_create_once() {
   local name=$1 type=$2 rt=$3 set=${4:-}
+  local err out
   if [[ -n "${CMUX_CI_SIM_CREATE:-}" && -x "${CMUX_CI_SIM_CREATE}" ]]; then
     "${CMUX_CI_SIM_CREATE}" "$name" "$type" "$rt" ${set:+"$set"}
-  elif [[ -n "$set" ]]; then
-    xcrun simctl --set "$set" create "$name" "$type" "$rt"
   else
-    xcrun simctl create "$name" "$type" "$rt"
+    # CoreSimulatorService can keep a runtime in simctl's available list after its path has gone
+    # stale ("runtime path not found"). Retry once after restarting this user's service, only when
+    # no simulator process of this user is running (moved from cmux#76813).
+    err="$(mktemp "${TMPDIR:-/tmp}/sim-create.XXXXXX")"
+    if out="$(xcrun simctl ${set:+--set "$set"} create "$name" "$type" "$rt" 2>"$err")"; then
+      cat "$err" >&2
+      rm -f "$err"
+      printf '%s\n' "$out"
+      return 0
+    fi
+    cat "$err" >&2
+    if ! grep -q "runtime path not found" "$err" || pgrep -u "$(id -u)" -x launchd_sim >/dev/null; then
+      rm -f "$err"
+      return 1
+    fi
+    rm -f "$err"
+    ( trap '' PIPE; echo "cmux-next-ios-sim: runtime path not found with no simulator running; restarting this user's CoreSimulatorService and retrying" >&2 ) || true
+    launchctl kill SIGTERM "user/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService" || true
+    sleep 2
+    xcrun simctl ${set:+--set "$set"} create "$name" "$type" "$rt"
   fi
 }
 # sim_delete_named NAME [SET]: deletes every device named exactly NAME in SET (default set without one).
@@ -1195,7 +1199,7 @@ fi
 # The simulator runtime and iPhone, chosen before anything is built: the runtime the fleet declares
 # (CMUX_CI_IOS_SIM_RUNTIME, set by the build fleet's controller), else the newest (ios_sim_runtime.py).
 # A host without the declared runtime fails here, with the runtimes it has.
-if [[ "$mode" != release-build && "$mode" != try && "$mode" != ui-build ]]; then
+if [[ "$mode" != release-build && "$mode" != ui-build ]]; then
   phone_class=()
   if [[ "$appstore" == 1 ]]; then phone_class=(--phone-class appstore-6.9); fi
   sim_choice="$(xcrun simctl list -j runtimes devicetypes |
@@ -1466,7 +1470,7 @@ if [[ "$mode" == release-build ]]; then
 fi
 build_settings+=(${family_settings[@]+"${family_settings[@]}"})
 if [[ "$mode" == handoff && -n "$handoff_nightly" ]]; then
-  # The NIGHTLY attach: the cmux Dev app (try mode's settings), no dev tag, so no build space.
+  # The NIGHTLY attach: the untagged cmux Dev app, no dev tag, so no build space.
   build_settings+=("CMUX_MOBILE_TAG=.dev" "CMUX_MOBILE_DISPLAY_NAME=cmux Dev" "CMUX_MOBILE_SOURCE_COMMIT=$(git rev-parse HEAD)")
 elif [[ "$mode" == handoff ]]; then
   # The task's own install beside every other build: its bundle id, home-screen name and commit, and
@@ -1506,7 +1510,7 @@ if [[ "$mode" == pair-e2e ]]; then
   build_settings+=("CMUX_MOBILE_DEV_TAG=.$mac_tag")
   build_settings+=("CMUX_MOBILE_TAG=.$mac_tag")
 fi
-# device_app_build: the unsigned Demo device app (try, handoff) into $dd_root/dd-device, its log in
+# device_app_build: the unsigned Demo device app (handoff) into $dd_root/dd-device, its log in
 # $work/build-device.log, with Xcode's compilation cache (2026-11-29, Leo: "speaking of. can we do faster iphone
 # builds?"). Every device build compiled every module cold: DerivedData is this step's own $work. The cache is
 # content-addressed, so a hit is the output of the same inputs, never a stale incremental state. On a fleet Mac
@@ -1549,29 +1553,6 @@ device_app_build() {
   note "- device app compilation cache: $where, ${tally:-no hits line}; xcodebuild $((SECONDS - started)) s"
   return "$status"
 }
-if [[ "$mode" == try ]]; then
-  # The cmux Dev app: device only. No CMUX_MOBILE_DEV_TAG (Demo's is empty), so no build space: the
-  # person's real data, paired with their NIGHTLY Mac. Unsigned; try.sh signs it on the Mac with the phone.
-  build_settings+=("CMUX_MOBILE_TAG=.dev" "CMUX_MOBILE_DISPLAY_NAME=cmux Dev" "CMUX_MOBILE_SOURCE_COMMIT=$(git rev-parse HEAD)")
-  set +e
-  device_app_build
-  status=$?
-  set -e
-  grep -E "error:|BUILD (SUCCEEDED|FAILED)" "$work/build-device.log" | sort -u | head -40 || true
-  cp "$work/build-device.log" "$out/build-device.log" 2>/dev/null || true
-  [[ $status -eq 0 ]] || { tail -40 "$work/build-device.log"; exit 1; }
-  device_app="$dd_root/dd-device/Build/Products/Demo-iphoneos/CmuxMobileApp.app"
-  bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$device_app/Info.plist")"
-  [[ "$bundle_id" == dev.cmux.mobile.dev ]] || { echo "error: the cmux Dev app is $bundle_id, not dev.cmux.mobile.dev" >&2; exit 1; }
-  build_s=$((SECONDS - t0))
-  note "- try build: $build_s s (FFI + xcodegen + Demo device app, unsigned), bundle $bundle_id"
-  ditto -c -k --keepParent "$device_app" "$out/CmuxMobileApp-Dev-device-unsigned.app.zip"
-  printf '{"schema": "cmux.ios-try.v1", "sha": "%s", "bundle_id": "%s", "build_seconds": %s, "host": "%s"}\n' \
-    "$(git rev-parse HEAD)" "$bundle_id" "$build_s" "$(hostname -s)" >"$out/try.json"
-  (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . -x evidence.zip)
-  cat "$summary"
-  exit 0
-fi
 build_command=(xcodebuild -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$configuration"
   -destination 'generic/platform=iOS Simulator' -derivedDataPath "$dd"
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
@@ -2096,7 +2077,7 @@ stop_profiler() {
     sleep 1
   done
   if kill -0 "$pid" 2>/dev/null; then
-    echo "cmux-next-ios-sim.sh: xctrace did not save within $limit s of SIGINT; stopping it" >&2
+    ( trap '' PIPE; echo "cmux-next-ios-sim.sh: xctrace did not save within $limit s of SIGINT; stopping it" >&2 ) || true
     kill -TERM "$pid" 2>/dev/null || true
     for ((i = 0; i < 30; i++)); do
       kill -0 "$pid" 2>/dev/null || break
@@ -3086,7 +3067,7 @@ if [[ "$mode" == energy ]]; then
         pid="$(env "${envs[@]}" xcrun simctl --set "$sims" launch --terminate-running-process "$udid" "$bundle_id" \
           -cmuxMobile.setupComplete YES -cmux-mobile-no-restore | awk -F': ' '{ print $NF }' | tr -dc '0-9')"
         if [[ -z "$pid" ]]; then
-          echo "$run: no PID from simctl launch"; energy_status=1
+          ( trap '' PIPE; echo "$run: no PID from simctl launch" ) || true; energy_status=1
           kill "$log_pid" 2>/dev/null || true; wait "$log_pid" 2>/dev/null || true
           continue
         fi
@@ -3095,7 +3076,7 @@ if [[ "$mode" == energy ]]; then
           sleep 1
         done
         if ! grep -qF -- "$ready" "$logf"; then
-          echo "$run: no '$ready' within 180 s of launch; not sampled"; energy_status=1
+          ( trap '' PIPE; echo "$run: no '$ready' within 180 s of launch; not sampled" ) || true; energy_status=1
           kill "$log_pid" 2>/dev/null || true; wait "$log_pid" 2>/dev/null || true
           simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
           continue

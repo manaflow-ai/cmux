@@ -15,7 +15,11 @@ build_helper() {
   local output="$1"
   shift
   ./scripts/build-ghostty-cli-helper.sh "${target[@]}" --output "$output" "$@" || return
-  lipo "$output" -verify_arch "${archs[@]}"
+  # One arch per -verify_arch call: on the cv2 VM images lipo is llvm-lipo, which reads a second arch as an
+  # input file, so the cmux Release job's two-arch call failed a good universal helper (cmux runs
+  # 48169577968, 48193442812). Apple lipo takes the same form (tests/test_ci_lipo_verify_arch_one_per_call.py).
+  local arch
+  for arch in "${archs[@]}"; do lipo "$output" -verify_arch "$arch" || return; done
 }
 
 if [[ "${1:-}" == "--cache-only" ]]; then
