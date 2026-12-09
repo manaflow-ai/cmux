@@ -133,6 +133,7 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
     "ACPMUX_DURESS_HOG_CGROUP",
     "ACPMUX_DURESS_HOGS_HERE",
     "ACPMUX_DURESS_CLI_KEEP_CGROUP",
+    "ACPMUX_DURESS_CLI_PREEXEC",
     // How `systemd-run --user` reaches the user's manager, for the bigchat leg's memory ceiling.
     "XDG_RUNTIME_DIR",
     "DBUS_SESSION_BUS_ADDRESS",
@@ -216,6 +217,65 @@ fn cpu_weights() -> bool {
 /// `ACPMUX_DURESS_CLI_KEEP_CGROUP=1` turns off for the arm without it.
 fn hogs_here() -> bool {
     std::env::var("ACPMUX_DURESS_HOGS_HERE").is_ok_and(|v| v == "1")
+}
+
+/// `ACPMUX_DURESS_CLI_PREEXEC=1`: the launcher, not the call, puts every call it times (the
+/// `/bin/true` floor, `--version`, the CLI's) in the daemon's cgroup between fork and exec, as a
+/// spawn helper in the daemon's slice would: the exec and the runtime's start then run at the
+/// daemon's weight too, where a call's own join comes only after them.
+fn cli_preexec() -> bool {
+    std::env::var("ACPMUX_DURESS_CLI_PREEXEC").is_ok_and(|v| v == "1")
+}
+
+/// The daemon's `cgroup.procs`, for [`cli_preexec`]'s child to write itself into.
+static PREEXEC_PROCS: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
+
+/// The cgroup the daemon recorded in its lock (third line, `daemon/lock.rs`).
+fn daemon_cgroup(home: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(home.join("daemon.lock")).ok()?;
+    text.lines().nth(2).filter(|l| l.starts_with('/')).map(str::to_owned)
+}
+
+/// A cgroup's file, trimmed (`cpu.weight`, `pids.current`).
+fn cgroup_file(cgroup: &str, file: &str) -> Option<String> {
+    std::fs::read_to_string(format!("/sys/fs/cgroup{cgroup}/{file}"))
+        .ok()
+        .map(|s| s.trim().to_owned())
+}
+
+/// This process's cgroup v2 path.
+fn bench_cgroup() -> Option<String> {
+    let text = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    text.lines().find_map(|l| l.strip_prefix("0::")).map(str::to_owned)
+}
+
+/// The CLI's join trace (`daemon_priority::JOIN_TRACE_ENV`) counted: calls that moved into the
+/// daemon's cgroup, started there already, or stayed out of it, by the kernel's after-read.
+fn join_counts(trace: &Path, daemon: Option<&str>) -> Value {
+    let text = std::fs::read_to_string(trace).unwrap_or_default();
+    let (mut moved, mut started_there, mut stayed_out, mut claimed_not_seen) =
+        (0u64, 0u64, 0u64, 0u64);
+    let mut example = String::new();
+    for line in text.lines() {
+        let f: Vec<&str> = line.split(' ').collect();
+        let [word, before, after] = f[..] else { continue };
+        let in_daemon = |c: &str| daemon.is_some_and(|d| d == c);
+        if in_daemon(before) {
+            started_there += 1;
+        } else if in_daemon(after) {
+            moved += 1;
+        } else {
+            stayed_out += 1;
+        }
+        if word == "moved" && !in_daemon(after) {
+            claimed_not_seen += 1;
+        }
+        if example.is_empty() {
+            example = line.to_owned();
+        }
+    }
+    json!({"moved": moved, "startedInDaemon": started_there, "stayedOut": stayed_out,
+           "claimedButNotSeen": claimed_not_seen, "example": example})
 }
 
 /// An agent session scope's `CPUWeight=` (`session_budget::CPU_WEIGHT`).
@@ -999,6 +1059,7 @@ impl Cli {
         if std::env::var("ACPMUX_DURESS_CLI_KEEP_CGROUP").is_ok_and(|v| v == "1") {
             cmd.env(acpmux::daemon_priority::KEEP_CGROUP_ENV, "1");
         }
+        cmd.env(acpmux::daemon_priority::JOIN_TRACE_ENV, self.scratch.join("cli-join.trace"));
         run_command(cmd)
     }
 }
@@ -1014,6 +1075,22 @@ fn run_plain(prog: &str, args: &[&str]) -> Ran {
 fn run_command(mut cmd: Command) -> Ran {
     {
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        if let Some(procs) = PREEXEC_PROCS.get() {
+            let procs = procs.clone();
+            // SAFETY: between fork and exec only open, write and close, which are async-signal
+            // safe; the path was built before the fork. A failed write leaves the call where it
+            // was, which the join trace then shows.
+            unsafe {
+                cmd.pre_exec(move || {
+                    let fd = libc::open(procs.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+                    if fd >= 0 {
+                        libc::write(fd, b"0".as_ptr().cast(), 1);
+                        libc::close(fd);
+                    }
+                    Ok(())
+                });
+            }
+        }
         let started = Instant::now();
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -1605,6 +1682,22 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
         claude: claude.clone(),
         cwd: work.clone(),
     };
+    // Where the calls run against where the daemon does: the proof a join arm needs.
+    let daemon_cg = daemon_cgroup(&home);
+    if let Some(d) = &daemon_cg {
+        stress_json_early.insert("daemonCgroup".into(), json!(d));
+        stress_json_early.insert("daemonCpuWeight".into(), json!(cgroup_file(d, "cpu.weight")));
+        if cli_preexec() {
+            let _ = PREEXEC_PROCS
+                .set(std::ffi::CString::new(format!("/sys/fs/cgroup{d}/cgroup.procs")).unwrap());
+            stress_json_early.insert("cliPreexec".into(), json!(true));
+        }
+    }
+    if let Some(b) = bench_cgroup() {
+        stress_json_early.insert("benchCpuWeight".into(), json!(cgroup_file(&b, "cpu.weight")));
+        stress_json_early.insert("benchCgroup".into(), json!(b));
+    }
+    let mut daemon_tasks: (Option<u64>, Option<u64>) = (None, None);
 
     // The live sessions, each in its own folder (so its harness is found by its cwd), and a
     // first turn each so every harness runs.
@@ -1996,6 +2089,18 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
     let wake_targets: Vec<&String> = names.iter().skip(1 + names.len() / 2).collect();
     let mut round = 0usize;
     'window: while Instant::now() < until {
+        // The daemon cgroup's task count (`pids.current`, no pid list read): a call that joins
+        // lifts it above the daemon's own threads while it runs.
+        if let Some(n) = daemon_cg
+            .as_deref()
+            .and_then(|d| cgroup_file(d, "pids.current"))
+            .and_then(|n| n.parse::<u64>().ok())
+        {
+            daemon_tasks = (
+                Some(daemon_tasks.0.map_or(n, |m| m.min(n))),
+                Some(daemon_tasks.1.map_or(n, |m| m.max(n))),
+            );
+        }
         let mut any = false;
         for &(op, via) in &pairs {
             if Instant::now() >= until {
@@ -2080,6 +2185,12 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
         }
     }
     let _ = poller.join();
+    stress_json.insert(
+        "cliCgroup".into(),
+        join_counts(&scratch.join("cli-join.trace"), daemon_cg.as_deref()),
+    );
+    stress_json
+        .insert("daemonPidsCurrent".into(), json!({"min": daemon_tasks.0, "max": daemon_tasks.1}));
     if stress.rfd0050 {
         stress_json.insert(
             "cpuBusyPct".into(),

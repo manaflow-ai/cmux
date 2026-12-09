@@ -181,10 +181,29 @@ pub fn join_target(
 /// (Linux; best effort: a cgroup the user cannot write, or no daemon, leaves it where it is).
 /// Returns whether it moved.
 pub fn cli_join_daemon() -> bool {
-    if !crate::qos::enabled() || std::env::var_os(KEEP_CGROUP_ENV).is_some_and(|v| v == "1") {
-        return false;
+    let before = std::env::var_os(JOIN_TRACE_ENV).map(|_| own_cgroup());
+    let moved = crate::qos::enabled()
+        && !std::env::var_os(KEEP_CGROUP_ENV).is_some_and(|v| v == "1")
+        && imp::join_daemon();
+    if let (Some(before), Some(trace)) = (before, std::env::var_os(JOIN_TRACE_ENV)) {
+        // The kernel's own answer after the write, not ours: `/proc/self/cgroup` again.
+        let line = join_trace_line(moved, before.as_deref(), own_cgroup().as_deref());
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(trace) {
+            let _ = std::io::Write::write_all(&mut f, line.as_bytes());
+        }
     }
-    imp::join_daemon()
+    moved
+}
+
+/// Set to a file, each one-shot CLI call appends one [`join_trace_line`] to it: the proof a
+/// bench reads that a call did (or did not) leave the cgroup it started in.
+pub const JOIN_TRACE_ENV: &str = "ACPMUX_CLI_JOIN_TRACE";
+
+/// `moved|stayed BEFORE AFTER\n`, the cgroups read from `/proc/self/cgroup` around the join
+/// (`-` where there is none).
+pub fn join_trace_line(moved: bool, before: Option<&str>, after: Option<&str>) -> String {
+    let word = if moved { "moved" } else { "stayed" };
+    format!("{word} {} {}\n", before.unwrap_or("-"), after.unwrap_or("-"))
 }
 
 /// This process's cgroup v2 path (Linux; None elsewhere), which the daemon records in its lock.

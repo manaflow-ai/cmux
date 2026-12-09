@@ -229,6 +229,11 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     let daemon = crate::daemon_priority::is_daemon_run(&args);
     let word_rule = runtime_workers(&args);
     let parsed = parse(args, invocation);
+    // A one-shot call is scheduled as the daemon is, not as the agent that called it
+    // (`daemon_priority.rs`): before the runtime starts, so its threads start there too.
+    if parsed.cli.command.as_ref().and_then(one_shot_kind).is_some() {
+        crate::daemon_priority::cli_join_daemon();
+    }
     runtime_with(daemon, workers_for(word_rule, parsed.cli.command.as_ref()))?
         .block_on(async_main(parsed))
 }
@@ -468,8 +473,6 @@ async fn async_main(parsed: Parsed) -> Result<()> {
     // A one-shot call never waits unbounded on a daemon that does not answer (`client_deadline.rs`).
     if let Some(kind) = command.as_ref().and_then(one_shot_kind) {
         crate::client_deadline::arm(kind);
-        // Scheduled as the daemon is, not as the agent that called it (`daemon_priority.rs`).
-        crate::daemon_priority::cli_join_daemon();
     }
     match command {
         Some(Command::Gh { args }) => crate::cli::gh_shim::run(args).await,
