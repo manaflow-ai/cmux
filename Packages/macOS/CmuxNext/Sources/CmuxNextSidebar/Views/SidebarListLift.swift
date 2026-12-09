@@ -39,7 +39,31 @@ import AppKit
     /// The members' lines of the open groups among `rows` (list coordinates).
     static func lines(_ list: SidebarListView, _ rows: [SidebarRow], frame: ((SidebarRow) -> CGRect)? = nil) -> [SidebarGroupLine] {
         // The list's own look (`styled`): `sidebar.showColors` off, no group color on the lifted card either.
-        list.styled(SidebarGroupLine.lines(rows, colors: list.lineColors, style: list.model.groupHeaderDetails.background) { frame?($0) ?? list.frame(for: $0) })
+        list.styled(SidebarGroupLine.lines(lineRows(rows), colors: list.lineColors, style: list.model.groupHeaderDetails.background) { frame?($0) ?? list.frame(for: $0) })
+    }
+
+    /// The rows of `rows` (a lifted block, top to bottom) that decide its lines. A block that is one group's header
+    /// over that group's own rows (no subgroup's header, no row that stands for a group) has one line, and the rule
+    /// reads four rows for it: the header, the row under it, the group's last member and its last row of any kind
+    /// (`SidebarGroupLine.lines`). Given every row, the rule did its work for each of them (two tables written a
+    /// member), at the lift for the card's frame and again for its line. Any other block: all its rows.
+    static func lineRows(_ rows: [SidebarRow]) -> [SidebarRow] {
+        guard rows.count > 4, case let .group(id) = rows[0].key else { return rows }
+        let nests = rows.dropFirst().contains { row in
+            if case .group = row.key { return true }
+            return row.standsForGroup
+        }
+        guard !nests else { return rows }
+        let isMember = { (row: SidebarRow) -> Bool in
+            switch row.key {
+            case .workspace, .item, .emptyGroup: return row.group == id
+            default: return false
+            }
+        }
+        // The header's own `group` is its group too: a block with no other row of the group keeps the header.
+        let lastAny = rows.lastIndex { $0.group == id } ?? 0
+        let lastMember = rows.lastIndex(where: isMember) ?? 0
+        return Set([0, 1, lastMember, lastAny]).sorted().map { rows[$0] }
     }
 
     /// The lifted card's content: one live row view, or for several rows (a
@@ -63,19 +87,21 @@ import AppKit
         }
         for (view, over) in lineViews where !over { container.addSubview(view) }
         for (view, over) in lineViews where over { container.addSubview(view) }
-        // A row is drawn when it can first be seen (`SidebarLiftBlockView`): the cut card's rows, and the rows the
-        // list's window shows of the whole group now, while the card shrinks to its cut. Those shown now, at the
-        // lift, ride on the list's own views of them (`ownView`): the lift makes no row view.
-        container.setRows(rows.map { row in
-            SidebarLiftBlockView.Row(frame: list.frame(for: row).offsetBy(dx: -block.minX, dy: -block.minY)) { [weak list, weak container] lifting in
-                guard let list else { return nil }
-                if lifting, let own = ownView(list, row) {
-                    container?.owed.append(row.key)
-                    return own
-                }
-                return rowView(list, row)
+        // A row is drawn when it can first be seen (`SidebarLiftBlockView`): the cut card's rows now, the others when
+        // the card grows back to the whole group at its landing. The rows the list's window shows of the group now
+        // go on the card too, for that landing: they ride on the list's own views of them (`ownView`), so the lift
+        // makes no row view and the landing finds them. A row's frame is read when the row is shown.
+        container.setRows(.init(count: rows.count, frame: { [weak list] place in
+            list?.frame(for: rows[place]).offsetBy(dx: -block.minX, dy: -block.minY) ?? .zero
+        }, view: { [weak list, weak container] place, lifting in
+            guard let list else { return nil }
+            let row = rows[place]
+            if lifting, let own = ownView(list, row) {
+                container?.owed.append(row.key)
+                return own
             }
-        }, under: lineViews.first { $0.1 }?.0)
+            return rowView(list, row)
+        }), under: lineViews.first { $0.1 }?.0)
         container.show(first: cardRows)
         showRows(list, of: container, at: block.origin)
         container.lifting = false
@@ -91,8 +117,11 @@ import AppKit
     static func showRows(_ list: SidebarListView, of block: SidebarLiftBlockView, at origin: NSPoint) {
         guard block.hasWaitingRows else { return }
         let visible = list.visibleRect
-        guard !visible.isEmpty else { return block.showAll() }
-        block.show(visible.insetBy(dx: 0, dy: -reach).offsetBy(dx: -origin.x, dy: -origin.y))
+        // One pass: the block reads its rows' frames as it shows them, the row geometry once for all of them.
+        let shown = visible.insetBy(dx: 0, dy: -reach).offsetBy(dx: -origin.x, dy: -origin.y)
+        list.withRowGeometry {
+            if visible.isEmpty { block.showAll() } else { block.show(shown) }
+        }
     }
 
     /// How far past the list's window a lifted block's rows are drawn: the card moves and the list scrolls a little

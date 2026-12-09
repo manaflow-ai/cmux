@@ -9,10 +9,10 @@ import AppKit
 // (u9772): it never drops into another group.
 extension SidebarListViewComponents {
     /// Freezes the drag of a lifted group (`lifted`: its rows, `card`: the lifted card's frame) and cuts the card
-    /// to its header and three rows on the move spring. Call with the drag set and its acceptance table taken.
+    /// to its header and three rows, at once (`DragLiftView.cap`). Call with the drag set and its acceptance table taken.
     func beginGroupDrag(_ drag: Drag, lifted rows: [SidebarRow], card: NSRect) {
         let first = rows.first?.y ?? card.minY, last = rows.last?.maxY ?? card.maxY
-        let cut = SidebarGroupDragPlan.cardHeight(rows: rows.map { $0.y...$0.maxY }, top: first, full: last - first)
+        let cut = SidebarGroupDragPlan.cardHeight(rows: rows.lazy.map { $0.y...$0.maxY }, top: first, full: last - first)
         // The spacing the list keeps around the group, as it is drawn at lift: to the shown row right under it and
         // from the one right above it. The rows are in y order, so both are found next to the lifted rows.
         var (trail, lead) = (displayed.rowSpacing, displayed.rowSpacing)
@@ -29,7 +29,7 @@ extension SidebarListViewComponents {
         drag.group = groupDrag(drag, groupTop: first, card: cut, lead: lead, trail: trail, carried: carried)
         if cut < last - first - 0.5 { drag.lift.cap(to: card.height - (last - first - cut), fade: min(SidebarGroupDragPlan.fade, cut / 3)) }
         // The rows whose own views ride on the card get new ones, a frame at a time (`SidebarListView+LiftRows`).
-        refillLiftRows(drag)
+        fillDragRows(drag)
     }
 
     /// A pointer move of a held group drag: the slot under the card's centre; the rows move only when it changes.

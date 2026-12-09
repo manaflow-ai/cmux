@@ -175,19 +175,14 @@ import AppKit
         return !forward
     }
 
-    /// Space on a focused header: what a click on its bar does (an empty
-    /// saved group reopens, any other group folds or opens).
+    /// Space on a focused header: what a click on its bar does (the group
+    /// folds or opens, an empty pinned one too).
     private func space() -> Bool {
         if let key = list.focusedFold { return SidebarFoldAction(list: list).toggle(key) }
         // Only a header the keyboard focused (ring shown): a click focuses
         // without a ring and already toggled.
         guard let id = list.focusedGroup, list.showsFocusRing else { return false }
-        if let group = model.group(id), group.isPinned, group.workspaces.isEmpty, group.items.isEmpty {
-            model.send(.openGroup(id))
-            list.reload(animated: true)
-        } else {
-            toggle(id)
-        }
+        toggle(id)
         return true
     }
 
