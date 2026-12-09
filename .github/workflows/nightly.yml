@@ -8560,22 +8560,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
-          PR_MEDIA_PRIVATE_TERMS: ${{ secrets.PR_MEDIA_PRIVATE_TERMS }}
         run: |
           # Only skip publication after reading the signed notes and a complete clip listing.
           # If the quick lookup fails, the existing publisher can retry discovery.
           set -euo pipefail
-          python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" --notes "notes/$NIGHTLY_BUILD.json" \
-            --out "$RUNNER_TEMP/reel" --dry-run > /dev/null
-          python3 - "$RUNNER_TEMP/reel/reel.json" <<'PY'
+          counts=$(python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" \
+            --notes "notes/$NIGHTLY_BUILD.json" --clip-count)
+          python3 - "$counts" <<'PY'
           import json
           import os
           import sys
 
-          with open(sys.argv[1], encoding="utf-8") as report:
-              prs = json.load(report)["prs"]
-          count = sum(pr["clip"] != "no clip" for pr in prs)
-          line = f"{len(prs)} pull requests, {count} with clips"
+          report = json.loads(sys.argv[1])
+          count = report["with_clips"]
+          line = f"{report['pull_requests']} pull requests, {count} with clips"
           print(line)
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               print(f"found={str(bool(count)).lower()}", file=output)
