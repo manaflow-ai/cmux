@@ -140,7 +140,7 @@ class SharedDeadline(unittest.TestCase):
         env = dict(os.environ, JOB_END_EPOCH=str(int(time.time()) + 200), RUNNER_TEMP="/nonexistent")
         env.pop("GH_HTTP_DEADLINE_AT", None)
         run = lambda want: subprocess.run(["bash", "-c", f'source scripts/ci/job_deadline.sh; job_deadline_fits {want} "gh api z"'],
-                                          cwd=ROOT, env=env, capture_output=True, text=True)
+                                          cwd=ROOT, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(run(10).returncode, 0)
         bad = run(500)
         self.assertEqual(bad.returncode, 1)

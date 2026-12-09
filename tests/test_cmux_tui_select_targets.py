@@ -14,6 +14,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent)); import fork_pool; fork_pool.install()  # noqa: E402,E702  (RFD 0272: reads the fork pool pick as its GitHub-hosted label)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/cmux_tui_select_targets.py"
@@ -27,10 +28,21 @@ LINUX_RUNNER_EXPR = (
     "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && "
     "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}"
 )
-LINUX_FAT_RUNNER_EXPR = (
+LINUX_FAT_RUNNER_BEFORE = (
     "${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || "
     "inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && "
     "(inputs.linux_fat_runner != '' && inputs.linux_fat_runner || vars.CMUX_TUI_FAT_RUNNER || 'cmux-owned-build-x64') || '' }}"
+)
+# 2026-12-08: our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN
+# DEDICATED SERVERS EVERY TIME"). The pool writer's linux_32 choice comes before the hand-set variable: the owned
+# build label while it names our fleet, else its overflow. linux_runners() never read the variable or the pools, so
+# it keeps the owned default. LINUX_FAT_RUNNER_BEFORE goes once cmux's workflow carries this one.
+LINUX_FAT_RUNNER_EXPR = (
+    "${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || "
+    "inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && "
+    "(inputs.linux_fat_runner != '' && inputs.linux_fat_runner"
+    " || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64'"
+    " || fromJSON(vars.RUNNER_POOLS).linux_32 || vars.CMUX_TUI_FAT_RUNNER || 'cmux-owned-build-x64') || '' }}"
 )
 INPUT_ENV = {
     "target_set": "TARGET_SET", "package_npm": "PACKAGE_NPM", "package_pypi": "PACKAGE_PYPI",
@@ -64,7 +76,8 @@ class SelectTargets(unittest.TestCase):
     def test_linux_runners_match_plan_builds_expressions(self):
         text = BUILD.read_text()
         self.assertIn(f"          LINUX_RUNNER: {LINUX_RUNNER_EXPR}\n", text)
-        self.assertIn(f"          LINUX_FAT_RUNNER: {LINUX_FAT_RUNNER_EXPR}\n", text)
+        self.assertTrue(any(f"          LINUX_FAT_RUNNER: {expr}\n" in text
+                            for expr in (LINUX_FAT_RUNNER_EXPR, LINUX_FAT_RUNNER_BEFORE)), "LINUX_FAT_RUNNER changed")
         for owner in ("manaflow-ai", "someone"):
             for event, fork in (("push", "false"), ("pull_request", "false"), ("pull_request", "true")):
                 for ref in ("refs/heads/feat-cmux-next", "refs/heads/other"):
@@ -101,7 +114,7 @@ class SelectTargets(unittest.TestCase):
         with self.assertRaises(SystemExit):
             sel.plan({**CHANNEL_ENV, "PACKAGE_NPM": "true"})
         out = subprocess.run([sys.executable, "-I", str(SCRIPT)], env={**CHANNEL_ENV, "ARTIFACT_PREFIX": ""},
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(out.returncode, 1)
         self.assertIn("lto=thin needs", out.stderr)
 
