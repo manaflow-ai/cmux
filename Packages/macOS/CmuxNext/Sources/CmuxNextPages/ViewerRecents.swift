@@ -15,7 +15,7 @@ package import Foundation
 /// touching a protected folder.
 @MainActor
 package final class ViewerRecents {
-    package enum Kind: String, CaseIterable, Codable, Sendable {
+    package nonisolated enum Kind: String, CaseIterable, Codable, Sendable {
         /// Folders the diff viewer opened: read from the diff host's own
         /// store (`DiffRecents`), never recorded here.
         case diff
@@ -29,7 +29,7 @@ package final class ViewerRecents {
         package var isFolder: Bool { self == .diff || self == .folder }
     }
 
-    package struct Entry: Codable, Equatable, Sendable {
+    package nonisolated struct Entry: Codable, Equatable, Sendable {
         package var path: String
         /// Milliseconds since the epoch.
         package var openedAt: Double

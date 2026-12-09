@@ -18,37 +18,4 @@ public struct BrowserPaintHoldSupport {
         if let mock = chrome.tab as? MockBrowserTab, mock.isContentHidden { return false }
         return true
     }
-
-    /// Keeps an outgoing Chromium browser tab visible (unfocused, so `pendingFocus` cannot
-    /// steal focus back) while an enclosing `PanePaintHold` keeps its chrome on screen.
-    public static func keepVisibleDuringHold(
-        tab: any BrowserTab,
-        kept: NSView,
-        afterHold: (NSView, @escaping () -> Void) -> Bool,
-        isStillShown: @escaping @MainActor () -> Bool
-    ) {
-        tab.setFocused(false)
-        tab.setContentVisible(true)
-        _ = afterHold(kept) { @MainActor [weak tab] in
-            if !isStillShown() {
-                tab?.setContentVisible(false)
-            }
-        }
-    }
-
-    /// Keeps an outgoing Chromium browser tab visible (unfocused) while it remains displayed
-    /// waiting for a cold pending browser replacement, hiding it once the pending hold drains.
-    public static func keepVisibleDuringPendingBrowser(
-        tab: any BrowserTab,
-        deferHide: (@escaping () -> Void) -> Void,
-        isStillShown: @escaping @MainActor () -> Bool
-    ) {
-        tab.setFocused(false)
-        tab.setContentVisible(true)
-        deferHide { @MainActor [weak tab] in
-            if !isStillShown() {
-                tab?.setContentVisible(false)
-            }
-        }
-    }
 }

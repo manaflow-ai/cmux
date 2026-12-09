@@ -125,14 +125,12 @@ public final class PaneHoldReleaseQueue {
         keptOutgoing: Bool,
         key: String?,
         shownBefore: String?,
-        keepBrowserVisible: () -> Void,
         drainPending: (String) -> Void
     ) {
         if !keptOutgoing, let heldKey = heldOutgoingKeyForPendingBrowser {
             heldOutgoingKeyForPendingBrowser = nil
-            if heldKey != key { drainPending(heldKey) }
+            if heldKey != key { drainPending(heldKey) } else { clearPending(for: heldKey) }
         }
-        keepBrowserVisible()
         if let shownBefore, shownBefore != key, shownBefore != heldOutgoingKeyForPendingBrowser {
             drainPending(shownBefore)
         }
@@ -165,9 +163,10 @@ public final class PaneHoldReleaseQueue {
             return
         }
         whenApplied { [weak self] in
-            guard let self, self.awaitingDaemonPaneClose else { return }
-            self.awaitingDaemonPaneClose = false
-            showSelected()
+            if let self, self.awaitingDaemonPaneClose {
+                self.awaitingDaemonPaneClose = false
+                showSelected()
+            }
             for key in releasable { release(key) }
         }
     }
@@ -199,7 +198,7 @@ extension PanePaintHold {
         release = nil; ended = nil
         let deferred = drainDeferred ? afterEnd : []
         afterEnd = []
-        releasePlace(); cancelUnseen()
+        releasePlace(); showUnseen()
         #if DEBUG || CMUX_BENCH_HOOKS
         journalEnd("cancel", incoming: incoming)
         #endif

@@ -33,31 +33,43 @@ extension PaneController {
         guard let close, let workspace else { return }
         completeDeferredPaneClose(close, failed: failed, for: self, in: workspace)
     }
-    func holdsRelease(of key: String, _ release: @escaping @MainActor () -> Void) -> Bool { PaneHoldReleaseBridge.holdsRelease(of: key, in: self, release) }
+    func holdsRelease(of key: String, _ release: @escaping @MainActor () -> Void) -> Bool { paneHoldsRelease(of: key, in: self, release) }
 }
 
 @MainActor
-enum PaneHoldReleaseBridge {
-    static func holdsRelease(of key: String, in pane: PaneController, _ release: @escaping @MainActor () -> Void) -> Bool {
-        pane.holdReleases.holdsRelease(of: key, paintHold: pane.view.paintHold, displayedContent: pane.view.content, currentTabKey: pane.currentTabKey, selectedTabKey: pane.stripModel.selectedID?.rawValue, afterClosing: { pane.workspace?.layoutView.afterClosing(pane.layoutPaneID, id: key, release) == true }, isHeldByPaintHold: { isHeldByPaintHold(key: key, kept: $0, in: pane) }, release)
+func paneHoldsRelease(of key: String, in pane: PaneController, _ release: @escaping @MainActor () -> Void) -> Bool {
+    pane.holdReleases.holdsRelease(of: key, paintHold: pane.view.paintHold, displayedContent: pane.view.content, currentTabKey: pane.currentTabKey, selectedTabKey: pane.stripModel.selectedID?.rawValue, afterClosing: { pane.workspace?.layoutView.afterClosing(pane.layoutPaneID, id: key, release) == true }, isHeldByPaintHold: { paneIsHeldByPaintHold(key: key, kept: $0, in: pane) }, release)
+}
+
+@MainActor
+private func paneIsHeldByPaintHold(key: String, kept: NSView, in pane: PaneController) -> Bool {
+    (kept === pane.view.browserChrome.chrome && pane.services.cache.browsers[key].map { pane.view.browserChrome.chrome?.shows($0.state) == true } == true) || pane.existingContent(for: key)?.view === kept || pane.services.pages.existingView(key) === kept || pane.services.agentTabs.existingView(key, machine: pane.daemon.machineID) === kept
+}
+
+@MainActor
+func drainPanePendingReleases(for key: String, in pane: PaneController) {
+    pane.holdReleases.drainPending(for: key, paintHold: pane.view.paintHold) { paneIsHeldByPaintHold(key: key, kept: $0, in: pane) }
+}
+
+@MainActor
+func showPaneAwaitingBrowserChrome(in pane: PaneController) {
+    let chrome = pane.view.browserChrome.chrome ?? { let c = pane.view.browserChrome.bind(DeferredBrowserTab(id: .random(), engine: .webkit, url: nil, title: nil), state: BrowserChromeTabState()); c.deferRelease = { [weak c] in c?.deferredPastPaintHold($0) ?? false }; return c }()
+    chrome.awaitNewTab(); if pane.view.content !== chrome { _ = pane.view.show(chrome) }
+}
+
+@MainActor
+func settlePaneOwedBrowserHide(for key: String, keptOutgoing: Bool, in pane: PaneController) {
+    let stillKept: () -> Bool = { [weak pane] in
+        guard let pane, let chrome = pane.view.browserChrome.chrome else { return false }
+        return pane.view.paintHold.kept === chrome
+            || (pane.holdReleases.heldOutgoingKeyForPendingBrowser == key && pane.view.content === chrome
+                && pane.services.cache.browsers[key].map { chrome.shows($0.state) } == true)
     }
-    static func isHeldByPaintHold(key: String, kept: NSView, in pane: PaneController) -> Bool {
-        (kept === pane.view.browserChrome.chrome && pane.services.cache.browsers[key].map { pane.view.browserChrome.chrome?.shows($0.state) == true } == true) || pane.existingContent(for: key)?.view === kept || pane.services.pages.existingView(key) === kept || pane.services.agentTabs.existingView(key, machine: pane.daemon.machineID) === kept
-    }
-    static func drainPendingReleases(for key: String, in pane: PaneController) {
-        pane.holdReleases.drainPending(for: key, paintHold: pane.view.paintHold) { isHeldByPaintHold(key: key, kept: $0, in: pane) }
-    }
-    static func showAwaitingBrowserChrome(in pane: PaneController) {
-        let chrome = pane.view.browserChrome.chrome ?? { let c = pane.view.browserChrome.bind(DeferredBrowserTab(id: .random(), engine: .webkit, url: nil, title: nil), state: BrowserChromeTabState()); c.deferRelease = { [weak c] in c?.deferredPastPaintHold($0) ?? false }; return c }()
-        chrome.awaitNewTab(); if pane.view.content !== chrome { _ = pane.view.show(chrome) }
-    }
-    static func keepHeldBrowserVisible(in pane: PaneController, shownBefore: String?, nextKey: String?, keptOutgoing: Bool) {
-        guard let shownBefore, shownBefore != nextKey, !pane.services.cache.owedHides.owes(shownBefore), let browser = pane.services.cache.browsers[shownBefore], pane.view.browserChrome.chrome?.shows(browser.state) == true else { return }
-        if let kept = pane.view.paintHold.kept, kept === pane.view.browserChrome.chrome {
-            BrowserPaintHoldSupport.keepVisibleDuringHold(tab: browser.tab, kept: kept, afterHold: { pane.view.paintHold.afterHold(of: $0, $1) }, isStillShown: { [weak cache = pane.services.cache] in cache?.shownPages.contains(shownBefore) == true })
-        } else if keptOutgoing, pane.view.content === pane.view.browserChrome.chrome {
-            BrowserPaintHoldSupport.keepVisibleDuringPendingBrowser(tab: browser.tab, deferHide: { pane.holdReleases.deferRelease(for: shownBefore, $0) }, isStillShown: { [weak cache = pane.services.cache] in cache?.shownPages.contains(shownBefore) == true })
-        }
+    pane.services.cache.owedHides.settle(key, while: stillKept) { hide in
+        let held = (pane.view.browserChrome.chrome.map { pane.view.paintHold.afterHold(of: $0, hide) } ?? false)
+            || (keptOutgoing && pane.view.content === pane.view.browserChrome.chrome && { pane.holdReleases.deferRelease(for: key, hide); return true }())
+        if held { pane.services.cache.browsers[key]?.tab.setFocused(false) }
+        return held
     }
 }
 

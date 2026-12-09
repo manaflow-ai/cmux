@@ -39,13 +39,6 @@ public protocol PanePaintHoldUnseen: AnyObject {
     func drawUnseenForPaintHold() -> Bool
     /// The hold ended: back in place, in the caller's transaction.
     func endDrawingUnseen()
-    /// The hold handed off / cancelled and this incoming view is being discarded (never shown):
-    /// clear unseen/move state without flashing the page back on screen.
-    func cancelDrawingUnseen()
-}
-
-extension PanePaintHoldUnseen {
-    public func cancelDrawingUnseen() { endDrawingUnseen() }
 }
 
 /// A page tab's view: its page's placement draws it out of sight for a hold (``PageUnseenPlacement``).
@@ -105,8 +98,6 @@ public final class PanePaintHold {
     var afterEnd: [() -> Void] = []
     /// Brings back the incoming view that draws out of sight for this hold (``PanePaintHoldUnseen``).
     var unseen: (() -> Void)?
-    /// Discards the unseen incoming view on `handOff` / `cancel` without flashing it back on screen.
-    var cancelUnseenAction: (() -> Void)?
     #if DEBUG || CMUX_BENCH_HOOKS
     /// Bench and DEBUG builds: takes one line per hold's begin and end (a pane's hold writes them to the app's input
     /// journal, `debug.journal`), so a run says how long each hold kept the view before it and whether it ended with
@@ -118,12 +109,9 @@ public final class PanePaintHold {
 
     /// The incoming view that drew out of sight is back in place.
     func showUnseen() {
-        let back = unseen; unseen = nil; cancelUnseenAction = nil; back?()
-    }
-
-    /// Discards the unseen incoming view without putting it back on screen.
-    func cancelUnseen() {
-        let cancel = cancelUnseenAction; unseen = nil; cancelUnseenAction = nil; cancel?()
+        let back = unseen
+        unseen = nil
+        back?()
     }
 
     private struct KeptPlace {
@@ -188,7 +176,6 @@ public final class PanePaintHold {
         // inside a larger view that a hold keeps unseen (a workspace) stays hidden in place, as before.
         if let content = incoming as? any PanePaintHoldUnseen, content.drawUnseenForPaintHold() {
             unseen = { [weak content] in content?.endDrawingUnseen() }
-            cancelUnseenAction = { [weak content] in content?.cancelDrawingUnseen() }
         }
         PageWebView.syncChromiumVisibility(in: incoming)
         #if DEBUG || CMUX_BENCH_HOOKS
@@ -255,12 +242,16 @@ public final class PanePaintHold {
         deadline.cancel()
         release = nil
         ended = nil
-        cancelUnseen()
         if let incoming {
+            // Remove while alphaValue == 0 so restoring unseen frame never flashes on screen,
+            // yet reused views are never stranded offscreen.
             remove(incoming)
+            showUnseen()
             // Page views are reused: one shown later must not stay invisible.
             incoming.alphaValue = 1
             PageWebView.syncChromiumVisibility(in: incoming)
+        } else {
+            showUnseen()
         }
         #if DEBUG || CMUX_BENCH_HOOKS
         journalEnd("handoff", incoming: incoming)

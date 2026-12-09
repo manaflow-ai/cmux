@@ -4,7 +4,14 @@ import Foundation
 /// in `unzoomedLayout`, kept outside `LayoutModel` so `LayoutModel` does not grow.
 enum LayoutZoomedClose {
     static func screenContains(_ pane: PaneID, in screen: LayoutScreen) -> Bool {
-        screen.contains(pane) || screen.unzoomedLayout?.contains(pane) == true
+        screen.contains(pane)
+            || screen.unzoomedLayout?.contains(pane) == true
+            || screen.unzoomedFloating.contains { $0.pane == pane }
+    }
+
+    static func sizingScreen(_ screen: LayoutScreen) -> LayoutScreen {
+        guard screen.zoomed, let unzoomed = screen.unzoomedLayout else { return screen }
+        var copy = screen; copy.zoomed = false; copy.layout = unzoomed; return copy
     }
 
     static func closable(_ pane: PaneID, in screens: [LayoutScreen],

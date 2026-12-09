@@ -143,7 +143,7 @@ extension LayoutModel {
             var old, new: [PaneCloseReply.Screen], closes: [PaneID], landedPanes: [PaneID], landed: LandedCloseSizes
             var sizing: PaneCloseReply.Sizing
         }
-        let old = old.filter { screen in
+        let old = old.map(LayoutZoomedClose.sizingScreen).filter { screen in
             landed.contains(where: screen.layout.contains)
                 && new.first { $0.id == screen.id }.map { Set($0.layout.panes).isSubset(of: screen.layout.panes) } ?? false
         }
@@ -173,12 +173,12 @@ extension LayoutModel {
     /// Sends even/fit-screen close sizing intents for un-shown pure closes (no panes added on that screen).
     func applyCloseSizing(from old: [LayoutScreen], to new: [LayoutScreen], landed: Set<PaneID> = []) {
         struct Request: Encodable { var old, new: [PaneCloseReply.Screen], landed: [PaneID], sizing: PaneCloseReply.Sizing }
-        let sizing = closeSizing
+        let sizing = closeSizing, oldScreens = old.map(LayoutZoomedClose.sizingScreen)
         let new = new.filter { screen in
-            old.first { $0.id == screen.id }.map { Set(screen.layout.panes).isStrictSubset(of: Set($0.layout.panes)) } ?? false
+            oldScreens.first { $0.id == screen.id }.map { Set(screen.layout.panes).isStrictSubset(of: Set($0.layout.panes)) } ?? false
         }
         guard sizing.even || sizing.fits, !new.isEmpty else { return }
-        let old = old.filter { screen in new.contains { $0.id == screen.id } }
+        let old = oldScreens.filter { screen in new.contains { $0.id == screen.id } }
         let request = Request(old: old.map(PaneCloseReply.Screen.init), new: new.map(PaneCloseReply.Screen.init), landed: Array(landed), sizing: sizing)
         guard let sizes = PaneCloseReply.call("pane_close_sizing", request) else { return }
         closeSizingDepth += 1; defer { closeSizingDepth -= 1 }

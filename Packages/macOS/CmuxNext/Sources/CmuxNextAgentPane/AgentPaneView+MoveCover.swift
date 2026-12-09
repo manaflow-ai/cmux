@@ -268,19 +268,13 @@ extension AgentPaneView: PanePaintHoldUnseen {
     public func endDrawingUnseen() {
         guard drawsUnseenForHold else { return }
         drawsUnseenForHold = false
-        guard holdsPageAway else { return }
-        if let wait = chromiumMoveWait { showMovedChromiumPage(wait); return }
-        let pendingMove = chromiumMove; chromiumMove = nil
-        pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false; applyNativeRects(); pageContent.layoutSubtreeIfNeeded()
-        if let pendingMove { pendingMove.moved() } else { page?.chromiumWindowMoved() }
+        // A move's wait that is not over (the hold's limit passed): the page shows when it drew, as without a hold.
+        guard holdsPageAway, chromiumMoveWait == nil else { return }
+        pageContent.frame = topBar.pageFrame(in: bounds)
+        holdsPageAway = false
+        applyNativeRects() // the tab row's holes, taken while it was away, follow it back
+        pageContent.layoutSubtreeIfNeeded()
+        page?.chromiumWindowMoved()
         needsLayout = true
-        if pendingMove != nil || !movedPageWaiters.isEmpty { movedPageShown() }
-    }
-
-    public func cancelDrawingUnseen() {
-        guard drawsUnseenForHold else { return }
-        drawsUnseenForHold = false
-        guard holdsPageAway else { return }
-        chromiumMoveWait?.deadline.cancel(); chromiumMoveWait = nil; chromiumMove = nil; holdsPageAway = false; movedPageWaiters.removeAll()
     }
 }

@@ -63,7 +63,7 @@ extension PaneContentView {
             guard let self else { return }
             let keptStrip = holdKeepsStrip
             holdKeepsStrip = false
-            paintHold.retireOrphans(in: contentHost, keeping: content, eligible: { $0 is PaneParkableContent }) { retire($0) }; refreshContentFrame()
+            if !paintHold.isEndingFromRemoval { paintHold.retireOrphans(in: contentHost, keeping: content, eligible: { $0 is PaneParkableContent }) { retire($0) } }; refreshContentFrame()
             refreshNativeToolOwner()
             syncStripSiteChrome()
             guard keptStrip || OmnibarPlacement.current != .separate else { return } // a field in the tab row stayed the kept view's until now (`OmnibarPlacement`): the incoming view's takes it

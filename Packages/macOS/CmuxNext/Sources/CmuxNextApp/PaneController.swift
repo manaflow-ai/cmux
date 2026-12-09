@@ -474,7 +474,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         }
         if let currentTabKey, currentTabKey != key, !(key.map { view.content === services.agentTabs.existingView($0, machine: daemon.machineID) } == true), !((key.flatMap { services.cache.browsers[$0] } ?? services.cache.browsers[currentTabKey]).map { view.browserChrome.chrome?.shows($0.state) == true } == true && (key.flatMap { services.cache.browsers[$0] } != nil || daemon.store.creations.replacement(ofStandIn: currentTabKey, in: pane).map { $0.id == key && services.cache.moveBrowser(currentTabKey, to: $0) } == true)) { // the chrome or agent view shows `key`'s page already: a stand-in that became `key` keeps the keyboard and the keys typed into it
             NewTabPage.dismissOmnibarEditing(in: view.content); view.contentHost.handKeyboardToWindow() // before the old tab hides: no AppKit key view loop walk (5 ms); focus has the new selection
-            let pageMayStay = key.map { next in !next.hasPrefix(LocalBrowserTab.prefix) && pane.tabs.first(where: { $0.id == next })?.kind != .browser } == true && stripModel.tabs.contains { $0.id.rawValue == currentTabKey } // a plain switch (the tab stays in the strip) to a tab the browser chrome does not show: the paint hold may keep the chrome, so its page's hide is owed until the settle below
+            let pageMayStay = key.map { next in (!next.hasPrefix(LocalBrowserTab.prefix) && pane.tabs.first(where: { $0.id == next })?.kind != .browser) || services.cache.browsers[next] == nil } == true // switch or close to a non-browser tab or a cold browser not yet in `browsers`: the paint hold or pending-browser hold may keep the outgoing chrome, so its page's hide is owed until settle below
             BenchSpans.measure("switch.withdraw") { services.cache.owedHides.owing(pageMayStay ? currentTabKey : nil, limit: PanePaintHold.limit) { services.cache.withdraw(currentTabKey, by: self) } }
         }
         DebugTabSwitch.mark(self, "withdraw")
@@ -505,9 +505,9 @@ final class PaneController: SurfacePresenter, PresentablePane {
         view.stripView.activeTabSiteChromeARGB = pendingBrowser ? nil : (presented?.view as? BrowserChromeView)?.activeSiteChromeARGB
         if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel() } }
         DebugTabSwitch.mark(self, "stripSync")
-        let keptOutgoing = holdReleases.showPendingBrowserOrContent(isPendingBrowser: pendingBrowser, displayedView: view.content, shownBefore: shownBefore, showAwaitingChrome: { PaneHoldReleaseBridge.showAwaitingBrowserChrome(in: self) }, showRegular: { BenchSpans.measure("switch.view") { _ = view.show(presented?.view) } })
-        if let shownBefore { services.cache.owedHides.settle(shownBefore, while: { [weak view] in view.map { $0.paintHold.kept != nil && $0.paintHold.kept === $0.browserChrome.chrome } ?? false }) { hide in (view.browserChrome.chrome.map { view.paintHold.afterHold(of: $0, hide) } ?? false) || (keptOutgoing && view.content === view.browserChrome.chrome && { holdReleases.deferRelease(for: shownBefore, hide); return true }()) } }; CATransaction.commit()
-        holdReleases.finishShowSelected(keptOutgoing: keptOutgoing, key: key, shownBefore: shownBefore, keepBrowserVisible: { PaneHoldReleaseBridge.keepHeldBrowserVisible(in: self, shownBefore: shownBefore, nextKey: key, keptOutgoing: keptOutgoing) }, drainPending: { PaneHoldReleaseBridge.drainPendingReleases(for: $0, in: self) })
+        let keptOutgoing = holdReleases.showPendingBrowserOrContent(isPendingBrowser: pendingBrowser, displayedView: view.content, shownBefore: shownBefore, showAwaitingChrome: { showPaneAwaitingBrowserChrome(in: self) }, showRegular: { BenchSpans.measure("switch.view") { _ = view.show(presented?.view) } })
+        if let shownBefore { settlePaneOwedBrowserHide(for: shownBefore, keptOutgoing: keptOutgoing, in: self) }; CATransaction.commit()
+        holdReleases.finishShowSelected(keptOutgoing: keptOutgoing, key: key, shownBefore: shownBefore, drainPending: { drainPanePendingReleases(for: $0, in: self) })
         morph?.run(in: view); showTerminalHistoryLink(in: presented) // the morph once the next row is in the pane
         dropGuestTerminal(keeping: key); syncGuestTerminal() // the first after its view left the pane
         if shownBefore != key { stoppedDrawing(shownBefore) }
@@ -534,7 +534,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
     func letGo(_ key: String, parks: Bool) {
         guard currentTabKey == key else { return }
         currentTabKey = nil
-        view.detachContent(parks: parks); PaneHoldReleaseBridge.drainPendingReleases(for: key, in: self)
+        view.detachContent(parks: parks); drainPanePendingReleases(for: key, in: self)
         services.surfaceInvariant.noteChange()
         windowController?.revalidatePagePresentation() // a page that had the screen moved away
     }
