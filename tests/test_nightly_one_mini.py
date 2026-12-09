@@ -46,9 +46,9 @@ SIGNING = {"promote-nightly-next", "build-sign-notarize-nightly", "recover-night
            "publish-nightly", "sign-nightly-identity-legacy",
            "promote-nightly-next-acked", "republish-nightly-deltas", "nightly-next-one",
            "sign-live-code-variant", "sign-nightly-deltas",
-           # The package's signing phase stays on the signer label.
+           # RFD 0134 cut 2 (#54859): the .pkg build and sign, on the signer label with the rest.
            "nightly-next-pkg",
-           # The deltas' preparation is ordinary; only their signing phase takes the signer label.
+           # The deltas hold the Sparkle key, so they take the signer label as nightly-next-one does: no runner
            # carries both it and glaeda-nightly-mini, so the two as one array would never start.
            "nightly-next-deltas"}
 # The macOS VM matrix runs on the one VM host (its own label), like the visual gate's capture host: it checks the

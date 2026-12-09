@@ -9,11 +9,13 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 NOTE = ROOT / "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md"
 
+
 def job_block(name: str) -> str:
     text = WORKFLOW.read_text()
     match = re.search(rf"^  {re.escape(name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n)", text, re.S | re.M)
     assert match, name
     return match.group(1)
+
 
 class FinishOffSigner(unittest.TestCase):
     def test_delta_prepare_is_keyless_and_off_signer(self) -> None:
@@ -52,6 +54,7 @@ class FinishOffSigner(unittest.TestCase):
 
     def test_note_exists(self) -> None:
         self.assertTrue(NOTE.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
