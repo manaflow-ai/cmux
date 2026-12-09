@@ -45,6 +45,7 @@ pub mod notify_redact;
 mod notify_secfix_tests;
 pub mod notify_terminal;
 mod notify_waiting;
+pub mod pair_requests;
 pub mod pairing;
 pub mod peer;
 pub mod policy;

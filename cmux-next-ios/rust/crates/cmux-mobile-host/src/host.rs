@@ -275,6 +275,7 @@ async fn run_with_changes(
             identity: pairing.identity.clone(),
             activity: Arc::clone(&pairing.activity),
             links: Default::default(),
+            pairing: Some(pairing.clone()),
         });
         let path = crate::link_socket::socket_path(&services.daemon_socket());
         AbortTask(tokio::spawn(async move {
@@ -820,7 +821,10 @@ async fn answer_session(
 
 /// A missed removal may have been for this phone. Close the link so a new auth
 /// checks the current approved-device list before any more channels open.
-async fn drop_watch_requires_reauthentication(drops: &mut tokio::sync::broadcast::Receiver<String>, phone: &str) -> bool {
+async fn drop_watch_requires_reauthentication(
+    drops: &mut tokio::sync::broadcast::Receiver<String>,
+    phone: &str,
+) -> bool {
     loop {
         match drops.recv().await {
             Ok(id) if id == phone => return true,
