@@ -75,6 +75,21 @@ case $0 in
   "${RUNNER_TEMP:-/nonexistent}"/????????-????-????-????-????????????.sh) _api_call_log_step=1 ;;
   *) _api_call_log_step="" ;;
 esac
+# BASH_ENV is sourced before bash assigns the runner script to $0. Defer the step-only wrappers until the first
+# command, when the runner script is visible, and mark this shell so a nested bash does not install them again.
+if [ -z "$_api_call_log_step" ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ -f "$API_CALL_LOG_DIR/py/isolated.py" ] &&
+  [ -z "${API_CALL_LOG_STEP_ACTIVE:-}" ]; then
+  _api_call_log_debug_trap=$(trap -p DEBUG 2>/dev/null || true)
+  _api_call_log_defer_step_wrappers() {
+    trap - DEBUG
+    export API_CALL_LOG_STEP_ACTIVE=1
+    _api_call_log_step=1
+    . "${BASH_ENV:-$API_CALL_LOG_DIR/env.sh}" >/dev/null 2>&1 || true
+    if [ -n "${_api_call_log_debug_trap:-}" ]; then eval "$_api_call_log_debug_trap"; fi
+    unset _api_call_log_debug_trap
+  }
+  trap '_api_call_log_defer_step_wrappers' DEBUG
+fi
 if [ -n "$_api_call_log_step" ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ -f "$API_CALL_LOG_DIR/py/isolated.py" ]; then
   _api_call_log_write() {
     local sink=${API_CALL_LOG_SINK:-}
