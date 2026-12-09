@@ -85,6 +85,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set the GitHub API wait deadline
+        run: bash scripts/ci/job_deadline.sh --set 5
+
       # A scheduled job's calls on the job token share the repository's per-hour installation pool with
       # every other workflow; spent, the call ends "HTTP 403: API rate limit exceeded for installation" and
       # the nightly silently does not run (ios-reliability-matrix 11-23/11-25, cmux#57719). The cmux bot
