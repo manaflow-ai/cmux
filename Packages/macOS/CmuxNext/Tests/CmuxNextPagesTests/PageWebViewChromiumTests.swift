@@ -22,6 +22,44 @@ struct PageWebViewChromiumTests {
         try #require(PageWebView(descriptor: descriptor, root: root, routes: [], route: "#/start", chromium: hosting))
     }
 
+    @Test func onlyOwnTopLevelPageCanOpenLinks() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hosting = FakeChromiumHosting()
+        let view = try makeView(hosting)
+        view.chromiumClock = PageTestClock.never
+        await view.chromiumStart?.value
+        let page = try #require(hosting.made.first)
+        let bridge = try #require(view.chromiumSession?.bridge)
+        let target = try #require(URL(string: "https://example.com/linked"))
+        let body = ["url": target.absoluteString]
+        var opened: [URL] = []
+        view.onOpenExternal = { opened.append($0) }
+
+        page.senderURL = "https://other.example/"
+        let foreignProcessed: Bool? = await PageTestWait.value("foreign page message") { done in
+            bridge.onFirstMessage = { done(true) }
+            page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
+                "name": PageChromiumDocumentScripts.navigateHandler, "body": body,
+            ], context: 91)))
+        }
+        #expect(foreignProcessed == true)
+        #expect(opened.isEmpty)
+
+        page.senderURL = descriptor.url().absoluteString
+        let ownPageOpened: URL? = await PageTestWait.value("own page message") { done in
+            view.onOpenExternal = { url in
+                opened.append(url)
+                done(url)
+            }
+            page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
+                "name": PageChromiumDocumentScripts.navigateHandler, "body": body,
+            ], context: 92)))
+        }
+        #expect(ownPageOpened == target)
+        #expect(opened == [target])
+        view.close()
+    }
+
     @Test func thePageShowsInChromiumAfterItsSetup() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let hosting = FakeChromiumHosting()
