@@ -592,7 +592,9 @@ for unstapled_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
   fi
 done
 # A DMG submission scans nested code and issues a ticket for the exact signed
-# app. Require that independently usable ticket before accepting the artifact.
+# app. Staple that app from the final-DMG ticket before accepting the artifact.
+# In one-round mode this is the only ticket, so the source app and the app
+# extracted from the shipped DMG are both checked against it below.
 staple_with_retry "$XCRUN_TOOL" "$APP_PATH"
 # The ticket file ships inside the stapled-app DMG: readable by every user,
 # whatever umask the notary sidecar writers left.
@@ -600,7 +602,8 @@ if [ -f "$APP_PATH/Contents/CodeResources" ]; then chmod 0644 "$APP_PATH/Content
 "$XCRUN_TOOL" stapler validate "$APP_PATH"
 "$SPCTL_TOOL" -a -vv --type execute "$APP_PATH"
 
-# The DMG that ships carries the stapled app (CMUX_STAPLE_APP_IN_DMG, above).
+# The DMG that ships carries the stapled app. In one-round mode FINAL_DMG stays
+# at DMG_RELEASE, so the app and DMG staples below use the same final-DMG ticket.
 FINAL_DMG="$DMG_RELEASE"
 WROTE_ACCEPTED_STATE=false
 if [ "$STAPLE_APP_IN_DMG" = true ] && [ "$STAPLED_APP_FALLBACK" = true ]; then
@@ -758,8 +761,8 @@ if [ -z "$MOUNTED_APP" ]; then
   echo "No app found in mounted $CHANNEL DMG" >&2
   exit 1
 fi
-if [ "$STAPLE_APP_IN_DMG" = true ] && [ "$STAPLED_APP_FALLBACK" != true ]; then
-  # The shipped app has its own ticket, not only the DMG's.
+if [ "$STAPLED_APP_FALLBACK" != true ]; then
+  # The shipped app has the ticket issued while scanning the final DMG.
   "$XCRUN_TOOL" stapler validate "$MOUNTED_APP"
 fi
 "$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP"

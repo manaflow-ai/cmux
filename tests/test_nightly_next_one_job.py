@@ -519,6 +519,17 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual((wait.get("env") or {}).get("NIGHTLY_NEXT_DELTAS_AFTER_FEED"), switch)
         self.assertIn("deltas-join", wait.get("run", ""))
 
+    def test_keyless_deltas_start_before_the_notary_wait(self) -> None:
+        steps = self.job.get("steps") or []
+        names = [str(step.get("name") or "") for step in steps]
+        start = names.index("Start the nearest deltas and the notes fetch (no key, no token)")
+        notarize = names.index("Notarize app ticket through final DMG")
+        self.assertLess(start, notarize)
+        step = steps[start]
+        self.assertIn("deltas-start", step.get("run", ""))
+        self.assertNotIn("steps.notarize-nightly.outputs", step.get("if", ""))
+        self.assertEqual((step.get("env") or {}).get("SHOULD_PUBLISH"), "${{ needs.decide.outputs.should_publish }}")
+
     def test_a_warm_mac_skips_the_zig_package_restore_and_installs_zig_once(self) -> None:
         # "Cache Zig packages" restored 647 MB over the Mac's kept ~/.cache/zig in 69-81 s (runs 43390156751,
         # 43395323737), and "Install compilation dependencies" downloaded ghostty-next's Zig again (20 s) after
