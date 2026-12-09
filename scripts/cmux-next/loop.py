@@ -1104,10 +1104,24 @@ def remote_setup(args) -> int:
             raise SystemExit(f"loop setup: {os.environ.get('USER')} has no GUI login session here; a side instance needs one")
         state["console_user"] = console
         write_shim(p, args.cores)
-        fresh = not (p["checkout"] / ".git").exists()
+        # Fresh: no clone yet, or a first setup that died before its checkout finished (an ssh drop mid-clone left
+        # a .git with no tree and no submodules, and every later setup then skipped the checkout and failed on
+        # missing scripts, then on an empty ghostty-next, 2026-12-09). The tree's own copy of this
+        # file is the mark of a finished checkout.
+        fresh = not (p["checkout"] / ".git").exists() or not (p["checkout"] / "scripts/cmux-next/loop.py").is_file()
         ensure_checkout(p, args.branch if (args.branch and (fresh or args.branch != state.get("branch"))) else None)
         if fresh and not args.branch:
-            checkout_sha(p, git(p, "rev-parse", "refs/remotes/origin/feat-cmux-next"))
+            # Latest-ish, as keep-warm and refresh pick: the newest feat-cmux-next commit whose cmux-tui is published,
+            # so a new slot downloads its daemons instead of compiling them (the exact tip cost a cold slot a cargo
+            # build of cmux-tui and acpmux before its first app, 2026-12-09).
+            # The resolver is the tree's own script, so the tip's files come first (no submodules: cheap).
+            tip = git(p, "rev-parse", f"refs/remotes/origin/{BASE_BRANCH}")
+            git(p, "checkout", "--force", "--quiet", "--detach", tip)
+            target = resolve_target(p, exact_tip=False)
+            log(f"setup at {target['sha'][:12]} ({target['how']}{', ' + str(target.get('behind')) + ' behind the tip' if target.get('behind') else ''})")
+            checkout_sha(p, target["sha"] or tip)
+        elif not fresh:
+            sync_submodules(p)  # idempotent and quick when they are in place; a setup that died left them empty
         if args.branch:
             state["branch"] = args.branch
         state["sha"] = git(p, "rev-parse", "HEAD")
@@ -1347,7 +1361,12 @@ SIDE_ROOT = Path.home() / "Library/Application Support/cmux-side"
 ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/disk-alarm.jsonl"
 
 
-def free_gb(path: Path = Path.home()) -> float:
+def free_gb(path: Path | None = None) -> float:
+    """Free space on the volume the slots live on: ~/Library/Caches/cmux-warm, followed through a symlink (a Mac
+    may keep its slots on a larger instance volume such as /Volumes/ephemeral0, its system volume being the full one)."""
+    if path is None:
+        root = Path.home() / "Library/Caches/cmux-warm"
+        path = root.resolve() if root.exists() else Path.home()
     return shutil.disk_usage(path).free / GIB
 
 
