@@ -326,7 +326,7 @@ fn read_live(mac: &Mac, change: Change, at: usize, round: usize) -> Vec<Value> {
 /// phone merges it. Also checks that the pages alone are the Mac at the first page.
 fn read_snapshot_and_catch_up(mac: &Mac, change: Change, at: usize, round: usize) -> Vec<Value> {
     let (writer, _) = captured_writer();
-    let at_start = mac_in_sidebar_order(&mac.mux);
+    let at_start = rows(&run(&mac.mux, json!({"cmd": "list-workspaces"})));
     let (first, joined) = {
         let first = run_on(
             &mac.mux,
