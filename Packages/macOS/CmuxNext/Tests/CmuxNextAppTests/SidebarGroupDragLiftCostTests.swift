@@ -40,10 +40,10 @@ import Testing
     }
 
     /// The op of the `row_chip` rule as the byte meter names it (`RowContentFFI.call`). A layout asks it once for each
-    /// workspace row it lays out (`SidebarLayoutOptions.rowContent`), and a group's lift lays the list out once without
-    /// the group: one call for each workspace outside it. That is the layout's cost, not a question of the lift's own,
-    /// so it is counted apart here. `lift-base-splice` takes that layout away; the first test's bound goes back to
-    /// every op then.
+    /// state name it lays out, eight at most (`SidebarLayoutOptions.rowChips`); with the environment's
+    /// `CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO=0`, once for each workspace row. A group's lift lays the list out once without
+    /// the group. That is the layout's cost, not a question of the lift's own, so it is counted apart here.
+    /// `lift-base-splice` takes that layout away; the first test's bound goes back to every op then.
     static let rowContentOp = "sidebar.sidebar_row_content"
 
     /// `reading` without the row content op: the lift's own questions.
@@ -127,12 +127,14 @@ import Testing
         #expect(many.calls <= few.calls + 4, "calls: \(many.calls) at 1,000 rows, \(few.calls) at 200")
         // The same blocks near the card at both sizes; a longer list's numbers have more digits.
         #expect(many.sent <= few.sent * 3 / 2 + 4096, "bytes sent: \(many.sent) at 1,000 rows, \(few.sent) at 200")
-        // The row chip's question, counted apart (`rowContentOp`): at most one for each workspace outside the group,
-        // the one layout the lift makes. A second layout at the lift would double it.
+        // The row chip's question, counted apart (`rowContentOp`): at most eight for the one layout the lift makes
+        // (one per state name), or one for each workspace outside the group with the memo off. A second layout at
+        // the lift would double it.
         let chipsFew = small.ops[Self.rowContentOp]?.calls ?? 0, chipsMany = large.ops[Self.rowContentOp]?.calls ?? 0
         print("GROUP-LIFT-COST row content calls: \(chipsFew) at 200 rows, \(chipsMany) at 1,000")
-        #expect(chipsFew <= 200, "row content calls at 200 rows: \(chipsFew)")
-        #expect(chipsMany <= 1000, "row content calls at 1,000 rows: \(chipsMany)")
+        let memo = SidebarLayoutOptions.memoizesRowChips
+        #expect(chipsFew <= (memo ? 8 : 200), "row content calls at 200 rows: \(chipsFew)")
+        #expect(chipsMany <= (memo ? 8 : 1000), "row content calls at 1,000 rows: \(chipsMany)")
     }
 
     /// The row views a lift of the big group configures: the rows on the card and any the list makes under it.

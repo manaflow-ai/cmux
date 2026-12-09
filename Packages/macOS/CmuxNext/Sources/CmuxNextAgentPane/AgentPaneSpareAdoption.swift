@@ -151,6 +151,9 @@ public nonisolated struct AgentPaneSpareSlot<Spare> {
     public var shouldWarm: Bool { spares.count < capacity }
     /// Whether a closed page can come back: there is room under ``capacity`` plus ``returns``.
     public var takesBack: Bool { spares.count < capacity + returns }
+    /// ``takesBack`` when `waiting` closed pages that the pool took back are not in the queue yet (they wait for their
+    /// turn at rest, ``AgentPaneSpareReturns/pending(besides:)``): they hold their room all the same.
+    public func takesBack(with waiting: Int) -> Bool { spares.count + waiting < capacity + returns }
     public var count: Int { spares.count }
 
     /// Callers park only when ``shouldWarm``; a spare past ``capacity`` is refused. `kind`: what the journal calls it
