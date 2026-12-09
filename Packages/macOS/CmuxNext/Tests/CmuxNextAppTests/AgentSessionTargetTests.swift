@@ -56,8 +56,8 @@ struct AgentSessionTargetTests {
     }
 
     @Test func aHostThatIsNoPeerIsRefusedNamingThePeers() {
-        let refusal = Self.refusal("anything", host: "big-red")
-        #expect(refusal?.contains("big-red") == true && refusal?.contains("peer-b, peer-c") == true, "\(refusal ?? "nil")")
+        let refusal = Self.refusal("anything", host: "not-a-peer")
+        #expect(refusal?.contains("not-a-peer") == true && refusal?.contains("peer-b, peer-c") == true, "\(refusal ?? "nil")")
     }
 
     @Test func anIdLiveOnTwoMachinesIsRefusedWithTheMachines() throws {

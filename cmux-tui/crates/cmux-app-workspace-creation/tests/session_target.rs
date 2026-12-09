@@ -119,17 +119,17 @@ fn an_id_this_mac_runs_opens_here_even_when_a_peer_has_it_too() {
 
 #[test]
 fn a_host_that_is_no_peer_is_refused_naming_the_peers() {
-    let mut asked = facts("anything", Some("big-red"));
-    asked.peers = vec!["huge-blue".into()];
+    let mut asked = facts("anything", Some("not-a-peer"));
+    asked.peers = vec!["peer-e".into()];
     let refused = refusal(session_target(&asked));
     assert_eq!(
         refused,
         SessionTargetRefusal::UnknownHost {
-            host: "big-red".into(),
-            peers: vec!["huge-blue".into(), "peer-b".into(), "peer-c".into()],
+            host: "not-a-peer".into(),
+            peers: vec!["peer-b".into(), "peer-c".into(), "peer-e".into()],
         }
     );
-    assert!(refused.message().contains("huge-blue, peer-b, peer-c"));
+    assert!(refused.message().contains("peer-b, peer-c, peer-e"));
 }
 
 #[test]
