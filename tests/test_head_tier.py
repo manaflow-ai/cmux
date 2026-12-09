@@ -363,20 +363,26 @@ class LandTierTests(unittest.TestCase):
         group = re.search(r"^  group: (.*)$", text, re.M).group(1)
 
         def ev(expr: str, action: str, label: str) -> object:
-            values = {"github.event_name": "'pull_request'", "github.event.pull_request.base.ref": "'feat-cmux-next'",
-                      "github.event.action": repr(action), "github.event.label.name": repr(label),
-                      "github.event.pull_request.number": "'7'", "github.run_id": "'99'"}
-            expr = re.sub(r"(github\.event\.changes\.[\w.]+|github\.event\.pull_request\.body)", "None", expr)
-            expr = re.sub(r"contains\(None, '[^']*'\)", "False", expr)
-            expr = re.sub(r"!contains\(fromJSON\('(\[[^\]]*\])'\), github\.event\.label\.name\)",
-                          lambda m: f"(github.event.label.name not in {m.group(1)})", expr)
-            expr = re.sub(r"startsWith\((github\.[\w.]+), '([^']*)'\)", r"(\1.startswith('\2'))", expr)
-            expr = re.sub(r"format\('([^']*)', ([^)]*)\)", lambda m: repr(m.group(1).replace("{0}", "99")), expr)
-            for name, value in values.items():
-                expr = expr.replace(name, value)
+            # GitHub's expression functions as Python ones, so nested format() calls (cmux#76313's group) evaluate.
+            values = {"github.event_name": "pull_request", "github.event.pull_request.base.ref": "feat-cmux-next",
+                      "github.event.action": action, "github.event.label.name": label,
+                      "github.event.pull_request.number": "7", "github.run_id": "99",
+                      "github.event.pull_request.head.sha": "sha1"}
+            names = {"format": lambda fmt, *args: fmt.format(*("" if a is None else a for a in args)),
+                     "contains": lambda hay, needle: hay is not None and needle in hay,
+                     "fromJSON": json.loads,
+                     "startsWith": lambda text, prefix: str(text or "").startswith(prefix)}
+            refs: dict[str, object] = {}
+
+            def ref(m: re.Match) -> str:
+                key = f"_r{len(refs)}"
+                refs[key] = values.get(m.group(0))  # unset vars and other event fields read as null
+                return key
+
+            expr = re.sub(r"\b(?:github|vars)\.[\w.]+", ref, expr)
             expr = expr.replace("&&", " and ").replace("||", " or ").replace("!=", " __NE__ ")
             expr = expr.replace("!", " not ").replace(" __NE__ ", " != ")
-            return eval(expr, {"__builtins__": {}}, {})  # noqa: S307 - our own workflow's expression
+            return eval(expr, {"__builtins__": {}}, {**names, **refs})  # noqa: S307 - our own workflow's expression
 
         # Removing a label routes nothing (pr-router takes no `unlabeled` event either; the shared label guard,
         # tests/test_ci_label_events_skip_full_ci.py, skips removing a coverage label in every workflow).

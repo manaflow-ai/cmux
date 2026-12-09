@@ -8,6 +8,7 @@
 // and records typing, selection, IME composition, and queued Enter submits for atomic handoff once
 // `NewTabScreen` hydrates.
 import { focusRoute } from "../../../ui/focusRoute";
+import { KEPT_TRUST_KEY, keptAnswerDrawsCard } from "../folderTrust";
 
 export type NewTabBootPendingSubmit = {
   cmd: boolean;
@@ -50,6 +51,8 @@ type BootNewTabContext = {
   inputToken?: string;
   location?: string;
   placeholder?: string;
+  /** Where the page's new chat starts (startHint.ts `startFromContext`): the folder its first frame asks trust for. */
+  start?: { cwd?: string };
 };
 
 type BootWindow = Window & {
@@ -105,6 +108,21 @@ function postEarlyNative(win: BootWindow, method: string, params: Record<string,
   return false;
 }
 
+/// Whether the page that hydrates will draw a trust card over its composer for the folder its new chat starts in,
+/// by the last answer this page's storage keeps for it (useFolderTrustAsk.ts: the page's first render draws the
+/// card from the same list, before any read). The boot frame lays its box out for a page with no card; with one,
+/// the composer ends lower by the card's height, so a box drawn here would jump. No start folder, no storage, or
+/// no kept answer: false.
+function cardWillPushTheComposer(ctx: BootNewTabContext, win: Window): boolean {
+  const cwd = ctx.start?.cwd;
+  if (typeof cwd !== "string" || cwd.length === 0) return false;
+  try {
+    return keptAnswerDrawsCard(win.localStorage.getItem(KEPT_TRUST_KEY), cwd);
+  } catch {
+    return false;
+  }
+}
+
 function normalizeDirection(value: string | null | undefined): "forward" | "backward" | "none" {
   if (value === "forward" || value === "backward" || value === "none") return value;
   return "none";
@@ -140,6 +158,11 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
     doc.documentElement.lang = earlyLang;
   }
 
+  // A box that would jump is not drawn: the field under it still takes the keys (focus, typing, IME and Enter
+  // are recorded and handed over as ever), and no boot paint is reported, so the host shows the page at its own
+  // first frame, card and composer in place, as it does for a page with no boot frame.
+  const bare = cardWillPushTheComposer(ctx, win);
+  if (bare) section.dataset.bare = "1";
   section.hidden = false;
   doc.documentElement.dataset.ntBootActive = "1";
 
@@ -248,7 +271,7 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
   // Reveal `#nt-boot` natively after one animation frame so cold opens drop `loadingView` immediately
   // without waiting for deferred `pane.js` to parse and mount React.
   const raf = typeof win.requestAnimationFrame === "function" ? win.requestAnimationFrame.bind(win) : undefined;
-  if (raf) {
+  if (raf && !bare) {
     const rafId = raf(() => {
       if (consumed) return;
       bootPainted = true;
