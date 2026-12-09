@@ -19,6 +19,8 @@ import CmuxNextCompat
     /// press or click."). Only the person's own gesture gives it; posted input never does.
     private var lastUpload: TimeInterval?
     private let now: @MainActor () -> TimeInterval
+    /// Why ``AgentPaneView/judge(_:eventWindow:)`` last took or refused a click (`debug.agent_pane gesture_state`, cmux#74662).
+    public var lastJudged: String?
 
     public init(now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.now = now

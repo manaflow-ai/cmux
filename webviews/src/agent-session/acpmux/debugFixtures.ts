@@ -2,7 +2,7 @@
 export { syntheticRows, workedResizeRows } from "./synthetic";
 export { workedTurnPageRows, workedTurnRows } from "./workedTurn";
 export { incomingRows } from "./incomingFixture";
-export { LINKED_GITHUB_PULL_REQUEST, linkRows } from "./linkFixture";
+export { LINKED_GITHUB_PULL_REQUEST, linkKindRows, linkRows } from "./linkFixture";
 export { selectionRows } from "./selectionFixture";
 export { mermaidRows } from "./mermaidFixture";
 export { imageViewerRows } from "./imageFixture";
