@@ -251,6 +251,21 @@ type SuggestionRow = { type: string; title: string };
 const FLEET_FOLDER = "/Users/you/src/fleet-bench";
 const SCRATCH_FOLDER = "/tmp/acpmux-peer-scratch-1000-01a22de17fd372b69124b45b5346f3c9/fleet-bench-hetzner-1";
 const FLAP_MS = 250;
+/// Open pages that match "fleet", as in the recording: a pull request and two local dashboards.
+const FLEET_OMNIBAR = {
+  ...FF_OMNIBAR,
+  tabs: [
+    {
+      id: "tab-fleet-pr",
+      kind: "browser",
+      title: "fleet rule lints: clear the keychain base reds",
+      detail: "github.com/manaflow-ai/cmux",
+      icon: SITE_ICON,
+    },
+    { id: "tab-fleet-8799", kind: "browser", title: "http://127.0.0.1:8799/?rt=c#fleet", detail: "127.0.0.1:8799" },
+    { id: "tab-fleet-18478", kind: "browser", title: "http://127.0.0.1:18478/#fleet", detail: "127.0.0.1:18478" },
+  ],
+};
 const flappingChats = (withFleet: boolean): AcpmuxSnapshot =>
   noChat(
     [
@@ -268,7 +283,7 @@ const flappingChats = (withFleet: boolean): AcpmuxSnapshot =>
     { listedSessions: true },
   );
 
-/// Types "fleet", highlights the last row (the web search) and re-sends the chats every quarter
+/// Types "fleet", rests the pointer on the last row (the web search) and re-sends the chats every quarter
 /// second for three seconds, the fleet chat in every other one: the rows the person sees never
 /// change, and the highlighted row never moves.
 async function steadyRowsPlay(ctx: PlayContext): Promise<void> {
@@ -282,7 +297,9 @@ async function steadyRowsPlay(ctx: PlayContext): Promise<void> {
   await typedSuggestions(ctx, "fleet", (rows) =>
     rows.some((row) => row.type === "launch" && row.title.includes("fleet-bench")) ? undefined : "no fleet-bench start",
   );
-  await ctx.press("ArrowUp");
+  // The web search highlighted, as in Leo's recording: Down from the Ask row to the last row.
+  const selectedType = () => doc.querySelector<HTMLElement>(".nt-popover .nt-row.is-selected")?.dataset.type;
+  for (let step = 0; step < 12 && selectedType() !== "search"; step += 1) await ctx.press("ArrowDown");
   await ctx.waitFor(() => doc.querySelector<HTMLElement>(".nt-popover .nt-row.is-selected")?.dataset.type === "search");
   const shown = titles().join("\n");
   const highlighted = selectedAt();
@@ -1418,7 +1435,7 @@ export default agentPaneEntry({
     },
     "omnibar-steady-rows": {
       note: 'Leo 2026-12-08: "the composer search area seems to sometimes have these errant suggestions flicker in and out of suggestion". With "fleet" typed and the web search highlighted, the chats are re-sent every quarter second with a fleet-bench chat in every other one: the fleet-bench start stays, no row moves and the highlight stays on the web search. A peer scratch chat (/tmp/acpmux-peer-scratch-…) is never offered.',
-      ready: newTab({ omnibar: FF_OMNIBAR }),
+      ready: newTab({ omnibar: FLEET_OMNIBAR }),
       snapshot: flappingChats(true),
       play: steadyRowsPlay,
     },
