@@ -649,11 +649,24 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         do {
             reply = try await acpmux.request("session/new", Self.sessionNewParams(cwd: cwd, harness: choice.id), timeout: .seconds(90))
         } catch let error as AcpmuxConnection.RPCError where error.reason == "trust.pending" || error.reason == "trust.untrusted" {
+            // The refused start made nothing on the Mac, so Retry is safe and asks again.
+            // `/`, a folder above the Mac's home folder and the home folder itself are never asked
+            // about from here: the Mac's pane and its daemon never trust them on such an answer, and
+            // acpmux's `acp.trust.set` doesn't check (T45 review of #75803). The plain refusal says so.
+            let folders = Set((sync.tree?.directories ?? [:]).values)
+            let place = Self.trustPlace(of: cwd, known: folders)
+            // This start never asks "Start in your home folder?", so the home folder is never chosen here.
+            guard Self.asksTrust(place, homeConfirmed: false) else {
+                throw WorkspaceCreationError(Self.notAskedHere(place, folder: cwd, agent: choice.name),
+                                             isForPerson: true, retrySafe: true)
+            }
             // No trip to the Mac (T45): the start carries the Mac's trust question, which the phone
-            // asks as the Mac's pane does (``WorkspaceCreator/askingTrust(_:)``), Don't Trust as its
-            // receipt with Trust Folder still offered. These words show only after Not Now; the
-            // refused start made nothing on the Mac, so Retry is safe and asks again.
-            let ask = FolderTrustAsk(macID: macID, folder: cwd, agent: choice.name, marked: error.reason == "trust.untrusted")
+            // asks as the Mac's pane does (``WorkspaceCreator/askingTrust(_:)``). `trust.untrusted` is
+            // also the agent's own level (Codex's `trust_level`), so "You marked … Don't Trust" only
+            // for the person's own decision on the Mac (`acp.trust.get`), as an app tab's start reads it.
+            let marked = error.reason == "trust.untrusted" && (try? await acpmux.isMarkedUntrusted(cwd)) == true
+            let ask = FolderTrustAsk(macID: macID, folder: cwd, agent: choice.name, marked: marked)
+            // These words show only after Not Now.
             throw WorkspaceCreationError(ask.marked ? Self.markedUntrusted(folder: ask.folderName)
                                                     : Self.notTrustedYet(folder: ask.folderName, agent: choice.name),
                                          isForPerson: true, retrySafe: true, trustAsk: ask)
@@ -679,7 +692,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
                 refused.append(said)
             }
         }
-        let settingsRefused = await Self.applyStartSettings(start, to: session, choice: choice) { method, params in
+        let settingsRefused = await Self.applyStartSettings(start, to: session, choice: choice, catalog: catalog) { method, params in
             _ = try await acpmux.request(method, params, timeout: .seconds(20))
         }
         refused += settingsRefused
@@ -703,12 +716,15 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// each only when the Mac offers it (as the Mac's composer applies its held picks). A refusal
     /// leaves the agent's own value: the chat stands, as with a refused model. Returns the Mac's
     /// words for each refusal, and a note for each pick the Mac's agent no longer lists, for the
-    /// chat to show (T45: none is dropped without a word).
+    /// chat to show (T45: none is dropped without a word), each pick named as the catalog names it
+    /// (`catalog`: the Mac's other agents, for a pick this one no longer lists).
     @discardableResult
     static func applyStartSettings(_ start: AgentChatStart, to session: String, choice: AgentHarnessChoice,
+                                   catalog: AgentCatalog? = nil,
                                    send: @Sendable (String, JSONValue) async throws -> Void) async -> [String] {
         var requests: [(String, JSONValue)] = []
         var notListed: [String] = []
+        let names = PickNames(choice, catalog: catalog)
         if let effort = start.effort {
             if choice.efforts(model: start.model).contains(where: { $0.id == effort }) {
                 // acpmux finds the agent's own effort option for `effort` (`model_options.rs`).
@@ -716,7 +732,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
                     "sessionId": .string(session), "configId": .string(choice.effortOption?.id ?? "effort"), "value": .string(effort),
                 ])))
             } else {
-                notListed.append(Self.effortPick(effort))
+                notListed.append(names.effort(effort))
             }
         }
         // The chat starts in the person's own start mode, as on the Mac, and moves to any mode its
@@ -725,12 +741,12 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
             if choice.reportedModes.contains(where: { $0.id == mode }) {
                 requests.append(("session/set_mode", .object(["sessionId": .string(session), "modeId": .string(mode)])))
             } else {
-                notListed.append(Self.modePick(mode))
+                notListed.append(names.mode(mode))
             }
         }
         for (id, value) in start.options.sorted(by: { $0.key < $1.key }) {
             guard choice.configOptions.first(where: { $0.id == id })?.choices.contains(where: { $0.id == value }) == true else {
-                notListed.append(Self.optionPick(id, value))
+                notListed.append(names.option(id, value))
                 continue
             }
             requests.append(("session/set_config_option", .object([
@@ -753,27 +769,23 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// A pick the Mac's agent no longer lists (its catalog changed after the picker showed it):
     /// the chat starts on the agent's own value and says which pick it couldn't apply.
     nonisolated static func pickNotListed(_ pick: String, agent: String) -> String {
-        "Couldn't apply \(pick): \(agent) on this Mac doesn't offer it now."
+        AgentStartCopy.pickNotOffered(pick, agent: agent)
     }
 
     /// Picks a new tab's chat couldn't apply because the Mac's agent list didn't answer, or didn't
     /// name the chat's agent: the chat starts on the agent's own values and says so.
     nonisolated static func picksNotRead(_ picks: [String]) -> String {
-        "Couldn't apply \(picks.joined(separator: ", ")): the Mac didn't list the agent's options."
+        AgentStartCopy.picksNotRead(picks)
     }
 
     /// The effort, mode and options `start` picked, as ``pickNotListed(_:agent:)`` names them.
-    nonisolated static func pickNames(_ start: AgentChatStart) -> [String] {
-        var names: [String] = []
-        if let effort = start.effort { names.append(effortPick(effort)) }
-        if let mode = start.mode { names.append(modePick(mode)) }
-        names += start.options.sorted(by: { $0.key < $1.key }).map { optionPick($0.key, $0.value) }
-        return names
+    nonisolated static func pickNames(_ start: AgentChatStart, names: PickNames = PickNames(nil)) -> [String] {
+        var picks: [String] = []
+        if let effort = start.effort { picks.append(names.effort(effort)) }
+        if let mode = start.mode { picks.append(names.mode(mode)) }
+        picks += start.options.sorted(by: { $0.key < $1.key }).map { names.option($0.key, $0.value) }
+        return picks
     }
-
-    nonisolated static func effortPick(_ effort: String) -> String { "effort \(effort)" }
-    nonisolated static func modePick(_ mode: String) -> String { "mode \(mode)" }
-    nonisolated static func optionPick(_ id: String, _ value: String) -> String { "\(id) \(value)" }
 
     /// acpmux could not reach the model service the agent's route needs (`route.unavailable`):
     /// the cmux model service on the Mac (its local router) is not running or not signed in.
@@ -794,14 +806,6 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// A start acpmux refused for a folder the person marked Don't Trust, after Not Now.
     nonisolated static func markedUntrusted(folder: String) -> String {
         "You marked \(folder) Don't Trust, so agents can't start there. Choose Trust Folder when it asks to start there."
-    }
-
-    /// Records the person's Trust Folder for `folder` on `macID`'s acpmux (`acp.trust.set`,
-    /// `trusted`): their answer to the trust question a start carried (``FolderTrustAsk``).
-    public func trustFolder(_ folder: String, on macID: String) async throws {
-        guard canManage(on: macID) else { throw WorkspaceCreationError("Not connected") }
-        guard let acpmux = await readyAgents() else { throw WorkspaceCreationError(Self.agentsAway, isForPerson: true) }
-        try await acpmux.trustFolder(folder)
     }
 
     /// `close-surface` on the Mac, then `close-terminal` for the tab's own
@@ -1598,18 +1602,20 @@ extension LiveWorkspaceCreationBackend {
             // with the start). The picker's harness is known; a New Tab pick reads the catalog.
             if let start, start.effort != nil || start.mode != nil || !start.options.isEmpty, let acpmux {
                 var resolved = choice.flatMap { $0.id == start.harness ? $0 : nil }
-                if resolved == nil, let catalog = try? await agentCatalog(on: macID, models: false) {
-                    resolved = catalog.resolve(start, folder: folder ?? "")?.harness
+                var catalog: AgentCatalog?
+                if resolved == nil {
+                    catalog = try? await agentCatalog(on: macID, models: false)
+                    resolved = catalog?.resolve(start, folder: folder ?? "")?.harness
                 }
                 // A catalog read that failed, or one that doesn't name the chat's agent: the chat
                 // starts on the agent's own values and says which picks it couldn't apply (T45).
                 let refused: [String]
                 if let resolved {
-                    refused = await Self.applyStartSettings(start, to: session, choice: resolved) { method, params in
+                    refused = await Self.applyStartSettings(start, to: session, choice: resolved, catalog: catalog) { method, params in
                         _ = try await acpmux.request(method, params, timeout: .seconds(20))
                     }
                 } else {
-                    refused = [Self.picksNotRead(Self.pickNames(start))]
+                    refused = [Self.picksNotRead(Self.pickNames(start, names: PickNames(choice, catalog: catalog)))]
                 }
                 acpmux.noteRefusedPicks(refused, session: session)
             }
@@ -1650,7 +1656,7 @@ extension LiveWorkspaceCreationBackend {
             return
         }
         guard let acpmux else { throw LinkError(code: "offline", message: "Not connected to the Mac") }
-        try await acpmux.trustFolder(cwd)
+        try await recordTrust(cwd, on: acpmux, homeConfirmed: homeConfirmed)
     }
 
     /// Whether the person marked the folder an app tab's start was refused in Don't Trust (the

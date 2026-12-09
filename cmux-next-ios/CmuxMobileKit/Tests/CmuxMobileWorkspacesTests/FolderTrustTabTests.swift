@@ -17,7 +17,7 @@ import Testing
         let store = AppStore.mock(tabMemory: .inMemory([:]))
         let creator = WorkspaceCreator(store: store, backend: backend)
         let asked = Asked()
-        creator.askTrust = { asked.asks.append($0); return trust }
+        creator.askTrust = { asked.asks.append($0); return trust ? .trust : .notNow }
         return (WorkspaceTabsSource(store: store, workspaceID: "ws-cmux", creator: creator), backend, asked)
     }
 

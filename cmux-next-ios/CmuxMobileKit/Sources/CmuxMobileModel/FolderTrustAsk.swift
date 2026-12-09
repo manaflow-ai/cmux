@@ -23,10 +23,34 @@ public struct FolderTrustAsk: Hashable, Sendable {
     }
 
     /// The folder's own name, as the question names it.
-    public var folderName: String {
+    public var folderName: String { Self.name(of: folder) }
+
+    /// `folder`'s own name (its last part), or `folder` when it has none (`/`).
+    public static func name(of folder: String) -> String {
         let name = (folder as NSString).lastPathComponent
         return name.isEmpty ? folder : name
     }
+
+    /// Why the start didn't happen when nothing could show the question (no window to ask in):
+    /// the refusal's own words would point at a question the person never saw (T45 review of #75803).
+    public var notAskedReason: String {
+        marked
+            ? String(localized: "mobile.folderTrust.notAsked.marked",
+                     defaultValue: "You marked \(folderName) Don't Trust, so \(agent) didn't start.", bundle: .module)
+            : String(localized: "mobile.folderTrust.notAsked",
+                     defaultValue: "\(agent) isn't trusted in \(folderName) yet, so it didn't start.", bundle: .module)
+    }
+}
+
+/// The person's answer to the Mac's folder trust question (``FolderTrustAsk``).
+public enum FolderTrustAnswer: Hashable, Sendable {
+    /// Trust Folder: recorded on the Mac, then the start runs again.
+    case trust
+    /// Not Now, or a question dropped or replaced unanswered: the refusal as it came.
+    case notNow
+    /// Nothing could show the question (the shell had no window to ask in): the refusal says
+    /// only why the start didn't happen (``FolderTrustAsk/notAskedReason``).
+    case notAsked
 }
 
 /// A backend that records the person's Trust Folder on a Mac (acpmux `acp.trust.set`, `trusted`).
@@ -38,27 +62,45 @@ public protocol FolderTrustRecording: AnyObject {
 extension WorkspaceCreator {
     /// Runs `start`; when the Mac refuses it for its folder's trust (``WorkspaceCreationError/trustAsk``),
     /// asks the person (``askTrust``). Trust Folder records the answer on the Mac and runs `start`
-    /// once more; Not Now, no way to ask or record, or a second refusal: the refusal as it came.
+    /// once more; Not Now, no way to ask or record, or a second refusal: the refusal as it came
+    /// (a question nothing could show: why the start didn't happen, ``FolderTrustAsk/notAskedReason``).
     /// A start refused for trust made nothing on the Mac, so running it again makes nothing twice.
     /// `parking`: a New Task placeholder, whose task is kept on the drafts list while the question
-    /// waits (an app closed meanwhile loses nothing; the start takes it off again).
+    /// waits (an app closed meanwhile loses nothing); it leaves the list, on disk, before the start
+    /// runs again.
     public func askingTrust<T>(parking placeholderID: String? = nil, _ start: () async throws -> T) async throws -> T {
         do {
             return try await start()
         } catch let refusal as WorkspaceCreationError {
             guard let ask = refusal.trustAsk, let askTrust, let recording = backend as? any FolderTrustRecording else { throw refusal }
             if let placeholderID { parkTask(placeholderID) }
-            guard await trustAnswer(ask, askTrust) else { throw refusal }
+            switch await trustAnswer(ask, askTrust) {
+            case .trust:
+                break
+            case .notNow:
+                throw refusal
+            case .notAsked:
+                var unasked = refusal
+                unasked.message = ask.notAskedReason
+                throw unasked
+            }
             try await recording.trustFolder(ask.folder, on: ask.macID)
-            let started = try await start()
-            if let placeholderID { unparkTask(placeholderID, kept: false) }
-            return started
+            if let placeholderID {
+                // Off the drafts list on disk before the start reaches the Mac again, as before its
+                // first try (`run`): a draft still there after a relaunch would start the task a
+                // second time (T45 review of #75803). A refusal now gives the task back as any does.
+                unparkTask(placeholderID, kept: false)
+                await taskDrafts.flush()
+                if taskDrafts.lastWriteFailed { throw WorkspaceCreationError(Self.draftsNotUpdated, isForPerson: true) }
+            }
+            return try await start()
         }
     }
 
     /// The person's answer to `ask`, asked once for every start that waits on the same Mac and
     /// folder (a New Task for two agents asks one question, and both start after Trust Folder).
-    private func trustAnswer(_ ask: FolderTrustAsk, _ askTrust: @MainActor (FolderTrustAsk) async -> Bool) async -> Bool {
+    private func trustAnswer(_ ask: FolderTrustAsk,
+                             _ askTrust: @MainActor (FolderTrustAsk) async -> FolderTrustAnswer) async -> FolderTrustAnswer {
         let key = ask.macID + "\n" + ask.folder
         if openTrustAsks[key] != nil {
             return await withCheckedContinuation { openTrustAsks[key, default: []].append($0) }

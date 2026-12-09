@@ -16,6 +16,8 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
     /// These agents are refused for another reason (not trust), after `beforeOtherRefusal`.
     var refusesOtherwise: Set<String> = []
     var beforeOtherRefusal: (@MainActor () async -> Void)?
+    /// Called as each create comes in, before it is answered.
+    var onCreate: (@MainActor (NewWorkspaceRequest) async -> Void)?
     static let otherRefusal = WorkspaceCreationError("Codex isn't installed on this Mac", isForPerson: true)
 
     init(marked: Bool) {
@@ -34,6 +36,7 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
     func create(_ request: NewWorkspaceRequest, placeholder: Workspace) async throws -> Workspace {
         starts += 1
         requests.append(request)
+        await onCreate?(request)
         if case .agent(let harness) = request.start, refusesOtherwise.contains(harness) {
             await beforeOtherRefusal?()
             throw Self.otherRefusal
@@ -78,10 +81,10 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
         private var waiting: CheckedContinuation<Bool, Never>?
         private var reply: Bool?
 
-        func ask(_ ask: FolderTrustAsk) async -> Bool {
+        func ask(_ ask: FolderTrustAsk) async -> FolderTrustAnswer {
             asks.append(ask)
-            if let reply { return reply }
-            return await withCheckedContinuation { waiting = $0 }
+            if let reply { return reply ? .trust : .notNow }
+            return await withCheckedContinuation { waiting = $0 } ? .trust : .notNow
         }
 
         func answer(_ trust: Bool) {
@@ -102,7 +105,7 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
         let backend = TrustRefusingBackend(marked: false)
         let (store, creator) = make(backend)
         var asked: [FolderTrustAsk] = []
-        creator.askTrust = { asked.append($0); return true }
+        creator.askTrust = { asked.append($0); return .trust }
         var failed: String?
         creator.onFailure = { failed = $1 }
         let placeholder = try #require(creator.create(start: .agent("claude")))
@@ -122,7 +125,7 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
         let backend = TrustRefusingBackend(marked: true)
         let (store, creator) = make(backend)
         var asked: [FolderTrustAsk] = []
-        creator.askTrust = { asked.append($0); return true }
+        creator.askTrust = { asked.append($0); return .trust }
         let placeholder = try #require(creator.create(start: .agent("claude")))
         await creator.settle()
         #expect(asked.map(\.marked) == [true])
@@ -137,7 +140,7 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
         for marked in [false, true] {
             let backend = TrustRefusingBackend(marked: marked)
             let (store, creator) = make(backend)
-            creator.askTrust = { _ in false }
+            creator.askTrust = { _ in .notNow }
             var failed: String?
             creator.onFailure = { failed = $1 }
             let placeholder = try #require(creator.create(start: .agent("claude")))
@@ -167,7 +170,7 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
         backend.refusesAlways = true
         let (_, creator) = make(backend)
         var asks = 0
-        creator.askTrust = { _ in asks += 1; return true }
+        creator.askTrust = { _ in asks += 1; return .trust }
         var failed: String?
         creator.onFailure = { failed = $1 }
         _ = try #require(creator.create(start: .agent("claude")))
@@ -180,7 +183,7 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
     @Test func otherRefusalsAskNothing() async throws {
         let (_, creator) = make(TrustRefusingBackend(marked: false))
         var asks = 0
-        creator.askTrust = { _ in asks += 1; return true }
+        creator.askTrust = { _ in asks += 1; return .trust }
         do {
             _ = try await creator.askingTrust { () async throws -> Int in throw WorkspaceCreationError("Not connected") }
             Issue.record("a refusal went on")
@@ -218,16 +221,27 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
     /// Review of #75803: the task is kept on the drafts list, on disk, while the question waits (Start
     /// took it off before the Mac was asked, and an app closed meanwhile lost it); once both
     /// agents start, it is off the list again.
+    /// Review of #75803 at bb223349: each agent is off the list on disk before its start goes to the
+    /// Mac again. Before, the copy stayed until the workspace was made, and an app killed meanwhile
+    /// came back with the task in Drafts while the Mac already had its workspace.
     @Test func theTaskIsKeptOnDiskWhileTheQuestionWaits() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("trust-park-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let drafts = TaskDraftStore(directory: folder)
         await drafts.load()
         let backend = TrustRefusingBackend(marked: false)
+        let draft = Self.twoAgentTask()
+        // What a relaunch would read from disk as each start after Trust Folder reaches the Mac.
+        var onDiskAtRetry: [(harness: String, picks: [String]?)] = []
+        backend.onCreate = { request in
+            guard !backend.trusted.isEmpty, case .agent(let harness) = request.start else { return }
+            let relaunched = TaskDraftStore(directory: folder)
+            await relaunched.load()
+            onDiskAtRetry.append((harness, relaunched.entry(draft.id)?.picks.map(\.harness)))
+        }
         let (_, creator) = make(backend, drafts: drafts)
         let asker = Asker()
         creator.askTrust = { await asker.ask($0) }
-        let draft = Self.twoAgentTask()
         creator.startTask(draft)
         await asker.waitAsked(creator, agents: 2)
         await drafts.flush()
@@ -238,11 +252,100 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
         #expect(Set(kept.picks.map(\.harness)) == ["claude", "codex"])
         asker.answer(true)
         await creator.settle()
+        #expect(onDiskAtRetry.map(\.harness).sorted() == ["claude", "codex"])
+        for retry in onDiskAtRetry {
+            #expect(retry.picks?.contains(retry.harness) != true, "\(retry.harness) is off the list on disk when its start reaches the Mac again")
+        }
         await drafts.flush()
         #expect(drafts.entry(draft.id) == nil, "both started: off the list again")
         let after = TaskDraftStore(directory: folder)
         await after.load()
         #expect(after.entry(draft.id) == nil)
+    }
+
+    /// Review of #75803 at bb223349: a New Task for one agent is off the drafts list on disk when its
+    /// second create (the start after Trust Folder) reaches the Mac.
+    @Test func aOneAgentTaskIsOffTheDiskWhenItsSecondCreateComes() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("trust-park-one-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let drafts = TaskDraftStore(directory: folder)
+        await drafts.load()
+        let backend = TrustRefusingBackend(marked: false)
+        var draft = TaskDraft(prompt: "Fix the flaky upload test", picks: [TaskAgentPick(harness: "claude")])
+        draft.launch = .chat
+        var onDisk: [Bool] = []
+        backend.onCreate = { _ in
+            let relaunched = TaskDraftStore(directory: folder)
+            await relaunched.load()
+            onDisk.append(relaunched.entry(draft.id) != nil)
+        }
+        let (store, creator) = make(backend, drafts: drafts)
+        let asker = Asker()
+        creator.askTrust = { await asker.ask($0) }
+        let made = creator.startTask(draft)
+        await asker.waitAsked(creator, agents: 1)
+        asker.answer(true)
+        await creator.settle()
+        #expect(backend.starts == 2)
+        #expect(onDisk.last == false, "off the list on disk when the second create comes")
+        #expect(made.allSatisfy { placeholder in store.workspaces.contains { $0.id == placeholder.id } })
+    }
+
+    /// Review of #75803 at bb223349: Trust Folder, but the task can't leave the drafts list on disk
+    /// (the drafts folder can't be written): its start never goes to the Mac again, since a relaunch
+    /// would start it a second time, and the task comes back.
+    @Test func aTaskThatCantLeaveTheDraftsOnDiskIsNotStartedAgain() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("trust-unwritable-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let drafts = TaskDraftStore(directory: folder)
+        await drafts.load()
+        let backend = TrustRefusingBackend(marked: false)
+        let (_, creator) = make(backend, drafts: drafts)
+        let asker = Asker()
+        creator.askTrust = { await asker.ask($0) }
+        var failed: [String] = []
+        creator.onFailure = { failed.append($1) }
+        var draft = TaskDraft(prompt: "Fix the flaky upload test", picks: [TaskAgentPick(harness: "claude")])
+        draft.launch = .chat
+        creator.startTask(draft)
+        await asker.waitAsked(creator, agents: 1)
+        await drafts.flush()
+        let parked = TaskDraftStore(directory: folder)
+        await parked.load()
+        #expect(parked.entry(draft.id) != nil, "kept on disk while the question waits")
+        // From here no write of the drafts folder lands.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        asker.answer(true)
+        await creator.settle()
+        #expect(backend.trusted.count == 1, "the person's Trust Folder is recorded")
+        #expect(backend.starts == 1, "the start never went to the Mac again")
+        #expect(failed == [WorkspaceCreator.draftsNotUpdated])
+        #expect(creator.taskDraft.id == draft.id && creator.taskDraft.prompt == "Fix the flaky upload test", "the task is back")
+    }
+
+    /// Review of #75803 at bb223349: nothing could show the question (the shell had no window): the
+    /// refusal says why the start didn't happen, never "Choose Trust Folder when it asks", which
+    /// pointed at a question the person never saw. Nothing is recorded.
+    @Test func aQuestionNothingCouldShowSaysWhyTheStartDidntHappen() async throws {
+        for marked in [false, true] {
+            let backend = TrustRefusingBackend(marked: marked)
+            let (_, creator) = make(backend)
+            var asked: [FolderTrustAsk] = []
+            creator.askTrust = { asked.append($0); return .notAsked }
+            var failed: String?
+            creator.onFailure = { failed = $1 }
+            _ = try #require(creator.create(start: .agent("claude")))
+            await creator.settle()
+            let ask = try #require(asked.first)
+            #expect(backend.trusted.isEmpty && backend.starts == 1)
+            #expect(failed == ask.notAskedReason)
+            #expect(failed == (marked ? "You marked app Don't Trust, so Claude Code didn't start."
+                                      : "Claude Code isn't trusted in app yet, so it didn't start."))
+            #expect(failed?.contains("when it asks") == false)
+        }
     }
 
     /// Not Now on a two-agent task: the task comes back once, both agents with it, as a refused

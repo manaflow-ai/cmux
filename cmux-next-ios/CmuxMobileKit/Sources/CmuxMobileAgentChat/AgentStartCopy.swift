@@ -45,6 +45,51 @@ public enum AgentStartCopy {
         String(localized: "mobile.agentChat.start.aboveHome \(folder)", bundle: .module)
     }
 
+    /// A start refused in the home folder itself, which the phone doesn't ask about there (the Mac
+    /// trusts it only after its own "Start in your home folder?").
+    public static func homeNotTrusted(_ agent: String) -> String {
+        String(localized: "mobile.agentChat.start.homeNotTrusted \(agent)", bundle: .module)
+    }
+
+    /// A start refused in a folder the phone can't place against the Mac's home folder, so it
+    /// doesn't ask about it (it never guesses).
+    public static func notTrustedOnMac(_ agent: String, folder: String) -> String {
+        String(localized: "mobile.agentChat.start.notTrustedOnMac \(agent) \(folder)", bundle: .module)
+    }
+
+    /// The Mac didn't record the person's Trust Folder (`mac`: its name).
+    public static func trustNotRecorded(_ mac: String) -> String {
+        String(localized: "mobile.agentChat.start.trustNotRecorded \(mac)", bundle: .module)
+    }
+
+    /// The Mac didn't record Trust Folder because this iPhone's Full access is off there.
+    public static func trustNotRecordedFullAccess(_ mac: String) -> String {
+        String(localized: "mobile.agentChat.start.trustNotRecordedFullAccess \(mac)", bundle: .module)
+    }
+
+    /// A new chat's pick, named as the person saw it ("effort High", "mode Plan", "Fast mode On"),
+    /// in a note that it couldn't be applied.
+    public static func effortPick(_ name: String) -> String {
+        String(localized: "mobile.agentChat.pick.effort \(name)", bundle: .module)
+    }
+    public static func modePick(_ name: String) -> String {
+        String(localized: "mobile.agentChat.pick.mode \(name)", bundle: .module)
+    }
+    public static func optionPick(_ option: String, value: String) -> String {
+        String(localized: "mobile.agentChat.pick.option \(option) \(value)", bundle: .module)
+    }
+
+    /// A pick the Mac's agent (`agent`) no longer offers: the chat starts on the agent's own value.
+    public static func pickNotOffered(_ pick: String, agent: String) -> String {
+        String(localized: "mobile.agentChat.pick.notOffered \(pick) \(agent)", bundle: .module)
+    }
+
+    /// Picks the phone couldn't check: the Mac didn't list the agent's options.
+    public static func picksNotRead(_ picks: [String]) -> String {
+        let list = picks.formatted(.list(type: .and, width: .narrow))
+        return String(localized: "mobile.agentChat.pick.notRead \(list)", bundle: .module)
+    }
+
     /// A Mac too old to start a tab's chat from the phone: the one line after Send, the
     /// message back in the composer. Never shown before a Send (I51).
     public static func update(_ mac: String) -> String {

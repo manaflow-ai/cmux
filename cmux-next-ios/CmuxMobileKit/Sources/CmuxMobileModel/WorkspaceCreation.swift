@@ -672,9 +672,9 @@ public final class WorkspaceCreator {
     public private(set) var preferredMacID: String?
     /// A creation the Mac refused: the removed placeholder and the reason.
     @ObservationIgnored public var onFailure: (@MainActor (Workspace, String) -> Void)?
-    /// Asks the person the Mac's folder trust question for a start it refused (``FolderTrustAsk``);
-    /// true for Trust Folder. nil: the refusal shows as it comes (``askingTrust(_:)``).
-    @ObservationIgnored public var askTrust: (@MainActor (FolderTrustAsk) async -> Bool)?
+    /// Asks the person the Mac's folder trust question for a start it refused (``FolderTrustAsk``).
+    /// nil: the refusal shows as it comes (``askingTrust(_:)``).
+    @ObservationIgnored public var askTrust: (@MainActor (FolderTrustAsk) async -> FolderTrustAnswer)?
     /// New Task's workspace stands, but its task didn't reach the chat: the workspace, the
     /// task (the shell puts it in that chat's composer) and why.
     @ObservationIgnored public var onTaskNotDelivered: (@MainActor (Workspace, AgentTask, TaskDeliveryFailure) -> Void)?
@@ -737,7 +737,7 @@ public final class WorkspaceCreator {
     @ObservationIgnored var refusedTasks: [String: RefusedTaskPlace] = [:]
     /// The folder trust questions being asked, by Mac and folder (FolderTrustAsk.swift): every
     /// start refused for the same folder waits on the one answer.
-    @ObservationIgnored var openTrustAsks: [String: [CheckedContinuation<Bool, Never>]] = [:]
+    @ObservationIgnored var openTrustAsks: [String: [CheckedContinuation<FolderTrustAnswer, Never>]] = [:]
     /// New Task drafts kept on the drafts list while their start waits on a trust answer, by
     /// placeholder id (FolderTrustAsk.swift).
     @ObservationIgnored var trustParked: [String: TaskDraft] = [:]
@@ -991,6 +991,10 @@ public final class WorkspaceCreator {
         }
     }
 
+    /// A New Task whose draft couldn't leave the drafts list on disk: never started, since a draft
+    /// still there after a relaunch would start it a second time.
+    static let draftsNotUpdated = "Couldn't update this iPhone's saved drafts, so the task wasn't started. Try again."
+
     private func run(_ request: NewWorkspaceRequest, placeholder: Workspace) async {
         defer { tasks[placeholder.id] = nil }
         do {
@@ -998,10 +1002,7 @@ public final class WorkspaceCreator {
                 // Off the drafts list on disk before anything reaches the Mac: a draft still
                 // there after a relaunch would start the task a second time.
                 await taskDrafts.flush()
-                if taskDrafts.lastWriteFailed {
-                    throw WorkspaceCreationError("Couldn't update this iPhone's saved drafts, so the task wasn't started. Try again.",
-                                                 isForPerson: true)
-                }
+                if taskDrafts.lastWriteFailed { throw WorkspaceCreationError(Self.draftsNotUpdated, isForPerson: true) }
             }
             let real = try await askingTrust(parking: placeholder.id) { try await self.backend.create(request, placeholder: placeholder) }
             store.resolvePending(placeholder.id, with: real)

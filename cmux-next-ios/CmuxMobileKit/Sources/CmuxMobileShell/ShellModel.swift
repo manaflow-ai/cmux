@@ -173,7 +173,7 @@ final class ShellModel {
     /// (ShellModel+FolderTrust.swift). One dropped or replaced unanswered is Not Now.
     var folderTrust: PendingFolderTrust? {
         didSet {
-            if let oldValue, oldValue !== folderTrust { oldValue.answer(false) }
+            if let oldValue, oldValue !== folderTrust { oldValue.answer(.notNow) }
             updateTerminalsCovered()
         }
     }
@@ -433,7 +433,7 @@ final class ShellModel {
             self?.workspaceCreationFailed(placeholder, message: message)
         }
         creator.askTrust = { [weak self] ask in
-            await self?.askFolderTrust(ask) ?? false
+            await self?.askFolderTrust(ask) ?? .notAsked
         }
         creator.onTaskNotDelivered = { [weak self] workspace, task, failure in
             self?.taskNotDelivered(workspace, task: task, failure: failure)

@@ -13,8 +13,8 @@ final class PendingFolderTrust {
     let ask: FolderTrustAsk
     let macName: String
     /// The starts waiting on the answer.
-    private var waiters: [CheckedContinuation<Bool, Never>] = []
-    private(set) var answered: Bool?
+    private var waiters: [CheckedContinuation<FolderTrustAnswer, Never>] = []
+    private(set) var answered: FolderTrustAnswer?
 
     init(ask: FolderTrustAsk, macName: String) {
         self.ask = ask
@@ -23,31 +23,31 @@ final class PendingFolderTrust {
 
     /// Never left unanswered: a question dropped without one is Not Now, so no start waits forever.
     isolated deinit {
-        for waiter in waiters { waiter.resume(returning: false) }
+        for waiter in waiters { waiter.resume(returning: .notNow) }
     }
 
     var title: String { ask.marked ? AgentStartCopy.markedTitle(ask.folderName) : AgentStartCopy.trustTitle }
     /// The folder and its Mac, then what Trust Folder allows.
     var message: String { "\(ask.folder) (\(macName))\n\n\(ask.marked ? AgentStartCopy.markedBody : AgentStartCopy.trustBody)" }
 
-    func wait(_ continuation: CheckedContinuation<Bool, Never>) {
+    func wait(_ continuation: CheckedContinuation<FolderTrustAnswer, Never>) {
         if let answered { continuation.resume(returning: answered) } else { waiters.append(continuation) }
     }
 
-    /// The person's answer, for every start waiting on it; only the first one counts.
-    func answer(_ trust: Bool) {
+    /// The answer, for every start waiting on it; only the first one counts.
+    func answer(_ answer: FolderTrustAnswer) {
         guard answered == nil else { return }
-        answered = trust
+        answered = answer
         let all = waiters
         waiters = []
-        for waiter in all { waiter.resume(returning: trust) }
+        for waiter in all { waiter.resume(returning: answer) }
     }
 }
 
 extension ShellModel {
-    /// Asks the person `ask`; true for Trust Folder. One question shows at a time: another one
-    /// waits its turn, and the starts for a question already asked wait on its answer.
-    func askFolderTrust(_ ask: FolderTrustAsk) async -> Bool {
+    /// Asks the person `ask`. One question shows at a time: another one waits its turn, and the
+    /// starts for a question already asked wait on its answer.
+    func askFolderTrust(_ ask: FolderTrustAsk) async -> FolderTrustAnswer {
         let asked = ([folderTrust].compactMap(\.self) + folderTrustQueue)
             .first { $0.ask.macID == ask.macID && $0.ask.folder == ask.folder }
         let pending = asked ?? PendingFolderTrust(
@@ -59,10 +59,15 @@ extension ShellModel {
         }
     }
 
-    /// The answer to `pending`, Trust Folder or Not Now; the question goes, and the next one shows
-    /// once it has (a fresh alert, never the old one's content changed in place).
+    /// The person's answer to `pending`, Trust Folder or Not Now.
     func answerFolderTrust(_ pending: PendingFolderTrust, trust: Bool) {
-        pending.answer(trust)
+        answerFolderTrust(pending, trust ? .trust : .notNow)
+    }
+
+    /// The answer to `pending`; the question goes, and the next one shows once it has (a fresh
+    /// alert, never the old one's content changed in place).
+    func answerFolderTrust(_ pending: PendingFolderTrust, _ answer: FolderTrustAnswer) {
+        pending.answer(answer)
         folderTrustQueue.removeAll { $0 === pending }
         guard folderTrust === pending else { return }
         folderTrust = nil
@@ -86,12 +91,26 @@ struct FolderTrustAlert: ViewModifier {
     }
 }
 
+/// Where the question's window goes: the shell's window scene, its windows and the one with the
+/// keyboard (a stand-in in tests, which have no scene).
+@MainActor
+protocol FolderTrustScene: AnyObject {
+    var windows: [UIWindow] { get }
+    var keyWindow: UIWindow? { get }
+    /// A new window in this scene, hidden.
+    func makeWindow() -> UIWindow
+}
+
+extension UIWindowScene: FolderTrustScene {
+    func makeWindow() -> UIWindow { UIWindow(windowScene: self) }
+}
+
 /// The question's own window, above the app's (as the app lock's is): a sheet or cover of the app,
 /// one still closing too (New Task's after Start), can't keep the alert from showing, so the
 /// person always gets the question and the start always gets its answer.
 @MainActor
 final class FolderTrustWindow {
-    weak var scene: UIWindowScene?
+    weak var scene: (any FolderTrustScene)?
     private var window: UIWindow?
 
     func update(_ shell: ShellModel) {
@@ -100,8 +119,8 @@ final class FolderTrustWindow {
             return
         }
         guard let scene else {
-            // Nowhere to ask: Not Now, and the refusal shows.
-            shell.answerFolderTrust(pending, trust: false)
+            // Nowhere to ask: the start's refusal says why it didn't happen, never "when it asks".
+            shell.answerFolderTrust(pending, .notAsked)
             return
         }
         // A fresh window for each question: its alert is presented as the window appears.
@@ -118,7 +137,7 @@ final class FolderTrustWindow {
         if ShellKeyWindow.mayTake(at: window.windowLevel, from: scene.keyWindow) { window.makeKey() }
     }
 
-    private func appWindow(_ scene: UIWindowScene) -> UIWindow? {
+    private func appWindow(_ scene: any FolderTrustScene) -> UIWindow? {
         scene.windows.first { $0 !== window && $0.windowLevel == .normal && !$0.isHidden }
     }
 
@@ -131,8 +150,8 @@ final class FolderTrustWindow {
         if hadKeyboard, let scene { ShellKeyWindow.next(in: scene.windows, leaving: window)?.makeKey() }
     }
 
-    private func make(_ scene: UIWindowScene, _ shell: ShellModel) -> UIWindow {
-        let window = UIWindow(windowScene: scene)
+    private func make(_ scene: any FolderTrustScene, _ shell: ShellModel) -> UIWindow {
+        let window = scene.makeWindow()
         // Above the app's window and its presentations, below the app lock's (.alert + 1).
         window.windowLevel = .alert
         window.backgroundColor = .clear

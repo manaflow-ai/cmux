@@ -23,7 +23,7 @@ import UIKit
     }
 
     /// Asks through the creator's hook, as a refused start does; the answer comes from the task.
-    func asking(_ shell: ShellModel, _ ask: FolderTrustAsk) -> Task<Bool?, Never> {
+    func asking(_ shell: ShellModel, _ ask: FolderTrustAsk) -> Task<FolderTrustAnswer?, Never> {
         Task { await shell.creator.askTrust?(ask) }
     }
 
@@ -47,7 +47,7 @@ import UIKit
         #expect(question.message.contains(AgentStartCopy.markedBody))
         #expect(shell.terminalTabs.shellCovered, "a terminal under the alert gives up the keyboard")
         shell.answerFolderTrust(question, trust: true)
-        #expect(await answer.value == true)
+        #expect(await answer.value == .trust)
         #expect(shell.folderTrust == nil)
     }
 
@@ -59,7 +59,7 @@ import UIKit
         #expect(question.title == AgentStartCopy.trustTitle)
         #expect(question.message.contains(AgentStartCopy.trustBody))
         shell.answerFolderTrust(question, trust: false)
-        #expect(await answer.value == false)
+        #expect(await answer.value == .notNow)
         #expect(shell.folderTrust == nil)
     }
 
@@ -74,8 +74,8 @@ import UIKit
         #expect(shell.folderTrust === question)
         #expect(shell.folderTrustQueue.isEmpty, "no second question for the same folder")
         shell.answerFolderTrust(question, trust: true)
-        #expect(await first.value == true)
-        #expect(await second.value == true)
+        #expect(await first.value == .trust)
+        #expect(await second.value == .trust)
     }
 
     /// Review of #75803: another folder's question waits its turn (never an instant Not Now) and
@@ -89,10 +89,10 @@ import UIKit
         #expect(shell.folderTrust === question)
         #expect(shell.folderTrustQueue.map(\.ask) == [pending])
         shell.answerFolderTrust(question, trust: true)
-        #expect(await first.value == true)
+        #expect(await first.value == .trust)
         let next = try await shown(shell, pending)
         shell.answerFolderTrust(next, trust: false)
-        #expect(await second.value == false)
+        #expect(await second.value == .notNow)
         #expect(shell.folderTrust == nil && shell.folderTrustQueue.isEmpty)
     }
 
@@ -103,30 +103,32 @@ import UIKit
         let dropped = asking(shell, marked)
         _ = try await shown(shell, marked)
         shell.folderTrust = nil
-        #expect(await dropped.value == false)
+        #expect(await dropped.value == .notNow)
 
         let replaced = asking(shell, pending)
         _ = try await shown(shell, pending)
         shell.folderTrust = PendingFolderTrust(ask: marked, macName: "Mac")
-        #expect(await replaced.value == false)
+        #expect(await replaced.value == .notNow)
     }
 
-    /// No window to ask in (the shell's view isn't on screen): Not Now at once, never a wait.
-    @Test func withNowhereToAskTheAnswerIsNotNow() async throws {
+    /// No window to ask in (the shell's view isn't on screen): answered at once, never a wait, as
+    /// not asked. Review of #75803 at bb223349: it was Not Now, and the start's refusal said "Choose
+    /// Trust Folder when it asks" about a question that never showed (``FolderTrustAskTests``).
+    @Test func withNowhereToAskTheStartHearsItWasNotAsked() async throws {
         let shell = makeShell()
         let answer = asking(shell, pending)
         _ = try await shown(shell, pending)
         FolderTrustWindow().update(shell)
-        #expect(await answer.value == false)
+        #expect(await answer.value == .notAsked)
         #expect(shell.folderTrust == nil)
     }
 
     /// Only the first answer counts.
     @Test func onlyTheFirstAnswerCounts() async throws {
         let question = PendingFolderTrust(ask: pending, macName: "Mac")
-        question.answer(true)
-        question.answer(false)
-        #expect(await withCheckedContinuation { question.wait($0) } == true)
+        question.answer(.trust)
+        question.answer(.notNow)
+        #expect(await withCheckedContinuation { question.wait($0) } == .trust)
     }
 
     func window(_ level: UIWindow.Level, shown: Bool = true) -> UIWindow {
@@ -146,6 +148,69 @@ import UIKit
         #expect(ShellKeyWindow.mayTake(at: question, from: window(.normal)), "the app's window")
         #expect(ShellKeyWindow.mayTake(at: question, from: window(.alert)), "the question before it")
         #expect(ShellKeyWindow.mayTake(at: question, from: nil))
+    }
+
+    /// A window that counts each time it is made the key window (a test has no scene to give it
+    /// the keyboard in, so only the count).
+    final class KeyWindowProbe: UIWindow {
+        var madeKey = 0
+        override func makeKey() { madeKey += 1 }
+    }
+
+    /// The shell's scene as the question's window sees it: the app's window, the app lock's
+    /// (`.alert + 1`, the key window while locked) and the windows the question made.
+    @MainActor final class StandInScene: FolderTrustScene {
+        let app = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let lock = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        var made: [KeyWindowProbe] = []
+
+        init(locked: Bool) {
+            app.isHidden = false
+            lock.windowLevel = .alert + 1
+            lock.isHidden = !locked
+        }
+
+        var windows: [UIWindow] { [app, lock] + made }
+        var keyWindow: UIWindow? { lock.isHidden ? app : lock }
+        func makeWindow() -> UIWindow {
+            let window = KeyWindowProbe(frame: app.frame)
+            made.append(window)
+            return window
+        }
+    }
+
+    /// A question shown through its own window (``FolderTrustWindow/update(_:)``) in `scene`, then
+    /// answered `answer`: how many times its window was made the key window while it showed, and
+    /// the answer the start got.
+    func showAndAnswer(in scene: StandInScene, _ answer: FolderTrustAnswer) async throws -> (madeKey: Int, answer: FolderTrustAnswer?) {
+        let shell = makeShell()
+        let host = FolderTrustWindow()
+        host.scene = scene
+        let asked = asking(shell, pending)
+        let question = try await shown(shell, pending)
+        host.update(shell)
+        let window = try #require(scene.made.first, "the question shows in its own window")
+        #expect(!window.isHidden && window.windowLevel == .alert)
+        let madeKey = window.madeKey
+        shell.answerFolderTrust(question, answer)
+        host.update(shell)
+        #expect(window.isHidden, "answered: its window goes")
+        return (madeKey, await asked.value)
+    }
+
+    /// Review of #75803 at bb223349: the question's own window, shown while the app lock's window
+    /// holds the keyboard, never takes it (a hardware keyboard's Return or Escape would answer the
+    /// question hidden under the lock); over the app's own window it takes it.
+    @Test func theQuestionsWindowLeavesTheKeyboardWithTheAppLock() async throws {
+        let lockedScene = StandInScene(locked: true)
+        let locked = try await showAndAnswer(in: lockedScene, .notNow)
+        #expect(locked.madeKey == 0, "locked: the app lock's window keeps the keyboard")
+        #expect(locked.answer == .notNow)
+        let openScene = StandInScene(locked: false)
+        let open = try await showAndAnswer(in: openScene, .trust)
+        #expect(open.madeKey == 1, "over the app's own window the question takes the keyboard")
+        #expect(open.answer == .trust)
+        withExtendedLifetime((lockedScene, openScene)) {}
     }
 
     /// When the lock or the question goes, the keyboard goes to the question still up, else to the
