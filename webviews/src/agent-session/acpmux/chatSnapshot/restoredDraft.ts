@@ -25,20 +25,51 @@ export const SNAPSHOT_DRAFT_MAX_CHARS = 64 * 1024;
 /// Chats whose stood-in prompt an acpmux read replaced: never drawn again on this page.
 const replaced = new Set<string>();
 
-/// The prompt the host served for chat `sessionId`, or undefined: none served, another chat's, an
-/// empty prompt, or one an acpmux read of this page already answered for.
+/// Drafts of chats this page never read, read while a switch to them loads (pane/paneSnapshot.ts
+/// `chat.select`), as acpmux's draft last seen. A switch draws the chat once its rows are in, and the
+/// composer's own read goes only then: the composer drew the chat with an empty prompt and grew to its
+/// draft a round trip later (Leo, 2026-12-08: "sometimes the composer jumps at the bottom when loading
+/// between sessions"; agent-pane-switch-composer-still.test.ts). Held as the copy's prompt is: the
+/// composer's read replaces it untouched, and typing on it is never merged twice.
+const ahead = new Map<string, string>();
+/// Chats whose draft read ahead is kept at once; a switch takes one.
+const AHEAD_KEPT = 16;
+
+/// Notes chat `sessionId`'s draft read ahead of a switch to it.
+export function noteDraftAhead(sessionId: string, draft: string | undefined): void {
+  ahead.delete(sessionId);
+  if (replaced.has(sessionId) || !draft?.trim()) return;
+  ahead.set(sessionId, draft);
+  for (const oldest of ahead.keys()) {
+    if (ahead.size <= AHEAD_KEPT) break;
+    ahead.delete(oldest);
+  }
+}
+
+/// The prompt the host served for chat `sessionId`, or its draft read ahead of a switch
+/// (`noteDraftAhead`), or undefined: none served or read, another chat's, an empty prompt, or one an
+/// acpmux read of this page already answered for.
 export function restoredDraft(sessionId: string | undefined): string | undefined {
   if (!sessionId || replaced.has(sessionId) || typeof window === "undefined") return undefined;
   const globals = window as unknown as Record<string, unknown>;
-  if (globals[RESTORED_CHAT] !== sessionId) return undefined;
-  const draft = globals[RESTORED_DRAFT];
-  return typeof draft === "string" && draft.trim() ? draft : undefined;
+  if (globals[RESTORED_CHAT] === sessionId) {
+    const draft = globals[RESTORED_DRAFT];
+    if (typeof draft === "string" && draft.trim()) return draft;
+  }
+  return ahead.get(sessionId);
 }
 
 /// An acpmux read of `sessionId`'s draft answered: from here the prompt is acpmux's, and a composer
 /// that mounts again on this page never draws the copy's.
 export function replacedRestoredDraft(sessionId: string | undefined): void {
-  if (sessionId) replaced.add(sessionId);
+  if (!sessionId) return;
+  replaced.add(sessionId);
+  ahead.delete(sessionId);
+}
+
+/// Whether this page's composer read chat `sessionId`'s draft from acpmux (a draft read ahead is moot).
+export function draftReadHere(sessionId: string): boolean {
+  return replaced.has(sessionId);
 }
 
 /// The draft the copy (or miss) being written carries: the composer's text, or none when it is
