@@ -90,12 +90,16 @@ final class HostURLOpens {
         let url = URL(string: text)
         var record = HostURLOpenRecord(machine: daemon.machineID, terminal: terminal, url: url)
         defer { remember(record) }
-        guard let sink, let url, let tab = daemon.store.tab(terminalResource: ResourceID(rawValue: terminal)) else { return false }
+        guard let sink, let localhost, let url, let tab = daemon.store.tab(terminalResource: ResourceID(rawValue: terminal)) else { return false }
         let now = ContinuousClock.now
+        // Loopback reaches the sender's computer only on its forward, in a Chromium tab, with the workspace's
+        // remote localhost on: else a loopback page would load this Mac's own, so the rule refuses it.
+        let route = localhost.route(for: tab, engine: .cef, url: url)
+        let forward = if case .machine = route { true } else { false }
         guard let decision = HostURLOpenDecision.decide(
             url, attendedSecondsAgo: attendedSecondsAgo(machineID: daemon.machineID, tab: tab.id, now: now, sink: sink),
             recentOpens: host.recentOpens(terminal, since: now - Self.window),
-            forward: daemon.supports(DaemonCapability.loopbackForward.rawValue)) else {
+            forward: forward) else {
             logger.error("host url-open refused: this app's rules library has no host_open op")
             record.outcome = "no-rule"
             return false
@@ -103,7 +107,7 @@ final class HostURLOpens {
         record.action = decision.action.rawValue
         record.reason = decision.reason
         logger.info("host url-open \(decision.action.rawValue, privacy: .public) (\(decision.reason, privacy: .public))")
-        let machine = localhost?.machineName(of: daemon) ?? daemon.machineID, machineID = daemon.machineID, tabID = tab.id
+        let machine = localhost.machineName(of: daemon), machineID = daemon.machineID, tabID = tab.id
         switch decision.action {
         case .open:
             let opened = sink.open(url: url, machineID: machineID, fromTerminal: terminal, tab: tabID)
@@ -122,8 +126,11 @@ final class HostURLOpens {
             record.outcome = "held"
             return false
         case .refuse:
-            // Seen on screen, with the computer's name: the person's program waits on it.
-            if decision.reason == "update" { sink.refuseHostOpen(RemoteLocalhostStrings.helpUpdate(machine)) }
+            // Seen on screen, with the computer's name (why localhost is not that computer's): the person's program
+            // waits on it.
+            if decision.reason == "update" {
+                sink.refuseHostOpen(localhost.badge(for: tab, url: url, engine: .cef)?.help ?? RemoteLocalhostStrings.helpUpdate(machine))
+            }
             record.outcome = "refused"
             return false
         }
