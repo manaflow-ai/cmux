@@ -94,6 +94,11 @@ struct SidebarTileDragHeldPressTests {
             try move(h, &point, down: 4)
             steps += 1
         }
+        // One move more. This harness's list has no scroll view, so it is as tall as its rows, held at the window's
+        // bottom: the move that took Pinned's block out of the look made the list shorter by that block, under the
+        // pointer, after it had placed the card. The app's list is a scroll view's document: its top stands when its
+        // height changes. The next move places the card where the list is now.
+        try move(h, &point, down: 4)
         let drag = try #require(h.list.drag, "the pinned row did not lift through the window's own events")
         try #require(drag.tileRegion === owner.region, "the drag's press is not held in Pinned's block row")
         try #require(drag.docTarget?.section == Harness.machineSection, "the card never reached the list: \(String(describing: drag.docTarget))")
