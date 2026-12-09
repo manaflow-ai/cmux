@@ -64,7 +64,7 @@ public final class DisplayBackdropBinding {
     private let displayID: () -> String?
     private let now: () -> Date
     private let calendar: () -> Calendar
-    private let listFolder: @Sendable (String) async -> [BackdropSelection]
+    private let listFolder: @concurrent @Sendable (String) async -> [BackdropSelection]
     private let lifecycle: DisplayBackdropLifecycle
     private let deinitAdapter: DisplayBackdropDeinitAdapter
     private let recordObserver: ((Notification.Name, AnyObject?, OperationQueue?) -> Void)?
@@ -83,7 +83,7 @@ public final class DisplayBackdropBinding {
     public init(window: NSWindow, scope: ThemeScope, center: NotificationCenter = .default,
                 displayID: @escaping () -> String?, now: @escaping () -> Date = Date.init,
                 calendar: @escaping () -> Calendar = { .current },
-                listFolder: @escaping @Sendable (String) async -> [BackdropSelection] = DisplayBackdropBinding.readFolder,
+                listFolder: @escaping @concurrent @Sendable (String) async -> [BackdropSelection] = DisplayBackdropBinding.readFolder,
                 recordObserver: ((Notification.Name, AnyObject?, OperationQueue?) -> Void)? = nil,
                 recordRemoval: (() -> Void)? = nil) {
         self.scope = scope; self.displayID = displayID; self.now = now; self.calendar = calendar

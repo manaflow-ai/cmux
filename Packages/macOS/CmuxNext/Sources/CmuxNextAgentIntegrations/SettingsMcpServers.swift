@@ -41,8 +41,8 @@ public final class SettingsMcpServers: PageProvider {
     private(set) var problem: String?
     @ObservationIgnored private let chief: @MainActor () async -> URL?
     @ObservationIgnored private let home: @MainActor () async -> URL?
-    @ObservationIgnored private let runCLI: @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data)
-    @ObservationIgnored private let streamCLI: @Sendable (URL, [String], [String: String], @escaping @Sendable (JSONValue) -> Void) async -> Int32
+    @ObservationIgnored private let runCLI: @concurrent @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data)
+    @ObservationIgnored private let streamCLI: @concurrent @Sendable (URL, [String], [String: String], @escaping @Sendable (JSONValue) -> Void) async -> Int32
     @ObservationIgnored private let openPage: @MainActor (URL) -> Void
     @ObservationIgnored private var resolvedHome: URL??
     @ObservationIgnored private var generation = 0
@@ -58,8 +58,8 @@ public final class SettingsMcpServers: PageProvider {
     public init(chief: @escaping @MainActor () async -> URL?,
                 home: @escaping @MainActor () async -> URL?,
                 openPage: @escaping @MainActor (URL) -> Void,
-                runCLI: @escaping @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data) = SettingsMcpServers.run,
-                streamCLI: @escaping @Sendable (URL, [String], [String: String], @escaping @Sendable (JSONValue) -> Void) async -> Int32 = SettingsMcpServers.stream) {
+                runCLI: @escaping @concurrent @Sendable (URL, [String], [String: String]) async throws -> (Int32, Data, Data) = SettingsMcpServers.run,
+                streamCLI: @escaping @concurrent @Sendable (URL, [String], [String: String], @escaping @Sendable (JSONValue) -> Void) async -> Int32 = SettingsMcpServers.stream) {
         self.chief = chief
         self.home = home
         self.openPage = openPage

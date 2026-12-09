@@ -1394,6 +1394,110 @@ mark {
   margin-left: auto;
 }
 
+/* Teams: one list, the active team the checked row. The whole left side (check, name, role) is the
+   radio's label, so a click anywhere on it picks the team; the check column keeps every name on one edge. */
+.accounts-team-help {
+  margin: 0 0 var(--ds-space-2);
+}
+
+.accounts-team-pick {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--ds-space-3);
+  min-width: 0;
+  cursor: default;
+}
+
+.accounts-team-pick > .row-label {
+  display: flex;
+  flex-direction: column;
+}
+
+.accounts-team-check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ds-space-5);
+  height: var(--ds-space-5);
+  color: var(--accent);
+}
+
+.accounts-team-radio:focus-visible + .accounts-team-check {
+  border-radius: var(--ds-radius-sm);
+  outline: 2px solid var(--accent);
+}
+
+.accounts-team-radio:disabled:not(:checked) ~ .row-label {
+  opacity: 0.6;
+}
+
+/* An open team's details start under its name, past the check column. */
+.accounts-team-row > .accounts-team-body {
+  padding-left: calc(var(--ds-space-5) + var(--ds-space-3));
+}
+
+.accounts-team-members {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.accounts-team-member {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-3);
+}
+
+.accounts-team-member-who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.accounts-team-member-name {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+
+.accounts-team-member-who > .row-help {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.accounts-team-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ds-space-8);
+  height: var(--ds-space-8);
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--ds-color-on-accent);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+
+.accounts-team-avatar[data-member-avatar="photo"] {
+  background: transparent;
+}
+
+.accounts-team-avatar > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 /* Settings > Integrations (IntegrationsHubCard): one card of sections. A row with no control on its
    right (an approval, Link Stripe) lets its text run the card's width; its buttons sit one step under
    the text, not on it. Notes and the pause card keep a step from the Refresh line above them. */

@@ -29,6 +29,7 @@ extension GitHubConnections {
                  "account": row["account"]?["name"] ?? "GitHub",
                  "accountKey": row["account"]?["key"] ?? .null,
                  "status": .string(Self.status(row["status"]?.stringValue)),
+                 "active": .bool(row["status"]?.stringValue == "active"),
                  "canDisconnect": .bool(canDisconnect(row)),
                  "canReconfigure": .bool(canReconfigure(row)),
                  "permissions": row["scopes_granted"] ?? .array([])]

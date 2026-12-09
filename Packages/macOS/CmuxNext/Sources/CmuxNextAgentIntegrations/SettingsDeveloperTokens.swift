@@ -32,11 +32,11 @@ public final class SettingsDeveloperTokens: PageProvider {
     private(set) var lastError: (action: String, code: String, message: String)?
 
     @ObservationIgnored private let cli: @MainActor () async -> URL?
-    @ObservationIgnored private let runCLI: @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data)
+    @ObservationIgnored private let runCLI: @concurrent @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data)
     @ObservationIgnored private var generation = 0
 
     public init(cli: @escaping @MainActor () async -> URL?,
-                runCLI: @escaping @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data) = SettingsIntegrationsHub.run) {
+                runCLI: @escaping @concurrent @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data) = SettingsIntegrationsHub.run) {
         self.cli = cli
         self.runCLI = runCLI
     }

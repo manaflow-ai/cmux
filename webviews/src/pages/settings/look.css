@@ -3109,6 +3109,68 @@
   margin: 0;
 }
 
+/* cmux's own account row, one layout for every state (signed out, signing in, switching, signed in,
+   failed): a 32 px mark column that the spinner, the picture, the initials and the empty person all
+   fill, then one text column that takes the rest and wraps a long email instead of cutting it, then the
+   buttons on the row's centre line. */
+:root[data-settings-look="refined"] .settings .accounts-row[data-account="cmux"] .accounts-cmux-mark {
+  display: inline-flex;
+  flex: none;
+  width: 32px;
+  height: 32px;
+}
+
+:root[data-settings-look="refined"] .settings .rows .accounts-row[data-account="cmux"] .accounts-cmux-label {
+  max-width: none;
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .accounts-row[data-account="cmux"] .accounts-cmux-label > :is(.row-title, .row-help, .row-error) {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+
+:root[data-settings-look="refined"] .settings .accounts-service-icon.accounts-avatar-progress {
+  color: var(--polish-muted);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--look-line);
+}
+
+/* Open in Browser: a link beside the row's one button, not a second button competing with Cancel. */
+:root[data-settings-look="refined"] .settings .accounts-buttons .ui-btn.accounts-link-btn {
+  padding-inline: var(--look-px-5);
+  color: var(--accent);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .accounts-buttons .ui-btn.accounts-link-btn:hover:not(:disabled) {
+    background: transparent;
+    text-decoration: underline;
+  }
+}
+
+/* A new state (the new account after a switch, the spinner after a click) fades in, mark and words together. */
+:root[data-settings-look="refined"] .settings .accounts-row[data-account="cmux"] [data-phase-in] {
+  animation: accounts-phase-in 180ms var(--ds-ease-out, ease-out);
+}
+
+@keyframes accounts-phase-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-settings-look="refined"] .settings .accounts-row[data-account="cmux"] [data-phase-in] {
+    animation: none;
+  }
+}
+
 /* ── Refined Devices Tab ─────────────────────────────────────────────────── */
 :root[data-settings-look="refined"] .settings .devices-topbar {
   display: flex;

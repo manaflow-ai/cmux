@@ -16,7 +16,7 @@ extension CustomizeTryOnPage {
     /// the toast with the action's title shows.
     public static func bindRevert(into registry: ActionRegistry, cli: @escaping @MainActor () async -> URL?,
                                   window: @escaping @MainActor () -> NSWindow?,
-                                  run: @escaping @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = CustomizeTryOnPage.run) {
+                                  run: @escaping @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = CustomizeTryOnPage.run) {
         registry.bindEffect(revertActionID, effect: { [weak registry] _ in
             CmuxToastCenter.shared.showNotice(registry?.descriptor(for: revertActionID)?.title ?? "", id: "customizeRevert", in: window())
             return .applied(result: { await revert(cli: cli, run: run) })
@@ -25,7 +25,7 @@ extension CustomizeTryOnPage {
 
     /// `cmux --json customize revert` through `run`: success, or the CLI's error message.
     static func revert(cli: @MainActor () async -> URL?,
-                       run: @Sendable (URL, [String]) async throws -> (Int32, Data, Data)) async -> Result<[String: ActionResultValue], ActionWorkFailure> {
+                       run: @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data)) async -> Result<[String: ActionResultValue], ActionWorkFailure> {
         guard let binary = await cli() else { return .failure(ActionWorkFailure(AppsStrings.customizeNoCLI)) }
         do {
             let (status, stdout, stderr) = try await awaitConcurrently({ try await run(binary, ["--json", "customize", "revert"]) })

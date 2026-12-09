@@ -42,6 +42,11 @@ extension AccountsPageState {
         public let role: String
         /// "You" on the person's own row.
         public let you: String?
+        /// The member's picture as a compact `data:image/png;base64,...` URL once loaded (the page's CSP
+        /// allows only inline images), else nil and the page draws `initials`.
+        public let avatar: String?
+        /// Up to two initials for the fallback circle (``AccountsModel/accountInitials(for:)``).
+        public let initials: String
     }
 
     public struct TeamInvitation: Encodable, Equatable, Sendable {
@@ -256,7 +261,9 @@ extension AccountsModel {
             members: detail.members.map { member -> AccountsPageState.TeamMember in
                 let name = member.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? member.email ?? AccountsStrings.teamsUnnamedMember
                 return AccountsPageState.TeamMember(id: member.userId, name: name, detail: name == member.email ? nil : member.email,
-                             role: AccountsStrings.role(member.role), you: member.isViewer ? AccountsStrings.teamsYou : nil)
+                             role: AccountsStrings.role(member.role), you: member.isViewer ? AccountsStrings.teamsYou : nil,
+                             avatar: AccountAvatarImages.shared.dataURL(for: member.profileImageUrl),
+                             initials: Self.accountInitials(for: name))
             },
             invitationsTitle: showsInvitations ? AccountsStrings.teamsInvitations : nil,
             invitations: showsInvitations ? detail.invitations.map { invitation in

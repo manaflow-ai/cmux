@@ -78,6 +78,9 @@ import Testing
         #expect(detail.facts.first?.value == "Member")
         #expect(detail.members.map(\.role) == ["Member", "Admin"])
         #expect(detail.members.map(\.you) == ["You", nil])
+        // The team page draws each member's picture, else their initials.
+        #expect(detail.members.map(\.initials) == ["DU", "AL"])
+        #expect(detail.members.map(\.avatar) == [nil, nil])
         #expect(detail.invitations == nil)
         #expect(detail.buttons.isEmpty)
         #expect(detail.readOnly == "Only team admins can rename or delete this team.")
