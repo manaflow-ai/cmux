@@ -369,6 +369,11 @@ pub(super) fn handle_journal_extension_request(
 pub(super) fn journal_extension_error(operation: &str, error: anyhow::Error) -> ResourceError {
     let message = error.to_string();
     eprintln!("cmux-tui: {operation} failed: {error:#}");
+    if error.downcast_ref::<crate::journal_checkpoint::RestorePreviewRefused>().is_some() {
+        // The reason says what to do (a newer build's checkpoint, a session past the
+        // terminal limit): it is the answer, whatever words it holds.
+        return ResourceError::operation_failed(operation, message, json!({}));
+    }
     if error.downcast_ref::<crate::journal_ingress::JournalCommitIndeterminate>().is_some() {
         // The helper must retry the same idempotency key until SQLite exposes
         // the authoritative result. A non-retryable operation failure would
