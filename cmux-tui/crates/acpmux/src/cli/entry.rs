@@ -224,11 +224,37 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     if let Some(home) = invocation.home.clone() {
         crate::config::set_home_override(home);
     }
+    // A collate shim's call goes straight to the shim, before the CLI's grammar and runtime:
+    // through them a call took 54 ms at the median on a fleet worker (`git --version`: 3 ms), and
+    // under ten agents' load 150 ms, more than the search it budgets.
+    if let Some(code) = collate_shim_call(&args) {
+        exit_as_command(code);
+    }
     let daemon = crate::daemon_priority::is_daemon_run(&args);
     let word_rule = runtime_workers(&args);
     let parsed = parse(args, invocation);
     runtime_with(daemon, workers_for(word_rule, parsed.cli.command.as_ref()))?
         .block_on(async_main(parsed))
+}
+
+/// Ends this process with the exit of the command it ran for an agent's shell.
+fn exit_as_command(code: i32) -> ! {
+    // crash-allow: the agent's shell reads the command's own exit code, as if it ran here
+    std::process::exit(code)
+}
+
+/// `run-vm --shim collate-PROGRAM -- ARGS` (what a collate shim runs, `collate.rs`): the exit of
+/// [`crate::collate::shim_main`]. `None` for anything else, or a word that is not UTF-8 (the
+/// CLI's own parse then answers it, as before).
+fn collate_shim_call(args: &[OsString]) -> Option<i32> {
+    let [run_vm, shim, program, dashes, rest @ ..] = args else { return None };
+    if run_vm != "run-vm" || shim != "--shim" || dashes != "--" {
+        return None;
+    }
+    let program = program.to_str()?.strip_prefix(crate::collate::SHIM_PREFIX)?;
+    let rest: Vec<String> =
+        rest.iter().map(|a| a.to_str().map(str::to_owned)).collect::<Option<_>>()?;
+    Some(crate::collate::shim_main(program, &rest))
 }
 
 /// The stdio MCP servers acpmux gives each agent session (`agent_tools.rs`).
@@ -867,8 +893,7 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 Command::SpecServe { command } => crate::spec_exec::main(&command),
                 _ => 1,
             };
-            // crash-allow: the agent's shell reads the command's own exit code, as if it ran here
-            std::process::exit(code)
+            exit_as_command(code)
         }
         // No daemon: two reads of the person's plan and machines.
         Some(Command::VmUsage) => match crate::placement::tier_gate::usage_main().await {
