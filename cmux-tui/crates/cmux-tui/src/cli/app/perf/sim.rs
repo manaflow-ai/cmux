@@ -1,4 +1,4 @@
-//! `cmux perf sim [--profile cosmic-gray|unreasonable] [--scale N] [--seconds N] [--build-seconds N]
+//! `cmux perf sim [--profile baseline|unreasonable] [--scale N] [--seconds N] [--build-seconds N]
 //! [--events N] [--shape FILE]`: load on the app behind a named socket (`--app-socket` or
 //! `--socket`; it never guesses).
 //!
@@ -36,14 +36,14 @@ use serde_json::{Value, json};
 use super::super::GlobalArgs;
 use super::SimArgs;
 
-pub(super) const DEFAULT_PROFILE: &str = "cosmic-gray";
+pub(super) const DEFAULT_PROFILE: &str = "baseline";
 pub(super) const MAX_EVENTS: u64 = 1_000_000;
 const BUILTIN: &str = include_str!("profiles.json");
 /// The schema of a captured session (the mirror's export).
 pub(super) const CAPTURE_SCHEMA: &str = "cmux-perf-sim-profile/1";
 /// Captured sessions shipped with the binary, by the name a shape's `capture` gives.
 const CAPTURES: &[(&str, &str)] =
-    &[("cosmic-gray-2026-11-21", include_str!("captures/cosmic-gray-2026-11-21.json"))];
+    &[("baseline-2026-11-21", include_str!("captures/baseline-2026-11-21.json"))];
 pub(super) const MAX_SCALE: usize = 100;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -259,7 +259,7 @@ fn builtin_capture(name: &str) -> Option<Capture> {
 }
 
 /// A shape from a file's text: a capture, a bare shape, or `{"profiles": {name: shape}}`.
-/// A capture takes the built-in `profile` (else cosmic-gray) for its timings and commands.
+/// A capture takes the built-in `profile` (else baseline) for its timings and commands.
 pub(super) fn parse_shape(text: &str, profile: &str) -> Option<Shape> {
     let value: Value = serde_json::from_str(text).ok()?;
     if value["schema"] == CAPTURE_SCHEMA {
