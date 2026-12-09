@@ -81,6 +81,14 @@ public final class TerminalSession {
         didSet { if shellStall != oldValue { view.showShellStall(shellStall) } }
     }
 
+    /// The app restarts this terminal's tab and that restart is in flight (a kept tab that waits its turn,
+    /// a parked tab at its first show). Until it lands or fails, an attach the session refuses reads
+    /// "Restoring…" over the saved screen, never "Disconnected: could not attach": the app knows the
+    /// terminal is on its way. A restart that failed says so, with its button, as before.
+    public var restartInFlight = false {
+        didSet { if restartInFlight != oldValue { view.showRestartInFlight(restartInFlight) } }
+    }
+
     /// Pauses rendering while the terminal is scrolled off-screen (strip
     /// columns) or its tab is not selected. Output keeps being parsed.
     public var isRenderingSuspended = false {

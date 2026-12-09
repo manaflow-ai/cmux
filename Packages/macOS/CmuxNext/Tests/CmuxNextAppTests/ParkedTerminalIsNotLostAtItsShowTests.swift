@@ -69,6 +69,9 @@ struct ParkedTerminalIsNotLostAtItsShowTests {
         #expect(label(services.cache.terminal(for: parked, daemon: daemon)) == nil)
         // A dead tab that nothing restarts keeps its words.
         #expect(label(services.cache.terminal(for: ended, daemon: daemon)) == Self.lost)
+        // The parked tab's view is told that the app restarts it (a refused attach then reads "Restoring…"); the other is not.
+        #expect(services.cache.terminal(for: parked, daemon: daemon).session.restartInFlight)
+        #expect(!services.cache.terminal(for: ended, daemon: daemon).session.restartInFlight)
     }
 
     @Test func aParkedTabWhoseRestartFailedSaysSo() async throws {
@@ -84,5 +87,6 @@ struct ParkedTerminalIsNotLostAtItsShowTests {
         // The watch tells its view one hop after the store's change.
         for _ in 0..<1000 where entry.session.hostLoss != .restartFailed { await Task.yield() }
         #expect(label(entry) == Self.couldNotRestart)
+        #expect(!entry.session.restartInFlight, "a failed restart is not in flight: its view reads the next status as it is")
     }
 }

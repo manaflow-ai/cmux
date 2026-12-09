@@ -81,8 +81,7 @@ final class TerminalLinkWatch {
         // A tab the store no longer holds changes nothing for its view.
         switch tab.map({ life.take(dead: $0.dead, restarts: restarts($0)) }) ?? .same {
         case .ended: io.processExited()
-        // The daemon reported the terminal dead and now running (R41): a
-        // dead report can be transient, so the view must leave "exited".
+        // The daemon reported the terminal dead and now running (R41): a dead report can be transient, so the view must leave "exited".
         case .revived: io.processRevived()
         case .started: io.reconnect() // its restart landed: an attach the daemon refused meanwhile opens again at once
         case .waits: break // in restart: the daemon's answer to its attach, or the tree's change, brings it on
@@ -117,6 +116,7 @@ final class TerminalLinkWatch {
         let tab = store?.tab(surface: surface)
         let loss = life.ended ? Self.hostLoss(tab?.end) : nil
         guard let session else { return }
+        session.restartInFlight = life.waits // in restart: an attach the session refuses meanwhile reads "Restoring…"
         TerminalLaunchErrorMessage.applyHostLoss(loss, cause: loss == nil ? nil : tab?.end?.cause.map(Self.hostLossCause),
                                                  detail: loss == nil ? nil : tab?.end?.detail, to: session)
     }

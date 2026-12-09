@@ -31,6 +31,12 @@ final class TerminalStatusLabel {
     private(set) var isOverdue = false
     /// Close in the label of a pane that still starts was pressed; with none set, no Close is offered.
     var onClose: (@MainActor () -> Void)?
+    /// The app restarts this terminal's tab and that restart is in flight (``TerminalSession/restartInFlight``).
+    /// From then until the first other status after it ended, an attach the session refused reads as
+    /// restoring: the app knows the terminal is on its way, so "Disconnected: could not attach" would be a
+    /// false state. The view's status comes one hop after the restart's end, so the end alone does not lift it.
+    var restartInFlight = false { didSet { if restartInFlight { readsRefusedAsRestoring = true } } }
+    private var readsRefusedAsRestoring = false
     private let clock: RevealClock
     /// Adds a newly built label to the host.
     private let install: (TerminalStatusBanner) -> Void
@@ -62,14 +68,18 @@ final class TerminalStatusLabel {
     /// Presses the offered Close as a click on it does; false while none is offered (tests).
     func pressClose() -> Bool { banner?.pressClose() ?? false }
 
-    /// Shows the label for `status` (with the host loss, its cause and the daemon's stall), hides it,
+    /// Shows the label for the status the view was `told` (with the host loss, its cause and the daemon's stall;
+    /// a refused attach of a tab in restart as restoring: ``restartInFlight``), hides it,
     /// or waits. A label on screen stays (with the new words); a hidden one waits its status's delay
     /// first. A change while it still waits keeps its deadline from the same start. Automatic
     /// restore and reconnect clear any label and cancel the wait. Returns whether the label's view
     /// changed (the host lays it out).
     @discardableResult
-    func show(_ status: TerminalConnectionStatus, hostLoss: TerminalHostLoss?, cause: TerminalHostLossCause?,
+    func show(_ told: TerminalConnectionStatus, hostLoss: TerminalHostLoss?, cause: TerminalHostLossCause?,
               stall: TerminalShellStall?) -> Bool {
+        let refused = told == .disconnected(.attachFailed, reconnecting: false)
+        if !refused, !restartInFlight { readsRefusedAsRestoring = false }
+        let status: TerminalConnectionStatus = refused && readsRefusedAsRestoring ? .restoring : told
         guard let text = TerminalStatusBanner.text(for: status, hostLoss: hostLoss, cause: cause, stall: stall) else {
             endWait()
             endLasting()

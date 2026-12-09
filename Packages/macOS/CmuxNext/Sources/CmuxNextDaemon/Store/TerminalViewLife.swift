@@ -27,6 +27,9 @@ public struct TerminalViewLife: Equatable, Sendable {
     public private(set) var dead = false
     /// The view was told that the process ended.
     public private(set) var ended = false
+    /// The tab is dead and in restart: its view was not told that the process ended. An attach the
+    /// session refuses meanwhile reads "Restoring…" to the person, not "Disconnected".
+    public var waits: Bool { dead && !ended }
 
     public init() {}
 

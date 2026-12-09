@@ -13,10 +13,11 @@ import Testing
         #expect(life.take(dead: true, restarts: true) == .waits)
         #expect(!life.ended)
         #expect(life.take(dead: true, restarts: true) == .waits)
+        #expect(life.waits, "in restart: its view reads a refused attach as restoring")
         // The tree names the new shell: an attach the daemon refused meanwhile opens again.
         #expect(life.take(dead: false, restarts: false) == .started)
         #expect(life.take(dead: false, restarts: false) == .same)
-        #expect(!life.dead && !life.ended)
+        #expect(!life.dead && !life.ended && !life.waits)
     }
 
     @Test func aFailedRestartIsEndedToItsViewAndStaysSoUntilTheTabRuns() {
@@ -24,7 +25,7 @@ import Testing
         #expect(life.take(dead: true, restarts: true) == .waits)
         // The restart failed (the tab's cell stops drawing it as restarting): the dead look, once.
         #expect(life.take(dead: true, restarts: false) == .ended)
-        #expect(life.ended)
+        #expect(life.ended && !life.waits, "a failed restart is not in flight")
         #expect(life.take(dead: true, restarts: false) == .same)
         // Asked again (Restart Shell Here, the next show): the view stays told until the tab runs.
         #expect(life.take(dead: true, restarts: true) == .same)
