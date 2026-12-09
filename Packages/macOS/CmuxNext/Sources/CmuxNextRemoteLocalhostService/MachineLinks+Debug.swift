@@ -17,7 +17,7 @@ extension MachineLinks {
                        shownURL: (String) -> URL?) -> [String: JSONValue] {
         var result: [String: JSONValue] = [:]
         if let url = params["linkRoute"]?.stringValue.flatMap(URL.init(string:)), let focused {
-            let route = route(url, sourceTab: params["tab"]?.stringValue ?? focused.tab, holder: focused.holder, adopting: false)
+            let route = self.route(url, sourceTab: params["tab"]?.stringValue ?? focused.tab, holder: focused.holder, adopting: false)
             var fields: [String: JSONValue] = ["url": .string(route.url.absoluteString), "reuses": .bool(route.reuses),
                                                "machine": route.machine.map(JSONValue.string) ?? .null,
                                                "engine": route.engine.map(JSONValue.string) ?? .null]
