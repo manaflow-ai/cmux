@@ -65,21 +65,23 @@ enum MarkdownBridge {
         init(bytes: UnsafeBufferPointer<UInt8>) { self.bytes = bytes }
 
         mutating func u8() -> UInt8 {
-            guard at < bytes.count else { bad = true; return 0 }
-            defer { at += 1 }
-            return bytes[at]
+            guard let b = bytes.dropFirst(at).first else { bad = true; return 0 }
+            at += 1
+            return b
         }
 
         private mutating func uint(_ width: Int) -> UInt64 {
             guard bytes.count - at >= width else { bad = true; at = bytes.count; return 0 }
             var v: UInt64 = 0
-            for k in 0..<width { v |= UInt64(bytes[at + k]) << UInt64(8 * k) }
+            for (k, b) in bytes.dropFirst(at).prefix(width).enumerated() {
+                v |= UInt64(truncatingIfNeeded: b) << UInt64(truncatingIfNeeded: 8 * k)
+            }
             at += width
             return v
         }
 
         mutating func u16() -> UInt16 { UInt16(truncatingIfNeeded: uint(2)) }
-        mutating func u32() -> Int { Int(uint(4)) }
+        mutating func u32() -> Int { Int(truncatingIfNeeded: uint(4)) }
         mutating func i64() -> Int { Int(truncatingIfNeeded: Int64(bitPattern: uint(8))) }
 
         /// A count, refused when it claims more items than bytes remain.
@@ -93,7 +95,7 @@ enum MarkdownBridge {
             let n = u32()
             guard n <= bytes.count - at else { bad = true; at = bytes.count; return "" }
             defer { at += n }
-            return String(decoding: UnsafeBufferPointer(rebasing: bytes[at..<(at + n)]), as: UTF8.self)
+            return String(decoding: bytes.dropFirst(at).prefix(n), as: UTF8.self)
         }
 
         mutating func text() -> MDText {
@@ -129,7 +131,7 @@ enum MarkdownBridge {
             switch kind {
             case 0: k = .paragraph(text())
             case 1:
-                let level = Int(u8())
+                let level = Int(truncatingIfNeeded: u8())
                 k = .heading(level: level, text())
             case 2:
                 let lang = string(), body = string(), f = u8()
