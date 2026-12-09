@@ -103,8 +103,6 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'crashed'}),
     'stable-next.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'tick'}),
-    'fast-checks.yml': ('the admission picker is a light read-only job on Blacksmith 2 vCPU; checks use its live fleet output',
-     {'admit'}),
     'web-complexity-trusted.yml': ('reads untrusted pull request source: only the one-job cmux-gcp-pr-control-jit-x64, never a pool a variable can move',
      {'complexity'}),
     'auto-resume-nightly-notarization.yml': ('nightly signing and notarization: an ephemeral label the signing rule checks literally',
@@ -406,9 +404,9 @@ class RuleTests(unittest.TestCase):
 class WorkflowTests(unittest.TestCase):
     def test_fast_checks_reads_the_linux_pool(self) -> None:
         runs_on = {(path, name): value for path, name, value in jobs()}[("fast-checks.yml", "checks")]
-        self.assertIn("needs.admit.outputs.runner", runs_on)
+        self.assertIn("inputs.runner", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
-        self.assertIn("cmux-linux", runs_on)
+        self.assertIn("vars.CI_OVERFLOW_LINUX || 'cmux-linux'", runs_on)
 
     def test_sdk_tag_revalidation_uses_the_tag_cut_runner(self) -> None:
         path = WORKFLOWS / "sdk-release-cut.yml"

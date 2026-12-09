@@ -106,7 +106,7 @@ def sweep(fake: Fake, *, dry_run: bool = False, workflows=("pr-checks.yml",), cu
 class Scope(unittest.TestCase):
     def test_declared_workflows_come_from_both_key_forms_and_skip_the_nightly(self):
         runners = {"hosted_light_jobs": {"$comment": ["x"], "pr-checks.yml#size": {}, "pr-checks.yml#ui-review": {},
-                                         "ci.yml#changes": {}, "fast-checks.yml:admit": {}, "nightly.yml#decide": {}}}
+                                         "ci.yml#changes": {}, "nightly.yml#decide": {}}}
         self.assertEqual(rescue.declared_workflows(runners), ["ci.yml", "pr-checks.yml"])
         self.assertEqual(rescue.declared_workflows({}), [])
 
