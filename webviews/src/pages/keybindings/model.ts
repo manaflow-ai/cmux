@@ -47,7 +47,6 @@ const RAW_CATEGORY_MAP: Record<string, string> = {
 
 const SYSTEM_WIDE_COMMANDS = new Set([
   "showHideAllWindows",
-  "home.messageChiefFromAnyApp",
   "palette.startAgentFromAnyApp",
   "palette.captureScreenshotToChat",
   "home.showHideChiefFromAnyApp",

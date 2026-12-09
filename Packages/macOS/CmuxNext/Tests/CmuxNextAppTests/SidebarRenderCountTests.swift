@@ -206,7 +206,9 @@ import Testing
         h.list.press = SidebarPress(key: header.key, point: start)
         h.list.beginDrag(try #require(h.list.press))
         _ = Self.counts()
-        report.realizedAtDrop = h.realized
+        // The rows drawn now: the list's own views and the ones that ride on the lifted group's card
+        // (`SidebarListView.lendRowView`), which the drop's reload draws in the list again.
+        report.realizedAtDrop = h.realized + (h.list.drag?.liftBlock?.owed.count ?? 0)
         for step in 1...20 { h.list.updateDrag(windowPoint: h.list.convert(NSPoint(x: start.x, y: start.y + CGFloat(step) * 3), to: nil)) }
         report.moves = Self.counts()
         h.list.finishDrag()

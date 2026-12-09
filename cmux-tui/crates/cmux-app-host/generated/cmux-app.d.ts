@@ -1947,9 +1947,9 @@ interface CmuxGlobal {
     /** `window_record.delete` (mutation, scope `window_record:write`) */
     delete: CmuxOp<{ machine?: string; session?: string; install_id: string; window_id: string; expected_revision?: string }, Cmux.MutationResult<Cmux.WindowRecordDeleteResult>>
     /** `window_record.list` (read, scope `window_record:read`) */
-    list: CmuxOp<{ machine?: string; session?: string }, Array<Cmux.WindowRecordSnapshot>>
+    list: CmuxOp<{ machine?: string; session?: string; part?: string; install_id?: string; window_id?: string; after?: string; limit?: number }, Array<Cmux.WindowRecordSnapshot>>
     /** `window_record.put` (mutation, scope `window_record:write`) */
-    put: CmuxOp<{ machine?: string; session?: string; install_id: string; window_id: string; record: Cmux.JsonValue; expected_revision?: string }, Cmux.MutationResult<Cmux.WindowRecordSnapshot>>
+    put: CmuxOp<{ machine?: string; session?: string; install_id: string; window_id: string; record?: Cmux.JsonValue; patch?: Cmux.JsonValue; expected_revision?: string }, Cmux.MutationResult<Cmux.WindowRecordSnapshot>>
   }
   workspace: {
     /** `workspace.create` (mutation, scope `workspace:write`) */

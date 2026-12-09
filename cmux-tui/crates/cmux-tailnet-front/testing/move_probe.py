@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Move probe for stable-node-e2e.sh: runs in the tailnet client container.
+"""Move probe for stable-node-e2e.sh and stable-node-vm-move.sh: runs beside the tailnet client.
 
-Through the client's tailscaled SOCKS5 (localhost:1055) to HOST:PORT on the stable node:
+Through the client's tailscaled SOCKS5 (127.0.0.1:$SOCKS_PORT, default 1055) to HOST:PORT on the stable node:
 - one long connection asks every INTERVAL s for DURATION s (it must stay on its first backend);
 - a stream of new connections, one every INTERVAL s, each asks once and closes;
 then closes the long connection and reconnects once. Prints one JSON object: every sample
@@ -9,12 +9,14 @@ with its start time, the backend that answered, latency and any error.
 Usage: move_probe.py HOST PORT DURATION INTERVAL
 """
 import json
+import os
 import socket
 import sys
 import threading
 import time
 
 HOST, PORT, DURATION, INTERVAL = sys.argv[1], int(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4])
+SOCKS_PORT = int(os.environ.get("SOCKS_PORT", "1055"))
 
 
 def recvn(s, n):
@@ -28,7 +30,7 @@ def recvn(s, n):
 
 
 def connect():
-    s = socket.create_connection(("127.0.0.1", 1055), timeout=10)
+    s = socket.create_connection(("127.0.0.1", SOCKS_PORT), timeout=10)
     s.sendall(b"\x05\x01\x00")
     if recvn(s, 2) != b"\x05\x00":
         raise OSError("socks auth refused")
