@@ -82,7 +82,7 @@ def main():
     pid_wins = call("list_windows", {"pid": pid}).get("windows") or []
     if not any("ettings" in str(w.get("title")) for w in pid_wins):
         # the person's own route: the app's Settings key
-        print(f"SSAX open key cmd+comma: {json.dumps(call('hotkey', {'pid': pid, 'keys': ['cmd', ',']}))[:200]}", flush=True)
+        print(f"SSAX open key cmd+comma: {json.dumps(call('hotkey', {'pid': pid, 'keys': ['cmd', ','], 'delivery_mode': 'foreground', 'window_id': (pid_wins[0].get('window_id') if pid_wins else None)}))[:200]}", flush=True)
     hits = []
     for tag, wait in (("t+5", 5), ("t+15", 10)):
         time.sleep(wait)
