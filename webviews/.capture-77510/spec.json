@@ -1,0 +1,39 @@
+{
+ "envs": [
+  [
+   "light",
+   "none"
+  ]
+ ],
+ "shots": [
+  {
+   "name": "agents-permission-mode-menu",
+   "entry": "pages.settings",
+   "variant": "agents",
+   "width": 1000,
+   "height": 720,
+   "deviceScaleFactor": 2,
+   "setup": "(async () => {\n  const sel = '[data-row-key=\"agents.defaultPermissionMode\"]';\n  let row = null;\n  for (let i = 0; i < 60 && !row; i++) { row = document.querySelector(sel); if (!row) await new Promise(r => setTimeout(r, 100)); }\n  if (!row) throw new Error('no row ' + sel);\n  row.scrollIntoView({ block: 'center' });\n  await new Promise(r => setTimeout(r, 300));\n  const b = row.querySelector('.ui-select-button');\n  const open = () => document.querySelector('[role=\"menu\"], .ui-select-popup');\n  b.click();\n  await new Promise(r => setTimeout(r, 400));\n  if (!open()) {\n    const r0 = b.getBoundingClientRect(); const o = { bubbles: true, cancelable: true, clientX: r0.x + 5, clientY: r0.y + 5, button: 0, pointerType: 'mouse', isPrimary: true };\n    b.dispatchEvent(new PointerEvent('pointerdown', o)); b.dispatchEvent(new MouseEvent('mousedown', o));\n    b.dispatchEvent(new PointerEvent('pointerup', o)); b.dispatchEvent(new MouseEvent('mouseup', o));\n    await new Promise(r => setTimeout(r, 400));\n    if (!open()) b.dispatchEvent(new MouseEvent('click', o));\n    await new Promise(r => setTimeout(r, 400));\n  }\n})()"
+  },
+  {
+   "name": "agents-sandbox-network",
+   "entry": "pages.settings",
+   "variant": "agents",
+   "width": 1000,
+   "height": 720,
+   "deviceScaleFactor": 2,
+   "setup": "(async () => {\n  const sel = '[data-row-key=\"agents.sandbox.network\"]';\n  let row = null;\n  for (let i = 0; i < 60 && !row; i++) { row = document.querySelector(sel); if (!row) await new Promise(r => setTimeout(r, 100)); }\n  if (!row) throw new Error('no row ' + sel);\n  row.scrollIntoView({ block: 'center' });\n  await new Promise(r => setTimeout(r, 300));\n})()",
+   "clip": "[data-row-key=\"agents.sandbox.network\"]",
+   "margin": 16
+  },
+  {
+   "name": "agents-sandbox-network-menu",
+   "entry": "pages.settings",
+   "variant": "agents",
+   "width": 1000,
+   "height": 720,
+   "deviceScaleFactor": 2,
+   "setup": "(async () => {\n  const sel = '[data-row-key=\"agents.sandbox.network\"]';\n  let row = null;\n  for (let i = 0; i < 60 && !row; i++) { row = document.querySelector(sel); if (!row) await new Promise(r => setTimeout(r, 100)); }\n  if (!row) throw new Error('no row ' + sel);\n  row.scrollIntoView({ block: 'center' });\n  await new Promise(r => setTimeout(r, 300));\n  const b = row.querySelector('.ui-select-button');\n  const open = () => document.querySelector('[role=\"menu\"], .ui-select-popup');\n  b.click();\n  await new Promise(r => setTimeout(r, 400));\n  if (!open()) {\n    const r0 = b.getBoundingClientRect(); const o = { bubbles: true, cancelable: true, clientX: r0.x + 5, clientY: r0.y + 5, button: 0, pointerType: 'mouse', isPrimary: true };\n    b.dispatchEvent(new PointerEvent('pointerdown', o)); b.dispatchEvent(new MouseEvent('mousedown', o));\n    b.dispatchEvent(new PointerEvent('pointerup', o)); b.dispatchEvent(new MouseEvent('mouseup', o));\n    await new Promise(r => setTimeout(r, 400));\n    if (!open()) b.dispatchEvent(new MouseEvent('click', o));\n    await new Promise(r => setTimeout(r, 400));\n  }\n})()"
+  }
+ ]
+}
