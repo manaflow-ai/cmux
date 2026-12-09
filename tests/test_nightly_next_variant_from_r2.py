@@ -59,9 +59,22 @@ def test_linux_job_rebuilds_the_variant_from_r2() -> None:
     assert names == ["cmux-nightly-feed-files-arm64", "cmux-nightly-tested-arm64", "cmux-nightly-variant-arm64", "cmux-nightly-variant-arm64"]  # first try, retry
     upload = job["steps"][-1]["with"]
     assert upload["compression-level"] == 0 and upload["if-no-files-found"] == "error"
-    assert "variant-from-r2.sh" in step(job, "Rebuild the variant artifact from R2")["run"] or True
-    for reader in ("nightly-next-deltas", "published-build"):
+    assert "variant-from-r2.sh" in step(job, "Rebuild the variant artifact from R2")["run"]
+    for reader in ("nightly-next-deltas", "nightly-next-pkg", "dispatch-published-in"):
         assert "nightly-next-variant-from-r2" in j[reader]["needs"], reader
+    assert "nightly-next-variant-from-r2" not in j["published-build"]["needs"]
+
+
+def test_github_publisher_checks_the_tested_digest_on_both_download_paths() -> None:
+    job = jobs()["publish-nightly-next-github"]
+    assert "nightly-next-variant-from-r2" not in job["needs"]
+    assert "needs.nightly-next-one.outputs.feed_written == 'true'" in job["env"]["R2_DMG"]
+    assert "needs.published-build.outputs.publish_source == 'own'" in job["env"]["R2_DMG"]
+    assert step(job, "Download the immutable DMG from R2")["if"] == "env.R2_DMG == 'true'"
+    assert step(job, "Download nightly variant artifacts")["if"] == "env.R2_DMG != 'true'"
+    names = [s.get("name") for s in job["steps"]]
+    verify = names.index("Require the DMG to match a tested digest")
+    assert names.index("Download verified DMG digests") < verify < names.index("Prune old nightly release assets")
 
 
 def run_script(dmg_bytes: bytes, tested_digest: str, feed: dict[str, bytes]) -> subprocess.CompletedProcess:

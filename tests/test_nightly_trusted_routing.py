@@ -102,9 +102,8 @@ def hosted_route(name: str, attempt: object) -> str:
     return RESERVED_LINUX
 
 
-# No hosted preflight: runner-preflight runs on the nightly-only pool since 2026-11-18
-# (test_nightly_owned_minis_only.HOSTED_PREFLIGHT_JOBS has the reason).
-HOSTED_PREFLIGHT_JOBS: tuple[str, ...] = ()
+# Runner preflight uses the owned Linux route and the job's own incident token.
+HOSTED_PREFLIGHT_JOBS = ("runner-preflight",)
 # On our minis for nightly-next only; classic and RC take the ephemeral JIT nightly label, as their release uploads may wait out
 # the rate limit for 360 min (test_nightly_owned_minis_only.NIGHTLY_NEXT_ONLY_OWNED).
 NIGHTLY_NEXT_ONLY_OWNED = ('republish-nightly-deltas',)
