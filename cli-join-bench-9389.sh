@@ -22,10 +22,12 @@ um=/sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service
 echo "user@ subtree_control: $(cat $um/cgroup.subtree_control)"
 echo "app.slice subtree_control: $(cat $um/app.slice/cgroup.subtree_control 2>/dev/null || echo none)"
 
-cargo test --locked --profile gate -p acpmux --test duress_daemon --no-run 2>&1 | tail -3
+cargo test --locked --profile gate -p acpmux --test duress_daemon --no-run > /tmp/cli-join-build.log 2>&1 || { tail -40 /tmp/cli-join-build.log; exit 4; }
+grep -A8 -E "^warning" /tmp/cli-join-build.log | head -30 || true
 
 run_arm() {
-  local name=$1 keep=$2 pre=$3 out=/tmp/cli-join-$name
+  local name=$1 keep=$2 pre=$3
+  local out=/tmp/cli-join-$name
   rm -rf "$out"; mkdir -p "$out"
   echo "=== ARM $name keep_cgroup=$keep preexec=$pre $(date -u +%H:%M:%S) load $(cut -d' ' -f1 /proc/loadavg)"
   ACPMUX_DURESS=1 ACPMUX_DURESS_LEGS=bigchat FAST_CHECKS_OUT=$out \
