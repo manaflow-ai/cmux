@@ -30,10 +30,13 @@ app="${TARGET_BUILD_DIR:?}/${WRAPPER_NAME:?}"
 name="cmux Remote (dev).app"
 dest="$app/Contents/Library/$name"
 stamp="${TARGET_TEMP_DIR:-$TARGET_BUILD_DIR}/embed-cmux-remote-dev.stamp"
+# A skip still writes the phase stamp (with the reason): with no stamp Xcode saw a missing output and
+# ran this phase again on every build, the DEV default included.
 skip() {
   echo "note: not embedding cmux Remote (dev): $1"
   rm -rf "$dest"
-  rm -f "$stamp"
+  mkdir -p "$(dirname "$stamp")"
+  printf 'skipped: %s\n' "$1" > "$stamp"
   exit 0
 }
 [[ "${CMUX_NEXT_SKIP_CMUX_REMOTE:-0}" == "1" ]] && skip "CMUX_NEXT_SKIP_CMUX_REMOTE=1"

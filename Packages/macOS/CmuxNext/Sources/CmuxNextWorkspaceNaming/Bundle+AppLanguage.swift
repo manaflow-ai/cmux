@@ -14,3 +14,5 @@ extension Bundle {
 
 /// A class compiled into this module, which names the module's resource bundle.
 private nonisolated final class LocalizedModuleAnchor {}
+
+// warm-slot 1-5 file probe
