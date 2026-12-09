@@ -1,5 +1,5 @@
 {
- "why": "Every step that can stop a cmux NEXT nightly from publishing, by job and step name. A new gate lands advisory (it reports, it does not block: continue-on-error, or an `if` behind its switch variable) and becomes blocking only with green_runs naming 10 consecutive green real nightly-next runs of it, or an override that names who decided and why. tests/test_nightly_publish_gates.py enforces it on nightly.yml. Chief's default, 2026-12-04, after the macOS matrix gate blocked every nightly for 7 h on a host's disk (runs 47187656696..47231628853).",
+ "why": "Every step that can stop a cmux NEXT nightly from publishing, by job and step name. A new gate lands advisory (it reports, it does not block: continue-on-error, or an `if` behind its switch variable) and becomes blocking only with green_runs naming 10 consecutive green real nightly-next runs of it, or an override that names who decided and why. tests/test_nightly_publish_gates.py enforces it on nightly.yml; scripts/ci/nightly_gate_record.py counts the green runs (hourly, .github/workflows/nightly-next-watchdog.yml) and writes them with `write`. Chief's default, 2026-12-04, after the macOS matrix gate blocked every nightly for 7 h on a host's disk (runs 47187656696..47231628853).",
  "min_green_runs": 10,
  "gates": [
   {
@@ -63,7 +63,11 @@
    "switch": "vars.MACOS_MATRIX_BLOCKS",
    "since": "2026-12-03 (a1418, Chief's subagent)",
    "owner": "the VM pool lane (#73944)",
-   "green_runs": []
+   "green_runs": [],
+   "record": {
+    "job": "macos-matrix-nightly",
+    "why": "the step waits only while the switch is on; the verdict job runs every nightly"
+   }
   },
   {
    "id": "macos-matrix-split",
