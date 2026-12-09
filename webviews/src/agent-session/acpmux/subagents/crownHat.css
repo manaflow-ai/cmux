@@ -638,6 +638,27 @@
   transform: rotate(0deg);
 }
 
+/* ---------- Narrow bar: one order of giving up, never one thing over another (crownFit.ts) ----------
+   Leo, 2026-12-08: "the composer hat not properly tucking away things when really small like the time/hide buttons
+   side buttons". The fit measures the bar and writes its steps on `data-fit`; each rule here is one step. The
+   badges, the spinner and the chevron have none: they always stay. */
+.acpmux-crown__tool-set {
+  display: contents;
+}
+.acpmux-running-tray[data-crown] .acpmux-crown__bar:not([data-fit~="tools"]) .acpmux-crown__more,
+.acpmux-running-tray[data-crown] .acpmux-crown__bar[data-fit~="tools"] .acpmux-crown__tool-set {
+  display: none;
+}
+.acpmux-crown__bar[data-fit~="name"] :is(.acpmux-crown__name, .acpmux-crown__state-word) {
+  display: none;
+}
+/* The clock drops whole units from its end ("3h 57m 30s", "3h 57m", "3h"), never a cut figure. */
+.acpmux-crown__bar[data-fit~="units2"] .acpmux-crown__time [data-elapsed-place="2"],
+.acpmux-crown__bar[data-fit~="units1"] .acpmux-crown__time [data-elapsed-place]:not([data-elapsed-place="0"]),
+.acpmux-crown__bar[data-fit~="time"] .acpmux-crown__time {
+  display: none;
+}
+
 /* ---------- Open inset matte well & flat direct-click rows ---------- */
 .acpmux-running-tray[data-crown] > .acpmux-running-tray__fold::before {
   content: none;
