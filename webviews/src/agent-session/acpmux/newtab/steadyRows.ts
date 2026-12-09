@@ -30,10 +30,14 @@ export function steadyRows<T>(
   query: string,
   now: number,
   keyOf: (row: T) => string,
-  highlight?: string,
+  highlight?: string | ((shown: readonly T[]) => string | undefined),
 ): SteadyState<T> {
-  if (!previous || previous.query !== query || previous.rows.length === 0)
+  if (!previous || previous.query !== query || previous.rows.length === 0) {
+    // The page makes its rows again on every render: rows equal to those shown keep the shown list.
+    if (previous && previous.query === query && previous.missing.size === 0 && sameRows(previous.rows, next))
+      return previous;
     return { query, rows: next, missing: new Map() };
+  }
   const fresh = new Map<string, T>();
   for (const row of next) if (!fresh.has(keyOf(row))) fresh.set(keyOf(row), row);
   const missing = new Map<string, number>();
@@ -47,7 +51,9 @@ export function steadyRows<T>(
     missing.set(key, since);
     return row;
   };
-  const at = highlight === undefined ? -1 : previous.rows.findIndex((row) => keyOf(row) === highlight);
+  // The highlighted row's key, or a function naming the row Return takes among the shown rows.
+  const lit = typeof highlight === "function" ? highlight(previous.rows) : highlight;
+  const at = lit === undefined ? -1 : previous.rows.findIndex((row) => keyOf(row) === lit);
   const head: T[] = [];
   const headKeys = new Set<string>();
   for (const row of previous.rows.slice(0, at + 1)) {
@@ -74,8 +80,17 @@ export function steadyRows<T>(
     placed.add(key);
     after = key;
   }
-  const rows = [...head, ...tail];
+  // A row equal to the one shown keeps the shown object, so an update that changes nothing is the same list.
+  const shownByKey = new Map(previous.rows.map((row) => [keyOf(row), row] as const));
+  const rows = [...head, ...tail].map((row) => {
+    const shown = shownByKey.get(keyOf(row));
+    return shown !== undefined && sameRow(shown, row) ? shown : row;
+  });
   const same = rows.length === previous.rows.length && rows.every((row, index) => row === previous.rows[index]);
+  // Nothing changed: the same state, so the hook that keeps it settles.
+  const sameMissing =
+    missing.size === previous.missing.size && [...missing].every(([key, since]) => previous.missing.get(key) === since);
+  if (same && sameMissing) return previous;
   return { query, rows: same ? previous.rows : rows, missing };
 }
 
@@ -87,4 +102,14 @@ export function nextExpiry<T>(state: SteadyState<T>, now: number): number | unde
     soonest = soonest === undefined ? left : Math.min(soonest, left);
   }
   return soonest;
+}
+
+/// Two lists of rows equal by value, in order.
+function sameRows<T>(left: readonly T[], right: readonly T[]): boolean {
+  return left === right || (left.length === right.length && left.every((row, index) => sameRow(row, right[index]!)));
+}
+
+/// Two rows equal by value: rows are plain data (strings, numbers, small objects).
+function sameRow<T>(left: T, right: T): boolean {
+  return left === right || JSON.stringify(left) === JSON.stringify(right);
 }

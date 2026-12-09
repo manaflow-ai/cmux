@@ -130,3 +130,27 @@ test("chat folders keep their order while chats work: the list's order never mov
   expect(chatFolders([c, a, b])).toEqual(chatFolders([a, b, c]));
   expect(chatFolders([b, c, a])).toEqual(chatFolders([a, b, c]));
 });
+
+test("the highlight may be named by the shown rows: Return's row stays put with none picked by hand", () => {
+  const first = (shown: readonly Row[]) => shown[0]?.key;
+  let state = steadyRows(undefined, r("ask", "a", "search"), "fleet", 0, keyOf, first);
+  state = steadyRows(state, r("new", "ask", "a", "search"), "fleet", 50, keyOf, first);
+  expect(keys(state)[0]).toBe("ask");
+});
+
+test("an unchanged update returns the same state", () => {
+  // The page memoizes its rows: an update with no change passes the same row objects.
+  const [ask, search] = r("ask", "search");
+  const state = steadyRows(undefined, [ask!, search!], "x", 0, keyOf);
+  const held = steadyRows(state, [ask!], "x", 10, keyOf);
+  expect(steadyRows(held, [ask!], "x", 20, keyOf)).toBe(held);
+});
+
+test("rows made again with the same values are the same list and the same state", () => {
+  // NewTabScreen makes its rows on every render: new objects, same values.
+  const state = steadyRows(undefined, r("ask", "search"), "x", 0, keyOf);
+  const again = steadyRows(state, r("ask", "search"), "x", 5, keyOf);
+  expect(again).toBe(state);
+  const empty = steadyRows(undefined, [], "x", 0, keyOf);
+  expect(steadyRows(empty, [], "x", 5, keyOf)).toBe(empty);
+});

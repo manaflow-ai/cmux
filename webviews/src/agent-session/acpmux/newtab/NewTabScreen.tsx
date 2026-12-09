@@ -1582,19 +1582,18 @@ export function NewTabScreen(props: Props) {
     attachments.length,
     reading.length,
   ].join("\u0000");
-  const highlighted = useRef<string | undefined>(undefined);
+  // The row the person highlighted, else the row Return takes among the rows shown.
   const offered = useSteadyRows(
     offeredNow,
     steadyQuery,
     rowKey,
-    selected !== undefined && selected !== NO_ROW ? selected : highlighted.current,
+    selected !== undefined && selected !== NO_ROW ? selected : steadyHighlight,
   );
   const rows = text !== dismissed ? offered : NO_ROWS;
   // New host tabs or pages can shorten the rows under a highlight.
   // A highlighted row that went away (tab closed) hands Return back to the top row.
   const kept = selected === undefined ? -1 : rows.findIndex((row) => rowKey(row) === selected);
   const current = selected === undefined || (kept < 0 && selected !== NO_ROW) ? defaultSelection(rows) : kept;
-  highlighted.current = rows[current] ? rowKey(rows[current]) : undefined;
   // Where the pointer last moved over a suggestion. WebKit sends a same-spot mousemove when the list
   // opens or scrolls under a still pointer (an arrow key's keepInView), which must not retake the
   // selection. So a move selects only when the spot is known and changed; the first move records it.
@@ -3520,6 +3519,13 @@ function ownsKeys(element: Element): boolean {
 
 /// The rows of closed suggestions: one list, so what reads `rows` sees no change.
 const NO_ROWS: ScreenRow[] = [];
+
+/// The row Return takes among the rows shown (`defaultSelection`), as a key: what the steady rows
+/// keep still when no row is highlighted by hand.
+function steadyHighlight(shown: readonly ScreenRow[]): string | undefined {
+  const row = shown[defaultSelection(shown as ScreenRow[])];
+  return row ? rowKey(row) : undefined;
+}
 
 /// A selection that matches no row's key.
 const NO_ROW = "";
