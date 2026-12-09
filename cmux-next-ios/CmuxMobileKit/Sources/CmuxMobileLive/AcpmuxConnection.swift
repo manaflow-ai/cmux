@@ -37,6 +37,12 @@ public actor AcpmuxConnection {
     private var sends: [Int: Task<Void, Never>] = [:]
     private var ended: (any Error)?
     var isClosed: Bool { ended != nil }
+    /// The Mac's acpmux daemon is being taken over (it closed its WebSocket with 1012, and the
+    /// Mac's host closed this channel as ``restartingCode``): the next daemon answers on a fresh
+    /// channel at once (RFD 0082 path 5).
+    var endedByRestart: Bool { (ended as? LinkError)?.code == Self.restartingCode }
+    /// The channel close code of a daemon take-over (hostd `services::RESTARTING`).
+    public static let restartingCode = "restarting"
     public nonisolated let notifications: AsyncStream<Notification>
     private let continuation: AsyncStream<Notification>.Continuation
 
@@ -292,7 +298,13 @@ public actor AcpmuxConnection {
                     return
                 }
             }
-            finish(LinkError(code: "closed", message: "acpmux channel closed"))
+            // A take-over says so (the requests in flight fail as `restarting`, and the hub asks
+            // its reads again on the next channel); any other end is a plain close.
+            if let closedBy = channel.closedBy, closedBy.code == Self.restartingCode {
+                finish(closedBy)
+            } else {
+                finish(LinkError(code: "closed", message: "acpmux channel closed"))
+            }
         } catch {
             finish(error)
         }

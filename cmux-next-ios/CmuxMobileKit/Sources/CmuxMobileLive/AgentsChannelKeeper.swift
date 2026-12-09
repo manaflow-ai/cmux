@@ -17,7 +17,22 @@ public final class AgentsChannelKeeper {
         .milliseconds(500), .seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15),
     ]
 
+    /// After a daemon take-over (``AcpmuxHub/downByRestart``, RFD 0082 path 5): the first try at
+    /// once, then every 250 ms while the next daemon binds (a take-over's gap is under 5 s), then
+    /// ``delays``. The old daemon told the phone it restarts, so waiting on the backoff only
+    /// added to the gap.
+    public nonisolated static let restartDelays: [Duration] =
+        [.zero] + Array(repeating: .milliseconds(250), count: 20) + delays
+
+    /// The wait before try `attempt` (0 first).
+    nonisolated static func delay(attempt: Int, restarting: Bool) -> Duration {
+        let steps = restarting ? restartDelays : delays
+        return steps[min(attempt, steps.count - 1)]
+    }
+
     private var task: Task<Void, Never>?
+    /// Whether the loop now runs on ``restartDelays``.
+    private var quick = false
     private var generation = 0
 
     public nonisolated init() {}
@@ -25,24 +40,33 @@ public final class AgentsChannelKeeper {
     /// Whether a loop runs now.
     public var isKeeping: Bool { task != nil }
 
-    /// Starts reopening `hub`'s channel, unless a loop already runs.
+    /// Starts reopening `hub`'s channel, unless a loop already runs. A channel that ended for a
+    /// daemon take-over (``AcpmuxHub/downByRestart``) is reopened at once, and a loop already
+    /// waiting on its backoff starts over on ``restartDelays``.
     public func keep(_ hub: AcpmuxHub, clock: any Clock<Duration>,
                      canTry: @escaping @MainActor @Sendable () -> Bool,
                      reopen: @escaping @MainActor @Sendable () async -> Void) {
-        guard task == nil else { return }
+        let restarting = hub.downByRestart
+        if task != nil {
+            guard restarting, !quick else { return }
+            task?.cancel()
+        }
+        quick = restarting
         generation &+= 1
         let mine = generation
         task = Task { @MainActor [weak self, weak hub] in
             defer { if self?.generation == mine { self?.task = nil } }
             var attempt = 0
             while !Task.isCancelled {
-                let delay = Self.delays[min(attempt, Self.delays.count - 1)]
+                let delay = Self.delay(attempt: attempt, restarting: restarting)
                 attempt += 1
-                try? await clock.sleep(for: delay)
+                if delay > .zero { try? await clock.sleep(for: delay) }
                 guard !Task.isCancelled, let current = hub, canTry(), !current.isReady else { return }
                 // A bind in flight (the link's own first one over a slow relay, or a stall's
                 // recovery) is never cut short: it ends ready, or down, which comes back here.
-                if current.connection != nil { continue }
+                // Nor is a read's recovery opening its channel (a take-over cuts the reads in
+                // flight, and each recovers the channel at once too).
+                if current.connection != nil || current.recovering != nil { continue }
                 await reopen()
                 if current.isReady { return }
             }
