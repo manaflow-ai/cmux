@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48367179220",
+  "recorded_at": "2026-12-09T18:02:35Z",
+  "reason": "cmux-tui c29e29db445b changes the image's cmux-tui (pinned eda97604fa83)",
+  "dry_run": false,
+  "cmux_tui": "c29e29db445b48c4bb349832ec9cf792e4f02805",
+  "fixes": [
+    {
+      "sha": "42410d04e170e226f56757e8f335f8d399bbbde4",
+      "mergedAt": "2026-12-09T16:45:53Z",
+      "subject": "acpmux: callers reach mesh_node_key, person_tokens, build_info and other base modules directly; the layer ratchet goes 432 -> 378 (#78529)"
+    },
+    {
+      "sha": "48dec1292802ebd4f1af0f8772e979fb586da38b",
+      "mergedAt": "2026-12-09T16:10:00Z",
+      "subject": "carrier: renew the Cloud Connect ticket at 2/3 of its life beside the held one (#77983)"
+    },
+    {
+      "sha": "cd5bf95b3e15c7130dbeecde6be90d5d7157c26f",
+      "mergedAt": "2026-12-09T08:02:33-08:00",
+      "subject": "fix(acpmux): recover Codex terminal HTTP 502 errors (#78169)"
+    },
+    {
+      "sha": "57ced28829aeaddaf60fc4099af1f776a03619ef",
+      "mergedAt": "2026-12-09T15:55:28Z",
+      "subject": "acpmux: a log line longer than a chunk goes cold in pieces, so one segment no longer stalls a chat's compression (#78563)"
+    },
+    {
+      "sha": "d2c19f7246cc8300a13a50de66dbf02d7ca775ef",
+      "mergedAt": "2026-12-09T15:55:07Z",
+      "subject": "acpmux: leave Claude image bytes and old prompt bodies out of the chat log (#78607)"
+    },
+    {
+      "sha": "fff76260383c220b6f9906671a35710f6d816cef",
+      "mergedAt": "2026-12-09T07:47:13-08:00",
+      "subject": "fix(cmux-tui): a pane resize keeps every line of an agent's scrollback once (#78587)"
+    },
+    {
+      "sha": "e275e961d9a0efae61e57f217f92e2ac10435431",
+      "mergedAt": "2026-12-09T15:42:38Z",
+      "subject": "acpmux: a Codex command keeps 64 KiB of output increments in its log (#78591)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-09T18:02:35Z",
+    "snapshot_id": "sh-b14e40ab6a8c425388c0515095d6f9fd",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48367179220): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a3fc19d31ee33614f42771149619830d117787d6",
+    "image": "cloud-native-auto-c29e29db-48367179220-1",
+    "revision": "ci-48367179220-1",
+    "at": "2026-12-09T18:02:35Z"
+  },
+  "rolled_back": false
+}
