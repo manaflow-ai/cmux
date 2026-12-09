@@ -92,6 +92,8 @@ mod upstreams;
 
 pub use claude_plugin_dirs::{CLAUDE_PLUGIN_DIRS_ENV, without_cmux_tui_plugins};
 pub use upstreams::{HTTP_FIELD, SHARED_FIELD, takes_http};
+mod harness_env;
+pub use harness_env::{HARNESS_FAMILY_ENV, HARNESS_SESSION_ENV};
 
 /// Directory that overrides where the cmux binaries are looked up.
 pub const BIN_DIR_ENV: &str = "CMUX_AGENT_TOOLS_BIN_DIR";
@@ -104,13 +106,17 @@ pub const AGENT_SESSION_ENV: &str = "CMUX_AGENT_SESSION";
 /// Caller ids an agent must not inherit from the daemon's own environment
 /// (a daemon an agent started carries that agent's session too, and a
 /// terminal Claude's answer to cmux's tools, [`TOOLS_ANSWER_ENV`]; a chat's own
-/// answer comes from its session env, applied after).
-pub const INHERITED_CALLER_ENV: [&str; 5] = [
+/// answer comes from its session env, applied after). The harness ids are here for the same
+/// reason: a daemon an agent started carries that agent's harness session, and a chat that
+/// inherited it would sign its snapshots and commits as the agent that started the daemon.
+pub const INHERITED_CALLER_ENV: [&str; 7] = [
     "CMUX_TUI_TERMINAL_ID",
     "CMUX_SURFACE_ID",
     "CMUX_PANEL_ID",
     AGENT_SESSION_ENV,
     TOOLS_ANSWER_ENV,
+    HARNESS_SESSION_ENV,
+    HARNESS_FAMILY_ENV,
 ];
 
 /// The harness families whose ACP server refuses `mcpServers` in `session/new` and
