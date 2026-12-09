@@ -77,7 +77,8 @@ trap 'on_signal HUP 1' HUP
 
 # The app zip: the controller's signed store URL first, else its own GET (a fleet build's zip may sit only in the
 # controller cache), checked against the digest either way (scripts/cmux-next/ensure-remote-browser-host.sh).
-controller="${CMUX_CI_CONTROLLER:-http://100.89.225.106:18765}"
+# The default is read from private config at run time (fleet_config.py), never written here.
+controller="${CMUX_CI_CONTROLLER:-$(python3 "$(dirname "${BASH_SOURCE[0]}")/fleet_config.py")}"
 zip="$work/app.zip"
 hex="${app_digest#sha256:}"
 signed="$(curl --fail --silent --connect-timeout 5 --max-time 30 -A cmux-chat-probe \

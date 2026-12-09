@@ -128,7 +128,7 @@ sleep() { exit 81; }
                 out.touch()
                 env = {**os.environ, "INPUTS": inputs, "HIT": hit, "GITHUB_OUTPUT": str(out),
                        "FFI_WAIT_MINUTES": "0", "CI_CACHE_R2_PUBLIC_URL": "https://cache.example"}
-                subprocess.run(["bash", "-c", stubs + check], env=env, check=True, capture_output=True)
+                subprocess.run(["bash", "-c", stubs + check], env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(out.read_text(), expected)
 
     def test_the_reader_is_hosted_only_and_ordered(self):
@@ -165,7 +165,7 @@ sleep() { exit 81; }
             fw.mkdir(parents=True)
             (fw / "CmuxMobileLinkFFIFFI.h").write_text("old")
             subprocess.run(["bash", "-euo", "pipefail", "-c", branch], env={"root": str(root), "PATH": "/usr/bin:/bin"},
-                           check=True, capture_output=True)
+                           check=True, capture_output=True, stdin=subprocess.DEVNULL)
             self.assertFalse((mods / "CmuxMobileLinkFFIFFI-1SHPL8P6E48WDJ674QOAJZ87.pcm").exists())
             self.assertFalse(fw.parent.exists())
             self.assertTrue((mods / "SwiftShims-ABC.pcm").exists())

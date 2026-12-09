@@ -194,7 +194,9 @@ prefetched_fallback_out() {
 }
 search_fallback_now() {
   local out="" commit key source
-  [[ "${CMUX_TUI_TREE_CLIENT_FALLBACK:-on}" != off ]] && (( fallback_search_seconds > 0 )) || return 1
+  # A tree miss (the wait ended without the tree) falls back even with CMUX_TUI_TREE_CLIENT_FALLBACK=off
+  # (tree match on): RFD 0021 option 4. The flag only decides whether to skip waiting for an exact tree.
+  [[ "${CMUX_TUI_TREE_CLIENT_FALLBACK:-on}" != off || "${tree_miss:-}" == 1 ]] && (( fallback_search_seconds > 0 )) || return 1
   if [[ -z "${prefetched_fallback_read:-}" ]]; then
     prefetched_fallback_read=1
     out="$(prefetched_fallback_out)" || out=""
@@ -279,7 +281,20 @@ elif [[ "$TREE_PENDING" == true ]]; then
     # the two-unreadable bound above is for a wait that has a fallback tree to bundle. NIGHTLY 46565402781
     # (2026-12-01, the first build with #70609 and #70744) failed here after two 403 reads while the artifacts run
     # of its own commit was building the tree.
-    if ! cmux_tui_commit="$(unreadable_checks=0 await_tree)"; then
+    # A publisher that failed or is rebuilding a failed macOS leg ends this wait at its first check: the tree
+    # lands too late for this Mac, and waiting out the budget on it cost NIGHTLY 48196219702 1799 s.
+    # LIVE_PRODUCER_BUDGET (NIGHTLY run 48382413235 and six runs before it, 2026-12-09): the tree's artifacts run was
+    # alive and building the whole time (its builds took 33 to 45 min beside a dozen lane dispatches, tree published
+    # 70 min after the push), but this wait ended at the 1800 s step budget, failed the signer, and the retry
+    # waited again. With no fallback tree the signer has nothing else to do, and await-tree-client.sh already ends
+    # the wait when the publisher fails, rebuilds or stops making progress, so a live publisher may take up to
+    # CMUX_TUI_TREE_LIVE_PRODUCER_BUDGET_SECONDS (default 5400, inside the job's timeout) from the step's start.
+    live_budget="${CMUX_TUI_TREE_LIVE_PRODUCER_BUDGET_SECONDS:-5400}"
+    [[ "$live_budget" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TUI_TREE_LIVE_PRODUCER_BUDGET_SECONDS must be whole seconds" >&2; exit 2; }
+    live_budget=$((10#$live_budget))
+    (( live_budget <= wait_budget )) || wait_budget=$live_budget
+    if ! cmux_tui_commit="$(CMUX_TUI_TREE_CLIENT_REBUILD_ENDS="$rebuild_ends" CMUX_TUI_TREE_CLIENT_FAILED_ENDS="$failed_ends" unreadable_checks=0 await_tree)"; then
+      tree_miss=1
       if search_fallback_now "the wait for tree $CMUX_TUI_CLIENT_KEY failed"; then
         cmux_tui_commit="$fallback_commit" client_key="$fallback_key" tree_used=fallback
         echo "::warning title=cmux-tui client::the build commit's tree $CMUX_TUI_CLIENT_KEY will not be published; bundling the newest published tree $fallback_key (published by $fallback_commit) instead"

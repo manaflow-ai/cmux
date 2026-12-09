@@ -19,8 +19,8 @@ set -euo pipefail
 FLEET_DIR="${CMUX_FLEET_DIR:-/Users/Shared/cmux-build-fleet}"
 SECURITY_TOOL="${CMUX_SECURITY_TOOL:-security}"
 KEYCHAIN_DIR="${CMUX_KEYCHAIN_DIR:-$HOME/Library/Keychains}"
-# The keychain names the workflows give signing-keychain.sh create.
-STALE_KEYCHAINS=(build.keychain cmux-next-dev-daily.keychain)
+# shellcheck source=lib/signing-runtime-guard.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/signing-runtime-guard.sh"
 
 owned=""
 case "${RUNNER_NAME:-}" in
@@ -42,10 +42,7 @@ if [ "${GLAEDA_JOB_CLAIM:-}" != "exclusive" ] && [ "${GLAEDA_JOB_CLAIM:-}" != "r
   echo "::error title=Signing runner::This owned Mac ($owned) did not give the job the whole mini (GLAEDA_JOB_CLAIM='${GLAEDA_JOB_CLAIM:-}'). A signing job never runs beside another job; this run's Blacksmith job signs instead."
   exit 1
 fi
-for name in "${STALE_KEYCHAINS[@]}"; do
-  if [ -e "$KEYCHAIN_DIR/$name-db" ] || [ -e "$KEYCHAIN_DIR/$name" ]; then
-    "$SECURITY_TOOL" delete-keychain "$name" >/dev/null 2>&1 || rm -f "$KEYCHAIN_DIR/$name-db" "$KEYCHAIN_DIR/$name"
-    echo "Signing runner: removed the signing keychain $name an earlier job left on this Mac."
-  fi
-done
+# A leftover is a keychain whose job is over: its lease's holder is gone, or, with no lease, it is older than any
+# signing job runs. Another live job's keychain is never touched (KEYCHAIN_LEASE; run 48218940652).
+cmux_signing_keychain_sweep "$KEYCHAIN_DIR" "$SECURITY_TOOL"
 echo "Signing runner: ${RUNNER_NAME:-this runner} holds the whole mini (GLAEDA_JOB_CLAIM=exclusive); no other job runs here until this one ends."
