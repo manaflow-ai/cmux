@@ -883,14 +883,15 @@ class NightlyTrustedRouting(unittest.TestCase):
                 self.assertTrue(evaluate(build_if, {**context, 'needs.resolve-nightly-cmux-tui-client.outputs.superseded': 'false'}))
                 self.assertFalse(evaluate(build_if, {**context, 'needs.resolve-nightly-cmux-tui-client.outputs.superseded': 'true'}))
 
-    def test_deltas_keep_trusted_signing_under_any_mini(self):
+    def test_deltas_take_the_nightly_only_pool_under_any_mini(self):
+        # #78425 moved the Sparkle delta generation off the signer onto the shared nightly-only Mac pool (the note
+        # "deltas yield the signer mac to the nightly-next one" went with it): the pool label alone, as every other
+        # nightly Mac job on it (CI_NIGHTLY_MINI is not read), forks on hosted macOS.
         route = parse_expression(DOC['jobs']['nightly-next-deltas']['runs-on'][3:-2].strip())
-        # The signer label alone, as nightly-next-one: no runner carries both it and glaeda-nightly-mini
-        # (hq build-fleet/mini-fleet.json), so an array of the two would queue with no runner to take it.
         for mini in ('', 'glaeda-nightly-mini', 'label"with-quote'):
             for owner in ('manaflow-ai', 'fork'):
                 with self.subTest(owner=owner, mini=mini):
-                    expected = 'macos-26' if owner != 'manaflow-ai' else 'glaeda-trusted-next-signing'
+                    expected = 'macos-26' if owner != 'manaflow-ai' else NIGHTLY_ONLY
                     self.assertEqual(evaluate(route, {'github.repository_owner': owner,
                                                      'vars.CI_NIGHTLY_MINI': mini}), expected)
 
