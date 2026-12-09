@@ -142,10 +142,10 @@ final class RemoteSpaceWiring {
             let session = try services.ssh.connect(destination: destination, session: nil, offerInstall: offerInstall, byPerson: true)
             return RemoteSpaceCoordinator.ConnectedSSH(machineID: session.machineID, label: session.host.label, daemon: session.daemon)
         },
-        reconnectMachine: { [weak services] id in
-            guard let services, let session = services.machines.sshSession(id) else { return }
-            services.ssh.reconnect(session, byPerson: ActionRunScope.isPersonsAction()) // G5: only a person takes over a waiting session
+        reconnectMachine: { [weak services] id in // G5: only a person takes over a waiting session
+            if let services, let session = services.machines.sshSession(id) { services.ssh.reconnect(session, byPerson: ActionRunScope.isPersonsOwnAction()) }
         },
+        arrivalDeadline: { [weak services] id in services.flatMap { s in s.machines.sshSession(id).flatMap { !s.ssh.policyDisabled && $0.autoConnect && !$0.waitsForUser ? SSHMachineLink.personDeadline : nil } } },
         closeTemporaryLocalWorkspace: { [weak services] id in
             guard let services else { return }
             RemoteSpaceWindows(windows: services.windows).closeTemporaryLocalWorkspace(id)

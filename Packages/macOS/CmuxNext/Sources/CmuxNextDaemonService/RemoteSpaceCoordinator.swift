@@ -1,3 +1,4 @@
+public import CmuxNextActions
 import CmuxNextCompat
 public import CmuxNextDaemon
 public import CmuxNextWakeups
@@ -69,6 +70,9 @@ public final class RemoteSpaceCoordinator {
         public var machineIDForRecord: @MainActor (SessionRecord) -> String?
         public var connectSSH: @MainActor (String, Bool) throws -> ConnectedSSH
         public var reconnectMachine: @MainActor (String) -> Void
+        /// How long a new workspace waits for machine `id`: a person's link deadline while it connects by itself (set to
+        /// connect, not disconnected by the person, not waiting for one), nil when it does not.
+        public var arrivalDeadline: @MainActor (String) -> Duration?
         public var closeTemporaryLocalWorkspace: @MainActor (String) -> Void
         public var onSpaceReady: @MainActor (ProfileID, DaemonService, String?) -> Void
 
@@ -79,6 +83,7 @@ public final class RemoteSpaceCoordinator {
                     machineIDForRecord: @escaping @MainActor (SessionRecord) -> String?,
                     connectSSH: @escaping @MainActor (String, Bool) throws -> ConnectedSSH,
                     reconnectMachine: @escaping @MainActor (String) -> Void,
+                    arrivalDeadline: @escaping @MainActor (String) -> Duration?,
                     closeTemporaryLocalWorkspace: @escaping @MainActor (String) -> Void,
                     onSpaceReady: @escaping @MainActor (ProfileID, DaemonService, String?) -> Void) {
             self.localDaemon = localDaemon
@@ -88,6 +93,7 @@ public final class RemoteSpaceCoordinator {
             self.machineIDForRecord = machineIDForRecord
             self.connectSSH = connectSSH
             self.reconnectMachine = reconnectMachine
+            self.arrivalDeadline = arrivalDeadline
             self.closeTemporaryLocalWorkspace = closeTemporaryLocalWorkspace
             self.onSpaceReady = onSpaceReady
         }
@@ -104,10 +110,12 @@ public final class RemoteSpaceCoordinator {
     }
 
     /// The target computer of `space`. Never falls back to this Mac when `space` is bound to a
-    /// remote computer that is still connecting or offline.
+    /// remote computer that is still connecting or offline. A remote daemon counts only while live
+    /// (``DaemonService/isLive``): its `connection` stays set while a dropped link redials, and a
+    /// workspace started on it then failed "not connected to cmux-tui" while the machine read connecting.
     public func resolution(for space: ProfileID) -> SpaceComputerResolution {
         if let pending = pending[space] {
-            if let daemon = host.daemonForMachine(pending.machineID), daemon.connection != nil {
+            if let daemon = host.daemonForMachine(pending.machineID), daemon.isLive {
                 return .remote(daemon)
             }
             return .connecting(label: pending.label, machineID: pending.machineID)
@@ -122,7 +130,7 @@ public final class RemoteSpaceCoordinator {
         }
         guard let sessionID, sessionID != localSession else { return .local(local) }
         if let remote = host.daemonForSession(sessionID) {
-            if remote.connection != nil { return .remote(remote) }
+            if remote.isLive { return .remote(remote) }
             let label = host.machineName(remote.machineID) ?? store.personal.session(sessionID)?.machineName ?? sessionID
             return .connecting(label: label, machineID: remote.machineID)
         }
@@ -147,6 +155,45 @@ public final class RemoteSpaceCoordinator {
         if case .cloud = resolution(for: space) { throw refusal() }
         guard let daemon = daemonOrWait(for: space, windowID: windowID) else { throw refusal() }
         return daemon
+    }
+
+    /// The name of `space`'s SSH host while it is on its way by itself (connecting, or redialing after its link
+    /// dropped); nil for a host the person disconnected that nobody connected again, This Mac, a Cloud Space or a live one.
+    public func hostOnItsWay(_ space: ProfileID) -> String? {
+        guard case .connecting(let label, let machineID?) = resolution(for: space), host.arrivalDeadline(machineID) != nil else { return nil }
+        return label
+    }
+
+    /// A refused new workspace (its computer not live) as tracked work. For `space`'s own host on its way
+    /// (``hostOnItsWay(_:)``) and `waits`, it waits for the host (``Host/arrivalDeadline``, observation driven) and runs
+    /// `again` in its place; else, or when the host does not come, it fails in the state's words: `onItsWay(name)` while
+    /// the host connects, `offline` otherwise. `space` nil: the run named another machine, which it never waits for.
+    public func refusal(_ space: ProfileID?, waits: Bool, onItsWay: @escaping @MainActor (String) -> String, offline: String,
+                        again: @escaping @MainActor () -> Void) -> ActionWork {
+        let deadline = space.flatMap { waits ? arrivalDeadline(of: $0) : nil }
+        return Task { [weak self] in
+            if let space, let deadline, await self?.arrives(space, within: deadline) == true { again(); return nil }
+            return ActionWorkFailure(space.flatMap { self?.hostOnItsWay($0) }.map(onItsWay) ?? offline)
+        }
+    }
+
+    private func arrivalDeadline(of space: ProfileID) -> Duration? {
+        guard case .connecting(_, let machineID?) = resolution(for: space) else { return nil }
+        return host.arrivalDeadline(machineID)
+    }
+
+    /// Whether `space`'s daemon turns live within `deadline`, read now and on every change it observes.
+    private func arrives(_ space: ProfileID, within deadline: Duration) async -> Bool {
+        // main-hop-allow: an ObservationStream read of one resolution per change, cancelled at `deadline`.
+        let found = Task { @MainActor [weak self] () -> Bool in
+            for await live in ObservationStream({ self?.resolution(for: space).daemon != nil }) where live { return true }
+            return false
+        }
+        let bound = DemandTimer(owner: "RemoteSpaceCoordinator.arrives")
+        bound.schedule(after: deadline) { @MainActor in found.cancel() }
+        let live = await found.value
+        bound.cancel()
+        return live
     }
 
     /// Friendly computer name of a Remote Space; nil for a Local Space (`This Mac`).
@@ -228,7 +275,9 @@ public final class RemoteSpaceCoordinator {
             host.onSpaceReady(space, daemon, windowID)
             return
         case .connecting(_, let machineID):
-            if let machineID { host.reconnectMachine(machineID) }
+            // Who asked decides once, here, for every Space path: a host the person disconnected connects again only for
+            // the person's own act in this app; the CLI, MCP, the socket, a page and background work leave it offline.
+            if let machineID, ActionRunScope.isPersonsOwnAction() || host.arrivalDeadline(machineID) != nil { host.reconnectMachine(machineID) }
         }
         waitTasks[space]?.cancel()
         // task-owner: ends once `space`'s remote daemon connects, reverts to local, or is superseded.

@@ -135,7 +135,7 @@ extension AppActions {
     /// With `activate: true` as well (`cmux open <dir>` run by a person) it
     /// also brings that window forward and activates the app
     /// (`NewWorkspaceFocus`). Rust decides each of these (`NewWorkspaceDecision`).
-    private static func newWorkspace(_ services: AppServices, _ invocation: ActionInvocation) {
+    private static func newWorkspace(_ services: AppServices, _ invocation: ActionInvocation, waited: Bool = false) {
         SidebarNewRowTimer.shared.pressed() // debug.new_workspace times the row from here
         var spawn = WorkspaceSpawn(invocation)
         let windows = services.windows
@@ -173,7 +173,7 @@ extension AppActions {
                 return
             }
             if services.remoteSpaces.startCloudWorkspace(spawn, space: spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile, window: pick) { return }
-            services.registry.track(Task { ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected) })
+            services.registry.track(services.remoteSpaces.coordinator.refusal(remoteSpace && invocation["machine"] == nil ? spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile : nil, waits: !waited, onItsWay: RemoteStrings.notConnected, offline: WorkspaceVerbStrings.machineNotConnected) { newWorkspace(services, invocation, waited: true) }) // the Space's host on its way: run again once it is up, in this run's scope
             return
         }
         // A person's Cmd-N onto the New Tab page in the window they type in: every key from this
