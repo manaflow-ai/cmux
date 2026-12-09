@@ -90,6 +90,13 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
     container: ${{ '' }}
+    # The save step's R2 write keys are next-cache-writer's secrets (deployment branches: feat-cmux-next), so only a
+    # feat-cmux-next push enters it; a drill branch enters none and its save finds empty keys and saves nothing
+    # (tests/test_ci_pull_request_caches_are_read_only.py).
+    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && 'next-cache-writer' || '' }}
+    env:
+      # The bucket the save step below writes, at the job so the writer guard reads it; nothing else saves here.
+      CI_CACHE_R2_BUCKET: cmux-ci-cache-next
     # web-browser: pr-pipeline.yml's bound for its job. linux: its 23 `alone` steps run one at a time and, with
     # CI_RUN_ALONE_ON_RED below, every one of them runs on a red base. At 85 min no linux leg finished after
     # cmux#64297 (11-28 10:05Z): run 46192610419 ended its non-alone steps at 36 min, spent 13 min on
@@ -315,7 +322,6 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
-          CI_CACHE_R2_BUCKET: cmux-ci-cache-next
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
         run: |
           if [[ ! -f "$CMUX_TUI_TEST_TARGET_MARK" ]]; then
