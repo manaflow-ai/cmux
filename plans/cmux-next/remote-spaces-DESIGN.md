@@ -25,6 +25,7 @@ something else, this file wins.
 | D11 | **One transport.** No peer-to-peer library with third-party relays in the daemon; the existing one is removed. The design must fit locked-down company networks (section 4). |
 | D12 | Enrollment: **SSH once, then device keys.** A host with no SSH server shows a one-time code. |
 | D14 | **Recovery and feel**: a remote computer must feel like this one; terminals persist through every failure. Budgets in 4.8. |
+| D15 | Every slice is proved **end to end for terminals, browsers and chats**, all three (7.1). |
 | D13 | A browser tab's `localhost` requests enter the session **inside the browser engine**. No listening port on this Mac. |
 
 ## 1. The model in five rules
@@ -343,6 +344,27 @@ streams with their own acknowledgement, so reattach sends only what the client l
 | 5 | Browser engine routing; remove the in-app proxy | no listening port on the client during S3 |
 | 6 | Remove the transports of 4.3's last paragraph, one at a time | their traffic already rides the session |
 | U | Product slices, independent of the carrier: Space computer and folder, mixed workspaces, links and port mark, host-requested opens and Sign In, Cloud Space | scenarios of section 2 |
+
+### 7.1 End-to-end proof: terminals, browsers and chats (D15)
+
+Every release of this feature is proved end to end on the real app against real hosts, for
+all three kinds of pane, on each host operating system and each carrier that exists:
+
+| Pane | Proved |
+| --- | --- |
+| Terminal | create in a remote Space, type, run a program, split, start folder; carrier kill, client restart, host cmux restart and update: same program, full scrollback, keys typed in a short break arrive once |
+| Browser | link click and port mark open the host's `localhost` page in a split; HTTP, WebSocket, server-sent events and a large download; no listener on the client; a decoy server on the client's same port is never reached; the page recovers after a carrier kill; two computers' `localhost:PORT` side by side stay separate |
+| Chat | new chat in a remote Space runs its agent on the host in the Space folder; a turn with a tool call that edits a file on the host; streaming output; the turn keeps running with the client asleep and the transcript is complete on return; Sign In on the host through the forwarded callback; a link in the chat opens with the chat's computer |
+
+The agent in the chat proof is a scripted stand-in on the host, so no credential is needed
+and the run repeats exactly. A run with a real signed-in agent is a separate, person-run
+check.
+
+### 7.2 Rust state machines
+
+Session, handshake, enrollment, carrier and stream life cycles are written so that an
+illegal transition does not compile: each state is its own type and each transition consumes
+the old state. Wire-driven state that the compiler cannot follow stays an enum.
 
 ## 8. Open points
 
