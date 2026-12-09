@@ -863,8 +863,10 @@ def side_env(p, state, verb: str = "env") -> dict:
     for line in side(p, verb, side_name(state["slot"])).stdout.splitlines():
         line = line.strip()
         if line.startswith("export "):
-            k, _, v = line[len("export "):].partition("=")
-            env[k] = shlex.split(v)[0] if v else ""
+            # One export line can set several: `export A=x B=y\ z`.
+            for word in shlex.split(line[len("export "):]):
+                k, _, v = word.partition("=")
+                env[k] = v
         elif line.startswith("unset "):
             for k in line[len("unset "):].split():
                 env.pop(k, None)
@@ -880,10 +882,9 @@ def web_port(slot: str) -> int:
 
 
 def web_env(p, state) -> dict:
-    """web-overlay.sh pointed at this slot's side instance (its CMUX_NEXT_CONFIG_FILE, so web-dev.json lands beside the
-    copy's settings, never the Mac's own cmux) with its pid files in the slot's cache."""
+    """web-overlay.sh pointed at this slot's side instance (`side-instance.sh env`: its CMUX_NEXT_CONFIG_FILE, so
+    web-dev.json lands beside the copy's settings, never the Mac's own cmux, and its own web-slot state folder)."""
     env = side_env(p, state, "env")
-    env["CMUX_WEB_SLOT_STATE_DIR"] = str(p["cache"] / "web-slot")
     env["PATH"] = f"{Path.home()}/.local/bin:/opt/homebrew/bin:{env.get('PATH', '')}"
     return env
 

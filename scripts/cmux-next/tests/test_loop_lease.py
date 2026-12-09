@@ -42,6 +42,24 @@ class Classify(unittest.TestCase):
         self.assertEqual(loop.classify([("M", "docs/a.md")]), "none")
 
 
+class SideEnv(unittest.TestCase):
+    def test_one_export_line_sets_every_variable(self):
+        printed = ("export CMUX_NEXT_CONFIG_FILE=/a/b\\ c/cmux-next.json CMUX_WEB_OVERLAY_DIR=/a/b\\ c/web-overlay\n"
+                   "unset ACPMUX_HOME\nexport CMUX_TAG=warm-a\n")
+        orig = loop.side
+        loop.side = lambda p, *a, **k: argparse.Namespace(stdout=printed, returncode=0)
+        os.environ["ACPMUX_HOME"] = "/x"
+        try:
+            env = loop.side_env({}, {"slot": "a"}, "env")
+        finally:
+            loop.side = orig
+            os.environ.pop("ACPMUX_HOME", None)
+        self.assertEqual(env["CMUX_NEXT_CONFIG_FILE"], "/a/b c/cmux-next.json")
+        self.assertEqual(env["CMUX_WEB_OVERLAY_DIR"], "/a/b c/web-overlay")
+        self.assertEqual(env["CMUX_TAG"], "warm-a")
+        self.assertNotIn("ACPMUX_HOME", env)
+
+
 class LeaseIds(unittest.TestCase):
     def test_split(self):
         self.assertEqual(loop.split_lease("cmux35:a:1f2e3d4c"), ("cmux35", "a", "1f2e3d4c"))
