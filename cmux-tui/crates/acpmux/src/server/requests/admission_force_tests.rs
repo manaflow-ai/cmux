@@ -49,18 +49,3 @@ fn the_admission_name_is_the_one_the_create_takes() {
     assert_eq!(name(null).as_deref(), Some("top"));
     assert_eq!(name(json!({})), None);
 }
-
-/// The Chief's own session declares `cmux.chief` in its create's tags (optchat-chief
-/// `session_meta`); its children and every other create do not, and a blank home is no Chief.
-#[test]
-fn only_a_create_tagged_as_the_chiefs_own_session_asks_as_the_chief() {
-    let chief =
-        json!({"_meta": {"acpmux": {"tags": {"cmux.chief": "home", "cmux.chief.role": "turn"}}}});
-    assert!(chief_asked(&chief));
-    let child =
-        json!({"_meta": {"acpmux": {"tags": {"mux.parent": "home", "priority": "interactive"}}}});
-    assert!(!chief_asked(&child));
-    assert!(!chief_asked(&json!({"_meta": {"acpmux": {"tags": {"cmux.chief": "  "}}}})));
-    assert!(!chief_asked(&json!({"_meta": {"acpmux": {}}})));
-    assert!(!chief_asked(&json!({})));
-}

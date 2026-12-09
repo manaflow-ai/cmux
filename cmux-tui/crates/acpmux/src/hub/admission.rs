@@ -160,6 +160,17 @@ pub(crate) fn chief_exempt(on: bool, busy: bool, ask: &Ask<'_>, moved: bool) -> 
     would_hold(on, busy, ask, moved) && ask.chief
 }
 
+/// Whether a create declares itself the Chief's own session: `_meta.acpmux.tags` carries
+/// [`CHIEF_TAG`] with a non-empty value, as optchat-chief's `session_meta` sends for its turns
+/// and compactor nodes. [`Ask::chief`] also needs a connection from this machine.
+pub(crate) fn chief_asked(params: &Value) -> bool {
+    params
+        .pointer("/_meta/acpmux/tags")
+        .and_then(|t| t.get(CHIEF_TAG))
+        .and_then(Value::as_str)
+        .is_some_and(|home| !home.trim().is_empty())
+}
+
 /// [`holds_saturated`] before the Chief's exemption.
 fn would_hold(on: bool, busy: bool, ask: &Ask<'_>, moved: bool) -> bool {
     on && busy && !moved && !ask.person && !(ask.force && ask.can_force)
