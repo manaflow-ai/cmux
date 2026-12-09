@@ -368,13 +368,14 @@ test("New Tab fills the outcome starter without submitting or replacing a draft"
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 
   const field = await promptField();
-  expect(field.acpmuxMarkdownField!.value()).toBe(OUTCOME_STARTER_TEMPLATE);
+  const editor = field.acpmuxMarkdownField!;
+  expect(editor.agentText(editor.value())).toBe(OUTCOME_STARTER_TEMPLATE);
 
   const draft = "Keep my in-progress prompt";
   await typePrompt(draft);
   expect(starter!.disabled).toBe(true);
   await act(async () => starter!.click());
-  expect(field.acpmuxMarkdownField!.value()).toBe(draft);
+  expect(editor.agentText(editor.value())).toBe(draft);
   expect(asks).toEqual([]);
 });
 
