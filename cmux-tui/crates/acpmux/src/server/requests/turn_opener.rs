@@ -5,69 +5,20 @@
 
 use super::*;
 
-/// The user messages read back before the page: steers into the turn are user messages too, and
-/// the opener is the newest that is not one. The pane's own read asks the same.
-const PROMPTS_READ: usize = 16;
-
 /// The opener as an `_acpmux/event` value, `None` when the page needs none (it starts a turn, or
-/// holds the log from its start) or the read back finds none.
+/// holds the log from its start) or the log has no earlier turn opener.
 pub(super) fn turn_opener(
     hub: &Hub,
     session_id: &str,
     page: &crate::hub::EventPage,
 ) -> Option<Value> {
-    if !page.has_more {
-        return None;
-    }
-    let first = page.events.first()?;
-    if first.seq <= 1 || starts_turn(first) {
-        return None;
-    }
-    let filter = crate::hub::EventFilter::parse(Some(&json!(["user_message"]))).ok()?;
-    let prompts = hub
-        .events_page(
-            session_id,
-            0,
-            Some(first.seq),
-            PROMPTS_READ,
-            Some(crate::hub::page_bytes(&Value::Null)),
-            true,
-            &filter,
-        )
-        .ok()?;
-    let opener = prompts.events.into_iter().rev().find(starts_turn)?;
+    let opener = hub.turn_opener_record(session_id, page.has_more, &page.events)?;
     Some(into_event_value(session_id, opener))
 }
 
-/// A prompt that starts a turn: acpmux's own `user_message`, not a steer into a running turn.
-fn starts_turn(rec: &crate::store::EventRecord) -> bool {
-    rec.dir == "mux"
-        && rec.kind == "user_message"
-        && rec.msg.get("steer") != Some(&Value::Bool(true))
-}
+#[cfg(all(test, acpmux_tests_server))]
+use crate::hub::settled_view::starts_turn;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn rec(seq: u64, kind: &str, msg: Value) -> crate::store::EventRecord {
-        crate::store::EventRecord {
-            seq,
-            at: 0,
-            dir: "mux".into(),
-            kind: kind.into(),
-            msg,
-            host_seq: None,
-        }
-    }
-
-    #[test]
-    fn a_steer_does_not_start_a_turn() {
-        assert!(starts_turn(&rec(3, "user_message", json!({"text": "go"}))));
-        assert!(!starts_turn(&rec(4, "user_message", json!({"text": "also", "steer": true}))));
-        assert!(!starts_turn(&rec(5, "turn_result", json!({}))));
-        let mut agent = rec(6, "user_message", json!({}));
-        agent.dir = "in".into();
-        assert!(!starts_turn(&agent));
-    }
-}
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "turn_opener_tests.rs"]
+mod tests;

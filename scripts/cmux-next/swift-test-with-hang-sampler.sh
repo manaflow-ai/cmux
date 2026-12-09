@@ -322,7 +322,7 @@ job_daemons() {
       }
       if (!mine && length(temp) > 1 && index($0, temp "/")) mine = 1
       if (mine) print pid
-    }' <<<"$listing"
+    }' < <(printf '%s\n' "$listing")
 }
 # Samples this run's test processes and the daemons its tests started, then ends the test
 # processes and the run. The daemons are sampled, never killed here: the job's own stop step and
@@ -339,14 +339,14 @@ sample_and_kill() {
     esac
   done
   daemons="$(job_daemons "$test_pid ${tree//$'\n'/ }")"
-  daemon_count=$(grep -c . <<<"$daemons" || true)
+  daemon_count=$(grep -c . < <(printf '%s\n' "$daemons") || true)
   max_daemons="${CMUX_NEXT_TEST_SAMPLE_DAEMONS:-4}"
   if (( daemon_count == 0 )); then
     echo "=== no cmux-tui or acpmux daemon of this run to sample"
   elif (( daemon_count > max_daemons )); then
     echo "=== $daemon_count daemons of this run; sampling the first $max_daemons (CMUX_NEXT_TEST_SAMPLE_DAEMONS)"
   fi
-  for p in $(head -n "$max_daemons" <<<"$daemons"); do
+  for p in $(head -n "$max_daemons" < <(printf '%s\n' "$daemons")); do
     echo "=== sample daemon $p: $(ps -o args= -p "$p" 2>/dev/null | cut -c 1-300)"
     sample "$p" 5 -mayDie 2>&1 | head -n 800
   done
@@ -554,6 +554,22 @@ if ! wait "$tee_pid" 2>/dev/null; then
     sleep 0.05
   done
 fi
+# A shard that was cut short can leave SwiftPM's package state briefly held while
+# the next isolated process starts. SwiftPM then reports a package-save or binary
+# artifact-mapping error before any test runs. That is infrastructure contention,
+# not a test result: retry this exact no-test signature twice, with bounded backoff.
+# Keep genuine manifest, artifact, and test failures red.
+swiftpm_retry_count="${CMUX_NEXT_TEST_SWIFTPM_RETRY_COUNT:-0}"
+if (( status != 0 && swiftpm_retry_count < 2 )) \
+  && ! grep -q '^◇ Test' "$log" \
+  && grep -qE 'couldn.*be saved in the folder|binary target .* could not be mapped to an artifact with expected name|unable to attach DB: database is locked' "$log"; then
+  retry_delay=$(( swiftpm_retry_count == 0 ? 5 : 20 ))
+  echo "::warning title=cmux-next swift test::SwiftPM failed before any test ran; retrying package state in ${retry_delay}s"
+  sleep "$retry_delay"
+  rm -f "$log" "$log".*
+  trap - EXIT
+  CMUX_NEXT_TEST_SWIFTPM_RETRY_COUNT=$((swiftpm_retry_count + 1)) exec bash "$0" "$@"
+fi
 
 # Prints the ::error lines and the step summary for the run's log. Exits 3 when
 # the run was truncated: no "Test run with" summary line, or a summary that
@@ -666,7 +682,7 @@ if [[ -n "$crash_signal" ]]; then
     "${CMUX_NEXT_CRASH_OUT:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-test-crash-reports}" \
     "$started_at" "${CMUX_NEXT_CRASH_WAIT_SECONDS:-20}" "$run_pids" 2>&1)
   printf '::error title=cmux-next swift test crash::the test helper died on signal %s; crashed thread: %s\n' \
-    "$crash_signal" "$(tr '\n' ' ' <<<"${crashed:-no crash report from this run}")"
+    "$crash_signal" "$(tr '\n' ' ' < <(printf '%s\n' "${crashed:-no crash report from this run}"))"
   if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     printf '### The test helper died on signal %s\n\n%s\n\n' "$crash_signal" "${crashed:-No crash report from this run.}" >> "$GITHUB_STEP_SUMMARY"
   fi

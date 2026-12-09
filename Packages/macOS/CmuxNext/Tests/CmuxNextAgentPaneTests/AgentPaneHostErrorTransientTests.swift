@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import CmuxNextAgentPane
 
-/// While acpmux starts or restarts the pane shows nothing (Leo, 2026-10-29: "STOP SHOWING FUCKING
-/// BULLSHIT ON LOAD"); only a refusal the page's retries cannot outlast is said at once.
+/// While acpmux starts or restarts the pane shows nothing (Leo, 2026-10-29: "STOP SHOWING
+/// nonsense on load"); only a refusal the page's retries cannot outlast is said at once.
 struct AgentPaneHostErrorTransientTests {
     @Test func aDaemonStartingOrRestartingIsTransient() {
         let transient: [AgentPaneHostError] = [

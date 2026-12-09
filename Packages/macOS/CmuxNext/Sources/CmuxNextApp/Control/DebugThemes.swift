@@ -35,7 +35,6 @@ enum DebugThemes {
             object["tab"] = .string(key)
             object["surface_theme"] = entry.session.theme.map { .string($0.themeName) } ?? .null
             object["surface_scheme"] = .string(entry.session.surfaceIsDark ? "dark" : "light")
-            object["badge"] = services.themes.badge(forTerminal: entry.themeKey).map { .string($0.name) } ?? .null
             return .object(object)
         }
         // The applied Ghostty config (its light/dark variant), which every
@@ -43,7 +42,7 @@ enum DebugThemes {
         let ghostty = GhosttyRuntime.shared.themeColors.map {
             JSONValue.string(String(format: "#%02X%02X%02X", $0.background.r, $0.background.g, $0.background.b))
         } ?? .null
-        return .object(["windows": .array(windows), "terminals": .array(terminals), "ghostty_background": ghostty])
+        return .object(["windows": .array(windows), "terminals": .array(terminals), "ghostty_background": ghostty, "reload": services.settings?.reloadTimeline.report ?? .array([])])
     }
 
     /// Every scroll view's edge-fade mask (`ScrollEdgeFade`): its gradient

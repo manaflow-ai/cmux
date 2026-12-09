@@ -2,6 +2,7 @@ public import CoreGraphics
 public import AppKit
 public import Foundation
 public import CmuxNextDesignTokens
+public import CmuxTheme
 
 /// The curved main pane (cx-rkgu, Leo 2026-10-10): the workspace content
 /// sits inset in the window chrome as one rounded card, as in Edge. A
@@ -59,7 +60,7 @@ extension Metrics {
     /// like, no more drag divider highlight or anything like that." The default folder tab keeps both.
     public static var cardEdgeIsSidebarSeam: Bool {
         let tunable = ChromeTunables.mainPaneCurved
-        let flush: Bool? = CornerFlush.isChosen ? true : nil
+        let flush: Bool? = (CornerFlush.isShellActive || CornerFlush.isChosen) ? true : nil
         return tunable.override ?? flush ?? DesignSettings.shared.chromeStyle.curvedMainPane ?? tunable.defaultValue
     }
     /// Floating panes (`appearance.chromeStyle` floating): every pane is its
@@ -109,15 +110,32 @@ extension Metrics {
     /// on the frame above the card, not inside it.
     public static func mainPaneCornerRadius(windowCornerRadius: CGFloat) -> CGFloat {
         guard mainPaneCurved, !floatingPanes, ChromeTunables.mainPaneCornerRadius.override == nil else { return mainPaneCornerRadius }
-        // The flush corner: concentric with the window across its 4 pt gap (12 pt in a 16 pt window).
-        let flush = CornerFlush.current
-        if flush.isOn { return windowCornerRadius > 0 ? max(0, windowCornerRadius - flush.gap) : flush.cardRadius }
+        // Shell and Connected Tab Sheet: 11 pt rounded card concentric with macOS 26's 16 pt window.
+        if CornerFlush.isShellActive { return TabLayoutStyle.current.cardCornerRadius(windowCornerRadius: windowCornerRadius) }
         let gutter = mainPaneGutter
         if gutter == 0 { return DesignSettings.shared.titlebar == .standard ? 0 : max(0, windowCornerRadius - PaneTabRowRim.height) }
         // Chrome's tab radius sizes the card the strip nests in, so the first pill stays concentric with it.
         if mainPaneRoundsFromTabs { return chromeRowConcentricCardRadius(windowCornerRadius: windowCornerRadius) }
         return windowConcentricCornerRadius(windowCornerRadius: windowCornerRadius, edgeInset: max(gutter, PaneTabRowRim.height),
                                             setting: DesignSettings.shared.paneChrome.cornerRadius.map(scale))
+    }
+
+    /// Minimum per-edge padding inside a terminal pane required to keep the 90-degree cell grid
+    /// clear of a rounded card's corners (`ConcentricContainer.textInset` = `cardRadius`).
+    /// Square panes (including the default `flat` window style) return `0`, so cmux's fixed
+    /// `PaneChromeMetrics.terminalTextInset` (4 pt) default and the user's Ghostty
+    /// `window-padding-*` settings apply verbatim.
+    public static var terminalChromePaddingFloor: CGFloat {
+        let cardRadius: CGFloat
+        if floatingPanes {
+            cardRadius = paneCornerRadius
+        } else if mainPaneCurved {
+            cardRadius = mainPaneCornerRadius(windowCornerRadius: standardWindowCornerRadius)
+        } else {
+            cardRadius = paneCornerRadius
+        }
+        guard cardRadius > 0 else { return 0 }
+        return cardRadius.rounded()
     }
 
     /// Whether the curved main pane rounds from its tabs (``chromeRowConcentricCardRadius(windowCornerRadius:)``):
@@ -168,7 +186,11 @@ extension Metrics {
     /// around the content card): ``mainPaneChromeShadeBase(isDark:)`` scaled by ``titleAreaShadeScale``. Leo,
     /// 2026-11-11, on the title area: "the contrast, I guess it's fine, but I feel like it may be too intense for
     /// some people, so it needs to be adjustable." At most 1.
-    public static func mainPaneChromeShade(isDark: Bool) -> CGFloat {
+    /// Under Subtle Tone on the flush corner the frame is the theme's ink at its least separating share
+    /// (``inkFrameShade(isDark:tokens:)``, ``FrameTone``), drawn in ``chromeFrameInk(_:)``; `tokens` picks the theme
+    /// (the active scope's when nil).
+    public static func mainPaneChromeShade(isDark: Bool, tokens: ThemeTokens? = nil) -> CGFloat {
+        if let frame = inkFrameShade(isDark: isDark, tokens: tokens) { return frame }
         let base = mainPaneChromeShadeBase(isDark: isDark)
         let scale = titleAreaShadeScale
         return scale == 1 ? base : min(1, max(0, base * scale))
@@ -185,12 +207,14 @@ extension Metrics {
     /// 0 at a contrast of 1 or more, 1 at a contrast of 0 (Leo, 2026-11-12: "THERE IS THE DIVIDER"). Every tab row
     /// line reads it: the window's (`MainPaneChromeShadeView`) and a lower strip's in-card one.
     public static var tabRowDividerStrength: CGFloat {
+        // A look's `appearance.metrics.headerDivider` (Claude's hairline under its header) sets it outright.
+        if let look = DesignSettings.shared.overrides[.headerDivider] { return look }
         guard ChromeTunables.tabRowDivider.value else { return 0 }
         return min(1, max(0, 1 - titleAreaShadeScale))
     }
 
     /// The share of ``mainPaneChromeShadeBase(isDark:)`` the chrome draws. On the default flush corner's frame
-    /// (``CornerFlush``) `appearance.titleAreaTone` decides it: 0 under One Color (the default, Lawrence's single
+    /// (``CornerFlush``) `appearance.titleAreaTone` decides it (Subtle Tone under gooey tabs, ``DesignSettings/effectiveTitleAreaTone``): 0 under One Color (the default, Lawrence's single
     /// colour), ``TitleAreaTone/subtleShare`` × `appearance.titleAreaContrast` under Subtle Tone. Every other
     /// chrome style (floating, blocks, card and the explicit two-tone style) keeps its own shade, scaled by the
     /// contrast alone, so the default tone never flattens a look the user picked. Leo, 2026-11-12: "since lawrence
@@ -199,7 +223,9 @@ extension Metrics {
     public static var titleAreaShadeScale: CGFloat {
         let design = DesignSettings.shared
         guard CornerFlush.current.isOn else { return design.titleAreaContrast }
-        return design.titleAreaTone == .oneColor ? 0 : TitleAreaTone.subtleShare * design.titleAreaContrast
+        if design.chromeStyle.drawsShell { return design.titleAreaContrast }
+        let toned = design.effectiveTitleAreaTone != .oneColor || CornerFlush.current == .goo
+        return toned ? TitleAreaTone.subtleShare * design.titleAreaContrast : 0
     }
 
     /// The chrome's shade before `appearance.titleAreaContrast`: the shade of the

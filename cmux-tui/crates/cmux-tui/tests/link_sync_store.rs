@@ -3,7 +3,7 @@
 //! (`/v1/sync/*`) and a fake daemon (the real `FsService` and
 //! `BlobFetchService`) count what crosses each wire, so the same harness
 //! measures the direct link copy and the store path:
-//! `cargo test -p cmux-tui --test link_sync_store -- --nocapture`.
+//! `cargo test -p cmux-tui --test it -- link_sync_store:: --nocapture`.
 #![cfg(unix)]
 
 use std::collections::HashMap;
@@ -34,6 +34,11 @@ struct Store {
     blobs: Mutex<HashMap<String, Vec<u8>>>,
     uploaded: AtomicU64,
     served: AtomicU64,
+    /// GC roots by pair: the tree each names.
+    roots: Mutex<HashMap<String, String>>,
+    /// `POST /v1/sync/roots` asked, and how many still to refuse with 503.
+    root_posts: AtomicU64,
+    refuse_roots: AtomicU64,
 }
 
 fn serve_store() -> (String, Arc<Store>) {
@@ -95,6 +100,26 @@ fn answer_http(mut connection: std::net::TcpStream, store: &Store) {
             "200 OK",
             json!({"grant": GRANT, "expiresAt": "2099-01-01T00:00:00Z"}).to_string().into_bytes(),
         ),
+        ("POST", "/v1/sync/roots") => {
+            store.root_posts.fetch_add(1, Ordering::SeqCst);
+            let asked: Value = serde_json::from_slice(&body).unwrap();
+            let (pair, tree) = (asked["pair"].as_str().unwrap(), asked["tree"].as_str().unwrap());
+            let blobs = store.blobs.lock().unwrap();
+            if store
+                .refuse_roots
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
+                .is_ok()
+            {
+                ("503 Service Unavailable", b"{}".to_vec())
+            } else if !blobs.get(tree).is_some_and(|blob| blob.starts_with(b"cmux-sync-tree 1\n")) {
+                ("404 Not Found", b"{}".to_vec())
+            } else {
+                let mut roots = store.roots.lock().unwrap();
+                roots.insert(pair.to_string(), tree.to_string());
+                let body = json!({"pair": pair, "tree": tree, "roots": roots.len()});
+                ("200 OK", body.to_string().into_bytes())
+            }
+        }
         ("PUT", path) => {
             let hash = path.trim_start_matches("/v1/sync/blobs/");
             if sha(&body) != hash {
@@ -396,7 +421,7 @@ fn the_store_moves_each_blob_from_the_mac_once_and_the_link_copy_stays_the_fallb
     let edit_direct = push(&direct_a, &repo, None, &unused);
     let edit = push(&a, &repo, Some(&origin), &store);
     assert_eq!(std::fs::read(a.home.join("work/app/src/m3/f3.rs")).unwrap(), bytes);
-    assert!(edit.uploaded < 256 * 1024, "edit uploaded {}", edit.uploaded);
+    assert!(edit.uploaded < 256 * 1024, "edit uploaded {}: {}", edit.uploaded, edit.summary);
     // A write that small goes over the link: a store round trip costs more.
     assert_eq!(edit.summary["store"]["reason"], "small", "{}", edit.summary);
 
@@ -572,4 +597,245 @@ fn a_push_whose_fetch_a_newer_push_cancelled_stops_without_a_link_copy() {
     // Nothing of the 3 MiB file crossed the link.
     let link = machine.sent.load(Ordering::SeqCst) - before;
     assert!(link < 1024 * 1024, "{link} bytes went over the link");
+}
+
+/// The one root the store holds: its pair and the blobs its tree names, checked to be
+/// the tree format (the header, then sorted lowercase SHA-256 lines).
+fn only_root(store: &Store) -> (String, Vec<String>) {
+    let roots = store.roots.lock().unwrap().clone();
+    assert_eq!(roots.len(), 1, "{roots:?}");
+    let (pair, tree) = roots.into_iter().next().unwrap();
+    let text = String::from_utf8(store.blobs.lock().unwrap()[&tree].clone()).unwrap();
+    let mut lines = text.split_terminator('\n');
+    assert_eq!(lines.next(), Some("cmux-sync-tree 1"));
+    let named: Vec<String> = lines.map(str::to_owned).collect();
+    assert!(text.ends_with('\n'));
+    for sha in &named {
+        assert!(sha.len() == 64 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+    }
+    assert!(named.windows(2).all(|pair| pair[0] < pair[1]), "not sorted");
+    (pair, named)
+}
+
+#[test]
+fn a_push_registers_its_folders_gc_root_naming_every_blob_it_keeps() {
+    let root = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(root.path()).unwrap();
+    let repo = root.join("app");
+    std::fs::create_dir_all(repo.join("assets")).unwrap();
+    // Over the whole-file limit: stored as pieces.
+    let big = noise(21, 9 * 1024 * 1024);
+    std::fs::write(repo.join("assets/big.bin"), &big).unwrap();
+    std::fs::write(repo.join("readme.md"), b"hello\n").unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    let (origin, store) = serve_store();
+    let machine = machine(&root, "rooted");
+    let first = push(&machine, &repo, Some(&origin), &store);
+    assert_eq!(first.summary["store"]["used"], true, "{}", first.summary);
+
+    // The pair: the SHA-256 of the folder, a NUL and the machine folder, never a path.
+    let remote = machine.home.join("work/app");
+    let mut key = repo.as_os_str().as_encoded_bytes().to_vec();
+    key.push(0);
+    key.extend_from_slice(remote.as_os_str().as_encoded_bytes());
+    let (pair, named) = only_root(&store);
+    assert_eq!(pair, sha(&key));
+    // Every blob this push stored is named, but the plan (a fetch's, done) and the tree.
+    let tree = store.roots.lock().unwrap()[&pair].clone();
+    let stored: Vec<(String, bool)> = store
+        .blobs
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(sha, blob)| {
+            let plan = serde_json::from_slice::<Value>(blob)
+                .is_ok_and(|value| value.get("files").is_some() && value.get("version").is_some());
+            (sha.clone(), plan)
+        })
+        .collect();
+    for (blob, plan) in &stored {
+        if !plan && *blob != tree {
+            assert!(named.contains(blob), "{blob} is stored but not rooted");
+        }
+    }
+    assert!(named.contains(&sha(b"hello\n")));
+    // The big file is named by its pieces, not by its own hash.
+    assert!(!named.contains(&sha(&big)));
+
+    // An edit (small, over the link): the same pair, its tree naming the kept history too,
+    // and the big file's pieces this Mac recorded the first time.
+    std::fs::write(repo.join("readme.md"), b"hello again\n").unwrap();
+    push(&machine, &repo, Some(&origin), &store);
+    let (again, named_again) = only_root(&store);
+    assert_eq!(again, pair);
+    assert!(named_again.contains(&sha(b"hello\n")), "the history's version is not rooted");
+    assert!(named_again.contains(&sha(b"hello again\n")));
+    for (blob, plan) in &stored {
+        if !plan && *blob != tree {
+            assert!(named_again.contains(blob), "{blob} dropped from the root");
+        }
+    }
+
+    // A store that refuses the root: the push still succeeds, says so once, and the next
+    // push registers it.
+    std::fs::write(repo.join("readme.md"), b"third\n").unwrap();
+    store.refuse_roots.store(2, Ordering::SeqCst);
+    let refused = run_push(&machine, &repo, Some(&origin));
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(refused.status.success(), "{}{stderr}", String::from_utf8_lossy(&refused.stdout));
+    assert_eq!(stderr.matches("\"store_root\"").count(), 1, "{stderr}");
+    assert!(!only_root(&store).1.contains(&sha(b"third\n")));
+    push(&machine, &repo, Some(&origin), &store);
+    let (_, named_last) = only_root(&store);
+    assert!(named_last.contains(&sha(b"third\n")));
+}
+
+/// `cmux link seed ARGS` against `machine`'s state: exit status and its answer line.
+fn seed_cli(machine: &Machine, args: &[&str]) -> (bool, Value) {
+    seed_cli_with(machine, args, None)
+}
+
+/// [`seed_cli`] with `--store ORIGIN` and the credential on stdin when `origin` is given.
+fn seed_cli_with(machine: &Machine, args: &[&str], origin: Option<&str>) -> (bool, Value) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cmux-tui"));
+    command
+        .env("CMUX_TUI_STATE_DIR", machine.socket.parent().unwrap().join("state"))
+        .args(["link", "seed"])
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(origin) = origin {
+        command.args(["--store", origin]);
+    }
+    let mut child = command.spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    if origin.is_some() {
+        writeln!(stdin, "{CREDENTIAL}").unwrap();
+    }
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    let answer = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
+        panic!(
+            "one JSON answer: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    (output.status.success(), answer)
+}
+
+/// The stamp of when a pair's root was last kept alive (`<pair>.root-kept`), under `state`.
+fn root_kept_stamp(state: &Path) -> PathBuf {
+    let mut stack = vec![state.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "root-kept") {
+                return path;
+            }
+        }
+    }
+    panic!("no root-kept stamp under {}", state.display());
+}
+
+/// RFD 0206 option 3, step 4 end to end: a folder whose source is gone and whose Cloud copy the
+/// person kept (`seed promote --store`) never pushes again, yet its store root stays alive: the
+/// promote registers it, and each refused push registers it again, at most once a day. After
+/// `promote --undo`, nothing does, so a folder nobody uses expires on the usual 90-day clock.
+#[test]
+fn a_promoted_folders_store_root_is_kept_alive_until_undo() {
+    let root = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(root.path()).unwrap();
+    let repo = root.join("app");
+    std::fs::create_dir_all(repo.join("assets")).unwrap();
+    std::fs::write(repo.join("readme.md"), b"hello\n").unwrap();
+    // Past the store's 1 MiB floor, so the first push uses the store and registers a root.
+    std::fs::write(repo.join("assets/big.bin"), noise(9, 3 * 1024 * 1024)).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    let (origin, store) = serve_store();
+    let machine = machine(&root, "promoted");
+    let first = push(&machine, &repo, Some(&origin), &store);
+    assert_eq!(first.summary["store"]["used"], true, "{}", first.summary);
+    let (pair, _) = only_root(&store);
+    let posts = || store.root_posts.load(Ordering::SeqCst);
+    let pushed = posts();
+    let state = machine.socket.parent().unwrap().join("state");
+
+    // The source goes mid-copy: the machine's copy ends partial, and this Mac's seed record of
+    // the pair outlives the folder.
+    let remote = machine.home.join("work/app");
+    std::fs::write(
+        machine.home.join(format!("work/.cmux-sync-{}.partial", sha(b"app"))),
+        "source_missing\n",
+    )
+    .unwrap();
+    let mut key = repo.as_os_str().as_encoded_bytes().to_vec();
+    key.push(0);
+    key.extend_from_slice(remote.as_os_str().as_encoded_bytes());
+    std::fs::create_dir_all(state.join("link-seed")).unwrap();
+    std::fs::write(
+        state.join("link-seed").join(format!("{}.json", sha(&key))),
+        json!({"mode": "copy"}).to_string(),
+    )
+    .unwrap();
+    let gone = root.join("app-gone");
+    std::fs::rename(&repo, &gone).unwrap();
+    let (socket, local, machine_folder) =
+        (machine.socket.to_str().unwrap(), repo.to_str().unwrap(), remote.to_str().unwrap());
+
+    // Promote with the store a push names: the promote itself registers the root.
+    let promote = ["promote", "--socket", socket, local, machine_folder];
+    let (ok, promoted) = seed_cli_with(&machine, &promote, Some(&origin));
+    assert!(ok, "{promoted}");
+    assert_eq!(promoted["promoted"], json!(true), "{promoted}");
+    assert_eq!(promoted["root"], json!("registered"), "{promoted}");
+    assert_eq!(posts(), pushed + 1, "the promote did not keep the root alive");
+    assert_eq!(only_root(&store).0, pair);
+    // Without `--store` there is no store to keep it in, and it says so.
+    let (ok, again) = seed_cli(&machine, &promote);
+    assert!(ok, "{again}");
+    assert_eq!(again["root"], json!("no_store"), "{again}");
+    // Once a day at most: a promote or a refused push the same day asks nothing.
+    let (ok, again) = seed_cli_with(&machine, &promote, Some(&origin));
+    assert!(ok, "{again}");
+    assert_eq!(again["root"], json!("fresh"), "{again}");
+    let refused_line = |output: std::process::Output| -> Value {
+        assert!(!output.status.success());
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let refused = refused_line(run_push(&machine, &repo, Some(&origin)));
+    assert_eq!(refused["error_code"], json!("seed.promoted"), "{refused}");
+    assert_eq!(posts(), pushed + 1);
+    // A day later it registers again, so the root never reaches its 90 days while promoted.
+    let stamp = root_kept_stamp(&state);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let day_ago = format!("{}\n", now - 2 * 24 * 60 * 60);
+    std::fs::write(&stamp, &day_ago).unwrap();
+    let refused = refused_line(run_push(&machine, &repo, Some(&origin)));
+    assert_eq!(refused["error_code"], json!("seed.promoted"), "{refused}");
+    assert_eq!(posts(), pushed + 2);
+
+    // --undo keeps no root, and from then on nothing registers it while the folder stays unused:
+    // a push refuses the missing source and leaves the root to its 90-day expiry.
+    let (ok, undone) = seed_cli(&machine, &["promote", "--undo", local, machine_folder]);
+    assert!(ok, "{undone}");
+    assert_eq!(undone["promoted"], json!(false), "{undone}");
+    assert!(undone.get("root").is_none(), "{undone}");
+    std::fs::write(&stamp, &day_ago).unwrap();
+    let refused = refused_line(run_push(&machine, &repo, Some(&origin)));
+    assert_eq!(refused["error_code"], json!("source_folder_missing"), "{refused}");
+    assert_eq!(posts(), pushed + 2, "an unpromoted, unused folder's root was kept alive");
+
+    // The source is back: a push registers the root as every push does.
+    std::fs::rename(&gone, &repo).unwrap();
+    push(&machine, &repo, Some(&origin), &store);
+    assert!(posts() > pushed + 2);
+    assert_eq!(only_root(&store).0, pair);
 }

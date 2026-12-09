@@ -42,7 +42,7 @@ export const HAND_PATH = /^\/(?:hand\/install\.sh|v1\/hands(?:\/.*)?)$/
 const NO_STORE = { "cache-control": "no-store" }
 const fail = (status: number, code: string, message: string) => Response.json({ ok: false, error: { code, message } }, { status, headers: NO_STORE })
 const ok = (value: unknown) => Response.json({ ok: true, value }, { headers: NO_STORE })
-const STATUS: Readonly<Record<string, number>> = { "hand.level_refused": 403, "hand.presence_refused": 403, "hand.approval_proof": 403, "hand.read_only": 403, "hand.not_found": 404, "hand.no_grant": 403, "hand.revoked": 410, "hand.mac_disabled": 403, "hand.offline": 409, "hand.timeout": 504, "hand.pair_invalid": 400, "auth.forbidden": 403 }
+const STATUS: Readonly<Record<string, number>> = { "hand.level_refused": 403, "hand.presence_refused": 403, "hand.approval_proof": 403, "hand.read_only": 403, "hand.not_found": 404, "hand.no_grant": 403, "hand.revoked": 410, "hand.mac_disabled": 403, "hand.offline": 409, "hand.timeout": 504, "hand.pair_invalid": 400, "hand.not_enabled": 403, "auth.forbidden": 403 }
 const reply = (r: HandReply) => (r.ok ? ok(r.value) : Response.json({ ok: false, error: r.error }, { status: STATUS[r.error.code] ?? 400, headers: NO_STORE }))
 
 const person = async (request: Request, env: Env): Promise<{ caller: HandCaller; principal: Parameters<typeof chiefOwnedBy>[2] } | Response> => {
@@ -111,12 +111,12 @@ export const handleHands = async (request: Request, env: Env, path: string): Pro
     if (request.method !== "POST") return fail(405, "method_not_allowed", "POST")
     const b = (await body(request)) ?? {}
     const profile = b.profile === "mac" ? "mac" : "sandbox"
-    return reply(await mintPairCode(env, caller, typeof b.name === "string" ? b.name : "", apiOrigin(env, request), profile))
+    return reply(await mintPairCode(env, caller, typeof b.name === "string" ? b.name : "", apiOrigin(env, request), profile, principal.team ?? undefined))
   }
   if (path === "/v1/hands/sandboxes") {
     if (request.method !== "POST") return fail(405, "method_not_allowed", "POST")
     const b = (await body(request)) ?? {}
-    return reply(await createSandbox(env, caller, typeof b.name === "string" ? b.name : "", typeof b.provider === "string" ? b.provider : undefined))
+    return reply(await createSandbox(env, caller, typeof b.name === "string" ? b.name : "", typeof b.provider === "string" ? b.provider : undefined, principal.team))
   }
   if (path === "/v1/hands") return request.method === "GET" ? reply(await listHands(env, caller)) : fail(405, "method_not_allowed", "GET")
   // The presence key (Touch ID / Face ID) of one of the owner's app installs, signed by its install key (hand-levels.ts).

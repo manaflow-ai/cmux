@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A new session's wait for the daemon's startup is bounded (`startup.rs`,
 //! `NEW_SESSION_STARTUP_WAIT`): 2026-11-07, a startup held by one agent host that never answered
 //! its adoption hello left every `acpmux new` on that machine with no reply for hours.
@@ -127,6 +128,27 @@ async fn a_prompt_waits_for_its_own_chats_adoption_not_another_hosts() {
     tokio::time::timeout(within, hub.wait_chat_adopted("slow"))
         .await
         .expect("adoption's end lets every chat's prompt go");
+}
+
+/// Once the startup store list is complete, a chat omitted from `adopting` can still be found
+/// by a late host readoption. Its prompt must stay behind the global adoption gate until that
+/// discovery window closes, or recovery can overwrite the prompt's freshly admitted turn.
+#[tokio::test(start_paused = true)]
+async fn a_listed_chat_waits_for_late_host_readoption_before_prompting() {
+    let hub = hub();
+    hub.adoption_ready.send_replace(false);
+    hub.load_plan.lock().unwrap().listed = true;
+    let within = std::time::Duration::from_millis(1);
+
+    assert!(
+        tokio::time::timeout(within, hub.wait_chat_adopted("late-host")).await.is_err(),
+        "a listed chat was released while late host readoption was still possible"
+    );
+
+    hub.adoption_ready.send_replace(true);
+    tokio::time::timeout(within, hub.wait_chat_adopted("late-host"))
+        .await
+        .expect("adoption completion releases the prompt");
 }
 
 #[test]

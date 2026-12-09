@@ -1,0 +1,320 @@
+// A Cloud chat's model picker lists only what its Cloud machine runs (cmux#66503): this Mac's own
+// launch profiles (`claude-sr2`, a Claude Code profile only this Mac's acpmux has) and a folder's
+// profile never list there, as a harness or as an account in the Claude tab's card ("Other Claude Code
+// accounts"). The host's served-readiness path (cmux#54956) once skipped that filter. A chat on this
+// Mac keeps them all.
+import { afterEach, expect, test } from "bun:test";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { JSDOM } from "jsdom";
+import type { AcpmuxSnapshot } from "./model";
+import type { CloudServed } from "./cloudServed";
+import { settleReact } from "../../../test/support/domTeardown";
+import { importWithDom } from "../../../test/support/importWithDom";
+
+const { ComposerPickers } = await importWithDom(() => import("./ComposerPickers"));
+const { CloudServedContext } = await importWithDom(() => import("./cloudServed"));
+const { cloudPickerEntries, cloudServedEntries } = await importWithDom(() => import("./cloudPickerEntries"));
+const { chipProbe } = await importWithDom(() => import("./chipProbe"));
+const { resetStartModesForTests } = await importWithDom(() => import("./startMode"));
+const { clearCloudModePick } = await importWithDom(() => import("./cloudModePick"));
+const { cloudInference } = await importWithDom(() => import("./cloudV2Inference"));
+
+let dom: JSDOM | undefined;
+let root: Root | undefined;
+const scope = globalThis as Record<string, unknown>;
+const saved = new Map<string, unknown>();
+
+function installDom(): HTMLElement {
+  dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", {
+    url: "http://localhost/",
+    pretendToBeVisual: true,
+  });
+  for (const key of [
+    "window",
+    "document",
+    "navigator",
+    "Node",
+    "HTMLElement",
+    "Element",
+    "localStorage",
+    "IS_REACT_ACT_ENVIRONMENT",
+    "requestAnimationFrame",
+    "cancelAnimationFrame",
+    "getComputedStyle",
+    "MutationObserver",
+    "ResizeObserver",
+  ])
+    saved.set(key, scope[key]);
+  Object.assign(scope, {
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    Node: dom.window.Node,
+    HTMLElement: dom.window.HTMLElement,
+    Element: dom.window.Element,
+    localStorage: dom.window.localStorage,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
+    cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    MutationObserver: dom.window.MutationObserver,
+    ResizeObserver: class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  });
+  resetStartModesForTests();
+  clearCloudModePick();
+  return dom.window.document.getElementById("root")!;
+}
+
+async function teardown(): Promise<void> {
+  if (root) await act(async () => root!.unmount());
+  root = undefined;
+  await settleReact();
+  dom?.window.close();
+  dom = undefined;
+  for (const [key, value] of saved) {
+    if (value === undefined) delete scope[key];
+    else scope[key] = value;
+  }
+  saved.clear();
+  resetStartModesForTests();
+  clearCloudModePick();
+  cloudInference.hear({ "cmux.cloud": { inference: { state: "none", tier: "zdr", offer: [] } } });
+}
+
+afterEach(teardown);
+
+const MODELS = [{ id: "opus", name: "Opus" }];
+/// This Mac's acpmux catalog, as acpmux reports it: the machine agents; this Mac's launch profiles of
+/// them (`claude-sr2` as its harness file declares it: its own family, Claude's icon; `claude-sr` and
+/// `codex-acp` with no family); a folder's profile; and other products Cloud lists as "Runs on Cloud soon".
+const CATALOG: AcpmuxSnapshot["catalog"] = [
+  { id: "claude", name: "Claude Code", models: MODELS },
+  { id: "claude-sr", name: "Claude through the subrouter account pool", models: MODELS },
+  { id: "claude-sr2", name: "Claude Code (sr2 internal)", family: "claude-sr2", icon: "claude", models: MODELS },
+  { id: "codex", name: "Codex", models: [] },
+  { id: "codex-acp", name: "Codex (same as codex)", models: [] },
+  { id: "claude-repo", name: "Claude Code (repo)", models: [], folder: { folder: "/r", state: "enabled" } },
+  { id: "gemini", name: "Gemini CLI", models: [] },
+  { id: "github-copilot", name: "GitHub Copilot", models: [] },
+];
+const LOCAL_ONLY = ["claude-sr", "claude-sr2", "codex-acp", "claude-repo"];
+
+const SERVED: CloudServed = { runnableFamilies: ["claude", "codex"], families: { claude: true, codex: true } };
+
+function chat(cloud: boolean): AcpmuxSnapshot {
+  return {
+    type: "snapshot",
+    protocolVersion: 1,
+    rows: [],
+    sessions: [],
+    connection: "test",
+    isWorking: false,
+    queue: [],
+    canLoadOlder: false,
+    catalog: CATALOG,
+    origin: "local",
+    summary: { sessionId: "", harness: "claude", turnCount: 0, cwd: "/Users/test/p" },
+    ...(cloud ? { startsOnCloud: true as const } : {}),
+  };
+}
+
+/// The harnesses the composer hands its model picker (chipProbe's `pickerHarnesses`).
+async function pickerHarnesses(snapshot: AcpmuxSnapshot, served?: CloudServed): Promise<string[]> {
+  await teardown();
+  chipProbe.last = null;
+  root = createRoot(installDom());
+  const pickers = (
+    <ComposerPickers
+      snapshot={snapshot}
+      harnessesListed
+      onModel={() => undefined}
+      onMode={() => undefined}
+      onEffort={() => undefined}
+      showPlan
+    />
+  );
+  await act(async () => {
+    root!.render(
+      served ? <CloudServedContext.Provider value={{ served }}>{pickers}</CloudServedContext.Provider> : pickers,
+    );
+  });
+  // Read through the probe's type: the reset above would narrow `last` to null.
+  const probe: { last: Record<string, unknown> | null } = chipProbe;
+  return [...((probe.last?.pickerHarnesses as string[] | undefined) ?? [])];
+}
+
+test("a Cloud chat's picker lists none of this Mac's launch profiles when the host says what Cloud serves", async () => {
+  const listed = await pickerHarnesses(chat(true), SERVED);
+  expect(listed).toEqual(["claude", "codex", "gemini", "github-copilot"]);
+  for (const id of LOCAL_ONLY) expect(listed).not.toContain(id);
+});
+
+test("a Cloud chat's picker lists only the machine's agents before the host answers", async () => {
+  const listed = await pickerHarnesses(chat(true));
+  expect(listed).toEqual(["claude", "codex"]);
+});
+
+test("a chat on this Mac keeps its launch profiles", async () => {
+  const listed = await pickerHarnesses(chat(false));
+  for (const id of ["claude-sr", "claude-sr2", "codex-acp"]) expect(listed).toContain(id);
+});
+
+test("every Cloud entry list drops local-only profiles; host-named harnesses stay", () => {
+  const entries = CATALOG as Parameters<typeof cloudServedEntries>[0];
+  for (const list of [cloudServedEntries(entries, SERVED), cloudPickerEntries(entries)])
+    for (const id of LOCAL_ONLY) expect(list.map((entry) => entry.id)).not.toContain(id);
+  // A harness the host says Cloud serves (an endpoint it reaches) is listed whatever its id.
+  const served = cloudServedEntries(entries, { ...SERVED, servedHarnesses: ["codex-acp"] });
+  expect(served.map((entry) => entry.id)).toContain("codex-acp");
+});
+
+/// The backend's offer on a plan with included models (cloud-ts `GET /v1/model-route/inference`).
+const INCLUDED = {
+  state: "included",
+  tier: "zdr",
+  default: { agent: "claude", model: "particle-ai/particle-1", tier: "zdr", consent_needed: false },
+  offer: [
+    ["particle-ai/particle-1", "Particle-1"],
+    ["moonshotai/kimi-k3.1-pro", "Kimi K3.1 Pro"],
+  ].map(([model, name], rank) => ({
+    id: `included:${model}`,
+    agent: "claude",
+    model,
+    name,
+    provider: "Particle",
+    tier: "zdr",
+    rank,
+  })),
+  retention: null,
+};
+/// Cloud v2 is on when the catalog lists its bridge (cloudV2.ts `cloudV2On`).
+const V2 = { id: "cloud-v2", name: "Cloud V2", models: [{ id: "claude/default", name: "Claude Code default" }] };
+
+test("a new Cloud chat lists the plan's included models under Particle's own entry, first; This Mac's picker lists none", async () => {
+  const onParticle = (cloud: boolean): AcpmuxSnapshot => ({
+    ...chat(cloud),
+    catalog: [...CATALOG, V2],
+    summary: { sessionId: "", harness: "claude", model: "particle-ai/particle-1", turnCount: 0, cwd: "/Users/test/p" },
+  });
+  await teardown();
+  cloudInference.hear({ "cmux.cloud": { inference: INCLUDED } });
+  const hear = () => cloudInference.hear({ "cmux.cloud": { inference: INCLUDED } });
+  // `pickerHarnesses` tears the last render down (which clears the offer), so it is said again after.
+  const render = async (snapshot: AcpmuxSnapshot) => {
+    await teardown();
+    hear();
+    chipProbe.last = null;
+    root = createRoot(installDom());
+    hear();
+    await act(async () => {
+      root!.render(
+        <ComposerPickers
+          snapshot={snapshot}
+          harnessesListed
+          onModel={() => undefined}
+          onMode={() => undefined}
+          onEffort={() => undefined}
+          showPlan
+        />,
+      );
+    });
+    const probe: { last: Record<string, unknown> | null } = chipProbe;
+    return [...((probe.last?.pickerHarnesses as string[] | undefined) ?? [])];
+  };
+  // Particle leads, ahead of Claude Code; the bridge is never listed.
+  expect(await render(onParticle(true))).toEqual(["particle", "claude", "codex"]);
+  // The chip names the model as the backend does, under Particle's mark, never Claude's with the raw id.
+  const chip = dom!.window.document.querySelector(".acpmux-chips")!;
+  expect(chip.textContent).toContain("Particle-1");
+  expect(chip.textContent).not.toContain("particle-ai/particle-1");
+  // On this Mac nothing routes the included models: no Particle entry, first or anywhere.
+  expect(await render(onParticle(false))).not.toContain("particle");
+});
+
+test("a new Cloud chat on an included model offers that model's own reasoning levels before it starts", async () => {
+  // The offer carries the levels (no agent's catalog lists the model): the chip names the offer's default one,
+  // which it only can when the picker's Reasoning column has the offer's levels to list.
+  const levelled = {
+    ...INCLUDED,
+    offer: INCLUDED.offer.map((entry) => ({
+      ...entry,
+      efforts: ["none", "low", "medium", "high"],
+      default_effort: "medium",
+    })),
+  };
+  await teardown();
+  chipProbe.last = null;
+  root = createRoot(installDom());
+  cloudInference.hear({ "cmux.cloud": { inference: levelled } });
+  await act(async () => {
+    root!.render(
+      <ComposerPickers
+        snapshot={{
+          ...chat(true),
+          catalog: [...CATALOG, V2],
+          summary: {
+            sessionId: "",
+            harness: "claude",
+            model: "particle-ai/particle-1",
+            turnCount: 0,
+            cwd: "/Users/test/p",
+          },
+        }}
+        harnessesListed
+        onModel={() => undefined}
+        onMode={() => undefined}
+        onEffort={() => undefined}
+        showPlan
+      />,
+    );
+  });
+  const chip = dom!.window.document.querySelector(".acpmux-chips")!;
+  expect(chip.textContent).toContain("Particle-1");
+  expect(chip.textContent).toContain("Medium");
+});
+
+test("a started Cloud chat's picker lists the other Cloud entries around its own: Particle first, its own in its agent's place", async () => {
+  const started = (model: string): AcpmuxSnapshot => ({
+    ...chat(false),
+    catalog: [
+      ...CATALOG,
+      {
+        ...V2,
+        models: [
+          { id: "claude/opus", name: "Opus" },
+          { id: "claude/particle-ai/particle-1", name: "particle-ai/particle-1" },
+        ],
+      },
+    ],
+    summary: { sessionId: "s1", harness: "cloud-v2", model, turnCount: 1, cwd: "/Users/test/p" },
+  });
+  const render = async (snapshot: AcpmuxSnapshot) => {
+    await teardown();
+    chipProbe.last = null;
+    root = createRoot(installDom());
+    cloudInference.hear({ "cmux.cloud": { inference: INCLUDED } });
+    await act(async () => {
+      root!.render(
+        <ComposerPickers
+          snapshot={snapshot}
+          harnessesListed
+          onModel={() => undefined}
+          onMode={() => undefined}
+          onEffort={() => undefined}
+          showPlan
+        />,
+      );
+    });
+    const probe: { last: Record<string, unknown> | null } = chipProbe;
+    return [...((probe.last?.pickerHarnesses as string[] | undefined) ?? [])];
+  };
+  // On its own Claude login: Particle leads, the chat's own entry stands where Claude Code's would.
+  expect(await render(started("claude/opus"))).toEqual(["particle", "cloud-v2", "codex"]);
+  // On an included model the chat's own entry is Particle's, and Claude Code is one more entry to switch to.
+  expect(await render(started("claude/particle-ai/particle-1"))).toEqual(["cloud-v2", "claude", "codex"]);
+});

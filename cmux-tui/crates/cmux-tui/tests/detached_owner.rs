@@ -270,6 +270,79 @@ fn ensure_refuses_the_owner_of_a_recreated_state_dir(round: usize) {
     assert!(error["message"].as_str().is_some_and(|m| m.contains("stop")), "{error}");
 }
 
+#[test]
+fn app_launcher_ensure_preserves_the_owner_of_an_intact_state_dir() {
+    let fixture = EnsureFixture::new("intact-app");
+    let first = fixture.run("ensure");
+    assert_eq!(first["status"], "started", "{first}");
+
+    let output = fixture
+        .command("ensure")
+        .env("CMUX_NEXT_CLOUD_LAUNCHER", "1")
+        .env_remove("CMUX_NEXT_CLOUD_RUNTIME")
+        .env("CMUX_TUI_STATE_DIR", fixture.dir.join("other-state"))
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success(), "the app replaced a live owner: {output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "server.different_state", "{error}");
+    let owner = fixture.run("status");
+    assert_eq!(owner["pid"], first["pid"], "{owner}");
+}
+
+/// The NEXT app launcher can recover when a connected client keeps the old
+/// owner alive after its state directory has gone.
+#[test]
+fn app_launcher_ensure_replaces_the_owner_of_a_recreated_state_dir() {
+    app_launcher_ensure_replaces_the_owner_of_lost_state(true);
+}
+
+#[test]
+fn app_launcher_ensure_replaces_the_owner_of_a_removed_other_state_dir() {
+    app_launcher_ensure_replaces_the_owner_of_lost_state(false);
+}
+
+fn app_launcher_ensure_replaces_the_owner_of_lost_state(recreate: bool) {
+    let fixture = EnsureFixture::new("lost-app");
+    let first = fixture.run("ensure");
+    assert_eq!(first["status"], "started", "{first}");
+    let first_pid = first["pid"].as_u64().expect("owner pid");
+    let mut client =
+        std::os::unix::net::UnixStream::connect(first["socket"].as_str().unwrap()).unwrap();
+    client.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    std::io::Write::write_all(&mut client, b"{\"id\":1,\"cmd\":\"identify\"}\n").unwrap();
+    let answered = std::io::BufRead::lines(std::io::BufReader::new(&client))
+        .map_while(Result::ok)
+        .any(|line| line.contains("\"id\":1"));
+    assert!(answered, "the first owner never answered identify");
+
+    let state = fixture.dir.join("state");
+    let deleted = fixture.dir.join("state-deleted");
+    fs::rename(&state, &deleted).unwrap();
+    let _ = fs::remove_dir_all(&deleted);
+
+    let requested_state = if recreate {
+        fs::create_dir_all(&state).unwrap();
+        state
+    } else {
+        fixture.dir.join("other-state")
+    };
+    let mut ensure = fixture.command("ensure");
+    // Only the launcher marker: no Cloud runtime, so no backend check runs.
+    ensure
+        .env("CMUX_NEXT_CLOUD_LAUNCHER", "1")
+        .env_remove("CMUX_NEXT_CLOUD_RUNTIME")
+        .env("CMUX_TUI_STATE_DIR", requested_state);
+    let second = parse_success("ensure", &ensure.output().unwrap());
+    drop(client);
+    assert_eq!(second["status"], "started", "{second}");
+    assert_ne!(second["pid"].as_u64(), Some(first_pid), "{second}");
+    // SAFETY: signal 0 only checks that the pid exists.
+    let first_alive = unsafe { libc::kill(first_pid as libc::pid_t, 0) } == 0;
+    assert!(!first_alive, "the owner of the deleted state dir {first_pid} still runs");
+}
+
 /// Holds the state root's session coordinator lock, so an owner that starts
 /// now blocks inside its session restore (it takes that lock to claim the
 /// session) until the hold ends: a restore as slow as the test needs, with
@@ -298,18 +371,23 @@ impl SlowRestore {
     }
 }
 
-/// A client connected to the session socket with one identify request sent.
+/// A client connected to the session socket with one request sent.
 struct PendingIdentify(std::io::BufReader<std::os::unix::net::UnixStream>);
 
 impl PendingIdentify {
     fn send(socket: &std::path::Path) -> Option<Self> {
-        use std::io::Write;
-        let mut stream = std::os::unix::net::UnixStream::connect(socket).ok()?;
-        writeln!(stream, "{}", serde_json::json!({"id": 1, "cmd": "identify"})).ok()?;
-        Some(Self(std::io::BufReader::new(stream)))
+        let stream = std::os::unix::net::UnixStream::connect(socket).ok()?;
+        let mut client = Self(std::io::BufReader::new(stream));
+        client.ask(serde_json::json!({"id": 1, "cmd": "identify", "restore_progress": true}))?;
+        Some(client)
     }
 
-    /// The identify response, or None when none came within `wait`.
+    fn ask(&mut self, request: serde_json::Value) -> Option<()> {
+        use std::io::Write;
+        writeln!(self.0.get_mut(), "{request}").ok()
+    }
+
+    /// The next response, or None when none came within `wait`.
     fn response(&mut self, wait: std::time::Duration) -> Option<serde_json::Value> {
         use std::io::BufRead;
         self.0.get_ref().set_read_timeout(Some(wait)).ok()?;
@@ -320,12 +398,20 @@ impl PendingIdentify {
 }
 
 /// Waits (bounded) until the owner holds its socket while it restores: a
-/// client connects, and its identify is held (no answer yet) instead of
-/// refused. Returns that held client.
+/// client connects, its identify is answered at once with the restore's
+/// progress (`lifecycle_ready: false`), and its next request (a ping) is
+/// held (no answer yet) instead of refused. Returns that held client.
 fn held_while_restoring(fixture: &EnsureFixture) -> Option<PendingIdentify> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while std::time::Instant::now() < deadline {
         if let Some(mut client) = PendingIdentify::send(&fixture.socket) {
+            let identity = client.response(std::time::Duration::from_secs(1))?;
+            let restoring = identity["data"]["lifecycle_ready"] == false
+                && identity["data"]["restore"]["phase"].is_string();
+            if !restoring {
+                return None;
+            }
+            client.ask(serde_json::json!({"id": 2, "cmd": "ping"}))?;
             return match client.response(std::time::Duration::from_secs(1)) {
                 None => Some(client),
                 Some(_) => None,
@@ -410,9 +496,14 @@ fn ensure_waits_for_a_restoring_owner_and_never_starts_a_second() {
     assert_eq!(second["pid"].as_u64(), Some(pid), "the second ensure found another owner");
 
     let mut held = held.expect("the owner did not hold its socket while it restored");
-    let identity = held
+    let ping = held
         .response(std::time::Duration::from_secs(10))
         .expect("the client held during the restore got no answer after it");
+    assert_eq!(ping["id"], 2, "{ping}");
+    assert_eq!(ping["ok"], true, "{ping}");
+    held.ask(serde_json::json!({"id": 3, "cmd": "identify"})).expect("ask identify");
+    let identity =
+        held.response(std::time::Duration::from_secs(10)).expect("identify after the restore");
     assert_eq!(identity["ok"], true, "{identity}");
     let data = &identity["data"];
     assert_eq!(data["app"], "cmux-tui", "{identity}");

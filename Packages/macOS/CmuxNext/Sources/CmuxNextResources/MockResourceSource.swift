@@ -16,6 +16,7 @@ public final class MockResourceSource: ResourceSampleSource {
         let now = calls * 1_000_000_000
         let chosen: [TabResourceSources] = switch target {
         case .tab(let id): tabs.filter { $0.tabID == id }
+        case .pages(let ids): tabs.filter { ids.contains($0.tabID) }
         case .workspace, .everything: tabs
         }
         var samples: [ProcessKey: ProcessSample] = [:]

@@ -47,7 +47,7 @@ extension LiveWorkspaceCreationBackend: WorkspacePaneBackend {
             }
             let id = DaemonTree.tabID(surface: surface)
             let tree = try await sync.listNow()
-            guard let tab = (tree.workspaces + tree.homeWorkspaces).flatMap(\.tabs).first(where: { $0.id == id }) else {
+            guard let tab = (tree.workspaces + tree.homeWorkspaces).tab(id: id) else {
                 throw WorkspaceCreationError("The new tab didn't appear on the Mac")
             }
             return tab
@@ -225,27 +225,6 @@ extension LiveWorkspaceCreationBackend: WorkspacePaneBackend {
         try await perform(client, "move-tab", ["surface": surface, "pane": pane, "index": destination.tabCount])
     }
 
-    /// A drag on the Panes page: `move-tab {surface, pane, index}`, `index` the anchor's place in
-    /// the pane on the Mac (an insertion point: the daemon takes one off past the tab's own place
-    /// in its own pane), or past every tab the pane holds when there is no anchor.
-    public func moveTab(_ tab: WorkspaceTab, toPane pane: Int, before anchor: WorkspaceTab?, in workspace: Workspace) async throws {
-        let (client, surface) = try target(tab, in: workspace)
-        guard let destination = layout(of: workspace)?.pane(pane) else {
-            throw WorkspaceCreationError("That pane is no longer on the Mac.", isForPerson: true)
-        }
-        let places = sync.tree?.tabPlaces ?? [:]
-        guard let from = places[tab.id] else { throw WorkspaceCreationError("The Mac doesn't list this tab") }
-        var index = destination.tabCount
-        if let anchor {
-            guard let place = places[anchor.id], place.pane == pane else {
-                throw WorkspaceCreationError("That place in the pane is no longer on the Mac.", isForPerson: true)
-            }
-            index = place.index
-        }
-        if from.pane == pane, index == from.index || index == from.index + 1 { return }
-        try await perform(client, "move-tab", ["surface": surface, "pane": pane, "index": index])
-    }
-
     /// Resize Pane: `set-split-ratio {split, ratio, transaction}` for a divider of the workspace's
     /// screens, inside the range the stepper offers.
     public func setSplitRatio(_ split: Int, to ratio: Double, in workspace: Workspace) async throws {
@@ -298,8 +277,8 @@ extension LiveWorkspaceCreationBackend: WorkspacePaneBackend {
     /// new workspace (`move-tab-to-new-workspace`, named as the Mac names one).
     public func forkAgentChat(_ tab: WorkspaceTab, to destination: ChatForkDestination, in workspace: Workspace) async throws -> WorkspaceTab {
         let copy = try await forkAgentChat(tab, in: workspace)
-        guard let home = sync.tree?.workspaces.first(where: { ws in ws.tabs.contains { $0.id == copy.id } })
-            ?? sync.tree?.homeWorkspaces.first(where: { ws in ws.tabs.contains { $0.id == copy.id } }) else { return copy }
+        guard let home = sync.tree?.workspaces.first(where: { ws in ws.tabStubs.contains { $0.id == copy.id } })
+            ?? sync.tree?.homeWorkspaces.first(where: { ws in ws.tabStubs.contains { $0.id == copy.id } }) else { return copy }
         if let edge = destination.splitEdge {
             try await moveTab(copy, toNewSplit: edge, in: home)
         } else if destination == .column {
@@ -308,6 +287,6 @@ extension LiveWorkspaceCreationBackend: WorkspacePaneBackend {
         } else if destination == .workspace {
             _ = try await moveTab(copy, from: home, toWorkspace: nil)
         }
-        return sync.tree.flatMap { tree in (tree.workspaces + tree.homeWorkspaces).flatMap(\.tabs).first { $0.id == copy.id } } ?? copy
+        return sync.tree.flatMap { tree in (tree.workspaces + tree.homeWorkspaces).tab(id: copy.id) } ?? copy
     }
 }

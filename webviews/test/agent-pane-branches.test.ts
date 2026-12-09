@@ -1,12 +1,11 @@
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
-// A prompt's versions in the real agent pane (cx-ncc.61, Claude parity). Edit and resend forked a chat
+// Forked prompts and edit-and-resend lineage in the real agent pane. Edit and resend forked a chat
 // before its second prompt and sent the edited prompt in the fork; acpmux copied the history into the
 // fork and marked where it ends (`forked`). The page is the pane's dev entry with its browser host,
 // talking JSON-RPC to a stand-in acpmux daemon that serves both chats.
 //
-// - The chat forked from shows 1/2 under the prompt the edit replaced; Next opens the fork.
-// - The fork shows 2/2 under its edited prompt; Previous opens the chat forked from.
-// - The prompt before the fork point, and a fork nobody sent in, have no versions.
+// - Neither the parent chat nor its fork draws a prompt version switcher (`< n/m >` pill/spinner) or
+//   pins the prompt footer permanently visible.
 // - Editing the fork's edited prompt again forks the chat forked from, at the same turn, so the new
 //   version is a sibling (not a fork of the fork).
 // - Right-clicking an earlier turn's reply reports its fork point and, in a chat on this computer,
@@ -87,6 +86,15 @@ await requireBrowserLane("agent-pane-branches.test.ts", async () => {
   };
 
   const forks: Record<string, any>[] = [];
+  const watchWaiters: Array<() => void> = [];
+  const nextWatch = () =>
+    new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("timed out waiting for _acpmux/watch")), 10_000);
+      watchWaiters.push(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
 
   function answer(method: string, params: Record<string, any>): unknown {
     switch (method) {
@@ -99,6 +107,7 @@ await requireBrowserLane("agent-pane-branches.test.ts", async () => {
         forks.push(params);
         return { sessionId: IDLE_FORK };
       case "_acpmux/watch":
+        for (const wake of watchWaiters.splice(0)) wake();
         return { sessions };
       case "_acpmux/attach": {
         const chat = transcripts[params.sessionId] ?? parentEvents;
@@ -169,48 +178,38 @@ await requireBrowserLane("agent-pane-branches.test.ts", async () => {
     await daemon?.stop(true);
   });
 
-  /// The `n/m` under the prompt with this text, or null when it has no versions.
-  const versionOf = (page: Page, prompt: string) =>
-    page.evaluate((text) => {
-      const bubble = [...document.querySelectorAll(".cv-user__bubble")].find((node) => node.textContent === text);
-      const row = bubble?.closest(".cv-user");
-      return row?.querySelector(".cv-user__version-count")?.textContent ?? null;
-    }, prompt);
-  /// Waits until the prompt with this text shows `n/m` (the session list arrives after the transcript).
-  const waitForVersion = (page: Page, prompt: string, version: string) =>
-    page.waitForFunction(
-      ([text, want]) => {
-        const bubble = [...document.querySelectorAll(".cv-user__bubble")].find((node) => node.textContent === text);
-        return bubble?.closest(".cv-user")?.querySelector(".cv-user__version-count")?.textContent === want;
-      },
-      [prompt, version],
-      { timeout: 10_000 },
-    );
+  /// Waits for React to paint after the stand-in daemon answered `_acpmux/watch`.
+  const waitForWatchPaint = async (page: Page, watched: Promise<void>) => {
+    await watched;
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  };
 
-  test("the replaced prompt and the edited one step between the chat and its edit", async () => {
-    const page = await browser!.newPage({ viewport: { width: 900, height: 760 } });
-    await page.goto(url(PARENT));
-    await page.getByText("One test added.").waitFor();
-    await waitForVersion(page, "Now cover it with a test", "1/2");
-    expect(await versionOf(page, "Add retry to the uploader")).toBeNull();
-    expect(await page.getByRole("button", { name: "Previous version" }).isDisabled()).toBe(true);
-
-    await page.getByRole("button", { name: "Next version" }).click();
-    await page.getByText("Two tests added.").waitFor();
-    await waitForVersion(page, "Now cover it with two tests", "2/2");
-    expect(await versionOf(page, "Add retry to the uploader")).toBeNull();
-    expect(await page.getByRole("button", { name: "Next version" }).isDisabled()).toBe(true);
-
-    await page.getByRole("button", { name: "Previous version" }).click();
-    await page.getByText("One test added.").waitFor();
-    await waitForVersion(page, "Now cover it with a test", "1/2");
-    await page.close();
+  test("forked chats do not draw a prompt version switcher or pin the prompt footer", async () => {
+    for (const [sessionId, replyText] of [
+      [PARENT, "One test added."],
+      [FORK, "Two tests added."],
+    ] as const) {
+      const watched = nextWatch();
+      const page = await browser!.newPage({ viewport: { width: 900, height: 760 } });
+      await page.goto(url(sessionId));
+      await page.getByText(replyText).waitFor();
+      await waitForWatchPaint(page, watched);
+      const found = await page.evaluate(() => ({
+        switchers: document.querySelectorAll(".cv-user__versions").length,
+        counts: document.querySelectorAll(".cv-user__version-count").length,
+        pinnedFooters: document.querySelectorAll(".cv-user__actions--versions").length,
+      }));
+      expect(found).toEqual({ switchers: 0, counts: 0, pinnedFooters: 0 });
+      await page.close();
+    }
   });
 
   test("editing the fork's edited prompt forks the chat it came from at the same turn", async () => {
+    const watched = nextWatch();
     const page = await browser!.newPage({ viewport: { width: 900, height: 760 } });
     await page.goto(url(FORK));
-    await waitForVersion(page, "Now cover it with two tests", "2/2");
+    await page.getByText("Two tests added.").waitFor();
+    await waitForWatchPaint(page, watched);
     const row = page.locator(".cv-user", { hasText: "Now cover it with two tests" });
     await row.hover();
     await row.getByRole("button", { name: "Edit" }).click();

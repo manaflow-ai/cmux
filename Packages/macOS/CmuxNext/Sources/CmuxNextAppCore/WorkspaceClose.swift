@@ -95,7 +95,7 @@ public struct WorkspaceClose {
     /// ("unknown workspace ..."), or by another close that committed while this one was on its way ("close
     /// target disappeared"). A close asks for the workspace to be gone, so either is a close that went through,
     /// never a refusal (Leo 2026-10-31, a sidebar close of 8 rows showed "The workspace could not be closed."
-    /// above "Closed 8 workspaces": "plus the dumb shit when it apparently races a delete"). A refusal (for
+    /// above "Closed 8 workspaces": "plus the silly things when it apparently races a delete"). A refusal (for
     /// example `workspace_not_empty`) has a code or another message and still fails.
     public static func isAlreadyClosed(_ error: any Error) -> Bool {
         guard case let DaemonError.command(cmd, message, code, _, _) = error, cmd == CloseWorkspaceRequest.command, code == nil

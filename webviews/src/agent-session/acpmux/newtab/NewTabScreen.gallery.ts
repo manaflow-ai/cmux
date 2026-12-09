@@ -11,6 +11,7 @@ import { newTabComposerTrailingGap } from "./composerGap.experiment";
 import { MODEL_PICKER } from "../composerSelectors";
 import { translateNewTab } from "./strings";
 import type { SlashCommand } from "../slashCommands";
+import type { AcpmuxSnapshot } from "../model";
 
 /// An agent's whole `/` list as Claude Code reports it: its own commands, one with an argument hint,
 /// and skills, which the list labels as such beside cmux's own rows.
@@ -48,6 +49,24 @@ const reasoningChat = () =>
 const ALBUM_ART =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAACU0lEQVR42tXPCTcTAAAH8P8nkZJyC8uSRUNzX8uRNS0amvvMckSOJkcTOXJHJCJHkyOyHJEjckS8Xr16vXr1en2E9jX+3+D3g5labZ6ttrxx0yorxyYr1zYz1y4jzyEjX5B+yzGtQJha4JRa6JxyW5Rc5JJc7JpULE4scUso9Ui4I4nXeKo03qoyn+t3/eLKA2IrAmMrgmMqpcqqEOW9sGva8GhtRFS1LOq+/GpNpKJGoaiNuvIgOrJOKa+PkdfHXW5QyRrjZQ8TI5qSLjWlhDenhbekh7VmhrZlhbZlh7SrL3bkSB/lSTvzgzsLgroKgx4XBXaXBPSU+vdo/J+U+fWW+z6t9O0Dtb7Kpw/Ueq13P6j11V7PQK2v8RoAtb7WcwDU+jrJIKj1DZLnoNY3XhgCtb7JYxjU+mb3YVDrW91HQK1vdxsFtb5D/ALU+k6xDtT6rvM6UOu7XcdAre9xeQlqfa/LOKj1fecmQK3vF02AWj8gmgS1ftB5CtT6obOvQK0fcZoGtX7UEKDW687MgFo/JnwNav24cBbU+klHPaj1U6f1oNZPC96AWj8jmAO1ftZhHtR6vf08qPVz9gug1i/YLYJav3jqLaj1S7ZLoNYvGwLU+hWbZVDr16zfgVq/br0Cav2G1Sqo9ZuWq6DWb1msgVq/Y7EOav2u+XtQ6/fMNkCt3zcEqPUHJzdBrT888QHU+s+mW6DWfzHdBrX+6/FtUOu/meyAWv/dZBfU+h/HPoJa//PoHqj1v4z3QK3/bbwPav2fI59Arf9rdABq/T+jw/8n7vrBWnViYgAAAABJRU5ErkJggg==";
 
+/// A one-colour dark mark on a transparent ground, as a site made for a light page sends it: drawn as
+/// fetched it vanished on the dark rows (faviconInk.ts).
+const DARK_MARK_ICON =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAgUlEQVR42u1X2w0AIQhzC91/UV3AmKst0jOS+CelRsqjlGegtVr76qQFDiOCBpYSYYNTJHYAZSRYEMpf+Y9bWOpshvAi5ARhRmn5Ey76eubu9D4LSBNWaB3xewT+S+BYEh6XYXohsijF6c3Ioh2nDyQWI5nFUGoxllssJjar2bU2APSvvvDKEBreAAAAAElFTkSuQmCC";
+
+/// The dark-favicon and attached variants' omnibar: a page with a dark one-colour mark, one with a coloured
+/// favicon, and a workspace, all matching "release".
+const MARK_OMNIBAR = {
+  tabs: [
+    { id: "tab-mark", kind: "browser", title: "release pull request", detail: "code.example", icon: DARK_MARK_ICON },
+    { id: "tab-1", kind: "browser", title: "Release notes", detail: "cmux.dev", icon: SITE_ICON },
+  ],
+  workspaces: [{ id: "workspace-1", name: "Release", detail: "~/src/release" }],
+  folders: [CWD],
+  commands: [],
+  history: [],
+};
+
 /// The typed-tab-match variants' omnibar: open tabs, a workspace and visited pages that match "release".
 const RELEASE_OMNIBAR = {
   tabs: [
@@ -79,7 +98,7 @@ const FF_OMNIBAR = {
     },
   ],
   workspaces: [
-    { id: "workspace-chief", name: "chief-pet-default-off", detail: "~" },
+    { id: "workspace-chief", name: "chief-default-off", detail: "~" },
     { id: "workspace-toolbar", name: "toolbar-diffviewer", detail: "~" },
     { id: "workspace-efficiency", name: "app-efficiency", detail: "~" },
   ],
@@ -182,11 +201,7 @@ function galleryNativeCalls(document: Document): GalleryNativeCall[] {
   );
 }
 
-async function waitForTabJump(
-  ctx: PlayContext,
-  target: "tab" | "here" | "closed" | "workspace",
-  id: string,
-): Promise<void> {
+async function waitForTabJump(ctx: PlayContext, target: "tab" | "closed" | "workspace", id: string): Promise<void> {
   await ctx.waitFor(() =>
     galleryNativeCalls(ctx.document).some(
       (call) => call.method === "tab.jump" && call.params?.target === target && call.params?.id === id,
@@ -229,6 +244,90 @@ async function wrapPrompt(ctx: PlayContext, wrapped: boolean): Promise<void> {
 /// A suggestion row as the popover draws it: its kind (`data-type`) and its title.
 type SuggestionRow = { type: string; title: string };
 
+/// The steady-rows variant (Leo 2026-12-08, with a recording: "the composer search area seems to
+/// sometimes have these errant suggestions flicker in and out of suggestion"): a chat in a "fleet"
+/// folder that the session list names, then not, every quarter second, and a peer's scratch chat
+/// (`/tmp/acpmux-peer-scratch-…`) that is no folder to start in.
+const FLEET_FOLDER = "/Users/you/src/fleet-bench";
+const SCRATCH_FOLDER = "/tmp/acpmux-peer-scratch-1000-01a22de17fd372b69124b45b5346f3c9/fleet-bench-linux";
+const FLAP_MS = 250;
+/// Open pages that match "fleet", as in the recording: a pull request and two local dashboards.
+const FLEET_OMNIBAR = {
+  ...FF_OMNIBAR,
+  tabs: [
+    {
+      id: "tab-fleet-pr",
+      kind: "browser",
+      title: "fleet dashboard: fix the flaky runner check",
+      detail: "github.com/manaflow-ai/cmux",
+      icon: SITE_ICON,
+    },
+    { id: "tab-fleet-local", kind: "browser", title: "http://127.0.0.1:8080/#fleet", detail: "127.0.0.1:8080" },
+    { id: "tab-fleet-status", kind: "browser", title: "http://127.0.0.1:3000/#fleet", detail: "127.0.0.1:3000" },
+  ],
+};
+const flappingChats = (withFleet: boolean): AcpmuxSnapshot =>
+  noChat(
+    [
+      ...manySessions(3),
+      session({
+        sessionId: "gallery-scratch",
+        title: "fleet bench on a Linux peer",
+        harness: "codex",
+        cwd: SCRATCH_FOLDER,
+      }),
+      ...(withFleet
+        ? [session({ sessionId: "gallery-fleet", title: "fleet bench", cwd: FLEET_FOLDER, updatedAt: minutesAgo(1) })]
+        : []),
+    ],
+    { listedSessions: true },
+  );
+
+/// Types "fleet", rests the pointer on the last row (the web search) and re-sends the chats every quarter
+/// second for three seconds, the fleet chat in every other one: the rows the person sees never
+/// change, and the highlighted row never moves.
+async function steadyRowsPlay(ctx: PlayContext): Promise<void> {
+  const doc = ctx.document;
+  const titles = () =>
+    [...doc.querySelectorAll<HTMLElement>(".nt-popover .nt-row")].map(
+      (row) => `${row.dataset.type}:${row.querySelector(".nt-row-title")?.textContent ?? ""}`,
+    );
+  const selectedAt = () =>
+    [...doc.querySelectorAll(".nt-popover .nt-row")].findIndex((row) => row.classList.contains("is-selected"));
+  await typedSuggestions(ctx, "fleet", (rows) =>
+    rows.some((row) => row.type === "launch" && row.title.includes("fleet-bench")) ? undefined : "no fleet-bench start",
+  );
+  // The web search highlighted, as in Leo's recording: Down from the Ask row to the last row.
+  const selectedType = () => doc.querySelector<HTMLElement>(".nt-popover .nt-row.is-selected")?.dataset.type;
+  for (let step = 0; step < 12 && selectedType() !== "search"; step += 1) await ctx.press("ArrowDown");
+  await ctx.waitFor(() => doc.querySelector<HTMLElement>(".nt-popover .nt-row.is-selected")?.dataset.type === "search");
+  const shown = titles().join("\n");
+  const highlighted = selectedAt();
+  const win = doc.defaultView!;
+  const bridge = (win as unknown as { cmuxAcpmuxBridge?: { receive(snapshot: AcpmuxSnapshot): void } })
+    .cmuxAcpmuxBridge;
+  let flap = 0;
+  const timer = win.setInterval(() => bridge?.receive(flappingChats(flap++ % 2 === 1)), FLAP_MS);
+  const start = win.performance.now();
+  let moved: string | undefined;
+  try {
+    await ctx.waitFor(
+      () => {
+        const now = titles().join("\n");
+        if (!moved && now !== shown) moved = `the rows changed:\n${shown}\n--- to ---\n${now}`;
+        if (!moved && selectedAt() !== highlighted)
+          moved = `the highlight moved from row ${highlighted} to ${selectedAt()}`;
+        return win.performance.now() - start >= 3000;
+      },
+      { capMs: 5000 },
+    );
+  } finally {
+    win.clearInterval(timer);
+  }
+  if (moved) throw new Error(moved);
+  if (shown.includes("acpmux-peer-scratch")) throw new Error(`a peer scratch folder is offered:\n${shown}`);
+}
+
 /// Types `text` into the field and waits until the popover's rows pass `problem` (undefined when
 /// they do); at the wait's cap it fails with what `problem` last said about the rows.
 async function typedSuggestions(
@@ -257,15 +356,24 @@ async function typedSuggestions(
   }
 }
 
+/// The prompt for the chip's agent leads as the Ask row (Lucas 2026-11-23): highlighted, with no ↩ keycap
+/// (its name says what Return does), and Send keeps the prompt's arrow.
+function askRowProblem(document: Document): string | undefined {
+  const selected = document.querySelector<HTMLElement>(".nt-popover .nt-row.is-selected");
+  if (selected?.dataset.type !== "ask") return "the Ask row does not lead highlighted";
+  if (document.querySelector(".nt-popover .nt-row") !== selected) return "the Ask row is not the top row";
+  if (selected.querySelector(".nt-row-return")) return "the Ask row shows a Return keycap";
+  if (document.querySelector(".nt-send[data-returns]")) return "Send names something other than the prompt";
+  return undefined;
+}
+
 /// The suggestion kinds in their displayed order.
 const navigationTypes = (rows: SuggestionRow[]) => rows.map((row) => row.type);
 
-/// "ff": Return asks the chip's agent, so no Ask row leads (David Beyer 2026-11-20: "Ask Claude Code"
-/// under a chip that already says Claude Code); no workspace that only holds "ff" inside a word, the
-/// web search last, no create row.
+/// "ff": Ask first, no workspace that only holds "ff" inside a word, the web search last, no create row.
 function ffProblem(rows: SuggestionRow[]): string | undefined {
   const types = navigationTypes(rows);
-  if (types[0] === "ask") return "an Ask row for the chip's agent leads";
+  if (types[0] !== "ask") return "the first row is not Ask";
   if (rows.some((row) => row.type === "workspace" && /toolbar-diffviewer|app-efficiency/.test(row.title)))
     return "a workspace that only has ff inside a word shows";
   if (types.at(-1) !== "search") return "the web search is not the last row";
@@ -278,15 +386,16 @@ function checkSuggestionSurface(ctx: PlayContext): void {
   const box = view.getComputedStyle(ctx.document.querySelector(".nt-box")!);
   const popover = ctx.document.querySelector(".nt-popover")!;
   const list = view.getComputedStyle(popover);
+  // An opaque window paints only the card solid with no blur; its popups read the shared transient material
+  // (cmux#57406, glass-levels.test.ts), so there the tint and blur differ and the rest still match.
+  const opaque = !ctx.document.documentElement.hasAttribute("data-cmux-see-through");
+  const material = opaque ? [] : ["--glass-tint", "--glass-backdrop", "background-color", "backdrop-filter"];
   for (const property of [
-    "--glass-tint",
-    "--glass-backdrop",
+    ...material,
     "--glass-opaque",
     "--glass-edge",
     "--glass-elevation",
-    "background-color",
     "background-image",
-    "backdrop-filter",
     "border-width",
     "border-color",
     "box-shadow",
@@ -295,19 +404,12 @@ function checkSuggestionSurface(ctx: PlayContext): void {
     if (box.getPropertyValue(property) !== list.getPropertyValue(property))
       throw new Error(`suggestions differ from the composer: ${property}`);
   }
-  if (popover.hasAttribute("data-host-glass")) throw new Error("suggestions draw a separate native popup material");
-}
-
-/// Return asks the chip's agent with no row for it; the first drawn row is `first`, titled `title`,
-/// and the web search is last.
-function askLeadsProblem(first: string, title: string) {
-  return (rows: SuggestionRow[]): string | undefined => {
-    if (rows[0]?.type === "ask") return "an Ask row for the chip's agent leads";
-    if (rows[0]?.type !== first) return `the first row is not ${first}`;
-    if (rows[0]?.title !== title) return `the first row is not ${title}`;
-    if (navigationTypes(rows).at(-1) !== "search") return "the web search is not the last row";
-    return undefined;
-  };
+  // One material with the box: the App's popover glass under both, with the cover the popover draws
+  // (#50119, #56805; NewTabScreen.test.tsx reads the same attributes).
+  const boxGlass = ctx.document.querySelector(".nt-box")!.getAttribute("data-host-glass");
+  if (popover.getAttribute("data-host-glass") !== "popover" || boxGlass !== "popover")
+    throw new Error("suggestions and the composer do not share the App's popover glass");
+  if (!popover.hasAttribute("data-host-glass-cover")) throw new Error("suggestions draw their glass without its cover");
 }
 
 /// The first two rows' kinds are `first` and `second` (one of them Ask); the other one is `title`.
@@ -406,7 +508,6 @@ export default agentPaneEntry({
     "agent-session/acpmux/NewTabPage.tsx#FolderIcon",
     "agent-session/acpmux/newtab/AllChatsList.tsx#AllChatsList",
     "agent-session/acpmux/newtab/ChatFilterMenu.tsx#ChatFilterMenu",
-    "agent-session/acpmux/newtab/OpenTabsList.tsx#OpenTabsList",
     "agent-session/acpmux/newtab/ClosedList.tsx#ClosedList",
     "agent-session/acpmux/newtab/RowGlyph.tsx#RowGlyph",
     "agent-session/acpmux/newtab/StyleSwitch.tsx#StyleSwitch",
@@ -420,6 +521,47 @@ export default agentPaneEntry({
     "ui/VirtualList.tsx#VirtualList",
   ],
   variants: withAllChats({
+    // Leo 2026-11-27: "on creating a new tab tapping/holding command in the new tab page when you have
+    // environments open it weirdly expands for no reason". The app reads its lists again at a page's first
+    // input (`newTab.touched`, AgentPaneNewTabLists.readAtFirstUse) and sends them as a places event: here
+    // that read brings more open tabs. A tap and a hold of Command are not input, so nothing moves.
+    "modifier-tap-hold-steady": {
+      note: "Tapping and holding Command on a fresh New Tab does not start the first-use refresh.",
+      ready: newTab({ omnibar: RELEASE_OMNIBAR }),
+      snapshot: noChat(manySessions(3)),
+      native: {
+        "newTab.touched": () => {
+          // gallery-capture: runs only after a first input (newTab.touched); a Command tap or hold is not one,
+          // so no capture of this scenario sees it.
+          setTimeout(() =>
+            window.dispatchEvent(
+              new CustomEvent("acpmux-newtab-places", {
+                detail: {
+                  tabs: [
+                    ...RELEASE_OMNIBAR.tabs,
+                    ...["staging", "prod", "dev box", "gpu", "review"].map((name, index) => ({
+                      id: `tab-env-${index}`,
+                      kind: "terminal",
+                      title: `${name} environment`,
+                      detail: `~/env/${name}`,
+                    })),
+                  ],
+                  workspaces: RELEASE_OMNIBAR.workspaces,
+                },
+              }),
+            ),
+          );
+          return null;
+        },
+      },
+      play: async (ctx: PlayContext) => {
+        await ctx.waitFor(() => ctx.document.querySelector(".nt-field"));
+        await ctx.focus({ selector: ".nt-field [contenteditable=true]" });
+        await ctx.press("Meta");
+        await ctx.press("Meta");
+        await ctx.waitFor(() => true, { capMs: 400 });
+      },
+    },
     ...Object.fromEntries(
       (["terminal", "browser", "chat"] as const).map((kind) => [
         `create-command-${kind}`,
@@ -633,7 +775,7 @@ export default agentPaneEntry({
     // 2026-10-13). Points near its top and bottom edges hit the menu, not the page. The models
     // column ends on its Legacy models, with no caption; Add harness… ends the rail.
     "computer-first-setup": {
-      note: "Fresh home with Labs off and only Studio Mac: the machine menu lists This Mac and Sign in for Cloud (signed out: the one Cloud row signs in, in Cloud's place); Add Machine… and New Cloud Machine… are its right-click menu.",
+      note: "Fresh home with Labs off and only Studio Mac, signed out: the machine menu lists This Mac and Cloud (where this new chat runs, #47677); Sign in for Cloud, Add Machine… and New Cloud Machine… are its right-click menu.",
       ready: { ...newTab(), machineName: "Studio Mac" },
       snapshot: noChat(),
       native: { "cloudMachine.list": { signedIn: false, loaded: true, machines: [] } },
@@ -747,41 +889,6 @@ export default agentPaneEntry({
         noFixedCreateButtons(ctx);
       },
     },
-    "fix-from-link": {
-      note: "A lone GitHub issue URL leaves the normal composer intact and offers the explicit Fix in a new worktree action beneath it.",
-      ready: newTab({
-        template: "minimal",
-        location: "https://github.com/manaflow-ai/cmux/issues/38426",
-        projects: [CWD],
-      }),
-      snapshot: noChat(manySessions(3), { listedSessions: true }),
-      play: async (ctx) => {
-        await ctx.waitFor(() => ctx.document.querySelector(".nt-fix-chip") !== null);
-        if (ctx.document.querySelector(".nt-fix-error")) throw new Error("the idle fix action shows an error");
-      },
-    },
-    "fix-from-link-error": {
-      note: "When checkout discovery fails, the Fix in a new worktree action stays in place and reports the host error inline beside the composer.",
-      ready: newTab({
-        template: "minimal",
-        location: "https://github.com/manaflow-ai/cmux/issues/38426",
-        projects: [CWD],
-      }),
-      snapshot: noChat(manySessions(3), { listedSessions: true }),
-      native: {
-        "chat.fix_from_link": {
-          nativeError: {
-            code: "fix.checkout_missing",
-            userMessage: "No local checkout found; choose its folder or clone it first.",
-          },
-        },
-      },
-      play: async (ctx) => {
-        await ctx.waitFor(() => ctx.document.querySelector<HTMLButtonElement>(".nt-fix-chip") !== null);
-        await ctx.click({ selector: ".nt-fix-chip" });
-        await ctx.waitFor(() => ctx.document.querySelector(".nt-fix-error[role=alert]") !== null);
-      },
-    },
     "layout-codex-tabs-above": {
       note: "Minimal keeps project, machine and model controls below the composer, with a free Fast bolt in the model picker.",
       ready: newTab({ template: "minimal" }),
@@ -867,7 +974,7 @@ export default agentPaneEntry({
           throw new Error("the New Tab + offers Search files, which it cannot run");
       },
     },
-    // Leo, 2026-10-31: "our + button is ass" / "inside chat and in the composer it's ass". New Tab's
+    // Leo, 2026-10-31: "our + button is bad" / "inside chat and in the composer it's bad". New Tab's
     // + is the chat composer's (ComposerPlusMenu): it opens over the project and machine pills above
     // the box, and its glass hides them (it draws outside the box's backdrop root).
     "attachment-menu-pills": {
@@ -922,37 +1029,6 @@ export default agentPaneEntry({
       note: "Opened from a web tab: the field holds its address.",
       ready: newTab({ location: "https://github.com/manaflow-ai/cmux/pull/17516" }),
       snapshot: noChat(manySessions(4)),
-    },
-    "split-open-tabs": {
-      note: "Opened by Split Right from a browser tab (cx-jfo7): clicking a workspace tab moves it into this pane.",
-      ready: newTab({
-        openTabs: [
-          { id: "t1", kind: "terminal", title: "zsh", detail: "~/src/cmux" },
-          { id: "t2", kind: "browser", title: "PR #17516", detail: "github.com/manaflow-ai/cmux", icon: SITE_ICON },
-          { id: "t3", kind: "agent", title: "cmux-next chief" },
-        ],
-      }),
-      snapshot: noChat(manySessions(3)),
-      play: async (ctx) => {
-        await ctx.click({ role: "button", name: /PR #17516/ });
-        await waitForTabJump(ctx, "here", "t2");
-      },
-    },
-    "split-open-tabs-context-menu": {
-      note: "The same split-open tabs can be moved with the row context menu's Move Here action.",
-      ready: newTab({
-        openTabs: [
-          { id: "t1", kind: "terminal", title: "zsh", detail: "~/src/cmux" },
-          { id: "t2", kind: "browser", title: "PR #17516", detail: "github.com/manaflow-ai/cmux", icon: SITE_ICON },
-          { id: "t3", kind: "agent", title: "cmux-next chief" },
-        ],
-      }),
-      snapshot: noChat(manySessions(3)),
-      play: async (ctx) => {
-        await ctx.contextMenu({ role: "button", name: /PR #17516/ });
-        await ctx.click({ role: "menuitem", name: "Move Here" });
-        await waitForTabJump(ctx, "here", "t2");
-      },
     },
     "now-playing": {
       note: "Now Playing, playing: what plays on this Mac (Spotify here) in one soft card under the create actions: rounded artwork, the title in the primary color and the artist in the secondary one, quiet level bars, a thin progress line, and compact Previous, Pause (the one filled control) and Next. The controls ask the host, and a pause stills the bars.",
@@ -1060,14 +1136,14 @@ export default agentPaneEntry({
       },
     },
     "typed-prompt": {
-      note: "A typed instruction (David Beyer 2026-11-20): Return asks the agent the model chip names, so the popover has no row for it and nothing is highlighted; the web search is the one row, a Down away. Unrelated creation commands stay hidden; the cards stay where they were.",
+      note: "A typed instruction: Return asks the agent the model chip names, so its Ask row leads, highlighted; the web search is a Down away. Unrelated creation commands stay hidden; the cards stay where they were.",
       ready: newTab({ projects: [CWD] }),
       snapshot: noChat(manySessions(3)),
       play: async (ctx) => {
         await typePrompt(ctx, "fix the flaky upload test");
         await ctx.waitFor(() => ctx.document.querySelector('.nt-popover .nt-row[data-type="search"]'));
-        if (ctx.document.querySelector('.nt-row[data-type="ask"], .nt-row.is-selected'))
-          throw new Error("the prompt for the chip's agent shows as a row, or a row holds Return");
+        const problem = askRowProblem(ctx.document);
+        if (problem) throw new Error(problem);
       },
     },
     "typed-command": {
@@ -1082,18 +1158,18 @@ export default agentPaneEntry({
       },
     },
     "typed-lone-word": {
-      note: 'One word that names a program and a prompt ("test", David Beyer 2026-11-20: a word he typed ran as a shell command): Return asks the agent (no row, nothing highlighted, Send\'s arrow), Run in Terminal is the first row, a Down away.',
+      note: 'One word that names a program and a prompt ("test", David Beyer 2026-11-20: a word he typed ran as a shell command): Return asks the agent (its Ask row leads, highlighted, Send\'s arrow), Run in Terminal is a Down away.',
       ready: newTab({ projects: [CWD] }),
       snapshot: noChat(manySessions(3)),
       play: async (ctx) => {
         await typePrompt(ctx, "test");
         await ctx.waitFor(() => ctx.document.querySelector('.nt-popover .nt-row[data-type="run"]'));
-        if (ctx.document.querySelector(".nt-row.is-selected, .nt-send[data-returns]"))
-          throw new Error("Return does something other than asking the agent");
+        const problem = askRowProblem(ctx.document);
+        if (problem) throw new Error(problem);
       },
     },
     "typed-hover": {
-      note: "\"helo\" typed, the pointer resting on the web search suggestion. Return stays the prompt's (nothing highlighted, Send's arrow), so Return sends it.",
+      note: "\"helo\" typed, the pointer resting on the web search suggestion. Return stays the prompt's (the Ask row highlighted, Send's arrow), so Return sends it.",
       ready: newTab({ projects: [CWD] }),
       snapshot: noChat(manySessions(3)),
       play: async (ctx) => {
@@ -1118,23 +1194,25 @@ export default agentPaneEntry({
       },
     },
     "typed-keywords": {
-      note: 'Leo 2026-10-20 (no Search | Ask switch) and 2026-10-24 ("Search the web. Do you really want that first?"): plain keywords. Return asks the agent the chip names (no row, nothing highlighted: David Beyer 2026-11-20), the web search is the last row.',
+      note: 'Leo 2026-10-20 (no Search | Ask switch) and 2026-10-24 ("Search the web. Do you really want that first?"): plain keywords. Return asks the agent the chip names (its Ask row leads, highlighted), the web search is the last row.',
       ready: newTab({ projects: [CWD] }),
       snapshot: noChat(manySessions(3)),
       play: async (ctx) => {
         await typePrompt(ctx, "rust serde");
         await ctx.waitFor(() => ctx.document.querySelector('.nt-popover .nt-row[data-type="search"]'));
-        if (ctx.document.querySelector(".nt-row.is-selected")) throw new Error("a row holds the prompt's Return");
+        const problem = askRowProblem(ctx.document);
+        if (problem) throw new Error(problem);
       },
     },
     "typed-question": {
-      note: "A question: Return asks the agent the chip names (no row, nothing highlighted), the web search one Down away.",
+      note: "A question: Return asks the agent the chip names (its Ask row leads, highlighted), the web search one Down away.",
       ready: newTab({ projects: [CWD] }),
       snapshot: noChat(manySessions(3)),
       play: async (ctx) => {
         await typePrompt(ctx, "why does the upload test flake?");
         await ctx.waitFor(() => ctx.document.querySelector('.nt-popover .nt-row[data-type="search"]'));
-        if (ctx.document.querySelector(".nt-row.is-selected")) throw new Error("a row holds the prompt's Return");
+        const problem = askRowProblem(ctx.document);
+        if (problem) throw new Error(problem);
       },
     },
     "typed-tab-match": {
@@ -1154,6 +1232,40 @@ export default agentPaneEntry({
         await waitForTabJump(ctx, "tab", "tab-1");
       },
     },
+    "suggestions-dark-favicon": {
+      note: "A dark one-colour favicon draws in the row's label colour on the dark theme, where its own ink vanished; the coloured favicon beside it draws as fetched (faviconInk.ts).",
+      ready: newTab({ omnibar: MARK_OMNIBAR }),
+      snapshot: noChat(manySessions(3)),
+      play: async (ctx) => {
+        await typePrompt(ctx, "release");
+        await ctx.waitFor(() => ctx.document.querySelector('.nt-popover .nt-row-favicon[data-ink="dark"]'));
+      },
+    },
+    "suggestions-attached": {
+      note: "With a file attached, the rows offer only Ask: no tab, workspace or web search that would leave the file behind (Lucas 2026-11-26).",
+      ready: newTab({ omnibar: MARK_OMNIBAR }),
+      snapshot: noChat(manySessions(3)),
+      play: async (ctx) => {
+        await typePrompt(ctx, "release");
+        await ctx.waitFor(() => ctx.document.querySelector('.nt-popover [data-type="tab"]'));
+        const view = ctx.document.defaultView as unknown as typeof globalThis;
+        const canvas = ctx.document.createElement("canvas");
+        canvas.width = 320;
+        canvas.height = 200;
+        const paint = canvas.getContext("2d")!;
+        paint.fillStyle = "#3a7bd5";
+        paint.fillRect(0, 0, 320, 200);
+        const blob = await new Promise<Blob>((resolve) => canvas.toBlob((png) => resolve(png!), "image/png"));
+        const data = new view.DataTransfer();
+        data.items.add(new view.File([blob], "Screenshot.png", { type: "image/png" }));
+        ctx
+          .find({ selector: ".nt-field [contenteditable=true]" })
+          .dispatchEvent(new view.ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-attachment-image:not([aria-busy])") !== null);
+        const rows = () => [...ctx.document.querySelectorAll<HTMLElement>(".nt-popover .nt-row")];
+        await ctx.waitFor(() => rows().length > 0 && rows().every((row) => row.dataset.type === "ask"));
+      },
+    },
     "suggestions-overflow": {
       note: "Matching open tabs fill the capped suggestions list in a short pane, with soft scroll edges.",
       ready: newTab({
@@ -1171,8 +1283,7 @@ export default agentPaneEntry({
       snapshot: noChat([]),
       play: async (ctx) => {
         await typePrompt(ctx, "release");
-        // Four matching tabs and the web search; Ask is Return's, with no row (David Beyer 2026-11-20).
-        await ctx.waitFor(() => ctx.document.querySelectorAll('.nt-rows [role="option"]').length >= 5);
+        await ctx.waitFor(() => ctx.document.querySelectorAll('.nt-rows [role="option"]').length >= 6);
       },
     },
     "workspace-switch-animation-audit": {
@@ -1305,7 +1416,7 @@ export default agentPaneEntry({
       },
     },
     "suggestions-ff": {
-      note: "Suggestions use the composer's surface. Return asks the chip's agent (no row for it), web search last, and unrelated creation commands stay hidden.",
+      note: "Suggestions use the composer's surface. Ask comes first, web search last, and unrelated creation commands stay hidden.",
       ready: newTab({ omnibar: FF_OMNIBAR }),
       snapshot: noChat(manySessions(3)),
       play: async (ctx) => {
@@ -1321,6 +1432,12 @@ export default agentPaneEntry({
       play: async (ctx) => {
         await typedSuggestions(ctx, "ff", ffProblem);
       },
+    },
+    "omnibar-steady-rows": {
+      note: 'Leo 2026-12-08: "the composer search area seems to sometimes have these errant suggestions flicker in and out of suggestion". With "fleet" typed and the web search highlighted, the chats are re-sent every quarter second with a fleet-bench chat in every other one: the fleet-bench start stays, no row moves and the highlight stays on the web search. A peer scratch chat (/tmp/acpmux-peer-scratch-…) is never offered.',
+      ready: newTab({ omnibar: FLEET_OMNIBAR }),
+      snapshot: flappingChats(true),
+      play: steadyRowsPlay,
     },
     "omnibar-start-agent": {
       note: 'Lawrence 2026-11-13 ("launch claude code/codex/opencode in certain directories"): "codex cmux" leads with Codex in each cmux folder, above Ask; Return starts Codex there.',
@@ -1437,13 +1554,13 @@ export default agentPaneEntry({
       },
     },
     "suggestions-chat-ff": {
-      note: "Chat order asks first (Return's, with no row for the chip's agent) and keeps web search last. Create actions stay outside suggestions.",
+      note: "Chat order asks first and keeps web search last. Create actions stay outside suggestions.",
       ready: newTab({ suggestionOrder: "chat", omnibar: FF_OMNIBAR }),
       snapshot: noChat(manySessions(3)),
       play: async (ctx) => {
         await typedSuggestions(ctx, "ff", (rows) => {
           const types = navigationTypes(rows);
-          if (types[0] === "ask") return "an Ask row for the chip's agent leads";
+          if (types[0] !== "ask") return "the first row is not Ask";
           if (types.at(-1) !== "search") return "the web search is not last";
           if (rows.some((row) => row.type === "create")) return "create actions are suggestions";
           return undefined;
@@ -1451,15 +1568,15 @@ export default agentPaneEntry({
       },
     },
     "suggestions-chat-url": {
-      note: "The chat order: Return asks even for an address an open tab shows (no row for the chip's agent); Switch to tab is the first row.",
+      note: "The chat order: Ask first even for an address an open tab shows; Switch to tab right under it.",
       ready: newTab({ suggestionOrder: "chat", omnibar: FF_OMNIBAR }),
       snapshot: noChat(manySessions(3)),
       play: async (ctx) => {
-        await typedSuggestions(ctx, "github.com/manaflow-ai/cmux", askLeadsProblem("tab", "manaflow-ai/cmux"));
+        await typedSuggestions(ctx, "github.com/manaflow-ai/cmux", leadProblem("ask", "tab", "manaflow-ai/cmux"));
       },
     },
     "suggestions-minimal-ff": {
-      note: 'The minimal order (newTab.suggestionOrder "minimal"): as the default, at most three matches and no create rows while typing; "ff" asks on Return (no row) and lists the web search.',
+      note: 'The minimal order (newTab.suggestionOrder "minimal"): as the default, at most three matches and no create rows while typing; "ff" lists Ask, then the web search.',
       ready: newTab({ suggestionOrder: "minimal", omnibar: FF_OMNIBAR }),
       snapshot: noChat(manySessions(3)),
       play: async (ctx) => {

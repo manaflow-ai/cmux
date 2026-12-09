@@ -1,6 +1,7 @@
-/// The momentum hold (`holdMomentum`, `installMomentumHold`). A leaf module with no imports, so
-/// `links.ts` can hold a reveal's momentum without pulling the transcript's model (and its fonts)
-/// into every page that copies a link.
+/// The momentum hold (`holdMomentum`, `installMomentumHold`). A leaf module (its one import, the
+/// scroll controller, imports nothing), so `links.ts` can hold a reveal's momentum without pulling
+/// the transcript's model (and its fonts) into every page that copies a link.
+import { writeScrollTop } from "../conversation/scrollController";
 
 /// A trackpad fling's momentum after a scroll made from code (Leo 2026-11-12: "it doesn't, like,
 /// break the momentum and jump to bottom immediately"). WebKit keeps sending the fling's momentum as
@@ -25,6 +26,9 @@ type MomentumState = {
   stamp: number;
   deltaY: number;
   hold?: { target: () => number; since: number; echo: boolean };
+  /// The scroller has an owner that puts a held scroll back itself (`installMomentumHold`'s `restore`):
+  /// only the owner's scrolls from code hold momentum there.
+  owned: boolean;
 };
 const momentum = new WeakMap<HTMLElement, MomentumState>();
 
@@ -51,8 +55,15 @@ function heldMomentum(state: MomentumState | undefined, now = performance.now(),
 
 /// Watches the wheel over `node` so a scroll from code can hold the momentum under way
 /// (`holdMomentum`). Install before any other wheel listener on the page's window.
-export function installMomentumHold(node: HTMLElement, scrolling: (node: HTMLElement) => boolean): () => void {
-  const state: MomentumState = { at: -Infinity, stamp: -Infinity, deltaY: 0 };
+/// `restore`: for a scroller only its owner writes (the anchored list's engine, list/listEngine.ts).
+/// A scroll made while momentum is held is then put back by the owner, and never reaches the
+/// scroller's other listeners.
+export function installMomentumHold(
+  node: HTMLElement,
+  scrolling: (node: HTMLElement) => boolean,
+  restore?: () => void,
+): () => void {
+  const state: MomentumState = { at: -Infinity, stamp: -Infinity, deltaY: 0, owned: restore !== undefined };
   momentum.set(node, state);
   const page = node.ownerDocument.defaultView ?? window;
   const wheel = (event: WheelEvent) => {
@@ -75,9 +86,14 @@ export function installMomentumHold(node: HTMLElement, scrolling: (node: HTMLEle
   const scroll = (event: Event) => {
     const hold = heldMomentum(state);
     if (!hold || scrolling(node)) return;
+    if (restore) {
+      event.stopImmediatePropagation();
+      restore();
+      return;
+    }
     const target = hold.target();
     if (Math.abs(node.scrollTop - target) > 0.5) {
-      node.scrollTop = target;
+      writeScrollTop(node, target, "momentum");
       hold.echo = true;
       event.stopImmediatePropagation();
     } else if (hold.echo) {
@@ -99,9 +115,12 @@ export function installMomentumHold(node: HTMLElement, scrolling: (node: HTMLEle
 /// A scroll from code just moved `node` to `target()`: the momentum of a fling under way as it
 /// started is held there until it ends (`installMomentumHold`). Whether a stream is under way is
 /// the next wheel's to say, by its own time against the last one's: none, and the hold lapses.
-export function holdMomentum(node: HTMLElement, target: () => number): void {
+/// `owner`: the caller is the scroller's owner (`installMomentumHold`'s `restore`). On an owned
+/// scroller another caller's scroll (a link's reveal, links.ts) holds nothing: the owner would put the
+/// view back at its own place, not at that scroll's.
+export function holdMomentum(node: HTMLElement, target: () => number, owner = false): void {
   const state = momentum.get(node);
   const now = performance.now();
-  if (!state || now - state.at > MOMENTUM_MAX_MS || !state.deltaY) return;
+  if (!state || now - state.at > MOMENTUM_MAX_MS || !state.deltaY || (state.owned && !owner)) return;
   state.hold = { target, since: now, echo: false };
 }

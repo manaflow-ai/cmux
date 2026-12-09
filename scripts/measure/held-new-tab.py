@@ -138,7 +138,8 @@ has no wait in the connection's queue); and each record of the daemon's `slow-re
 request above its threshold with `queue_ms` and `handler_ms` apart, a long lock hold). The queue time of a faster
 request is in no log. `tab_shows` is the count of changes of a pane's shown tab in the take (the input journal's
 `show` records: each new tab page that was the shown one at a frame is one, and so is the tab that a close uncovers).
-`opens` says how many of the row's new tab pages took the page that the app keeps ready (`warm`) and how many did
+`opens` says how many of the row's new tab pages took a page that was there before the key (`warm`: the page that
+the app keeps ready, or the page of a new tab that the person did not use, which `idle` counts) and how many did
 not (`cold`), from `debug.new_tab`, which keeps the last OPENINGS opens only.
 
 `order`: the pane's tab list and selected tab after the row against a small pure model of the keys that did something,
@@ -230,7 +231,9 @@ when each row measured what it names; 2 when a row did not (an INVALID row, a fi
 valid row; 1 when the preflight failed or a round has no valid row (the run ends after that round); 3 when it
 cannot run as asked (no report file then). See `exit_code`.
 With --letter-cases N the tool runs, after the rows, N cases of each form of new-tab-letters.py (a letter after a
-New Tab key, as key sequences in a page's window): the report's `letter_cases`. A case changes no exit code. With
+New Tab key, as key sequences in a page's window): the report's `letter_cases`. Those keys need the page's own
+window, so a run with letter cases launches with in-tree pages off (CMUX_IN_TREE_PAGES=0, the report's `in_tree`),
+and its cases are `not_run` when the app reports another mode. A case changes no exit code. With
 --letter-only the session is made and the cases run with no row: the cases are then the run's only work, so a run
 in which no case ran (the run ended before them, or each form is NOT RUN) has a failure for it and exit 1.
 --letter-only with no --letter-cases, or a count below 0: NOT RUN (exit 3) before a launch.
@@ -244,6 +247,7 @@ SPEC = importlib.util.spec_from_file_location("burst_bench", os.path.join(NEXT, 
 BENCH = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BENCH)  # it puts scripts/cmux-next on sys.path
 import bench_launch  # noqa: E402
+import in_tree_mode  # noqa: E402
 import tag_teardown  # noqa: E402
 STRESS = BENCH.load("perf_stress_session", "perf-stress-session.py")
 BENCH.KEY["t"], BENCH.ACTIONS["t"] = 17, "newTab.default"
@@ -360,6 +364,17 @@ ROW_KEYS = ("scenario", "round", "state", "key_source", "key_form", "key_calls",
             "input_order", "order", "not_restored", "tabs_given_back")
 PAIRED = ("by the act: a show belongs to the key whose commit started last before it, and `superseded` looks at the next "
           "act's commit, not at the key with the next number; by time only: the tab that a show names is not compared")
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def hid_grant():
@@ -819,12 +834,23 @@ def between(intervals, runs, record, fates, form):
     return out, own
 
 
+def page_was_ready(opening):
+    """Whether the open took a page that was there before its key: the page that the app makes ahead (`spare`), or
+    the page of a New Tab tab that the person did not use (`idle`; an app before that field has none). None: the
+    record does not say."""
+    if not isinstance(opening.get("spare"), bool):
+        return None
+    return opening["spare"] or opening.get("idle") is True
+
+
 def opens_of(last):
-    """The row `opens` from the app's records of the row's opens (`debug.new_tab`)."""
-    def part(spare):
-        values = [o["ms"] for o in last if o.get("spare") is spare and isinstance(o.get("ms"), (int, float))]
+    """The row `opens` from the app's records of the row's opens (`debug.new_tab`). `idle`: how many of the `warm`
+    opens took an idle page and not the page that the app makes ahead."""
+    def part(ready):
+        values = [o["ms"] for o in last if page_was_ready(o) is ready and isinstance(o.get("ms"), (int, float))]
         return {**(BENCH.percentiles(values) or {"n": 0}), "sum": round(sum(values), 1)}
-    return {"warm": sum(o.get("spare") is True for o in last), "cold": sum(o.get("spare") is False for o in last),
+    return {"warm": sum(page_was_ready(o) is True for o in last), "cold": sum(page_was_ready(o) is False for o in last),
+            "idle": sum(page_was_ready(o) is True and o.get("spare") is False for o in last),
             "known_of_the_last": OPENINGS, "main_ms": {"warm": part(True), "cold": part(False)}}
 
 
@@ -952,7 +978,7 @@ def sampler_start(pid, seconds, path):
                                  text=True, errors="replace")
     except OSError as error:
         return None, f"the sampler did not start: {error!r}", False
-    first = child.stdout.readline() if select.select([child.stdout], [], [], SAMPLE_START_S)[0] else None
+    first = child.stdout.readline() if (_readable([child.stdout], SAMPLE_START_S), [], [])[0] else None
     return child, first, child.poll() is None
 
 
@@ -1061,7 +1087,9 @@ def take_row(opts, samplers):
     seen = ((rpc("debug.journal", {"last": 1}) or {}).get("stats") or {}).get("lastSeq")
     first = bluetoothd()
     fresh = bool(STRESS.wait(lambda: bluetoothd() != first, 12, step=0.05))
-    time.sleep(0.8)  # test script: the stall of a bluetoothd start is over before this
+    # sleep-ok: the take's fixed phase in the host's ~10 s bluetoothd cycle (the header's 0.8 s lead; FRAMES_S is
+    # budgeted on it so the take ends before the next start), not a wait on a state
+    time.sleep(0.8)
     # The window that has the keys now (KEY WINDOW): the app takes the word, with no key, before the frames start.
     word, early = key_window_ready(rpc, opts.pane) if opts.launch_form == "activate" else (None, None)
     first, start = bluetoothd(), time.time()
@@ -1097,7 +1125,7 @@ def take_row(opts, samplers):
     if sent.get("error") or "base_s" not in sent:
         record["errors"].append(f"keys: {sent}")
     duration, began = float(sent.get("duration_ms") or 0) / 1000, time.monotonic()
-    time.sleep(duration)  # test script: the sequence's own schedule, not a settle
+    time.sleep(duration)  # sleep-ok: the key sequence's own schedule (its duration_ms), the sender's calls joined next
     for call in sent.get("calls") or []:
         call.join(opts.deadline)  # the sender's end: a late call must not leave a key for after the frames
     calls = key_calls(sent, opts.launch_form)
@@ -1407,7 +1435,7 @@ def preflight(app, st, out, film, form, display):
           f"key_window={focus.get('key_window') or 'none'} display={display}", flush=True)
     name = "frames"
     rpc("debug.frames", {"action": "start"})
-    time.sleep(1.0)  # test script: 1 s of the app's display link, the rate that the display has for this app
+    time.sleep(1.0)  # sleep-ok: a 1 s window of the app's display link, the measured frame rate
     link = rpc("debug.frames", {"action": "stop"})
     link = link if isinstance(link, dict) else {}
     if not link.get("frames"):
@@ -1481,8 +1509,12 @@ def launch(opts, form):
     """One launch of the app in the key form `form`, the act that makes it the active app (`activate`) and its
     preflight: (the app, what the report says of it). Raises PreflightFailed (the app is stopped then; a
     SecondInstance is one) or the launcher's LaunchError."""
-    app = bench_launch.BenchApp(os.path.abspath(opts.app), out=opts.out,
-                                env={**LAUNCH_ENV, **({"CMUX_NEXT_NO_ACTIVATE": None} if form == "activate" else {})})
+    # The letter cases key the page's own window (new-tab-letters.py: debug.key key_window page), which exists only with
+    # in-tree pages off, and they are on by default: a run with letter cases launches off (the rows adapt to either).
+    env = {**LAUNCH_ENV, **({"CMUX_NEXT_NO_ACTIVATE": None} if form == "activate" else {})}
+    if opts.letter_cases:
+        in_tree_mode.apply("off", env)
+    app = bench_launch.BenchApp(os.path.abspath(opts.app), out=opts.out, env=env)
     app.launch()
     engine = page_engine(app.rpc)
     print(f"PREFLIGHT page engine: engine={engine['engine']} " + (f"({engine['why']})" if "why" in engine else
@@ -1778,7 +1810,12 @@ def run_rows(opts, app, signposts, report, form):
             return
     if opts.letter_cases:
         # After the rows, in the session that they left (new-tab-letters.py, LIMITS). A case changes no exit code.
-        report["letter_cases"] = LETTERS.Letters(builder, app.rpc, STRESS.wait).run(opts.letter_cases, budget_s=opts.letter_budget_s)
+        in_tree = in_tree_mode.read(lambda method: app.rpc(method, None, 20))
+        report["in_tree"] = in_tree_mode.record("off", in_tree)
+        problem = in_tree_mode.mismatch("off", in_tree)
+        report["letter_cases"] = ({"not_run": f"{problem}: the letter cases key the page's own window"} if problem else
+                                  LETTERS.Letters(builder, app.rpc, STRESS.wait).run(opts.letter_cases,
+                                                                                    budget_s=opts.letter_budget_s))
 
 
 def main():

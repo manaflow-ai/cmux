@@ -9,7 +9,7 @@
 // that did not load says so in plain words (never its internal name) above the source. A ```chart
 // fence (small JSON, chartSpec.ts) compiles to a Vega-Lite spec and draws the same way; Code shows what
 // the agent wrote.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   cancelDiagram,
   DiagramLibraries,
@@ -18,18 +18,21 @@ import {
   renderVega,
 } from "../../../pages/markdown/diagrams";
 import { useT } from "../i18n";
-import { useNearViewport } from "../useNearViewport";
+import { useViewportReach } from "../useNearViewport";
 import { postNative } from "../native";
 import { copyText } from "./clipboard";
 import { chartSpec } from "./chartSpec";
+import { chartBox } from "./chartBox";
 import { CodeBlock } from "./CodeBlock";
 import { Check, SaveTray } from "./icons";
+import { useUnsettledHeight } from "./unsettledHeights";
 const libraries = new DiagramLibraries((name) => new URL(`__lib/${name}.js`, document.baseURI).href);
 
 export function DiagramBlock({ lang, code, actions }: { lang: string; code: string; actions?: ReactNode }) {
   const t = useT();
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
-  const near = useNearViewport(frame);
+  const reach = useViewportReach(frame);
+  const near = reach === "near";
   const chart = useRef<HTMLDivElement>(null);
   const [showCode, setShowCode] = useState(false);
   // Why the chart did not draw: the source's reason, or null when a renderer did not load.
@@ -40,6 +43,12 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
   const mode = language === "mermaid" ? "mermaid" : language === "vega" ? "vega" : "vega-lite";
   const label = language === "chart" ? "chart" : mode;
   const spec = useMemo(() => (language === "chart" ? (chartSpec(code) ?? code) : code), [language, code]);
+  const reserve = useMemo(() => (mode === "mermaid" ? undefined : chartBox(spec)), [mode, spec]);
+  // Until it is drawn (or refused) a chart with no reserved box (a Mermaid diagram, a chart whose
+  // size its spec does not give) is not at its height: an opening chat waits for it
+  // (unsettledHeights.ts), while it is near enough to draw. One a screen or more away (or in a hidden
+  // pane) draws only once the reader comes near it, so nothing waits on it.
+  useUnsettledHeight(!reserve && reach !== "far" && !drawn && !failure && !showCode);
 
   useEffect(() => {
     const target = chart.current;
@@ -112,7 +121,20 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
           {failure.reason === null ? t("diagram.unavailable") : t("diagram.failed", { reason: failure.reason })}
         </div>
       )}
-      <div ref={chart} className="cv-diagram__chart" hidden={showCode || Boolean(failure)} />
+      <div
+        ref={chart}
+        className="cv-diagram__chart"
+        hidden={showCode || Boolean(failure)}
+        data-reserve={reserve ? "" : undefined}
+        style={
+          reserve
+            ? ({
+                "--cv-diagram-w": `${reserve.width}px`,
+                "--cv-diagram-ratio": `${reserve.width} / ${reserve.height}`,
+              } as CSSProperties)
+            : undefined
+        }
+      />
       {(showCode || failure) && <CodeBlock code={code} lang={mode === "mermaid" ? "mermaid" : "json"} />}
     </div>
   );

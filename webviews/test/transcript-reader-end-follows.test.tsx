@@ -6,7 +6,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
 import { installJsdomScroller, scrollerEnd } from "./support/jsdomScroller";
 import { settleReact } from "./support/domTeardown";
 
@@ -21,6 +20,7 @@ const replacements: Record<string, unknown> = {
   window: dom.window,
   document: dom.window.document,
   navigator: dom.window.navigator,
+  localStorage: dom.window.localStorage,
   HTMLElement: dom.window.HTMLElement,
   Element: dom.window.Element,
   customElements: dom.window.customElements,
@@ -46,6 +46,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport (the transcript's first height) over a long conversation,
 // and a scroll offset the test moves as the reader would.
@@ -67,7 +68,11 @@ afterAll(async () => {
 });
 
 const row = (id: string, kind: string, text?: string): AcpmuxRow => ({ id, kind, text, version: 1, at: 1 });
-const turns = Array.from({ length: 30 }, (_, index) => [
+// 24 turns: a cold open lays a chat this long out whole on its first frame (VirtualTranscript.tsx
+// `coldOpenRoughAbove`; a longer one opens its history at rough heights, laid out whole a frame later).
+// Each reply-only turn draws its Worked for line (turns.ts `holdsHeader`, #51896), so 30 turns crossed that
+// line, and these tests read the chat's end and place the reader on its first frame.
+const turns = Array.from({ length: 24 }, (_, index) => [
   row(`t${index}-user`, "user", `Question ${index}`),
   row(`t${index}-answer`, "assistant", `Answer ${index}.\n\nWith a second paragraph so the turn has height.`),
   { ...row(`t${index}-end`, "turnSummary"), status: "completed", durationMs: 1_000 },
@@ -78,6 +83,11 @@ test("a wheel down at the scroller's end follows the latest row again, with no s
   const root = createRoot(dom.window.document.getElementById("root")!);
   const rows = turnView(turns, new Set());
   const changes: boolean[] = [];
+  // The shipped list's way to a view at the end that does not follow: only the reader's own downward input lets a
+  // scroll event follow again (VirtualTranscript `readerReachedBottom`). On the anchored list every scroll its engine
+  // did not write is the reader's, so that scroll to the end follows at once; the wheel down at the end is on both
+  // lists in list/inputFeatures.test.tsx.
+  dom.window.localStorage.setItem("cmux.acpmux.anchoredList", "0");
   try {
     await act(async () =>
       root.render(
@@ -115,5 +125,6 @@ test("a wheel down at the scroller's end follows the latest row again, with no s
     expect(scroller.scrollTop).toBe(latest);
   } finally {
     await act(async () => root.unmount());
+    dom.window.localStorage.removeItem("cmux.acpmux.anchoredList");
   }
 });

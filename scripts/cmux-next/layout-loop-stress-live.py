@@ -22,12 +22,16 @@ cx-wcej). After every step it reads `debug.layers` and fails when:
 
 The app crashing (AppKit layout-pass exception) fails the run too.
 
+The overlay panel exists only with in-tree pages off (on by default; in tree the planes stay on the window): the app
+launches with CMUX_IN_TREE_PAGES=0 (in_tree_mode.py), and the run fails when it reports another mode.
+
 Usage: layout-loop-stress-live.py TAG APP OUT_DIR
 Exit 0 = all steps clean. Writes OUT_DIR/layout-loop-stress.json.
 """
 import json, os, pwd, signal, socket, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from safe_log import safe_print  # noqa: E402  (a line before a kill never skips the kill)
+import in_tree_mode  # noqa: E402
 
 TAG, APP, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
 BINARY = os.path.join(APP, "Contents/MacOS/cmux DEV")
@@ -242,6 +246,9 @@ env = {"HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR":
        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation",
        "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": os.path.join(scratch, "cmux.json"),
        "CMUX_NEXT_GHOSTTY_CONFIG": os.path.join(scratch, "ghostty"), "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1400,900"}
+# The run needs a step with a plane in the overlay panel, which exists only with in-tree pages off, and they are on by
+# default.
+in_tree_mode.apply("off", env)
 log = open(os.path.join(OUT, "app-%s.log" % TAG), "a")
 # LAYOUT_STRESS_APP_ARGS: extra launch arguments for this process only,
 # e.g. "-AppleShowScrollBars Always" (legacy scrollers, as with a mouse).
@@ -257,8 +264,11 @@ try:
             if wins:
                 break
         time.sleep(0.5)  # launch wait only (no runtime sync)
+    in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc)) if wins else None
     if not wins:
         failures.append("no window within 180 s")
+    elif in_tree_problem:
+        failures.append(in_tree_problem)
     else:
         rpc("debug.layers", {"reset_layout_passes": True})
         failures += check("launch", app, results)

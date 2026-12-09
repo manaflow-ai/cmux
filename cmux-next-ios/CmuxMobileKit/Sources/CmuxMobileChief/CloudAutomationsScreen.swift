@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 
@@ -20,7 +21,7 @@ public struct CloudAutomationsScreen: View {
         content
             .navigationTitle("Automations")
             .navigationBarTitleDisplayMode(.inline)
-            .refreshable { await model.load() }
+            .cmuxRefreshable { await model.load() }
             .task { await model.load() }
             .modifier(CloudAutomationAlerts(model: model, deleting: $deleting, showsFailure: !model.showsDetail))
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())
@@ -174,10 +175,10 @@ struct CloudAutomationAlerts: ViewModifier {
             } message: { _ in
                 Text("It stops running. Its run history stays.")
             }
-            .alert("Couldn't do that", isPresented: Binding(get: { showsFailure && model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
+            .alert("Couldn't do that", isPresented: Binding(get: { showsFailure && model.shownFailure != nil }, set: { if !$0 { model.dismissFailure() } })) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text(model.failure ?? "")
+                Text(model.shownFailure ?? "")
             }
     }
 }

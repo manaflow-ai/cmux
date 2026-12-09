@@ -6,8 +6,9 @@ import Foundation
 /// a phone presents its credential, so the phone's Full-access setting (Settings > Devices, on
 /// by default for a phone) can cover it.
 ///
-/// - Only ``phones`` get one: the paired phones the account lists, so a phone with no row in
-///   Settings > Devices never holds Full access. Until the account's list is read, none does,
+/// - Only ``phones`` get one: every phone paired here
+///   (``MobileHostPairedDevices/credentialed(connections:signedIn:)``), whether or not the
+///   account's phone list was read (T45). Until the pairings and the setting are read, none does,
 ///   and no record is revoked for being unlisted (a saved setting survives the launch).
 /// - Credentials live in memory only. Each new connection lists acpmux's phone records
 ///   (`_acpmux/pair_list`) first, revokes every live one it must, then issues the missing ones.

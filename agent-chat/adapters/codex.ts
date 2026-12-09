@@ -1,4 +1,4 @@
-import type { Adapter, AgentEvent, AgentPlanStatus, AgentQuestionAnswers, AgentQuestionItem, AgentQuestionOutcome, CommandEntry, OptionChoice, OptionValue, SessionCtx, SessionOption } from "../types";
+import type { Adapter, AgentEvent, AgentQuestionAnswers, AgentQuestionItem, AgentQuestionOutcome, CommandEntry, OptionChoice, OptionValue, SessionCtx, SessionOption } from "../types";
 import { readLines, tryParse, truncate } from "./lines";
 import { prettifyModelLabel } from "./model-label";
 import { agentModelCatalog } from "../catalog";
@@ -249,7 +249,13 @@ export const codexAdapter: Adapter = {
     const st = sess.internal.codex as CodexState | undefined;
     if (st) resolveTurnWaiters(st, null);
     const threadId = sess.internal.threadId as string | undefined;
-    if (threadId && shared) shared.sessionsByThread.delete(threadId);
+    if (threadId && shared) {
+      shared.sessionsByThread.delete(threadId);
+      // Let the shared app-server unload the closed chat's thread: Codex unloads a thread with
+      // no subscriber and no activity after `thread_unload_delay_secs` (60 s by default) and
+      // frees it; its rollout stays, so a later send resumes it (`thread/resume`).
+      shared.request("thread/unsubscribe", { threadId }).catch(() => {});
+    }
   },
   async setOption(sess, id, value) {
     await setCodexOption(sess, id, value);
@@ -634,11 +640,6 @@ function handleServerMessage(srv: AppServerRouting, msg: any) {
     case "thread/compacted":
       compactionSignal(sess, st, p.turnId, "notice");
       break;
-    case "turn/plan/updated": {
-      const plan = codexPlanEvent(p.plan);
-      if (plan) sess.emit(plan);
-      break;
-    }
     case "thread/goal/updated":
       goalUpdated(sess, st, p.goal);
       break;
@@ -847,19 +848,6 @@ function compactionSignal(sess: SessionCtx, st: CodexState, turnId: unknown, sig
   if (Math.max(lc.compactionItems, lc.compactionNotices) > shown) {
     sess.emit({ kind: "status", text: "Conversation compacted" });
   }
-}
-
-const PLAN_STATUS: Record<string, AgentPlanStatus> = { pending: "pending", inProgress: "in_progress", completed: "completed" };
-
-function codexPlanEvent(steps: unknown): Extract<AgentEvent, { kind: "plan" }> | null {
-  if (!Array.isArray(steps) || !steps.length) return null;
-  return {
-    kind: "plan",
-    entries: steps.map((step: any) => ({
-      text: typeof step?.step === "string" ? step.step : String(step?.step ?? ""),
-      status: PLAN_STATUS[step?.status] ?? "unknown",
-    })),
-  };
 }
 
 const GOAL_STATUS_PREFIX: Record<string, string> = {

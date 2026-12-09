@@ -9,6 +9,10 @@ then, and fails naming the missing packages when it cannot install them.
 
 This runs the script against stub dpkg-query, sudo and apt-get, and checks that no step of the
 tree path's workflows calls apt-get with sudo directly any more.
+
+Two steps of one job that run side by side and install the same package take turns: the second one's apt-get
+update found the first one's lists lock, its install read empty lists, and the step failed while the other one
+installed zsh (cmux#75578, tooling-tests jobs 146025129491 and 146079193268, 2026-12-06).
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,6 +32,7 @@ TREE_WORKFLOWS = (
     "cmux-tui-artifacts.yml",
     "cmux-tui-build-package.yml",
     "cmux-tui-tree-request.yml",
+    "cmux-tui-spec.yml",
 )
 
 
@@ -80,11 +86,63 @@ class AptEnsureTest(unittest.TestCase):
         self.assertIn("apt-get install -y lld-19 llvm-19", calls)
         self.assertNotIn("clang-19", " ".join(call for call in calls if "install" in call))
 
+    def test_two_callers_side_by_side_take_turns_and_the_second_installs_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stubs = Path(tmp) / "bin"
+            stubs.mkdir()
+            calls = Path(tmp) / "calls"
+            state = Path(tmp) / "installed"
+            state.write_text("", encoding="utf-8")
+            held = Path(tmp) / "apt-lock"
+            write_stub(stubs, "dpkg-query",
+                       f'grep -qx -- "${{@: -1}}" {state} && printf installed || exit 1\n')
+            # apt-get holds the lists and dpkg locks while it runs; a second apt-get meanwhile fails on them, and an
+            # install that could not update first finds no candidate, as on a fresh runner whose lists are empty.
+            write_stub(stubs, "apt-get",
+                       f'echo "apt-get $*" >> {calls}\n'
+                       f'mkdir {held} 2>/dev/null || {{ echo "E: Could not get lock {held}" >&2; exit 100; }}\n'
+                       f'sleep 0.5\n'
+                       f'if [ "$1" = install ]; then shift 2; printf "%s\\n" "$@" >> {state}; fi\n'
+                       f'rmdir {held}\n')
+            write_stub(stubs, "sudo", '[ "$1" = -n ] && shift; [ "$1" = true ] && exit 0; exec "$@"\n')
+            write_stub(stubs, "id", '[ "$1" = -u ] && echo 1010 || echo ghrun\n')
+            # util-linux flock -w SECONDS FD, here as fcntl.flock on the shell's inherited descriptor (macOS has none).
+            flock = stubs / "flock"
+            flock.write_text(f"#!{sys.executable}\nimport fcntl, sys\nfcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX)\n",
+                             encoding="utf-8")
+            flock.chmod(0o755)
+            env = {**os.environ, "PATH": f"{stubs}:/usr/bin:/bin", "RUNNER_NAME": "blacksmith-4vcpu",
+                   "RUNNER_TEMP": tmp}
+            env.pop("APT_ENSURE_LOCK", None)
+            callers = [subprocess.Popen(["bash", str(SCRIPT), "zsh"], env=env, text=True,
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for _ in range(2)]
+            outputs = [caller.communicate(timeout=60)[0] for caller in callers]
+            for caller, output in zip(callers, outputs):
+                self.assertEqual(caller.returncode, 0, output)
+            log = calls.read_text(encoding="utf-8").splitlines()
+            self.assertEqual([call for call in log if " install " in f" {call} "], ["apt-get install -y zsh"], log)
+            self.assertTrue(any("already installed: zsh" in output for output in outputs), outputs)
+
     def test_the_tree_workflows_never_run_apt_get_under_sudo(self) -> None:
         for name in TREE_WORKFLOWS:
             text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
                 self.assertIsNone(re.search(r"sudo\s+(-\S+\s+)*apt(-get)?\s", text))
+
+    def test_a_replayed_commit_runs_the_kept_helper(self) -> None:
+        # cmux#47809 review: a commit replayed from before 2026-11-18 has no scripts/ci/apt-ensure.sh, so a
+        # step after "Check out the replayed commit" runs the copy kept in RUNNER_TEMP before the checkout.
+        text = (ROOT / ".github" / "workflows" / "cmux-tui-spec.yml").read_text(encoding="utf-8")
+        for match in re.finditer(r"- name: Check out the replayed commit\n", text):
+            before, after = text[:match.start()], text[match.end():]
+            job_end = re.search(r"\n  [A-Za-z0-9_-]+:\n", after)
+            after = after[:job_end.start()] if job_end else after
+            keep_at = before.rfind("- name: Keep this run's check scripts")
+            self.assertNotEqual(keep_at, -1)
+            keep_step = before[keep_at:].split("\n      - name:")[0]
+            self.assertIn("scripts/ci/apt-ensure.sh", keep_step)
+            self.assertNotRegex(after, r"bash scripts/ci/apt-ensure\.sh")
+            self.assertIn('bash "$RUNNER_TEMP/apt-ensure.sh"', after)
 
 
 if __name__ == "__main__":

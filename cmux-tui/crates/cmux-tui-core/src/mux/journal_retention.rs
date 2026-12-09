@@ -286,9 +286,7 @@ impl Mux {
             return CaptureOutcome::Skipped;
         }
         // A handoff can still be cancelled: keep the batch pending.
-        if self.journal_retention.teardown_active()
-            || self.control_clients.daemon_handoff_in_progress()
-        {
+        if self.journal_retention.teardown_active() || self.clients.daemon_handoff_in_progress() {
             return CaptureOutcome::Deferred;
         }
         let Some(first) = batch.first() else { return CaptureOutcome::Skipped };
@@ -307,7 +305,7 @@ impl Mux {
         );
         let started = Instant::now();
         let captured = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.create_journal_checkpoint(CHECKPOINT_ORIGIN, &key)
+            self.create_journal_boundary(CHECKPOINT_ORIGIN, &key)
         }))
         .unwrap_or_else(|_| Err(anyhow::anyhow!("checkpoint capture panicked")));
         match captured {
@@ -343,7 +341,7 @@ impl Mux {
     /// terminals and a daemon without terminals. Respawn is unix only.
     pub(super) fn wants_shutdown_checkpoint(&self) -> bool {
         if cfg!(not(unix))
-            || self.control_clients.daemon_handoff_in_progress()
+            || self.clients.daemon_handoff_in_progress()
             || self.journal_retention.teardown_active()
         {
             return false;
@@ -366,7 +364,7 @@ impl Mux {
         let deadline = Instant::now() + SHUTDOWN_CAPTURE_BUDGET;
         loop {
             let captured = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                self.create_journal_checkpoint(SHUTDOWN_CHECKPOINT_ORIGIN, &key)
+                self.create_journal_boundary(SHUTDOWN_CHECKPOINT_ORIGIN, &key)
             }))
             .unwrap_or_else(|_| Err(anyhow::anyhow!("checkpoint capture panicked")));
             let error = match captured {

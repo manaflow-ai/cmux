@@ -82,8 +82,7 @@ fn rows_persist_across_restart_outside_the_viewport_record() {
     let outcome =
         mux.set_row_heights(column, &[(rows[0].0, 400), (rows[1].0, 600)], true, None).unwrap();
     assert!(outcome.changed);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let screen = stored_screen(&root, &session);
     assert_eq!(screen.viewport.columns[0].rows, vec![row(9, 400), row(1, 600)]);
@@ -93,8 +92,7 @@ fn rows_persist_across_restart_outside_the_viewport_record() {
     let mux = open_restart_mux(&root, &session);
     let heights = first_column_rows(&mux).iter().map(|(_, height)| *height).collect::<Vec<_>>();
     assert_eq!(heights, vec![400, 600]);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -111,8 +109,7 @@ fn rows_whose_chain_no_longer_matches_are_dropped_at_load() {
         assert_eq!(screen.layout_columns.len(), 2);
         assert!(screen.layout_columns[0].rows.is_empty());
     });
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -187,8 +184,7 @@ fn a_lone_column_of_rows_keeps_its_id_when_a_second_column_joins() {
     });
     assert_eq!(first_column(&mux), (restore_split_id(3), 1.0));
     drop(created);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let screen = stored_screen(&root, &session);
     assert_eq!(screen.viewport.columns.len(), 2);
@@ -222,8 +218,7 @@ fn a_column_of_rows_left_alone_keeps_its_id_and_fills_the_width() {
         (restore_split_id(3), 1.0),
         "the lone column keeps its id and fills the width"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let screen = stored_screen(&root, &session);
     assert_eq!(screen.viewport.columns.len(), 1);
@@ -240,8 +235,7 @@ fn a_column_of_rows_left_alone_keeps_its_id_and_fills_the_width() {
     mux.with_state(|state| assert_eq!(state.workspaces[0].screens[0].layout_columns.len(), 2));
     assert_eq!(first_column(&mux), (restore_split_id(3), 1.0));
     drop(created);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let screen = stored_screen(&root, &session);
     assert_eq!(screen.viewport.columns[0].id, restore_split_id(3));
@@ -266,8 +260,7 @@ fn the_first_row_id_is_a_registered_split_identity() {
         state.workspaces[0].screens[0].layout_columns[1].root.first_visible_pane()
     });
     mux.new_row_with_options(pane, 500, Default::default(), Some((38, 10)), None).unwrap();
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let screen = stored_screen(&root, &session);
     let rows = screen.viewport.columns[1].rows.clone();
     assert_eq!(rows.len(), 2);
@@ -343,7 +336,6 @@ fn open_registers_side_table_ids_without_an_identity() {
     assert_eq!(identity(&root, &session, &restore_split_id(9)), Some(("split".into(), false)));
     let mux = open_restart_mux(&root, &session);
     assert_eq!(first_column_rows(&mux).len(), 2, "the repaired rows still load");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }

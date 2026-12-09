@@ -2,6 +2,7 @@ import CmuxAgentBrands
 import CmuxNextDesign
 import SwiftUI
 import CmuxNextHistory
+import CmuxNextCompat
 
 /// One session of the vault list: the agent's mark, title, folder and last activity.
 struct VaultRowView: View {
@@ -11,6 +12,7 @@ struct VaultRowView: View {
     let actions: VaultRowActions
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         HStack(spacing: Metrics.panelInset) {
             AgentBrandMark(agent: row.session.provider, size: Metrics.iconSize)
                 .foregroundStyle(colors.secondary)
@@ -36,7 +38,8 @@ struct VaultRowView: View {
         .onTapGesture(count: 2) { actions.perform("vaultOpenSession", row.id) }
         .onTapGesture { actions.select(row.id) }
         .contextMenu { menu }
-        .themedHelp(row.session.cwd ?? row.title)
+        // No tooltip on a row that shows its title (a1315's cuts 2 and 3); VoiceOver hears where it runs.
+        .accessibilityHint(Text(verbatim: row.session.cwd ?? ""))
     }
 
     @ViewBuilder private var menu: some View {

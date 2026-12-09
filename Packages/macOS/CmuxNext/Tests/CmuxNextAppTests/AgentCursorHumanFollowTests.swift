@@ -56,7 +56,7 @@ struct AgentCursorHumanFollowTests {
         model.render(move(0, x: 100, y: 100, tMs: 0))
         model.render(move(1, x: 500, y: 300, tMs: 2_000))
         let glide = try #require(plans(host.commands).last)
-        #expect(glide.arrivedTick > 0 && glide.samples.count > glide.arrivedTick, "the glide keeps its settle")
+        #expect(glide.samples.count > 1 && glide.arrivedTick == glide.samples.count, "a full Computer Use glide (critically damped, it settles on its last sample)")
     }
 
     @Test func reduceMotionSnapsEveryPlacement() {

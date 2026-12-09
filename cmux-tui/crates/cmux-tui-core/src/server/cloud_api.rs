@@ -13,12 +13,13 @@
 //! A read answers the call's body; a mutation answers it as a mutation result (revision `0`,
 //! never replayed: the daemon keeps no ledger of Cloud calls, and a call that must not run twice
 //! carries its own idempotency key in `args`, as `cloud.runs.create` does). `cloud.runs.*` are the
-//! daemon's own sandboxed Runs (`cloud_runs.rs`): a Cloud chat on a machine made for the task, no
-//! classic call, but for an incognito send's, which classic Cloud runs with no chat in the app
-//! (`cmux_cloud_api::classic_runs`). A refusal
+//! daemon's own sandboxed Runs (`cloud_runs.rs`): a Cloud chat on a machine made for the task,
+//! never a classic call (an incognito send's create is refused: `run_incognito_unavailable`). A refusal
 //! is `operation.failed` with `reason` the failure's kind (`timed_out`, `transport`, `no_backend`,
 //! `http`, `plan_required`, `decoding`) and `extra.failure` the library's failure object; neither
-//! credential is ever in it. Each call runs on a worker thread (32 at most).
+//! credential is ever in it. Calls run as async tasks on a shared multi-thread Tokio runtime
+//! (synchronous `cloud.runs.*` calls run on its blocking pool), so long-polling waits never
+//! starve short RPCs or spawn an OS thread per call.
 
 use super::{MessageWriter, Mux, ResourceOperation, send_resource_response};
 use crate::resource_router::ParsedResourceRequest;
@@ -49,6 +50,7 @@ pub(super) const fn handles(operation: ResourceOperation) -> bool {
             | Op::CloudVmProvisionApi
             | Op::CloudVmPublicationApiKeys
             | Op::CloudVmRevokePublicationApiKey
+            | Op::CloudVmAgentKeyCreate
             | Op::CloudRunsCreate
             | Op::CloudRunsStart
             | Op::CloudRunsWait
@@ -65,15 +67,28 @@ pub(super) const fn handles(operation: ResourceOperation) -> bool {
             | Op::CloudOwnerGithubApp
             | Op::CloudOwnerGithubRepos
             | Op::CloudOwnerGithubConnect
+            | Op::CloudOwnerOp
+            | Op::CloudOwnerGithubComplete
+            | Op::CloudOwnerGithubList
+            | Op::CloudOwnerGithubCloneToken
+            | Op::CloudOwnerSlack
+            | Op::CloudOwnerSlackAwake
+            | Op::CloudOwnerAccount
             | Op::CloudOwnerTurnCheckpoint
             | Op::CloudOwnerTurnRewind
             | Op::CloudOwnerTurns
             | Op::CloudPreviewsRefresh
             | Op::CloudPreviewsCreateLink
             | Op::CloudPreviewsRevokeLink
+            | Op::CloudArtifactsRead
             | Op::CloudMachineIo
             | Op::CloudMachineChatAccess
             | Op::CloudMachineShareChat
+            | Op::CloudMachineChatSecrets
+            | Op::CloudMachineChiefStart
+            | Op::CloudMachineChiefResize
+            | Op::CloudMachineSetupDesktop
+            | Op::CloudMachineFork
     )
 }
 pub(super) fn handle(
@@ -88,9 +103,20 @@ pub(super) fn handle(
     {
         return send_resource_response(writer, id, operation, Err(error));
     }
+    if operation == Op::CloudMachineChiefStart && !crate::chief_policy::multiple_chiefs_enabled() {
+        return send_resource_response(
+            writer,
+            id,
+            operation,
+            Err(crate::chief_policy::disabled_error(operation)),
+        );
+    }
     #[cfg(unix)]
     {
-        calls::start(mux, request, writer)
+        // Only the verified app's own read may change the team layer: the `api` URL is the
+        // caller's, so an agent or another local client could otherwise answer it.
+        let app = super::apps::user_origin_allowed(mux, client);
+        calls::start(mux, request, writer, app)
     }
     #[cfg(not(unix))]
     {
@@ -104,6 +130,66 @@ pub(super) fn handle(
     }
 }
 
+/// A `team.device.policy` read the verified app made through `cloud.owner.op` (the install
+/// principal's `POST /v1/read`) becomes the settings owner's team layer (RFD 0211): the owner
+/// enforces it in every effective read and saves it for the next start. An unmanaged answer
+/// clears it; any other call, and a refused read, changes nothing. True when the layer was set.
+#[cfg(unix)]
+pub(super) fn learn_team_policy(
+    mux: &Arc<Mux>,
+    args: &serde_json::Map<String, serde_json::Value>,
+    answer: &serde_json::Value,
+) -> bool {
+    let schema = cmux_config::Schema::embedded();
+    let Some(layer) = cmux_config::TeamPolicyLayer::from_owner_op(args, answer, schema) else {
+        return false;
+    };
+    match mux.settings_apply(cmux_config::Op::TeamPolicySet { layer }) {
+        Ok(_) => true,
+        Err(refusal) => {
+            eprintln!("cmux-tui: team policy not applied: {refusal:?}");
+            false
+        }
+    }
+}
+
+/// How often the daemon reads the team policy again, at most (RFD 0211).
+#[cfg(unix)]
+pub(super) const TEAM_POLICY_EVERY_SECS: u64 = 15 * 60;
+/// When the daemon last read it (Unix seconds; 0: not yet since this daemon started).
+#[cfg(unix)]
+static TEAM_POLICY_READ_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Claims this read when the last one is `TEAM_POLICY_EVERY_SECS` old (or none ran yet).
+#[cfg(unix)]
+pub(super) fn team_policy_due(clock: &std::sync::atomic::AtomicU64, now: u64) -> bool {
+    use std::sync::atomic::Ordering;
+    clock
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |last| {
+            (last == 0 || now.saturating_sub(last) >= TEAM_POLICY_EVERY_SECS).then_some(now.max(1))
+        })
+        .is_ok()
+}
+
+/// Whether `token` is an install token (cmux-cloud-api's, which `owner.account` refuses too).
+/// `team.device.policy` answers for the install principal only.
+#[cfg(unix)]
+pub(super) use cmux_cloud_api::is_install_token;
+
+/// The arguments of the daemon's own `owner.op` read of `team.device.policy`.
+#[cfg(unix)]
+pub(super) fn team_policy_read_args(
+    client_version: Option<&serde_json::Value>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut args = serde_json::Map::new();
+    args.insert("route".into(), "read".into());
+    args.insert("body".into(), serde_json::json!({"op": "team.device.policy", "params": {}}));
+    if let Some(version) = client_version {
+        args.insert("client_version".into(), version.clone());
+    }
+    args
+}
+
 #[cfg(unix)]
 mod calls {
     use super::super::{
@@ -113,22 +199,38 @@ mod calls {
     use base64::Engine as _;
     use cmux_cloud_api::{Auth, Failure, Request};
     use serde_json::{Map, Value, json};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, OnceLock};
     use zeroize::Zeroizing;
 
-    static WORKERS: AtomicUsize = AtomicUsize::new(0);
-    /// Calls in flight at once (a sandboxed Run holds one for its whole task).
-    const MAX_WORKERS: usize = 32;
+    /// Worker threads for the shared async Cloud API runtime. All async HTTP calls (`owner.op`,
+    /// `handoff_wait`, `machine.io`, ...) multiplex onto these threads without an OS thread or
+    /// concurrency cap per call; synchronous `runs.*` calls run via `spawn_blocking`.
+    const RUNTIME_THREADS: usize = 4;
+    static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
     /// The largest answer a call sends: what a `cmux.protocol/2` client reads (16 MiB), less
     /// room for the envelope.
     const MAX_REPLY_BYTES: usize = 16_711_680;
 
-    /// Parses `request` and runs it on a worker thread, which sends the response.
+    fn runtime() -> Result<&'static tokio::runtime::Runtime, &'static str> {
+        RUNTIME
+            .get_or_init(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(RUNTIME_THREADS)
+                    .thread_name("cloud-api")
+                    .enable_all()
+                    .build()
+                    .map_err(|error| error.to_string())
+            })
+            .as_ref()
+            .map_err(String::as_str)
+    }
+
+    /// Parses `request` and runs it as an async task on the shared Cloud API runtime.
     pub(super) fn start(
         mux: &Arc<Mux>,
         request: ParsedResourceRequest,
         writer: &MessageWriter,
+        app: bool,
     ) -> bool {
         let id = request.envelope.id.clone();
         let operation = request.envelope.operation;
@@ -136,44 +238,55 @@ mod calls {
             Ok(parsed) => parsed,
             Err(error) => return send_resource_response(writer, id, operation, Err(error)),
         };
-        if WORKERS
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                (n < MAX_WORKERS).then(|| n.saturating_add(1))
-            })
-            .is_err()
-        {
-            let error = ResourceError::operation_failed(
-                operation.wire_name(),
-                "busy",
-                json!({"limit": MAX_WORKERS}),
-            );
-            return send_resource_response(writer, id, operation, Err(error));
-        }
-        let worker_mux = Arc::clone(mux);
-        let worker_writer = writer.clone();
-        let worker_id = id.clone();
-        let spawned = std::thread::Builder::new().name("cloud-api".into()).spawn(move || {
-            struct Done;
-            impl Drop for Done {
-                fn drop(&mut self) {
-                    WORKERS.fetch_sub(1, Ordering::AcqRel);
-                }
-            }
-            let _done = Done;
-            let result = answer(&worker_mux, operation, &call, key);
-            send_resource_response(&worker_writer, worker_id, operation, result);
-        });
-        match spawned {
-            Ok(_) => true,
-            Err(_) => {
-                WORKERS.fetch_sub(1, Ordering::AcqRel);
+        let rt = match runtime() {
+            Ok(rt) => rt,
+            Err(message) => {
                 let error = ResourceError::operation_failed(
                     operation.wire_name(),
-                    "busy",
-                    json!({"limit": MAX_WORKERS}),
+                    "transport",
+                    json!({"message": message}),
                 );
-                send_resource_response(writer, id, operation, Err(error))
+                return send_resource_response(writer, id, operation, Err(error));
             }
+        };
+        let worker_mux = Arc::clone(mux);
+        let worker_writer = writer.clone();
+        let worker_id = id;
+        rt.spawn(async move {
+            let result = answer(&worker_mux, operation, &call, key).await;
+            let learned = app && call.call == "owner.op" && {
+                // The reply as the call answered it (a mutation's wraps it in `value`).
+                let body = result.as_ref().ok().map(|reply| {
+                    reply.get("value").filter(|_| operation.is_mutation()).unwrap_or(reply)
+                });
+                body.is_some_and(|body| super::learn_team_policy(&worker_mux, &call.args, body))
+            };
+            send_resource_response(&worker_writer, worker_id, operation, result);
+            if app && !learned {
+                read_team_policy(&worker_mux, &call).await;
+            }
+        });
+        true
+    }
+
+    /// RFD 0211: the app signs in and its feed calls `owner.op` with this Mac's install token; at
+    /// most every `TEAM_POLICY_EVERY_SECS`, the daemon reads `team.device.policy` with that same
+    /// request's credential (kept for no longer than this read) and applies the answer, so a
+    /// policy the team changes reaches the settings owner without the app asking.
+    async fn read_team_policy(mux: &Arc<Mux>, call: &Request) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        if call.call != "owner.op"
+            || !super::is_install_token(&call.credential)
+            || !super::team_policy_due(&super::TEAM_POLICY_READ_AT, now)
+        {
+            return;
+        }
+        let mut read = call.clone();
+        read.args = super::team_policy_read_args(call.args.get("client_version"));
+        if let Ok(answer) = cmux_cloud_api::perform(&read, Zeroizing::new(Vec::new())).await {
+            super::learn_team_policy(mux, &read.args, &answer);
         }
     }
 
@@ -230,35 +343,18 @@ mod calls {
         Ok((request, key))
     }
 
-    /// Runs one call on this thread: its result, or its refusal scrubbed of both credentials.
-    fn answer(
-        mux: &Mux,
+    /// Runs one call asynchronously: its result, or its refusal scrubbed of both credentials.
+    async fn answer(
+        mux: &Arc<Mux>,
         operation: ResourceOperation,
         request: &Request,
         key: Zeroizing<Vec<u8>>,
     ) -> Result<Value, ResourceError> {
-        let result =
-            if cmux_cloud_api::classic_runs::is_incognito_create(&request.call, &request.args) {
-                // An incognito send's Run: classic Cloud runs it with no chat in the app, so its prompt
-                // and reply never show outside the incognito window (classic_runs.rs). Never the daemon's.
-                // It goes only while the app is still on the account the send was made under.
-                super::super::cloud_runs::engine(mux)
-                    .check_account(&request.args)
-                    .and_then(|_| block_on(cmux_cloud_api::classic_runs::drain(request)))
-            } else if request.call.starts_with("runs.") {
-                // The daemon's own sandboxed Runs (cloud_runs.rs): whose Run it is comes from the app's
-                // signed-in account, never from this call; its credential is not used.
-                match super::super::cloud_runs::engine(mux).perform(&request.call, &request.args) {
-                    // A wait or cancel of a Run the daemon never made: one the app followed from before
-                    // the upgrade, which classic Cloud drains to its end (never a record dropped as gone).
-                    Err(failure) if never_made(&request.call, &failure) => {
-                        block_on(cmux_cloud_api::classic_runs::drain(request))
-                    }
-                    own => own,
-                }
-            } else {
-                block_on(cmux_cloud_api::perform(request, key))
-            };
+        let result = if request.call.starts_with("runs.") {
+            Err(Failure::Transport("cloud.runs.* is retired".to_owned()))
+        } else {
+            cmux_cloud_api::perform(request, key).await
+        };
         let result = result.and_then(|body| {
             let size = serde_json::to_vec(&body).map_or(usize::MAX, |bytes| bytes.len());
             if size <= MAX_REPLY_BYTES {
@@ -278,22 +374,6 @@ mod calls {
             Ok(body) => Ok(body),
             Err(failure) => Err(refusal(operation, request, &failure)),
         }
-    }
-
-    /// `operation.failed` for `failure`, with neither credential in it.
-    /// One library call on a runtime of its own (this is a worker thread).
-    fn block_on(future: impl Future<Output = Result<Value, Failure>>) -> Result<Value, Failure> {
-        match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-            Ok(runtime) => runtime.block_on(future),
-            Err(e) => Err(Failure::Transport(e.to_string())),
-        }
-    }
-
-    /// The daemon's answer to a wait or cancel of a Run it has no record of (`run_not_found`):
-    /// never one it made, so a Run from before the upgrade.
-    pub(super) fn never_made(call: &str, failure: &Failure) -> bool {
-        matches!(call, "runs.wait" | "runs.cancel")
-            && matches!(failure, Failure::Http { status: 404, code: Some(code), .. } if code == "run_not_found")
     }
 
     pub(super) fn refusal(

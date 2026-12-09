@@ -78,6 +78,12 @@ Usage:
 Skip once, with a reason that names the evidence (logged in the push output):
     CMUX_WEB_LINT_SKIP_REASON="webviews check:text-focus is red on base 1a2b3c4" git push
 
+Hosts that lint remotely: CMUX_WEB_LINT_REMOTE=1 leaves the hook's web lint to CI, which runs this same file
+remotely (the pull request's `web lint (fast)` job, feat-cmux-next's web lint); the hook runs nothing, not even a
+lint tree. The lint never refuses a push, so on a loaded laptop it was minutes of CPU for a note: 2026-12-02 agents' pushes
+ran it about 5 minutes each at load 100+, and agents skipped it with CMUX_WEB_LINT_SKIP_REASON or --no-verify.
+A host whose agents build remotely sets it in their shells. CMUX_WEB_LINT_STRICT=1 still lints here.
+
 Hosts that run no heavy checks: a shared agent host or a laptop sets CMUX_LOCAL_HEAVY_CHECKS=0.
 There the hook installs nothing, builds nothing, compares nothing against a base, and runs only
 an allowlist: `vp fmt --check` exactly (LIGHT_COMMANDS), source-check scripts run as
@@ -89,6 +95,13 @@ and a package with no node_modules. CI's `web lint` job and the PR's fast gates 
 `cmux-ci test` on a build box. Elsewhere, every command this script spawns (installs, builds,
 checks) goes through spawn(), which outside CI runs it under `nice` with capped Go threads, Go
 heap and Node heap, and the checks run at most one per core (run_checks).
+
+In the hook (--pre-push) it installs and downloads nothing: an area with no node_modules in the tree it would lint is
+left to CI, named (without_missing_modules()), and a commit whose full lint tree would first fetch files a partial
+clone lacks is not linted there (missing_objects()). The hook runs it under a wall-clock limit
+(CMUX_WEB_LINT_TIMEOUT_SECONDS, 60 s) and lets the push go on past the limit or on a finding, unless
+CMUX_WEB_LINT_STRICT=1; by hand, a finding fails. On a loaded 2-core VM a full lint tree of a blobless clone plus a
+`bun install` of web/ held pushes 19-54 minutes (cmuxterm-hq#16030).
 """
 from __future__ import annotations
 
@@ -96,6 +109,7 @@ import argparse
 import ast
 import concurrent.futures
 import contextlib
+import fcntl
 import fnmatch
 import hashlib
 import json
@@ -105,6 +119,7 @@ import re
 import unicodedata
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -119,6 +134,14 @@ FIX_COMMAND = "scripts/web-lint.sh --fix"
 MIN_SKIP_REASON = 20
 # "0" (or false/no/off/skip): this host runs no heavy check. Set by the host, e.g. from a fleet registry.
 LOCAL_HEAVY_ENV = "CMUX_LOCAL_HEAVY_CHECKS"
+# Leo, 2026-11-22, on a type check that went red in CI: "should've been caught and fixed faster". A host that runs no
+# heavy check by policy (66 of 68 lane hosts, so every lane VM pushed with no type check and no Oxlint) may still run
+# them when it says how much free memory that takes (GiB) and has it now: the type check and type-aware lint peak
+# at about 5 and 9 GB, with GOMEMLIMIT and the Node heap capped below. One such push at a time per host
+# (HEAVY_LOCK): a second push while one runs stays light rather than doubling the peak. Unset: light, as before.
+LOCAL_HEAVY_FREE_ENV = "CMUX_LOCAL_HEAVY_WHEN_FREE_GB"
+HEAVY_LOCK = "cmux-web-lint-heavy.lock"
+_heavy_lock = None
 # --timings: each setup step and check says on stderr when it starts and how long it took, as it happens, so a run
 # stopped by its job's timeout names the step it stalled in (a `bun install` that never returns printed nothing).
 PHASES = False
@@ -139,6 +162,8 @@ MAX_SCRIPT_DEPTH = 8
 HEAVY_NICE = 10
 HEAVY_GOMEMLIMIT = "6GiB"
 HEAVY_NODE_HEAP_MB = 4096
+# One type-aware check's peak (the type-aware lint, above): heavy_slots() starts one per this much free memory.
+HEAVY_PEAK_GIB = 9.0
 # The type-aware tools: `vp lint` and `vp check` (tsgolint, #27177). Started together with the other vp checks on a
 # 4 vCPU CI runner, the web lint took 185 to 698 s over four fast-gates dispatches and once outgrew the job's 15 min;
 # with them sharing heavy_slots() it took 99.9 and 135.8 s (#39782). The runner was not short of memory or CPU then
@@ -234,6 +259,7 @@ class Result:
     returncode: int
     output: str
     seconds: float
+    infra: bool = False  # killed twice (tool_crashed()): an infra error, not a finding
 
 
 @dataclass
@@ -251,14 +277,32 @@ class Plan:
     trusted: Path | None = None  # the reviewed copy trusted_pieces run from
 
 
-def git(repo: Path, *args: str, check: bool = True) -> str:
-    result = subprocess.run(["git", "-C", str(repo), *args], text=True, capture_output=True)
+def git(repo: Path, *args: str, check: bool = True, lazy: bool = True) -> str:
+    """LAZY=False for a read of refs and commits only: see no_lazy_fetch()."""
+    result = subprocess.run(["git", "-C", str(repo), *args], text=True, capture_output=True,
+                            env=None if lazy else no_lazy_fetch())
+    if check and result.returncode in (-9, -15, 137, 143):
+        # The host killed git (a lane VM's memory cap, `git worktree add` of a 49,000-file lint tree): no verdict.
+        # Exit 137 so the fast gates runner names it a kill, never a finding (2026-12-01: web lint "failed (exit 1)"
+        # 17 s in, right after this worktree add, on a push whose every other red was a kill).
+        print(f"::error title=web lint (infra)::web-lint: git {' '.join(args)[:160]} was killed "
+              f"(exit {result.returncode}): an infra error, likely out of memory, not a finding of this change; free "
+              "memory or rerun the gate", flush=True)
+        raise SystemExit(137)
     if check and result.returncode != 0:
         raise SystemExit(f"web-lint: git {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout
 
 
 PUSH_RANGE = "push_range.py"
+
+# trust_base() reads the reviewed branches' refs on every push. In a worktree of a blobless mirror a ref whose commit
+# the mirror lacks made `rev-parse ref^{commit}` lazy-fetch that commit's whole history, and pushes sat in this hook
+# 526 to 1436 s with no violation named (hq handbook blobless-mirror-hangs-in-a-lazy-fetch-of-history, 2026-11-18).
+# Its ref and commit reads run with lazy fetch off, so such a ref reads as absent (a full clone ignores the
+# variable). Reads that may need file contents keep lazy fetch.
+def no_lazy_fetch() -> dict[str, str]:
+    return {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
 
 
 def load_push_range(trusted_scripts: Path | None):
@@ -283,6 +327,55 @@ def load_push_range(trusted_scripts: Path | None):
     finally:
         sys.dont_write_bytecode = writes
     return module
+
+
+# A run by hand in a shallow clone (cmux-ci's fast-checks checkout of a snapshot, depth 2) deepens it this far, one step
+# at a time, until HEAD meets the shared base; each step is one fetch on this limit.
+DEEPEN_STEPS = (200, 2000)
+DEEPEN_FETCH_SECONDS = 120
+
+
+def is_shallow(repo: Path) -> bool:
+    return git(repo, "rev-parse", "--is-shallow-repository", check=False).strip() == "true"
+
+
+def deepen_to_base(repo: Path, push_range, remote: str, head: str) -> list[str]:
+    """In a shallow clone, fetch the shared base (origin/feat-cmux-next) and HEAD's history together, deeper each step
+    (DEEPEN_STEPS), until HEAD meets the base. Only ever run in a clone that is already shallow, so it never cuts a full
+    clone's history (tests/test_ci_no_shallow_dev_fetch.py). Returns why each fetch failed, empty when one worked."""
+    tip = git(repo, "rev-parse", "--verify", "--quiet", f"{head}^{{commit}}", check=False).strip()
+    upstream = push_range.UPSTREAM  # refs/remotes/origin/feat-cmux-next
+    branch = upstream.split("/", 3)[-1]
+    env = push_range._no_prompt_env(repo) if hasattr(push_range, "_no_prompt_env") else {**os.environ,
+                                                                                        "GIT_TERMINAL_PROMPT": "0"}
+    failures = []
+    for depth in DEEPEN_STEPS:
+        if not is_shallow(repo):  # depth flags only in a shallow clone (see above)
+            break
+        argv = ["git", "-C", str(repo), "-c", "credential.interactive=false", "fetch", "--quiet", "--no-tags",
+                f"--depth={depth}", remote, f"+refs/heads/{branch}:{upstream}", *([tip] if tip else [])]
+        try:
+            done = subprocess.run(argv, text=True, capture_output=True, env=env, stdin=subprocess.DEVNULL,
+                                  timeout=DEEPEN_FETCH_SECONDS)
+            why = "" if done.returncode == 0 else ((done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[-1])
+        except subprocess.TimeoutExpired:
+            why = f"no answer in {DEEPEN_FETCH_SECONDS}s"
+        except OSError as error:
+            why = str(error)
+        if why:
+            failures.append(f"depth {depth}: {why}")
+            break  # a remote that refused once refuses deeper too
+        failures = []
+        if tip and git(repo, "merge-base", tip, upstream, check=False).strip():
+            break
+    return failures
+
+
+def shallow_fallback(repo: Path, head: str) -> tuple[str | None, int]:
+    """The oldest first-parent commit this shallow clone has below HEAD, and how many commits down it is; None when
+    HEAD is all the clone has."""
+    chain = git(repo, "rev-list", "--first-parent", head, check=False).split()
+    return (chain[-1], len(chain) - 1) if len(chain) > 1 else (None, 0)
 
 
 def own_files(repo: Path, own, head: str | None) -> list[str]:
@@ -447,12 +540,12 @@ def trust_base(repo: Path, head: str) -> str | None:
         for remote in reviewed_remotes(repo):
             ref = f"refs/remotes/{remote}/{branch}"
             if subprocess.run(["git", "-C", str(repo), "rev-parse", "-q", "--verify", f"{ref}^{{commit}}"],
-                              capture_output=True).returncode != 0:
+                              capture_output=True, env=no_lazy_fetch()).returncode != 0:
                 continue
-            base = git(repo, "merge-base", head, ref, check=False).strip()
+            base = git(repo, "merge-base", head, ref, check=False, lazy=False).strip()
             if not base:
                 continue
-            distance = len(git(repo, "rev-list", f"--max-count={FAR}", f"{base}..{head}").split())
+            distance = len(git(repo, "rev-list", f"--max-count={FAR}", f"{base}..{head}", lazy=False).split())
             if distance < FAR:
                 return base
             found.append((distance, base))
@@ -1158,12 +1251,225 @@ def light_pieces(repo: Path, package: ScriptPackage, script: str, mode: str, rea
     return light
 
 
-def local_heavy_checks() -> bool:
-    """False when the host said it runs no heavy piece (CMUX_LOCAL_HEAVY_CHECKS=0). CI always runs every piece:
-    a runner that inherits the host setting still runs the full type-aware check."""
+def local_heavy_checks(mode: str = "web lint") -> bool:
+    """False when the host said it runs no heavy piece (CMUX_LOCAL_HEAVY_CHECKS=0), unless it also set
+    CMUX_LOCAL_HEAVY_WHEN_FREE_GB and free_memory_heavy() lets it. CI always runs every piece: a runner that inherits
+    the host setting still runs the full type-aware check."""
     if in_ci():
         return True
-    return os.environ.get(LOCAL_HEAVY_ENV, "").strip().lower() not in ("0", "false", "no", "off", "skip")
+    if os.environ.get(LOCAL_HEAVY_ENV, "").strip().lower() not in ("0", "false", "no", "off", "skip"):
+        return True
+    return free_memory_heavy(mode)
+
+
+def cgroup_headroom_gib(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgroup") -> float | None:
+    """The least memory.max - memory.current over this process's cgroup v2 and its parents, in GiB; None when no
+    level sets a limit (or there is no cgroup v2). An acpmux session runs in a slice capped at 16 GiB on a 64 GiB
+    lane VM: MemAvailable said 56 GiB while the slice's OOM killer stopped tsgolint at 5.6 GiB (2026-11-28,
+    receipt 2fbf846289c: web lint red twice on a push with no web file)."""
+    try:
+        line = next((ln for ln in Path(proc_cgroup).read_text().splitlines() if ln.startswith("0::")), None)
+    except OSError:
+        return None
+    if line is None:
+        return None
+    best = None
+    top = Path(root)
+    level = top / line[3:].strip().lstrip("/")
+    while True:
+        try:
+            limit = (level / "memory.max").read_text().strip()
+            if limit != "max":
+                room = (int(limit) - int((level / "memory.current").read_text().strip())) / (1024 ** 3)
+                best = room if best is None else min(best, room)
+        except (OSError, ValueError):
+            pass
+        if level == top or top not in level.parents:
+            break
+        level = level.parent
+    return None if best is None else max(0.0, best)
+
+
+def available_gib(meminfo: str = "/proc/meminfo", cgroup: bool = True) -> float | None:
+    """MemAvailable in GiB, or the cgroup's headroom when that is less (cgroup_headroom_gib()); None where neither
+    can be read (macOS, no /proc)."""
+    free = None
+    try:
+        with open(meminfo) as handle:
+            for line in handle:
+                if line.startswith("MemAvailable:"):
+                    free = int(line.split()[1]) / (1024 * 1024)
+                    break
+    except (OSError, ValueError, IndexError):
+        free = None
+    room = cgroup_headroom_gib() if cgroup else None
+    if room is None:
+        return free
+    return room if free is None else min(free, room)
+
+
+def memory_caps(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgroup") -> list[tuple[str, int]]:
+    """Every cgroup v2 level over this process's cgroup and its parents that sets memory.max, outermost first, with
+    that limit in bytes: each is a kill domain every process under it shares. An acpmux background task has two, its
+    own scope (2.7 GiB) inside the session's tasks slice (7.3 GiB, 2026-11-30), so two tasks share the outer one."""
+    try:
+        line = next((ln for ln in Path(proc_cgroup).read_text().splitlines() if ln.startswith("0::")), None)
+    except OSError:
+        return []
+    if line is None:
+        return []
+    caps = []
+    top = Path(root)
+    level = top / line[3:].strip().lstrip("/")
+    while True:
+        try:
+            limit = (level / "memory.max").read_text().strip()
+            if limit != "max":
+                caps.append((str(level.relative_to(top)), int(limit)))
+        except (OSError, ValueError):
+            pass
+        if level == top or top not in level.parents:
+            break
+        level = level.parent
+    return caps[::-1]
+
+
+def memory_cap(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgroup") -> tuple[str, int] | None:
+    """The memory_caps() level with the least limit, or None when no level sets one."""
+    caps = memory_caps(proc_cgroup, root)
+    return min(caps, key=lambda cap: cap[1]) if caps else None
+
+
+# The fast gates run their lanes side by side (cmux_next_fast_gates.py's run_gate_batch): web lint and the webviews
+# checks each sized their weighty checks alone, from the headroom each saw when it started, so in a 7.3 GiB acpmux
+# tasks slice web lint's tsgolint (6.2 GB) ran beside the webviews type check's tsgolint and the bundle matrix's
+# esbuild, and the slice's OOM killer stopped them, on the merge and again on the base (2026-11-30, #68407's push:
+# 7 tsgolint, 2 esbuild kills in 20 min). Two caps that each fit sum past the one they share (hq handbook
+# an-agent-shares-its-memory-cap-with-what-it-starts). Every weighty check under one cgroup limit, from any gate
+# process, now takes one of each limit's pool_slots() first: flock'd files keyed by the limiting cgroup, released by
+# the kernel when the holder exits however it exits.
+HEAVY_POOL_DIR_ENV = "CMUX_HEAVY_POOL_DIR"
+
+
+def pool_slots(limit_bytes: int) -> int:
+    """How many weighty checks run at once under a cgroup limit of LIMIT_BYTES, across every process: one per
+    HEAVY_PEAK_GIB of the limit and one per two cores, at least one."""
+    return max(1, min(usable_cores() // 2, int(limit_bytes / 1024 ** 3 // HEAVY_PEAK_GIB)))
+
+
+@contextlib.contextmanager
+def heavy_pool_slot(what: str = "", cap: tuple[str, int] | None | bool = True, poll: float = 0.5):
+    """Hold one slot (pool_slots()) of every cgroup limit over this process (memory_caps(), outermost first, so two
+    holders never wait on each other in opposite orders) for the with-block; CAP names one limit instead, None none.
+    With no limit there is no pool and it holds nothing."""
+    caps = memory_caps() if cap is True else [cap] if cap else []
+    with contextlib.ExitStack() as stack:
+        for one in caps:
+            stack.enter_context(one_pool_slot(what, one, poll))
+        yield
+
+
+@contextlib.contextmanager
+def one_pool_slot(what: str, cap: tuple[str, int], poll: float):
+    """One of CAP's pool_slots(): flock'd files keyed by the cgroup, released by the kernel when the holder exits
+    however it exits. Says once when it waits."""
+    where, limit = cap
+    slots = pool_slots(limit)
+    directory = (Path(os.environ.get(HEAVY_POOL_DIR_ENV) or tempfile.gettempdir())
+                 / f"cmux-heavy-pool-{os.getuid()}" / hashlib.sha1(where.encode()).hexdigest()[:16])
+    directory.mkdir(parents=True, exist_ok=True)
+    said = False
+    while True:
+        for slot in range(slots):
+            handle = open(directory / f"slot-{slot}", "a")
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                handle.close()
+                continue
+            try:
+                yield
+            finally:
+                handle.close()
+            return
+        if not said:
+            print(f"heavy pool: {what or 'a weighty check'} waits for one of {slots} slot(s) of {where}'s "
+                  f"{limit / 1024 ** 3:.1f} GiB limit (another gate's check holds it)", file=sys.stderr, flush=True)
+            said = True
+        time.sleep(poll)
+
+
+# A tool that died of a signal (the cgroup's OOM killer, a timeout) prints no finding, only how it died, and that text
+# differs between two runs (paths, pids, which worker died), so the base comparison charged it as "1 finding(s) this
+# change adds" (#68407's push, 2026-11-30: `Error running tsgolint: "exit status: exit status: 1"`, `signal:
+# 'SIGKILL'`, esbuild's `The service was stopped: EPIPE`). Such a red runs again alone once; a second crash is an
+# infra error, named as one, never this change's finding.
+TOOL_CRASH = re.compile(
+    r"Linting could not start|signal: '?SIGKILL'?|^Killed\b|The service was stopped: EPIPE"
+    r"|exit status: signal: killed|JavaScript heap out of memory|fatal error: runtime: out of memory",
+    re.MULTILINE)
+
+
+def tool_crashed(output: str) -> bool:
+    return bool(TOOL_CRASH.search(output or ""))
+
+
+def oom_kills(vmstat: str = "/proc/vmstat") -> int | None:
+    """The kernel's OOM kill count (memory cgroup kills included), or None where it can't be read."""
+    try:
+        with open(vmstat) as handle:
+            for line in handle:
+                if line.startswith("oom_kill "):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+OOM_KILLS_AT_START = oom_kills()
+
+
+def crash_note(what: str) -> str:
+    """One line: WHAT was killed twice, how many OOM kills the kernel counted since this process started, and the
+    cgroup limit it ran under: an infra error, not a finding of the change."""
+    now = oom_kills()
+    kills = (f"{now - OOM_KILLS_AT_START} OOM kill(s) on this host since the gate started"
+             if now is not None and OOM_KILLS_AT_START is not None else "OOM kills unknown")
+    cap = memory_cap()
+    limit = f"cgroup {cap[0]} capped at {cap[1] / 1024 ** 3:.1f} GiB" if cap else "no cgroup memory limit"
+    return (f"{what} was killed twice, alone the second time ({kills}; {limit}): an infra error, likely out of "
+            "memory, not a finding of this change; free memory or rerun the gate")
+
+
+def free_memory_heavy(mode: str, meminfo: str = "/proc/meminfo") -> bool:
+    """True when CMUX_LOCAL_HEAVY_WHEN_FREE_GB names a floor this host's free memory meets and no other push on the
+    host holds HEAVY_LOCK; this process then holds it until it exits. Says which way it went, either way."""
+    global _heavy_lock
+    raw = os.environ.get(LOCAL_HEAVY_FREE_ENV, "").strip()
+    if not raw:
+        return False
+    try:
+        floor = float(raw)
+    except ValueError:
+        print(f"{mode}: {LOCAL_HEAVY_FREE_ENV}={raw!r} is not a number of GiB; type check left to CI.", file=sys.stderr)
+        return False
+    free = available_gib(meminfo)
+    if free is None or free < floor:
+        shown = "unknown" if free is None else f"{free:.1f} GiB"
+        print(f"{mode}: free memory {shown} is under {floor:g} GiB; the type check and Oxlint are left to CI.",
+              file=sys.stderr)
+        return False
+    path = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / HEAVY_LOCK
+    try:
+        handle = open(path, "a")
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print(f"{mode}: another push on this host is running the type check; this one leaves it to CI.",
+              file=sys.stderr)
+        return False
+    _heavy_lock = handle
+    print(f"{mode}: {free:.1f} GiB free (floor {floor:g}): running the type check and Oxlint here.", file=sys.stderr)
+    return True
 
 
 def in_ci() -> bool:
@@ -1516,6 +1822,26 @@ def check_jobs(repo: Path, plan: Plan, script: str, fix: bool, cache: bool, heav
     return jobs
 
 
+def without_missing_modules(plan: Plan, has_modules, mode: str) -> Plan:
+    """PLAN for the pre-push hook on a host that runs heavy checks: an area with no node_modules in the tree is left to
+    CI, named, never installed there. A `bun install` of web/ into a fresh lint tree on a loaded 2-core VM, beside a
+    full lint tree, held pushes 19-54 minutes (cmuxterm-hq#16030); a hook installs nothing it has not got."""
+    kept = Plan(untrusted=plan.untrusted, script_pieces=plan.script_pieces, trusted_pieces=plan.trusted_pieces,
+                trusted_skipped=plan.trusted_skipped, trusted=plan.trusted)
+    ci = "CI's `web lint` job checks it (the hook installs nothing; `scripts/web-lint.sh` by hand does)"
+    for package in plan.script_packages:
+        if has_modules(package.directory):
+            kept.script_packages.append(package)
+        else:
+            print(f"{mode}: {package.directory}: not linted here, it has no node_modules; {ci}.", file=sys.stderr)
+    for directory, files in plan.eslint_files.items():
+        if has_modules(directory):
+            kept.eslint_files[directory] = files
+        else:
+            print(f"{mode}: {directory}: not linted here, it has no node_modules; {ci}.", file=sys.stderr)
+    return kept
+
+
 def plan_steps(repo: Path, plan: Plan, fix: bool, cache: bool, heavy: bool, mode: str, read=None,
                state: TreeState | None = None) -> tuple[Plan, list[tuple], list[tuple], list[tuple]]:
     """Everything a run of PLAN does, in order: (the plan it runs, setup steps, fix jobs, check jobs). With heavy
@@ -1596,11 +1922,18 @@ def weighty(piece: str, scripts: dict, seen: tuple[str, ...] = ()) -> bool:
     return False
 
 
-def heavy_slots() -> int:
+def heavy_slots(free_gib: float | None = None) -> int:
     """How many WEIGHTY checks (and ESLint runs) run at once, in CI or not: one per two cores this process may use,
-    at least one. nice lowers their priority, not the run queue: on a 2 vCPU lane VM with no bound the hook ran about
-    8 checks at once for 141 s at load 17.8 (2026-11-15). A busy machine makes the hook slower, never makes it fail."""
-    return max(1, usable_cores() // 2)
+    and one per HEAVY_PEAK_GIB of free memory (available_gib(), which a cgroup limit lowers), at least one. nice
+    lowers their priority, not the run queue: on a 2 vCPU lane VM with no bound the hook ran about 8 checks at once
+    for 141 s at load 17.8 (2026-11-15). On a 32 vCPU lane VM in a 16 GiB session slice the core bound alone let 16
+    type-aware checks start and the OOM killer stopped tsgolint (2026-11-28). A busy machine makes the hook slower,
+    never makes it fail."""
+    slots = max(1, usable_cores() // 2)
+    free = available_gib() if free_gib is None else free_gib
+    if free is not None:
+        slots = min(slots, max(1, int(free // HEAVY_PEAK_GIB)))
+    return slots
 
 
 def check_slots() -> int:
@@ -1623,7 +1956,8 @@ def run_checks(repo: Path, plan: Plan, jobs: list[tuple]) -> list[Result]:
         if not weighs[index]:
             with cores:
                 return run(*jobs[index])
-        with gate, cores:
+        # The cross-process pool before a core: a check waiting on another gate's tsgolint holds no core.
+        with gate, heavy_pool_slot(f"{jobs[index][0]}: {jobs[index][1]}"), cores:
             return run(*jobs[index])
 
     order = sorted(range(len(jobs)), key=lambda index: not weighs[index])
@@ -1738,6 +2072,16 @@ def in_place_cache(repo: Path, head: str | None) -> bool:
     return head is None or is_checked_out(repo, head)
 
 
+def missing_objects(repo: Path, sha: str) -> int:
+    """How many objects of commit SHA's tree this clone lacks (a partial, blobless clone fetches them on first read).
+    One `git rev-list --missing=print` over the commit's tree, which fetches nothing: 0.1 s for 59,562 objects."""
+    listed = subprocess.run(["git", "-C", str(repo), "rev-list", "--objects", "--no-walk", "--missing=print", sha],
+                            capture_output=True)
+    if listed.returncode != 0:
+        return 0  # an older git: the lint tree reads as it always did, under the hook's time limit
+    return sum(1 for line in listed.stdout.splitlines() if line.startswith(b"?"))
+
+
 def is_checked_out(repo: Path, sha: str) -> bool:
     """The checkout is exactly `sha`: HEAD is it, nothing is modified or untracked, and no file is left out by a
     sparse checkout (git status is clean in one that lacks most of the commit). A clone with no work tree (a bare
@@ -1765,23 +2109,101 @@ def is_sparse(repo: Path) -> bool:
 
 
 def sparse_refusal(plan: Plan, mode: str) -> str:
-    """What a push from a sparse checkout is told when its checks need the whole commit (tree_of())."""
+    """What a lint of a sparse checkout's own working tree (--fix, or no --head) is told: the checks read the whole
+    repository, which the working tree does not hold. A pushed commit never gets this: tree_of() writes it whole."""
     areas = sorted({package.directory for package in plan.script_packages} | set(plan.eslint_files))
-    return (f"{mode}: refused; nothing was linted. This worktree is a sparse checkout, and the "
+    return (f"{mode}: nothing was linted. This worktree is a sparse checkout, and the "
             f"{', '.join(area + '/' for area in areas)} checks read the whole repository, which it does not hold. "
-            "Run `git sparse-checkout disable` here and push again, or push with "
-            "`scripts/cmux-next/push-from-host.sh <branch>`, which runs this hook on a full clone.")
+            "Lint a commit instead (`scripts/web-lint.sh --head HEAD`), which is written whole from git's objects.")
+
+
+HOLDER_PREFIX = "cmux-web-lint-"
+HOLDER_OWNER = ".owner-pid"
+
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True  # EPERM: another user's live process
+    return True
+
+
+def sweep_orphan_holders(repo: Path, grace_seconds: float = 600.0) -> int:
+    """Remove lint-tree holders (cmux-web-lint-*, ~1.9 GB each) in the temp folder whose owner process is gone: a
+    lint killed by SIGKILL, a timeout or a closed terminal never reached tree_of()'s finally, and acpmux keeps the
+    session TMPDIR they sit in (fs-agent-lane-40, 2026-11-27: +39 GB/day in /tmp/acpmux-*/t). A holder with no owner
+    file is judged by age (GRACE_SECONDS) so one still being made is kept. Returns how many were removed."""
+    root = Path(tempfile.gettempdir())
+    removed = 0
+    try:
+        entries = [p for p in root.iterdir() if p.name.startswith(HOLDER_PREFIX) and p.is_dir() and not p.is_symlink()]
+    except OSError:
+        return 0
+    for holder in entries:
+        try:
+            owner = int((holder / HOLDER_OWNER).read_text().strip())
+            dead = not pid_alive(owner)
+        except (OSError, ValueError):
+            try:
+                dead = time.time() - holder.stat().st_mtime > grace_seconds
+            except OSError:
+                continue
+        if dead:
+            shutil.rmtree(holder, ignore_errors=True)
+            removed += 1
+    if removed and has_work_tree(repo):
+        git(repo, "worktree", "prune", check=False)  # the removed holders' worktree registrations
+    return removed
+
+
+@contextlib.contextmanager
+def terminate_cleanly():
+    """SIGTERM/SIGHUP raise SystemExit while inside, so the `finally` that removes a lint tree runs (Python's default
+    action ends the process with no cleanup). Only from the main thread, and only over the default action."""
+    saved = {}
+    if threading.current_thread() is threading.main_thread():
+        def stop(signum, _frame):
+            raise SystemExit(128 + signum)
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(sig) == signal.SIG_DFL:
+                saved[sig] = signal.SIG_DFL
+                signal.signal(sig, stop)
+    try:
+        yield
+    finally:
+        for sig, handler in saved.items():
+            signal.signal(sig, handler)
+
+
+def make_holder(repo: Path) -> Path:
+    sweep_orphan_holders(repo)
+    holder = Path(tempfile.mkdtemp(prefix=HOLDER_PREFIX))
+    (holder / HOLDER_OWNER).write_text(str(os.getpid()))
+    return holder
 
 
 @contextlib.contextmanager
 def tree_of(repo: Path, sha: str | None, directories: list[str], only: list[str] | None = None):
+    if sha is None or is_checked_out(repo, sha):
+        yield repo
+        return
+    with terminate_cleanly():
+        with tree_of_holder(repo, sha, directories, only) as tree:
+            yield tree
+
+
+@contextlib.contextmanager
+def tree_of_holder(repo: Path, sha: str | None, directories: list[str], only: list[str] | None = None):
     """A directory holding exactly commit `sha` (the checkout when it already is), or the checkout for None.
     Full, not sparse: the webviews checks read the whole repository (check-dialog-key-hints.py ..). Except with
     ONLY (piece_tree_paths(): a plan of lone source-check pieces): then just those files of the commit."""
     if sha is None or is_checked_out(repo, sha):
         yield repo
         return
-    holder = Path(tempfile.mkdtemp(prefix="cmux-web-lint-"))
+    holder = make_holder(repo)
     tree = holder / "tree"
     if only is not None:
         try:
@@ -1792,9 +2214,16 @@ def tree_of(repo: Path, sha: str | None, directories: list[str], only: list[str]
             shutil.rmtree(holder, ignore_errors=True)
         return
     try:
-        # No hooks: a checkout hook must not run for a lint tree.
+        # No hooks: a checkout hook must not run for a lint tree. Not sparse: `git worktree add` from a sparse
+        # worktree copies its sparse-checkout rules into the new one (git 2.36+, extensions.worktreeConfig), and
+        # its checkout leaves out what the cone does (2,651 of cmux's files from a `wt new` worktree, 2026-11-23);
+        # core.sparseCheckout=false on the command line reaches that checkout and wins over the copied config.
         with phase(f"lint tree at {sha[:12]}"):
-            git(repo, "-c", "core.hooksPath=/dev/null", "worktree", "add", "--quiet", "--detach", str(tree), sha)
+            git(repo, "-c", "core.hooksPath=/dev/null", "-c", "core.sparseCheckout=false",
+                "worktree", "add", "--quiet", "--detach", str(tree), sha)
+        if is_sparse(tree):
+            raise SystemExit(f"web-lint: the lint tree of {sha[:12]} leaves files of the commit out (a sparse "
+                             "checkout); nothing was linted. The `web lint` CI job checks this commit.")
         for directory in directories:
             if (tree / directory).is_dir() and shares_deps(repo, sha, directory):
                 if os.path.lexists(tree / directory / "node_modules"):
@@ -1843,6 +2272,35 @@ def load_compare():
     return module
 
 
+# --new-only: the file (one repo-relative path per line) of the paths the change touches, for a check that is a pure
+# function of each file (webviews' check:compiler-bails) to read only those. Its findings on the other files are the
+# base's, which a full run on every feat-cmux-next push (cmux-next-web-lint.yml, no --new-only) already holds. The
+# merge and the --new-only base run read the same list. check:compiler-bails compiled all 2,977 agent-chat files
+# serially on every pull request: 65 s of the fast gates' 159 s step (job 136902872282, 2026-11-21).
+CHANGED_FILES_ENV = "CMUX_WEB_LINT_CHANGED_FILES"
+
+
+@contextlib.contextmanager
+def changed_files_env(files: list[str] | None):
+    """CHANGED_FILES_ENV naming a file of FILES while the checks run; unset (every check reads every file) when None."""
+    if files is None:
+        yield
+        return
+    handle, name = tempfile.mkstemp(prefix="web-lint-changed-", suffix=".txt")
+    previous = os.environ.get(CHANGED_FILES_ENV)
+    try:
+        with os.fdopen(handle, "w") as out:
+            out.write("".join(f"{path}\n" for path in files))
+        os.environ[CHANGED_FILES_ENV] = name
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop(CHANGED_FILES_ENV, None)
+        else:
+            os.environ[CHANGED_FILES_ENV] = previous
+        Path(name).unlink(missing_ok=True)
+
+
 def charge_new_only(repo: Path, base: str, plan: Plan, tree: Path, results: list[Result], heavy: bool = True) -> None:
     """--new-only: each failed package check runs again on BASE. A red whose every finding BASE has too passes
     with a warning; otherwise the result keeps only the findings it adds. A host that runs no heavy checks makes
@@ -1857,13 +2315,49 @@ def charge_new_only(repo: Path, base: str, plan: Plan, tree: Path, results: list
         return
     compare = load_compare()
     with tree_of(repo, base, sorted({r.label for r in failed})) as base_tree:
+        # One install and one strings pass per package, then every rerun side by side with run_checks' slots: on
+        # 2026-11-26 a webviews pull request over a base red on 13 checks ran them here one at a time, each after its
+        # own `bun install`, 128 s of the fast gates' 290 s job (job 139919568161), when the head's 37 ran at once.
+        ready: dict[str, bool] = {}
+        reruns: list[Result] = []
         for result in failed:
-            whole = result.label not in plan.script_pieces  # a lone source-check piece needs no install
-            if whole and ensure_deps(base_tree, result.label):
-                continue  # no base to compare with: the red stays this change's
-            if whole:
-                compare.generate_strings(base_tree / result.label)
-            again = run(result.label, result.command, base_tree / result.label, package_env(base_tree, result.label))
+            # A ratchet that lands with its own script and baseline: the base cannot run it, so every finding on
+            # the merge (base's own moves since the baseline was written included) would be charged here. The
+            # same rule as the webviews checks gate (NEW_CHECK_SCRIPTS); later PRs compare normally.
+            script = compare.NEW_CHECK_SCRIPTS.get(result.command.removeprefix("bun run ").strip())
+            if script and not (base_tree / result.label / script).is_file():
+                print(f"::warning title=web lint (new check)::{result.label}: {result.command} is new; the base "
+                      f"{base[:12]} has no {script}, so this transition is not charged", file=sys.stderr)
+                result.returncode = 0
+                continue
+            if result.label not in plan.script_pieces and result.label not in ready:  # a lone piece needs no install
+                ready[result.label] = ensure_deps(base_tree, result.label) is None
+                if ready[result.label]:
+                    compare.generate_strings(base_tree / result.label)
+            if ready.get(result.label, True):  # else no base to compare with: the red stays this change's
+                reruns.append(result)
+        agains = run_checks(base_tree, plan, [(r.label, r.command, base_tree / r.label,
+                                               package_env(base_tree, r.label)) for r in reruns])
+        for result, again in zip(reruns, agains):
+            if tool_crashed(result.output) or again.returncode and tool_crashed(again.output):
+                # Killed, not failed: run the killed side again alone, then compare as usual or call it infra.
+                print(f"::warning title=web lint (crashed)::{result.label}: {result.command} was killed; it runs "
+                      "again alone", file=sys.stderr)
+                if tool_crashed(result.output):
+                    head = run_checks(tree, plan, [(result.label, result.command, tree / result.label,
+                                                    package_env(tree, result.label))])[0]
+                    result.returncode, result.output = head.returncode, head.output
+                    if result.returncode == 0:
+                        continue
+                if again.returncode and tool_crashed(again.output):
+                    again = run_checks(base_tree, plan, [(again.label, again.command, base_tree / again.label,
+                                                          package_env(base_tree, again.label))])[0]
+                if tool_crashed(result.output) or again.returncode and tool_crashed(again.output):
+                    side = "on the merge" if tool_crashed(result.output) else f"on the base {base[:12]}"
+                    result.infra = True
+                    result.output = (crash_note(f"{result.label}: {result.command} ({side})") + "\n"
+                                     + result.output.rstrip()[-2000:])
+                    continue
             if again.returncode == 0:
                 continue
             new, old = compare.compare(result.output, again.output, str(tree), str(base_tree))
@@ -1893,6 +2387,12 @@ def report(results: list[Result], seconds: float, mode: str, timings: bool = Fal
         print(f"\n--- {result.label}: {result.command} (exit {result.returncode}, {result.seconds:.1f}s)",
               file=sys.stderr)
         print(result.output.rstrip()[-6000:], file=sys.stderr)
+        if result.infra:
+            print(f"::error title=web lint (infra)::{result.output.splitlines()[0]}", file=sys.stderr)
+    if all(r.infra for r in failed):
+        print(f"\n{mode}: web lint could not run in {seconds:.1f}s (a tool was killed, not a finding): "
+              + ", ".join(f"{r.label}: {r.command}" for r in failed), file=sys.stderr)
+        return 1
     print(f"\n{mode}: web lint failed in {seconds:.1f}s: "
           + ", ".join(f"{r.label}: {r.command}" for r in failed), file=sys.stderr)
     print(f"Fix: run `{FIX_COMMAND}`, review and commit the changes, then push again.", file=sys.stderr)
@@ -1903,7 +2403,22 @@ def report(results: list[Result], seconds: float, mode: str, timings: bool = Fal
     return 1
 
 
+def add_installed_bun_to_path(environ=os.environ, home: Path | None = None) -> bool:
+    """With no bun on PATH, put the bun installer's default bin directory ($BUN_INSTALL/bin, else ~/.bun/bin) at
+    PATH's front when it holds a bun, so a shell that never sourced the installer's profile line still lints. True
+    when it added one. Every later shutil.which("bun") and every child process sees it."""
+    if shutil.which("bun", path=environ.get("PATH", "")):
+        return False
+    root = Path(environ["BUN_INSTALL"]) if environ.get("BUN_INSTALL") else (home or Path.home()) / ".bun"
+    bun = root / "bin" / "bun"
+    if not (bun.is_file() and os.access(bun, os.X_OK)):
+        return False
+    environ["PATH"] = os.pathsep.join(p for p in (str(bun.parent), environ.get("PATH", "")) if p)
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
+    add_installed_bun_to_path()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", type=Path, help="checkout root (default: the current one)")
     parser.add_argument("--base", help="base ref (default: the push's own range, scripts/cmux-next/push_range.py)")
@@ -1923,9 +2438,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     global PHASES
     PHASES = args.timings
+    if args.pre_push:
+        # The hook stops a lint past its time limit with SIGTERM to the whole group: exit through the `finally`s, so a
+        # lint tree is removed (tree_of()) before the hook's SIGKILL a few seconds later.
+        signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(128 + number))
 
     mode = "pre-push" if args.pre_push else "web-lint"
     if args.pre_push:
+        remote = os.environ.get("CMUX_WEB_LINT_REMOTE", "").strip().lower() in ("1", "true", "yes", "on")
+        if remote and os.environ.get("CMUX_WEB_LINT_STRICT", "").strip() != "1":
+            print("pre-push: web lint runs remotely on this host (CMUX_WEB_LINT_REMOTE=1): the pull request's "
+                  "`web lint (fast)` job and feat-cmux-next's web lint run it; nothing runs here.", file=sys.stderr)
+            return 0
         reason = os.environ.get("CMUX_WEB_LINT_SKIP_REASON", "").strip()
         if reason:
             if len(reason) < MIN_SKIP_REASON:
@@ -1942,6 +2466,11 @@ def main(argv: list[str] | None = None) -> int:
     heads: dict[str | None, list[str]] = {}
     if args.base:
         heads[None if args.fix else args.head] = changed_files(repo, args.base, args.head)
+    elif args.all and not args.pre_push:
+        # Every package is checked, whatever changed (below), so no push range is needed: in CI's shallow checkout
+        # of a commit no remote ref names, that range cannot be told, and asking for it refused the whole run
+        # (cmux-ci test, run 44991179215: "nothing was linted").
+        heads[None if args.fix else args.head] = []
     else:
         push_range = load_push_range(args.trusted_scripts_dir.resolve() if args.trusted_scripts_dir else None)
         try:
@@ -1955,6 +2484,37 @@ def main(argv: list[str] | None = None) -> int:
                                   else push_range.own_range(repo, args.head or "HEAD", remote=args.remote)], []
         except ValueError as error:  # a git call failed (a commit gone between two reads)
             ranges, errors = [], [str(error)]
+        fallback = None
+        if errors and not args.pre_push and is_shallow(repo):
+            # A run by hand in a shallow clone: cmux-ci's fast-checks checkout of a snapshot (depth 2) is one nobody
+            # pushes, so "fetch and push again" was no step anyone could take (run 45105207823: refused in 0.08 s,
+            # nothing linted). Deepen the clone to the shared base here, then read the range again.
+            head = args.head or "HEAD"
+            print(f"{mode}: this shallow clone cannot tell which commits are its own yet; fetching "
+                  f"{push_range.UPSTREAM.split('/', 2)[-1]} and deepening HEAD ({', '.join(map(str, DEEPEN_STEPS))} commits "
+                  "at most)", file=sys.stderr)
+            failures = deepen_to_base(repo, push_range, args.remote, head)
+            try:
+                ranges, errors = [push_range.own_range(repo, head, remote=args.remote)], []
+            except ValueError as error:
+                errors = [str(error)] + [f"fetch {failure}" for failure in failures]
+            if errors:
+                # The fetch could not reach the base: lint what this clone has below HEAD instead of nothing.
+                oldest, depth = shallow_fallback(repo, head)
+                for error in errors:
+                    print(f"{mode}: still cannot tell this branch's own commits: {error}", file=sys.stderr)
+                if oldest:
+                    print(f"{mode}: linting every file changed over {head}~{depth} ({oldest[:12]}), the oldest commit "
+                          "this shallow clone has: files that commit's base already had are not linted, and files "
+                          "a base merge brought in count as this branch's", file=sys.stderr)
+                    fallback = changed_files(repo, oldest, args.head)
+                else:
+                    print(f"{mode}: this clone holds HEAD alone: linting every package (as --all)", file=sys.stderr)
+                    args.all = True
+                    fallback = []
+                errors, ranges = [], []
+        if fallback is not None:
+            heads[None if args.fix else args.head] = fallback
         if errors:
             for error in errors:
                 print(f"{mode}: cannot tell which commits are this push's own: {error}", file=sys.stderr)
@@ -1968,7 +2528,7 @@ def main(argv: list[str] | None = None) -> int:
             heads.setdefault(None if args.fix else head, []).extend(own_files(repo, own, head))
 
     started = time.monotonic()
-    heavy = local_heavy_checks()
+    heavy = local_heavy_checks(mode)
     results: list[Result] = []
     for head, changed in heads.items():
         files = sorted(set(changed))
@@ -2007,6 +2567,17 @@ def main(argv: list[str] | None = None) -> int:
         # into node_modules, so the checkout's copy holds the checkout's build, not this commit's.
         # A host that runs no heavy checks builds nothing, so every package may share the checkout's node_modules.
         directories = [p.directory for p in plan.script_packages if not p.builds or not heavy] + list(plan.eslint_files)
+        if args.pre_push and heavy:
+            # Decided before any lint tree is written: the checkout's node_modules, or those a lint tree links in.
+            if in_place_cache(repo, head):
+                plan = without_missing_modules(plan, lambda d: (repo / d / "node_modules").is_dir(), mode)
+            else:
+                shared = {d for d in directories if shares_deps(repo, head, d)}
+                plan = without_missing_modules(plan, lambda d: d in shared, mode)
+            if not (plan.script_packages or plan.script_pieces or plan.trusted_pieces or plan.eslint_files):
+                continue
+            directories = [d for d in directories if d in plan.eslint_files
+                           or any(p.directory == d for p in plan.script_packages)]
         if args.dry_run:
             # The run's own plan_steps(), for the tree it would run in: the checkout as it is, or the fresh lint tree
             # tree_of() makes (no build output, node_modules only where it links the checkout's): setup, fix passes,
@@ -2022,12 +2593,30 @@ def main(argv: list[str] | None = None) -> int:
         if is_sparse(repo):
             # 2026-11-11: a sparse checkout passed is_checked_out() before is_sparse() was part of it, and the checks
             # ran in it: FileNotFoundError without webviews/, "no Packages/macOS/CmuxNext/Sources" without the sources.
-            if head is None or only is None:
+            # A commit (every push) is linted in a tree written from git's objects, never from this checkout, so
+            # what the cone leaves out is no reason to lint nothing. 2026-11-23: a sparse worktree's pushes printed
+            # "refused; nothing was linted" 17 times in 7 hours and none of their web/ changes was checked. Only
+            # the working tree itself (--fix, or no --head) is the checkout, and that one cannot be linted whole.
+            if head is None:
                 print(sparse_refusal(plan, mode), file=sys.stderr)
                 return 1
-            print(f"{mode}: this worktree is a sparse checkout: the checks run on a lint tree of the {len(only)} "
-                  f"files of {head[:12]} they read.", file=sys.stderr)
-        with tree_of(repo, head, directories, only) as tree:
+            if only is None:
+                print(f"{mode}: this worktree is a sparse checkout: the checks run on a full lint tree of "
+                      f"{head[:12]} written from git's objects.", file=sys.stderr)
+            else:
+                print(f"{mode}: this worktree is a sparse checkout: the checks run on a lint tree of the {len(only)} "
+                      f"files of {head[:12]} they read.", file=sys.stderr)
+        if args.pre_push and head is not None and only is None and not is_checked_out(repo, head):
+            missing = missing_objects(repo, head)
+            if missing:
+                # A full lint tree here first downloads every file this partial clone lacks: 19-54 minutes on a loaded
+                # 2-core VM, until someone stopped the push (cmuxterm-hq#16030).
+                print(f"{mode}: not linted here: this clone lacks {missing} files of {head[:12]} (a partial clone), and "
+                      "the lint tree would download them first. CI's `web lint` job checks it; `scripts/web-lint.sh` "
+                      "on a full checkout runs it by hand.", file=sys.stderr)
+                continue
+        scoped = files if args.new_only and not args.all else None
+        with tree_of(repo, head, directories, only) as tree, changed_files_env(scoped):
             if args.pre_push and not refuse_escapes(tree, plan, mode, read):
                 continue
             found = run_plan(tree, plan, args.fix, cache=tree == repo, heavy=heavy, mode=mode)

@@ -122,6 +122,9 @@ The user's rule for cmux-next (2026-10-28): no Postgres. New tables go in `cmux-
   the Postgres drain skips them. A delete is a soft delete under the `(source_stream, source_seq)`
   guard, so a replayed older upsert cannot bring the row back. The setup script and the variable
   values never leave the CloudDO.
+- Variable values at rest are sealed under the deployment's environment keyring, in the CloudDO row and in the
+  REST store's records. CloudDO's events and request ledger keep names only (cmux#66912,
+  [docs/cmux-next/cloud-environment-variables.md](../../docs/cmux-next/cloud-environment-variables.md)).
 
 ### Ops (owner `cloud:CloudDO`)
 

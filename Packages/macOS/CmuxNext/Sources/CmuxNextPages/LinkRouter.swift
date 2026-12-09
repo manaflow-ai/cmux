@@ -38,6 +38,19 @@ public final class LinkRouter {
     /// Opens `url` in the cmux GitHub page whatever the setting, beside `source` (a tab id, nil: the
     /// focused pane); false when it could not, and the caller opens its web page.
     public var openGitHubPage: (_ url: URL, _ source: String?) -> Bool = { _, _ in false }
+    /// Opens a Connect GitHub page (install, account chooser, installation settings, authorize) in the app's own panel,
+    /// whose return the app finishes itself; false when it could not, and the caller opens it as a link. The App sets it.
+    public var openGitHubInstall: (_ url: URL) -> Bool = { _ in false }
+    /// Runs before a web link opens in a cmux browser tab, with the link, the tab it was clicked in (nil: the
+    /// focused pane) and the open itself, which it calls once: now, or after it has readied the tab's profile.
+    /// The App sets it so a page of cmux's own site opens signed in (`SignedInWebPage`); the default opens now.
+    public var prepareCmuxPage: (_ url: URL, _ source: String?, _ open: @escaping () -> Void) -> Void = { _, _, open in open() }
+
+    /// Connect GitHub's page: the app's own panel (``openGitHubInstall``), else where a link goes.
+    public func openGitHubConnect(_ url: URL) {
+        if openGitHubInstall(url) { return }
+        open(url)
+    }
 
     #if DEBUG
     /// `CMUX_NEXT_TEST_RECORD_EXTERNAL_OPENS=1` (live scripts): what would go to another app is
@@ -127,14 +140,16 @@ public final class LinkRouter {
     private func open(_ url: URL, in target: LinkRouting.Target, background: Bool, source: String?, program: Bool) {
         let web = url.scheme?.lowercased() == "http" || url.scheme?.lowercased() == "https"
         if target == .cmuxBrowser, web, routing().browserEnabled {
-            if program, background, openProgramLink(url, source) { return record("browser-program:" + url.absoluteString) }
-            record((background ? "browser-background:" : "browser:") + url.absoluteString)
-            openInCmux(url, background, source)
+            prepareCmuxPage(url, source) { [self] in
+                if program, background, openProgramLink(url, source) { return record("browser-program:" + url.absoluteString) }
+                record((background ? "browser-background:" : "browser:") + url.absoluteString)
+                openInCmux(url, background, source)
+            }
             return
         }
         if recordsInstead("system:" + url.absoluteString) { return }
         // Never the blocking open: a click handler may hold a renderer lock.
-        NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration())
+        NSWorkspace.shared.openInBackground(url)
     }
 
     /// Opens a link a terminal program asked a browser for (`browser.open_link`) in cmux: in a cmux
@@ -155,7 +170,7 @@ public final class LinkRouter {
     /// Opens `file` (or a web link) with the app at `app`.
     public func open(_ url: URL, withApplicationAt app: URL) {
         if recordsInstead("app:\(app.deletingPathExtension().lastPathComponent):\(url.isFileURL ? url.path : url.absoluteString)") { return }
-        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        NSWorkspace.shared.openInBackground([url], withApplicationAt: app)
     }
 
     /// Opens a file or folder in its default app (a folder in Finder).

@@ -10,7 +10,7 @@
 //! it read to in `restore-point.json`, with the few values that carry across it (the epoch, the
 //! authority, the queue's branch, holds and order, `QueueCarry`). The next load folds only the
 //! records after that seq from those values. Quiet means nothing waited: no queued prompt, no
-//! prompt between the queue and its turn, no open turn, no move, no agent pair, no subagent
+//! prompt between the queue and its turn, no open turn, no move, no agent pair message still held (a point carries those, `QueueCarry`), no subagent
 //! retry, no message copy still to write. Every other part of each fold was empty there, so the
 //! fold of what follows gives what a fold of the whole log gives (`restore_point_tests.rs`
 //! folds both ways).
@@ -38,6 +38,10 @@ pub(crate) struct RestorePoint {
     /// The last transfer record through `seq` that decides authority, as `(seq, blocked)`.
     pub(crate) transfer_authority: Option<(u64, bool)>,
     pub(crate) queue: super::queue::QueueCarry,
+    /// The prompts a `prompt_stop_requested` through `seq` names (`auto_resume.rs`
+    /// `seed_prompt_stops`); none in a point saved before it was carried.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) prompt_stops: Option<Vec<String>>,
 }
 
 impl Hub {
@@ -49,7 +53,7 @@ impl Hub {
             return None;
         }
         // A fork's log joins its parent's (`store/fork_view.rs`): it is read whole.
-        if session.meta().fork_seq.is_some() {
+        if session.read_meta(|m| m.fork_seq).is_some() {
             return None;
         }
         let record = self.record_at(session, point.seq)?;
@@ -59,10 +63,15 @@ impl Hub {
     /// The record at `seq`, read from the end of the records before `seq + 1`: a page of the log,
     /// never the segment that holds it (`Store::scan_back`). `events` from `seq - 1` parsed that
     /// whole segment, as much as a fold of the log the point is there to skip.
-    fn record_at(&self, session: &Session, seq: u64) -> Option<EventRecord> {
+    pub(super) fn record_at(&self, session: &Session, seq: u64) -> Option<EventRecord> {
+        self.record_in(&session.id, seq)
+    }
+
+    /// [`Self::record_at`] of the chat `id`.
+    pub(super) fn record_in(&self, id: &str, seq: u64) -> Option<EventRecord> {
         let mut found = None;
         self.store
-            .scan_back(&session.id, seq - 1, seq + 1, &|_, _| false, &mut |rec| {
+            .scan_back(id, seq - 1, seq + 1, &|_, _| false, &mut |rec| {
                 found = Some(rec);
                 false
             })
@@ -73,7 +82,7 @@ impl Hub {
     /// Saves `point` for `session`'s next load. A failed write leaves the last one, which is
     /// still right.
     pub(super) fn save_restore_point(&self, session: &Session, mut point: RestorePoint) {
-        if session.meta().fork_seq.is_some() || point.seq == 0 {
+        if session.read_meta(|m| m.fork_seq).is_some() || point.seq == 0 {
             return;
         }
         let Some(record) = self.record_at(session, point.seq) else { return };
@@ -94,6 +103,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "restore_point_tests.rs"]
 mod tests;

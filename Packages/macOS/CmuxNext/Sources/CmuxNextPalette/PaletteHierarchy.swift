@@ -9,8 +9,8 @@ import AppKit
 /// start of the query, Backspace on an empty query or Cmd-Up goes up. A
 /// query the page reads as a place (the picker's typed path) shows that
 /// place's page. Each returns the page to show instead of the current one,
-/// or nil when there is nowhere to go (Tab then opens the Actions menu,
-/// Backspace pops the page as on any other page).
+/// or nil when there is nowhere to go (Tab then does nothing, Backspace
+/// pops the page as on any other page).
 public struct PaletteHierarchy {
     public var enter: @MainActor (PaletteItem) -> PalettePageSpec?
     public var up: @MainActor () -> PalettePageSpec?
@@ -55,12 +55,15 @@ extension PaletteModel {
 
     /// A click on chip `index` of a multi-value step: the page without that value.
     public func removeToken(at index: Int) {
-        guard let current, case .list(let page) = current.kind, page.tokens.indices.contains(index) else { return }
+        guard let current, case .list(let page) = current.kind else { return }
+        // The scope bar's typed tokens draw after the page's own.
+        guard page.tokens.indices.contains(index) else { return removeScopeToken(at: index - page.tokens.count) }
         replaceCurrentPage(with: page.tokens[index].remove())
     }
 
     /// Backspace on an empty query of a multi-value step: takes out the last chip. False with none.
     func removeLastToken() -> Bool {
+        if removeLastScopeToken() { return true }
         guard let current, case .list(let page) = current.kind, let last = page.tokens.last else { return false }
         replaceCurrentPage(with: last.remove())
         return true

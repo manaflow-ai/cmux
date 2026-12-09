@@ -10,7 +10,7 @@
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient, type EventRecord } from "../direct";
 import type { AcpmuxRow } from "../model";
-import { turnView, WORKED } from "./turns";
+import { isSubstantiveReply, SHORT_NOTE_CHARS, turnView, WORKED } from "./turns";
 
 const ANSWER =
   "Sorry, that's frustrating. I did answer, but the chat drew the answer above your question, so it looked like I ignored you.\n\nMy answer was **no**, it shouldn't say cmux.";
@@ -268,7 +268,9 @@ test("opened, a steered turn's answer stays above the steer it came before", () 
   answerOnceAboveSteer(replay(events));
 });
 
-test("a turn of only an answer and the steer after it draws the answer, open or closed, in every fold", () => {
+// Leo, 2026-11-25: "worked for above my message and then yours and then boom that's it". A steer
+// the agent answered nothing after, ended, draws over the answer (`lateSteersLast`).
+test("a turn of only an answer and the steer after it draws the answer once, under the steer, open or closed, in every fold", () => {
   seq = 0;
   answerOnceAboveSteer(
     replay([
@@ -279,17 +281,18 @@ test("a turn of only an answer and the steer after it draws the answer, open or 
       steerRead("p1"),
       ended(),
     ]),
+    "below",
   );
 });
 
-function answerOnceAboveSteer(rows: AcpmuxRow[]) {
+function answerOnceAboveSteer(rows: AcpmuxRow[], side: "above" | "below" = "above") {
   eachArm((arm) => {
     for (const view of [drawn(rows), openedAll(rows)]) {
       const kinds = `${arm}\n${view.map((row) => `${row.kind}:${(row.text ?? "").slice(0, 20)}`).join("\n")}`;
       const answers = view.flatMap((row, at) => (row.kind === "assistant" && row.text === ANSWER ? [at] : []));
       const steered = view.findIndex((row) => row.kind === "user" && row.text === "Also check CI");
       expect(answers.length, kinds).toBe(1);
-      expect(answers[0]! < steered, kinds).toBe(true);
+      expect(answers[0]! < steered, kinds).toBe(side === "above");
     }
   });
 }
@@ -314,6 +317,10 @@ type Stretch = {
   takeaways: boolean[];
   stepped: boolean;
   steered?: boolean;
+  /// Replies the agent followed only with message sends before its next reply: a send does not
+  /// turn the reply before it into work, so it may draw beside the closed fold (turns.ts
+  /// `answerProse`; Leo: "bro the text getting overly hidden bug is here again").
+  sentOn: string[];
 };
 
 function chat(seed: number): { events: EventRecord[]; stretches: Stretch[] } {
@@ -327,10 +334,12 @@ function chat(seed: number): { events: EventRecord[]; stretches: Stretch[] } {
     const byNotice = t > 0 && pick(3) === 0;
     const opener = byNotice ? noticeText : `Prompt ${seed}-${t}: what changed?`;
     events.push(byNotice ? notice() : prompt(opener), started());
-    let turn: Stretch = { replies: [], takeaways: [], stepped: false };
+    let turn: Stretch = { replies: [], takeaways: [], stepped: false, sentOn: [] };
     stretches.push(turn);
     let open = false;
     let message = "";
+    // What came after the stretch's latest reply: nothing yet, only message sends, or other work.
+    let after = "none" as "none" | "sends" | "other";
     const steps = 1 + pick(10);
     for (let s = 0; s < steps; s += 1) {
       switch (pick(7)) {
@@ -340,15 +349,21 @@ function chat(seed: number): { events: EventRecord[]; stretches: Stretch[] } {
           const full = pick(2) === 0;
           const words = full
             ? `Reply ${seed}-${t}-${s}: the fix is in.\n\nCI is green at its head.`
-            : `Note ${seed}-${t}-${s}: checking.`;
+            : `Checking the logs for run ${seed}-${t}-${s}.`;
           turn.stepped = false;
           if (!open) {
             message = `msg-${seed}-${t}-${s}`;
+            if (after === "sends" && turn.replies.length) turn.sentOn.push(turn.replies.at(-1)!);
+            after = "none";
             turn.replies.push(words);
             turn.takeaways.push(full);
           } else {
             turn.replies[turn.replies.length - 1] += ` ${words}`;
-            turn.takeaways[turn.takeaways.length - 1] ||= full;
+            // Short notes streamed into one message read as a reply once the message is long or
+            // has more than two sentences (turns.ts `isTakeaway`, `isWorkNarration`).
+            const joined = turn.replies[turn.replies.length - 1]!;
+            turn.takeaways[turn.takeaways.length - 1] ||=
+              full || joined.length > SHORT_NOTE_CHARS || joined.split(". ").length > 2;
           }
           const cut = 1 + pick(words.length - 1);
           events.push(say(open ? ` ${words.slice(0, cut)}` : words.slice(0, cut), message));
@@ -358,11 +373,14 @@ function chat(seed: number): { events: EventRecord[]; stretches: Stretch[] } {
           break;
         }
         case 2:
-        case 3:
-          events.push(...call(`call-${(calls += 1)}`, pick(2) ? "acpmux send lane 'hi'" : "bun test", "execute"));
+        case 3: {
+          const sends = pick(2) === 1;
+          events.push(...call(`call-${(calls += 1)}`, sends ? "acpmux send lane 'hi'" : "bun test", "execute"));
+          after = sends && after !== "other" ? "sends" : "other";
           turn.stepped = true;
           open = false;
           break;
+        }
         case 4:
           events.push(subagent());
           break;
@@ -375,7 +393,8 @@ function chat(seed: number): { events: EventRecord[]; stretches: Stretch[] } {
           events.push(steer(`Steer ${seed}-${t}-${s}: also check CI`, `p-${seed}-${t}-${s}`));
           events.push(steerRead(`p-${seed}-${t}-${s}`));
           turn.steered = true;
-          turn = { replies: [], takeaways: [], stepped: false };
+          after = "none";
+          turn = { replies: [], takeaways: [], stepped: false, sentOn: [] };
           stretches.push(turn);
           open = false;
           break;
@@ -416,6 +435,7 @@ test("each answer to the person draws closed, in order, never in a fold, for ran
     const closed = drawn(replay(events));
     const text = closed.map((row) => `${row.kind}:${(row.text ?? "").slice(0, 60)}`).join("\n");
     let floor = -1;
+    const answers: string[] = [];
     for (const stretch of stretches) {
       // The stretch's answer is its last words when the person steered after them or no step came
       // after them (turns.ts `steerDialogueIn`), else its last reply to the person; notes and work
@@ -431,7 +451,27 @@ test("each answer to the person draws closed, in order, never in a fold, for ran
       expect(at, `seed ${seed}: "${words}" not drawn, or drawn out of order\n${text}`).toBeGreaterThan(floor);
       expect(closed[at]!.foldedReply, `seed ${seed}: "${words}" drawn inside a fold`).toBeUndefined();
       floor = at;
+      answers.push(words);
     }
+    // Nothing else the agent wrote draws beside a closed fold but answers a person reads: each turn's
+    // answer, and an earlier substantive reply (Lawrence, 2026-11-19: "in collapsed, literally
+    // everything but final assistant message should be collapsed"; Leo: "bro the text getting overly
+    // hidden bug is here again").
+    // A steered turn also keeps the reply before each steer in sight (`steerDialogueIn`), so this
+    // count holds for chats the person never steered.
+    // Each stretch's last reply draws as the turn's final words (`answerAt`), narration or not.
+    const lastWords = stretches.flatMap((stretch) => [...stretch.replies.slice(-1), ...stretch.sentOn]);
+    if (!stretches.some((stretch) => stretch.steered))
+      expect(
+        closed.filter(
+          (row) =>
+            row.kind === "assistant" &&
+            !isSubstantiveReply(row) &&
+            !answers.some((w) => row.text?.includes(w)) &&
+            !lastWords.some((w) => row.text?.includes(w)),
+        ).length,
+        `seed ${seed}: an earlier message drew beside a closed fold\n${text}`,
+      ).toBe(0);
   }
 });
 
@@ -453,4 +493,5 @@ test("every reply draws once the folds open, each stretch's after the one before
       }
     }
   });
-});
+  // 400 seeds through every arm: about 5 s alone, past bun's 5 s default in a full run on a busy host.
+}, 60_000);

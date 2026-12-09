@@ -96,9 +96,10 @@ impl Mux {
         let mut state = self.lock_state_pinned(&registry).unwrap();
         self.resolve_resource_path_in_state(&state, &registry, ResourceTarget::Session, &selectors)
             .map_err(anyhow::Error::new)?;
-        // A retry carries the same fields (the fingerprint), so the same source.
-        let name_source =
-            crate::resource_name::NameSource::for_requested_workspace_name(name.as_deref());
+        // A retry carries the same fields (the fingerprint), so the same source. The name a
+        // `workspace.create` caller gives (CLI and MCP `--name`) is its own, pinned (#56422).
+        let (name_source, name_revision) =
+            crate::resource_name::NameSource::for_created_workspace(name.as_deref(), true);
         let reserved_name = name.unwrap_or_else(|| self.default_workspace_name(&state));
         let proposed_intent = json!({
             "workspace_public_id":WorkspacePublicId::random()?,
@@ -142,10 +143,6 @@ impl Mux {
             }
             ResourceCreationPreparation::Execute { intent, .. } => intent,
         };
-        anyhow::ensure!(
-            state.workspaces.len() < WORKSPACE_REGISTRY_LIMIT,
-            "workspace limit reached ({WORKSPACE_REGISTRY_LIMIT})"
-        );
         let workspace_slot = self.next_id();
         let public_id = WorkspacePublicId::parse(
             intent["workspace_public_id"]
@@ -169,7 +166,7 @@ impl Mux {
             key: key.clone(),
             name: name.clone(),
             name_source,
-            name_revision: 0,
+            name_revision,
             screens: Vec::new(),
             active_screen: 0,
         };
@@ -207,7 +204,7 @@ impl Mux {
             registry.session_id().as_str(),
             &public_id,
             &name,
-            (name_source, 0),
+            (name_source, name_revision),
             index,
             focus,
         ));
@@ -218,7 +215,7 @@ impl Mux {
             key: key.clone(),
             name: name.clone(),
             name_source,
-            name_revision: 0,
+            name_revision,
             group_key: self.session.clone(),
         };
         let mut desired = self.registry_projection(&state);
@@ -293,7 +290,7 @@ impl Mux {
         // (`emit_committed_workspace_delta` in the legacy create path), so
         // `subscribe` clients see the empty workspace now instead of when
         // the next real change flushes an event.
-        let entity = crate::server::tree_entity_json(
+        let entity = crate::tree_wire::tree_entity_json(
             &state,
             &notifications,
             TreeDeltaKind::WorkspaceAdded,
@@ -556,6 +553,7 @@ impl Mux {
                     LayoutMutationContext {
                         coalesce: None,
                         expected_revision,
+                        expected_layout_revision: None,
                         mutation,
                         fingerprint: &fingerprint,
                     },
@@ -568,6 +566,9 @@ impl Mux {
                 LayoutMutationContext {
                     coalesce: layout_resize_coalesce(&fields)?,
                     expected_revision,
+                    expected_layout_revision: fields
+                        .get(crate::state::layout_sizing::EXPECTED_LAYOUT_REVISION_FIELD)
+                        .and_then(Value::as_u64),
                     mutation,
                     fingerprint: &fingerprint,
                 },
@@ -579,6 +580,9 @@ impl Mux {
                 LayoutMutationContext {
                     coalesce: layout_resize_coalesce(&fields)?,
                     expected_revision,
+                    expected_layout_revision: fields
+                        .get(crate::state::layout_sizing::EXPECTED_LAYOUT_REVISION_FIELD)
+                        .and_then(Value::as_u64),
                     mutation,
                     fingerprint: &fingerprint,
                 },
@@ -627,6 +631,12 @@ impl Mux {
         commit: &ResourcePatchCommit,
     ) {
         if matches!(operation, ResourceOperation::PaneCreate | ResourceOperation::PaneSplit) {
+            return;
+        }
+        // A tab move's commit sends its own deltas (`emit_resource_tab_deltas`: `tab-changed`
+        // naming the tab's new pane and index), and falls back to `tree-changed` itself when no
+        // delta says what changed (a pane came or went with the move).
+        if matches!(operation, ResourceOperation::TabMove) {
             return;
         }
         // A terminal or browser tab create sends its exact deltas itself (workspace-added, screen-added

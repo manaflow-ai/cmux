@@ -11,7 +11,7 @@ import Testing
 /// person sees to one they cannot see. Before it, a prewarmed page parked outside the window (or a
 /// hidden view) that asked for the keys got them while the window stayed key, and the person's
 /// typing went into it.
-@MainActor @Suite(.serialized) struct UnseenKeyboardGuardTests {
+@MainActor @Suite(.serialized, .inTreePagesOff) struct UnseenKeyboardGuardTests {
     private final class Target: NSView {
         override var acceptsFirstResponder: Bool { true }
     }

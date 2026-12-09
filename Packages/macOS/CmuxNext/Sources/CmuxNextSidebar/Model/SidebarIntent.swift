@@ -11,6 +11,10 @@ public nonisolated enum SidebarIntent: Hashable, Sendable {
     case selectTab(workspace: WorkspaceID, tab: TabID)
     /// Close one of a workspace's tabs (a row's ✕ on its hover card); the card stays open.
     case closeTab(workspace: WorkspaceID, tab: TabID)
+    /// Open a port the workspace's terminals serve (a port row of its hover card): `url` ("http://localhost:5173/", read as `label`,
+    /// `WorkspacePortLinks`) in a browser tab of that workspace, through its own daemon's `workspace.open_url`. A
+    /// workspace on another machine reaches that machine's localhost the way each of its browser tabs does. No local change.
+    case openPort(workspace: WorkspaceID, url: String, label: String)
     /// Move workspaces, in tree order, to a position. Covers reorder, moving
     /// into or out of groups, pinning, and unpinning.
     case reorder([WorkspaceID], to: DropPosition)
@@ -42,8 +46,10 @@ public nonisolated enum SidebarIntent: Hashable, Sendable {
     /// Close every workspace in the group. A pinned group stays as an empty,
     /// collapsed saved group; an unpinned one disappears.
     case closeGroup(GroupID)
-    /// Reopen an empty pinned group (clicking its header). The App restores
-    /// its workspaces; the sidebar applies no local change.
+    /// Reopen an empty pinned group. Sent when a command goes to one (Go to
+    /// Workspace, Next and Previous Workspace Group), never by a click or
+    /// Space on its header: those fold or open it. Nothing restores
+    /// workspaces for it yet; the sidebar applies no local change.
     case openGroup(GroupID)
     case toggleCollapse(CollapseTarget)
     case close([WorkspaceID])

@@ -40,10 +40,8 @@ enum SidebarLaneStatus {
                 let saysStep = SidebarTunables.nowLine.value
                 let local = SidebarTunables.laneFixture.value ? SidebarLaneFixture.lanes(workspace)
                     : SidebarLocalLanes.lanes(workspace, lanes: lanes, turns: turns)
-                // A runaway session's warning shows whatever the lane toggles say (Leo 2026-10-30).
-                row.usageWarnings = usageWarnings(local)
-                // The agent's task list across its turns, whatever the other lane toggles say.
-                row.taskProgress = SidebarTunables.taskProgress.value ? taskProgress(local) : nil
+                // Captures run no agents: sample subagents stand in (`sidebar.subagents.fixture`, Debug, off).
+                if SidebarTunables.subagentFixture.value { row.subagents = SidebarSubagentFixture.subagents(workspace) }
                 if let chiefAvatar {
                     let owned = workspace.screens.flatMap(\.panes).flatMap(\.tabs).compactMap { tab -> String? in
                         guard let ref = tab.agentSession, let id = ref.session,
@@ -58,13 +56,19 @@ enum SidebarLaneStatus {
                     }
                     row.chiefAvatar = owned.first.flatMap(chiefAvatar)
                 }
+                // `experiments.agentBadges`' Done pill: a chat's finished turn nobody has seen, as the Priority view ranks it.
+                row.agentDone = local.contains { lane in
+                    let read = marks.readStamp(lane.id) == AgentPriorityMarks.stamp(lane) // this chat's cell only
+                    if case .done = AgentPriorityRanking.state(lane, read: read) { return true }
+                    return false
+                }
                 guard mergesState || namesState || saysStep else { return row }
                 let standing = withoutSupersededFailures(local)
                 if mergesState { merge(standing, into: &row) }
                 // A superseded failure keeps its lane's own failing checks (Red CI): only its turn failure goes.
                 if namesState {
                     let superseded = Set(local.map(\.id)).subtracting(standing.map(\.id))
-                    row.agentChip = chip(local, marks: marks.state, superseded: superseded)
+                    row.agentChip = chip(local, read: marks.readStamp, superseded: superseded)
                 }
                 if saysStep { row.agentStep = step(local) }
                 return row
@@ -126,11 +130,18 @@ enum SidebarLaneStatus {
     static func chip(_ lanes: [AgentActivityLane], marks: AgentPriorityMarks.State,
                      failingChecks: ((AgentActivityLane) -> Bool)? = nil,
                      superseded: Set<String> = []) -> SidebarPriorityEntry.State? {
+        chip(lanes, read: { marks.read[$0] }, failingChecks: failingChecks, superseded: superseded)
+    }
+
+    /// `chip` with each chat's read stamp from `read` (a row's mapping reads its own chats' cells, never every mark).
+    static func chip(_ lanes: [AgentActivityLane], read: (String) -> String?,
+                     failingChecks: ((AgentActivityLane) -> Bool)? = nil,
+                     superseded: Set<String> = []) -> SidebarPriorityEntry.State? {
         lanes.compactMap { lane -> SidebarPriorityEntry.State? in
             let failing = failingChecks?(lane) ?? SidebarSessionTreeFeed.shared.checksFailing(lane)
             // A failure another chat went on past (`withoutSupersededFailures`) says only its failing checks.
             if superseded.contains(lane.id) { return failing ? .ciFailing : nil }
-            switch AgentPriorityRanking.state(lane, read: marks.read[lane.id] == AgentPriorityMarks.stamp(lane), failingChecks: failing) {
+            switch AgentPriorityRanking.state(lane, read: read(lane.id) == AgentPriorityMarks.stamp(lane), failingChecks: failing) {
             case .done: return failing ? .ciFailing : nil
             case .working, .idle: return nil
             case let state: return state
@@ -142,35 +153,17 @@ enum SidebarLaneStatus {
     /// Activity from the most recently started working lane that has any. acpmux derives
     /// lane.step from turn.prompt whenever it exists, then masks, folds and truncates it:
     /// comparing the strings would leak long prompts. Keep the opt-in Now line, using the
-    /// turn's activity/plan instead, or the lane step only when it has no prompt source.
+    /// turn's activity instead, or the lane step only when it has no prompt source.
     static func step(_ lanes: [AgentActivityLane]) -> String? {
         func firstLine(_ text: String?) -> String? {
             text?.split(whereSeparator: \.isNewline).first
                 .map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
         }
         return lanes.filter { $0.state == .working }.compactMap { lane -> (Date, String)? in
-            guard let text = firstLine(lane.turnActivity) ?? firstLine(lane.turnPlanStep)
+            guard let text = firstLine(lane.turnActivity)
                 ?? (lane.turnPrompt == nil ? firstLine(lane.step) : nil) else { return nil }
             return (lane.since ?? .distantPast, text)
         }.max { $0.0 < $1.0 }?.1
-    }
-
-    /// The task progress a row shows for `lanes`: a working chat's list first, else the one changed
-    /// last; nil when none has steps left (a finished list says nothing a row needs).
-    static func taskProgress(_ lanes: [AgentActivityLane]) -> SidebarTaskProgress? {
-        let open = lanes.compactMap { lane in lane.taskList.flatMap { $0.isFinished ? nil : (lane, $0) } }
-        let pick = open.max { a, b in
-            let (aWorks, bWorks) = (a.0.state == .working, b.0.state == .working)
-            if aWorks != bWorks { return bWorks }
-            return (a.1.updatedAt ?? .distantPast) < (b.1.updatedAt ?? .distantPast)
-        }
-        return pick.map { SidebarTaskProgress(done: $0.1.done, total: $0.1.total, current: $0.1.current, next: $0.1.next) }
-    }
-
-    /// Each usage warning of `lanes`, once, in lane order.
-    static func usageWarnings(_ lanes: [AgentActivityLane]) -> [String] {
-        var seen = Set<String>()
-        return lanes.flatMap(\.usageWarnings).filter { seen.insert($0).inserted }
     }
 
     /// A lane state as the row's status mark.

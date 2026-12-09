@@ -13,7 +13,7 @@ import Testing
 
 /// Leo 2026-10-28: "WHY WAS THIS NEW TAB BUTTON CHANGED TO BE A DROPDOWN????????????????" Every
 /// tab-strip + is a plain one-click action; the chooser remains on hold/right-click. The pane top bar
-/// keeps only "⋮", whose menu holds the creation rows.
+/// has no creation buttons and no "⋮" (https://github.com/manaflow-ai/cmux/issues/53356).
 /// Leo's "+ (v)" adds a separate pane-type chooser beside the pane's + without changing that plain-plus action.
 @MainActor @Suite(.closesItsWindows, .serialized) struct PaneTabBarControlsTests {
     private static func tree(_ surfaces: [UInt64]) -> DaemonTree {
@@ -27,18 +27,19 @@ import Testing
         return try JSONDecoder().decode(DaemonIdentity.self, from: Data(json.utf8))
     }
 
-    @Test func theTopBarOffersNoCreationButtonsOnlyItsMoreMenu() {
+    @Test func theTopBarOffersNoCreationButtonsAndNoMoreMenu() {
         let registry = ActionRegistry.standard()
         let toolbar = PaneToolbar(registry: { registry }, paneTarget: ActionTargetRef(kind: .pane, id: "sample-pane"))
         toolbar.update(target: "sample-terminal", kind: .terminal)
-        #expect(toolbar.view.items.isEmpty, "the terminal and browser buttons repeat the + menu, which the ⋮ menu holds")
+        #expect(toolbar.view.items.isEmpty, "the terminal and browser buttons repeat the + menu")
         #expect(toolbar.view.buttons.isEmpty)
-        #expect(toolbar.view.hasMore, "the ⋮ stays for the pane's actions")
+        #expect(!toolbar.view.subviews.contains { $0 is OverflowButton }, "no ⋮ (#53356)")
     }
 
     /// Relaunch (Leo 2026-11-04: "too many layout shifts/flicker renderings"): a restored pane's toolbar was empty at its
     /// first layout (its items came on the observation's first turn), so the first frame gave the tab strip the whole
-    /// row and the next one took 27 pt back. The toolbar has its items, and its width, before any run-loop turn.
+    /// row and the next one took 27 pt back. The toolbar has its items, and its width, before any run-loop turn. With
+    /// nothing pinned that width is none: the bar has no ⋮ to keep room for (#53356), so no gap stays at the row's end.
     @Test func thePaneToolbarHasItsWidthBeforeTheFirstLayout() throws {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
@@ -50,7 +51,8 @@ import Testing
         let pane = PaneController(pane: model, daemon: services.daemon, layoutPaneID: LayoutPaneID(model.id), services: services, state: WindowState(record: record))
         defer { pane.teardown() }
         let toolbar = PaneToolbar(pane: pane) // no await: what the pane's first layout sees
-        #expect(toolbar.view.intrinsicContentSize.width > 0, "the toolbar reserves its slot before the first layout")
+        #expect(toolbar.view.intrinsicContentSize.width == 0, "nothing pinned: no ⋮ and no room kept for one")
+        #expect(!toolbar.view.subviews.contains { $0 is OverflowButton })
     }
 
     @Test func thePaneStripPlusIsAPlainButtonWithoutATypeMenuOnPress() throws {
@@ -241,7 +243,7 @@ import Testing
         #expect(presentations == 2, "Space/keyboard activation opens the same chooser")
     }
     /// Leo 2026-10-26: "If it's a toggle, if it's something like that, then you keep it on when you click the
-    /// context menu, when you click the top, the drop-down, the popover, whatever the fuck. We say we keep it."
+    /// context menu, when you click the top, the drop-down, the popover, whatever. We say we keep it."
     /// With controls on hover, the + and its chevron stay revealed and lit while the menu either one opened
     /// is open, though the pointer leaves the sidebar for the menu; the reveal follows the pointer again on close.
     @Test func theSidebarPlusAndChevronStayRevealedWhileTheirMenuIsOpen() throws {

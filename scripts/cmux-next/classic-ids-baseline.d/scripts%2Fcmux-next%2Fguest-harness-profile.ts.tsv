@@ -1,0 +1,1 @@
+scripts/cmux-next/guest-harness-profile.ts	.config/cmux	2	keep	dev harness: writes the stand-in harness profile on a throwaway Cloud machine, whose Linux guest reads ~/.config/cmux (scripts ship in no build)

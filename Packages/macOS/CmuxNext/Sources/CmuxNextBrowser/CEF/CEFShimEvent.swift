@@ -30,6 +30,10 @@ nonisolated enum CEFShimEvent: Equatable, Sendable {
     case closeRequested(browser: Int32)
     case tab(CEFForkTabEvent, browser: Int32, window: Int32, value: Int)
     case popup(browser: Int32, url: String, disposition: Int, userGesture: Bool)
+    /// A tab Chromium made with no URL yet (a Command-click's: `OpenURLFromTab`, or a window.open it ran), as the
+    /// fork inserts it: the page that made it, the click's disposition and the popup's features (`created`), before
+    /// its insertion's `.tab(.inserted)`.
+    case linkTabCreatedBy(browser: Int32, created: CEFCreatedBy)
     /// Reply to an async site call (`cmux_shim_visit_cookies`,
     /// `cmux_shim_delete_cookies`): `value` is 1 or the deleted count.
     case reply(browser: Int32, id: Int32, value: Int64, json: String)
@@ -73,6 +77,9 @@ nonisolated enum CEFShimEvent: Equatable, Sendable {
     /// prompt is gone (PASSWORD_PROMPT, fork API 20), answered with
     /// `cmux_shim_password_prompt_answer(promptID, …)`.
     case passwordPrompt(browser: Int32, promptID: Int32, json: String)
+    /// A server's 401 asks for a user name and password (AUTH_PROMPT), answered with
+    /// `cmux_shim_auth_continue(token, …)`.
+    case authPrompt(browser: Int32, token: Int32, host: String, realm: String, isSecure: Bool)
     /// The page did not handle a key down (Windows key code): a plain
     /// Escape, or a letter outside editable fields with `shift`.
     case keyUnhandled(browser: Int32, keyCode: Int, shift: Bool)
@@ -102,6 +109,11 @@ nonisolated enum CEFShimEvent: Equatable, Sendable {
     /// `fileDialogAnswer(dialogID, ...)`. `mode` 0 open one, 1 open several, 2 folder, 3 save;
     /// `acceptTypes` are MIME types and ".ext" entries; `defaultPath` may be empty.
     case fileDialog(browser: Int32, dialogID: Int32, mode: Int32, acceptTypes: [String], defaultPath: String)
+    /// A page's alert (`type` 0), confirm (1) or prompt (2) (JS_DIALOG; only after `setJSDialogs(1)`): answer it
+    /// once with `jsDialogReply(token, ...)`. `textJSON` is {"message","default"}.
+    case jsDialog(browser: Int32, token: Int32, type: Int32, origin: String, textJSON: String)
+    /// Chromium ended the browser's waiting JS_DIALOG questions itself.
+    case jsDialogDismissed(browser: Int32)
     /// A page posted on one of cmux's channels (PAGE_MESSAGE, fork API 29): untrusted data
     /// (`CEFPageMessage`). `mainFrame`: posted from the main frame.
     case pageMessage(browser: Int32, mainFrame: Bool, channel: String, payload: String)
@@ -155,6 +167,7 @@ nonisolated enum CEFShimEvent: Equatable, Sendable {
         case 16:
             self = .tab(CEFForkTabEvent(rawValue: request) ?? .unknown, browser: browser,
                         window: Int32(truncatingIfNeeded: a), value: Int(b))
+        case 17 where request == -1: self = .linkTabCreatedBy(browser: browser, created: CEFCreatedBy(packed: b, features: s2, url: s1))
         case 17: self = .popup(browser: browser, url: s1, disposition: Int(a), userGesture: b & 1 != 0)
         case 18: self = .reply(browser: browser, id: request, value: a, json: s1)
         case 19: self = .contextMenu(browser: browser, token: request, x: Int(a), y: Int(b), itemsJSON: s1, paramsJSON: s2)
@@ -192,6 +205,9 @@ nonisolated enum CEFShimEvent: Equatable, Sendable {
         case 49: self = .pageMessage(browser: browser, mainFrame: a == 1, channel: s1, payload: s2)
         case 50: self = .evaluateResult(token: request, status: Int(a), value: s1)
         case 51: self = .statusMessage(browser: browser, text: s1)
+        case 52: self = .authPrompt(browser: browser, token: request, host: s1, realm: s2, isSecure: a != 0)
+        case 53: self = .jsDialog(browser: browser, token: request, type: Int32(truncatingIfNeeded: a), origin: s1, textJSON: s2)
+        case 54: self = .jsDialogDismissed(browser: browser)
         default: self = .unknown(kind: kind)
         }
     }

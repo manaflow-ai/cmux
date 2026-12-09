@@ -1,58 +1,39 @@
-// A drag that starts in the transcript's side gutters or its empty row spacing selects text, as a
-// document's margins and line gaps do (Leo 2026-10-21: "i want click and drag to highlight text even
+// A drag starting in the transcript's side gutters or empty row spacing selects text, as a document's margins do (Leo 2026-10-21: "i want click and drag to highlight text even
 // when im just clicking on the left or right of the main pane").
 //
-// The browser cannot do this alone. The page is `user-select: none` with messages opting back in
-// (shared/desktop.css), and the rows are absolutely placed (virtualized), so a press in the gutter
-// hits the scroller or its spacer and the browser's own hit test finds no line beside it: no
-// selection starts, and making the gutter selectable would anchor at the thread's start instead.
-// So a press there is taken over: it starts nothing until the pointer moves, then selects from the
-// nearest mounted caret beside the press to the caret under the pointer, both read with x clamped
-// into the column.
-// The press still takes focus off the composer as a press on the background always has (Leo
-// 2026-10-20, composerFocus.ts); a plain click selects nothing.
+// The browser can't do this alone: the page is `user-select: none` with messages opting back in (shared/desktop.css), and rows are absolutely placed (virtualized), so a gutter press hits the scroller or spacer and finds no line beside it. Making the gutter selectable would anchor at the thread's start. So the press is taken over: nothing starts until the pointer moves, then it selects from the nearest mounted caret beside the press to the caret under the pointer, x clamped into the column.
+// The press still takes focus off the composer (Leo 2026-10-20, composerFocus.ts); a plain click selects nothing.
 //
-// Stop conditions: the window and scroll listeners are added on a gutter or gap press and removed on
-// pointerup, on a move with the button up (released outside the page), on window blur, and when the
-// transcript unmounts; the frame request is cancelled with them. A selection the drag left keeps its
-// two end rows mounted (at most two) through one `selectionchange` listener and one MutationObserver
-// on those rows' parents (childList only), both removed when the selection is cleared, no longer
-// starts in its row or loses an end row, on the next margin press, on a chat change, or on unmount. One caret hit test per animation
-// frame while the drag lasts, nothing per row. Edge scrolling repeats only while the pointer stays
-// above or below the view during the drag, and stops at the view's end.
+// Cleanup: window and scroll listeners and the frame request are removed on pointerup, on a move with the button up, on window blur, and on unmount. A selection the drag leaves keeps its two end rows mounted via one `selectionchange` listener and one childList MutationObserver on those rows' parents. Both go when the selection is cleared, leaves its row or loses an end row, on the next margin press, on chat change, or on unmount. One caret hit test per animation frame during a drag. Edge scrolling repeats only while the pointer stays above or below the view, and stops at the view's end.
 
 import { swallowsPress } from "../menuPressGuard";
 
-/// A row kept mounted while a drag's selection starts in it: its id, and its index in the rows when
-/// the drag started (read from the row's `aria-posinset`, so holding it walks no rows).
+/// A row held mounted while a drag's selection starts in it: its id and its index at drag start (from `aria-posinset`, no row walk).
 export type HeldRow = { id: string; index: number };
 
-/// The column's left and right edges, and the view's box, in client coordinates.
+/// The column's left and right edges and the view's box, in client coordinates.
 export type GutterGeometry = {
   column: { left: number; right: number };
   view: { left: number; right: number; top: number; bottom: number };
-  /// The scrollbar's lane at the view's right edge: a press there is the scrollbar's.
+  /// The scrollbar lane at the view's right edge; a press there is the scrollbar's.
   lane: number;
 };
 
-/// How far the pointer moves before a press in the gutter becomes a selection, in CSS pixels; a
-/// plain click does nothing (no selection, no focus change).
+/// Pointer travel in CSS pixels before a gutter press becomes a selection; a plain click does nothing.
 export const GUTTER_DRAG_THRESHOLD = 3;
-/// The widest step an edge scroll takes in one frame, in CSS pixels.
+/// Widest edge-scroll step per frame, in CSS pixels.
 const EDGE_SCROLL_MAX = 40;
-/// The scrollbar lane when the scroller does not name one (conversation.css --acpmux-scrollbar-lane).
+/// Scrollbar lane when the scroller names none (conversation.css --acpmux-scrollbar-lane).
 const DEFAULT_LANE = 16;
 
-/// Whether `x` lies in a side gutter: inside the view, left or right of the column, and clear of
-/// the scrollbar's lane.
+/// Whether `x` is in a side gutter: inside the view, beside the column, clear of the scrollbar lane.
 export function inGutter(x: number, geometry: GutterGeometry): boolean {
   const { column, view, lane } = geometry;
   if (x < view.left || x >= view.right - lane) return false;
   return x < column.left || x > column.right;
 }
 
-/// A point moved into the column's content box (one pixel in from each edge), and into the view
-/// above the bottom stack, where the caret hit test finds the text line at that height.
+/// Moves a point into the column's content box (1px in from each edge) and into the view above the bottom stack, so the caret hit test finds a line.
 export function clampIntoColumn(x: number, y: number, geometry: GutterGeometry): { x: number; y: number } {
   const { column, view } = geometry;
   const clamp = (value: number, low: number, high: number) =>
@@ -60,12 +41,12 @@ export function clampIntoColumn(x: number, y: number, geometry: GutterGeometry):
   return { x: clamp(x, column.left, column.right), y: clamp(y, view.top, view.bottom) };
 }
 
-/// Whether the pointer has moved far enough from the press to start a selection.
+/// Whether the pointer moved far enough to start a selection.
 export function pastThreshold(dx: number, dy: number): boolean {
   return Math.hypot(dx, dy) >= GUTTER_DRAG_THRESHOLD;
 }
 
-/// The edge scroll for a pointer `y` outside the view: negative above, positive below, 0 inside.
+/// Edge scroll for pointer `y` outside the view: negative above, positive below, 0 inside.
 export function edgeScrollStep(y: number, view: { top: number; bottom: number }): number {
   const past = y < view.top ? y - view.top : y > view.bottom ? y - view.bottom : 0;
   if (past === 0) return 0;
@@ -79,14 +60,11 @@ type CaretDocument = Document & {
   caretRangeFromPoint?: (x: number, y: number) => Range | null;
 };
 
-// Composer strips contain a full-width layout context around their actual controls. Keep those
-// controls (and their padding) under native pointer ownership while allowing a drag from the
-// context's blank room to use the transcript selection path.
+// Composer strips have a full-width layout context around their controls. Controls and padding keep native pointer handling; a drag from the blank room uses the transcript selection path.
 const INTERACTIVE_TARGETS =
   'button, a[href], input, textarea, select, label, summary, [contenteditable="true"], [draggable="true"], [data-interactive], [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="textbox"], [role="combobox"], [role="listbox"], [role="menu"], [role="dialog"]';
 
-/// The caret at a client point: the standard caretPositionFromPoint, else WebKit's and older
-/// Chromium's caretRangeFromPoint.
+/// The caret at a client point: caretPositionFromPoint, else caretRangeFromPoint (WebKit, older Chromium).
 export function caretAt(doc: Document, x: number, y: number): Caret | undefined {
   const caretDoc = doc as CaretDocument;
   if (typeof caretDoc.caretPositionFromPoint === "function") {
@@ -100,9 +78,7 @@ export function caretAt(doc: Document, x: number, y: number): Caret | undefined 
   return undefined;
 }
 
-/// A transcript surface can paint selectable code inside an open shadow root (@pierre/diffs).
-/// Events retargeted to its host still carry the composed path, so leave those presses to the
-/// browser's native shadow selection instead of treating the host's row padding as a gap.
+/// Transcript code may sit in an open shadow root (@pierre/diffs). Retargeted events still carry the composed path, so those presses stay with the browser's native shadow selection.
 function shadowTextPress(event: PointerEvent): boolean {
   return event.composedPath().some((part) => {
     if (typeof ShadowRoot !== "undefined" && part instanceof ShadowRoot) return true;
@@ -113,8 +89,7 @@ function shadowTextPress(event: PointerEvent): boolean {
 
 type CaretHit = { caret: Caret; row: HTMLElement };
 
-/// A text node that the browser would include in a native selection. Mounted rows are bounded by
-/// virtualization; this check is only used during the one pointerdown that resolves a gap anchor.
+/// A text node a native selection would include. Used only in the one pointerdown that resolves a gap anchor; mounted rows are bounded by virtualization.
 function selectableTextNode(node: Node): boolean {
   const element = node.parentElement;
   if (!element || !node.textContent?.trim()) return false;
@@ -129,8 +104,7 @@ function selectableTextNode(node: Node): boolean {
   return true;
 }
 
-/// Native selection already owns a press on rendered selectable text. An element's padding can
-/// have the same event target as its text, so use the actual text rectangles to distinguish it.
+/// Native selection owns presses on rendered selectable text. Padding can share the text's event target, so the actual text rectangles decide.
 function hitsText(doc: Document, thread: HTMLElement, x: number, y: number): boolean {
   const caret = caretAt(doc, x, y);
   if (!caret || caret.node.nodeType !== 3 || !thread.contains(caret.node) || !selectableTextNode(caret.node))
@@ -142,9 +116,7 @@ function hitsText(doc: Document, thread: HTMLElement, x: number, y: number): boo
   );
 }
 
-/// Finds the closest visible text line around a gap. A line above contributes its end caret, a line
-/// below its start caret; a side gutter uses the line edge nearest that gutter. It walks only the
-/// mounted thread subtree, once at pointerdown, and never runs in the drag's animation-frame path.
+/// Finds the closest visible text line around a gap: a line above gives its end caret, below its start caret, and a side gutter uses the nearest line edge. Walks only the mounted thread subtree, once at pointerdown, never in the drag's frame path.
 function nearestCaretAtPoint(
   doc: Document,
   thread: HTMLElement,
@@ -172,8 +144,7 @@ function nearestCaretAtPoint(
       const lineX = above ? endX : below ? startX : Math.min(Math.max(x, rect.left + 0.5), rect.right - 0.5);
       const horizontal = Math.max(rect.left - x, x - rect.right, 0);
       const edge = above ? (rtl ? rect.left : -rect.right) : below ? (rtl ? -rect.right : rect.left) : horizontal;
-      // Prefer the nearest line. An exact midpoint picks the line above so its end is the stable
-      // document-style anchor; moving toward the next row then extends in the expected direction.
+      // Prefer the nearest line; an exact midpoint picks the line above so its end is the anchor and moving toward the next row extends the right way.
       if (
         !best ||
         distance < best.distance - 0.01 ||
@@ -204,14 +175,10 @@ function nearestCaretAtPoint(
   return caret && row ? { caret, row } : undefined;
 }
 
-/// The caret in a transcript row at a client point. Over a blank band (below the last row, or
-/// between rows) Chromium's hit test snaps to the nearest line, but WebKit's (the app's engine)
-/// returns the spacer at offset 0, which reads as the thread's start; so the point is tried again
-/// inside the mounted row at that height (the last one starting above it, else the first), where
-/// both engines find the line nearest it: a row's end below its text, its start above.
+/// The caret in a transcript row at a client point. Over a blank band Chromium snaps to the nearest line, but WebKit (the app's engine) returns the spacer at offset 0, read as the thread's start. So the point is retried inside the mounted row at that height (the last starting above it, else the first), where both engines find the nearest line.
 function rowCaretAt(doc: Document, thread: HTMLElement, x: number, y: number): Caret | undefined {
   const caret = caretAt(doc, x, y);
-  // Rows are absolutely placed, so their order is read from their boxes, not the DOM.
+  // Rows are absolutely placed, so order comes from their boxes, not the DOM.
   if (caret && thread.contains(caret.node) && rowOf(caret.node)) return caret;
   let row: { node: HTMLElement; box: DOMRect } | undefined;
   for (const node of thread.querySelectorAll<HTMLElement>(".acpmux-row")) {
@@ -230,8 +197,7 @@ function rowCaretAt(doc: Document, thread: HTMLElement, x: number, y: number): C
   return inRow && row.node.contains(inRow.node) ? inRow : caret;
 }
 
-/// The gutter geometry now: the column from a mounted row (rows sit --cv-inset in, the column's
-/// content box), the view from the scroller less the bottom stack laid over its foot.
+/// The gutter geometry now: column from a mounted row (rows sit --cv-inset in), view from the scroller less the bottom stack over its foot.
 function measure(scroller: HTMLElement, thread: HTMLElement): GutterGeometry | undefined {
   const row = thread.querySelector<HTMLElement>(".acpmux-row");
   if (!row) return undefined;
@@ -248,28 +214,18 @@ function measure(scroller: HTMLElement, thread: HTMLElement): GutterGeometry | u
   };
 }
 
-/// Installs gutter drag-to-select on the transcript's scroller. `thread` holds the rows; the
-/// selection's ends always lie inside it. `onReaderScroll` is told of each step the drag scrolls the
-/// view by, so the transcript takes it as the reader's own scroll (it stops following the latest
-/// message) and does not pull the view back. `hold` keeps rows mounted that the transcript would
-/// otherwise unmount as the view moves (it virtualizes rows, and a selection whose end unmounts
-/// loses it): the row the selection starts in from the drag's first move, then both end rows once the
-/// button lifts, until the selection is cleared or no longer starts there. It is called when the drag
-/// starts, when it ends and when the selection lets go, never per move. Returns `release`, which ends
-/// any drag and lets its rows go (the transcript calls it when it shows another chat), and `remove`,
-/// the uninstaller.
+/// Installs gutter drag-to-select on the transcript's scroller. `thread` holds the rows; selection ends always lie inside it. `onReaderScroll` is told each drag scroll step so the transcript treats it as the reader's scroll (stops following the latest message). `hold` keeps rows mounted that virtualization would unmount (a selection loses an unmounted end): the start row from the first move, both end rows once the button lifts, until the selection clears or leaves. Called at drag start, end and selection release, never per move. `scrollBy` moves the view for an edge scroll step instead of a write to the scroller, for a list whose scroller only its engine writes (list/listEngine.ts). Returns `release` (ends any drag and frees rows; called on chat change) and `remove`, the uninstaller.
 export function installGutterSelect(
   scroller: HTMLElement,
   thread: HTMLElement,
   onReaderScroll: () => void = () => {},
   hold: (rows: HeldRow[] | undefined) => void = () => {},
   surface: HTMLElement | null = null,
+  scrollBy?: (delta: number) => void,
 ): { release(): void; remove(): void } {
   const doc = scroller.ownerDocument;
   const win = doc.defaultView ?? window;
-  // The floating composer is a sibling overlay of the scroller. Listen on their shared surface so a
-  // blank location strip can start the same drag as the scroller's spacer, while keeping controls
-  // (and the composer card) in charge of their own presses.
+  // The floating composer is a sibling overlay of the scroller. Listening on their shared surface lets a blank location strip start the same drag as the spacer, while controls and the composer card keep their own presses.
   const eventSurface = surface ?? scroller;
   type Drag = {
     pointerId: number;
@@ -278,23 +234,18 @@ export function installGutterSelect(
     x: number;
     y: number;
     geometry: GutterGeometry;
-    /// Where the press reads, as a collapsed live Range: when the text under it changes while the
-    /// button is held (a streaming reply redraws its markdown), the DOM moves the point with it
-    /// (into the parent of a node taken out, or to the end of text that shrank), never out of range.
+    /// The press point as a collapsed live Range: if text under it changes mid-drag (streaming markdown), the DOM moves the point but keeps it in range.
     anchor: Range;
-    /// The row the press reads in. The start must stay inside it: a row taken out moves a live
-    /// Range's point to the thread, which would start the selection somewhere else.
+    /// The row the press reads in. The start must stay inside it: a removed row moves a live Range's point to the thread, starting the selection elsewhere.
     row: HTMLElement;
     selecting: boolean;
   };
   let drag: Drag | undefined;
   let frame = 0;
-  /// Rows are held (`hold`) for the drag, or for the selection it left: the row its start lies in,
-  /// and once the button lifts the row its end lies in.
+  /// Rows held (`hold`) for the drag or its selection: the start row, and the end row once the button lifts.
   let held: { row: HTMLElement; focus?: HTMLElement } | undefined;
   const inThread = (caret: Caret | undefined): caret is Caret => caret != null && thread.contains(caret.node);
-  /// Moves the selection's end to the pointer. False once the start has left the transcript (its row
-  /// was taken out), when the drag ends instead of scrolling on with nothing to select.
+  /// Moves the selection's end to the pointer. False once the start left the transcript (row removed), ending the drag.
   const extend = (current: Drag): boolean => {
     const { startContainer, startOffset } = current.anchor;
     if (!current.row.isConnected || !thread.contains(current.row) || !current.row.contains(startContainer))
@@ -312,21 +263,21 @@ export function installGutterSelect(
     const before = scroller.scrollTop;
     if (step !== 0) {
       onReaderScroll();
-      scroller.scrollTop = before + step;
+      if (scrollBy) scrollBy(step);
+      else scroller.scrollTop = before + step;
     }
     if (!extend(current)) {
       stop();
       return;
     }
-    // The pointer still past an edge keeps the view moving, one step a frame, until it comes back,
-    // the view reaches its end, the button lifts or the window lets go.
+    // A pointer still past an edge keeps scrolling one step per frame until it returns, the view ends, the button lifts or the window blurs.
     if (step !== 0 && scroller.scrollTop !== before) frame = win.requestAnimationFrame(tick);
   };
-  /// The view scrolled under a still pointer (the wheel, or the edge scroll): the caret under it moved.
+  /// The view scrolled under a still pointer (wheel or edge scroll), so the caret under it moved.
   const onScroll = () => {
     if (drag?.selecting && !frame) frame = win.requestAnimationFrame(tick);
   };
-  /// Lets the held rows go: the selection was cleared, moved, or another press began.
+  /// Frees the held rows: selection cleared, moved, or another press began.
   const release = () => {
     doc.removeEventListener("selectionchange", onSelectionChange);
     rowsGone.disconnect();
@@ -334,9 +285,7 @@ export function installGutterSelect(
     held = undefined;
     hold(undefined);
   };
-  /// A held end row taken out (the message was removed): the selection's end moved with the DOM to
-  /// somewhere the reader never chose, so it is cleared rather than left selecting other text. True
-  /// when it did. (Browsers do not all send `selectionchange` for that move, so `rowsGone` asks too.)
+  /// A held end row was removed: the selection's end moved with the DOM somewhere unchosen, so clear it. True when cleared. (Not all browsers send `selectionchange` for that, so `rowsGone` asks too.)
   const clearIfRowGone = (): boolean => {
     if (!held || (held.row.isConnected && (!held.focus || held.focus.isConnected))) return false;
     const selection = doc.getSelection();
@@ -345,16 +294,13 @@ export function installGutterSelect(
     release();
     return true;
   };
-  /// Watches only the held rows' parents' own children (no subtree), from the button lifting until
-  /// the selection lets go: one check of two nodes per batch of rows mounted or taken out.
+  /// Watches only the held rows' parents' direct children, from button lift until the selection releases: one two-node check per batch of mounts or removals.
   const rowsGone = new MutationObserver(() => clearIfRowGone());
   function onSelectionChange() {
     if (clearIfRowGone()) return;
     const selection = doc.getSelection();
     const anchor = selection?.anchorNode;
-    // The selection was cleared, or moved off the rows the drag left it in (a Shift-click moved its
-    // end elsewhere): it is the reader's own now, and the rows go back to being virtualized as for
-    // any other selection.
+    // Selection cleared, or moved off the drag's rows (e.g. Shift-click): it is the reader's now, and rows return to normal virtualization.
     const focus = selection?.focusNode;
     if (
       !held ||
@@ -366,7 +312,7 @@ export function installGutterSelect(
     )
       release();
   }
-  /// Ends the drag. A selection it made keeps its end rows mounted until it lets go (`release`).
+  /// Ends the drag. A selection it made keeps its end rows mounted until `release`.
   const stop = () => {
     const current = drag;
     drag = undefined;
@@ -391,7 +337,7 @@ export function installGutterSelect(
   function onMove(event: PointerEvent) {
     const current = drag;
     if (!current || event.pointerId !== current.pointerId) return;
-    // The button came up outside the page (no pointerup reached it).
+    // The button came up outside the page; no pointerup arrived.
     if ((event.buttons & 1) === 0) {
       stop();
       return;
@@ -418,8 +364,7 @@ export function installGutterSelect(
       current.y = event.clientY;
       extend(current);
     } else if (current) {
-      // A plain click in the margin selects nothing, and lets go of a selection in the transcript as
-      // a click in a document's margin does. A field's caret (the composer's) stays.
+      // A plain margin click selects nothing and clears a transcript selection, as in a document. A field's caret (composer) stays.
       const selection = doc.getSelection();
       if (selection?.anchorNode && thread.contains(selection.anchorNode)) selection.removeAllRanges();
     }
@@ -436,14 +381,11 @@ export function installGutterSelect(
       event.shiftKey
     )
       return;
-    // Before classifying the target as row padding, preserve native ownership for any text surface
-    // painted in an open shadow root. The shadow component owns its own selection; this handler
-    // does not attempt to synthesize a range across that boundary.
+    // Open shadow-root text surfaces own their selection; leave them native, since no range can be synthesized across that boundary.
     if (shadowTextPress(event)) return;
     // A press that only closes an open composer menu does nothing else (menuPressGuard.ts).
     if (swallowsPress(doc)) return;
-    // Own only known empty layout boxes, never a content element or its descendants. Row-local
-    // padding has an explicit hit target, so native media and future content need no denylist.
+    // Own only known empty layout boxes, never content or its descendants. Row padding has an explicit hit target, so media and future content need no denylist.
     const target = event.target;
     const directTranscriptTarget = target === scroller || target === thread || target === thread.parentElement;
     const targetElement = target instanceof Element ? target : undefined;
@@ -451,8 +393,7 @@ export function installGutterSelect(
       targetElement?.closest<HTMLElement>("[data-transcript-gap='row']") &&
       thread.contains(targetElement.closest("[data-transcript-gap='row']")),
     );
-    // A blank box that is the row's room (a reply's action row over a status row) counts only when
-    // the press lands on the box itself, never on one of its controls.
+    // A blank row-room box (e.g. a reply's action row over a status row) counts only when pressed itself, not its controls.
     const blankPress = Boolean(
       targetElement?.getAttribute("data-transcript-gap") === "blank" && thread.contains(targetElement),
     );
@@ -466,8 +407,7 @@ export function installGutterSelect(
     if (!directTranscriptTarget && !stripPress && !rowGapPress && !blankPress) return;
     const geometry = measure(scroller, thread);
     if (!geometry) return;
-    // A spacer band under the last row is still part of the transcript, even when the x coordinate is
-    // inside the centered column. The bottom stack's child strip is the overlay equivalent.
+    // The spacer band under the last row is transcript even inside the centered column's x range; the bottom stack's child strip is the overlay equivalent.
     const inBottomBand =
       event.clientY >= geometry.view.bottom &&
       event.clientX >= geometry.view.left &&
@@ -480,8 +420,7 @@ export function installGutterSelect(
     if ((rowGapPress || blankPress) && hitsText(doc, thread, event.clientX, event.clientY)) return;
     const point = clampIntoColumn(event.clientX, event.clientY, geometry);
     const resolved = nearestCaretAtPoint(doc, thread, point.x, point.y, geometry.view);
-    // A plain click in a gap with no mounted text clears an existing transcript selection, while
-    // leaving the browser's normal background focus behavior untouched.
+    // A gap with no mounted text clears an existing transcript selection, leaving native background focus alone.
     if (!resolved) {
       stop();
       release();
@@ -490,8 +429,7 @@ export function installGutterSelect(
       return;
     }
     const { caret, row } = resolved;
-    // No native press: it would start no selection here. Focus leaves the composer (or a row) as
-    // the native press on the background moved it, to the page.
+    // No native press, since it would select nothing here: focus leaves the composer (or row) for the page, as a native background press does.
     event.preventDefault();
     const active = doc.activeElement;
     if (active instanceof HTMLElement && active !== doc.body) active.blur();
@@ -515,7 +453,7 @@ export function installGutterSelect(
     scroller.addEventListener("scroll", onScroll, { passive: true });
   };
   eventSurface.addEventListener("pointerdown", onDown, true);
-  /// Ends a drag without extending it, and lets every held row go.
+  /// Ends a drag without extending it and frees every held row.
   const end = () => {
     drag = undefined;
     stop();
@@ -544,7 +482,7 @@ function rowOf(node: Node | null | undefined): HTMLElement | undefined {
   return element?.closest<HTMLElement>(".acpmux-row") ?? undefined;
 }
 
-/// A row to hold: its id and index, read from its own attributes (no walk of the rows).
+/// A row to hold: id and index from its own attributes, no row walk.
 function heldRow(row: HTMLElement): HeldRow | undefined {
   const index = Number(row.getAttribute("aria-posinset")) - 1;
   const id = row.dataset.rowId;

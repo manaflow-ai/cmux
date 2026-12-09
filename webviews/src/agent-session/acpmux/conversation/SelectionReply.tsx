@@ -16,7 +16,7 @@
 // agent-pane.selection-reply): `chip` (the default: quote glyph and "Reply"), `icon` (glyph only),
 // `none` (the right-click menu alone) and `row` (a Reply button on every message's action row,
 // kept to show why the chip won).
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
 import { Quote } from "./icons";
@@ -53,7 +53,28 @@ export function RowReplyButton({ text }: { text: string }) {
 }
 
 /// The chip over the selection's end. Mounted once per pane (App.tsx), on the document's body.
-export function SelectionReplyChip({ doc = document }: { doc?: Document }) {
+/// Calls `place` whenever the transcript under `root` or one of its rows changes size, rows the
+/// transcript mounts later included; the returned function stops watching.
+function watchTranscriptRows(view: Window & typeof globalThis, root: Element, place: () => void): () => void {
+  const sizes = new view.ResizeObserver(place);
+  const watched = new WeakSet<Element>();
+  const watchRows = () => {
+    for (const element of [root, ...Array.from(root.querySelectorAll("[data-row-id]"))]) {
+      if (watched.has(element)) continue;
+      watched.add(element);
+      sizes.observe(element);
+    }
+  };
+  watchRows();
+  const mounts = view.MutationObserver ? new view.MutationObserver(watchRows) : undefined;
+  mounts?.observe(root.querySelector(".acpmux-thread") ?? root, { childList: true });
+  return () => {
+    sizes.disconnect();
+    mounts?.disconnect();
+  };
+}
+
+function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
   const t = useT();
   const current = useSelectionReplyLook();
   const enabled = current === "chip" || current === "icon";
@@ -118,22 +139,7 @@ export function SelectionReplyChip({ doc = document }: { doc?: Document }) {
         const next = selectionReplyTarget(doc);
         return previous && next && sameReplyTarget(previous, next) ? previous : next;
       });
-    const sizes = new view.ResizeObserver(place);
-    const watched = new WeakSet<Element>();
-    const watchRows = () => {
-      for (const element of [root, ...Array.from(root.querySelectorAll("[data-row-id]"))]) {
-        if (watched.has(element)) continue;
-        watched.add(element);
-        sizes.observe(element);
-      }
-    };
-    watchRows();
-    const mounts = view.MutationObserver ? new view.MutationObserver(watchRows) : undefined;
-    mounts?.observe(root.querySelector(".acpmux-thread") ?? root, { childList: true });
-    return () => {
-      sizes.disconnect();
-      mounts?.disconnect();
-    };
+    return watchTranscriptRows(view, root, place);
   }, [doc, enabled, showing]);
 
   // Where no transcript text is under it (selectionReplyPlace), read once per shown selection.
@@ -170,11 +176,12 @@ export function SelectionReplyChip({ doc = document }: { doc?: Document }) {
     <button
       ref={chip}
       type="button"
-      className="cv-selection-reply"
+      className="cv-selection-reply ui-glass"
       data-look={current}
       data-hidden={hidden ? "true" : undefined}
       aria-hidden={hidden ? true : undefined}
       aria-label={label}
+      // tooltip-allow: only the icon look has a tooltip; the chip look shows its words and has none.
       title={current === "icon" ? label : undefined}
       style={
         placed
@@ -192,3 +199,7 @@ export function SelectionReplyChip({ doc = document }: { doc?: Document }) {
     doc.body,
   );
 }
+
+// The pane draws again on every streamed token (its snapshot is new each time); these take no props that change
+// with it, so they draw only when their own props or state do (bench/transcript-scroll-roundtrip.bench.ts, STREAM=1).
+export const SelectionReplyChip = memo(SelectionReplyChipView);

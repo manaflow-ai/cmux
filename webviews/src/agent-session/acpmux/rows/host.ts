@@ -46,6 +46,9 @@ export const CHAT_ROWS_OTHER_SID = "chat.rows.otherSid";
 /// `FIRST_WINDOW_MS` of its open's answer (chatSource.ts): that chat falls to v1 until another is
 /// chosen.
 export const CHAT_ROWS_SLOW = "chat.rows.slow";
+/// The daemon grants no row store on this connection (acpmux-client `surface_off`: the upgrade was
+/// refused, or granted no `chat`). True for the daemon's life, so the page stops asking (chatSource.ts).
+export const CHAT_ROWS_SURFACE_OFF = "surface_off";
 /// The longest a switch waits on the host's answer to an open (decision 276 e). `postNative` has
 /// no deadline of its own, so this is the one timer.
 export const OPEN_ANSWER_MS = 250;

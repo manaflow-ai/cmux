@@ -346,7 +346,7 @@ pub fn may_allow(request: &Value, option: &str, answers: Option<&Value>) -> bool
     if widens {
         return false;
     }
-    if super::questions::trust_cwd(request).is_some() {
+    if super::questions::person_card(request) {
         return true;
     }
     let answers = answers.filter(|a| !a.is_null());
@@ -395,6 +395,6 @@ pub fn message(p: &Parts<'_>) -> Vec<u8> {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "mac_approvers_tests.rs"]
 mod tests;

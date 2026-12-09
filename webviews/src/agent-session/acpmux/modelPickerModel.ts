@@ -17,15 +17,21 @@ export type HarnessChoice = {
     shortName?: string;
     family?: string;
     unavailable?: string;
+    codexUpdateVersion?: string;
     efforts?: string[];
     effortsDeclared?: boolean;
     defaultEffort?: string;
     fast?: boolean;
     inlineFast?: boolean;
     release?: string;
+    /** The Cloud plan's included model: its note, and its row leads (cloudV2Inference.ts). */
+    included?: string;
+    /** That note in full, its tooltip. */
+    includedTitle?: string;
   }[];
   unavailable?: string;
   acpmuxHarness?: string;
+  login?: string;
   /** The catalog's launcher kind (`_acpmux/models` `kind`): acpmux's own Claude Code backend is
    * CLAUDE_STDIO_KIND. */
   kind?: string;
@@ -36,6 +42,8 @@ export type HarnessChoice = {
   folder?: ModelPickerProps["catalog"][number]["folder"];
   /** The brand the row's mark draws (a folder profile's icon or family, else its id). */
   mark?: string;
+  /** What its models run on when that is no login of the harness's ("Included with your plan"). */
+  accountName?: string;
   /** The curated models listed first (topModels/); the rest fold under More models. */
   top?: readonly string[];
 };
@@ -62,6 +70,7 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
       },
       unavailable: entry.unavailable,
       acpmuxHarness: entry.id,
+      login: entry.auth?.login,
       ...(entry.kind ? { kind: entry.kind } : {}),
       pickable: entry.pickable !== false,
       folder: entry.folder,
@@ -76,7 +85,8 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
   for (const entry of ordered) {
     if (entry.folder || (entry.pickable === false && !entry.notInstalled)) continue;
     const name = agentName(entry.id, entry.name);
-    const existing = byName.get(name);
+    const key = entry.endpoint ? `endpoint:${entry.id}` : `name:${name}`;
+    const existing = byName.get(key);
     // An installed harness of the same name already stands for it.
     if (existing && entry.notInstalled) continue;
     if (!existing) {
@@ -99,13 +109,16 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
         },
         unavailable: entry.unavailable,
         acpmuxHarness: entry.id,
+        login: entry.auth?.login,
         ...(entry.kind ? { kind: entry.kind } : {}),
         pickable: true,
         ...(entry.notInstalled ? { notInstalled: true } : {}),
         ...(entry.top ? { top: entry.top } : {}),
+        ...(entry.mark ? { mark: entry.mark } : {}),
+        ...(entry.accountName ? { accountName: entry.accountName } : {}),
       };
       result.push(next);
-      byName.set(name, { choice: next, sources });
+      byName.set(key, { choice: next, sources });
       continue;
     }
     existing.sources.push(entry);

@@ -136,4 +136,25 @@ import Testing
                                           hostColumns: 120, hostRows: 20, visibleRows: 40)
         #expect(!fits.isCapped)
     }
+
+    /// iPhone Duo's vertical bar arrives as one side's safe-area inset (the closed display is
+    /// 466 pt wide with 84 pt on the trailing side; Split View puts it on the leading side). The
+    /// grid is measured between the insets, so the phone claims only columns a person can see,
+    /// and with no side insets the width is the page less its side padding, as before.
+    @Test func theGridIsMeasuredBetweenTheSideInsets() {
+        let duoCell = CGSize(width: 7.8, height: 16)
+        for (left, right) in [(CGFloat(0), CGFloat(84)), (84, 0)] {
+            let width = TerminalHostGridLayout.viewportWidth(pageWidth: 466, leftInset: left, rightInset: right, sidePadding: 6)
+            #expect(width == CGFloat(466 - 84 - 12))
+            let grid = TerminalHostGridLayout(viewportWidth: width, cell: duoCell, scale: 3, hostColumns: nil, hostRows: nil,
+                                              visibleRows: 30)
+            // 47 columns fit in 370 pt; the full width claimed 58, eleven of them under the bar.
+            #expect(grid.phoneColumns == 47)
+            #expect(left + 6 + CGFloat(grid.phoneColumns) * duoCell.width <= 466 - right)
+        }
+        // No side insets: the page less 6 pt on each side (iPhone 17 Pro: 402 pt, 390 pt of grid).
+        for page in [CGFloat(402), 375] {
+            #expect(TerminalHostGridLayout.viewportWidth(pageWidth: page, leftInset: 0, rightInset: 0, sidePadding: 6) == page - 12)
+        }
+    }
 }

@@ -43,8 +43,8 @@ mkdir -p "$work/ab"
 need_fetch() { [ -z "$2" ] && ! git cat-file -e "$1^{commit}" 2>/dev/null; }
 depth=""
 [ "$(git rev-parse --is-shallow-repository)" = "true" ] && depth="--depth=1"
-need_fetch "$against" "$before_key" && { git fetch --quiet $depth origin "$against" 2>/dev/null || git fetch --quiet $depth https://github.com/manaflow-ai/cmux.git "$against"; }
-need_fetch "$after" "$after_key" && { git fetch --quiet $depth origin "$after" 2>/dev/null || git fetch --quiet $depth https://github.com/manaflow-ai/cmux.git "$after"; }
+need_fetch "$against" "$before_key" && { git fetch --no-recurse-submodules --quiet $depth origin "$against" 2>/dev/null || git fetch --no-recurse-submodules --quiet $depth https://github.com/manaflow-ai/cmux.git "$against"; }
+need_fetch "$after" "$after_key" && { git fetch --no-recurse-submodules --quiet $depth origin "$after" 2>/dev/null || git fetch --no-recurse-submodules --quiet $depth https://github.com/manaflow-ai/cmux.git "$after"; }
 base="${CMUX_TUI_PIN_BASE:-https://files.cmux.com/cmux-tui}"
 fetch() { # label revision [key]
   local key="${3:-}" sum
@@ -61,7 +61,7 @@ ptmx_max="$(sysctl -n kern.tty.ptmx_max)"
 in_use="$(find /dev -maxdepth 1 -name 'ttys[0-9]*' 2>/dev/null | wc -l | tr -d ' ')"
 cap=$(( ptmx_max - in_use - 64 ))
 capped=""
-IFS=, read -r -a wanted <<< "$counts"
+IFS=, read -r -a wanted < <(printf '%s\n' "$counts")
 for n in "${wanted[@]}"; do
   if [ "$n" -le "$cap" ]; then capped="${capped:+$capped,}$n"; fi
 done

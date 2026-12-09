@@ -18,6 +18,7 @@ pub(super) fn bootstrap(r: &dyn Remote, bin: &str, target: &str) -> StepResult {
         let lock = hosts::lock_to_install(r)?;
         let fenced = lock.fence(r);
         let r: &dyn Remote = &fenced;
+        let signed_url = hosts::signed_channel::signed_channel_url("feat-cmux-next")?;
         let url = hosts::channel_url("feat-cmux-next")?;
         let body = hosts::run(
             r,
@@ -26,13 +27,32 @@ pub(super) fn bootstrap(r: &dyn Remote, bin: &str, target: &str) -> StepResult {
 acpmux_manifest=$(mktemp)
 trap 'rm -f "$acpmux_manifest"' EXIT
 trap 'exit 130' HUP INT TERM
-(ulimit -f 128; curl --proto '=https' --tlsv1.2 -fsS --max-time 30 --max-filesize 65536 {} -o "$acpmux_manifest")
+acpmux_code=$(ulimit -f 128; curl --proto '=https' --tlsv1.2 -sS --max-time 30 --max-filesize 65536 -o "$acpmux_manifest" -w '%{{http_code}}' {signed})
+if [ "$acpmux_code" = "200" ]; then
+    printf 'signed\n'
+elif [ "$acpmux_code" = "404" ] || [ "$acpmux_code" = "410" ]; then
+    (ulimit -f 128; curl --proto '=https' --tlsv1.2 -fsS --max-time 30 --max-filesize 65536 {legacy} -o "$acpmux_manifest")
+    printf 'unsigned\n'
+else
+    printf 'signed channel HTTP %s\n' "$acpmux_code" >&2
+    exit 1
+fi
 cat "$acpmux_manifest""#,
-                shell_quote(&url)
+                signed = shell_quote(&signed_url),
+                legacy = shell_quote(&url)
             ),
         )?;
-        anyhow::ensure!(body.len() <= 65536, "the channel exceeds 64 KiB");
-        let channel = hosts::Channel::parse(body.as_bytes())?;
+        anyhow::ensure!(body.len() <= 65536 + 16, "the channel exceeds 64 KiB");
+        let home = crate::config::default_home();
+        let keys = cmux_signed_envelope::linux_release::trusted_keys();
+        let channel = hosts::signed_channel::parse_bootstrap_channel(
+            body.as_bytes(),
+            &home,
+            "feat-cmux-next",
+            &keys,
+            &[],
+            hosts::signed_channel::now_secs(),
+        )?;
         let sha = channel.sha256_for(target)?;
         let url = channel.binary_url(target);
         hosts::run(r, &download_script(bin, &url, sha))?;
@@ -92,7 +112,7 @@ mv -f "$acpmux_tmp/acpmux" "$acpmux_bin"
     )
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 mod tests {
     use super::*;
 

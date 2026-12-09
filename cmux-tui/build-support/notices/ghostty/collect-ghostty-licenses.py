@@ -43,7 +43,7 @@ MAX_LICENSE_BYTES = 2 * 1024 * 1024
 # also changes this script, which keys the Ghostty helper caches.
 PINNED_LICENSES = Path(__file__).resolve().parent / "pinned-licenses"
 PINNED_MANIFEST_SHA256 = (
-    "574b17e813cfe8e43628de27e4ab9a6f7219badbae33fda4a60c7a057b2adb09"
+    "a2cb041d5712fee5eaf8f6d6408edaebbac56584d8b11fe8b0643592d99eaa43"
 )
 
 
@@ -114,9 +114,9 @@ def license_files(root: Path) -> list[Path]:
     result: list[Path] = []
     for path in root.rglob("*"):
         if (
-            path.is_file()
+            LICENSE_NAME.match(path.name)
             and ".git" not in path.parts
-            and LICENSE_NAME.match(path.name)
+            and path.is_file()
             and path.stat().st_size <= MAX_LICENSE_BYTES
         ):
             result.append(path)

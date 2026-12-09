@@ -85,6 +85,65 @@ struct BranchSizedForTests {
         }
     }
 
+    /// The Mac's dimensions chip (Aziz, 2026-12-04: "When the iPhone is connected and causing the
+    /// rendering on the Mac to be resized, we should show a chip ... labelling the dimensions"):
+    /// under Fit the smallest viewer a phone that is narrower but taller than the Mac's pane sets the
+    /// columns while the Mac still sets the rows. The Mac co-owns the grid, yet the phone resizes
+    /// it, so the Mac is told, with the grid's own cols x rows; the phone's release clears it. Before
+    /// this rule the Mac's share of the owners hid the chip. Another device (a TUI) is told the same way.
+    @Test func aPhoneThatNarrowsTheGridIsNamedEvenWhenTheMacSetsTheRows() async throws {
+        try await BranchDaemonHarness.with { h in
+            let (_, _, surface) = try await h.workspaceWithTerminal("sized-for-cols")
+            _ = try await h.connection.request(SetSizePolicyRequest(surface: surface, policy: .init(mode: "smallest")))
+            let target = TerminalAttachment.Target(surface: surface, generation: h.identity.generation)
+            let mac = try await TerminalAttachment.attach(
+                endpoint: h.endpoint, target: target, size: CellSize(cols: 100, rows: 20), claimGeometry: true,
+                device: TerminalSizingDevice(kind: "mac", name: "Studio"))
+            let phone = try await TerminalAttachment.attach(
+                endpoint: h.endpoint, target: target, size: CellSize(cols: 50, rows: 30), claimGeometry: false,
+                device: TerminalSizingDevice(kind: "iphone", name: "Pocket"))
+            let watchdog = Task {
+                try await Task.sleep(for: .seconds(30))
+                mac.detachNow()
+                phone.detachNow()
+            }
+            defer {
+                watchdog.cancel()
+                mac.detachNow()
+                phone.detachNow()
+            }
+            var macEvents = mac.events.makeAsyncIterator()
+
+            // The phone shows a full-screen app: its claim narrows the grid to its 50 columns; the
+            // Mac's 20 rows stay. The Mac is told the phone resizes its pane, at 50 x 20.
+            phone.claimGeometry(reporting: CellSize(cols: 50, rows: 30))
+            let narrowed = await Self.notice(in: &macEvents) { notice, _ in notice != nil }
+            #expect(narrowed?.ownerName == "Pocket" && narrowed?.ownerKind == "iphone",
+                    "the Mac's share of the owners hid the phone that resizes it: \(String(describing: narrowed))")
+            #expect(narrowed?.cols == 50 && narrowed?.rows == 20,
+                    "the chip must label the grid the Mac shows: \(String(describing: narrowed))")
+            #expect(narrowed?.mode == "smallest")
+
+            // The phone leaves the full-screen app: its release gives the Mac its grid back and the
+            // chip goes.
+            phone.sendReleaseGeometry()
+            let released = await Self.notice(in: &macEvents) { notice, state in notice == nil && state.cols == 100 }
+            #expect(released == nil, "the phone's release must clear the chip")
+
+            // Another device (a TUI over SSH, 80 x 40): its claim narrows the columns the same way.
+            let tui = try await TerminalAttachment.attach(
+                endpoint: h.endpoint, target: target, size: CellSize(cols: 80, rows: 40), claimGeometry: true,
+                device: TerminalSizingDevice(kind: "tui", name: "devbox"))
+            defer { tui.detachNow() }
+            let other = await Self.notice(in: &macEvents) { notice, _ in notice != nil }
+            #expect(other?.ownerName == "devbox" && other?.ownerKind == "tui" && other?.cols == 80 && other?.rows == 20,
+                    "another device that resizes the Mac's pane must show the chip too: \(String(describing: other))")
+            tui.detachNow()
+            let gone = await Self.notice(in: &macEvents) { notice, state in notice == nil && state.cols == 100 }
+            #expect(gone == nil, "the other device's detach must clear the chip")
+        }
+    }
+
     /// The first size state whose notice (and state) matches `wanted`; `.some(nil)` is a cleared
     /// notice. Returns the matched notice, or a sentinel notice naming the end of the stream.
     /// `@concurrent`, like `AsyncStream.Iterator.next()`: the caller sends its iterator here once,

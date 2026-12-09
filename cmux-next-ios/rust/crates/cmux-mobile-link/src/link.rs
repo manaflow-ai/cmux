@@ -44,6 +44,13 @@ const LANE_CONFIRM: Duration = Duration::from_secs(10);
 /// How long opening an input-lane channel waits for a negotiated lane that
 /// is still connecting before it falls back to the main stream.
 const LANE_WAIT: Duration = Duration::from_secs(2);
+/// How long a probe waits for the main stream's pong before it also pings
+/// on the input lane ([`Link::probe`]). Above the round trip of a healthy
+/// relayed link, so an idle link sends one ping per probe as before.
+const PROBE_HEDGE: Duration = Duration::from_millis(500);
+/// Set in the nonce of a ping the link's own numbers do not count ([`Link::proof_ping`]). The
+/// peer echoes a nonce as it came, and counted nonces count up from 1, far below this.
+const UNCOUNTED_PING: u64 = 1 << 63;
 /// How long a channel's owner may leave its full queue unread before that
 /// channel is closed (`overflow`).
 const CHANNEL_STALL: Duration = Duration::from_secs(3);
@@ -272,6 +279,11 @@ impl Outbox {
         }
     }
 
+    /// Payload bytes queued on this stream (input and bulk channels).
+    fn queued_bytes(&self) -> usize {
+        self.lock().bytes.values().sum()
+    }
+
     /// Queue without waiting (control frames, open, close). `false` once
     /// the writer is gone.
     fn push(&self, class: Class, frame: Frame) -> bool {
@@ -357,6 +369,23 @@ impl Outbox {
             }
             ready.await;
         }
+    }
+
+    /// Drop `channel`'s queued data frames: the peer closed the channel and
+    /// discards anything still on its way. A terminal the phone gave up on a
+    /// slow link left up to [`CHANNEL_QUEUE_BYTES`] of its output queued here,
+    /// and its next attach then shared the link with that backlog until it
+    /// drained (T12: each reattach added one).
+    fn drop_channel(&self, channel: u32) {
+        {
+            let mut queues = self.lock();
+            queues.bytes.remove(&channel);
+            if queues.bulk.remove(&channel).is_some() {
+                queues.turns.retain(|turn| *turn != channel);
+            }
+            queues.input.retain(|frame| frame.channel != channel);
+        }
+        self.room.notify_waiters();
     }
 
     /// Stop accepting frames; the writer sends what is queued, then closes.
@@ -472,6 +501,30 @@ impl Inbox {
     }
 }
 
+/// A link's pings for its path report: counts since the link opened, round trips since the
+/// last [`Link::take_ping_stats`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PingStats {
+    /// Pings sent since the link opened.
+    pub sent: u64,
+    /// Pongs to them received since the link opened (late ones too).
+    pub answered: u64,
+    /// Pings still waiting for their pong when taken.
+    pub waiting: u64,
+    /// Round trips (ms) since the last take, at most [`Self::MAX_SAMPLES`].
+    pub samples: Vec<u32>,
+}
+
+impl PingStats {
+    pub const MAX_SAMPLES: usize = 256;
+
+    fn sample(&mut self, rtt: Duration) {
+        if self.samples.len() < Self::MAX_SAMPLES {
+            self.samples.push(u32::try_from(rtt.as_millis()).unwrap_or(u32::MAX));
+        }
+    }
+}
+
 struct Inner {
     role: Role,
     /// Per stream: [`MAIN`] and [`INPUT`].
@@ -490,6 +543,8 @@ struct Inner {
     next_nonce: AtomicU64,
     pings: Mutex<HashMap<u64, oneshot::Sender<Instant>>>,
     rtt: watch::Sender<Option<Duration>>,
+    /// Ping counts and round trips for the link's path report ([`Link::take_ping_stats`]).
+    ping_stats: Mutex<PingStats>,
     closed: watch::Sender<Option<String>>,
     incoming: tokio::sync::Mutex<mpsc::Receiver<IncomingChannel>>,
     /// A sender for the input lane's reader; dropped when the link closes so
@@ -500,6 +555,11 @@ struct Inner {
     transport: Mutex<Option<Box<dyn Any + Send>>>,
     /// The media lane, when the dial negotiated one.
     media: Mutex<Option<crate::media::MediaLane>>,
+    /// Bytes, round trips and keystroke echoes for the person's link report
+    /// ([`crate::link_report`]).
+    meter: crate::link_report::LinkMeter,
+    /// What a transport change should move ([`crate::link_proof`]).
+    proof: crate::link_proof::ProofMeter,
 }
 
 impl Inner {
@@ -528,6 +588,18 @@ impl Inner {
         self.push(MAIN, Class::Control, frame)
     }
 
+    /// Ping on the input lane with no one waiting for the pong: its arrival is an inbound
+    /// frame, which is what a probe hedged this way reads ([`Link::probe`]).
+    fn ping_lane(&self) {
+        let nonce = self.next_nonce.fetch_add(1, Ordering::Relaxed);
+        if self
+            .push(INPUT, Class::Control, Frame::new(0, FrameType::Ping, nonce.to_be_bytes().to_vec()))
+            .is_ok()
+        {
+            self.ping_stats.lock().unwrap_or_else(PoisonError::into_inner).sent += 1;
+        }
+    }
+
     fn received(&self) {
         *self.last_rx.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
     }
@@ -554,6 +626,17 @@ impl Inner {
             return;
         }
         tracing::debug!(reason, "link closed");
+        {
+            let now = tokio::time::Instant::now();
+            let transport = self.transport.lock().unwrap_or_else(PoisonError::into_inner);
+            let repair = transport.as_deref().and_then(crate::dial::wireguard::repair_of);
+            self.proof.closed(
+                now,
+                self.outboxes[MAIN].queued_bytes(),
+                self.meter.last_seconds_bytes(now),
+                repair,
+            );
+        }
         let channels: Vec<_> = self.lock_channels().drain().map(|(_, route)| route.inbox).collect();
         for inbox in channels {
             inbox.push_now(ChannelEvent::Closed(CloseInfo::new("link_closed", reason)));
@@ -619,12 +702,15 @@ impl Link {
             next_nonce: AtomicU64::new(1),
             pings: Mutex::new(HashMap::new()),
             rtt: watch::channel(None).0,
+            ping_stats: Mutex::new(PingStats::default()),
             closed: watch::channel(None).0,
             incoming: tokio::sync::Mutex::new(incoming_rx),
             incoming_tx: Mutex::new(Some(incoming_tx.clone())),
             tasks: Mutex::new(Vec::new()),
             transport: Mutex::new(transport),
             media: Mutex::new(None),
+            meter: crate::link_report::LinkMeter::default(),
+            proof: crate::link_proof::ProofMeter::default(),
         });
         let (read_half, write_half) = tokio::io::split(stream);
         let writer =
@@ -837,7 +923,31 @@ impl Link {
 
     /// Round-trip one ping.
     pub async fn ping(&self) -> Result<Duration, LinkError> {
-        let nonce = self.inner.next_nonce.fetch_add(1, Ordering::Relaxed);
+        let busy = self.carrying();
+        let rtt = self.round_trip(true).await?;
+        self.inner.ping_stats.lock().unwrap_or_else(PoisonError::into_inner).sample(rtt);
+        self.inner.meter.on_rtt(rtt);
+        self.inner.rtt.send_replace(Some(rtt));
+        if busy {
+            self.inner.proof.on_busy_rtt(rtt);
+        }
+        Ok(rtt)
+    }
+
+    /// Round-trip one ping on the main stream that the link's own numbers do not count: not in
+    /// [`Self::take_ping_stats`] (sent, lost or its round trips), not in [`Self::rtt`].
+    /// [`crate::link_proof::spawn`] times a path change and a stream that carries a transfer
+    /// with it, and the ping numbers keep the meaning they had.
+    pub async fn proof_ping(&self) -> Result<Duration, LinkError> {
+        self.round_trip(false).await
+    }
+
+    /// One ping on the main stream and its pong. `counted`: it is one of the link's own pings.
+    /// An uncounted ping's nonce has [`UNCOUNTED_PING`] set, so its pong is not read as an
+    /// answer to a counted one.
+    async fn round_trip(&self, counted: bool) -> Result<Duration, LinkError> {
+        let nonce =
+            self.inner.next_nonce.fetch_add(1, Ordering::Relaxed) | if counted { 0 } else { UNCOUNTED_PING };
         let (tx, rx) = oneshot::channel();
         self.inner.pings.lock().unwrap_or_else(PoisonError::into_inner).insert(nonce, tx);
         // A caller that stops waiting (a probe's timeout) takes its entry out.
@@ -850,12 +960,38 @@ impl Link {
         let _pending = Pending(&self.inner, nonce);
         let started = Instant::now();
         self.inner.send_control(Frame::new(0, FrameType::Ping, nonce.to_be_bytes().to_vec()))?;
+        if counted {
+            self.inner.ping_stats.lock().unwrap_or_else(PoisonError::into_inner).sent += 1;
+        }
         let answered = rx
             .await
             .map_err(|_| LinkError::Closed(self.inner.closed_reason().unwrap_or_else(|| "closed".into())))?;
-        let rtt = answered.saturating_duration_since(started);
-        self.inner.rtt.send_replace(Some(rtt));
-        Ok(rtt)
+        Ok(answered.saturating_duration_since(started))
+    }
+
+    /// Whether the link carries a transfer now: it moved enough in its last two seconds
+    /// ([`crate::link_report::LinkMeter::carrying`]), or its main outbox is backed up
+    /// ([`crate::link_proof::BACKLOG_BYTES`]), which is also true of an upload that stalled.
+    pub fn carrying(&self) -> bool {
+        self.inner.meter.carrying(tokio::time::Instant::now())
+            || self.inner.outboxes[MAIN].queued_bytes() >= crate::link_proof::BACKLOG_BYTES
+    }
+
+    /// What a transport change should move, since the last call ([`crate::link_proof`]): one
+    /// reader, the app, which sends it with its latency records.
+    pub fn take_proof(&self) -> crate::link_proof::ProofWindow {
+        self.inner.proof.take(self.inner.meter.take_peaks(), self.repair())
+    }
+
+    /// The link's proof meter: [`crate::link_proof::spawn`] feeds it the pings it times.
+    pub fn proof(&self) -> &crate::link_proof::ProofMeter {
+        &self.inner.proof
+    }
+
+    /// The tunnel's loss repair counters, while a WireGuard tunnel runs under this link.
+    fn repair(&self) -> Option<crate::link_proof::RepairCounts> {
+        let transport = self.inner.transport.lock().unwrap_or_else(PoisonError::into_inner);
+        transport.as_deref().and_then(crate::dial::wireguard::repair_of)
     }
 
     /// Whether the link is alive, within `timeout`: `Ok(Some(rtt))` on the
@@ -867,11 +1003,26 @@ impl Link {
     /// Any frame proves only the peer-to-us direction: a link whose uplink
     /// alone broke still reads alive here until the peer's own keepalive
     /// closes it (15 s ping, 20 s timeout), the bound the link already had.
+    ///
+    /// The ping rides the main stream, behind whatever that stream's
+    /// transport already took: an upload through a narrow relay, or one
+    /// recovering a loss, holds it there for seconds while the peer has
+    /// nothing to send back, and the app redialed a link that was delivering
+    /// (a 20 Mbit/s relayed upload, 2026-12-06: round trips of 29, 81, 258
+    /// and 2 144 ms, then the probe failed and the upload ended early). So a
+    /// pong that is late by [`PROBE_HEDGE`] (a quarter of a shorter timeout)
+    /// gets a second ping on the input lane, a stream of its own that the
+    /// upload does not fill; its pong is a frame from the peer, `Ok(None)`.
+    /// A link with no lane, or one whose pong is on time, sends nothing more.
     pub async fn probe(&self, timeout: Duration) -> Result<Option<Duration>, LinkError> {
         /// How often arrivals are checked while the pong is outstanding.
         const TRAFFIC_CHECK: Duration = Duration::from_millis(50);
+        let began = tokio::time::Instant::now();
+        self.inner.proof.probe_began();
         let sent = Instant::now();
         let deadline = sent + timeout;
+        let hedge_at = sent + (timeout / 4).min(PROBE_HEDGE);
+        let mut hedged = false;
         let ping = self.ping();
         tokio::pin!(ping);
         loop {
@@ -882,14 +1033,52 @@ impl Link {
                 result = &mut ping => return result.map(Some),
                 () = tokio::time::sleep_until(next) => {
                     if self.inner.last_received() > sent {
+                        if hedged {
+                            self.inner.proof.probe_heard(began);
+                        }
                         return Ok(None);
                     }
                     if Instant::now() >= deadline {
+                        self.inner.proof.probe_failed(tokio::time::Instant::now());
                         return Err(LinkError::Timeout);
+                    }
+                    if !hedged && Instant::now() >= hedge_at && self.input_lane() == LaneState::Ready {
+                        hedged = true;
+                        self.inner.proof.probe_late();
+                        self.inner.ping_lane();
                     }
                 }
             }
         }
+    }
+
+    /// This link's pings since it opened (sent, answered, waiting) and the round trips measured
+    /// since the last call (at most [`PingStats::MAX_SAMPLES`]), which it takes: one reader, the
+    /// path report ([`crate::link_stat`]).
+    pub fn take_ping_stats(&self) -> PingStats {
+        let waiting = self.inner.pings.lock().unwrap_or_else(PoisonError::into_inner).len() as u64;
+        let mut stats = self.inner.ping_stats.lock().unwrap_or_else(PoisonError::into_inner);
+        PingStats {
+            sent: stats.sent,
+            answered: stats.answered,
+            waiting,
+            samples: std::mem::take(&mut stats.samples),
+        }
+    }
+
+    /// The person's report of this link at this moment ([`crate::link_report`]): `transport`,
+    /// `path`, `peer` and `candidates` come from the dial ([`crate::Connected`]).
+    pub fn report(
+        &self,
+        transport: crate::TransportKind,
+        path: crate::LinkPath,
+        peer: Option<std::net::IpAddr>,
+        candidates: crate::link_report::CandidatePair,
+    ) -> crate::link_report::LinkReport {
+        let mut report =
+            self.inner.meter.report(transport, path, peer, candidates, tokio::time::Instant::now());
+        report.proof = self.inner.proof.read(self.inner.meter.best_seconds(), self.repair());
+        report
     }
 
     /// The latest measured round-trip time.
@@ -935,6 +1124,25 @@ impl Link {
     }
 }
 
+/// Frame header bytes on the wire (channel, type, length), counted with each payload.
+const FRAME_OVERHEAD: usize = 9;
+
+/// Counts a frame going out; a data frame on the input lane is a keystroke whose echo is timed.
+fn meter_sent(inner: &Inner, stream: usize, frame: &Frame) {
+    let now = tokio::time::Instant::now();
+    inner.meter.on_sent(frame.payload.len() + FRAME_OVERHEAD, now);
+    if frame.kind != FrameType::Data {
+        return;
+    }
+    if stream == INPUT {
+        inner.meter.on_input(now);
+        inner.proof.on_lane_out(now);
+    } else {
+        let backed_up = inner.outboxes[MAIN].queued_bytes() >= crate::link_proof::BACKLOG_BYTES;
+        inner.proof.on_upload(frame.payload.len() + FRAME_OVERHEAD, backed_up, now);
+    }
+}
+
 async fn write_loop<W>(inner: Arc<Inner>, stream: usize, mut sink: FramedWrite<W, FrameCodec>)
 where
     W: AsyncWrite + Send + Unpin,
@@ -951,11 +1159,13 @@ where
             }
         };
         let mut pending = frame.payload.len();
+        meter_sent(&inner, stream, &frame);
         let mut result = sink.feed(frame).await;
         while result.is_ok() && pending < FLUSH_BYTES {
             match outbox.pop() {
                 Some(Next::Frame(frame)) => {
                     pending += frame.payload.len();
+                    meter_sent(&inner, stream, &frame);
                     result = sink.feed(frame).await;
                 }
                 Some(Next::Shutdown) => {
@@ -1032,6 +1242,18 @@ async fn read_loop<R>(
         if !matches!(frame.kind, FrameType::Ping | FrameType::Pong) {
             inner.received_traffic();
         }
+        let now = tokio::time::Instant::now();
+        inner.meter.on_received(frame.payload.len() + FRAME_OVERHEAD, now);
+        if stream == MAIN {
+            inner.proof.on_main_in(now);
+        }
+        if frame.kind == FrameType::Data {
+            if stream == MAIN {
+                inner.meter.on_output(now);
+            } else {
+                inner.proof.on_lane_in(now);
+            }
+        }
         if stream == INPUT {
             // The peer is heard on the lane: use it.
             inner.lane.send_if_modified(|state| {
@@ -1050,6 +1272,11 @@ async fn read_loop<R>(
                 if let Ok(bytes) = <[u8; 8]>::try_from(&frame.payload[..]) {
                     let nonce = u64::from_be_bytes(bytes);
                     let waiter = inner.pings.lock().unwrap_or_else(PoisonError::into_inner).remove(&nonce);
+                    // A pong to a ping of ours counts as answered even when its caller stopped
+                    // waiting (a probe that saw other traffic first): it was not lost.
+                    if nonce & UNCOUNTED_PING == 0 && nonce < inner.next_nonce.load(Ordering::Relaxed) {
+                        inner.ping_stats.lock().unwrap_or_else(PoisonError::into_inner).answered += 1;
+                    }
                     if let Some(waiter) = waiter {
                         let _ = waiter.send(Instant::now());
                     }
@@ -1118,7 +1345,7 @@ async fn read_loop<R>(
                     // send waiting for room included, and no close goes back.
                     route.closed.store(true, Ordering::Release);
                     for outbox in &inner.outboxes {
-                        outbox.room.notify_waiters();
+                        outbox.drop_channel(frame.channel);
                     }
                     route.inbox.push_now(ChannelEvent::Closed(info));
                 }
@@ -1481,6 +1708,65 @@ mod tests {
     }
 
     use std::future::Future;
+
+    /// Bytes `link` still has queued for `channel` (all streams).
+    fn queued(link: &Link, channel: u32) -> usize {
+        link.inner
+            .outboxes
+            .iter()
+            .map(|outbox| {
+                let queues = outbox.lock();
+                queues.bytes.get(&channel).copied().unwrap_or(0)
+                    + queues.bulk.get(&channel).map_or(0, |queue| queue.iter().map(|f| f.payload.len()).sum())
+            })
+            .sum()
+    }
+
+    /// The peer's close drops what the channel still has queued: a terminal the
+    /// phone gave up on a slow link (to attach again) left its output backlog in
+    /// the Mac's queue, and the next attach shared the link with it until it
+    /// drained (T12).
+    #[tokio::test]
+    async fn the_peers_close_drops_the_channels_queued_data() {
+        let (a, b) = tokio::io::duplex(64 * 1024);
+        // About 40 KB/s from the Mac: a full channel queue takes over 6 s to drain.
+        let b = Throttled { inner: b, chunk: 4 * 1024, pause: Duration::from_millis(100), sleep: None };
+        let config = LinkConfig { keepalive: None, ..LinkConfig::default() };
+        let phone = Link::new(a, Role::Phone, config.clone(), None);
+        let mac = Link::new(b, Role::Mac, config, None);
+        let mut old = phone.open("old", serde_json::json!({})).await.unwrap();
+        let mut fresh = phone.open("fresh", serde_json::json!({})).await.unwrap();
+        let mut accepted = HashMap::new();
+        for _ in 0..2 {
+            let incoming = mac.accept().await.expect("incoming");
+            accepted.insert(incoming.service.clone(), incoming);
+        }
+        let old_mac = accepted.remove("old").unwrap();
+        let fresh_mac = accepted.remove("fresh").unwrap();
+        let old_id = old_mac.channel.id();
+        let flood = tokio::spawn(async move {
+            while old_mac.channel.send(Bytes::from(vec![b'o'; 16 * 1024])).await.is_ok() {}
+        });
+        assert!(matches!(old.recv().await, Some(ChannelEvent::Data(_))));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(queued(&mac, old_id) > CHANNEL_QUEUE_BYTES / 2, "the old channel's queue is full");
+
+        old.close("reattach", "").await;
+        tokio::time::timeout(Duration::from_secs(5), flood)
+            .await
+            .expect("the close stops the flood")
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while queued(&mac, old_id) > 0 && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(queued(&mac, old_id), 0, "the closed channel's backlog still waits to be sent");
+
+        fresh_mac.channel.send(Bytes::from_static(b"fresh")).await.unwrap();
+        let got =
+            tokio::time::timeout(Duration::from_secs(2), fresh.recv()).await.expect("the new channel's data");
+        assert!(matches!(got, Some(ChannelEvent::Data(bytes)) if &bytes[..] == b"fresh"));
+    }
 
     /// A ping must not queue behind bulk data: on a slow relay a 10 MiB
     /// echo held the keepalive ping for 20 s and closed the link.
@@ -1931,6 +2217,222 @@ mod tests {
         // A peer that answers pings: the round trip.
         let (phone, _mac) = pair();
         assert!(matches!(phone.probe(Duration::from_secs(2)).await, Ok(Some(_))));
+    }
+
+    /// A phone that uploads through a stream about as slow as a relay under
+    /// loss recovery, to a Mac that only reads. Returns the probe's result,
+    /// how long it took and how many pings the phone sent for it.
+    async fn probe_behind_an_upload(lane: bool) -> (Result<Option<Duration>, LinkError>, Duration, u64) {
+        let (a, b) = tokio::io::duplex(64 * 1024);
+        // About 10 kB/s from the phone: the 64 KiB the writer already handed
+        // to the stream takes 6 s, and the ping is behind it.
+        let a = Throttled { inner: a, chunk: 1024, pause: Duration::from_millis(100), sleep: None };
+        let config = LinkConfig { keepalive: None, ..LinkConfig::default() };
+        let phone = Link::new(a, Role::Phone, config.clone(), None);
+        let mac = Link::new(b, Role::Mac, config, None);
+        if lane {
+            let (la, lb) = tokio::io::duplex(64 * 1024);
+            phone.attach_input_lane(la);
+            mac.attach_input_lane(lb);
+            let mut state = phone.inner.lane.subscribe();
+            state.wait_for(|state| *state == LaneState::Ready).await.unwrap();
+        }
+        let sink = tokio::spawn(async move {
+            let mut incoming = mac.accept().await.expect("incoming");
+            while let Some(ChannelEvent::Data(_)) = incoming.channel.recv().await {}
+            mac
+        });
+        let channel = phone.open("sink", serde_json::json!({})).await.unwrap();
+        for _ in 0..3 {
+            channel.send(Bytes::from(vec![1u8; 64 * 1024])).await.unwrap();
+        }
+        // The writer has taken its first batch.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let before = phone.take_ping_stats().sent;
+        let started = Instant::now();
+        let alive = phone.probe(Duration::from_secs(2)).await;
+        let took = started.elapsed();
+        let pings = phone.take_ping_stats().sent - before;
+        phone.close("done");
+        sink.abort();
+        (alive, took, pings)
+    }
+
+    /// The app's 2 s probe during an upload: the ping waits behind what the
+    /// main stream already holds and the Mac has nothing to send back, so
+    /// the phone redialed a link that was delivering (2026-12-06, a relayed
+    /// upload: "the upload ended early"). With the input lane the probe asks
+    /// there too once the pong is late, and that pong proves the link alive.
+    /// A pong that is on time gets no second ping.
+    #[tokio::test(start_paused = true)]
+    async fn a_probe_behind_an_upload_asks_on_the_input_lane() {
+        let (alive, took, pings) = probe_behind_an_upload(true).await;
+        assert!(matches!(alive, Ok(None)), "the lane answered, yet the probe said {alive:?}");
+        assert!(took < Duration::from_millis(700), "the probe took {took:?}");
+        assert_eq!(pings, 2, "the main stream's ping and the lane's");
+        // No lane (an older Mac): the bound the probe had before.
+        let (silent, took, pings) = probe_behind_an_upload(false).await;
+        assert!(matches!(silent, Err(LinkError::Timeout)), "{silent:?}");
+        assert!(took >= Duration::from_secs(2), "{took:?}");
+        assert_eq!(pings, 1);
+        // An idle link with a lane: the pong is on time, one ping.
+        let (phone, mac) = pair();
+        let (la, lb) = tokio::io::duplex(64 * 1024);
+        phone.attach_input_lane(la);
+        mac.attach_input_lane(lb);
+        let mut state = phone.inner.lane.subscribe();
+        state.wait_for(|state| *state == LaneState::Ready).await.unwrap();
+        let before = phone.take_ping_stats().sent;
+        assert!(matches!(phone.probe(Duration::from_secs(2)).await, Ok(Some(_))));
+        assert_eq!(phone.take_ping_stats().sent - before, 1);
+    }
+
+    /// The probe counters the app takes ([`crate::link_proof`]): the same two runs as the
+    /// test above. With a lane the probe was late, asked there, and the lane answered while the
+    /// main stream had delivered nothing; with none it heard nothing.
+    #[tokio::test(start_paused = true)]
+    async fn the_proof_counts_a_probe_the_lane_answered_and_one_that_failed() {
+        use crate::link_proof::ProbeCounts;
+        async fn run(lane: bool) -> ProbeCounts {
+            let (a, b) = tokio::io::duplex(64 * 1024);
+            let a = Throttled { inner: a, chunk: 1024, pause: Duration::from_millis(100), sleep: None };
+            let config = LinkConfig { keepalive: None, ..LinkConfig::default() };
+            let phone = Link::new(a, Role::Phone, config.clone(), None);
+            let mac = Link::new(b, Role::Mac, config, None);
+            if lane {
+                let (la, lb) = tokio::io::duplex(64 * 1024);
+                phone.attach_input_lane(la);
+                mac.attach_input_lane(lb);
+                let mut state = phone.inner.lane.subscribe();
+                state.wait_for(|state| *state == LaneState::Ready).await.unwrap();
+            }
+            let sink = tokio::spawn(async move {
+                let mut incoming = mac.accept().await.expect("incoming");
+                while let Some(ChannelEvent::Data(_)) = incoming.channel.recv().await {}
+                mac
+            });
+            let channel = phone.open("sink", serde_json::json!({})).await.unwrap();
+            for _ in 0..3 {
+                channel.send(Bytes::from(vec![1u8; 64 * 1024])).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let _ = phone.probe(Duration::from_secs(2)).await;
+            let probes = phone.take_proof().probes;
+            phone.close("done");
+            sink.abort();
+            probes
+        }
+        assert_eq!(run(true).await, ProbeCounts::of(1, 1, 1, 0));
+        assert_eq!(run(false).await, ProbeCounts::of(1, 0, 0, 1));
+        // An idle link: a probe on time is only begun.
+        let (phone, _mac) = pair();
+        assert!(matches!(phone.probe(Duration::from_secs(2)).await, Ok(Some(_))));
+        assert_eq!(phone.take_proof().probes, ProbeCounts::of(1, 0, 0, 0));
+    }
+
+    /// The proof task's pings are not the link's: its ping counts, losses and round trips keep
+    /// the meaning they had before anything else timed the stream.
+    #[tokio::test]
+    async fn a_proof_ping_is_not_counted_with_the_links_own() {
+        let (phone, _mac) = pair();
+        phone.ping().await.unwrap();
+        let before = phone.take_ping_stats();
+        assert_eq!((before.sent, before.answered, before.samples.len()), (1, 1, 1));
+        let shown = *phone.rtt().borrow();
+        phone.proof_ping().await.unwrap();
+        // The pong is counted (or not) by the reader before the waiter wakes.
+        let after = phone.take_ping_stats();
+        assert_eq!((after.sent, after.answered, after.waiting), (1, 1, 0));
+        assert!(after.samples.is_empty(), "no round trip of the link's own");
+        assert_eq!(*phone.rtt().borrow(), shown, "the shown round trip is the link's own ping");
+        phone.ping().await.unwrap();
+        let last = phone.take_ping_stats();
+        assert_eq!((last.sent, last.answered, last.samples.len()), (2, 2, 1));
+    }
+
+    /// An upload through a slow stream: the proof has the time the stream wrote with its outbox
+    /// backed up and the bytes it took then (their ratio is the stream's rate, about 10 kB/s
+    /// here), a ping of the link's own that started during it counts as a busy round trip, and
+    /// the close says a transfer was in flight.
+    #[tokio::test(start_paused = true)]
+    async fn the_proof_times_an_upload_the_stream_holds_back_and_its_close() {
+        let (a, b) = tokio::io::duplex(8 * 1024);
+        let a = Throttled { inner: a, chunk: 1024, pause: Duration::from_millis(100), sleep: None };
+        let config = LinkConfig { keepalive: None, ..LinkConfig::default() };
+        let phone = Link::new(a, Role::Phone, config.clone(), None);
+        let mac = Link::new(b, Role::Mac, config, None);
+        let sink = tokio::spawn(async move {
+            let mut incoming = mac.accept().await.expect("incoming");
+            while let Some(ChannelEvent::Data(_)) = incoming.channel.recv().await {}
+            mac
+        });
+        assert!(!phone.carrying());
+        let channel = phone.open("sink", serde_json::json!({})).await.unwrap();
+        let sender = tokio::spawn(async move {
+            for _ in 0..8 {
+                if channel.send(Bytes::from(vec![1u8; 64 * 1024])).await.is_err() {
+                    break;
+                }
+            }
+            channel
+        });
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        assert!(phone.carrying());
+        let rtt = tokio::time::timeout(Duration::from_secs(60), phone.ping()).await.unwrap().unwrap();
+        let window = phone.take_proof();
+        // The link's own ping counts too while the stream is busy: an answered one as its round
+        // trip, one slower than the busy bound as given up.
+        let rtt = u32::try_from(rtt.as_millis()).unwrap();
+        if rtt < 30_000 {
+            assert_eq!((window.busy_rtt, window.busy_given_up), (vec![rtt], 0));
+        } else {
+            assert_eq!((window.busy_rtt, window.busy_given_up), (vec![], 1));
+        }
+        assert!(window.upload_busy >= Duration::from_secs(10), "{:?}", window.upload_busy);
+        let rate = window.upload_bytes as f64 / window.upload_busy.as_secs_f64();
+        assert!((8_000.0..=12_000.0).contains(&rate), "{rate} bytes a second through a 10 kB/s stream");
+        assert!(window.peak_up >= 16 * 1024, "the best second took a frame: {}", window.peak_up);
+        assert_eq!(window.close, None);
+        phone.close("closed by the app");
+        let close = phone.take_proof().close.expect("closed");
+        assert!(close.busy, "the outbox still held the upload");
+        assert!(!close.after_probe);
+        assert_eq!(phone.take_proof().close, None, "said once");
+        sender.abort();
+        sink.abort();
+    }
+
+    /// A key's frame on the input lane and the Mac's reply there: the lane's round trip. The
+    /// reply also arrives while the main stream is quiet, so it is not read as an echo there.
+    #[tokio::test]
+    async fn the_proof_times_the_lanes_round_trip() {
+        let (phone, mac) = pair();
+        let (la, lb) = tokio::io::duplex(64 * 1024);
+        phone.attach_input_lane(la);
+        mac.attach_input_lane(lb);
+        let mut input = phone.open_on("input", serde_json::json!({}), Lane::Input).await.unwrap();
+        assert!(input.sender.on_input_stream());
+        let server = tokio::spawn(async move {
+            let mut incoming = mac.accept().await.expect("incoming");
+            while let Some(ChannelEvent::Data(bytes)) = incoming.channel.recv().await {
+                let _ = incoming.channel.send(bytes).await;
+            }
+            mac
+        });
+        for key in [b"a", b"b", b"c"] {
+            input.send(Bytes::from_static(key)).await.unwrap();
+            assert!(matches!(input.recv().await, Some(ChannelEvent::Data(_))));
+        }
+        let report = phone.report(
+            crate::TransportKind::WireGuard,
+            crate::LinkPath::Direct,
+            None,
+            crate::link_report::CandidatePair::default(),
+        );
+        assert_eq!(report.proof.ack.samples, 3);
+        assert_eq!(report.proof.repair, None, "no tunnel under this link");
+        phone.close("done");
+        server.abort();
     }
 
     #[tokio::test]

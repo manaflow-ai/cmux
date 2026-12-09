@@ -43,7 +43,7 @@ struct TerminalChatToggleTests {
         return tab
     }
 
-    /// A tab source with Settings → Terminal → Terminal and Chat Toggle `on` (off by default).
+    /// A tab source with the Terminal and Chat toggle `on` (the default).
     static func make(_ backend: PairBackend, tabs: [WorkspaceTab], toggleOn on: Bool = true) -> (AppStore, WorkspaceTabsSource) {
         let store = AppStore.mock(tabMemory: .inMemory([:]))
         store.workspaces = [Workspace(id: "w", macID: "mac", title: "relay", directory: "~/p", tabs: tabs, lastActivityAt: Date())]
@@ -52,10 +52,10 @@ struct TerminalChatToggleTests {
         return (store, source)
     }
 
-    // Leo, 2026-11-17: "On the iOS... like the toggle js just so a** rn it needs more baking tiem". Off (the
-    // default), a pair offers no Show Chat / Show Terminal row, shows its own face and asks the Mac for nothing.
-    @Test func theToggleIsOffByDefault() throws {
-        #expect(!CmuxMobilePreferences.terminalChatToggle(UserDefaults(suiteName: "terminal-chat-toggle-\(UUID())")!))
+    // On by default (no Settings row). Turned off (a launch argument or a test), a pair offers no
+    // Show Chat / Show Terminal row, shows its own face and asks the Mac for nothing.
+    @Test func theToggleIsOnByDefaultAndOffOffersNothing() throws {
+        #expect(CmuxMobilePreferences.terminalChatToggle(UserDefaults(suiteName: "terminal-chat-toggle-\(UUID())")!))
         let backend = PairBackend(listings: [Self.watch], answer: .chat("w-9"))
         let (_, source) = Self.make(backend, tabs: [Self.terminal("s1", agent: "claude", session: "h-1"), Self.chat("c1", session: "a-1")],
                                     toggleOn: false)

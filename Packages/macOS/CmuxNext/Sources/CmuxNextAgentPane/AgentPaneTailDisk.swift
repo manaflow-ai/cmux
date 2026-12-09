@@ -14,9 +14,9 @@ public import Foundation
 /// coalesce (a save a newer one replaced before it ran is skipped), and reads queue behind the
 /// saves made before them, so a read sees the newest tail handed over.
 ///
-/// Bounded by bytes, not by a count of chats: the newest files whose sizes add up to at most
-/// ``totalBytes`` (20 MiB, the old worst case of twenty full files), and at most ``files`` of them,
-/// each at most ``AgentPaneTailCache/bytes``; the least recently written go first. Twenty files
+/// Bounded by bytes, not by a count of chats: files of at most ``AgentPaneTailCache/bytes`` each,
+/// at most ``files`` of them, adding up to at most ``totalBytes`` (20 MiB, the old worst case of
+/// twenty full files). A trim keeps each, newest first, that still fits; an older, smaller one stays. Twenty files
 /// kept the twenty chats written last, and a big chat that streams writes every few seconds, so a
 /// quiet small chat fell out and opened cold after a restart while the big one drew at once (Leo,
 /// 2026-11-13: "why cant small ones be faster too?"). By bytes, a small chat costs what it holds.
@@ -27,11 +27,8 @@ public import Foundation
 public nonisolated final class AgentPaneTailDisk: Sendable {
     public let directory: URL
     private let queue: DispatchQueue
-    /// The newest save's number per file name: a queued save with an older one does nothing.
-    private let newest = Mutex<[String: UInt64]>([:])
-    private let counter = Mutex<UInt64>(0)
-    /// Saves queued and not yet run (or skipped), for ``isSaving``.
-    private let pending = Mutex<Int>(0)
+    /// Keeps the newest save per file for one coalescing window, then writes on ``queue``.
+    private let writer: CoalescingFileWriter
     private let limitFiles: Int
     private let limitBytes: Int
     private let limitTotal: Int
@@ -60,7 +57,9 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         limitTotal = totalBytes
         self.accepts = accepts ?? { AgentPaneTailCache.holds($0) }
         self.readQueued = readQueued
-        queue = DispatchQueue(label: "com.cmuxterm.app.next.agent-pane.tail-disk", qos: qos)
+        let queue = DispatchQueue(label: "com.cmuxterm.app.next.agent-pane.tail-disk", qos: qos)
+        self.queue = queue
+        writer = CoalescingFileWriter(queue: queue, window: qos == .utility ? CoalescingFileWriter.defaultWindow : 0.02)
     }
 
     /// The file chat `sessionId`'s tail is kept in.
@@ -72,28 +71,18 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
     /// Saves `tail` for `sessionId` off the main thread; nil removes its file.
     public func write(_ tail: JSONValue?, for sessionId: String) {
         let file = url(for: sessionId)
-        let name = file.lastPathComponent
-        let number = counter.withLock { $0 += 1; return $0 }
-        newest.withLock { $0[name] = number }
-        pending.withLock { $0 += 1 }
-        queue.async { [self] in
-            defer { pending.withLock { $0 -= 1 } }
-            guard newest.withLock({ $0[name] == number }) else { return }
-            newest.withLock { if $0[name] == number { $0[name] = nil } }
-            guard let tail else {
-                try? FileManager.checked.removeItem(at: file)
-                return
-            }
+        guard let tail else {
+            writer.save(to: file) { nil }
+            return
+        }
+        let limitBytes = limitBytes, directory = directory
+        writer.save(to: file, then: { [self] in trim() }) {
             var text = ""
             tail.appendCompactText(to: &text)
             let data = Data(text.utf8)
-            guard data.count <= limitBytes else {
-                try? FileManager.checked.removeItem(at: file)
-                return
-            }
+            guard data.count <= limitBytes else { return nil }
             try? FileManager.checked.createDirectory(at: directory, withIntermediateDirectories: true)
-            try? data.blockingWrite(to: file, options: .atomic)
-            trim()
+            return data
         }
     }
 
@@ -103,6 +92,7 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         let file = url(for: sessionId)
         let limit = limitBytes
         let accepts = accepts
+        writer.flushNow()
         return await withCheckedContinuation { (done: CheckedContinuation<JSONValue?, Never>) in
             queue.async {
                 done.resume(returning: Self.load(file, limit: limit, accepts: accepts))
@@ -111,18 +101,69 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         }
     }
 
+    /// Loads up to `limit` newest valid tails from disk (bounded by `maxTotalBytes` combined) off
+    /// the main thread, oldest first so the caller can insert them in recency order.
+    public func readRecent(limit: Int, maxTotalBytes: Int = 6 * 1024 * 1024) async -> [(sessionId: String, tail: JSONValue)] {
+        guard limit > 0, maxTotalBytes > 0 else { return [] }
+        let directory = directory
+        let limitBytes = limitBytes
+        let accepts = accepts
+        return await withCheckedContinuation { (done: CheckedContinuation<[(sessionId: String, tail: JSONValue)], Never>) in
+            queue.async {
+                let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+                guard let files = try? FileManager.checked.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
+                else {
+                    done.resume(returning: [])
+                    return
+                }
+                let dated = files
+                    .filter { $0.pathExtension == "json" }
+                    .map { file -> (URL, Date, Int) in
+                        let values = try? file.blockingResourceValues(forKeys: keys)
+                        return (file, values?.contentModificationDate ?? .distantPast, values?.fileSize ?? 0)
+                    }
+                    .sorted(by: { $0.1 > $1.1 })
+                var loaded: [(sessionId: String, tail: JSONValue)] = []
+                var total = 0
+                for (file, _, size) in dated {
+                    guard loaded.count < limit else { break }
+                    if size <= 0 || size > limitBytes || (total + size > maxTotalBytes && !loaded.isEmpty) { continue }
+                    guard let tail = Self.load(file, limit: limitBytes, accepts: accepts),
+                          let sessionId = Self.sessionId(of: tail),
+                          !sessionId.isEmpty,
+                          Self.filename(for: sessionId) == file.lastPathComponent
+                    else { continue }
+                    loaded.append((sessionId, tail))
+                    total += size
+                }
+                done.resume(returning: loaded.reversed())
+            }
+        }
+    }
+
+    private static func filename(for sessionId: String) -> String {
+        let digest = SHA256.hash(data: Data(sessionId.utf8)).map { String(format: "%02x", $0) }.joined()
+        return "\(digest).json"
+    }
+
+    private static func sessionId(of tail: JSONValue) -> String? {
+        if let id = tail["summary"]?["sessionId"]?.stringValue, !id.isEmpty { return id }
+        if let id = tail["events"]?.arrayValue?.first?["sessionId"]?.stringValue, !id.isEmpty { return id }
+        return nil
+    }
+
     /// Removes every kept tail, after the saves queued before this call.
     public func clear() {
-        newest.withLock { $0.removeAll() }
+        writer.discardPending()
         queue.async { [directory] in try? FileManager.checked.removeItem(at: directory) }
     }
 
     /// Whether a save is queued and has not run yet (the quit deadline's record names the folder).
-    public var isSaving: Bool { pending.withLock { $0 > 0 } }
+    public var isSaving: Bool { writer.isBusy }
 
     /// Returns, holding no thread, once the work queued before this call has run.
     public func settled() async {
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in queue.async { done.resume() } }
+        await writer.settled()
     }
 
     /// Runs `work` on the queue after the work queued before it (a test holds the queue with it).
@@ -142,8 +183,8 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         return tail
     }
 
-    /// Keeps the newest files, by modification date, while there are at most ``limitFiles`` of them
-    /// and their sizes add up to at most ``limitTotal``; the newest is always kept. On the queue only.
+    /// Walks the files newest first, keeping each while under ``limitFiles`` and it fits in ``limitTotal``;
+    /// one that does not is removed and the walk goes on. The newest is always kept. On the queue only.
     private func trim() {
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
         guard let files = try? FileManager.checked.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))

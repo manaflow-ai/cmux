@@ -13,9 +13,11 @@
 //! here before the push answers, under the same hold.
 //!
 //! The hold lives on a lease the machine drops as failed: every `git.seed.status` of the
-//! job renews it ([`Renewal`]), so a copy whose Mac went away leaves the folder failed,
-//! never a partial folder that reads ready. A machine that refuses the hold (an older
-//! build, a folder that is not new) gets the plain copy.
+//! job renews it ([`Renewal`]), so a copy whose Mac went away leaves the folder failed.
+//! The one short copy that reads ready is a copy past its head whose source folder is gone
+//! (deleted on the Mac): it ends *partial* ([`partial_reason`]), the machine notes why on
+//! the folder's barrier, and the next copy of the folder resumes it. A machine that refuses
+//! the hold (an older build, a folder that is not new) gets the plain copy.
 
 use std::io::{BufRead as _, BufReader};
 use std::path::Path;
@@ -96,14 +98,15 @@ pub(super) fn copy(
     subpath: &str,
     hold: Hold,
     fallback: Option<SeedError>,
+    spare: bool,
 ) -> anyhow::Result<Pushed> {
     let socket = machine.socket;
     let renewal = Renewal::start(socket, &hold.job, Some(hold.asked));
-    let head = match sync_cli::push_head(socket, local, remote, subpath) {
+    let head = match sync_cli::push_head(socket, local, remote, subpath, spare) {
         Ok(head) => head,
         Err(error) => {
             // The copy's own error is the answer; a hold whose end is lost runs out its lease.
-            let _ = end(socket, &hold.job, false);
+            let _ = end(socket, &hold.job, false, None);
             return Err(error);
         }
     };
@@ -118,39 +121,59 @@ pub(super) fn copy(
         Ok(marked) => marked,
         Err(error) => {
             // The copy's own error is the answer; a hold whose end is lost runs out its lease.
-            let _ = end(socket, &hold.job, false);
+            let _ = end(socket, &hold.job, false, None);
             return Err(error);
         }
     };
-    if marked && rest_in_the_background(socket, local, remote, &hold.job) {
+    if marked && rest_in_the_background(socket, local, remote, &hold.job, spare) {
         drop(renewal);
         return Ok(copied(machine, local, remote, &head, fallback, Some(&hold.job)));
     }
     // Copied whole before the answer: the head was not marked, or the child did not start.
-    let whole = sync_cli::push(socket, local, remote);
+    let whole = push_whole(socket, local, remote, spare);
     drop(renewal);
-    let ended = end(socket, &hold.job, whole.is_ok());
+    let ended = end(socket, &hold.job, whole.is_ok(), partial_reason(local, &whole));
     let whole = whole?;
     ended?;
     Ok(copied(machine, local, remote, &whole, fallback, None))
 }
 
-/// `git.seed.hold.end`: the folder reads ready (`ok`) or is left failed.
-fn end(socket: &Path, job: &str, ok: bool) -> anyhow::Result<()> {
-    sync_cli::machine_call(socket, "git.seed.hold.end", json!({"job": job, "ok": ok})).map(drop)
+/// Why a copy that failed may still leave its folder playable: its source folder is gone
+/// (deleted, or its disk went away), so no retry from here could finish it (Leo, 2026-11-25,
+/// #17: "what if the user deletes the folders that were on their source of truth
+/// machines? ... it can go partial and resume whenever"). Any other failure leaves the
+/// folder failed, as before, for the copy's retry to repair.
+fn partial_reason<T>(local: &Path, pushed: &anyhow::Result<T>) -> Option<&'static str> {
+    (pushed.is_err() && std::fs::symlink_metadata(local).is_err()).then_some("source_missing")
+}
+
+/// `git.seed.hold.end`: the folder reads ready (`ok`), is kept with what landed (`partial`,
+/// once past its head: [`partial_reason`]), or is left failed.
+fn end(socket: &Path, job: &str, ok: bool, partial: Option<&str>) -> anyhow::Result<()> {
+    let mut params = json!({"job": job, "ok": ok});
+    if let (Some(reason), Some(map)) = (partial, params.as_object_mut()) {
+        map.insert("partial".into(), json!(reason));
+    }
+    sync_cli::machine_call(socket, "git.seed.hold.end", params).map(drop)
 }
 
 /// Starts `cmux link seed copy-rest` of this program, in its own session (it outlives
 /// this process), and waits for its one line: it renews the hold itself from then on.
 /// False when it did not start or ended before it said so.
-fn rest_in_the_background(socket: &Path, local: &Path, remote: &str, job: &str) -> bool {
+fn rest_in_the_background(
+    socket: &Path,
+    local: &Path,
+    remote: &str,
+    job: &str,
+    spare: bool,
+) -> bool {
     let Ok(program) = std::env::current_exe() else { return false };
     let mut child = cmux_process::Command::new(program);
+    child.args(["link", "seed", "copy-rest", "--socket"]).arg(socket).arg("--job").arg(job);
+    if spare {
+        child.arg("--spare");
+    }
     child
-        .args(["link", "seed", "copy-rest", "--socket"])
-        .arg(socket)
-        .arg("--job")
-        .arg(job)
         .arg(local)
         .arg(remote)
         .stdin(cmux_process::Stdio::null())
@@ -172,9 +195,25 @@ fn rest_in_the_background(socket: &Path, local: &Path, remote: &str, job: &str) 
     }
 }
 
-/// `cmux link seed copy-rest --socket PATH --job JOB LOCAL REMOTE`: the rest of a held
-/// copy past its head, then the hold's end. Exit 0 once the folder reads ready.
-pub(super) fn copy_rest(socket: &Path, job: &str, local: &Path, remote: &str) -> i32 {
+/// The whole folder's push: with `spare`, one that deletes nothing on the machine
+/// (`sync_cli::push_sparing`, a partial copy's resume: RFD 0206 goal 5).
+fn push_whole(
+    socket: &Path,
+    local: &Path,
+    remote: &str,
+    spare: bool,
+) -> anyhow::Result<sync_cli::Summary> {
+    if spare {
+        sync_cli::push_sparing(socket, local, remote)
+    } else {
+        sync_cli::push(socket, local, remote)
+    }
+}
+
+/// `cmux link seed copy-rest --socket PATH --job JOB [--spare] LOCAL REMOTE`: the rest of a
+/// held copy past its head, then the hold's end. Exit 0 once the folder reads ready. `--spare`
+/// ([`push_whole`]) is a partial copy's resume: it deletes nothing on the machine.
+pub(super) fn copy_rest(socket: &Path, job: &str, local: &Path, remote: &str, spare: bool) -> i32 {
     // Started unheard: it may have slept past the lease since the parent last heard. Until
     // the machine says the hold runs it writes nothing, and the parent copies the rest itself.
     let renewal = Renewal::start(socket, job, None);
@@ -182,9 +221,9 @@ pub(super) fn copy_rest(socket: &Path, job: &str, local: &Path, remote: &str) ->
         return 1;
     }
     println!("{RENEWING}");
-    let whole = sync_cli::push(socket, local, remote);
+    let whole = push_whole(socket, local, remote, spare);
     drop(renewal);
-    match end(socket, job, whole.is_ok()) {
+    match end(socket, job, whole.is_ok(), partial_reason(local, &whole)) {
         Ok(()) if whole.is_ok() => 0,
         _ => 1,
     }

@@ -4,6 +4,7 @@
 //
 //   CMUX_REACT_COMPILER=babel  babel-plugin-react-compiler (default; the committed bundles)
 //   CMUX_REACT_COMPILER=oxc    Oxc's native port (oxc-transform-react), experimental upstream
+//   CMUX_REACT_COMPILER=off    dev-only: native Oxc JSX + React Fast Refresh without React Compiler
 //
 // Both target React 19 (react/compiler-runtime).
 import crypto from "node:crypto";
@@ -29,15 +30,16 @@ export function viteCacheExclude(cacheDir = viteCacheDir) {
   return [new RegExp(`^${escapeRegExp(root)}[/\\\\]`)];
 }
 
-/** @returns {"babel" | "oxc"} */
+/** @returns {"babel" | "oxc" | "off"} */
 export function reactCompilerMode(value = process.env.CMUX_REACT_COMPILER) {
   if (value === undefined || value === "" || value === "babel") return "babel";
-  if (value === "oxc") return "oxc";
-  throw new Error(`CMUX_REACT_COMPILER must be "babel" or "oxc", got ${JSON.stringify(value)}`);
+  if (value === "oxc" || value === "off") return value;
+  throw new Error(`CMUX_REACT_COMPILER must be "babel", "oxc", or "off", got ${JSON.stringify(value)}`);
 }
 
 /** `@vitejs/plugin-react` with the React Compiler from `reactCompilerMode()`. */
 export function reactWithCompiler(mode = reactCompilerMode()) {
+  if (mode === "off") return [react()];
   if (mode === "oxc") return [react({ compiler: { target: REACT_COMPILER_TARGET } })];
   return [
     react(),
@@ -61,7 +63,7 @@ export function reactWithCompiler(mode = reactCompilerMode()) {
  * compile the agent pane again. That pass is most of a dev server file's start: App.tsx (813 KB)
  * took 33 s alone on an idle machine (2026-11-04), and every dev server test file paid it in its own Vite,
  * 60 s and more with the shard's other files beside it, which put files that run in 30 s over
- * their 120 s limit and timed out their gallery warm-ups. The key is the module id, its
+ * their 120 s limit and timed out their gallery warm-ups. The key is the module id (relative to webviews/), its
  * environment and type, the exact code handed to the pass and the lockfile, so a hit is the output
  * that pass would make. Unset (dev servers, bundles), nothing changes.
  * @template T
@@ -89,13 +91,21 @@ function cacheTransforms(plugin, dir) {
   plugin.transform.handler = async function (code, id, opts) {
     const key = crypto
       .createHash("sha256")
-      .update(JSON.stringify([salt, this.environment?.name, opts?.moduleType, id]))
+      // The id relative to webviews/: a cache restored from another run (ci-web.yml keeps one across runs)
+      // was written in another checkout path, and runners' work directories differ.
+      .update(JSON.stringify([salt, this.environment?.name, opts?.moduleType, path.relative(webviews, id)]))
       .update("\0")
       .update(code)
       .digest("hex");
     const file = path.join(dir, key.slice(0, 2), `${key}.json`);
     try {
-      return JSON.parse(fs.readFileSync(file, "utf8"));
+      const hit = JSON.parse(fs.readFileSync(file, "utf8"));
+      // A hit is still in use: CI keeps the cache across runs and drops entries no run has read lately.
+      try {
+        const now = new Date();
+        fs.utimesSync(file, now, now);
+      } catch {}
+      return hit;
     } catch {}
     const result = await handler.call(this, code, id, opts);
     if (result) {

@@ -71,6 +71,11 @@ function Row({ row, store, strings }: { row: TunableRow; store: DebugSettingsSto
       <div className="ds-row-control">
         <TunableControlView row={row} onChange={(value) => void store.setValue(row.key, value)} />
         <div className="ds-row-default">{row.default_text}</div>
+        {row.relaunch_text ? (
+          <div className="ds-row-relaunch" data-testid={`ds.relaunch.${row.key}`}>
+            {row.relaunch_text}
+          </div>
+        ) : null}
       </div>
       <button
         type="button"

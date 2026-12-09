@@ -9,8 +9,8 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import type { MinimapTurns } from "../src/agent-session/acpmux/threadMinimap/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
 import { teardownDom } from "./support/domTeardown";
+import { railFrame, withRail } from "./support/railFrame";
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 setDefaultTimeout(120_000);
 
@@ -51,6 +51,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport in a 1040 px pane, and a scroll offset.
 const VIEWPORT = 600;
@@ -136,20 +137,29 @@ test("a token streaming into the last reply of a 300-prompt chat builds no tick 
   const render = (reply: string) => {
     const rows = base.slice();
     rows[at] = { ...base[at]!, text: reply, version: reply.length };
-    return act(async () =>
-      root.render(
-        <VirtualTranscript
-          rows={turnView(rows, new Set())}
-          sessionId="minimap-stream"
-          onToggleActivity={() => {}}
-          expanded={new Set()}
-        />,
+    return withRail(
+      act(async () =>
+        root.render(
+          <VirtualTranscript
+            rows={turnView(rows, new Set())}
+            sessionId="minimap-stream"
+            onToggleActivity={() => {}}
+            expanded={new Set()}
+          />,
+        ),
       ),
     );
   };
   try {
     let reply = "Streaming";
     await render(reply);
+    // The rail places its list in the frame after a commit (#50774, ThreadMinimap.tsx `place`), at
+    // its end with the chat's. Without that frame first, the first token's act ran it and the list
+    // moved to its end, redrawing 60 ticks for the move, not for the token: let it run now.
+    await act(async () => {
+      await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
+    });
+    await railFrame();
     // The rail draws the ticks in its view and some past each edge (tickWindow.ts), not all 300.
     const drawn = host.querySelectorAll("[data-tick]").length;
     expect(drawn).toBeGreaterThan(0);
@@ -192,14 +202,16 @@ test("a new prompt adds its tick, and the earlier ones keep theirs", async () =>
   const root = createRoot(host);
   const rows = chat("Done");
   const render = (list: AcpmuxRow[]) =>
-    act(async () =>
-      root.render(
-        <VirtualTranscript
-          rows={turnView(list, new Set())}
-          sessionId="minimap-stream-prompt"
-          onToggleActivity={() => {}}
-          expanded={new Set()}
-        />,
+    withRail(
+      act(async () =>
+        root.render(
+          <VirtualTranscript
+            rows={turnView(list, new Set())}
+            sessionId="minimap-stream-prompt"
+            onToggleActivity={() => {}}
+            expanded={new Set()}
+          />,
+        ),
       ),
     );
   try {
@@ -405,14 +417,16 @@ test("through the transcript: another chat, then the same chat replaced and cut,
       row(`t${index}-answer`, "assistant", `Answer ${index}.`),
     ]).flat();
   const render = (rows: AcpmuxRow[], sessionId: string) =>
-    act(async () =>
-      root.render(
-        <VirtualTranscript
-          rows={turnView(rows, new Set())}
-          sessionId={sessionId}
-          onToggleActivity={() => {}}
-          expanded={new Set()}
-        />,
+    withRail(
+      act(async () =>
+        root.render(
+          <VirtualTranscript
+            rows={turnView(rows, new Set())}
+            sessionId={sessionId}
+            onToggleActivity={() => {}}
+            expanded={new Set()}
+          />,
+        ),
       ),
     );
   const expected = (prefix: string, count: number) =>

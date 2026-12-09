@@ -1,0 +1,40 @@
+{
+  "family": "agent",
+  "ops": {
+    "agent.list": {
+      "source": "local",
+      "class": "read",
+      "digest": "cbd0af1d6c1c8b45"
+    },
+    "agent.message.list": {
+      "source": "local",
+      "class": "read",
+      "digest": "1b24439be68dcb5f"
+    },
+    "agent.message.mark": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "9cbaa2ccdec664ee"
+    },
+    "agent.message.release": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "835a76eee77331f6"
+    },
+    "agent.message.send": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "60efe71f732ebf8f"
+    },
+    "agent.message.unsend": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "871a3e0188b55524"
+    },
+    "agent.report": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "4fdc32e3521ebb07"
+    }
+  }
+}

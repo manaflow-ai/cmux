@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Gets a cmux-tui tree published when the nightly finds none for its commit.
+#
+# NIGHTLY 46157002388 (2026-11-28, tip 1708b0ea) failed in nightly-next-one's "Bundle the cmux-tui client":
+# the tip's tree 7d08fc25c99c had no active publisher, and none of the last 300 commits had a published
+# tree, so there was no fallback either. Every later nightly failed the same way for 100+ min, past the
+# 30-min bound, until a person dispatched a Team-signed tree at about 01:12Z on 2026-11-29. The step only
+# waited and searched; it never asked for a tree.
+#
+# Usage: request-tree-publish.sh <tree key> <build commit>
+# Exit 0 when a publisher for <key> is now published or active (the caller then waits for it), 1 when none
+# could be started. Reuses the existing paths, builds nothing itself:
+#   1. cmux-tui-tree-request.yml (commit=<build commit>): re-runs the commit's own cmux-tui artifacts run
+#      (cancelled or failed) when its tree is missing and no run of the same key is active. It takes a same-key
+#      neighbour's run for a commit that never had one, and refuses when none has.
+#   2. When no publisher of the key is active after CMUX_TUI_TREE_REQUEST_GRACE_SECONDS (default 90), one
+#      dispatch of cmux-tui-artifacts.yml on feat-cmux-next (as publish-bot-head-tree.sh does), which
+#      publishes the newest head's tree: the key, or a newer tree the fallback search then finds.
+# Env: GH_TOKEN (actions: write), GH_TOKEN_SPARES (space-separated pool tokens with actions write, tried in turn when
+# a dispatch is refused), GITHUB_REPOSITORY, CMUX_TUI_PIN_SCRIPT (tests), CMUX_TUI_TREE_REQUEST_POLL_SECONDS.
+set -uo pipefail
+key="${1:-}" commit="${2:-}"
+[[ "$key" =~ ^[0-9a-f]{40}$ && "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "usage: request-tree-publish.sh <40-hex tree key> <40-hex commit>" >&2; exit 2; }
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+pin="${CMUX_TUI_PIN_SCRIPT:-$here/pin-cmux-tui.sh}"
+repo="${GITHUB_REPOSITORY:-manaflow-ai/cmux}"
+branch=feat-cmux-next
+grace="${CMUX_TUI_TREE_REQUEST_GRACE_SECONDS:-90}"
+poll="${CMUX_TUI_TREE_REQUEST_POLL_SECONDS:-15}"
+
+# dispatch WORKFLOW [ARGS...]: gh workflow run on GH_TOKEN, then on each GH_TOKEN_SPARES token. Prints gh's own
+# error, never a guess: NIGHTLY 46565402781 (2026-12-01) printed "the token needs actions: write" for a job that has
+# actions: write; its token had spent its rate limit (the runs reads beside it were 403 rate limit), and the
+# pool's spares were never tried.
+dispatch() {
+  local wf="$1" err tok n=0
+  shift
+  local -a toks=("${GH_TOKEN:-}")
+  read -r -a spares < <(printf '%s\n' "${GH_TOKEN_SPARES:-}") || true
+  toks+=("${spares[@]}")
+  for tok in "${toks[@]}"; do
+    n=$((n + 1))
+    [[ -n "$tok" ]] || continue
+    if err="$(GH_TOKEN="$tok" gh workflow run "$wf" --repo "$repo" --ref "$branch" "$@" 2>&1 >/dev/null)"; then
+      (( n == 1 )) || echo "request-tree: dispatched $wf on token $n of ${#toks[@]}" >&2
+      return 0
+    fi
+    echo "request-tree: the dispatch of $wf on token $n of ${#toks[@]} failed: $(tr '\n' ' ' < <(printf '%s\n' "$err") | cut -c1-240)" >&2
+  done
+  return 1
+}
+
+published() { env -u CMUX_TUI_TREE_KEY bash "$pin" verify-key "$key" >/dev/null 2>&1; }
+active() { local p; p="$(bash "$pin" active-publisher "$key" 2>/dev/null)" || return 1; [[ -n "$p" && "$p" != unknown ]]; }
+
+if published; then echo "request-tree: tree $key is published; nothing to request"; exit 0; fi
+if active; then echo "request-tree: a cmux-tui artifacts run is publishing tree $key; not dispatching"; exit 0; fi
+
+echo "request-tree: tree $key of ${commit:0:12} is not published and nothing publishes it; requesting it (cmux-tui-tree-request.yml)" >&2
+dispatch cmux-tui-tree-request.yml -f commit="$commit" \
+  || echo "request-tree: no token could dispatch cmux-tui-tree-request.yml (errors above)" >&2
+
+deadline=$(( $(date +%s) + grace ))
+while (( $(date +%s) < deadline )); do
+  if published || active; then echo "request-tree: tree $key is published or has an active publisher now"; exit 0; fi
+  sleep "$poll"
+done
+
+echo "request-tree: still no publisher of tree $key; dispatching cmux-tui-artifacts.yml on $branch" >&2
+if dispatch cmux-tui-artifacts.yml; then
+  echo "request-tree: dispatched cmux-tui-artifacts.yml on $branch for tree $key of ${commit:0:12}"
+  exit 0
+fi
+echo "request-tree: no token could dispatch cmux-tui-artifacts.yml on $branch (errors above)" >&2
+exit 1

@@ -5,8 +5,11 @@
 // uses, so the protocol code is the same over the bridge, the dev slot's real socket and mock mode.
 // The page never sees an endpoint or a token.
 import { postNative } from "./native";
+import { takeEarlyOpen, EARLY_RECEIVER, keepEarlyPush, takeEarlyWire } from "./chatSnapshot/earlyOpen";
+import { EarlyFrames } from "./chatSnapshot/earlyWire";
 import { nativeTimedOut } from "./nativeError";
 import { AcpmuxRpcError } from "./handoff/protocol";
+import { inputPending, listenForInput } from "./inputPending";
 import { deliverQuestionKeyRequest, isQuestionKeyRequest, type QuestionKeyRequest } from "./question/keyReply";
 
 /// One host push: frames in arrival order, then at most once the close.
@@ -14,7 +17,12 @@ export type TransportEvent = {
   connection: number;
   frames?: string[];
   closed?: { code: number; reason: string; error?: string };
+  /// The push's number: the page acks it (`transport.ack`) once it applied the frames. Older hosts send none.
+  seq?: number;
 };
+
+/// The host's next push carries whether input waits (shared with the transcript: inputPending.ts).
+export { INPUT_RECENT_MS, inputPending } from "./inputPending";
 
 type Post = <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
 
@@ -76,6 +84,8 @@ export function receiveTransportEvent(event: TransportEvent): void {
     socket.receive(event);
     return;
   }
+  // The early socket's push before the bundle's socket took its open: kept for that socket.
+  if (keepEarlyPush(event)) return;
   // A connection can close between the native host's announcement and its local refusal.
   // Recover only that paired question-key error; never revive a socket or route other stale
   // frames to a new client.
@@ -133,8 +143,10 @@ function recoverClosedQuestionKeyRefusal(event: TransportEvent): void {
 }
 
 function install(): void {
-  const w = window as { cmuxAcpmuxTransport?: { receive(event: TransportEvent): void } };
-  if (w.cmuxAcpmuxTransport) return;
+  if (typeof window === "undefined") return;
+  const w = window as { cmuxAcpmuxTransport?: { receive(event: TransportEvent): void; [EARLY_RECEIVER]?: true } };
+  // The boot script's receiver (chatSnapshot/earlyOpen.ts) holds the early socket's pushes until this one.
+  if (w.cmuxAcpmuxTransport && !w.cmuxAcpmuxTransport[EARLY_RECEIVER]) return;
   w.cmuxAcpmuxTransport = { receive: receiveTransportEvent };
 }
 
@@ -158,19 +170,33 @@ export class BridgeSocket {
   private outbox: string[] = [];
   private flushQueued = false;
   private openTimer?: ReturnType<typeof setTimeout>;
+  /// The boot script's requests on this socket and their answers, until each is taken or dropped.
+  private early?: EarlyFrames;
 
   constructor(
     private readonly post: Post = postNative,
     openTimeoutMs = TRANSPORT_OPEN_TIMEOUT_MS,
   ) {
     install();
+    listenForInput();
     this.openTimer = setTimeout(() => {
       this.openTimer = undefined;
       this.closeError = "transport.open_timed_out";
       this.openError = nativeTimedOut("transport.open", openTimeoutMs);
       this.failOpen();
     }, openTimeoutMs);
-    this.post<{ connection: number }>("transport.open").then(
+    // The open the boot script asked with the page's first handshake (chatSnapshot/earlyOpen.ts),
+    // when this is that handshake's socket; else this page's own.
+    const early = post === postNative ? takeEarlyOpen() : undefined;
+    const wire = early ? takeEarlyWire() : undefined;
+    if (wire)
+      this.early = new EarlyFrames(wire, (data) => {
+        if (this.readyState === OPEN) this.onmessage?.({ data });
+      });
+    const opened = early
+      ? early.then((connection) => (connection === undefined ? Promise.reject(new Error("refused")) : { connection }))
+      : this.post<{ connection: number }>("transport.open");
+    opened.then(
       (reply) => {
         this.stopOpenTimer();
         const connection = reply?.connection;
@@ -178,6 +204,8 @@ export class BridgeSocket {
         // Closed meanwhile (by the page, or the open's deadline): the host's late connection is
         // closed, never left running with no page to read it.
         if (this.readyState === CLOSED) {
+          // The early socket's kept pushes have no reader.
+          this.early?.takeInbox();
           void this.post("transport.close", { connection }).catch(() => undefined);
           return;
         }
@@ -185,6 +213,8 @@ export class BridgeSocket {
         live.set(connection, this);
         this.readyState = OPEN;
         this.onopen?.(new Event("open"));
+        // What came on the early socket before this one took it, in order.
+        if (this.early) for (const event of this.early.takeInbox()) this.receive(event);
       },
       () => {
         this.stopOpenTimer();
@@ -196,6 +226,12 @@ export class BridgeSocket {
   /// Queues `text`; every frame written in one task goes to the host in one bridge call, in order.
   send(text: string): void {
     if (this.readyState !== OPEN) throw new DOMException("The acpmux transport is not open", "InvalidStateError");
+    // A request the boot script sent already is answered by its answer (chatSnapshot/earlyWire.ts).
+    if (this.early) {
+      const answered = this.early.outgoing(text);
+      if (this.early.done) this.early = undefined;
+      if (answered) return;
+    }
     this.outbox.push(text);
     if (this.flushQueued) return;
     this.flushQueued = true;
@@ -210,11 +246,20 @@ export class BridgeSocket {
     if (connection !== undefined) void this.post("transport.close", { connection }).catch(() => undefined);
   }
 
-  /// A host push for this connection.
+  /// A host push for this connection. Once its frames ran, the page acks the push's `seq`: the host
+  /// sends the next push only after the ack (or its deadline), so a slow page makes the host hold and
+  /// merge frames instead of queueing pushes, and while a key is pending the next push is small.
   receive(event: TransportEvent): void {
     for (const data of event.frames ?? []) {
       if (this.readyState !== OPEN) return;
-      this.onmessage?.({ data });
+      if (this.early) {
+        this.early.incoming(data);
+        if (this.early.done) this.early = undefined;
+      } else this.onmessage?.({ data });
+    }
+    if (typeof event.seq === "number" && !event.closed && this.connection !== undefined && this.readyState === OPEN) {
+      const ack = { connection: this.connection, seq: event.seq, inputPending: inputPending(), queued: 0 };
+      void this.post("transport.ack", ack).catch(() => undefined);
     }
     if (event.closed) {
       this.closeError = event.closed.error;

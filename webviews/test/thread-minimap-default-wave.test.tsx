@@ -9,12 +9,8 @@ import { afterAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { transcriptColumn } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { threadMinimapLayout } from "../src/agent-session/acpmux/threadMinimap/layout.experiment";
-import { LIT_OPACITY, threadMinimapLit } from "../src/agent-session/acpmux/threadMinimap/lit.experiment";
-import { experimentArm } from "../src/experiments/experiment";
 import { teardownDom } from "./support/domTeardown";
+import { railFrame } from "./support/railFrame";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -52,6 +48,11 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { transcriptColumn } = await import("../src/agent-session/acpmux/model");
+const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+const { threadMinimapLayout } = await import("../src/agent-session/acpmux/threadMinimap/layout.experiment");
+const { LIT_OPACITY, threadMinimapLit } = await import("../src/agent-session/acpmux/threadMinimap/lit.experiment");
+const { experimentArm } = await import("../src/experiments/experiment");
 
 // This test checks the command's target, not its animation clock. Keep the step synchronous even
 // when another jsdom test has installed a different matchMedia implementation in the shared Bun
@@ -98,8 +99,8 @@ const nextFrame = () => new Promise<void>((resolve) => dom.window.requestAnimati
 test("the shipped arm is the wave", () => {
   expect(threadMinimapLayout.defaultArm).toBe("compact");
   expect(experimentArm(threadMinimapLayout, { overrides: {}, stored: {} })).toBe("compact");
-  // Full and off stay selectable for dogfood (`cmux.experiments`).
-  expect(Object.keys(threadMinimapLayout.arms).sort()).toEqual(["compact", "full", "off"]);
+  // Off stays selectable for dogfood (`cmux.experiments`); the full-height map is removed (2026-12-08).
+  expect(Object.keys(threadMinimapLayout.arms).sort()).toEqual(["compact", "off"]);
 });
 
 // The pane reads the arm from localStorage's `cmux.experiments` when the host sets none: a stored
@@ -114,7 +115,8 @@ test("a stored cmux.experiments choice is read, and an unknown one falls back to
       dom.window.localStorage.setItem("cmux.experiments", JSON.stringify(value));
       return experimentArm(threadMinimapLayout, { overrides: {} });
     };
-    expect(stored({ "thread-minimap-layout": "full" })).toBe("full");
+    // A stored full-height map, removed 2026-12-08, falls back to the wave.
+    expect(stored({ "thread-minimap-layout": "full" })).toBe("compact");
     expect(stored({ "thread-minimap-layout": "off" })).toBe("off");
     expect(stored({ "thread-minimap-layout": "minimap" })).toBe("compact");
     expect(stored({ "another-experiment": "full" })).toBe("compact");
@@ -148,9 +150,22 @@ async function render(arms?: Record<string, string>) {
       />,
     ),
   );
+  await railFrame();
   const scroller = host.querySelector<HTMLElement>(".acpmux-scroll")!;
   expect(scroller).not.toBeNull();
+  // A cold open of a chat this long draws its history at rough heights and lays it out whole a frame and a task
+  // later (VirtualTranscript.tsx `coldOpenRoughAbove`); each reply-only turn's Worked for line (turns.ts
+  // `holdsHeader`, #51896) brought 30 turns to it. Each arm is read once laid out whole.
   await act(async () => {
+    await nextFrame();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextFrame();
+  });
+  // The reader scrolls up from the end with the wheel. A bare offset write with no input is no reader
+  // leaving: the view follows its latest row until one (VirtualTranscript.tsx `readerLeft`; "Following
+  // is reader intent, not proximity"), so it would settle straight back to the end.
+  await act(async () => {
+    scroller.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -600, bubbles: true, cancelable: true }));
     scroller.scrollTop = 900;
     scroller.dispatchEvent(new dom.window.Event("scroll"));
     await nextFrame();

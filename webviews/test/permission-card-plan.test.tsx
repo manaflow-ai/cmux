@@ -70,18 +70,18 @@ test("the card renders the plan as Markdown with Approve plan and Keep planning"
       _meta: { claude: { tool: "ExitPlanMode" } },
     }),
   );
-  const plan = html.match(/<div class="acpmux-permission-plan[^"]*"[^>]*>.*?<\/ol>/s)?.[0] ?? "";
+  const plan = html.match(/<div [^>]*class="acpmux-permission-plan[^"]*"[^>]*>.*?<\/ol>/s)?.[0] ?? "";
   expect(plan).toContain("Retry uploads</h2>");
   expect(plan).toContain("<code");
   expect(plan).toContain("withRetry");
   expect(html).toContain('aria-label="Approve plan"');
   expect(html).toContain('aria-label="Keep planning"');
-  expect(html).not.toContain('aria-label="Allow once"');
+  expect(html).not.toContain('aria-label="Allow"');
 });
 
-test("an ordinary ask keeps Allow once and Deny and draws no plan", () => {
+test("an ordinary ask keeps Allow and Deny and draws no plan", () => {
   const html = card(ask({ toolCallId: "t", title: "Edit src/app.ts", kind: "edit" }));
   expect(html).not.toContain("acpmux-permission-plan");
-  expect(html).toContain('aria-label="Allow once"');
+  expect(html).toContain('aria-label="Allow"');
   expect(html).toContain('aria-label="Deny"');
 });

@@ -82,4 +82,138 @@ struct WebUpdatePointerTests {
     @Test func theBundledKeysLoad() {
         #expect(!WebUpdateKeys.bundled.keys.isEmpty)
     }
+
+    // MARK: cas/1 (RFD 0166)
+
+    @Test func aPointersCasFieldIsReadAndAMalformedOneIsDropped() throws {
+        var payload = Self.payload()
+        let cas: [String: Any] = ["prefix": "cmux-next-web/cas/", "manifest": String(repeating: "e", count: 64),
+                                  "pack": String(repeating: "f", count: 64)]
+        payload["cas"] = cas
+        let pointer = try WebUpdatePointer.verified(Self.envelope(payload), keys: Self.keys, channel: "every-merge")
+        #expect(pointer.cas == .init(prefix: "cmux-next-web/cas/", manifest: String(repeating: "e", count: 64),
+                                     pack: String(repeating: "f", count: 64)))
+        #expect(pointer.casBase(base: URL(string: "https://files.cmux.com/cmux-next-web/")!)?.absoluteString
+            == "https://files.cmux.com/cmux-next-web/cas/")
+        for bad: [String: Any] in [["prefix": "../x/", "manifest": cas["manifest"]!, "pack": cas["pack"]!],
+                                   ["prefix": "cmux-next-web/cas/", "manifest": "e", "pack": cas["pack"]!],
+                                   ["prefix": "cmux-next-web/cas", "manifest": cas["manifest"]!, "pack": cas["pack"]!]] {
+            payload["cas"] = bad
+            let kept = try WebUpdatePointer.verified(Self.envelope(payload), keys: Self.keys, channel: "every-merge")
+            #expect(kept.cas == nil)
+        }
+        payload["cas"] = "not an object"
+        #expect(try WebUpdatePointer.verified(Self.envelope(payload), keys: Self.keys, channel: "every-merge").cas == nil)
+        #expect(try WebUpdatePointer.verified(Self.scriptEnvelope, keys: Self.keys, channel: "every-merge").cas == nil)
+    }
+
+    /// A staged pointer (hq RFD 0224 `rollout.pct`, read in Rust with cmux-rollout's bucket): at 0
+    /// no Mac takes it, and the refusal keeps the app serving what it has, quietly; at 100 every
+    /// Mac does.
+    @Test func aStagedPointerOutsideItsShareIsRefusedQuietly() throws {
+        var payload = Self.payload()
+        payload["rollout"] = ["pct": 0]
+        #expect {
+            try WebUpdatePointer.verified(Self.envelope(payload), keys: Self.keys, channel: "every-merge")
+        } throws: { error in
+            guard case .staged? = error as? WebUpdateRefusal else { return false }
+            return true
+        }
+        #expect(WebUpdater.keepsServing(.staged("staged rollout at 0%")))
+        #expect(!WebUpdater.keepsServing(.unsigned))
+        payload["rollout"] = ["pct": 100]
+        #expect(try WebUpdatePointer.verified(Self.envelope(payload), keys: Self.keys, channel: "every-merge").commit
+            == String(repeating: "1", count: 40))
+    }
+
+    /// The test key's file with an ML-DSA-87 partner: OpenSSL's key from the envelope crate's
+    /// known-answer fixture (cmux-tui/crates/cmux-signed-envelope/tests/fixtures), never a real one.
+    static func hybridKeys(required: Bool) throws -> WebUpdateKeys {
+        let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../..").standardized
+        let fixture = root.appending(path: "cmux-tui/crates/cmux-signed-envelope/tests/fixtures/openssl_ml_dsa_87.json")
+        let pq = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
+        let key = try #require(pq["public_key"] as? String)
+        let file: [String: Any] = ["keys": [["id": "65b60673d6ed884b", "ed25519": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+                                             "ml_dsa_87": ["id": "362ec13714837e6c", "key": key, "required": required]]]]
+        return WebUpdateKeys(json: try JSONSerialization.data(withJSONObject: file))
+    }
+
+    // The two below need the op in the linked library: the package tests link the pinned cmux-app-ffi release,
+    // which has it once the release after this change is pinned (the Rust rule itself: cmux-signed-envelope's tests).
+    @Test(.enabled(if: WebUpdateKeys.libraryChecksPartners))
+    func aPointerWithoutItsRequiredMLDSASignatureIsRefused() throws {
+        let keys = try Self.hybridKeys(required: true)
+        #expect(throws: WebUpdateRefusal.unsigned) { try WebUpdatePointer.verified(Self.scriptEnvelope, keys: keys, channel: "every-merge") }
+    }
+
+    @Test(.enabled(if: WebUpdateKeys.libraryChecksPartners))
+    func aPartnerNotYetRequiredStillTakesTheClassicalPointer() throws {
+        let keys = try Self.hybridKeys(required: false)
+        let pointer = try WebUpdatePointer.verified(Self.scriptEnvelope, keys: keys, channel: "every-merge")
+        #expect(pointer.abi == 2)
+    }
+
+    @Test func aLibraryThatCannotCheckThePartnerRefusesAPointerWhoseKeyNamesOne() throws {
+        var keys = try Self.hybridKeys(required: false)
+        keys.checksPartners = false
+        #expect(keys.namesPartner)
+        #expect(throws: WebUpdateRefusal.unsigned) { try WebUpdatePointer.verified(Self.scriptEnvelope, keys: keys, channel: "every-merge") }
+    }
+
+    @Test func aLibraryThatCannotCheckPartnersStillReadsAClassicalKeysFile() throws {
+        var keys = Self.keys
+        keys.checksPartners = false
+        #expect(!keys.namesPartner)
+        #expect(try WebUpdatePointer.verified(Self.scriptEnvelope, keys: keys, channel: "every-merge").abi == 2)
+    }
+
+    @Test func anOversizedEnvelopeIsRefused() throws {
+        let padding = String(repeating: " ", count: 300 * 1024)
+        let huge = Data((padding + String(decoding: Self.scriptEnvelope, as: UTF8.self)).utf8)
+        #expect(throws: WebUpdateRefusal.malformed("pointer envelope too large")) {
+            try WebUpdatePointer.verified(huge, keys: Self.keys, channel: "every-merge")
+        }
+    }
+
+    @Test func anEd25519SignatureWithAnAlgFieldIsRefused() throws {
+        var envelope = try #require(JSONSerialization.jsonObject(with: Self.scriptEnvelope) as? [String: Any])
+        var sigs = try #require(envelope["signatures"] as? [[String: Any]])
+        sigs[0]["alg"] = "ed25519-extra"
+        envelope["signatures"] = sigs
+        let data = try JSONSerialization.data(withJSONObject: envelope)
+        #expect(throws: WebUpdateRefusal.unsigned) {
+            try WebUpdatePointer.verified(data, keys: Self.keys, channel: "every-merge")
+        }
+    }
+
+    @Test func duplicateSignatureKeyIDsAreRefused() throws {
+        var envelope = try #require(JSONSerialization.jsonObject(with: Self.scriptEnvelope) as? [String: Any])
+        let sigs = try #require(envelope["signatures"] as? [[String: Any]])
+        envelope["signatures"] = [sigs[0], sigs[0]]
+        let data = try JSONSerialization.data(withJSONObject: envelope)
+        #expect {
+            try WebUpdatePointer.verified(data, keys: Self.keys, channel: "every-merge")
+        } throws: { _ in true }
+    }
+
+    @Test func aMalformedPartnerInKeysJSONFailsClosedWhenLibraryLacksOp() throws {
+        let badJSON = Data(#"{"keys":[{"id":"65b60673d6ed884b","ed25519":"ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=","ml_dsa_87":{"id":"0000000000000000","key":"AAAA","required":false}}]}"#.utf8)
+        var keys = WebUpdateKeys(json: badJSON)
+        #expect(keys.namesPartner)
+        keys.checksPartners = false
+        #expect(throws: WebUpdateRefusal.unsigned) {
+            try WebUpdatePointer.verified(Self.scriptEnvelope, keys: keys, channel: "every-merge")
+        }
+    }
+
+    @Test(.enabled(if: WebUpdateKeys.libraryChecksPartners))
+    func aMalformedPartnerInKeysJSONFailsClosedWhenLibraryChecksPartners() throws {
+        let badJSON = Data(#"{"keys":[{"id":"65b60673d6ed884b","ed25519":"ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=","ml_dsa_87":{"id":"0000000000000000","key":"AAAA","required":false}}]}"#.utf8)
+        var keys = WebUpdateKeys(json: badJSON)
+        #expect(keys.namesPartner)
+        keys.checksPartners = true
+        #expect(throws: WebUpdateRefusal.unsigned) {
+            try WebUpdatePointer.verified(Self.scriptEnvelope, keys: keys, channel: "every-merge")
+        }
+    }
 }

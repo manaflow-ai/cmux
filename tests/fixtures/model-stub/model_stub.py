@@ -16,7 +16,9 @@ the same answer. Past the last step the last step repeats. A step is one of:
   {"shell": "echo hi"}               one shell tool call, sent as the shell tool the client offered: Claude Code's
                                      Bash, or Codex's exec_command, shell or local_shell;
   {"tool": {"name": N, "input": {...}}}  one call to a named tool, verbatim (for OpenAI, "arguments" may stand in
-                                     for "input");
+                                     for "input"); "name_match": REGEX in place of "name" calls the first tool the
+                                     client offered whose name matches (an MCP tool is mcp__SERVER__TOOL in Claude Code
+                                     and named its own way in Codex: "this_folder$" finds it in both);
   {"error": {"status": 429, "type": "rate_limit_error", "message": "...", "retry_after": 2}}
                                      an HTTP error in the protocol's own error shape (Anthropic {"type": "error",
                                      "error": {...}}, OpenAI {"error": {"type", "code", "message"}}), with Retry-After.
@@ -35,7 +37,10 @@ Text and commands are templates: {{nonce}} is --nonce, {{result.N}} is the text 
 result (from 0, trimmed), and {{result.N~REGEX}} is the first group of REGEX (case-insensitive, dot matches
 newline) in that text, or "" when it does not match (a REGEX cannot end in "}"). {{prompt}} and {{prompt~REGEX}}
 are the same for the text of the conversation's last user message (not its tool results), so a test can ask for an
-exact reply ("Reply with exactly PONG-7") and get it back: {{prompt~exactly (PONG-\\S+)}}. In a tool step's input every
+exact reply ("Reply with exactly PONG-7") and get it back: {{prompt~exactly (PONG-\\S+)}}. {{context}} and
+{{context~REGEX}} read the whole request's instructions: its system prompt and every user message's text, in order
+(Claude Code carries a user CLAUDE.md in one of those), so a stub turn can answer from what the agent was told
+without a real model. In a tool step's input every
 string is filled in on its own. Without --script the stub replies "Stub reply {{nonce}}.". A request that offers no
 tools (Claude Code's title and topic side requests) always gets a short text reply and is logged with "side": true,
 so it never takes a script step.
@@ -63,6 +68,7 @@ import hashlib
 import json
 import os
 import re
+import socketserver
 import sys
 import threading
 import time
@@ -71,21 +77,23 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 # Bump on any change a script or a test could notice (wire shapes, template grammar, log fields).
-STUB_VERSION = 5  # 2: {{prompt}} templates; 3: per-turn scripts ("turns"); 4: a step's "pause"; 5: error steps, delay_ms, /__stub/faults
+STUB_VERSION = 7  # 7: {{context}} templates; 2: {{prompt}} templates; 3: per-turn scripts ("turns"); 4: a step's "pause"; 5: error steps, delay_ms, /__stub/faults; 6: a tool step's "name_match"
 
 DEFAULT_SCRIPT: dict[str, Any] = {"version": 1, "steps": [{"text": "Stub reply {{nonce}}."}]}
 # Codex's exec_command result starts with a header (Chunk ID, Wall time, exit code, token count) before "Output:";
 # {{result.N}} is the command's own output, as it is for Claude Code's Bash.
 _CODEX_EXEC_HEADER = re.compile(r"\A(?:(?:Chunk ID|Wall time|Process exited|Process running|Original token count)[^\n]*\n)+Output:\n")
-_TEMPLATE = re.compile(r"\{\{\s*(nonce|(?:prompt|result\.(\d+))(?:~(.*?))?)\s*\}\}", re.S)
+_TEMPLATE = re.compile(r"\{\{\s*(nonce|(?:prompt|context|result\.(\d+))(?:~(.*?))?)\s*\}\}", re.S)
 
 
 class Results(list):
     """A conversation's tool result texts, in order, with the text of its last user message as .prompt."""
 
-    def __init__(self, items: list[str] = (), prompt: str = "", prompts: list[tuple[str, int]] | None = None) -> None:
+    def __init__(self, items: list[str] = (), prompt: str = "", prompts: list[tuple[str, int]] | None = None, context: str = "") -> None:
         super().__init__(items)
         self.prompt = prompt
+        # The request's system prompt and every user message's text, in order: what {{context}} reads.
+        self.context = context
         # Every user message's text, in order, with how many tool results came before it.
         self.prompts = prompts if prompts is not None else []
 
@@ -155,8 +163,11 @@ def check_steps(path: str, steps: list[Any]) -> None:
             check_error(step["error"], f"{path}: step {i}")
         if "delay_ms" in step:
             check_delay(step["delay_ms"], f"{path}: step {i}")
-        if "tool" in step and not (isinstance(step["tool"], dict) and isinstance(step["tool"].get("name"), str)):
-            raise ValueError(f"{path}: step {i}: a tool step is {{\"tool\": {{\"name\": ..., \"input\": {{...}}}}}}")
+        if "tool" in step and not (isinstance(step["tool"], dict) and len({"name", "name_match"} & step["tool"].keys()) == 1
+                                   and all(isinstance(step["tool"][k], str) for k in {"name", "name_match"} & step["tool"].keys())):
+            raise ValueError(f"{path}: step {i}: a tool step is {{\"tool\": {{\"name\" or \"name_match\": ..., \"input\": {{...}}}}}}")
+        if "tool" in step and "name_match" in step["tool"]:
+            re.compile(step["tool"]["name_match"])
         if ("text" in step and not isinstance(step["text"], str)) or ("shell" in step and not isinstance(step["shell"], str)):
             raise ValueError(f"{path}: step {i}: text and shell are strings")
         pause = step.get("pause", 0)
@@ -174,7 +185,9 @@ def render(template: str, nonce: str, results: list[str]) -> str:
     def sub(m: re.Match[str]) -> str:
         if m.group(1) == "nonce":
             return nonce
-        if m.group(2) is None:
+        if m.group(1).startswith("context"):
+            text = getattr(results, "context", "").strip()
+        elif m.group(2) is None:
             text = getattr(results, "prompt", "").strip()
         else:
             n = int(m.group(2))
@@ -211,6 +224,9 @@ def _text_of(content: Any) -> str:
 
 def anthropic_results(body: dict[str, Any]) -> Results:
     out, prompt, prompts = [], "", []
+    system = body.get("system")
+    context = [system if isinstance(system, str) else "\n".join(
+        c.get("text", "") for c in system or [] if isinstance(c, dict) and c.get("type") == "text")]
     for m in body.get("messages") or []:
         if not isinstance(m, dict):
             continue
@@ -223,16 +239,18 @@ def anthropic_results(body: dict[str, Any]) -> Results:
             if text.strip():
                 prompt = text
                 prompts.append((text, len(out)))
-    return Results(out, prompt, prompts)
+                context.append(text)
+    return Results(out, prompt, prompts, "\n".join(c for c in context if c.strip()))
 
 
 def openai_results(body: dict[str, Any]) -> Results:
     items = body.get("input")
+    instructions = body.get("instructions") if isinstance(body.get("instructions"), str) else ""
     if isinstance(items, str):
-        return Results([], items)
+        return Results([], items, None, "\n".join(c for c in (instructions, items) if c.strip()))
     if not isinstance(items, list):
-        return Results()
-    out, prompt, prompts = [], "", []
+        return Results([], "", None, instructions)
+    out, prompt, prompts, context = [], "", [], [instructions]
     for it in items:
         if isinstance(it, dict) and it.get("role") == "user":
             content = it.get("content")
@@ -241,6 +259,7 @@ def openai_results(body: dict[str, Any]) -> Results:
             if text.strip():
                 prompt = text
                 prompts.append((text, len(out)))
+                context.append(text)
         if isinstance(it, dict) and it.get("type") in ("function_call_output", "local_shell_call_output", "custom_tool_call_output"):
             raw = it.get("output")
             # Codex sends some outputs as a JSON string {"output": "...", "metadata": {...}}.
@@ -253,7 +272,7 @@ def openai_results(body: dict[str, Any]) -> Results:
                 if isinstance(parsed, dict) and isinstance(parsed.get("output"), str):
                     raw = parsed["output"]
             out.append(_CODEX_EXEC_HEADER.sub("", _text_of(raw), count=1))
-    return Results(out, prompt, prompts)
+    return Results(out, prompt, prompts, "\n".join(c for c in context if c.strip()))
 
 
 def tool_names(body: dict[str, Any]) -> list[str]:
@@ -271,10 +290,21 @@ def credential_sha256(headers: Any) -> str:
     return hashlib.sha256(cred.encode()).hexdigest() if cred else ""
 
 
+def tool_name(t: dict[str, Any], offered: list[str]) -> str:
+    """A tool step's tool: its "name", or the first offered tool whose name matches its "name_match"."""
+    if "name" in t:
+        return t["name"]
+    for name in offered:
+        if re.search(t["name_match"], name):
+            return name
+    raise ValueError(f"a tool step for /{t['name_match']}/, but the client offered no such tool "
+                     f"(offered: {', '.join(offered) or 'none'})")
+
+
 def anthropic_tool_call(step: dict[str, Any], offered: list[str], nonce: str, results: list[str]) -> dict[str, Any]:
     if "tool" in step:
         t = step["tool"]
-        return {"name": t["name"], "input": render_value(t.get("input", t.get("arguments", {})), nonce, results)}
+        return {"name": tool_name(t, offered), "input": render_value(t.get("input", t.get("arguments", {})), nonce, results)}
     return {"name": "Bash", "input": {"command": render(step["shell"], nonce, results), "description": "model stub step"}}
 
 
@@ -283,7 +313,7 @@ def openai_tool_call(step: dict[str, Any], offered: list[str], nonce: str, resul
     if "tool" in step:
         t = step["tool"]
         args = render_value(t.get("arguments", t.get("input", {})), nonce, results)
-        return {"kind": "function_call", "name": t["name"], "arguments": json.dumps(args)}
+        return {"kind": "function_call", "name": tool_name(t, offered), "arguments": json.dumps(args)}
     cmd = render(step["shell"], nonce, results)
     if "exec_command" in offered:
         return {"kind": "function_call", "name": "exec_command", "arguments": json.dumps({"cmd": cmd})}
@@ -329,7 +359,7 @@ class Stub:
         if best is not None:
             _, turn, text, before = best
             steps = self.script["turns"][turn]["steps"]
-            results = Results(list(results[before:]), text, [])
+            results = Results(list(results[before:]), text, [], results.context)
         i = min(len(results), len(steps) - 1)
         return i, steps[i], results, turn
 
@@ -451,7 +481,7 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
                 fault = stub.take_fault(path)
                 if fault:
                     if fault.get("delay_ms"):
-                        time.sleep(fault["delay_ms"] / 1000)
+                        time.sleep(fault["delay_ms"] / 1000)  # sleep-ok: the fault's scripted slow answer, a slow peer
                     if "status" in fault:
                         stub.log({"protocol": "anthropic" if path.endswith("/messages") else "openai", **row, "fault": fault})
                         return self._error(path, fault)
@@ -473,7 +503,7 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
         def scripted(self, path: str, i: int, step: dict[str, Any], row: dict[str, Any], results: list[str]) -> bool:
             """A step's delay_ms, then its error if it is an error step (answered here: True)."""
             if step.get("delay_ms"):
-                time.sleep(step["delay_ms"] / 1000)
+                time.sleep(step["delay_ms"] / 1000)  # sleep-ok: the step's scripted delay, a slow peer
             if "error" not in step:
                 return False
             stub.log({"protocol": "anthropic" if path.endswith("/messages") else "openai", **row, "tool_results": len(results), "step": i, "fault": step["error"]})
@@ -482,7 +512,8 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
 
         def anthropic(self, body: dict[str, Any], row: dict[str, Any]) -> None:
             i, step, results, turn = stub.step(anthropic_results(body), row["tools"])
-            time.sleep(step.get("pause", 0))
+            if step.get("pause"):
+                time.sleep(step["pause"])  # sleep-ok: the step's scripted pause before answering
             if self.scripted("/v1/messages", i, step, row, results):
                 return
             content, stop = self.anthropic_content(i, step, row["tools"], results)
@@ -526,7 +557,8 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
 
         def openai(self, body: dict[str, Any], row: dict[str, Any]) -> None:
             i, step, results, turn = stub.step(openai_results(body), row["tools"])
-            time.sleep(step.get("pause", 0))
+            if step.get("pause"):
+                time.sleep(step["pause"])  # sleep-ok: the step's scripted pause before answering
             if self.scripted("/v1/responses", i, step, row, results):
                 return
             item = self.openai_item(i, step, row["tools"], results)
@@ -566,10 +598,21 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
+class StubServer(ThreadingHTTPServer):
+    """HTTPServer.server_bind asks socket.getfqdn(host), a reverse DNS lookup that can stall for many seconds on a CI
+    Mac (run 46564607183 staging: "the check stub wrote no port in 15 s"); the stub never needs the name."""
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = port
+
+
 def serve(script: dict[str, Any], nonce: str, host: str = "127.0.0.1", port: int = 0, log_path: str | None = None) -> tuple[ThreadingHTTPServer, Stub]:
     """Start the stub on a thread (for tests in Python); returns the server (server_address has the port) and the stub."""
     stub = Stub(script, nonce, log_path)
-    server = ThreadingHTTPServer((host, port), make_handler(stub))
+    server = StubServer((host, port), make_handler(stub))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, stub
@@ -586,7 +629,7 @@ def main(argv: list[str]) -> int:
     a = p.parse_args(argv)
     nonce = a.nonce or uuid.uuid4().hex[:12]
     stub = Stub(load_script(a.script), nonce, a.log)
-    server = ThreadingHTTPServer((a.host, a.port), make_handler(stub))
+    server = StubServer((a.host, a.port), make_handler(stub))
     server.daemon_threads = True
     ready = json.dumps({"port": server.server_address[1], "url": f"http://{a.host}:{server.server_address[1]}", "version": STUB_VERSION, "nonce": nonce})
     if a.ready_file:  # whole or absent: a poller never reads half a line

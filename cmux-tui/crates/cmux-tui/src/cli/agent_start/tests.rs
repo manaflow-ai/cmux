@@ -172,6 +172,8 @@ fn w3h_launch_argv_keeps_each_argument_out_of_the_shell_and_resumes_per_harness(
     assert_eq!(launch::resume_args("amp", "t1"), Some(strings(&["threads", "continue", "t1"])));
     assert_eq!(launch::resume_args("agy", "c1"), Some(strings(&["--conversation", "c1"])));
     assert_eq!(launch::harness_of("/opt/bin/agy --sandbox").as_deref(), Some("antigravity"));
+    assert_eq!(launch::resume_args("cursor-agent", "c1"), Some(strings(&["--resume", "c1"])));
+    assert_eq!(launch::harness_of("cursor-agent --model gpt-5").as_deref(), Some("cursor"));
     assert_eq!(launch::resume_args("muse", "s1"), None);
     assert!(launch::valid_session_id(SESSION));
     assert!(!launch::valid_session_id("--dangerously-skip-permissions"));
@@ -378,14 +380,14 @@ fn w3h_resume_does_not_send_the_first_prompt_again() {
         launcher: "codex --model o3".into(),
         args: strings(&["Fix the failing test", "resume", "older"]),
     };
-    let launch = resume_launch(Some(recorded), &env(), &Options::default(), "codex", SESSION)
+    let launch = resume_launch(Some(recorded), &env(), &Options::default(), "codex", SESSION, None)
         .expect("resume launch");
     assert_eq!(launch.launcher, "codex --model o3");
     assert_eq!(launch.args, strings(&["resume", SESSION]));
     let options = Options { args: strings(&["--yolo"]), ..Options::default() };
     let recorded =
         Launch { shell: "/bin/zsh".into(), launcher: "claude".into(), args: strings(&["hello"]) };
-    let launch = resume_launch(Some(recorded), &env(), &options, "claude", SESSION).unwrap();
+    let launch = resume_launch(Some(recorded), &env(), &options, "claude", SESSION, None).unwrap();
     assert_eq!(launch.args, strings(&["--yolo", "--resume", SESSION]));
 }
 
@@ -394,10 +396,64 @@ fn w3h_resume_does_not_send_the_first_prompt_again() {
 /// PATH, not the harness's canonical name.
 #[test]
 fn w3h_antigravity_resume_falls_back_to_agy() {
-    let launch = resume_launch(None, &env(), &Options::default(), "antigravity", SESSION)
+    let launch = resume_launch(None, &env(), &Options::default(), "antigravity", SESSION, None)
         .expect("resume launch");
     assert_eq!(launch.launcher, "agy");
     assert_eq!(launch.args, strings(&["--conversation", SESSION]));
+}
+
+/// An Antigravity resume starts the conversation on the model and effort it
+/// last ran: `agy --conversation` alone starts on the CLI's global default,
+/// which a `/model` pick in any other session rewrites.
+#[test]
+fn w3h_antigravity_resume_keeps_the_conversation_model() {
+    let model = Some("Gemini 4 Neon (High)");
+    let launch = resume_launch(None, &env(), &Options::default(), "antigravity", SESSION, model)
+        .expect("resume launch");
+    assert_eq!(
+        launch.args,
+        strings(&["--model", "Gemini 4 Neon (High)", "--conversation", SESSION])
+    );
+    let launch = resume_launch(None, &env(), &Options::default(), "agy", SESSION, model)
+        .expect("resume launch");
+    assert_eq!(
+        launch.args,
+        strings(&["--model", "Gemini 4 Neon (High)", "--conversation", SESSION])
+    );
+}
+
+/// A model the launcher or this resume's own arguments name wins: the kept
+/// model is added only when nothing picks one.
+#[test]
+fn w3h_antigravity_resume_keeps_a_model_the_launch_names() {
+    let model = Some("Claude Opus 5.5 (Medium)");
+    let recorded = Launch {
+        shell: "/bin/zsh".into(),
+        launcher: "agy --model gemini-4-neon-high".into(),
+        args: Vec::new(),
+    };
+    let launch =
+        resume_launch(Some(recorded), &env(), &Options::default(), "antigravity", SESSION, model)
+            .expect("resume launch");
+    assert_eq!(launch.launcher, "agy --model gemini-4-neon-high");
+    assert_eq!(launch.args, strings(&["--conversation", SESSION]));
+    let options = Options { args: strings(&["--model=gemini-4-neon-low"]), ..Options::default() };
+    let launch = resume_launch(None, &env(), &options, "antigravity", SESSION, model).unwrap();
+    assert_eq!(launch.args, strings(&["--model=gemini-4-neon-low", "--conversation", SESSION]));
+    // Another harness never gets an agy model.
+    let launch =
+        resume_launch(None, &env(), &Options::default(), "claude", SESSION, model).unwrap();
+    assert_eq!(launch.args, strings(&["--resume", SESSION]));
+}
+
+/// With no recorded launcher, a Cursor resume runs `cursor-agent`, the
+/// Cursor CLI on PATH, with its `--resume <chatId>` grammar.
+#[test]
+fn w3h_cursor_resume_falls_back_to_cursor_agent() {
+    let launch = resume_launch(None, &env(), &Options::default(), "cursor", SESSION, None)
+        .expect("resume launch");
+    assert_eq!(launch.launcher, "cursor-agent");
+    assert_eq!(launch.args, strings(&["--resume", SESSION]));
 }
 
 /// An agent that quit (its hooks reported the session's end) has no agent

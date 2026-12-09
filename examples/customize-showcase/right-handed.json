@@ -1,7 +1,7 @@
 {
   "cmuxProfile": 1,
   "name": "right-handed",
-  "description": "The whole window mirrored: the sidebar on the right with the window buttons over the tab bar, the chat's prompt rail and Session Info chip on the right, spaces on top, a docked Chief on the left, and a compact hover card of your own.",
+  "description": "Everything mirrored to the right.",
   "created_ms": 0,
   "settings": {
     "sidebar.side": "right",
@@ -11,7 +11,7 @@
     "agentPane.display.environment.placement": "right",
     "agentPane.display.sessionInfo.placement": "push",
     "home.chiefDock.edge": "left",
-    "appearance.chromeStyle": "floating"
+    "appearance.chromeStyle": "shell"
   },
   "files": {
     "customize/cmux-app.json": "{\n  \"$schema\": \"https://cmux.dev/schemas/cmux-app/2.json\",\n  \"manifestVersion\": 2,\n  \"id\": \"local/customize\",\n  \"name\": \"Right-handed\",\n  \"version\": \"1.0.0\",\n  \"description\": \"A compact hover card of your own for the right-hand sidebar: what waits on you, the agent, the branch and the PR, nothing else.\",\n  \"engines\": { \"cmux\": \"^2.0\" },\n  \"runtime\": { \"main\": \"main.js\" },\n  \"implements\": {\n    \"cmux.hovercard/1\": { \"export\": \"renderCard\" }\n  },\n  \"activation\": [\"onInterface:cmux.hovercard/1\"]\n}\n",

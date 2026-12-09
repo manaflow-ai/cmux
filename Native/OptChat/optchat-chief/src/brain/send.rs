@@ -19,6 +19,35 @@ use crate::tools::SendCall;
 impl Brain {
     /// The `send` tool.
     pub(super) fn send(&mut self, call: SendCall) -> Result<String, String> {
+        let result = self.send_now(call.clone());
+        if result.is_ok() {
+            self.length_refused_send = None;
+        }
+        result
+    }
+
+    /// The send the length gate refused this turn, when no send posted
+    /// after it: posted as is when the turn ends. A turn that stopped right
+    /// after the refusal (or was cut short by a new message) lost the
+    /// message whole, a workspace link included (issue 73987: "Starting a
+    /// Claude chat ... now." and never the link).
+    pub(super) fn post_refused_send(&mut self) {
+        let Some(call) = self.length_refused_send.take() else {
+            return;
+        };
+        // `length_refused` is still set for this turn, so the gate lets it post.
+        self.length_refused = true;
+        match self.send_now(call) {
+            Ok(_) => (self.log)(
+                "posted the send the length gate refused: the turn ended without sending it again",
+            ),
+            Err(e) => (self.log)(&format!(
+                "the send the length gate refused could not post at the turn's end: {e}"
+            )),
+        }
+    }
+
+    fn send_now(&mut self, call: SendCall) -> Result<String, String> {
         // The length gate: the first long send of a turn comes back for
         // Chief to cut; the next one posts (chief_kernel::replies). A send
         // marked `long` (a list the person asked for) posts the first time.
@@ -28,6 +57,7 @@ impl Brain {
             self.length_refused || call.long,
         ) {
             self.length_refused = true;
+            self.length_refused_send = Some(call.clone());
             self.trace.emit(
                 "chief.reply_too_long",
                 serde_json::json!({"words": chief_kernel::replies::reply_words(call.text.as_deref().unwrap_or(""))}),
@@ -43,6 +73,11 @@ impl Brain {
             if item.starts_with("https://") || item.starts_with("http://") {
                 urls.push(item.clone());
                 continue;
+            }
+            if call.delay_seconds.is_some() {
+                return Err(
+                    "send: a message sent later carries text and URLs; send files now".into(),
+                );
             }
             let path = media::local_path(item, home.as_deref()).ok_or_else(|| {
                 format!("send: attachment {item:?} is not an absolute path, ~/path, file:// or http(s) URL")
@@ -75,6 +110,12 @@ impl Brain {
                 let root = message
                     .thread_root
                     .clone()
+                    .or_else(|| {
+                        message
+                            .reply_to
+                            .as_ref()
+                            .map(|r| self.state.root_of(&r.message_id))
+                    })
                     .unwrap_or_else(|| message.id.clone());
                 Some((message.conversation.clone(), message.id.clone(), root))
             }
@@ -90,7 +131,23 @@ impl Brain {
                 });
                 thread
             }
-            None => None,
+            // When answering a message that is itself inside a thread (user
+            // inline reply or group thread), a `send` without explicit
+            // `reply_to` stays in that thread instead of breaking to top-level.
+            None => self.state.turn.as_ref().and_then(|turn| {
+                let conversation = turn
+                    .conversation
+                    .as_deref()
+                    .or(self.state.conversation.as_deref())?;
+                let last = turn.answers.last()?;
+                let in_thread = self.reply_threads.contains_key(last)
+                    || self.state.root_of(last) != *last;
+                if !in_thread {
+                    return None;
+                }
+                let (root, parent) = self.reply_thread(conversation, &turn.answers)?;
+                Some((conversation.to_owned(), parent, root))
+            }),
         };
         let conversation = match &thread {
             Some((c, _, _)) => c.clone(),
@@ -112,6 +169,9 @@ impl Brain {
         }
         if let Some(id) = call.reply_to {
             fingerprint.push_str(&format!("\u{0}reply_to={id}"));
+        }
+        if let Some(seconds) = call.delay_seconds {
+            fingerprint.push_str(&format!("\u{0}delay={seconds}"));
         }
         let key = format!(
             "send-{conversation}-{turn}-{:016x}",
@@ -158,6 +218,9 @@ impl Brain {
                 part_index: 0,
             });
             *thread_root = Some(root.clone());
+        }
+        if let Some(seconds) = call.delay_seconds {
+            return self.send_later(entry, key, seconds);
         }
         self.sent_keys.insert(key.clone());
         // The wake run's `result`: the posted text, or the files it sent.
@@ -220,6 +283,38 @@ impl Brain {
         answer.push_str(&self.untold_refusals());
         Ok(answer)
     }
+
+    /// `send` with `delay_seconds`: the conversation owner holds the message
+    /// and posts it as the Chief then (`conversation-scheduled-v1`), whether
+    /// or not the Chief runs; the user sees it waiting and can change it.
+    fn send_later(
+        &mut self,
+        entry: crate::state::OutboxEntry,
+        key: String,
+        seconds: u64,
+    ) -> Result<String, String> {
+        let send_at_ms = super::now_ms().saturating_add(seconds.saturating_mul(1_000));
+        let daemon = self
+            .daemon
+            .as_mut()
+            .ok_or("send: the conversation is not connected yet; try again")?;
+        let id = match daemon.schedule(&entry.conversation, &entry.op, send_at_ms) {
+            Ok(id) => id,
+            // The same message under its key is already queued (a replay
+            // returns it) or already sent: never queue it a second time.
+            Err(crate::daemon::OpError::Rejected(reason))
+                if reason.contains("idempotency_conflict") =>
+            {
+                self.sent_keys.insert(key);
+                return Ok("outcome: noop. this message is already scheduled or sent".to_owned());
+            }
+            Err(error) => return Err(format!("send: not scheduled: {error}")),
+        };
+        self.sent_keys.insert(key);
+        Ok(format!(
+            "outcome: done. scheduled {id} to send in {seconds} s"
+        ))
+    }
 }
 
 impl Brain {
@@ -248,7 +343,7 @@ impl Brain {
 /// What an owner's reject code means for the Chief.
 fn refusal_meaning(reason: &str) -> &'static str {
     if reason.contains("agent_budget") {
-        "the loop guard between agents takes no more agent messages in this thread until a person writes in it (6 agent messages follow their last one, and another agent shares the conversation). Sending again posts nothing; keep the news for your next answer to them"
+        "the loop guard between agents takes no more agent messages in this thread until a person writes in it (6 agent messages follow their last one, and another agent shares the conversation). Sending again posts nothing: end the turn (stop). The host keeps what is owed (untold outcomes, unannounced starts) and puts it in your turn for the person's next message"
     } else if reason.contains("idempotency_conflict") {
         "this message's key was already used for other text (a host bug)"
     } else {

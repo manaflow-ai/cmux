@@ -1,17 +1,9 @@
 // What a shell command did, in words (Leo, 2026-11-07: "it's not just you ran a command. It's that
-// you ran a specific thing"): a known program and subcommand read as a past-tense verb and its main
-// argument, `agent-memory search "x" 2>/dev/null | head -12` as Searched memory for “x”. The table
-// below is the whole vocabulary; a program or subcommand it does not list gets no meaning, and its
-// row reads as its command line without the plumbing after it (`cleanCommand`). Only the first
-// step of a compound command is named, with an ellipsis for the rest, so a label never claims more
-// than that step did. The opened row's Shell block always shows the whole line as it ran.
-//
-// Claude's Bash calls also carry a `description` the model wrote ("Search prior tooltip work");
-// Codex's exec calls carry none (acpmux passes `rawInput: {command, commandLine, cwd}`, and the
-// reads, searches and listings its app server parses arrive as read and search calls already).
-// The table comes first because it is read off what ran: a description is the model's own words
-// and could say one thing while the command does another (the reason #36940 drew commands as
-// typed). A description names only what the table cannot (`commandSaid`).
+// you ran a specific thing"): `agent-memory search "x" 2>/dev/null | head -12` reads as Searched
+// memory for “x”. The table below is the whole vocabulary; anything it does not list gets no
+// meaning and its row shows the command line without plumbing (`cleanCommand`). Only the first step
+// of a compound command is named, with an ellipsis for the rest. A tool's own description takes
+// precedence; the opened Shell block always shows the whole command.
 import type { StringKey, StringValues, Translate } from "../i18n";
 import { experimentArm } from "../../../experiments/experiment";
 import type { AcpmuxActivity } from "../model";
@@ -20,13 +12,17 @@ import { ROW_WIDTH, shortCommand } from "./shortCommand";
 import {
   baseName,
   isAssignmentOnly,
+  isSetup,
   mainStep as workingStep,
   shellWords,
   stages,
   substitutions,
   unwrap,
+  type Loop,
   type Stage,
 } from "./shellSteps";
+import { currentCommandRules } from "../session-info/commandLabelSettings";
+import { ruleOf, type CommandRule } from "../session-info/commandRules";
 import { commandFolder } from "./commandFolder";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -40,16 +36,17 @@ export type CommandAction = {
   files?: string[];
   /// Steps after the named one, left unnamed.
   more?: boolean;
+  /// Named from a loop's passes (`for f in …; do cat "$f"; done`); a call's description comes first
+  /// (`commandSaid`).
+  loop?: boolean;
 };
 
-type Act = Omit<CommandAction, "more">;
+type Act = Omit<CommandAction, "more" | "loop">;
 
-// ---------------------------------------------------------------------------------------------
 // Steps and stages (shellSteps.ts).
 
-/// A stage that only trims or reshapes what came before it: `| head -12`, `| cut -c1-220`, `| wc -l`,
-/// `| sort | uniq`, `| grep -v test`, `| jq .`. None of these can write a file or run a program;
-/// `sort -o`, `uniq IN OUT` and `sort --compress-program` can, so those are not filters.
+/// A stage that only trims or reshapes its input: `| head -12`, `| wc -l`, `| sort | uniq`, `| jq .`.
+/// `sort -o`, `uniq IN OUT` and `sort --compress-program` can write or run, so they are not filters.
 const FILTERS = new Set(["head", "tail", "cut", "wc", "jq", "column", "tr", "nl", "fold", "less", "more"]);
 function isFilter(stage: Stage): boolean {
   if (stage.writes) return false;
@@ -61,16 +58,15 @@ function isFilter(stage: Stage): boolean {
   if (name === "sort") return !args.some((arg) => /^-[A-Za-z]*o|^--output|^--compress-program/.test(arg));
   if (name === "uniq") return args.filter((arg) => !arg.startsWith("-") || arg === "-").length < 2;
   if (name === "grep" || name === "rg") return words.some((word) => /^-[A-Za-z]*v[A-Za-z]*$/.test(word.raw));
-  // `| sed -n '1,360p'`: a print of lines, no file, no rewrite.
+  // `| sed -n '1,360p'`: prints lines only.
   if (name === "sed")
     return words.length === 3 && words[1]!.raw === "-n" && /^(?:\d+(?:,\d+)?|\$)p$/.test(words[2]!.text);
   return false;
 }
 
-/// A later pipeline stage that only reads what came before it and prints a part of it, for a label
-/// read off the first stage (`commandAction`): the filters, any grep, a `sed` or `awk` that can only
-/// print. `tee`, `xargs`, a shell, a write to a file or anything unknown can write or run, so the
-/// line stays.
+/// A later pipeline stage that only reads and prints part of its input, so the label comes from the
+/// first stage (`commandAction`): filters, any grep, print-only `sed`/`awk`. `tee`, `xargs`, shells,
+/// file writes or unknown programs may write or run, so the line stays.
 function passesThrough(stage: Stage): boolean {
   if (stage.writes) return false;
   const name = baseName(stage.words[0]!.text);
@@ -83,10 +79,10 @@ function passesThrough(stage: Stage): boolean {
   return false;
 }
 
-/// One sed command that only prints, deletes or substitutes on its stream: an optional address
-/// (`12`, `$`, `/re/`, `1,20`), then `p`, `d`, `q`, `=`, `n`, `N`, `P`, `D`, `{`/`}`, or `s///` with
-/// flags from g, p, i, I, m, M and a count. `w`, `W`, `r`, `R`, `e` and the `s///w`/`s///e` flags write
-/// files or run commands, so they never pass; anything this cannot read does not pass either.
+/// One sed command that only prints, deletes or substitutes: optional address, then `p`, `d`, `q`,
+/// `=`, `n`, `N`, `P`, `D`, `{`/`}`, or `s///` with flags g, p, i, I, m, M and a count. `w`, `W`,
+/// `r`, `R`, `e` and the `s///w`/`s///e` flags write or run, so they never pass; nor does anything
+/// unreadable.
 const SED_ADDRESS = String.raw`(?:\d+|\$|/(?:[^/\\]|\\.)*/[IM]*)(?:\s*,\s*(?:\d+|\$|/(?:[^/\\]|\\.)*/[IM]*|[+~]\d+))?`;
 const SED_PLAIN = new RegExp(String.raw`^(?:${SED_ADDRESS})?\s*!?\s*(?:[pdqQ=nNPDgGhHxl{}]|[qQ]\s*\d+)?$`);
 function sedCommandPrintsOnly(command: string): boolean {
@@ -96,7 +92,7 @@ function sedCommandPrintsOnly(command: string): boolean {
   if (!sub) return false;
   const delim = sub[1]!;
   if (delim === "\\" || delim === "\n") return false;
-  // Walk past the pattern and the replacement, honouring escapes, then read the flags.
+  // Skip pattern and replacement (honouring escapes), then read the flags.
   let i = sub[0].length;
   for (let part = 0; part < 2; part += 1) {
     while (i < text.length && text[i] !== delim) i += text[i] === "\\" ? 2 : 1;
@@ -123,14 +119,12 @@ function sedPrintsOnly(args: string[]): boolean {
     }
   }
   if (scripts.length === 0) return false;
-  // Commands split on `;` and newlines; a `;` inside a substitution makes a part unreadable, and an
-  // unreadable part keeps the line.
+  // Split on `;` and newlines; a `;` inside a substitution makes a part unreadable, which keeps the line.
   return scripts.every((script) => script.split(/[;\n]/).every(sedCommandPrintsOnly));
 }
 
-/// An awk program that only prints to its stream: no `>`/`|` (print to a file or a command, which
-/// also rules out comparisons, kept as the line), no system(), no getline, no -f program file, no
-/// gawk `-i inplace`. Only -F and -v flags pass.
+/// An awk program that only prints to its stream: no `>`/`|` (also rules out comparisons), no
+/// system(), getline, `-f` or gawk `-i inplace`. Only -F and -v flags pass.
 function awkPrintsOnly(args: string[]): boolean {
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
@@ -142,21 +136,30 @@ function awkPrintsOnly(args: string[]): boolean {
   return true;
 }
 
-/// Code that runs inside a word (`$(…)`, backticks, `<(…)`): the table cannot say what it did.
+/// Code run inside a word (`$(…)`, backticks, `<(…)`): the table cannot say what it did.
 const RUNS_INSIDE = /\$\(|`|[<>]\(/;
 
-/// The step that names the command (shellSteps.ts `mainStep`) and whether steps follow it. A
-/// step that is only an assignment names the command its `$(…)` runs: `K=$(pin.sh key | tail -1)`
-/// ran pin.sh. `vars` holds what the assignments before it name (`V=$(ls *.mov)`: `*.mov`).
+/// The step that names the command (shellSteps.ts `mainStep`) and whether steps follow it. A pure
+/// assignment names the command its `$(…)` runs (`K=$(pin.sh key | tail -1)` ran pin.sh). `vars`
+/// holds earlier assignments' names as a hint (`V=$(ls *.mov)`: `*.mov`); `values` holds those the
+/// line spells out whole (`F=docs/a.md`).
 function mainStep(command: string): {
   step: string;
   more: boolean;
   vars: Map<string, string[]>;
+  values: Map<string, string>;
   bodies: string[];
+  loops: Loop[];
 } {
-  let { step, more, before, bodies } = workingStep(command);
+  let { step, more, before, bodies, loops } = workingStep(command);
+  // A timed wait is part of what ran even if the parser treats it as setup; keep both.
+  more ||= before.some((part) => {
+    const words = stages(part)[0]?.words.map((word) => word.text) ?? [];
+    return baseName(unwrap(words)[0] ?? "") === "sleep";
+  });
   const vars = new Map<string, string[]>();
-  for (const earlier of before) if (isAssignmentOnly(earlier)) assigned(earlier, vars);
+  const values = new Map<string, string>();
+  for (const earlier of before) if (isAssignmentOnly(earlier)) assigned(earlier, vars, values);
   for (let depth = 0; depth < 4 && isAssignmentOnly(step); depth += 1) {
     const inner = shellWords(step).flatMap((word) => (word === "|" ? [] : (substitutions(word.raw) ?? [])))[0];
     if (!inner) break;
@@ -166,17 +169,19 @@ function mainStep(command: string): {
     more ||= found.more;
     bodies = found.bodies;
   }
-  return { step, more, vars, bodies };
+  return { step, more, vars, values, bodies, loops };
 }
 
-/// The files an assignment's value names: a path (`F=a/b.json`), or the paths the command in its
-/// `$(…)` names (`V=$(ls "…/0/"*.mov)`).
-function assigned(step: string, vars: Map<string, string[]>) {
+/// Files an assignment's value names: a path (`F=a/b.json`) or the paths its `$(…)` command names
+/// (`V=$(ls "…/0/"*.mov)`). Only a fully typed value is known: `F=$(cat pointer.txt)` holds what
+/// pointer.txt says, not the file.
+function assigned(step: string, vars: Map<string, string[]>, values: Map<string, string>) {
   for (const word of shellWords(step)) {
     if (word === "|") continue;
     const at = word.text.indexOf("=");
     const name = word.text.slice(0, at);
     const inner = substitutions(word.raw)?.[0];
+    values.delete(name);
     if (inner !== undefined) {
       const first = stages(workingStep(inner).step)[0];
       const args = first ? unwrap(first.words.map((part) => part.text)).slice(1) : [];
@@ -184,25 +189,26 @@ function assigned(step: string, vars: Map<string, string[]>) {
     } else {
       const value = word.text.slice(at + 1);
       if (isPathlike(value)) vars.set(name, [baseName(value)]);
+      // `F=$HOME/a`, `F=*.md`, `F=\`…\``: the shell's to fill in, not the line's.
+      if (value && !/[$`*?[]/.test(word.raw.slice(word.raw.indexOf("=") + 1))) values.set(name, value);
     }
   }
 }
 
-/// A line of several steps as a row draws it: its first line (a heredoc's body never runs into the
-/// row) without its leading `cd`, whitespace one space, and "…" attached when lines follow.
+/// A multi-step line as a row draws it: first line only (a heredoc body never shows), no leading
+/// `cd`, whitespace collapsed, "…" when lines follow.
 function wholeLine(command: string): string {
   const [first = "", ...rest] = commandFolder(command).rest.trim().split("\n");
-  // A heredoc's marker starts text that is not the command (`python3 - <<'PY'`): the line ends there.
+  // A heredoc marker starts non-command text (`python3 - <<'PY'`): the line ends there.
   const marker = first.search(/(?<!<)<<-?(?!<)\s*['"]?[A-Za-z_]+/);
   const line = (marker >= 0 ? first.slice(0, marker) : first).replace(/\s+/g, " ").trim();
   return marker >= 0 || rest.some((part) => part.trim()) ? `${line}…` : line;
 }
 
-/// The command as a row draws it when the table does not name it: its one step without output
-/// redirects and the filters piped after it ("make -j8 2>&1 | tail -20" is "make -j8"). A line of
-/// several steps reads whole (its leading `cd` left out, whitespace one space), as the Codex app
-/// draws it: the row's CSS ellipsis cuts what does not fit, and no "…" stands for steps it hid
-/// (Lucas, 2026-11-14: "the ... is fine as long as the text runs out of screen").
+/// The command as a row draws it when the table does not name it: one step without output
+/// redirects or trailing filters ("make -j8 2>&1 | tail -20" is "make -j8"). Multi-step lines read
+/// whole (no leading `cd`, whitespace collapsed) and the row's CSS ellipsis cuts overflow, with no
+/// "…" for hidden steps (Lucas, 2026-11-14: "the ... is fine as long as the text runs out of screen").
 export function cleanCommand(command: string): string {
   const { step, more } = mainStep(command);
   if (more) return wholeLine(command);
@@ -211,9 +217,8 @@ export function cleanCommand(command: string): string {
   return parts.map((stage, index) => shownWords(stage, index === 0).join(" ")).join(" | ") || step;
 }
 
-/// A stage's words as a row draws them: the first stage without the assignments and wrappers
-/// before its program (`timeout 60`, `FOO=1`), the program by name; code over several lines as its
-/// first line and an ellipsis.
+/// A stage's words as a row draws them: the first stage without assignments and wrappers before
+/// the program (`timeout 60`, `FOO=1`); multi-line code as its first line and an ellipsis.
 function shownWords(stage: Stage, first: boolean): string[] {
   let drop = first ? stage.words.length - unwrap(stage.words.map((word) => word.text)).length : 0;
   const out: string[] = [];
@@ -223,7 +228,7 @@ function shownWords(stage: Stage, first: boolean): string[] {
       drop -= 1;
       continue;
     }
-    // A heredoc's marker says nothing on the line: its body is not there.
+    // A heredoc marker says nothing; its body is not on the line.
     if (marker || (part.word && /^<<(?!<)/.test(part.raw))) {
       marker = !marker && (part.raw === "<<" || part.raw === "<<-");
       continue;
@@ -242,7 +247,7 @@ function programWord(raw: string): string {
   return bare.includes("/") ? baseName(bare) : raw;
 }
 
-/// A word of several lines (an inline script): its first line with words, and an ellipsis.
+/// A multi-line word (inline script): its first line and an ellipsis.
 function firstLine(raw: string): string {
   const quote = /^["']/.test(raw) ? raw[0]! : "";
   const body = quote ? raw.slice(1, raw.endsWith(quote) ? -1 : undefined) : raw;
@@ -253,10 +258,9 @@ function firstLine(raw: string): string {
   return `${quote}${line ?? ""}…${quote}`;
 }
 
-// ---------------------------------------------------------------------------------------------
 // A script fed to an interpreter.
 
-/// Interpreters by the language a row names (a proper name, the same in every language).
+/// Interpreters by the language a row names (proper names, same in every language).
 const LANGUAGES: Record<string, string> = {
   python: "Python",
   python3: "Python",
@@ -275,11 +279,10 @@ const LANGUAGES: Record<string, string> = {
 const DATA_FILE =
   /\.(?:jsonl?|txt|md|csv|tsv|log|ya?ml|toml|xcstrings|strings|plist|py|[cm]?[jt]sx?|swift|rs|go|rb|sh|png|jpe?g|gif|webp|mov|mp4|webm|html?|css|sqlite|db|xml|diff|patch)$/i;
 
-/// A script an interpreter runs from a heredoc (`python3 - <<'EOF'`), a here-string (`<<<`) or
-/// code over several lines after `-c`/`-e`, and the first file it names: an argument (`"$F"` as
-/// the file its assignment named), else a path in the script's own strings. Leo, 2026-11-07, on a
-/// live line reading `python3 - <<'EOF'`: "it's just weird, um, that it just says EOF". Only
-/// what the line says: the script reads as a script, never as what it might do.
+/// A script an interpreter runs from a heredoc, here-string or multi-line `-c`/`-e`, and the first
+/// file it names: an argument (`"$F"` as its assignment's file), else a path in its strings. Leo,
+/// 2026-11-07, on `python3 - <<'EOF'`: "it's just weird, um, that it just says EOF". Reads as a
+/// script, never as what it might do.
 export function inlineScript(command: string): { language: string; file?: string; more: boolean } | undefined {
   const { step, more, vars, bodies } = mainStep(command);
   const parts = stages(step);
@@ -318,22 +321,24 @@ export function inlineScript(command: string): { language: string; file?: string
   return { language, ...(file ? { file } : {}), more };
 }
 
-/// "Ran a Python script on als.json", "Running a Bash script": the script's words under the row's
-/// own verb, for a row, a running row and the live line.
+/// "Ran a Python script on als.json": the script's words under the row's verb. A running row uses
+/// the noun alone, capitalized (Leo, 2026-11-23: "running" doesn't need text).
 export function scriptSaid(t: Translate, command: string, running = false): string | undefined {
   const noun = scriptNoun(t, command);
   if (!noun) return undefined;
-  return t(running ? "tools.runningCommand" : "tools.ranCommand", { command: noun });
+  if (running) return noun.slice(0, 1).toLocaleUpperCase() + noun.slice(1);
+  return t("tools.ranCommand", { command: noun });
 }
 
-/// The live line's words for a script, without its verb (Thinking.tsx adds "Running"/"Ran").
+/// The live line's words for a script, without a running-state verb (Thinking.tsx adds "Ran" after
+/// it finishes).
 export function scriptNoun(t: Translate, command: string): string | undefined {
   const script = inlineScript(command);
   if (!script) return undefined;
   const noun = script.file
     ? t("command.scriptOn", { language: script.language, file: script.file })
     : t("command.script", { language: script.language });
-  // Steps after the script: the line reads whole ("Ran <line>"), never a script name and "…".
+  // Steps after the script: the line reads whole ("Ran <line>").
   return script.more ? undefined : noun;
 }
 
@@ -352,10 +357,9 @@ function heredocWrite(stage: Stage): Act | undefined {
   return file ? { key: "tools.wrote.file", values: { file: baseName(file) } } : undefined;
 }
 
-/// A heredoc's end word on its own (`<< 'EOF'` splits into `<<` and `EOF`).
+/// A heredoc's end word alone (`<< 'EOF'` splits into `<<` and `EOF`).
 const isMarker = (word: string) => /^[A-Za-z_][\w.-]*$/.test(word) && word === word.toUpperCase();
 
-// ---------------------------------------------------------------------------------------------
 // A pipeline the table does not name.
 
 /// Interpreters: with `-c`, `-e` or a heredoc their words are code, not arguments.
@@ -367,13 +371,13 @@ function runsCode(stage: Stage): boolean {
   return INTERPRETERS.has(baseName(program ?? "")) && args.some((arg) => ["-c", "-e", "--eval", "-"].includes(arg));
 }
 
-/// A path, a file or a glob: `/x/y`, `./a`, `~/b`, `a.json`, `*.mov`.
+/// A path, file or glob: `/x/y`, `./a`, `~/b`, `a.json`, `*.mov`.
 function isPathlike(word: string): boolean {
   if (!word || word.startsWith("-") || /^[{[<]/.test(word) || word.includes("\n") || word.includes("://")) return false;
   return /[*?]/.test(word) || /^(?:\/|\.{1,2}\/|~\/)/.test(word) || /[^./]\.[A-Za-z0-9]{1,10}$/.test(word);
 }
 
-/// A stage's program and its subcommand words (`acpmux ls`, `lane-gh call get`, `ffmpeg`).
+/// A stage's program and subcommand words (`acpmux ls`, `lane-gh call get`, `ffmpeg`).
 function stageName(stage: Stage): { name: string; args: string[] } {
   const [program = "", ...args] = unwrap(stage.words.map((word) => word.text));
   const name = [baseName(program)];
@@ -383,10 +387,9 @@ function stageName(stage: Stage): { name: string; args: string[] } {
   return { name: name.join(" "), args: args.slice(at) };
 }
 
-/// A pipeline into code the table cannot read (`ffmpeg … | python3 -c "…"`): its programs, and the
-/// files they ran on, "ffmpeg → python3" and "*.mov". Only what the line says: no meaning is made
-/// up, and a `$V` reads as the files its assignment named. Undefined for any other line, which
-/// reads as written.
+/// A pipeline into code the table cannot read (`ffmpeg … | python3 -c "…"`): its programs and the
+/// files they ran on ("ffmpeg → python3", "*.mov"); `$V` reads as its assignment's files. Undefined
+/// for any other line.
 export function pipelineSummary(command: string): { programs: string; files: string[]; more: boolean } | undefined {
   const { step, more, vars } = mainStep(command);
   const parts = stages(step);
@@ -411,11 +414,10 @@ export function pipelineSummary(command: string): { programs: string; files: str
   return { programs: names.join(" → "), files, more };
 }
 
-// ---------------------------------------------------------------------------------------------
 // Arguments.
 
-/// Flags and positionals. `values` lists the flags that take the next word as their value; `--x=y`
-/// and anything after `--` are handled for every program.
+/// Flags and positionals. `values` lists flags taking the next word as value; `--x=y` and anything
+/// after `--` are handled for every program.
 function parse(words: readonly string[], values: readonly string[] = []) {
   const takes = new Set(values);
   const flags = new Map<string, string | true>();
@@ -445,8 +447,8 @@ function parse(words: readonly string[], values: readonly string[] = []) {
   return { positional, has, value };
 }
 
-/// Quoted words (a search, a commit message): one line, at most 80 characters, so the closing quote
-/// shows. Paths and names are never cut: the row's CSS ellipsis cuts the line at its edge.
+/// Quoted words (search, commit message): one line, at most 80 characters so the closing quote
+/// shows. Paths and names are never cut; the row's CSS ellipsis does that.
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 function subject(text: string): string {
@@ -462,7 +464,11 @@ const read = (files: readonly string[]): Act | undefined =>
     ? undefined
     : files.length === 1
       ? { key: "command.read", values: { file: baseName(files[0]!) }, files: [...files] }
-      : { key: "tools.read.other", values: { n: files.length }, files: [...files] };
+      : {
+          key: "command.readFiles",
+          values: { n: files.length, files: [...new Set(files.map(baseName))].join(", ") },
+          files: [...files],
+        };
 
 const search = (pattern: string | undefined): Act | undefined =>
   pattern
@@ -474,8 +480,8 @@ const listed = (path: string | undefined): Act =>
     ? { key: "command.listedFiles", bare: "command.listedFiles" }
     : { key: "command.listed", values: { path: oneLine(path) }, bare: "command.listedFiles" };
 
-/// The folder `find` lists: its first argument after the symlink options (-H, -L, -P, -D x, -Olevel)
-/// when that is no predicate (`-name`, `(`, `!`); none, the folder it runs in.
+/// The folder `find` lists: its first argument after symlink options (-H, -L, -P, -D x, -Olevel)
+/// unless that is a predicate (`-name`, `(`, `!`); else the current folder.
 function findRoot(args: string[]): string | undefined {
   let at = 0;
   while (/^-([HLP]|O\d*)$/.test(args[at] ?? "") || args[at] === "-D") at += args[at] === "-D" ? 2 : 1;
@@ -485,8 +491,7 @@ function findRoot(args: string[]): string | undefined {
 
 const ranScript = (script: string): Act => ({ key: "tools.ranCommand", values: { command: baseName(script) } });
 
-// ---------------------------------------------------------------------------------------------
-// The table: program, then subcommand, to a verb and its main argument.
+// The table: program, then subcommand, to a verb and main argument.
 
 type Rule = (args: string[]) => Act | undefined;
 
@@ -515,10 +520,11 @@ const GIT: Record<string, Rule> = {
       : { key: "command.git.commit" };
   },
   push: (args) => {
-    // A push that deletes or rewrites says so (`:ref`, `--delete`, `+ref`, `--force`); one that
-    // touches more than one ref, or every ref (`--mirror`, `--all`, `--prune`), reads as its line.
+    // A push that deletes or rewrites says so (`:ref`, `--delete`, `+ref`, `--force`); one touching
+    // several or all refs (`--mirror`, `--all`, `--prune`) reads as its line.
     const { positional, has } = parse(args, ["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
-    if (has("--mirror", "--all", "--tags", "--prune") || positional.length > 2) return undefined;
+    const dryRun = has("--dry-run") || args.some((arg) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(arg));
+    if (dryRun || has("--mirror", "--all", "--tags", "--prune") || positional.length > 2) return undefined;
     const ref = positional[1];
     const branch = ref
       ?.slice(ref.lastIndexOf(":") + 1)
@@ -559,7 +565,7 @@ const PATHLIKE = /^(?:\.{1,2}(?:\/|$)|\/)|[*?[]/;
 
 function switchTo(args: string[], create: string[]): Act | undefined {
   const { positional, value, has } = parse(args, create);
-  // A checkout or switch that throws away local changes reads as its line.
+  // A checkout or switch that discards local changes reads as its line.
   if (has("-f", "--force", "--discard-changes", "-m", "--merge", "--overwrite-ignore")) return undefined;
   const made = value(...create);
   if (made) return { key: "command.git.newBranch", values: { branch: made } };
@@ -600,8 +606,8 @@ const GH: Record<string, Record<string, Rule>> = {
     list: () => ({ key: "command.gh.prList" }),
     checks: (args) => target("command.gh.prChecks", "pr", ghTarget(args)),
     diff: (args) => target("command.gh.prDiff", "pr", ghTarget(args)),
-    // `--auto` only schedules the merge and `--disable-auto` cancels one: neither merged, so the line
-    // stays. A merge that also deletes the branch or overrides the rules reads as its line too.
+    // `--auto` only schedules a merge and `--disable-auto` cancels one: neither merged, so the line
+    // stays. So does a merge that deletes the branch or overrides the rules.
     merge: (args) =>
       args.some(
         (arg) => /^--(?:auto|disable-auto)(?:=|$)/.test(arg) || ["-d", "--delete-branch", "--admin"].includes(arg),
@@ -686,7 +692,7 @@ const GREP_VALUES = [
 
 function searched(args: string[], values: string[]): Act | undefined {
   const parsed = parse(args, values);
-  // Patterns from a file: no word on the line is the pattern. Two or more -e: one would hide the rest.
+  // Patterns from a file: no word is the pattern. Two or more -e: one would hide the rest.
   if (parsed.has("--file") || args.some((arg) => /^-[A-Za-z]*f/.test(arg))) return undefined;
   const patterns = args.filter((arg) => arg === "-e" || arg === "--regexp" || arg.startsWith("--regexp="));
   if (patterns.length > 1) return undefined;
@@ -736,8 +742,8 @@ function tested(tool: string, args: string[]): Act {
 
 const SCRIPT = /\.(?:py|mjs|cjs|js|ts|tsx|rb|pl|sh|bash|zsh|swift)$/;
 
-/// An interpreter running a script file names the script; `-c`, `-e`, `-` (stdin) and modules say
-/// nothing the table knows, except `-m pytest`.
+/// An interpreter running a script file names the script; `-c`, `-e`, `-` and modules say nothing,
+/// except `-m pytest`.
 function interpreter(args: string[]): Act | undefined {
   if (args[0] === "-m") return args[1] === "pytest" ? { key: "command.tested", values: { tool: "pytest" } } : undefined;
   const script = args.find((arg) => !arg.startsWith("-"));
@@ -766,8 +772,8 @@ const SENDS = [
   "--body-file",
 ];
 
-/// curl's short options run together, a value attached to the last (`-sXPOST`, `-dname=x`, `-Tf`):
-/// the first value-taking letter of a cluster ends it, so `-fsSL` takes none.
+/// curl's short options cluster with a value attached to the last (`-sXPOST`, `-dname=x`): the first
+/// value-taking letter ends the cluster, so `-fsSL` takes none.
 const CURL_VALUE_LETTERS = /[HdXoOuAeFwmbcT]/;
 function shortValue(arg: string): { letter: string; value: string } | undefined {
   if (!/^-[A-Za-z]/.test(arg)) return undefined;
@@ -822,6 +828,7 @@ function fetched(args: string[]): Act | undefined {
     ...SENDS.filter((flag) => flag.startsWith("--")),
     "--method",
   ]);
+  if (has("--config", "-K", "--next") || args.some((arg) => /^-K./.test(arg))) return undefined;
   const method = value("-X", "--request", "--method") ?? attachedMethod(args);
   // A request that sends something did more than fetch: its line says what.
   if ((method && method.toUpperCase() !== "GET") || has(...SENDS) || args.some(attachedSend)) return undefined;
@@ -834,15 +841,15 @@ function fetched(args: string[]): Act | undefined {
   return { key: "command.fetched", values: { url: oneLine(page) } };
 }
 
-/** A table's own entry for `name`, never one it inherits: `__proto__` or `constructor` as a
- *  command word must fall back to the plain command line, not call into Object.prototype. */
+/** Own entry for `name`, never an inherited one: `__proto__` or `constructor` as a command word
+ *  must fall back to the plain line, not hit Object.prototype. */
 function own<T>(table: Record<string, T>, name: string | undefined): T | undefined {
   return name !== undefined && Object.hasOwn(table, name) ? table[name] : undefined;
 }
 
 const PROGRAMS: Record<string, Rule> = {
   git: (args) => {
-    // `git -C dir`, `-c key=value`, `--no-pager` come before the subcommand.
+    // `git -C dir`, `-c key=value`, `--no-pager` precede the subcommand.
     let i = 0;
     while (i < args.length && args[i]!.startsWith("-"))
       i += ["-C", "-c", "--git-dir", "--work-tree"].includes(args[i]!) ? 2 : 1;
@@ -852,7 +859,7 @@ const PROGRAMS: Record<string, Rule> = {
   gh: (args) => {
     const [group, sub, ...rest] = args;
     if (group === "api") {
-      // Only a read: another method, or a field (which makes it a POST), reads as its line.
+      // Only a read: another method, or a field (making it a POST), reads as its line.
       const api = parse(args.slice(1), ["-X", "--method"]);
       const method = api.value("-X", "--method");
       if ((method && method.toUpperCase() !== "GET") || api.has("-f", "-F", "--field", "--raw-field", "--input"))
@@ -875,8 +882,10 @@ const PROGRAMS: Record<string, Rule> = {
     const subs = own(GH, group);
     return subs && own(subs, sub)?.(rest);
   },
-  // `rg --files [path]` lists the files it would search; it searches nothing.
+  // `rg --files [path]` lists files; it searches nothing.
   rg: (args) => {
+    // `--pre CMD` runs CMD on every file: not a search.
+    if (args.some((arg) => /^--pre(?:=|$)/.test(arg))) return undefined;
     if (!args.includes("--files")) return searched(args, RG_VALUES);
     return listed(parse(args, RG_VALUES).positional[0]);
   },
@@ -923,9 +932,11 @@ const PROGRAMS: Record<string, Rule> = {
       ? undefined
       : readFiles(args, ["-n", "-c", "--lines", "--bytes"]),
   sed: (args) => {
-    // Only `sed -n 'x,yp' file` reads; any other sed rewrites what it reads.
+    // Only `sed -n 'x,yp' file` reads; other sed rewrites.
     const { positional, has } = parse(args, ["-e", "-f"]);
     if (!has("-n") || has("-i", "--in-place") || args.some((arg) => arg.startsWith("-i"))) return undefined;
+    // A script that can run a command or write a file (`1e CMD`, `s/a/b/e`, `w FILE`) is not a read.
+    if (!sedPrintsOnly(args)) return undefined;
     return has("-e") ? read(positional) : read(positional.slice(1));
   },
   curl: fetched,
@@ -1014,12 +1025,35 @@ function fromTo(key: StringKey, args: string[]): Act | undefined {
   return paths.length === 2 ? { key, values: { from: baseName(paths[0]!), to: baseName(paths[1]!) } } : undefined;
 }
 
-/// What a command did, from the table; undefined for anything it does not list.
+/// Commands read so far, newest last. An action depends on its text alone, and a live line asks for
+/// the same running command every render, a full shell parse each time (2-3 ms a render of a
+/// streaming chat with one long command; chat_switch stream bench). Bounded, oldest out.
+const ACTIONS_KEPT = 256;
+const actionsRead = new Map<string, CommandAction | undefined>();
+
+/// What a command did, from the table; undefined if unlisted. The result is shared: read, never
+/// change it.
 export function commandAction(command: string): CommandAction | undefined {
-  const { step, more } = mainStep(command);
-  // The first stage names the step only when nothing else in it changes anything: no write to a
-  // file, no code run inside a word, and only stages after it that trim what it printed (`curl … |
-  // bash` ran what it fetched and `cat a | tee b` wrote b, so those read as their line).
+  if (actionsRead.has(command)) {
+    const kept = actionsRead.get(command);
+    actionsRead.delete(command);
+    actionsRead.set(command, kept);
+    return kept;
+  }
+  const action = readCommandAction(command);
+  actionsRead.set(command, action);
+  if (actionsRead.size > ACTIONS_KEPT) actionsRead.delete(actionsRead.keys().next().value as string);
+  return action;
+}
+
+/// The cache size, for its test.
+export const commandActionsKept = () => actionsRead.size;
+
+function readCommandAction(command: string): CommandAction | undefined {
+  const { step, more, loops, values } = mainStep(command);
+  // The first stage names the step only if nothing else changes anything: no file write, no code run
+  // inside a word, and later stages only trim (`curl … | bash` ran what it fetched, `cat a | tee b`
+  // wrote b: both read as their line).
   if (RUNS_INSIDE.test(step)) return undefined;
   const parts = stages(step);
   const [first, ...rest] = parts;
@@ -1032,59 +1066,260 @@ export function commandAction(command: string): CommandAction | undefined {
   const [program, ...args] = words;
   if (!program) return undefined;
   const rule = own(PROGRAMS, baseName(program));
-  const act = rule?.(args);
-  return act && { ...act, ...(more ? { more } : {}) };
+  if (!rule) return undefined;
+  // Each argument as typed: `'$x'` in single quotes is no variable.
+  const raws = first.words.slice(first.words.length - args.length).map((word) => word.raw);
+  const act = expanded(rule, args, raws, loops, values);
+  const loop = act !== undefined && loops.some((each) => each.name !== undefined);
+  return act && { ...act, ...(more ? { more } : {}), ...(loop ? { loop } : {}) };
 }
 
-/// An action in the reader's language: "Searched memory for “x”", "Staged all changes …".
+/// `$name` and `${name}` in label text: a name the step could not read, as `expandWord` leaves it.
+const VARIABLE = /\$\{?([A-Za-z_]\w*)\}?/g;
+
+/// A word as the shell reads it: unquoted, with each `$name`/`${name}` outside single quotes and
+/// not after a backslash filled in by `value` (left as `$name` if none). A `${…}` beyond a name
+/// (`${F:-x}`, `${#F}`, `${F%.md}`) goes in `odd` and stays whole as `$F`, never cut to `${F`.
+function expandWord(
+  raw: string,
+  value: (name: string) => string | undefined = () => undefined,
+): { text: string; names: string[]; odd: string[] } {
+  let text = "";
+  const names: string[] = [];
+  const odd: string[] = [];
+  let quoted = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const c = raw[i]!;
+    if (c === "\\" && i + 1 < raw.length) {
+      const next = raw[i + 1]!;
+      // In double quotes a backslash escapes only `$`, a backtick, `"`, `\` and a newline.
+      if (!quoted || '$`"\\\n'.includes(next)) {
+        text += next;
+        i += 1;
+        continue;
+      }
+    } else if (c === "'" && !quoted) {
+      const end = raw.indexOf("'", i + 1);
+      const stop = end < 0 ? raw.length : end;
+      text += raw.slice(i + 1, stop);
+      i = stop;
+      continue;
+    } else if (c === '"') {
+      quoted = !quoted;
+      continue;
+    } else if (c === "$" && raw[i + 1] === "{") {
+      const close = raw.indexOf("}", i + 2);
+      const inside = raw.slice(i + 2, close < 0 ? raw.length : close);
+      const name = /^[#!]?([A-Za-z_]\w*)/.exec(inside)?.[1];
+      if (name) {
+        const plain = inside === name;
+        (plain ? names : odd).push(name);
+        text += (plain ? value(name) : undefined) ?? `$${name}`;
+        i = close < 0 ? raw.length : close;
+        continue;
+      }
+    } else if (c === "$") {
+      const name = /^[A-Za-z_]\w*/.exec(raw.slice(i + 1))?.[0];
+      if (name) {
+        names.push(name);
+        text += value(name) ?? `$${name}`;
+        i += name.length;
+        continue;
+      }
+    }
+    text += c;
+  }
+  return { text, names, odd };
+}
+
+/// A read including a file it cannot name reads as its count: "Read 1 file", "Read 3 files".
+const countedRead = (files: string[]): Act =>
+  files.length === 1
+    ? { key: "tools.read.one", files }
+    : { key: "tools.read.other", values: { n: files.length }, files };
+
+const isCountedRead = (act: Act) => act.key === "tools.read.one" || act.key === "tools.read.other";
+
+/// What a rule names once its variables read as values: a loop's (`for f in a.md b.md; do git show
+/// main:$f; done`: "Read 2 files (a.md, b.md)") or an earlier typed assignment (`F=a/b.json; cat
+/// "$F"`). An unreadable variable (from `$(…)`, a glob loop, the environment, `${F:-x}`) leaves the
+/// row unnamed, so a label never shows `$f` (Leo, 2026-11-21, on "Read $f": "this is not a good
+/// enough tool call heading that we have derived"); `commandSaid` names it instead.
+function expanded(
+  rule: Rule,
+  args: string[],
+  raws: readonly string[],
+  loops: readonly Loop[],
+  values: ReadonlyMap<string, string>,
+): Act | undefined {
+  const parsed = raws.map((raw) => expandWord(raw));
+  const reads = parsed.map((each) => [...each.names, ...each.odd]);
+  const names = new Set(reads.flat());
+  if (names.size === 0) return rule(args);
+  const odd = new Set(parsed.flatMap((each) => each.odd));
+  const fixed = new Map<string, string>();
+  // A name this step cannot read (`H=$(…)`, a glob loop's) is fine where the label never shows it
+  // (`--match-head-commit $H`), not where it does ("Read $f").
+  const unread = new Set<string>();
+  let loop: { name: string; values: string[] } | undefined;
+  for (const name of names) {
+    if (odd.has(name)) {
+      unread.add(name);
+      continue;
+    }
+    // The innermost loop of that name is the one its step reads.
+    const bound = [...loops].reverse().find((each) => each.name === name);
+    if (bound) {
+      if (!bound.values?.length) unread.add(name);
+      else if (loop) return undefined;
+      else loop = { name, values: bound.values };
+      continue;
+    }
+    const value = values.get(name);
+    if (value !== undefined) fixed.set(name, value);
+    else unread.add(name);
+  }
+  const fill = (pass?: string) =>
+    args.map((arg, at) =>
+      reads[at]!.length ? expandWord(raws[at]!, (name) => (name === loop?.name ? pass : fixed.get(name))).text : arg,
+    );
+  const hides = (text: string) => [...text.matchAll(VARIABLE)].some((match) => unread.has(match[1]!));
+  const shown = (act: Act | undefined): Act | undefined => {
+    // Only the label matters: `cat "$H/README.md"` still reads "Read README.md".
+    if (!act || !unread.size || !hides(JSON.stringify(act.values ?? {}))) return act;
+    // Reads through an earlier-set name (`cat "$OUT"`) still count ("Read 1 file"). An unreadable loop name (`for f in *.md`) leaves the count unknown, so the row is unnamed.
+    const loopName = [...unread].some((name) => loops.some((each) => each.name === name));
+    const reads = act.key === "command.read" || act.key === "command.readFiles";
+    if (loopName || !reads || !act.files?.length) return undefined;
+    return countedRead(act.files);
+  };
+  if (!loop) return shown(rule(fill()));
+  const acts = loop.values.map((value) => shown(rule(fill(value))));
+  if (acts.some((act) => act === undefined)) return undefined;
+  const all = acts as Act[];
+  if (all.every((act) => act.files?.length)) {
+    const files = [...new Set(all.flatMap((act) => act.files!))];
+    // A pass reading an unnamable file (`cat "$f" "$OUT"`) keeps the whole loop a count ("Read 3 files (a.md, $OUT, b.md)").
+    return all.some(isCountedRead) ? countedRead(files) : read(files);
+  }
+  // Identical passes (`for i in 1 2 3; do git status; done`) read once.
+  const one = JSON.stringify({ key: all[0]!.key, values: all[0]!.values });
+  return all.every((act) => JSON.stringify({ key: act.key, values: act.values }) === one) ? all[0] : undefined;
+}
+
+/// An action in the reader's language: "Searched memory for “x”".
 export function actionText(t: Translate, action: CommandAction): string {
   return t(action.key, action.values ?? {});
 }
 
-// ---------------------------------------------------------------------------------------------
+/// The file of a standalone shell read; a pipeline can do more with the contents.
+export function singleFileRead(command: string): string | undefined {
+  if (command.includes("|")) return undefined;
+  const action = commandAction(command);
+  if (action?.key === "command.read" && !action.more && action.files?.length === 1) return action.files[0];
+  return undefined;
+}
+
 // Rows and groups.
 
 export function commandLook(): CommandLabelLook {
   return experimentArm(commandLabelLook);
 }
 
-// A shell that went on in the background keeps its launch's "completed" while it runs there.
+// A background shell has its own lifecycle after the foreground launch returns.
 const running = (tool: Tool) =>
-  tool.status === "pending" || tool.status === "in_progress" || tool.background?.state === "running";
+  tool.background ? tool.background.state === "running" : tool.status === "pending" || tool.status === "in_progress";
 
-// A call that failed, was denied or a hook blocked: its status says so, its command exited nonzero, or
-// the shell it left in the background failed there (toolGroups.ts isFailed, countsFailed; not
-// imported, since toolGroups imports this file). The table's verbs say what a command did ("Merged
-// PR #101", "Pushed main"), so such a call never gets one: its row reads as its line, "Ran gh pr
-// merge 101", and a group with one reads "Ran N commands".
-const failed = (tool: Tool) =>
-  tool.status === "failed" ||
-  (tool.exitCode !== undefined && tool.exitCode !== 0) ||
-  tool.background?.state === "failed";
+const succeeded = (tool: Tool) =>
+  (tool.background ? tool.background.state === "completed" : tool.status === "completed") &&
+  tool.status !== "failed" &&
+  tool.status !== "stopped" &&
+  (tool.exitCode === undefined || tool.exitCode === 0) &&
+  (tool.background?.exitCode === undefined || tool.background.exitCode === 0);
 
-/// A command row's words when they are not its command line: the table's action, else the call's
-/// description, as the look orders them. Undefined when the row reads "Ran <line>". A running call
-/// reads as the line that is running ("Running <line>", and the live line its command alone, as
-/// #36940 set): it has done nothing yet, and what runs is what the person may want to stop.
-export function commandSaid(t: Translate, tool: Tool, look: CommandLabelLook = commandLook()): string | undefined {
-  const command = tool.command?.trim();
-  if (!command || look === "command" || look === "cleaned") return undefined;
-  const description = tool.description?.trim() || undefined;
-  // A running script reads as one, never as its heredoc marker (`python3 - <<'EOF'`).
-  if (running(tool)) return scriptSaid(t, command, true);
-  const action = failed(tool) ? undefined : commandAction(command);
-  if (look === "description" && description) return description;
-  // The table names one step: a line with more steps after it reads whole, never as its first.
-  const named = action && !action.more ? action : undefined;
-  if (look === "description")
-    return named ? actionText(t, named) : (pipelineSaid(t, command) ?? scriptSaid(t, command));
-  if (named) return actionText(t, named);
-  return description ?? pipelineSaid(t, command) ?? scriptSaid(t, command);
+/// Tray rules name the first interesting program; a transcript title covers the full command, so later work, writes and substitutions must not hide behind it.
+export function commandSummary(
+  t: Translate,
+  command: string,
+  configured: readonly CommandRule[],
+  completed: boolean | "background" = false,
+  depth = 0,
+): string | undefined {
+  const match = ruleOf(command, configured);
+  if (!match) return undefined;
+  const { step, before, more, loops } = workingStep(command);
+  if (more || loops.length || !before.every(isSetup) || RUNS_INSIDE.test(step)) return undefined;
+  const [first, ...rest] = stages(step);
+  if (!first || first.writes || !rest.every(passesThrough)) return undefined;
+
+  const { read } = match;
+  if ("text" in read) return read.text;
+  // Use the broad HTTP, push and PR merge titles only when the action parser agrees: a DELETE, force-push or auto merge means something else.
+  if (read.key === "commandRules.fetchingFrom" && commandAction(step)?.key !== "command.fetched") return undefined;
+  if (read.key === "commandRules.pushing" || read.key === "commandRules.pushingBranch") {
+    const key = commandAction(step)?.key;
+    if (key !== "command.git.push" && key !== "command.git.pushBranch") return undefined;
+  }
+  if (read.key === "commandRules.merging" && commandAction(step)?.key !== "command.gh.prMerge") return undefined;
+  let values = read.values;
+  if (read.inner !== undefined) {
+    if (depth >= 3) return undefined;
+    const label = commandSummary(t, read.inner, configured, false, depth + 1);
+    if (!label) return undefined;
+    values = { ...values, label };
+  }
+  if (completed && read.key === "commandRules.waiting") return t("command.waitedDuration", values);
+  if (completed && read.key === "commandRules.testingAll") {
+    const program = unwrap(first.words.map((word) => word.text))[0];
+    if (program) return t("command.tested", { tool: baseName(program) });
+  }
+  const label = t(read.key, values);
+  // Background rows show their terminal state beside the label.
+  return completed === true ? `${label} · ${t("bgTask.state.completed")}` : label;
 }
 
-/// A pipeline into inline code reads as its programs and files, "Ran ffmpeg → python3 on *.mov"
-/// (Leo, 2026-11-07: "surely you can make it, like, stretch across the line a little bit more");
-/// the row's CSS ellipsis cuts what does not fit.
+/// Prefer the author's description, even while running or failed. Past-tense actions describe successful exits only; ShellBlock keeps the raw command.
+export function commandSaid(t: Translate, tool: Tool): string | undefined {
+  const description = tool.description?.trim();
+  if (description) return description;
+  const command = tool.command?.trim();
+  if (!command) return undefined;
+  if (running(tool)) return runningCommandSaid(t, command, currentCommandRules());
+  const success = succeeded(tool);
+  const action = success ? commandAction(command) : undefined;
+  if (action && !action.more) return actionText(t, action);
+  const completed = success && (tool.background ? "background" : true);
+  return (
+    pipelineSaid(t, command) ?? scriptSaid(t, command) ?? commandSummary(t, command, currentCommandRules(), completed)
+  );
+}
+
+/// Cache of a running command's line, per language and rules: the live line asked on every streaming render, each a shell parse and rule match (~2.5 ms; chat_switch stream bench). A new translator or rules reset it. Bounded, oldest out.
+const RUNNING_SAID_KEPT = 256;
+let runningSaidFor: { t: Translate; rules: readonly CommandRule[]; said: Map<string, string | undefined> } | undefined;
+
+function runningCommandSaid(t: Translate, command: string, rules: readonly CommandRule[]): string | undefined {
+  if (runningSaidFor?.t !== t || runningSaidFor.rules !== rules) runningSaidFor = { t, rules, said: new Map() };
+  const kept = runningSaidFor.said;
+  if (kept.has(command)) {
+    const said = kept.get(command);
+    kept.delete(command);
+    kept.set(command, said);
+    return said;
+  }
+  const file = singleFileRead(command);
+  const said = file
+    ? t("command.read", { file: baseName(file) })
+    : (scriptSaid(t, command, true) ?? commandSummary(t, command, rules));
+  kept.set(command, said);
+  if (kept.size > RUNNING_SAID_KEPT) kept.delete(kept.keys().next().value as string);
+  return said;
+}
+
+/// The running lines kept, for its test.
+export const runningSaidKept = () => runningSaidFor?.said.size ?? 0;
+
+/// A pipeline into inline code reads as its programs and files, "Ran ffmpeg → python3 on *.mov" (Leo, 2026-11-07: "surely you can make it, like, stretch across the line a little bit more"); CSS ellipsis cuts the overflow.
 function pipelineSaid(t: Translate, command: string): string | undefined {
   const summary = pipelineSummary(command);
   if (!summary) return undefined;
@@ -1094,24 +1329,41 @@ function pipelineSaid(t: Translate, command: string): string | undefined {
   return summary.more ? undefined : text;
 }
 
-/// The line a command row draws when nothing names it, "Ran <line>": a finished call's without the
-/// plumbing after it; as written (its setup left out, whitespace one space) for the `command` look,
-/// a running call and the live line, which name what is running (#36940).
+/// The "Ran <line>" a row draws when nothing names it: finished calls drop trailing plumbing; the `command` look, running calls and the live line keep it as written (setup removed, one-space whitespace) (#36940).
+/// Kept per look and finish: a row scrolled into view asks again for a line it drew before, and each
+/// ask is a full shell parse (170 ms of a 7M-event chat's scroll went here). Bounded, oldest out.
 export function commandLine(command: string, look: CommandLabelLook = commandLook(), finished = true): string {
-  return look === "command" || !finished ? shortCommand(command, ROW_WIDTH) : cleanCommand(command);
+  const key = `${finished && look !== "command" ? "clean" : "short"}\u0000${command}`;
+  const kept = linesDrawn.get(key);
+  if (kept !== undefined) {
+    linesDrawn.delete(key);
+    linesDrawn.set(key, kept);
+    return kept;
+  }
+  const line = drawnCommandLine(command, look, finished);
+  linesDrawn.set(key, line);
+  if (linesDrawn.size > LINES_KEPT) linesDrawn.delete(linesDrawn.keys().next().value as string);
+  return line;
 }
 
-/// A finished group of commands that all did one kind of thing: "Searched memory twice", "Read 3
-/// files", "Checked git status twice". Undefined for a mixed group, which keeps "Ran N commands": a
-/// combined sentence ("Searched memory and read 2 files") would need a phrase per verb in every
-/// language, and the rows under it already say each.
+const LINES_KEPT = 1024;
+const linesDrawn = new Map<string, string>();
+
+/// The cache size, for its test.
+export const commandLinesKept = () => linesDrawn.size;
+
+function drawnCommandLine(command: string, look: CommandLabelLook, finished: boolean): string {
+  if (finished && look !== "command") return cleanCommand(command);
+  return mainStep(command).more ? wholeLine(command) : shortCommand(command, ROW_WIDTH);
+}
+
+/// A finished group doing one kind of thing: "Searched memory twice", "Read 3 files". Undefined for a mixed group, which keeps "Ran N commands": a combined sentence needs a phrase per verb per language, and the rows already say each.
 export function commandGroupSaid(
   t: Translate,
   tools: readonly Tool[],
   look: CommandLabelLook = commandLook(),
 ): string | undefined {
-  if (look === "command" || look === "cleaned" || tools.length < 2 || tools.some(running) || tools.some(failed))
-    return undefined;
+  if (look === "command" || look === "cleaned" || tools.length < 2 || !tools.every(succeeded)) return undefined;
   const actions: CommandAction[] = [];
   for (const tool of tools) {
     const action = tool.command ? commandAction(tool.command) : undefined;

@@ -21,8 +21,8 @@ import Testing
     private func load(radius: Double? = nil) {
         var layout: [String: JSONValue] = [:]
         if let radius { layout["paneCornerRadius"] = .number(radius) }
-        // The curved main pane (the `card` style): the card a window corner holds.
-        let snapshot = CmuxConfigSnapshot.parse(.object(["appearance": .object(["chromeStyle": .string(ChromeStyle.card.rawValue)]),
+        // The curved main pane (the `shell` style): the card a window corner holds.
+        let snapshot = CmuxConfigSnapshot.parse(.object(["appearance": .object(["chromeStyle": .string(ChromeStyle.shell.rawValue)]),
                                                          "layout": .object(layout)]),
                                                 validDensities: SettingsApplier.validDensities, validMetrics: SettingsApplier.validMetrics)
         _ = SettingsApplier(registry: ActionRegistry.standard()).apply(snapshot)
@@ -92,21 +92,6 @@ import Testing
         #expect(Metrics.tabStripCardRadius == card)
         #expect(Metrics.tabCornerRadius == Metrics.chromeRowCornerRadius(height: Metrics.tabHeight), "Chrome's tab radius")
         #expect(Metrics.tabCornerRadius == min(max(0, card - Metrics.tabStripCardInset), Metrics.tabHeight / 2))
-    }
-
-    /// The pane's "…" rounds as a tab and the + do (Lucas 2026-11-13: "match the rest like the + for new workspace");
-    /// only an outer radius the person set makes it concentric with the card's top-trailing corner.
-    @Test func theMoreButtonRoundsAsATab() {
-        defer { load() }
-        load()
-        #expect(!Metrics.cornerRadiusIsSet)
-        #expect(PaneToolbarView.moreCornerRadius(inset: PaneToolbarView.trailingGap) == Metrics.tabBarControlCornerRadius())
-        let toolbar = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: 160, height: Metrics.tabStripHeight))
-        toolbar.moreButton.hoverStyle = .plate
-        toolbar.show([], more: true, lit: false)
-        toolbar.layoutSubtreeIfNeeded()
-        toolbar.moreButton.updateLayer()
-        #expect(toolbar.moreButton.layer?.cornerRadius == Metrics.buttonCornerRadius)
     }
 
     /// The default top row starts its strip under the window's rim (user 2026-11-19: "top padding is not equal to left

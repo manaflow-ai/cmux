@@ -4,8 +4,13 @@
 //
 // A list longer than LISTBOX_WINDOW_AFTER rows mounts only the rows near its viewport (one viewport
 // of overscan each side) and the highlighted row, in list order between spacers, so it costs the
-// same at a thousand rows as at ten thousand; windowed rows carry aria-posinset/aria-setsize. Each
-// row is a memoized component: a highlight change re-renders the two rows it moved between.
+// same at a thousand rows as at ten thousand; windowed rows carry aria-posinset/aria-setsize. Rows
+// may differ in height (a steer-queue row with its line and last message): each mounted row's height
+// is kept by its key, and a row not yet measured is taken as the measured rows' mean. Each row is a
+// memoized component: a highlight change re-renders the two rows it moved between. The list draws
+// each mounted row's content and attributes itself and a row compares what they draw, not the
+// callbacks' identity: a caller's inline renderItem re-renders no row, and one whose drawn output
+// changed (data its closure reads) re-renders that row.
 import {
   memo,
   useCallback,
@@ -18,9 +23,13 @@ import {
   type ReactNode,
   type Ref,
   type UIEventHandler,
+  useMemo,
 } from "react";
 import { cx } from "./cx";
 import { useScrollEdges } from "./scrollEdges";
+import type { ListCommand } from "./keyStyle";
+import { useListKeys } from "./useListKeys";
+import { listboxOffsets, listboxSegments, sameDrawn } from "./listboxMath";
 import "./popupSurface.css";
 
 export interface ListboxProps<T> {
@@ -28,7 +37,11 @@ export interface ListboxProps<T> {
   getKey(item: T): string;
   /** The text typeahead matches. */
   textValue(item: T): string;
-  renderItem(item: T, index: number): ReactNode;
+  /** A row's content; `selected` is that row's own highlight, so a renderer that reads it, not the
+   *  list's active index, stays the same function as the highlight moves and no other row draws again. */
+  renderItem(item: T, index: number, selected: boolean): ReactNode;
+  /** Optional non-interactive heading rendered above an item, outside its option row (e.g. a section title). */
+  renderGroupHeader?(item: T, index: number): ReactNode;
   itemAttributes?(item: T, index: number): Record<string, string | undefined>;
   getItemId?(item: T, index: number): string;
   label: string;
@@ -63,14 +76,13 @@ export interface ListboxProps<T> {
 const TYPEAHEAD_RESET_MS = 700;
 /** Up to this many rows all mount (a menu's worth); past it the list windows itself. */
 export const LISTBOX_WINDOW_AFTER = 50;
-/** A row's height before one is measured. */
-const ESTIMATED_ROW_PX = 28;
 
 export function Listbox<T>({
   items,
   getKey,
   textValue,
   renderItem,
+  renderGroupHeader,
   itemAttributes,
   getItemId,
   label,
@@ -113,19 +125,56 @@ export function Listbox<T>({
     [autoFocus, externalListRef, listEdges],
   );
   const typed = useRef({ text: "", at: 0 });
+  const fromHover = useRef(false);
   const id = useId();
   const current = items.length > 0 ? Math.min(currentHighlight, items.length - 1) : -1;
   const activeId = current >= 0 ? (getItemId?.(items[current], current) ?? `${id}-${current}`) : undefined;
   useEffect(() => {
+    if (fromHover.current) {
+      fromHover.current = false;
+      return;
+    }
     if (!activeId) return;
     const element = document.getElementById(activeId);
-    element?.scrollIntoView?.({ block: "nearest" });
-  }, [activeId]);
+    if (!element) return;
+    const prev = element.previousElementSibling;
+    if (prev instanceof HTMLElement && prev.hasAttribute("data-listbox-header")) {
+      const box = scroller.current;
+      if (current === 0 && box && box.scrollHeight > box.clientHeight) {
+        box.scrollTop = 0;
+      } else {
+        prev.scrollIntoView?.({ block: "nearest" });
+      }
+    }
+    element.scrollIntoView?.({ block: "nearest" });
+  }, [activeId, current]);
 
-  // The list's own window: the scroller's offset and height, and a row's measured height.
+  const last = items.length - 1;
+  // `app.keyStyle` (Vim j/k/gg/G/l, Emacs Ctrl-N/P/A/E/F): the same moves as the arrows, Home,
+  // End and Return. The rest (h, /, Esc, paging) is not this list's, so it goes on unchanged.
+  const listKeys = useListKeys({
+    onCommand: (command) => {
+      const to: Partial<Record<ListCommand, number>> = {
+        "list.next": Math.min(last, current + 1),
+        "list.previous": Math.max(0, current - 1),
+        "list.first": 0,
+        "list.last": last,
+      };
+      if (command in to) {
+        if (items.length) setCurrentHighlight(to[command]!);
+        return;
+      }
+      if (command !== "list.open") return false;
+      const item = items[current];
+      if (item) onOpen(item);
+    },
+  });
+
+  // The list's own window: the scroller's offset and height, and each mounted row's measured height
+  // by its key (a new Map when one changes, so the offsets below recompute).
   const ownWindow = visibleWindow === undefined && items.length > LISTBOX_WINDOW_AFTER;
   const [view, setView] = useState({ top: 0, height: 0 });
-  const [rowPx, setRowPx] = useState(0);
+  const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => new Map());
   const readView = useCallback(() => {
     const node = scroller.current;
     if (!node) return;
@@ -144,19 +193,81 @@ export function Listbox<T>({
     observer.observe(node);
     return () => observer.disconnect();
   }, [ownWindow, readView]);
+  // A mounted row that changes height on its own (an interface scale or text size change, a line
+  // added to it) reads the heights again: one observer for the list, each row observed once.
+  const [resized, setResized] = useState(0);
+  const rowObserver = useRef<{ observer: ResizeObserver; rows: Set<Element> } | undefined>(undefined);
   useLayoutEffect(() => {
-    if (!ownWindow || rowPx > 0) return;
-    const row = scroller.current?.querySelector<HTMLElement>(":scope > [role='option']");
-    if (row && row.offsetHeight > 0) setRowPx(row.offsetHeight);
-    // Again when the rows change, until one has a height (a list laid out after it mounted).
-  }, [ownWindow, rowPx, items]);
-  const segments = ownWindow
-    ? listboxSegments(items.length, current, view.top, view.height, rowPx || ESTIMATED_ROW_PX)
+    if (!ownWindow || typeof ResizeObserver === "undefined") return;
+    const watch = { observer: new ResizeObserver(() => setResized((count) => count + 1)), rows: new Set<Element>() };
+    rowObserver.current = watch;
+    return () => {
+      watch.observer.disconnect();
+      if (rowObserver.current === watch) rowObserver.current = undefined;
+    };
+  }, [ownWindow]);
+  // When the mounted rows can change (the list, the scroll, the highlight, a row's size), read their
+  // heights (only those, so it costs the window, not the list); a row whose height is new or changed
+  // updates the map once. When every mounted row changed at once (two or more: an interface scale,
+  // text size or look change), the heights measured before for the rows not mounted are dropped too,
+  // so they take the mounted rows' mean and the list's length follows without visiting them.
+  useLayoutEffect(() => {
+    if (!ownWindow) return;
+    const rows = scroller.current?.querySelectorAll<HTMLElement>(":scope > [role='option']") ?? [];
+    const watch = rowObserver.current;
+    if (watch) {
+      for (const row of watch.rows)
+        if (!row.isConnected) {
+          watch.observer.unobserve(row);
+          watch.rows.delete(row);
+        }
+      for (const row of rows) {
+        if (!watch.rows.has(row)) {
+          watch.observer.observe(row);
+          watch.rows.add(row);
+        }
+        const prev = row.previousElementSibling;
+        if (prev instanceof HTMLElement && prev.hasAttribute("data-listbox-header") && !watch.rows.has(prev)) {
+          watch.observer.observe(prev);
+          watch.rows.add(prev);
+        }
+      }
+    }
+    let next: Map<string, number> | undefined;
+    let measured = 0;
+    let changed = 0;
+    const mounted = new Map<string, number>();
+    for (const row of rows) {
+      const index = Number(row.getAttribute("aria-posinset")) - 1;
+      const item = items[index];
+      const prev = row.previousElementSibling;
+      const headerPx =
+        prev instanceof HTMLElement && prev.hasAttribute("data-listbox-header") ? prev.offsetHeight : 0;
+      const px = row.offsetHeight + headerPx;
+      if (item === undefined || px <= 0) continue;
+      const key = getKey(item);
+      mounted.set(key, px);
+      const before = (next ?? heights).get(key);
+      if (before !== undefined) measured += 1;
+      if (before === px) continue;
+      if (before !== undefined) changed += 1;
+      next ??= new Map(heights);
+      next.set(key, px);
+    }
+    if (changed >= 2 && changed === measured && heights.size > mounted.size) next = mounted;
+    if (next) setHeights(next);
+  }, [ownWindow, items, getKey, renderGroupHeader, heights, view, current, resized]);
+  const offsets = useMemo(
+    () => (ownWindow ? listboxOffsets(items, getKey, heights) : undefined),
+    [ownWindow, items, getKey, heights],
+  );
+  const segments = offsets
+    ? listboxSegments(offsets, current, view.top, view.height)
     : visibleWindow
       ? [{ start: visibleWindow.start, end: visibleWindow.end, before: visibleWindow.topSpace }]
       : [{ start: 0, end: items.length, before: 0 }];
-  const after = ownWindow
-    ? Math.max(0, items.length - (segments.at(-1)?.end ?? 0)) * (rowPx || ESTIMATED_ROW_PX)
+  const after = offsets
+    ? Math.max(0, offsets[items.length] - offsets[segments.at(-1)?.end ?? 0])
     : (visibleWindow?.bottomSpace ?? 0);
   const windowed = ownWindow || visibleWindow !== undefined;
   // The rows' handlers are stable (a memoized row must not re-render for a new closure); they read
@@ -166,7 +277,10 @@ export function Listbox<T>({
     latest.current = { current, items, onOpen, setCurrentHighlight };
   });
   const hoverRow = useCallback((index: number) => {
-    if (index !== latest.current.current) latest.current.setCurrentHighlight(index);
+    if (index !== latest.current.current) {
+      fromHover.current = true;
+      latest.current.setCurrentHighlight(index);
+    }
   }, []);
   const openRow = useCallback((index: number) => {
     const item = latest.current.items[index];
@@ -174,9 +288,10 @@ export function Listbox<T>({
   }, []);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    listKeys(event);
+    if (event.defaultPrevented) return;
     // Cmd, Ctrl and Option chords are the app's.
     if (event.metaKey || event.altKey || event.ctrlKey) return;
-    const last = items.length - 1;
     const moves: Record<string, number> = {
       ArrowDown: Math.min(last, current + 1),
       ArrowUp: Math.max(0, current - 1),
@@ -225,14 +340,17 @@ export function Listbox<T>({
         onScroll?.(event);
       }}
     >
-      {/* One flat keyed array: a row that moves between segments keeps its element. */}
+      {/* One flat keyed array: a row that moves between segments keeps its element. Rows, headers and
+          spacers key apart ("row:", "header:", "spacer:"), so a caller's key never collides. */}
       {segments.flatMap((segment, place) => [
-        segment.before > 0 && <div key={`space-${place}`} aria-hidden="true" style={{ height: segment.before }} />,
-        ...items.slice(segment.start, segment.end).map((item, offset) => {
+        segment.before > 0 && <div key={`spacer:${place}`} aria-hidden="true" style={{ height: segment.before }} />,
+        ...items.slice(segment.start, segment.end).flatMap((item, offset) => {
           const index = segment.start + offset;
-          return (
+          const itemKey = getKey(item);
+          const header = renderGroupHeader?.(item, index);
+          const row = (
             <ListboxRow
-              key={getKey(item)}
+              key={`row:${itemKey}`}
               item={item}
               index={index}
               id={getItemId?.(item, index) ?? `${id}-${index}`}
@@ -241,10 +359,27 @@ export function Listbox<T>({
               setSize={windowed ? items.length : undefined}
               renderItem={renderItem}
               itemAttributes={itemAttributes}
+              content={renderItem(item, index, index === current)}
+              attributes={itemAttributes?.(item, index)}
               onHover={hoverRow}
               onOpen={openRow}
             />
           );
+          if (header == null || typeof header === "boolean" || header === "") return [row];
+          return [
+            <div
+              key={`header:${itemKey}`}
+              data-listbox-header=""
+              aria-hidden="true"
+              onMouseDown={(event) => {
+                // Keep focus in a controlling input when the pointer lands on a non-interactive heading.
+                if (event.button === 0 && !event.ctrlKey) event.preventDefault();
+              }}
+            >
+              {header}
+            </div>,
+            row,
+          ];
         }),
       ])}
       {after > 0 && <div aria-hidden="true" style={{ height: after }} />}
@@ -254,85 +389,121 @@ export function Listbox<T>({
   );
   if (shellClassName === undefined) return list;
   return (
-    <div ref={shellRef} className={cx(shellClassName, "ui-popup-scroll-shell")}>
+    // A listbox shell is the live answer to what is typed in a field beside it (the composer's
+    // slash, mention and emoji lists): its box follows the rows (ui/popupSettle.ts).
+    <div ref={shellRef} className={cx(shellClassName, "ui-popup-scroll-shell")} data-popup-settle="results">
       {list}
     </div>
   );
 }
 
-interface ListboxRowProps<T> {
-  item: T;
+interface ListboxRowProps {
   index: number;
   id: string;
   className?: string;
   selected: boolean;
   /** Set when the list is windowed: the full length, for aria-setsize and aria-posinset. */
   setSize?: number;
-  renderItem(item: T, index: number): ReactNode;
-  itemAttributes?(item: T, index: number): Record<string, string | undefined>;
+  /** The row's item and the callbacks that drew it: unchanged, the row is (a stable callback's
+   * output may hold a new handler or style object each call, which no comparison would match). */
+  item: unknown;
+  renderItem: unknown;
+  itemAttributes: unknown;
+  /** What the row draws, and its attributes: else compared by value, so a new callback identity
+   * alone (a caller's inline arrow) re-renders nothing. */
+  content: ReactNode;
+  attributes?: Record<string, string | undefined>;
   onHover(index: number): void;
   onOpen(index: number): void;
 }
 
-const ListboxRow = memo(function ListboxRow<T>({
-  item,
-  index,
-  id,
-  className,
-  selected,
-  setSize,
-  renderItem,
-  itemAttributes,
-  onHover,
-  onOpen,
-}: ListboxRowProps<T>) {
-  return (
-    <div
-      id={id}
-      className={cx("ui-listbox-row", className)}
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- rows of the listbox above.
-      role="option"
-      tabIndex={-1}
-      aria-selected={selected}
-      aria-posinset={setSize === undefined ? undefined : index + 1}
-      aria-setsize={setSize}
-      {...itemAttributes?.(item, index)}
-      onMouseMove={() => onHover(index)}
-      onMouseDown={(event) => {
-        // Secondary/middle press and macOS Control-click keep the system context menu.
-        if (event.button !== 0 || event.ctrlKey) return;
-        event.preventDefault();
-        onOpen(index);
-      }}
-    >
-      {renderItem(item, index)}
-    </div>
-  );
-}) as <T>(props: ListboxRowProps<T> & { key?: string }) => ReactNode;
+/** The row props compared together, by the item and its callbacks or else by what they draw. */
+const DRAWN_BY: ReadonlySet<keyof ListboxRowProps> = new Set([
+  "item",
+  "renderItem",
+  "itemAttributes",
+  "content",
+  "attributes",
+]);
 
-/** The row ranges a self-windowed list mounts, each with the spacer height before it: the rows in
- * view with one viewport of overscan each side, and the highlighted row when it is outside them (so
- * aria-activedescendant names a mounted row), in list order. Before the viewport is measured (no
- * layout yet) a viewport is taken as 400 px. */
-export function listboxSegments(
-  count: number,
-  highlighted: number,
-  scrollTop: number,
-  viewportPx: number,
-  rowPx: number,
-): { start: number; end: number; before: number }[] {
-  const height = viewportPx > 0 ? viewportPx : 400;
-  const overscan = Math.ceil(height / rowPx);
-  const start = Math.max(0, Math.floor(scrollTop / rowPx) - overscan);
-  const end = Math.min(count, Math.ceil((scrollTop + height) / rowPx) + overscan);
-  if (highlighted < 0 || (highlighted >= start && highlighted < end)) return [{ start, end, before: start * rowPx }];
-  if (highlighted < start)
-    return [
-      { start: highlighted, end: highlighted + 1, before: highlighted * rowPx },
-      { start, end, before: (start - highlighted - 1) * rowPx },
-    ];
-  return [
-    { start, end, before: start * rowPx },
-    { start: highlighted, end: highlighted + 1, before: (highlighted - end) * rowPx },
-  ];
+const ListboxRow = memo(
+  function ListboxRow({
+    index,
+    id,
+    className,
+    selected,
+    setSize,
+    item,
+    renderItem,
+    content,
+    attributes,
+    onHover,
+    onOpen,
+  }: ListboxRowProps) {
+    return (
+      <div
+        id={id}
+        className={cx("ui-listbox-row", className)}
+        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- rows of the listbox above.
+        role="option"
+        tabIndex={-1}
+        aria-selected={selected}
+        aria-posinset={setSize === undefined ? undefined : index + 1}
+        aria-setsize={setSize}
+        {...attributes}
+        onMouseMove={() => onHover(index)}
+        onMouseDown={(event) => {
+          // Secondary/middle press and macOS Control-click keep the system context menu.
+          if (event.button !== 0 || event.ctrlKey) return;
+          event.preventDefault();
+          onOpen(index);
+        }}
+      >
+        <ListboxRowContent item={item} renderItem={renderItem} selected={selected} content={content} />
+      </div>
+    );
+  },
+  (previous, next) => {
+    for (const key of Object.keys(next) as (keyof ListboxRowProps)[]) {
+      if (DRAWN_BY.has(key)) continue;
+      if (!Object.is(previous[key], next[key])) return false;
+    }
+    const sameItem = Object.is(previous.item, next.item);
+    return (
+      ((sameItem && Object.is(previous.itemAttributes, next.itemAttributes)) ||
+        sameAttributes(previous.attributes, next.attributes)) &&
+      ((sameItem && Object.is(previous.renderItem, next.renderItem)) || sameDrawn(previous.content, next.content))
+    );
+  },
+);
+
+/** The row's content on its own: a highlight change re-renders the row, and its content only when
+ * what it draws changed (renderItem takes `selected`, so the same item and callback count as the same
+ * content only at the same highlight). */
+const ListboxRowContent = memo(
+  function ListboxRowContent({
+    content,
+  }: {
+    item: unknown;
+    renderItem: unknown;
+    selected: boolean;
+    content: ReactNode;
+  }) {
+    return content;
+  },
+  (previous, next) =>
+    (Object.is(previous.item, next.item) &&
+      Object.is(previous.renderItem, next.renderItem) &&
+      previous.selected === next.selected) ||
+    sameDrawn(previous.content, next.content),
+);
+
+function sameAttributes(
+  a: Record<string, string | undefined> | undefined,
+  b: Record<string, string | undefined> | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && a[key] === b[key]);
 }

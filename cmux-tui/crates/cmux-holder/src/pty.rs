@@ -3,8 +3,44 @@
 use std::ffi::CString;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::SpawnRequest;
+
+/// Test and GUI-proof knob: refuse the first N PTY opens in this holder with `ENXIO`
+/// (`PTY_EXHAUSTED`) so tests and screenshots can reach PTY exhaustion without filling
+/// the host's PTY table.
+pub const TEST_OPENPTY_FAILURES_ENV: &str = "CMUX_HOLDER_TEST_OPENPTY_FAILURES";
+
+/// A PTY open that failed because the system has no free PTYs.
+#[derive(Debug)]
+struct PtyExhausted(String);
+
+impl std::fmt::Display for PtyExhausted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PtyExhausted {}
+
+/// Whether `error` from [`spawn`] failed because the OS could not allocate a PTY.
+pub(crate) fn is_pty_exhausted(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<PtyExhausted>())
+}
+
+fn take_injected_openpty_failure() -> bool {
+    static REMAINING: OnceLock<AtomicU64> = OnceLock::new();
+    let remaining = REMAINING.get_or_init(|| {
+        let count = std::env::var(TEST_OPENPTY_FAILURES_ENV)
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        AtomicU64::new(count)
+    });
+    remaining.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1)).is_ok()
+}
 
 /// A child forked on a new PTY. Whether it entered its directory and runs
 /// its program is not known yet: [`Self::start`] says, later.
@@ -55,20 +91,7 @@ pub fn spawn(request: &SpawnRequest, open_file_limit: Option<u64>) -> io::Result
         ws_xpixel: request.px_w,
         ws_ypixel: request.px_h,
     };
-    // SAFETY: out-pointers to live locals; no name buffer, default termios.
-    let opened = unsafe {
-        libc::openpty(
-            &mut master,
-            &mut slave,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            // A raw pointer: macOS takes `*mut winsize`, Linux `*const`.
-            &raw mut size,
-        )
-    };
-    if opened != 0 {
-        return Err(io::Error::last_os_error());
-    }
+    open_pty(&mut master, &mut slave, &mut size)?;
     // SAFETY: openpty returned two fresh descriptors this function owns.
     let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
     set_cloexec(master.as_raw_fd());
@@ -112,6 +135,134 @@ pub fn spawn(request: &SpawnRequest, open_file_limit: Option<u64>) -> io::Result
 }
 
 /// The child could not enter its directory.
+/// The errnos a PTY open gets back for a moment when many opens land at once
+/// (a restore of every kept terminal, a seed of 120 workspaces): ENXIO and
+/// EAGAIN, and -6, XNU's `EREDRIVEOPEN` ("drive this open again"), which
+/// reaches the caller (cmux-pty's `MASTER_OPEN_REFUSED_FOR_A_MOMENT`).
+const PTY_OPEN_REFUSED_FOR_A_MOMENT: [i32; 3] = [libc::ENXIO, libc::EAGAIN, -6];
+
+/// A refused open is tried again this many times, after 1, 2, 4, 8, 16, 32 ms
+/// and then 64 ms each: about 0.3 s in sum, as cmux-pty's master open.
+const PTY_OPEN_SECOND_TRIES: u32 = 10;
+
+/// `openpty` into `master` and `slave`, tried again on a refusal that passes
+/// ([`PTY_OPEN_REFUSED_FOR_A_MOMENT`]). A failure that stays names how many
+/// PTYs this Mac has open and its limit, so a full table reads as one: the
+/// nightly's launch-tti seed failed on a bare "Device not configured (os error
+/// 6)" (cmuxterm-hq runs 45942165287, 45951260807, 45993792324, 2026-11-27).
+fn open_pty(
+    master: &mut libc::c_int,
+    slave: &mut libc::c_int,
+    size: &mut libc::winsize,
+) -> io::Result<()> {
+    if take_injected_openpty_failure() {
+        let error = io::Error::from_raw_os_error(libc::ENXIO);
+        let message = format!("open a PTY: {error} (injected), 1 try ({})", pty_table());
+        return Err(io::Error::new(error.kind(), PtyExhausted(message)));
+    }
+    let mut second_tries: u32 = 0;
+    loop {
+        // SAFETY: out-pointers to live locals; no name buffer, default termios.
+        let opened = unsafe {
+            libc::openpty(
+                master,
+                slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                // A raw pointer: macOS takes `*mut winsize`, Linux `*const`.
+                std::ptr::from_mut(size),
+            )
+        };
+        if opened == 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        let code = error.raw_os_error().unwrap_or(0);
+        if code == libc::EINTR {
+            continue;
+        }
+        if PTY_OPEN_REFUSED_FOR_A_MOMENT.contains(&code) && second_tries < PTY_OPEN_SECOND_TRIES {
+            std::thread::sleep(std::time::Duration::from_millis(1 << second_tries.min(6)));
+            second_tries += 1;
+            continue;
+        }
+        let counts = pty_table_counts();
+        let message = format!(
+            "open a PTY: {error}, {} tries ({})",
+            second_tries + 1,
+            format_pty_table(counts)
+        );
+        if is_pty_exhausted_errno(code, counts) {
+            return Err(io::Error::new(error.kind(), PtyExhausted(message)));
+        }
+        return Err(io::Error::new(error.kind(), message));
+    }
+}
+
+/// Whether `code` after `openpty` retries indicates PTY table exhaustion.
+fn is_pty_exhausted_errno(code: i32, (open, limit): (Option<usize>, Option<usize>)) -> bool {
+    if matches!(code, libc::ENXIO | libc::EAGAIN | libc::ENOSPC | libc::EMFILE | libc::ENFILE) {
+        return true;
+    }
+    if code == -6 {
+        return match (open, limit) {
+            (Some(open), Some(limit)) => open.saturating_add(4) >= limit,
+            _ => true,
+        };
+    }
+    false
+}
+
+/// "N PTYs open of LIMIT": the `/dev/ttysNNN` nodes (macOS makes one per open
+/// PTY) and `kern.tty.ptmx_max`; a part that cannot be read says so.
+fn pty_table() -> String {
+    format_pty_table(pty_table_counts())
+}
+
+fn format_pty_table((open, limit): (Option<usize>, Option<usize>)) -> String {
+    let open = open.map_or_else(|| "unknown".to_string(), |count| count.to_string());
+    let limit = limit.map_or_else(|| "an unread limit".to_string(), |value| value.to_string());
+    format!("{open} PTYs open of {limit}")
+}
+
+fn pty_table_counts() -> (Option<usize>, Option<usize>) {
+    let open = std::fs::read_dir("/dev").ok().map(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry.file_name().to_str().is_some_and(|name| {
+                    name.strip_prefix("ttys").is_some_and(|digits| {
+                        digits.len() >= 3 && digits.bytes().all(|b| b.is_ascii_digit())
+                    })
+                })
+            })
+            .count()
+    });
+    (open, ptmx_max())
+}
+
+#[cfg(target_os = "macos")]
+fn ptmx_max() -> Option<usize> {
+    let mut value: libc::c_int = 0;
+    let mut length = size_of::<libc::c_int>();
+    // SAFETY: a NUL-terminated name and an out-buffer of the length passed.
+    let read = unsafe {
+        libc::sysctlbyname(
+            c"kern.tty.ptmx_max".as_ptr(),
+            std::ptr::from_mut(&mut value).cast(),
+            &mut length,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (read == 0 && value > 0).then_some(value as usize)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn ptmx_max() -> Option<usize> {
+    None
+}
+
 const STAGE_CHDIR: u8 = b'C';
 /// The child could not `execve` its program.
 const STAGE_EXEC: u8 = b'E';
@@ -389,21 +540,5 @@ pub fn resize(master: libc::c_int, cols: u16, rows: u16, px_w: u16, px_h: u16) -
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_bare_program_name_is_tried_in_each_path_entry_and_a_path_as_it_is() {
-        let env = vec![b"HOME=/".to_vec(), b"PATH=/nonexistent-cmux-dir::bin:/usr/bin".to_vec()];
-        let tried = program_candidates(b"sh", &env).unwrap();
-        let tried: Vec<&[u8]> = tried.iter().map(|path| path.to_bytes()).collect();
-        assert_eq!(tried, [&b"/nonexistent-cmux-dir/sh"[..], b"./sh", b"bin/sh", b"/usr/bin/sh"]);
-        let default = program_candidates(b"sh", &[]).unwrap();
-        let default: Vec<&[u8]> = default.iter().map(|path| path.to_bytes()).collect();
-        assert_eq!(default, [&b"/usr/bin/sh"[..], b"/bin/sh"]);
-        let named = program_candidates(b"/bin/sh", &env).unwrap();
-        assert_eq!(named.len(), 1);
-        assert_eq!(named[0].to_bytes(), b"/bin/sh");
-        assert!(program_candidates(b"", &env).is_err());
-    }
-}
+#[path = "pty_tests.rs"]
+mod tests;

@@ -1,100 +1,1238 @@
-/* The Files page: a compact tree (26 px rows, 13 px text) on the shared page backdrop
-   (pageBase.css), as the other panels beside a chat. */
-html[data-cmux-page="files"] body { overflow: hidden; }
+/* cmux Files surface: clean left main stage (Home / Monaco / Markdown / Image) + right-side
+   collapsible File Tree sidebar with hover-revealed header and folder-row actions. */
+html[data-cmux-page="files"] body {
+  overflow: hidden;
+}
 
-.files {
+.fv-root {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  min-width: 0;
+  color: var(--page-text);
+  font: 13px/1.4 var(--font-ui);
 }
 
-.files-header {
+/* Top Toolbar (38 px, single clean row) */
+.fv-toolbar {
   flex: none;
-  padding: 10px 12px 6px;
-  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 38px;
+  padding: 0 10px 0 12px;
+  border-bottom: 1px solid var(--page-separator);
+  user-select: none;
+  min-width: 0;
+}
+
+.fv-tb-left,
+.fv-tb-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.fv-tb-left {
+  flex: 1;
+}
+.fv-tb-right {
+  flex: none;
+}
+
+.fv-icon-btn {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--page-text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: default;
+  transition: background-color 90ms ease-out, color 90ms ease-out;
+}
+.fv-icon-btn:disabled {
+  color: var(--page-text-disabled);
+  opacity: 0.45;
+}
+@media (hover: hover) and (pointer: fine) {
+  .fv-icon-btn:not(:disabled):hover {
+    background: var(--page-hover);
+    color: var(--page-text);
+  }
+}
+.fv-icon-btn.is-active {
+  background: var(--page-selection);
+  color: var(--page-text);
+}
+
+.fv-tb-title {
+  margin-left: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--page-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.fv-tb-crumb-dir {
+  color: var(--page-text-3);
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fv-tb-crumb-sep {
+  color: var(--page-text-3);
+  opacity: 0.65;
+  flex: none;
+}
+.fv-tb-crumb-file {
+  color: var(--page-text);
+  font-weight: 500;
+  flex: none;
+}
 
-.files-scroll {
+.fv-save-state {
+  margin-left: 6px;
+  font-size: 11.5px;
+  color: var(--page-text-3);
+  white-space: nowrap;
+}
+.fv-save-chip {
+  margin-left: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--cmux-app-warning, #e5b567) 18%, transparent);
+  color: var(--cmux-app-warning, #e5b567);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: default;
+}
+
+/* Markdown Preview | Source buttons (no enclosing track, subtle active fill): ui/Tabs, whose root
+   lays out nothing (the toggle is its list) */
+.fv-md-tabs {
+  display: contents;
+}
+.fv-md-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: 4px;
+}
+.fv-md-toggle button {
+  height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--page-text-2);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: default;
+  white-space: nowrap;
+  transition: background-color 90ms ease-out, color 90ms ease-out;
+}
+@media (hover: hover) and (pointer: fine) {
+  .fv-md-toggle button:hover {
+    color: var(--page-text);
+  }
+}
+.fv-md-toggle button.is-active {
+  background: var(--page-selection);
+  color: var(--page-text);
+}
+
+/* Main Workspace (Stage left + Sidebar right) */
+.fv-workspace {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.fv-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Home Stage */
+.fv-home {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  display: flex;
+  justify-content: center;
+}
+.fv-home-inner {
+  width: 100%;
+  max-width: 500px;
+  height: max-content;
+  padding: 10px 28px 36px;
+  display: flex;
+  flex-direction: column;
 }
 
-.files-tree {
-  padding: 0 6px 12px;
-  outline: none;
-}
-
-.files-row {
+.fv-search-box {
+  flex: none;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--page-text) 14%, transparent);
+  background: color-mix(in srgb, var(--page-text) 3.5%, transparent);
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding-inline-end: 8px;
-  border-radius: 6px;
-  white-space: nowrap;
-  cursor: default;
+  gap: 9px;
+  transition: border-color 110ms ease-out, background-color 110ms ease-out;
+}
+.fv-search-box:focus-within {
+  border-color: color-mix(in srgb, var(--page-text) 28%, transparent);
+  background: color-mix(in srgb, var(--page-text) 5%, transparent);
+}
+.fv-search-ico {
+  flex: none;
+  color: var(--page-text-3);
+  display: inline-flex;
+  align-items: center;
+}
+.fv-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--page-text);
+  font: 13.5px/1.3 var(--font-ui);
+  outline: none;
+}
+.fv-search-input::placeholder {
+  color: var(--page-text-3);
+}
+
+.fv-home-actions {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fv-home-recents {
+  margin-top: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fv-home-section {
+  padding: 0 8px 8px;
+  font-size: 12.5px;
+  color: var(--page-text-3);
   user-select: none;
 }
 
-.files-row:hover { background: var(--page-hover); }
-.files-row.is-selected { background: var(--page-selection); }
-.files-tree:focus-visible .files-row.is-selected { box-shadow: inset 0 0 0 1px var(--page-text-3); }
-
-.files-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.fv-search-results {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fv-search-empty {
+  padding: 10px 8px;
+  font-size: 12.5px;
+  color: var(--page-text-3);
 }
 
-.files-chevron {
+.fv-home-row {
   flex: none;
-  width: 12px;
-  height: 12px;
-  transition: transform var(--cmux-motion-micro) ease-out;
+  width: 100%;
+  height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--page-text);
+  font-size: 13.5px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  cursor: default;
+  transition: background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
 }
-
-.files-chevron:not(.is-leaf) {
-  background: var(--page-text-3);
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M3.5 2 6.5 5 3.5 8' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+@media (hover: hover) and (pointer: fine) {
+  .fv-home-row:hover {
+    background: var(--page-hover);
+  }
 }
-
-.files-chevron.is-open { transform: rotate(90deg); }
-
-.files-folder {
+.fv-home-row.is-active {
+  background: var(--page-selection);
+}
+.fv-home-ico {
   flex: none;
   width: 16px;
   height: 16px;
-  background: var(--page-text-2);
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1.75 3.5A1.25 1.25 0 0 1 3 2.25h3.1l1.5 1.5H13A1.25 1.25 0 0 1 14.25 5v7.5A1.25 1.25 0 0 1 13 13.75H3a1.25 1.25 0 0 1-1.25-1.25z' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  color: var(--page-text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.fv-home-row-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fv-home-row-dir {
+  flex: none;
+  max-width: 45%;
+  font-size: 12px;
+  color: var(--page-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.files-status {
+/* Right Sidebar File Explorer */
+.fv-sidebar {
+  position: relative;
+  flex: none;
+  min-height: 0;
+  border-left: 1px solid var(--page-separator);
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+  overflow: hidden;
+}
+
+.fv-sb-resize {
+  position: absolute;
+  left: -2px;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: col-resize;
+  z-index: var(--layer-raised, 5);
+}
+
+/* The page's tooltips (ui/Tooltip) portal to its end: their positioner takes the tooltip layer, where
+   the title tooltips they replace drew (desktop.css .ui-title-tooltip), above this resize edge. */
+html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
+  z-index: var(--layer-tooltip);
+}
+
+.fv-sb-head {
+  position: relative;
+  flex: none;
+  height: 36px;
+  padding: 0 8px 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.fv-sb-root-btn {
+  min-width: 0;
+  flex: 1;
   height: 26px;
-  line-height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-align: left;
+  cursor: default;
+  transition: background-color 90ms ease-out;
+}
+@media (hover: hover) and (pointer: fine) {
+  .fv-sb-root-btn:hover {
+    background: var(--page-hover);
+  }
+}
+.fv-sb-root-btn[aria-expanded="true"] {
+  background: var(--page-hover);
+}
+.fv-sb-root-chevron {
+  flex: none;
+  color: var(--page-text-3);
+  display: inline-flex;
+  align-items: center;
+  opacity: 0;
+  transition: opacity 90ms ease-out;
+}
+.fv-sb-root-btn:hover .fv-sb-root-chevron,
+.fv-sb-root-btn:has([data-popup-open]) .fv-sb-root-chevron,
+.fv-sb-root-btn[aria-expanded="true"] .fv-sb-root-chevron {
+  opacity: 1;
+}
+.fv-folder-menu {
+  left: 8px;
+  right: 8px;
+  top: calc(100% + 2px);
+  width: auto;
+}
+.fv-folder-menu-label {
+  padding: 4px 9px 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--page-text-3);
+}
+.fv-folder-menu-item {
+  gap: 8px;
+}
+.fv-folder-menu-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fv-sb-root {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 400;
   color: var(--page-text-3);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.files-status.is-failed,
-.files-message { color: var(--page-text-2); }
+/* Sidebar header actions: invisible until sidebar hover (or focus-within, or a popup one of them opened) */
+.fv-sb-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 110ms ease-out;
+}
+.fv-sidebar:hover .fv-sb-actions,
+.fv-sidebar:has([data-popup-open]) .fv-sb-actions,
+.fv-sidebar:focus-within .fv-sb-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
 
+.fv-sb-btn {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--page-text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: default;
+  transition: background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out), color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .fv-sb-btn:hover {
+    background: var(--page-hover);
+    color: var(--page-text);
+  }
+}
+
+.fv-tree {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 6px 16px;
+}
+.fv-tree-virtual {
+  position: relative;
+  width: 100%;
+}
+.fv-tree-slot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+.fv-tree-note {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--page-text-3);
+}
+
+.fv-tree-row {
+  height: 29px;
+  padding-right: 8px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--page-text-2);
+  cursor: default;
+  outline: none;
+  transition: background-color 75ms ease-out, color 75ms ease-out;
+}
+@media (hover: hover) and (pointer: fine) {
+  .fv-tree-row:hover {
+    background: var(--page-hover);
+    color: var(--page-text);
+  }
+}
+.fv-tree-row:focus-visible {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--page-text) 28%, transparent);
+}
+.fv-tree-row.is-selected {
+  background: var(--page-hover);
+  color: var(--page-text);
+}
+.fv-tree-row.is-active {
+  background: var(--page-selection);
+  color: var(--page-text);
+}
+
+.fv-tree-ico {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--page-text-2);
+  position: relative;
+}
+
+/* Folder hover morph: folder icon -> chevron, plus inline New File / New Folder buttons; a popup opened
+   from the row keeps it, as hover would, while the pointer is over the popup */
+.fv-tree-row.is-dir .fv-ico-hover {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .fv-tree-row.is-dir:hover .fv-ico-default,
+  .fv-tree-row.is-dir:has([data-popup-open]) .fv-ico-default {
+    display: none;
+  }
+  .fv-tree-row.is-dir:hover .fv-ico-hover,
+  .fv-tree-row.is-dir:has([data-popup-open]) .fv-ico-hover {
+    display: inline-flex;
+  }
+}
+.fv-chev {
+  transition: transform 110ms ease-out;
+}
+.fv-chev.is-open {
+  transform: rotate(90deg);
+}
+
+.fv-tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fv-row-actions {
+  flex: none;
+  display: none;
+  align-items: center;
+  gap: 1px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .fv-tree-row.is-dir:hover .fv-row-actions,
+  .fv-tree-row.is-dir:has([data-popup-open]) .fv-row-actions,
+  .fv-tree-row.is-dir:focus-within .fv-row-actions {
+    display: inline-flex;
+  }
+}
+
+.fv-git-badge {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  width: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.fv-git-badge.is-m { color: #e5b567; }
+.fv-git-badge.is-u { color: var(--page-accent, currentColor); }
+.fv-git-badge.is-a { color: #6bbf7b; }
+.fv-git-badge.is-d { color: #e06c75; }
+.fv-git-badge.is-r { color: #c084fc; }
+
+/* Inline creation row */
+.fv-tree-create {
+  height: 29px;
+  padding-right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fv-tree-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--page-text) 24%, transparent);
+  background: color-mix(in srgb, var(--page-text) 6%, transparent);
+  color: var(--page-text);
+  font: 12.5px/1.2 var(--font-ui);
+  outline: none;
+}
+.fv-tree-input:focus-visible {
+  border-color: color-mix(in srgb, var(--page-text) 48%, transparent);
+}
+
+/* Monaco host (full-bleed edge-to-edge) */
+.fv-monaco {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.fv-monaco-host {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+/* Keep Monaco sticky scroll opaque against the solid page surface so scrolled code never bleeds through */
+.fv-monaco .monaco-editor .sticky-widget {
+  background: var(--cmux-surface-solid, var(--cmux-app-content, Canvas)) !important;
+  border-bottom: 1px solid var(--page-separator);
+  box-shadow: 0 2px 8px color-mix(in srgb, black 26%, transparent);
+}
+.fv-monaco .monaco-editor .sticky-widget-lines,
+.fv-monaco .monaco-editor .sticky-widget-line-numbers,
+.fv-monaco .monaco-editor .sticky-line-content,
+.fv-monaco .monaco-editor .sticky-line-number {
+  background: var(--cmux-surface-solid, var(--cmux-app-content, Canvas)) !important;
+}
+.fv-monaco .monaco-editor .sticky-widget-lines .sticky-line-content:hover,
+.fv-monaco .monaco-editor .sticky-widget-line-numbers .sticky-line-number:hover {
+  background: color-mix(
+    in srgb,
+    var(--page-text) 6%,
+    var(--cmux-surface-solid, var(--cmux-app-content, Canvas))
+  ) !important;
+}
+
+/* Markdown host + Linear Flush-Left + H1 Outline Rail (md-outline-rail-lab Variant 1) */
+.fv-md {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  --fv-outline-spring: linear(
+    0, 0.056, 0.182, 0.334, 0.484, 0.618, 0.73, 0.819, 0.885, 0.933,
+    0.966, 0.987, 1, 1.007, 1.01, 1.011, 1.01, 1.009, 1.007, 1.005,
+    1.004, 1.003, 1.002, 1.001, 1.001, 1
+  );
+  --fv-outline-spring-duration: 270ms; /* motion-allow: Linear fitted spring curve settles in 270ms (k 1369, c 60.7) */
+}
+.fv-md-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  overflow: hidden;
+}
+.fv-md-scroll {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0;
+}
+
+.fv-outline-host {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: var(--layer-raised, 20);
+  pointer-events: none;
+}
+.fv-outline-host[data-pinned="true"] {
+  position: relative;
+  flex: 0 0 232px;
+  pointer-events: auto;
+  border-right: 1px solid var(--page-separator);
+  background: color-mix(in srgb, var(--page-text) 2%, transparent);
+}
+.fv-outline {
+  position: relative;
+  height: 100%;
+  pointer-events: none;
+}
+.fv-outline-rail {
+  position: absolute;
+  left: 8px;
+  width: 24px;
+  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 13px;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  cursor: default;
+  pointer-events: auto;
+  transition: opacity var(--cmux-motion-quick, 80ms) linear var(--cmux-motion-quick, 80ms);
+}
+.fv-outline[data-open="hover"] .fv-outline-rail {
+  opacity: 0;
+  transition: opacity 0s linear 40ms;
+}
+.fv-outline-host[data-pinned="true"] .fv-outline-rail {
+  display: none;
+}
+.fv-outline-rail[data-fade-top="true"],
+.fv-outline-list[data-fade-top="true"] {
+  mask-image: linear-gradient(to bottom, transparent, #000 24px);
+}
+.fv-outline-rail[data-fade-bottom="true"],
+.fv-outline-list[data-fade-bottom="true"] {
+  mask-image: linear-gradient(to top, transparent, #000 24px);
+}
+.fv-outline-rail[data-fade-top="true"][data-fade-bottom="true"],
+.fv-outline-list[data-fade-top="true"][data-fade-bottom="true"] {
+  mask-image: linear-gradient(to bottom, transparent, #000 24px, #000 calc(100% - 24px), transparent);
+}
+.fv-outline-dash {
+  flex: 0 0 auto;
+  height: 1px;
+  border-radius: 0.5px;
+  background: color-mix(in srgb, var(--page-text) 22%, transparent);
+  transition: background-color 100ms ease-out, transform 100ms ease-out, width 100ms ease-out;
+}
+.fv-outline-dash[data-active="true"] {
+  transform: scaleY(2);
+  background: color-mix(in srgb, var(--page-text) 92%, transparent);
+}
+
+.fv-outline-panel {
+  position: absolute;
+  left: 8px;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 196px;
+  max-width: 248px;
+  padding: 8px 0;
+  overflow: hidden;
+  border: 0.5px solid color-mix(in srgb, var(--page-text) 11%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--page-text) 4.5%, var(--cmux-surface-solid, #111316));
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.34), 0 10px 28px rgba(0, 0, 0, 0.42);
+  font-size: 13px;
+  user-select: none;
+  transform-origin: -36px 4px;
+  transform: scale(0.5);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    transform var(--fv-outline-spring-duration) var(--fv-outline-spring),
+    opacity var(--cmux-motion-quick, 80ms) linear,
+    visibility 0s linear var(--cmux-motion-quick, 80ms);
+}
+.fv-outline[data-open] .fv-outline-panel {
+  transform: none;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    transform var(--fv-outline-spring-duration) var(--fv-outline-spring) 40ms,
+    opacity 80ms linear 40ms,
+    visibility 0s linear 40ms;
+}
+.fv-outline-host[data-pinned="true"] .fv-outline-panel {
+  position: static;
+  width: 100%;
+  max-width: none;
+  max-height: 100% !important;
+  height: 100%;
+  padding: 14px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: none;
+}
+.fv-outline-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  list-style: none;
+}
+.fv-outline-list::-webkit-scrollbar {
+  display: none;
+}
+.fv-outline-item {
+  display: block;
+  width: 100%;
+  height: 24px;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--page-text) 56%, transparent);
+  font: inherit;
+  font-size: 13px;
+  line-height: 24px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+.fv-outline-item[data-depth="1"] {
+  padding-left: 22px;
+  color: color-mix(in srgb, var(--page-text) 34%, transparent);
+}
+.fv-outline-item[data-depth="2"] {
+  padding-left: 30px;
+  color: color-mix(in srgb, var(--page-text) 30%, transparent);
+}
+.fv-outline-item:hover,
+.fv-outline-item[aria-current="location"] {
+  color: var(--page-text);
+}
+
+/* Image Viewer + Floating Zoom Pill */
+.fv-image-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.fv-image-canvas {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 32px 72px;
+}
+.fv-image-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transition: transform var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
+}
+.fv-image-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--page-text) 14%, transparent);
+  background: color-mix(in srgb, var(--page-text) 6%, var(--cmux-surface-solid, #141518));
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.28);
+  user-select: none;
+}
+.fv-image-pill-btn {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px; /* radius-allow: circular icon button inside capsule zoom pill */
+  background: transparent;
+  color: var(--page-text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: default;
+}
+.fv-image-pill-btn:hover {
+  background: var(--page-hover);
+  color: var(--page-text);
+}
+.fv-image-pill-fit {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--page-text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+.fv-image-pill-fit:hover {
+  background: var(--page-hover);
+  color: var(--page-text);
+}
+
+/* Popovers: Overflow menu & Quick open */
+.fv-pop-anchor {
+  position: relative;
+  display: inline-flex;
+}
+/* The More menu (ui/Menu) and the path's tooltip portal to the page's end: their positioner places
+   them (More's menu under it, trailing edges aligned, 6 px down) on the dropdown layer. */
+html[data-cmux-page="files"] .ui-positioner {
+  z-index: var(--layer-dropdown);
+}
+.fv-menu {
+  width: 214px;
+  padding: 5px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.fv-menu-item {
+  width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--page-text);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  text-align: left;
+  cursor: default;
+}
+/* The row the menu highlights (the pointer's, or the arrow keys'): the hover fill. */
+.fv-menu-item[data-highlighted] {
+  background: var(--page-hover);
+}
+/* A checked row keeps its check at the trailing end (.fv-menu-meta), not in ui/Menu's leading column. */
+.fv-menu-item .ui-menu-check {
+  display: none;
+}
+.fv-menu-meta {
+  font-size: 11.5px;
+  color: var(--page-text-3);
+}
+.fv-menu-sep {
+  height: 1px;
+  margin: 4px 4px;
+  background: var(--page-separator);
+}
+.fv-menu-reading {
+  padding: 6px 6px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fv-rs-label {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--page-text-3);
+}
+.fv-rs-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+.fv-rs-row button {
+  height: 24px;
+  border-radius: var(--ds-radius-control);
+  border: 1px solid var(--page-separator);
+  background: transparent;
+  color: var(--page-text-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: default;
+}
+.fv-rs-row button.is-active {
+  background: var(--page-selection);
+  color: var(--page-text);
+}
+
+.fv-quick-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: var(--layer-dropdown, 100);
+  width: 300px;
+  padding: 8px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fv-quick-input-wrap {
+  flex: none;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--page-separator);
+  background: color-mix(in srgb, var(--page-text) 4%, transparent);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--page-text-3);
+}
+.fv-quick-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--page-text);
+  font: 12.5px/1.2 var(--font-ui);
+  outline: none;
+}
+.fv-quick-list {
+  max-height: 260px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* Empty / Binary / Notice */
+.fv-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--ds-radius-control);
+  border: 1px solid var(--page-separator);
+  background: transparent;
+  color: var(--page-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: default;
+}
+.fv-btn:hover {
+  background: var(--page-hover);
+}
+.fv-empty-pane,
+.fv-binary {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  color: var(--page-text-3);
+  text-align: center;
+}
+.fv-binary strong {
+  color: var(--page-text);
+  font-size: 13.5px;
+}
+.fv-empty-pane.is-error {
+  color: var(--page-text-2);
+}
+.fv-notice-bar {
+  flex: none;
+  padding: 6px 12px;
+  border-top: 1px solid var(--page-separator);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--page-text-2);
+}
+.fv-notice-close {
+  border: 0;
+  background: transparent;
+  color: var(--page-text-3);
+  font-size: 11.5px;
+  cursor: default;
+}
+.fv-notice-close:hover {
+  color: var(--page-text);
+}
 .files-message {
   margin: 0;
   padding: 16px 12px;
+  color: var(--page-text-2);
+}
+.files-muted {
+  color: var(--page-text-3);
 }
 
-.files-muted { color: var(--page-text-3); }
-
-/* Why the last file did not open, pinned under the tree until the selection moves. */
-.files-notice {
-  flex: none;
+/* No-folder empty state */
+.fv-empty-state {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(56px, 14vh, 128px) 24px 40px;
+}
+.fv-empty-card {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.fv-empty-mark {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--page-separator);
+  background: color-mix(in srgb, var(--page-text) 4%, transparent);
+  color: var(--page-text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+.fv-empty-title {
   margin: 0;
-  padding-inline: 12px;
-  border-top: 1px solid var(--page-separator);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--page-text);
+}
+.fv-empty-sub {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--page-text-2);
+}
+.fv-empty-actions {
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fv-empty-btn-primary,
+.fv-empty-btn-secondary {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--ds-radius-control);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: default;
+  transition: background-color 90ms ease-out, border-color 90ms ease-out;
+}
+.fv-empty-btn-primary {
+  border: 1px solid color-mix(in srgb, var(--page-text) 18%, transparent);
+  background: color-mix(in srgb, var(--page-text) 10%, transparent);
+  color: var(--page-text);
+}
+@media (hover: hover) and (pointer: fine) {
+  .fv-empty-btn-primary:hover {
+    background: color-mix(in srgb, var(--page-text) 15%, transparent);
+  }
+}
+.fv-empty-btn-secondary {
+  border: 1px solid var(--page-separator);
+  background: transparent;
+  color: var(--page-text-2);
+}
+@media (hover: hover) and (pointer: fine) {
+  .fv-empty-btn-secondary:hover {
+    background: var(--page-hover);
+    color: var(--page-text);
+  }
+}
+.fv-empty-error {
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  color: var(--cmux-app-danger, #e57373);
+}
+.fv-empty-recents {
+  width: 100%;
+  margin-top: 26px;
+}
+.fv-empty-recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fv-empty-tip {
+  margin: 22px 0 0;
+  font-size: 12px;
+  color: var(--page-text-3);
+}
+.fv-empty-drop {
+  position: absolute;
+  inset: 14px;
+  border-radius: 12px;
+  border: 1.5px dashed color-mix(in srgb, var(--page-text) 32%, transparent);
+  background: color-mix(in srgb, var(--cmux-surface-solid, #111316) 84%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: var(--layer-raised, 20);
+}
+.fv-empty-drop-label {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--page-text);
+}
+
+/* While dragging a folder or file out to a pane/split, suppress hover and click targets on the page */
+.fv-root[data-dragging="true"] .fv-toolbar,
+.fv-root[data-dragging="true"] .fv-stage,
+.fv-root[data-dragging="true"] .fv-sidebar,
+.fv-root[data-dragging="true"] .fv-empty-state {
+  pointer-events: none;
+}
+.fv-root[data-dragging="true"] .fv-home-row:hover,
+.fv-root[data-dragging="true"] .fv-tree-row:hover,
+.fv-root[data-dragging="true"] .fv-icon-btn:hover,
+.fv-root[data-dragging="true"] .fv-sb-btn:hover,
+.fv-root[data-dragging="true"] .fv-sb-root-btn:hover {
+  background: transparent;
+}
+.fv-root[data-dragging="true"] .fv-sidebar .fv-sb-actions {
+  opacity: 0;
+  pointer-events: none;
+}
+.fv-root[data-dragging="true"] .fv-tree-row.is-dir .fv-row-actions {
+  display: none;
+}
+.fv-root[data-dragging="true"] .fv-tree-row.is-dir .fv-ico-default {
+  display: inline-flex;
+}
+.fv-root[data-dragging="true"] .fv-tree-row.is-dir .fv-ico-hover {
+  display: none;
+}
+.fv-root[data-dragging="true"] [data-drag-source="true"] {
+  opacity: 0.45;
 }

@@ -45,6 +45,17 @@ import Testing
         #expect(runs.first?.arguments["asText"] == nil)
     }
 
+    /// An agent's or a script's `cmux open` (no `focus`) makes an unselected tab: the reply says "background",
+    /// so "opened" is not read as "on screen" (cmux-lawrence-2, 2026-12-02). With `focus` it is not.
+    @Test func theReplySaysWhenTheTabOpenedInTheBackground() async throws {
+        let (quiet, quietRuns) = await open(["path": "/tmp/site/README.md"])
+        #expect(try quiet.get()["background"] == true)
+        #expect(quietRuns.first?.focus == false)
+        let (shown, shownRuns) = await open(["path": "/tmp/site/README.md", "focus": true])
+        #expect(try shown.get()["background"] == false)
+        #expect(shownRuns.first?.focus == true)
+    }
+
     @Test func aNonBooleanAsTextIsRefused() async {
         let (reply, runs) = await open(["path": "/tmp/site/index.html", "as_text": "yes"])
         guard case .failure(let error) = reply else {

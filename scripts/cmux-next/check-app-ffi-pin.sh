@@ -76,9 +76,13 @@ asset="CCmuxAppFFI.xcframework.zip"
 # missed on 2026-10-07), then the toolchain and the build script. Derived
 # from the Cargo.toml files at HEAD, so a new path dependency is never missed.
 ffi_crates() {
-  local queue=" cmux-tui/crates/cmux-app-ffi " seen=" " dir dep resolved
+  local queue=" cmux-tui/crates/cmux-app-ffi " seen=" " dir dep resolved workspace_paths=""
+  # "name path" lines of cmux-tui's path dependencies (no associative array: macOS ships bash 3.2).
+  [[ -f "$root/cmux-tui/Cargo.toml" ]] && workspace_paths="$(sed -nE \
+    's/^[[:space:]]*([A-Za-z0-9_-]+)[[:space:]]*=[[:space:]]*\{[^}]*path[[:space:]]*=[[:space:]]*"([^"]+)".*/\1 cmux-tui\/\2/p' \
+    "$root/cmux-tui/Cargo.toml")"
   while [[ -n "${queue// /}" ]]; do
-    dir="$(awk '{print $1}' <<<"$queue")"
+    dir="$(awk '{print $1}' < <(printf '%s\n' "$queue"))"
     queue=" ${queue#*" $dir "} "
     [[ "$seen" == *" $dir "* || ! -f "$root/$dir/Cargo.toml" ]] && continue
     seen+="$dir "
@@ -88,8 +92,16 @@ ffi_crates() {
       [[ -f "$resolved/Cargo.toml" && "$resolved" == "$root"/* ]] || continue
       queue+="${resolved#"$root"/} "
     done < <(grep -oE 'path[[:space:]]*=[[:space:]]*"[^"]+"' "$root/$dir/Cargo.toml" | sed -E 's/.*"([^"]+)"$/\1/')
+    # A `name.workspace = true` (or `name = { workspace = true }`) dependency is a path crate too when
+    # cmux-tui's [workspace.dependencies] gives it a path (cmux-cloud-environment's cmux-egress):
+    # cmux_next_route.app_ffi_inputs follows these the same way.
+    while IFS= read -r dep; do
+      resolved="$(awk -v name="$dep" '$1 == name { sub(/\/$/, "", $2); print $2; exit }' < <(printf '%s\n' "$workspace_paths"))"
+      [[ -n "$resolved" ]] && queue+="$resolved "
+    done < <(grep -oE '^[[:space:]]*[A-Za-z0-9_-]+[[:space:]]*(\.workspace[[:space:]]*=[[:space:]]*true|=[[:space:]]*\{[^}]*workspace[[:space:]]*=[[:space:]]*true)' "$root/$dir/Cargo.toml" \
+      | sed -E 's/^[[:space:]]*([A-Za-z0-9_-]+).*/\1/')
   done
-  tr ' ' '\n' <<<"$seen" | sed '/^$/d' | sort
+  tr ' ' '\n' < <(printf '%s\n' "$seen") | sed '/^$/d' | sort
 }
 paths=()
 while IFS= read -r crate; do paths+=("$crate"); done < <(ffi_crates)
@@ -98,7 +110,8 @@ while IFS= read -r crate; do paths+=("$crate"); done < <(ffi_crates)
 # must not mark the pin stale; the app passes its own token values to the
 # motion C ABI (cmux_motion_resolve), and scripts/cmux-next/motion-parity.py
 # compares them with the spec's.
-paths+=(cmux-tui/rust-toolchain.toml scripts/cmux-next/build-app-ffi.sh)
+# cmux-keymap embeds its table (include_str!), so a table edit changes the library.
+paths+=(cmux-tui/rust-toolchain.toml scripts/cmux-next/build-app-ffi.sh schemas/keymap/key-styles.json)
 # The pin is read only through scripts/ci/app_ffi_pin.py: the pin file strictly,
 # and Package.swift only for its one fixed loader block, whose checksum line
 # must equal the pin file's, and no pin of its own (the classifier, the repin
@@ -136,7 +149,7 @@ if ! loader="$(python3 -I "$pin_reader" check-manifest "$manifest" "$pin_file" 2
   echo "error: $manifest does not read the pin through its one loader block: ${loader#error: }" >&2
   exit 1
 fi
-read -r sha checksum <<<"$pinned"
+read -r sha checksum < <(printf '%s\n' "$pinned")
 url="https://github.com/manaflow-ai/cmux/releases/download/cmux-app-ffi-$sha/$asset"
 
 cd "$root"
@@ -148,7 +161,7 @@ if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
   # must not turn its repository shallow.
   depth=()
   [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=1)
-  git fetch --quiet ${depth[@]+"${depth[@]}"} "$remote" "$sha" \
+  git fetch --no-recurse-submodules --quiet ${depth[@]+"${depth[@]}"} "$remote" "$sha" \
     || { echo "error: pinned source sha $sha is not available from $remote" >&2; exit 1; }
 fi
 own_change=1
@@ -173,12 +186,24 @@ behind_since() {
   for _ in 1 2 3 4 5 6 7 8; do
     git merge-base --is-ancestor "$sha" HEAD 2>/dev/null && break
     [[ "$(git rev-parse --is-shallow-repository)" == true ]] || return 1
-    git fetch --quiet --deepen=50 "$remote" "$(git rev-parse HEAD)" 2>/dev/null || return 1
+    git fetch --no-recurse-submodules --quiet --deepen=50 "$remote" "$(git rev-parse HEAD)" 2>/dev/null || return 1
   done
   git merge-base --is-ancestor "$sha" HEAD 2>/dev/null || return 1
-  first="$(git log --reverse --format=%ct "$sha..HEAD" -- "${specs[@]}" | head -n 1)"
-  [[ "$first" =~ ^[0-9]+$ ]] || return 1
-  echo "$first"
+  # A treeless clone (app-ffi-repin.yml) fetches each commit's tree lazily here, and one stalled fetch fails the
+  # read (re-pin run 45714815881: "could not fetch ... from promisor remote"). Each try keeps the trees it got,
+  # so up to three tries; only a read that fails all three leaves the pin undated.
+  # CMUX_APP_FFI_PIN_RETRY_SLEEP: the wait between tries, for the test.
+  local try
+  for try in 1 2 3; do
+    if first="$(git log --reverse --format=%ct "$sha..HEAD" -- "${specs[@]}")"; then
+      first="${first%%$'\n'*}"
+      [[ "$first" =~ ^[0-9]+$ ]] || return 1
+      echo "$first"
+      return 0
+    fi
+    (( try < 3 )) && sleep "${CMUX_APP_FFI_PIN_RETRY_SLEEP:-5}"
+  done
+  return 1
 }
 behind_note=""
 if [[ "$stale_grace" -gt 0 && "$own_change" -eq 1 ]] && ! git diff --quiet "$sha" HEAD -- "${specs[@]}"; then
@@ -218,7 +243,7 @@ elif ! git diff --quiet "$sha" HEAD -- "${specs[@]}"; then
       *) owners+=$'\n  app FFI packaging (test triage lane: cmux-app-ffi, build-app-ffi.sh, toolchain)' ;;
     esac
   done
-  echo "Owning lane(s), which publish the release and update the pin:$(sort -u <<<"$owners")" >&2
+  echo "Owning lane(s), which publish the release and update the pin:$(sort -u < <(printf '%s\n' "$owners"))" >&2
   echo "Commits since the pin:" >&2
   git log --format='  %h %an: %s' "$sha..HEAD" -- "${specs[@]}" >&2 || true
   echo "Fix: the push to feat-cmux-next runs app-ffi-release.yml; publish its artifact (by hand when the run says so), then pin the new URL and checksum in Packages/macOS/CmuxNext/app-ffi-pin.json in one commit, in the same push as the source change when possible." >&2
@@ -229,14 +254,23 @@ else
   echo "app FFI pin: sources match $sha"
 fi
 
+# Even when --base treats base FFI drift as a note (own_change=0), fail if any non-test Swift file
+# calls a string-dispatched FFI op missing from the pinned CCmuxAppFFI commit.
+op_checker="$code/scripts/cmux-next/check_app_ffi_ops.py"
+if [[ -f "$op_checker" ]]; then
+  python3 -I "$op_checker" --repo "$root"
+fi
+
 if [[ "$verify" -eq 1 ]]; then
   # With a pin that is behind, this still proves the pinned release is the one its tag names.
   base="${url%/"$asset"}"
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' EXIT
   # Every error retries (a runner's TLS read timeout is curl 35, which plain
-  # --retry treats as fatal: cmux-next.yml run 37317248488).
-  get() { curl -fsSL --connect-timeout 15 --max-time 60 --retry 5 --retry-all-errors --retry-delay 3 "$@"; }
+  # --retry treats as fatal: cmux-next.yml run 37317248488). --retry-max-time
+  # with --max-time bounds the whole call (at most 360 s): a Retry-After header
+  # overrides --retry-delay, so the retry count alone bounds nothing.
+  get() { curl -fsSL --connect-timeout 15 --max-time 60 --retry 5 --retry-all-errors --retry-delay 3 --retry-max-time 300 "$@"; }
   # A release download that still fails goes through the release-assets API, which serves the same file another
   # way (2026-11-08: every release download answered 504 for hours while the API served the same bytes). What it
   # gets is checked below like the download.

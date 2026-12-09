@@ -16,7 +16,9 @@ Runs on a Mac with a GUI session (cmux-lawrence-2), never the person's Mac. What
 - Resets the page's typing counter on that same page, then types with `debug.key` into its window, each key
   stamped with the client's send time (CLOCK_UPTIME_RAW, as `debug.key` takes it), so the probe counts the
   wait for the main thread too. Before this script, each scenario opened a new page after the reset: the
-  counter read the old page and said 0 keys.
+  counter read the old page and said 0 keys. In Chromium that window is the page's child window (`target: page`),
+  which exists only with in-tree pages off (on by default): the app launches with CMUX_IN_TREE_PAGES=0
+  (in_tree_mode.py) and the run stops when it reports another mode.
 - Shots: `debug.window_snapshot` (Debug builds, no Screen Recording grant), per theme
   (`appearance.appTheme`, GitHub Light / Dark Default) and scenario. With `--native`, the same scenarios on
   the native New Tab page (`tabs.nativeNewTabPage`).
@@ -32,6 +34,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_launch import BenchApp  # noqa: E402
+from state_wait import wait_stable  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--app", required=True)
@@ -90,6 +94,9 @@ def seed_folders():
 
 
 seed_folders()
+# The keys go to the New Tab page's child window in Chromium (TARGET: debug.key target page), which exists only with
+# in-tree pages off, and they are on by default. BenchApp passes the switch to the app.
+in_tree_mode.apply("off")
 app = BenchApp(opts.app, out=OUT)
 app.launch()
 rpc = app.rpc
@@ -142,6 +149,9 @@ def type_text(text, gap=0.0):
 
 
 try:
+    in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+    if in_tree_problem:
+        sys.exit(in_tree_problem)
     # The Home workspace settles first (its Chief chat opens beside it), then a workspace of our own.
     wait(lambda: len(((rpc("debug.focus").get("windows") or [{}])[0].get("topology") or [])) >= 2, 20)
     made = rpc("action.run", {"action": "workspace.newAtBottom", "focus": True})
@@ -170,8 +180,9 @@ try:
         # One text typed on, as a person writes, so every key is a keydown into the field and its rows.
         text = (TYPED * (opts.typing_keys // len(TYPED) + 1))[: opts.typing_keys]
         type_text(text, opts.key_gap)
-        time.sleep(1)  # the last key's frame and paint (harness, not app code)
-        stats = page("typing_stats")
+        # The last key's frame and paint: the page's typing stats stop changing.
+        stats = wait_stable(lambda: page("typing_stats"), "the page's typing stats", timeout=10, interval=0.1,
+                            raise_on_timeout=False) or page("typing_stats")
         stats.pop("native_posts", None)
         json.dump(stats, open(os.path.join(OUT, "typing.json"), "w"), indent=2)
         check("typing counter counted the keys", (stats.get("keys") or 0) >= opts.typing_keys * 0.9, json.dumps(stats)[:600])

@@ -17,14 +17,14 @@ extension TabCell {
         isClosing = true
     }
 
-    /// A closing tab keeps the content it showed when the close began while
-    /// its width springs to 0: it never switches to the narrow icon-and-x
-    /// layout on the way out, and the cell clips what no longer fits.
+    /// A closing tab keeps the content it showed when the close began while its width goes to 0 (`TabClosingForm`):
+    /// it never switches to the narrow icon-and-x layout on the way out, its title stays until the tab's end has
+    /// cut all of it, and the cell clips what no longer fits.
     func closingChanged() {
-        closingVisibility = nil
+        closingForm = nil
         if isClosing {
             layoutLayers()
-            closingVisibility = visibility
+            closingForm = TabClosingForm(visibility: visibility, showsTitle: titleLayer.opacity > 0, marksYield: marksYield)
         }
         layer.masksToBounds = isClosing
         layoutLayers()
@@ -42,7 +42,8 @@ extension TabCell {
     func occlude(visible: CGRect?) {
         for key in TabOcclusion.keys { occlusionMaskIfMade?.removeAnimation(forKey: key) }
         guard let visible else {
-            if layer.mask != nil, layer.mask === occlusionMaskIfMade { layer.mask = nil }
+            // An opening tab's reveal (`openClip`) clips it again once nothing crosses it.
+            if layer.mask != nil, layer.mask === occlusionMaskIfMade { layer.mask = openClip }
             return
         }
         CATransaction.begin()

@@ -303,6 +303,14 @@ ACPMUX_TREE_NAMES = (
     "cmux-tui-acpmux-aarch64-unknown-linux-musl",
     "cmux-tui-acpmux-aarch64-apple-darwin",
     "cmux-tui-acpmux-x86_64-apple-darwin",
+    # cmux-rd for a joined Linux machine (glibc), and its notices: optional the same way.
+    "cmux-tui-rd-x86_64-unknown-linux-gnu",
+    "cmux-tui-rd-aarch64-unknown-linux-gnu",
+    "cmux-tui-rd-notices-x86_64-unknown-linux-gnu.md",
+    "cmux-tui-rd-notices-aarch64-unknown-linux-gnu.md",
+    # The opt-in login prereader, carried only when the commit manifest attests it.
+    "cmux-tui-launch-preread-aarch64-apple-darwin",
+    "cmux-tui-launch-preread-x86_64-apple-darwin",
 )
 
 
@@ -324,7 +332,7 @@ def _uploaded(tmp_path: Path) -> dict[str, str]:
     return {item["key"].rsplit("/", 1)[-1]: item["text"] for item in uploads}
 
 
-def test_list_acpmux_companions_names_the_four_unix_targets() -> None:
+def test_list_acpmux_companions_names_acpmux_rd_and_login_preread() -> None:
     assert publisher.ACPMUX_NAMES == ACPMUX_TREE_NAMES
     result = subprocess.run([sys.executable, str(SCRIPT), "--list-acpmux-companions"],
                             text=True, capture_output=True, check=True)
@@ -385,7 +393,7 @@ def test_a_tree_published_before_acpmux_keeps_its_completion_bytes(tmp_path: Pat
     by_key = _uploaded(again)
     assert by_key["completion.json"] == earlier
     assert not set(ACPMUX_TREE_NAMES) & set(digests)
-    assert not any(name.startswith("cmux-tui-acpmux-") for name in by_key)
+    assert not any(name.startswith(("cmux-tui-acpmux-", "cmux-tui-launch-preread-")) for name in by_key)
 
 
 def test_a_tree_published_with_acpmux_republishes_the_same_completion(tmp_path: Path) -> None:
@@ -422,7 +430,8 @@ def test_uploads_run_together_but_source_is_first_and_completion_last(tmp_path: 
     assert keys[0] == "source.json"
     assert keys[-1] == "completion.json"
     completions = [i for i, name in enumerate(keys) if name.startswith("completion")]
-    others = [i for i, name in enumerate(keys) if not name.startswith("completion") and name != "source.json"]
+    others = [i for i, name in enumerate(keys)
+              if not name.startswith("completion") and name != "source.json" and not name.endswith(".zst")]
     assert len(others) == 2 * len(publisher.COMPANION_NAMES)
     assert max(others) < min(completions)
 
@@ -441,6 +450,136 @@ def test_a_failed_binary_upload_writes_no_completion(tmp_path: Path) -> None:
         raise AssertionError("a failed binary upload was not raised")
     keys = [json.loads(line)["key"] for line in (tmp_path / "uploads.jsonl").read_text().splitlines()]
     assert not [k for k in keys if k.rsplit("/", 1)[-1].startswith("completion")]
+
+
+def test_the_tree_carries_every_name_of_the_signed_linux_release_file() -> None:
+    # tree/<key>/release.json names every installer binary under tree/<key>/: with the companions and acpmux,
+    # the release names cover every name the release file can list (cmux-machine-channel.py).
+    spec = importlib.util.spec_from_file_location("cmux_machine_channel", ROOT / "scripts/ci/cmux-machine-channel.py")
+    channel = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(channel)
+    names = {f"{name}-{target}" for target in channel.LINUX_RELEASE_TARGETS for name in channel.LINUX_RELEASE_NAMES}
+    tree = set(publisher.COMPANION_NAMES + publisher.ACPMUX_NAMES + publisher.RELEASE_NAMES)
+    assert names <= tree, sorted(names - tree)
+    assert not set(publisher.RELEASE_NAMES) & set(publisher.COMPANION_NAMES + publisher.ACPMUX_NAMES)
+    result = subprocess.run([sys.executable, str(SCRIPT), "--list-release-companions"],
+                            text=True, capture_output=True, check=True)
+    assert tuple(result.stdout.split()) == publisher.RELEASE_NAMES
+
+
+def test_release_names_are_uploaded_but_listed_in_no_completion_file(tmp_path: Path) -> None:
+    assets, manifest, source, uploader = _acpmux_fixture(tmp_path)
+    data = json.loads(manifest.read_text())
+    attested = publisher.RELEASE_NAMES[:3]
+    for name in attested:
+        path = assets / name
+        path.write_bytes(f"release {name}".encode() * 5)
+        data["binaries"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    manifest.write_text(json.dumps(data))
+    kwargs = dict(key="b" * 40, source_commit="a" * 40, assets_dir=assets, uploader=uploader,
+                  endpoint_url="https://r2.example", bucket="cmux-binaries",
+                  manifest_file=manifest, source_file=source)
+    digests = publisher.publish_tree(**kwargs)
+    by_key = _uploaded(tmp_path)
+    for name in attested:
+        digest = data["binaries"][name]
+        assert digests[name] == digest
+        assert by_key[f"{name}.sha256"] == f"{digest}  {name}\n"
+    for name in publisher.RELEASE_NAMES[3:]:  # not attested: not published
+        assert name not in by_key
+    for completion in ("completion.json", "completion-linux.json"):
+        assert not set(json.loads(by_key[completion])["binaries"]) & set(publisher.RELEASE_NAMES)
+    # A release name with other bytes than the manifest attests fails the publication.
+    (assets / attested[0]).write_bytes(b"tampered")
+    (tmp_path / "contents.jsonl").unlink()
+    try:
+        publisher.publish_tree(**kwargs)
+    except publisher.PublicationError as error:
+        assert attested[0] in str(error) and "does not match commit manifest" in str(error)
+    else:
+        raise AssertionError("a tampered release binary was accepted")
+
+
+def _fake_zstd(source: Path, destination: Path) -> bool:
+    destination.write_bytes(b"zst:" + source.read_bytes())
+    return True
+
+
+def _with_compressor(compressor, run):
+    saved = publisher._zstd_compress
+    publisher._zstd_compress = compressor
+    try:
+        return run()
+    finally:
+        publisher._zstd_compress = saved
+
+
+def test_linux_binaries_get_a_wire_only_zst_sibling_outside_every_completion(tmp_path: Path) -> None:
+    assets, manifest, source, uploader = _acpmux_fixture(tmp_path)
+    digests = _with_compressor(_fake_zstd, lambda: publisher.publish_tree(
+        key="b" * 40, source_commit="a" * 40, assets_dir=assets, uploader=uploader,
+        endpoint_url="https://r2.example", bucket="cmux-binaries", manifest_file=manifest, source_file=source))
+    lines = [json.loads(line) for line in (tmp_path / "contents.jsonl").read_text().splitlines()]
+    keys = [item["key"].rsplit("/", 1)[-1] for item in lines]
+    by_key = {key: item["text"] for key, item in zip(keys, lines)}
+    linux = [name for name in digests if "-linux-" in name and not name.endswith(".md")
+             and not name.startswith("cmux-tui-acpmux-")]
+    # acpmux's `.zst` is acpmux_update_files.py's (write-once): never written here.
+    assert any(name.startswith("cmux-tui-acpmux-") for name in digests)
+    assert not [name for name in publisher.ZSTD_WIRE_NAMES if name.startswith("cmux-tui-acpmux-")]
+    assert linux and set(linux) <= set(publisher.ZSTD_WIRE_NAMES)
+    assert sorted(k[:-4] for k in keys if k.endswith(".zst")) == sorted(linux)
+    for name in linux:
+        assert by_key[f"{name}.zst"] == "zst:" + (assets / name).read_text()
+    # Every attested object first, the siblings next, the completion files last.
+    zst = [i for i, key in enumerate(keys) if key.endswith(".zst")]
+    attested = [i for i, key in enumerate(keys) if key in digests or key.endswith(".sha256")]
+    completions = [i for i, key in enumerate(keys) if key.startswith("completion")]
+    assert max(attested) < min(zst) and max(zst) < min(completions)
+    for completion in ("completion.json", "completion-linux.json"):
+        assert not [n for n in json.loads(by_key[completion])["binaries"] if n.endswith(".zst")]
+    assert not [name for name in digests if name.endswith(".zst")]
+
+
+def test_a_failed_zst_upload_does_not_fail_the_publication(tmp_path: Path) -> None:
+    assets, manifest, source, uploader = _fixture(tmp_path)
+    uploader.write_text(uploader.read_text() + 'if value("--key").endswith(".zst"): sys.exit(9)\n')
+    _with_compressor(_fake_zstd, lambda: publisher.publish_tree(
+        key="b" * 40, source_commit="a" * 40, assets_dir=assets, uploader=uploader,
+        endpoint_url="https://r2.example", bucket="cmux-binaries", manifest_file=manifest, source_file=source))
+    keys = [json.loads(line)["key"].rsplit("/", 1)[-1]
+            for line in (tmp_path / "uploads.jsonl").read_text().splitlines()]
+    assert keys[-1] == "completion.json"
+
+
+def test_without_zstd_the_tree_publishes_without_siblings(tmp_path: Path) -> None:
+    import os
+    saved = os.environ.get("PATH")
+    os.environ["PATH"] = str(tmp_path / "empty")
+    try:
+        assert publisher._zstd_compress(Path(__file__), tmp_path / "x.zst") is False
+    finally:
+        if saved is None:
+            os.environ.pop("PATH", None)
+        else:
+            os.environ["PATH"] = saved
+    assert not (tmp_path / "x.zst").exists()
+
+
+def test_the_real_zstd_sibling_decodes_to_the_attested_bytes(tmp_path: Path) -> None:
+    import shutil
+    zstd = shutil.which("zstd")
+    if zstd is None:
+        print("skip: no zstd on PATH")
+        return
+    raw = tmp_path / "cmux-tui-x86_64-unknown-linux-musl"
+    raw.write_bytes(b"".join(bytes([i % 251]) * (i % 97 + 1) for i in range(20000)))
+    compressed = tmp_path / "raw.zst"
+    assert publisher._zstd_compress(raw, compressed)
+    assert compressed.stat().st_size < raw.stat().st_size
+    decoded = subprocess.run([zstd, "-d", "-c", f"--long={publisher.ZSTD_WIRE_WINDOW_LOG}", str(compressed)],
+                             check=True, capture_output=True).stdout
+    assert hashlib.sha256(decoded).digest() == hashlib.sha256(raw.read_bytes()).digest()
 
 
 def main() -> int:

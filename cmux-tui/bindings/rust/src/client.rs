@@ -637,6 +637,11 @@ pub struct CmuxStream {
 }
 
 impl CmuxStream {
+    /// The next event, however long the stream stays quiet: it ends only with an event, the stream's
+    /// [`StreamCloser`], or the daemon closing it, never at the client's request timeout. That timeout ended a
+    /// quiet stream's read every 10 s with a `Timeout` its reader ignored and read again: a wake every 10 s for
+    /// each idle subscriber (optchat-chief's daemon link, cmux20-bench 2026-12-02). [`Self::recv_timeout`] bounds
+    /// a read.
     pub fn recv(&mut self) -> Result<Event> {
         if self.finished || self.control.closed.load(Ordering::Acquire) {
             return Err(CmuxError::Closed);
@@ -644,12 +649,16 @@ impl CmuxStream {
         if let Some(value) = self.buffered.pop_front() {
             return Ok(self.finish_if_terminal(decode_event(value)));
         }
-        loop {
-            let value = self.connection.recv().map_err(|error| map_closed(error, &self.control))?;
-            if value.get("event").is_some() {
-                return Ok(self.finish_if_terminal(decode_event(value)));
+        let control = Arc::clone(&self.control);
+        let value = self.connection.without_read_timeout(|connection| {
+            loop {
+                let value = connection.recv().map_err(|error| map_closed(error, &control))?;
+                if value.get("event").is_some() {
+                    return Ok(value);
+                }
             }
-        }
+        })?;
+        Ok(self.finish_if_terminal(decode_event(value)))
     }
 
     /// The next event frame exactly as the daemon sent it (`{event, ...}`),

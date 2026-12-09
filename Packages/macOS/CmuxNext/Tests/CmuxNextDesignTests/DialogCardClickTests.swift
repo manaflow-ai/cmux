@@ -6,7 +6,7 @@ import Testing
 /// A person's click on a dialog card's controls answers it (Aziz 2026-11-12: "Close IOS INTERNAL CI?" took no
 /// click on Close, Cancel or "Don't ask again"). The click goes the way AppKit sends it: the overlay panel's own
 /// dispatch (`NSWindow.sendEvent`), its hit test from the panel's content view down to the card's control.
-@MainActor @Suite(.closesItsWindows) struct DialogCardClickTests {
+@MainActor @Suite(.closesItsWindows, .inTreePagesOff) struct DialogCardClickTests {
     private static func window() -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 900, height: 600), styleMask: [.titled],
                               backing: .buffered, defer: false)

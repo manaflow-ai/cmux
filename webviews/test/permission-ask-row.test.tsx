@@ -1,13 +1,15 @@
-// A pending command asks in one quiet row (Leo 2026-10-14, "trash"). The chat showed the call as
-// "Ran B=1 bun run lint --help", then a card that repeated the command as its bold title, under a
-// lone unlock glyph, "1 request from this turn", "ACP requests only · Isolation unverified" and an
-// "Expand details (⌥⌘4)" button. Codex and Claude ask in one row: the tool's glyph, a verb and the
-// command once, the answers at its end while it waits, the rest a click away in plain words.
+// A pending command asks on one ask card (Unified C2, Lucas 2026-11-29; before it, one quiet row, Leo
+// 2026-10-14, "trash"). The chat showed the call as "Ran B=1 bun run lint --help", then a card that
+// repeated the command as its bold title, "1 request from this turn", "ACP requests only · Isolation
+// unverified" and an "Expand details (⌥⌘4)" button. The card says what the call does in its header, the
+// command once in its well, then Deny, Always Allow and Allow. The folder and what Always grants are
+// hover titles, not lines.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import type { PermissionClientState, PermissionGroup } from "../src/agent-session/acpmux/permissions/protocol";
 import { settleReact } from "./support/domTeardown";
+import { hoverTooltip } from "./support/hoverTooltip";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -140,7 +142,7 @@ const rows: AcpmuxRow[] = [
   },
 ];
 
-test("a pending command asks in one row: its verb and command once, then Allow, Always, Deny", async () => {
+test("a pending command asks on one card: its words in the header, the command once, then Deny, Always Allow, Allow", async () => {
   const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
   const { PermissionPanel } = await import("../src/agent-session/acpmux/permissions/Panel");
   const { groupAskedCalls, withoutAskedCalls } = await import("../src/agent-session/acpmux/permissions/askRows");
@@ -159,7 +161,6 @@ test("a pending command asks in one row: its verb and command once, then Allow, 
         />
         <PermissionPanel
           state={state}
-          working
           onRespond={(_group, _revision, decision) => responses.push(decision)}
           onRetry={() => {}}
           onRevoke={() => {}}
@@ -171,36 +172,32 @@ test("a pending command asks in one row: its verb and command once, then Allow, 
   const document = dom.window.document;
   const panel = document.querySelector<HTMLElement>(".acpmux-permission-panel")!;
   const seen = visibleText(document.getElementById("root")!).replace(/\s+/g, " ");
-  // The command once in the whole pane, with its verb; no internal words, no counts.
+  // The command once in the whole pane, in the card's well; the header says what the call does.
   expect(count(seen, command)).toBe(1);
-  expect(visibleText(panel)).toContain("Run");
+  expect(panel.querySelector(".acpmux-ask-well .acpmux-ask-code")?.textContent).toBe(command);
+  expect(panel.querySelector(".ui-surface-title")?.textContent).toContain("Run command");
   for (const jargon of ["ACP", "Isolation", "from this turn", "Expand details", "Tool permissions"])
     expect(seen).not.toContain(jargon);
-  // What Always grants stays in view while it can be chosen (cg-design-judge: hidden, 0-16).
-  expect(seen).toContain("Always also allows this chat's later requests");
-  // No tooltips: every control names itself.
-  expect([...panel.querySelectorAll("[title]")].map((node) => node.outerHTML)).toEqual([]);
-  // The answers, short, while it waits.
+  // No folder line and no scope line: the folder is the title's hover, what Always grants its button's.
+  expect(seen).not.toContain("Always covers the rest of this chat.");
+  expect(seen).not.toContain("/Users/you/src/cmux");
+  expect(await hoverTooltip(panel.querySelector(".acpmux-ask-title-text")!)).toBe("/Users/you/src/cmux");
   const answers = () =>
     [...panel.querySelectorAll<HTMLButtonElement>("button")]
       .filter((button) => !button.hasAttribute("aria-expanded"))
       .map((button) => readName(button)?.trim());
-  expect(answers()).toEqual(["Allow", "Always", "Deny"]);
+  // Deny at the leading edge, Always Allow and Allow at the trailing edge.
+  expect(answers()).toEqual(["Deny", "Always Allow", "Allow"]);
+  const always = panel.querySelector<HTMLButtonElement>('button[data-decision="allow_chat"]')!;
+  expect(always.getAttribute("title")).toBe("Always covers the rest of this chat.");
+  // The keyed group draws Esc on Deny and ⌘↩ on Allow; no letter keycaps.
+  expect(panel.querySelector('button[data-decision="deny"]')?.getAttribute("aria-keyshortcuts")).toContain("Escape");
+  expect(panel.querySelector('button[data-decision="allow_once"]')?.getAttribute("aria-keyshortcuts")).toContain(
+    "Meta+Enter",
+  );
+  for (const button of panel.querySelectorAll("button[data-decision]"))
+    expect(button.getAttribute("aria-keyshortcuts") ?? "").not.toMatch(/(^|\s)[yan](\s|$)/);
 
-  // The row opens by a click: the full command and the scope, in plain words.
-  const toggle = panel.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
-  expect(toggle.textContent).toContain(command);
-  expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  await act(async () => toggle.click());
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  const details = document.getElementById(toggle.getAttribute("aria-controls")!)!;
-  expect(details.textContent).toContain(`$ ${command}`);
-  expect(details.textContent).toContain("/Users/you/src/cmux");
-  expect(details.textContent).not.toMatch(/ACP|Isolation/);
-
-  const always = [...panel.querySelectorAll<HTMLButtonElement>("button")].find(
-    (button) => readName(button)?.trim() === "Always",
-  )!;
   await act(async () => always.click());
   expect(responses).toEqual(["allow_chat"]);
 
@@ -209,7 +206,6 @@ test("a pending command asks in one row: its verb and command once, then Allow, 
     root.render(
       <PermissionPanel
         state={permissions("resolved")}
-        working
         onRespond={() => {}}
         onRetry={() => {}}
         onRevoke={() => {}}
@@ -224,7 +220,53 @@ test("a pending command asks in one row: its verb and command once, then Allow, 
   await act(async () => root.unmount());
 });
 
-test("a grouped ACP subject command keeps its command and scope visible", async () => {
+// Leo 2026-11-23 ("i also dont know why you asked me this"): a subagent's ask read
+// "Run export ACPMUX_CALLER_SUBAGENT=gen…", acpmux's caller line, cut off in the code face. The card
+// says what the call does in the agent's words (acpmux's `summary`) and shows the command as the
+// agent wrote it (acpmux's `command`, the caller line dropped).
+test("a subagent's ask reads as what it does and shows its command without acpmux's line", async () => {
+  const { PermissionPanel } = await import("../src/agent-session/acpmux/permissions/Panel");
+  const bare = "cmux agent last desktop-helper";
+  const marked = `export ACPMUX_CALLER_SUBAGENT=general-purpose:a1b2\n${bare}`;
+  const summary = "Read the newest desktop-helper message";
+  const state = permissions("pending");
+  state.groups[0]!.items[0] = {
+    permissionId: "permission-1",
+    state: "pending",
+    summary,
+    command: bare,
+    request: {
+      toolCall: {
+        toolCallId: callId,
+        title: bare,
+        kind: "execute",
+        rawInput: { command: marked, description: summary, cwd: "/Users/you/src/cmux" },
+      },
+    },
+  };
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  await act(async () =>
+    root.render(
+      <PermissionPanel
+        state={state}
+        onRespond={() => {}}
+        onRetry={() => {}}
+        onRevoke={() => {}}
+        onRefresh={() => {}}
+      />,
+    ),
+  );
+  const panel = dom.window.document.querySelector<HTMLElement>(".acpmux-permission-panel")!;
+  const title = panel.querySelector(".ui-surface-title")!;
+  expect(title.textContent).toContain(summary);
+  expect(title.textContent).not.toContain("Run");
+  expect(title.querySelector(".acpmux-ask-title-code")).toBeNull();
+  expect(visibleText(panel)).not.toContain("ACPMUX_CALLER_SUBAGENT");
+  expect(panel.querySelector(".acpmux-ask-code")?.textContent).toBe(bare);
+  await act(async () => root.unmount());
+});
+
+test("a grouped ACP subject command shows its command, its folder as the title's hover", async () => {
   const { PermissionPanel } = await import("../src/agent-session/acpmux/permissions/Panel");
   const state = permissions("pending");
   state.groups[0]!.items[0]!.request = {
@@ -236,7 +278,6 @@ test("a grouped ACP subject command keeps its command and scope visible", async 
     root.render(
       <PermissionPanel
         state={state}
-        working
         onRespond={() => {}}
         onRetry={() => {}}
         onRevoke={() => {}}
@@ -245,8 +286,9 @@ test("a grouped ACP subject command keeps its command and scope visible", async 
     ),
   );
   const panel = document.querySelector<HTMLElement>(".acpmux-permission-panel")!;
-  expect(visibleText(panel)).toContain("bun test");
-  expect(visibleText(panel)).toContain("In /workspace/project");
+  expect(panel.querySelector(".acpmux-ask-code")?.textContent).toBe("bun test");
+  expect(visibleText(panel)).not.toContain("In /workspace/project");
+  expect(await hoverTooltip(panel.querySelector(".acpmux-ask-title-text")!)).toBe("/workspace/project");
   await act(async () => root.unmount());
 });
 
@@ -262,7 +304,6 @@ test("a minimal ACP tool subject uses the request title in the grouped row", asy
     root.render(
       <PermissionPanel
         state={state}
-        working
         onRespond={() => {}}
         onRetry={() => {}}
         onRevoke={() => {}}
@@ -288,7 +329,6 @@ test("an ask whose allows the daemon refuses offers only Deny and says where to 
     root.render(
       <PermissionPanel
         state={state}
-        working
         onRespond={(_group, _revision, decision) => responses.push(decision)}
         onRetry={() => {}}
         onRevoke={() => {}}
@@ -302,8 +342,8 @@ test("an ask whose allows the daemon refuses offers only Deny and says where to 
   );
   expect(buttons.map((button) => readName(button)?.trim())).toEqual(["Deny"]);
   const seen = visibleText(panel).replace(/\s+/g, " ");
-  expect(seen).toContain("Only the cmux app can approve this. Approve it in cmux on the Mac that runs this chat.");
-  expect(seen).not.toContain("Always also allows");
+  expect(seen).toContain("Approve this on the Mac that runs this chat.");
+  expect(seen).not.toContain("Always covers");
   // The allow shortcuts do nothing; Deny's still answers.
   await act(async () => {
     dom.window.dispatchEvent(new dom.window.Event("cmux-acpmux-permissionAllowOnce"));
@@ -316,7 +356,7 @@ test("an ask whose allows the daemon refuses offers only Deny and says where to 
 });
 
 for (const envelope of ["toolCall", "subjectTool", "subjectCommand"] as const) {
-  test(`a grouped argv ${envelope} opens as a shell command with argument boundaries intact`, async () => {
+  test(`a grouped argv ${envelope} shows as a shell command with argument boundaries intact`, async () => {
     const { PermissionPanel } = await import("../src/agent-session/acpmux/permissions/Panel");
     const state = permissions("pending");
     const rawInput = {
@@ -336,7 +376,6 @@ for (const envelope of ["toolCall", "subjectTool", "subjectCommand"] as const) {
         root.render(
           <PermissionPanel
             state={state}
-            working
             onRespond={() => {}}
             onRetry={() => {}}
             onRevoke={() => {}}
@@ -345,14 +384,8 @@ for (const envelope of ["toolCall", "subjectTool", "subjectCommand"] as const) {
         ),
       );
       const panel = document.querySelector<HTMLElement>(".acpmux-permission-panel")!;
-      const toggle = panel.querySelector<HTMLButtonElement>(".acpmux-ask-toggle")!;
-      await act(async () => toggle.click());
-      const command = panel.querySelector(".cv-shell__command");
-      expect(command).not.toBeNull();
       const expected = String.raw`printf %s 'two words' 'it'\''s literal' '' '$HOME'`;
-      expect(command?.textContent).toBe(`$ ${expected}`);
-      expect(panel.querySelector(".acpmux-ask-subject")?.textContent).toBe(expected);
-      expect(panel.querySelector(".acpmux-ask-input")).toBeNull();
+      expect(panel.querySelector(".acpmux-ask-well .acpmux-ask-code")?.textContent).toBe(expected);
     } finally {
       await act(async () => root.unmount());
     }
