@@ -62,7 +62,7 @@ enum TerminalTabContent {
         let targetFrame = paneTargetTerminalContentSize(pane, addingTab: false).map { NSRect(origin: .zero, size: $0) }
         let entry = BenchSpans.measure("terminal.surface") {
             services.cache.terminal(for: tab, daemon: daemon, targetSize: pane.existingTerminalSize,
-                                    initialFrame: targetFrame, initialScale: pane.view.targetBackingScale)
+                                    initialFrame: targetFrame, initialScale: pane.view.targetBackingScale, onScreen: pane.isVisible)
         }
         services.themes.catchUp(entry, fresh: true)
         TabRestart.offer(on: entry, tab: tab, daemon: daemon, registry: services.registry)

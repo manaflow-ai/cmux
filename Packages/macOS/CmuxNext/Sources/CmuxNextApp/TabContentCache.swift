@@ -146,7 +146,7 @@ final class TabContentCache {
     /// The surface for a daemon terminal tab, created (attached) on demand
     /// over `daemon`'s socket (the local daemon, or a Cloud machine's link).
     func terminal(for tab: TabModel, daemon: DaemonService, targetSize: CellSize? = nil,
-                  initialFrame: NSRect? = nil, initialScale: CGFloat? = nil) -> TerminalEntry {
+                  initialFrame: NSRect? = nil, initialScale: CGFloat? = nil, onScreen: Bool = false) -> TerminalEntry {
         let validity = daemon.terminalViewValidity(of: tab)
         // A provisional split's view stays: its own tab's confirm attaches it (`awaitConfirm`).
         if let entry = terminals[tab.id], entry.validity == validity || entry.gate != nil {
@@ -165,12 +165,14 @@ final class TabContentCache {
         // Paused (and not claiming geometry) until a visible pane presents it; a visible pane that waited for its surface attached it ahead (``attachAhead(_:daemon:)``).
         let render = ledger.isRendering(tab.id)
         let gate = ProvisionalTab.isProvisional(surface: tab.surface) ? TerminalTargetGate() : nil
-        let io = gate == nil ? attachAhead.take(tab.id, validity: validity).map { io in io.setVisible(render); return io } ?? newIO(for: tab, daemon: daemon, visible: render, gate: nil, targetSize: targetSize) : newIO(for: tab, daemon: daemon, visible: render, gate: gate, targetSize: targetSize)
+        let wakes = onScreen && targetSize != nil && tab.dead && daemon.restartsKeptTab(tab) // a kept tab in restart, made by a pane on screen (a parked tab's first show): its attach, which the daemon answers with the new shell, opens with the pane's grid as a claim, as an attach ahead does
+        let io = gate == nil ? attachAhead.take(tab.id, validity: validity).map { io in io.setVisible(render); return io } ?? newIO(for: tab, daemon: daemon, visible: render || wakes, gate: nil, targetSize: targetSize) : newIO(for: tab, daemon: daemon, visible: render, gate: gate, targetSize: targetSize)
+        if wakes { io.setVisible(render) }
         io.carry(heldInput)
         let session = makeSession(io: io, tab: tab, daemon: daemon, initialFrame: initialFrame, initialScale: initialScale)
         session.showsTerminal(identity, carrying: carried)
         let entry = TerminalEntry(validity: validity, session: session, io: io,
-                                  store: daemon.store, surface: tab.surface, gate: gate)
+                                  store: daemon.store, surface: tab.surface, gate: gate, restarts: { [weak daemon] in daemon?.restartsKeptTab($0) ?? false })
         terminals[tab.id] = entry
         // The delegate builds a machine-aware link filter. Install it only
         // after this session can be resolved back to its owning tab.

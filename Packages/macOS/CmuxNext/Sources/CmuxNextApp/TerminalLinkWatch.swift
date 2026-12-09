@@ -12,7 +12,7 @@ extension TerminalCursorDefault {
 }
 
 /// Tells one terminal view about daemon facts its stream cannot: the
-/// terminal's process ended (tab `dead`), its shell's host link is down
+/// terminal's process ended (tab `dead`, unless it is a kept tab in restart: ``TerminalViewLife``), its shell's host link is down
 /// (tab `terminal_state`, a labeled stall), or the terminal or the daemon connection came
 /// back (a new `connectionEpoch`, even one missed between hops), which re-attaches a disconnected view. Tells the
 /// store the folder the shell reported to the view (OSC 7). Observation
@@ -25,7 +25,9 @@ final class TerminalLinkWatch {
     private weak var session: TerminalSession?
     private let surface: SurfaceID
     private var epoch: Int
-    private var dead: Bool
+    /// What the view was told of its tab's life. `restarts`: the tab is a kept tab in restart, which is not ended to its view.
+    private var life = TerminalViewLife()
+    let restarts: @MainActor (TabModel) -> Bool
     private var stall: TerminalShellStall?
     /// The shell's folder last told to the store; only a new one is sent, so
     /// a reconnect never repeats an old view's folder onto a reused surface.
@@ -37,15 +39,16 @@ final class TerminalLinkWatch {
     // action runs; a main-actor deinit's hop traps there (cx-t7hu).
     nonisolated deinit {}
 
-    init(store: DaemonStore, surface: SurfaceID, io: DaemonTerminalIO, session: TerminalSession) {
+    init(store: DaemonStore, surface: SurfaceID, io: DaemonTerminalIO, session: TerminalSession,
+         restarts: @escaping @MainActor (TabModel) -> Bool = { _ in false }) {
         self.store = store
         self.surface = surface
         self.io = io
         self.session = session
+        self.restarts = restarts
         model = session.model
         epoch = store.connectionEpoch
-        dead = store.tab(surface: surface)?.dead ?? false
-        if dead { io.processExited() }
+        if let tab = store.tab(surface: surface), life.take(dead: tab.dead, restarts: restarts(tab)) == .ended { io.processExited() }
         stall = Self.shellStall(store.tab(surface: surface))
         session.shellStall = stall
         forwardHostLoss()
@@ -57,10 +60,10 @@ final class TerminalLinkWatch {
 
     private func arm() {
         guard !stopped, let store else { return }
-        let surface = surface
+        let surface = surface, restarts = restarts
         registration = CancellableTracking.track {
             _ = store.connectionState
-            _ = store.tab(surface: surface)?.dead
+            _ = store.tab(surface: surface).map { ($0.dead, restarts($0)) }
             _ = store.tab(surface: surface)?.end
             _ = store.tab(surface: surface)?.terminalState
             _ = model?.workingDirectory
@@ -72,23 +75,23 @@ final class TerminalLinkWatch {
 
     private func changed() {
         guard !stopped, let store, let io else { return }
+        let tab = store.tab(surface: surface)
         let nowEpoch = store.connectionEpoch
-        let nowDead = store.tab(surface: surface)?.dead ?? dead
-        let nowStall = Self.shellStall(store.tab(surface: surface))
-        if nowDead, !dead {
-            io.processExited()
-        } else if dead, !nowDead {
-            // The daemon reported the terminal dead and now running (R41): a
-            // dead report can be transient, so the view must leave "exited".
-            io.processRevived()
-        } else if Self.isConnected(store.connectionState), nowEpoch != epoch {
-            io.reconnect()
-        } else if stall != nil, nowStall == nil {
-            // The shell is reachable again: a view whose attach failed meanwhile re-attaches.
-            io.reconnect()
+        let nowStall = Self.shellStall(tab)
+        // A tab the store no longer holds changes nothing for its view.
+        switch tab.map({ life.take(dead: $0.dead, restarts: restarts($0)) }) ?? .same {
+        case .ended: io.processExited()
+        // The daemon reported the terminal dead and now running (R41): a
+        // dead report can be transient, so the view must leave "exited".
+        case .revived: io.processRevived()
+        case .started: io.reconnect() // its restart landed: an attach the daemon refused meanwhile opens again at once
+        case .waits: break // in restart: the daemon's answer to its attach, or the tree's change, brings it on
+        case .same where store.isConnected && nowEpoch != epoch: io.reconnect()
+        // The shell is reachable again: a view whose attach failed meanwhile re-attaches.
+        case .same where stall != nil && nowStall == nil: io.reconnect()
+        case .same: break
         }
         epoch = nowEpoch
-        dead = nowDead
         stall = nowStall
         session?.shellStall = nowStall
         forwardHostLoss()
@@ -109,10 +112,10 @@ final class TerminalLinkWatch {
         }
     }
 
-    /// The banner names a lost host only while the tab is dead with a `host_lost` end.
+    /// The banner names a lost host only while the tab is ended to its view (``TerminalViewLife``) with a `host_lost` end.
     private func forwardHostLoss() {
         let tab = store?.tab(surface: surface)
-        let loss = (tab?.dead ?? false) ? Self.hostLoss(tab?.end) : nil
+        let loss = life.ended ? Self.hostLoss(tab?.end) : nil
         guard let session else { return }
         TerminalLaunchErrorMessage.applyHostLoss(loss, cause: loss == nil ? nil : tab?.end?.cause.map(Self.hostLossCause),
                                                  detail: loss == nil ? nil : tab?.end?.detail, to: session)
@@ -142,10 +145,5 @@ final class TerminalLinkWatch {
         guard let reported = model?.workingDirectory, reported != directory else { return }
         directory = reported
         store?.noteTerminalDirectory(reported, surface: surface)
-    }
-
-    private static func isConnected(_ state: DaemonConnectionState) -> Bool {
-        if case .connected = state { return true }
-        return false
     }
 }

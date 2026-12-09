@@ -74,15 +74,15 @@ extension DaemonService {
     /// Whether `tab` is a kept tab this launch restarts: it draws as the terminal it becomes (the
     /// app shows its own intent at once), not as a dead tab and then a tab with no directory until
     /// its new shell runs. The daemon reports the record while the tab is dead or restarting and
-    /// drops it once the new shell is in the tab. A kept tab whose restart failed, or on a daemon
-    /// that does not restart kept tabs, draws as dead. Observation-tracked (`keptTabRestarts`,
-    /// the tab's own fields).
+    /// drops it once the new shell is in the tab. A kept tab whose restart failed or was refused, or on a daemon
+    /// that does not restart kept tabs, draws as dead. A terminal view asks the same (`TerminalViewLife`): a tab in
+    /// restart is not ended to its view. Observation-tracked (`keptTabRestarts`, `parkedWakesRefused`, the tab's own fields).
     public func restartsKeptTab(_ tab: TabModel) -> Bool {
         guard let relaunch = tab.relaunch else { return false }
         // The daemon took the restart, then the new shell's launch failed: the tab is dead again.
         if tab.dead, tab.end?.reason == .restartFailed { return false }
         // A parked tab starts when its workspace is shown (`wakeParkedTabs`).
-        if relaunch.startsOnShow() { return supports(DaemonCapability.tabRestartKeptLayout.rawValue) }
+        if relaunch.startsOnShow() { return supports(DaemonCapability.tabRestartKeptLayout.rawValue) && !parkedWakesRefused.contains(tab.surface) }
         switch keptTabRestarts {
         case .none: return false
         case .expected: return true

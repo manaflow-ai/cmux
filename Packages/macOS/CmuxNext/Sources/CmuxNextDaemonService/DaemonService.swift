@@ -87,6 +87,8 @@ public final class DaemonService {
     @ObservationIgnored var keptLayoutRelaunch: Task<Void, Never>?
     /// Parked tabs whose `restart-tab` is in flight (`wakeParkedTabs`).
     @ObservationIgnored var wakingParkedTabs: Set<SurfaceID> = []
+    /// Parked tabs whose `restart-tab` the daemon refused (`wakeParkedTabs`): they draw dead, with their Restart button (`restartsKeptTab`).
+    var parkedWakesRefused: Set<SurfaceID> = []
     /// Which kept tabs this launch restarts (`restartsKeptTab`), observed by the tab cells.
     public internal(set) var keptTabRestarts: KeptTabRestarts = .none
     /// The connection Quit's end choice runs on, kept after
@@ -586,6 +588,7 @@ public final class DaemonService {
         lastStartupError = nil
         startup = .connected
         pushTerminalDefaultColors()
+        if !parkedWakesRefused.isEmpty { parkedWakesRefused = [] } // another connection's surfaces
         relaunchKeptLayoutIfNeeded(connection)
     }
 
