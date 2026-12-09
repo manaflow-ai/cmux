@@ -802,6 +802,9 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      - name: Drop a reused workspace's repository
+        if: runner.environment == 'self-hosted'
+        run: *drop-post-merge-workspace
       # The checkout takes the tip only, and the next step fetches this ref's history and nothing else: fetching
       # every branch (32,106 of them on 2026-11-22) hung or lost the runner in plan jobs 137288423007,
       # 137313024795, 137322557043 and judge job 137302455752. Each step is bounded and tried once more.
