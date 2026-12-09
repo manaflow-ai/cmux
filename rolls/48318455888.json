@@ -10,5 +10,39 @@
     "superseded": false
   },
   "rolled_back": false,
-  "rollback": null
+  "rollback": null,
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48318455888",
+  "recorded_at": "2026-12-09T14:33:58Z",
+  "reason": "cmux-tui 4b33be5dc535 changes the image's cmux-tui (pinned fa19f8f2b606)",
+  "dry_run": false,
+  "cmux_tui": "4b33be5dc5358cd8ab3e80ae69cd43e76b5905a7",
+  "fixes": [
+    {
+      "sha": "e80e6bb8d24e95a2f8166b7033ed487f89ef5236",
+      "mergedAt": "2026-12-09T13:27:50Z",
+      "subject": "cmux-tui: acpmux-core and acpmux-book release at opt-level 3 (#78123)"
+    },
+    {
+      "sha": "aa07541a71bc5ffca8655fc219262a41a1a1b111",
+      "mergedAt": "2026-12-09T13:22:36Z",
+      "subject": "ci: preload cargo-zigbuild sources from Source CAS (#78514)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-09T14:33:58Z",
+    "snapshot_id": "sh-a2149e5047f04a679f877ea1b2f131c9",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48318455888): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "aa9bb20da712fb5a4dff2f9951e903626f071880",
+    "image": "cloud-native-auto-4b33be5d-48318455888-1",
+    "revision": "ci-48318455888-1",
+    "at": "2026-12-09T14:33:58Z"
+  }
 }
