@@ -17,7 +17,8 @@ import Testing
 @MainActor @Suite(.closesItsWindows) struct FullScreenTitlebarRevealTests {
     /// A window 800 x 600 at (100, 100) and a strip 32 pt tall under a menu bar that covers `menuBar` points of the
     /// window: the container fills the strip's window, with three 14 pt buttons 9 pt in and 20 pt apart, centered, as
-    /// macOS tiles them. The container's `y` in its window is the slide: 0 is out, 32 is away (clipped off).
+    /// macOS tiles them. The container's `y` in its window is the slide: 0 is out, 32 is away: wholly above its window,
+    /// which shows nothing outside itself. No view above the container clips it, so only the window's frame says so.
     @MainActor final class Rig {
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 800, height: 600), styleMask: [.borderless],
                               backing: .buffered, defer: true)

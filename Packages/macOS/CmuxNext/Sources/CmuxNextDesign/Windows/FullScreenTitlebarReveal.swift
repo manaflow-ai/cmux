@@ -232,13 +232,15 @@ public final class FullScreenTitlebarReveal {
         return views
     }
 
-    /// ``plan(window:strip:shows:buttons:)`` from the strip's views as they are now.
+    /// ``plan(window:strip:shows:buttons:)`` from the strip's views as they are now. What shows of the container is
+    /// what its superviews leave of it and its own window holds: a view draws nothing outside its window, whether or
+    /// not a view above it clips.
     private static func plan(of strip: Strip, over window: NSWindow) -> Plan? {
         let container = strip.container
         guard container.window === strip.window else { return nil }
         let buttons = strip.buttons.filter { $0.window === strip.window }.map { onScreen($0.bounds, of: $0, in: strip.window) }
-        return plan(window: window.frame, strip: onScreen(container.bounds, of: container, in: strip.window),
-                    shows: onScreen(container.visibleRect, of: container, in: strip.window), buttons: buttons)
+        let shows = onScreen(container.visibleRect, of: container, in: strip.window).intersection(strip.window.frame)
+        return plan(window: window.frame, strip: onScreen(container.bounds, of: container, in: strip.window), shows: shows, buttons: buttons)
     }
 
     private static func onScreen(_ rect: CGRect, of view: NSView, in window: NSWindow) -> CGRect {
