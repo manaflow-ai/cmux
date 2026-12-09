@@ -1758,8 +1758,22 @@ def window_title(slot: str) -> str:
     return f"cmux warm {slot}"
 
 
+def capture_refusal() -> str | None:
+    """scripts/measure/unattended_capture.py's verdict: on an unattended Mac without the MDM screen-capture bypass,
+    a Computer Use capture leaves macOS's acknowledgement up with nobody to answer it."""
+    import importlib.util
+    gate = Path(__file__).resolve().parents[1] / "measure/unattended_capture.py"
+    spec = importlib.util.spec_from_file_location("unattended_capture", gate)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.capture_refusal()
+
+
 def shot(p, slot: str, out_png: str) -> dict:
     t = time.monotonic()
+    refused = capture_refusal()
+    if refused:
+        return {"ok": False, "path": out_png, "seconds": 0.0, "detail": refused, "skipped": True}
     res = side(p, "cli", side_name(slot), "--", "computer-use", "screenshot", "--out", out_png, "--window",
                window_title(slot), check=False, timeout=90)
     ok = res.returncode == 0 and Path(out_png).is_file() and Path(out_png).stat().st_size > 0

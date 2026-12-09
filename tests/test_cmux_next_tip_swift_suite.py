@@ -15,7 +15,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -66,6 +65,18 @@ class TipSwiftSuite(unittest.TestCase):
         condition = re.search(r"^    if: (.*)$", job("swift-test"), re.MULTILINE).group(1)
         self.assertNotIn("tip_swift_suite", condition)
         self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'", condition)
+
+    def test_dedicated_swift_steps_name_existing_suites(self):
+        # Literal swift test filters and swift test list ID patterns point to
+        # suites in the package. Deleting a suite must retire its CI step too.
+        filters = re.findall(r"--filter ([A-Za-z_]\w*Tests)(?=\s|$)|\\\.([A-Za-z_]\w*Tests)/", job("swift-test"))
+        sources = subprocess.check_output(
+            ["git", "ls-files", "-z", "--", "Packages/macOS/CmuxNext/Tests"], cwd=ROOT, text=True,
+        ).split("\0")
+        suites = {Path(path).stem for path in sources if path.endswith(".swift")}
+        scheduled = {direct or listed for direct, listed in filters}
+        self.assertIn("CommitBoundaryAppKitTests", scheduled)
+        self.assertEqual(sorted(scheduled - suites), [], "retire the CI steps for removed Swift suites")
 
     def test_swift_tip_dispatches_serialize_by_head_without_cancelling_the_active_run(self):
         concurrency = yaml.safe_load(WORKFLOW)["concurrency"]
@@ -321,12 +332,14 @@ class FleetSwiftTestReceipt(unittest.TestCase):
             with self.subTest(broad_exit=broad_exit):
                 status, output, rows = run_fleet_swift_tests(build_exit=0, broad_exit=broad_exit)
                 self.assertEqual((status, output), (int(broad_exit != 0), f"verdict={verdict}"))
-                self.assertEqual(rows[4:], [
+                self.assertEqual(rows[4:9], [
                     ("Build package and tests", "0"),
                     ("Compile string catalogs into the resource bundles", "0"),
                     ("Find the main-thread-heavy suites", "0"),
                     (broad, str(broad_exit)),
                     ("Run package test shards the broad pass spilled", "0"),
+                ])
+                self.assertEqual(rows[-5:], [
                     ("Run the commit-boundary audit in its own process", "0"),
                     ("Run main-thread-heavy suites in their own process", "0"),
                     ("Run control package tests and callback regressions", "0"),
