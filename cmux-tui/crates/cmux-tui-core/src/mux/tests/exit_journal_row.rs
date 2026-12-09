@@ -19,6 +19,10 @@
 //! close costs: the rows of the closed workspace, the workspace that gets the focus, and one
 //! workspace value for each workspace after the closed one. Counted the same way, for the last
 //! workspace, for the workspace that has the focus, and for one with one workspace after it.
+//!
+//! A Close Tab on a workspace's only tab (`close-surface`, a `tab.close`) closes that workspace
+//! in the same commit and kept the full projection too. It takes the same walk now, and is
+//! counted the same way here, on its `tab.close` record.
 
 use super::workspace_close_cost::session;
 use super::*;
@@ -85,10 +89,10 @@ fn exit_record(mux: &Arc<Mux>, number: usize) -> (Exit, Vec<Value>) {
     (Exit { changes: changes.len(), full_projections, workspaces_projected }, changes.clone())
 }
 
-/// What an exit that closed its workspace journaled and walked.
+/// What an exit, or a Close Tab, that closed its workspace journaled and walked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ClosingExit {
-    /// The changes of its `terminal.exited` record.
+    /// The changes of its `terminal.exited` (or `tab.close`) record.
     changes: usize,
     /// The workspace values among them: a workspace that the record states again.
     workspace_upserts: usize,
@@ -118,18 +122,58 @@ fn end_only_terminal(mux: &Arc<Mux>, position: usize) -> ClosingExit {
         live - 1,
         "the exit of a workspace's only terminal did not close that workspace"
     );
-    let workspaces = |kind: &str| {
-        changes
-            .iter()
-            .filter(|change| change["kind"] == kind && change["resource"] == "workspace")
-            .map(|change| change["id"].as_str().unwrap_or_default().to_string())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(workspaces("delete"), [closed], "the record deletes the closed workspace only");
+    let deleted = workspaces_of(&changes, "delete");
+    assert_eq!(deleted, [closed], "the record deletes the closed workspace only");
     ClosingExit {
         changes: exit.changes,
-        workspace_upserts: workspaces("upsert").len(),
+        workspace_upserts: workspaces_of(&changes, "upsert").len(),
         full_projections: exit.full_projections,
+        full_reads,
+        workspace_rows,
+    }
+}
+
+/// The ids of the workspaces that `changes` states with `kind` (`upsert` or `delete`).
+fn workspaces_of(changes: &[Value], kind: &str) -> Vec<String> {
+    changes
+        .iter()
+        .filter(|change| change["kind"] == kind && change["resource"] == "workspace")
+        .map(|change| change["id"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// Closes the only tab of the workspace at `position` of the list as the app's Close Tab does
+/// (`close-surface`, a `tab.close`), which closes that workspace. Its terminal runs on.
+fn close_only_tab(mux: &Arc<Mux>, position: usize) -> ClosingExit {
+    let (live, closed, tab) = mux.with_state(|state| {
+        let workspace = &state.workspaces[position];
+        let pane = workspace.screens[0].active_pane;
+        (state.workspaces.len(), workspace.public_id.to_string(), state.panes[&pane].tabs[0])
+    });
+    let head = mux.session_journal_head().unwrap();
+    let full_projections = Mux::full_projections_for_test();
+    let full_reads = WorkspaceRegistry::full_topology_reads_for_test();
+    let workspace_rows = walk_counts_for_test().workspace_rows;
+    assert!(mux.close_surface(tab).unwrap(), "the tab is closed");
+    let full_projections = Mux::full_projections_for_test() - full_projections;
+    let full_reads = WorkspaceRegistry::full_topology_reads_for_test() - full_reads;
+    let workspace_rows = walk_counts_for_test().workspace_rows - workspace_rows;
+    assert_eq!(
+        mux.with_state(|state| state.workspaces.len()),
+        live - 1,
+        "the close of a workspace's only tab did not close that workspace"
+    );
+    let records = mux.session_journal_after(head, 64).unwrap().records;
+    let closes = records.iter().filter(|record| record.kind == "tab.close").collect::<Vec<_>>();
+    let kinds = records.iter().map(|record| record.kind.as_str()).collect::<Vec<_>>();
+    assert_eq!(closes.len(), 1, "one tab.close record: {kinds:?}");
+    let changes = closes[0].payload["changes"].as_array().unwrap();
+    let deleted = workspaces_of(changes, "delete");
+    assert_eq!(deleted, [closed], "the record deletes the closed workspace only");
+    ClosingExit {
+        changes: changes.len(),
+        workspace_upserts: workspaces_of(changes, "upsert").len(),
+        full_projections,
         full_reads,
         workspace_rows,
     }
@@ -140,14 +184,23 @@ fn end_only_terminal(mux: &Arc<Mux>, position: usize) -> ClosingExit {
 /// a person looks at; the focus goes to the last workspace), and a workspace with one workspace
 /// after it.
 fn closing_exits(workspaces: usize) -> [ClosingExit; 3] {
+    closing_changes(workspaces, end_only_terminal)
+}
+
+/// [`closing_exits`] for `close`, which closes the workspace at a position of the list: an
+/// exit of its only terminal, or a Close Tab on its only tab.
+fn closing_changes(
+    workspaces: usize,
+    close: fn(&Arc<Mux>, usize) -> ClosingExit,
+) -> [ClosingExit; 3] {
     let mux = session(workspaces);
     let last = |mux: &Arc<Mux>| mux.with_state(|state| state.workspaces.len()) - 1;
-    let plain = end_only_terminal(&mux, last(&mux));
+    let plain = close(&mux, last(&mux));
     let position = last(&mux);
     mux.select_workspace(Some(position), None);
     assert_eq!(mux.with_state(|state| state.active_workspace), position, "the focus moved");
-    let focused = end_only_terminal(&mux, position);
-    let shifted = end_only_terminal(&mux, last(&mux) - 1);
+    let focused = close(&mux, position);
+    let shifted = close(&mux, last(&mux) - 1);
     [plain, focused, shifted]
 }
 
@@ -220,5 +273,48 @@ fn an_exit_that_closes_its_workspace_costs_a_workspace_close_at_any_session_size
         (plain.workspace_rows, focused.workspace_rows, shifted.workspace_rows),
         (0, 1, 1),
         "an exit's walk stated workspaces that it did not change: {sizes:?}"
+    );
+}
+
+#[test]
+fn a_close_tab_that_closes_its_workspace_costs_a_workspace_close_at_any_session_size() {
+    let mut sizes = Vec::new();
+    for workspaces in [4, 40] {
+        // With the debug cross-check: the scoped projection of each close is the full one.
+        let checked = closing_changes(workspaces, close_only_tab);
+        // As a release daemon runs: only the close's own projection is counted.
+        let counted = without_crosscheck(|| closing_changes(workspaces, close_only_tab));
+        eprintln!("tab closes that close their workspace at {workspaces} workspaces: {counted:?}");
+        for (checked, counted) in checked.iter().zip(&counted) {
+            assert_eq!(
+                (checked.changes, checked.workspace_upserts),
+                (counted.changes, counted.workspace_upserts),
+                "a close's record differs with the cross-check at {workspaces} workspaces"
+            );
+        }
+        sizes.push((workspaces, counted));
+    }
+    let (small, large) = (sizes[0].1, sizes[1].1);
+    assert_eq!(small, large, "a close's record or its walk grew with the session: {sizes:?}");
+    for close in large {
+        assert_eq!(close.full_projections, 0, "a close took the full projection: {sizes:?}");
+        assert_eq!(close.full_reads, 0, "a close read the whole stored topology: {sizes:?}");
+        // The deletes of the tab, its pane, its screen and its workspace, the terminal that
+        // lost its view, and the values of the workspace that got the focus or moved one
+        // position.
+        assert!(close.changes <= 16, "a close's record is not its own: {sizes:?}");
+    }
+    let [plain, focused, shifted] = large;
+    // As for an exit: no other workspace changes with the last one; the focus changes one; a
+    // close before the last workspace changes the position of the one after it.
+    assert_eq!(
+        (plain.workspace_upserts, focused.workspace_upserts, shifted.workspace_upserts),
+        (0, 1, 1),
+        "a close's record states workspaces that it did not change: {sizes:?}"
+    );
+    assert_eq!(
+        (plain.workspace_rows, focused.workspace_rows, shifted.workspace_rows),
+        (0, 1, 1),
+        "a close's walk stated workspaces that it did not change: {sizes:?}"
     );
 }
