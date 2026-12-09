@@ -23,32 +23,32 @@ struct OpenCodeOMOLaunchArgumentsTests {
 
     @Test func openCode2GetsNoPortFlag() {
         // `opencode --port 4096` exits with help on OpenCode 2.
-        #expect(OpenCodeOMOLaunchArguments.arguments(
+        #expect(OpenCodeOMOLaunchArguments(
             userArguments: [], openCodePort: "4096", majorVersion: 2
-        ) == [])
-        #expect(OpenCodeOMOLaunchArguments.arguments(
+        ).resolvedArguments == [])
+        #expect(OpenCodeOMOLaunchArguments(
             userArguments: ["--continue"], openCodePort: "4096", majorVersion: 3
-        ) == ["--continue"])
+        ).resolvedArguments == ["--continue"])
     }
 
     @Test func openCode1StillStartsItsServerOnThePort() {
-        #expect(OpenCodeOMOLaunchArguments.arguments(
+        #expect(OpenCodeOMOLaunchArguments(
             userArguments: ["--continue"], openCodePort: "4096", majorVersion: 1
-        ) == ["--continue", "--port", "4096"])
+        ).resolvedArguments == ["--continue", "--port", "4096"])
     }
 
     @Test func anUnknownVersionKeepsTheOpenCode1Launch() {
-        #expect(OpenCodeOMOLaunchArguments.arguments(
+        #expect(OpenCodeOMOLaunchArguments(
             userArguments: [], openCodePort: "51234", majorVersion: nil
-        ) == ["--port", "51234"])
+        ).resolvedArguments == ["--port", "51234"])
     }
 
     @Test(arguments: [["--port", "5000"], ["--port=5000"]])
     func aUsersOwnPortIsPassedThroughUntouched(userArguments: [String]) {
         for major in [1, 2, nil] as [Int?] {
-            #expect(OpenCodeOMOLaunchArguments.arguments(
+            #expect(OpenCodeOMOLaunchArguments(
                 userArguments: userArguments, openCodePort: "4096", majorVersion: major
-            ) == userArguments)
+            ).resolvedArguments == userArguments)
         }
     }
 }

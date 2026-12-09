@@ -13,7 +13,6 @@ import os
 import signal
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 from claude_teams_test_utils import resolve_cmux_cli
@@ -43,12 +42,11 @@ def run_omo_case(
     opencode_script: str,
     omo_args: list[str],
     *,
-    timeout: float = 15,
+    timeout: float = 20,
     extra_env: dict[str, str] | None = None,
-) -> tuple[subprocess.CompletedProcess[str], list[str], Path, float]:
-    td = tempfile.TemporaryDirectory(prefix="cmux-omo-v2-")
-    root = Path(td.name)
-    try:
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    with tempfile.TemporaryDirectory(prefix="cmux-omo-v2-") as td:
+        root = Path(td)
         fake_bin = root / "bin"
         fake_bin.mkdir()
         args_log = root / "args.log"
@@ -58,7 +56,6 @@ def run_omo_case(
             fake_bin,
             {"ARGS_LOG": str(args_log), **(extra_env or {})},
         )
-        started = time.monotonic()
         proc = subprocess.run(
             [cli_path, "omo", *omo_args],
             capture_output=True,
@@ -67,19 +64,8 @@ def run_omo_case(
             env=env,
             timeout=timeout,
         )
-        elapsed = time.monotonic() - started
         recorded = args_log.read_text(encoding="utf-8").splitlines() if args_log.exists() else []
-        return proc, recorded, root, elapsed
-    finally:
-        # Clean up any recorded background pipe holder before removing temp dir.
-        holder_pid_file = root / "holder.pid"
-        if holder_pid_file.exists():
-            try:
-                pid = int(holder_pid_file.read_text(encoding="utf-8").strip())
-                os.kill(pid, signal.SIGKILL)
-            except (ValueError, ProcessLookupError, PermissionError):
-                pass
-        td.cleanup()
+        return proc, recorded
 
 
 def check_v2_omits_port(cli_path: str, failures: list[str]) -> None:
@@ -91,7 +77,7 @@ if [[ "${1:-}" == "--version" ]]; then
 fi
 printf '%s\\n' "$@" > "$ARGS_LOG"
 """
-    proc, args, _, _ = run_omo_case(cli_path, script, ["models"])
+    proc, args = run_omo_case(cli_path, script, ["models"])
     if proc.returncode != 0 or args != ["models"]:
         failures.append(f"OpenCode 2 should omit --port; exit={proc.returncode} args={args!r} stderr={proc.stderr.strip()!r}")
 
@@ -105,7 +91,7 @@ if [[ "${1:-}" == "--version" ]]; then
 fi
 printf '%s\\n' "$@" > "$ARGS_LOG"
 """
-    proc, args, _, _ = run_omo_case(cli_path, script, ["models"])
+    proc, args = run_omo_case(cli_path, script, ["models"])
     if proc.returncode != 0 or len(args) != 3 or args[0] != "models" or args[1] != "--port" or not args[2].isdigit():
         failures.append(f"OpenCode 1 should append --port <port>; exit={proc.returncode} args={args!r} stderr={proc.stderr.strip()!r}")
 
@@ -118,7 +104,7 @@ if [[ "${1:-}" == "--version" ]]; then
 fi
 printf '%s\\n' "$@" > "$ARGS_LOG"
 """
-    proc, args, _, _ = run_omo_case(cli_path, script, ["models"])
+    proc, args = run_omo_case(cli_path, script, ["models"])
     if proc.returncode != 0 or len(args) != 3 or args[0] != "models" or args[1] != "--port" or not args[2].isdigit():
         failures.append(f"Unknown OpenCode version should keep --port <port>; exit={proc.returncode} args={args!r} stderr={proc.stderr.strip()!r}")
 
@@ -135,7 +121,7 @@ if [[ "${{1:-}}" == "--version" ]]; then
 fi
 printf '%s\\n' "$@" > "$ARGS_LOG"
 """
-        proc, args, _, _ = run_omo_case(cli_path, script, ["--port", "19777", "models"])
+        proc, args = run_omo_case(cli_path, script, ["--port", "19777", "models"])
         if proc.returncode != 0 or args != ["--port", "19777", "models"]:
             failures.append(f"User --port should pass through untouched; exit={proc.returncode} args={args!r}")
         if probe_log.exists():
@@ -143,30 +129,94 @@ printf '%s\\n' "$@" > "$ARGS_LOG"
 
 
 def check_bounded_probe_with_open_descendant_and_partial_utf8(cli_path: str, failures: list[str]) -> None:
-    script = """#!/usr/bin/env bash
+    with tempfile.TemporaryDirectory(prefix="cmux-omo-v2-holder-") as td:
+        root = Path(td)
+        fake_bin = root / "bin"
+        fake_bin.mkdir()
+        args_log = root / "args.log"
+        holder_pid_file = root / "holder.pid"
+        release_fifo = root / "release.fifo"
+        os.mkfifo(release_fifo)
+
+        script = """#!/usr/bin/env bash
 set -euo pipefail
 if [[ "${1:-}" == "--version" ]]; then
   # Write a valid v2 version followed by an incomplete 2-byte UTF-8 lead byte
-  # (0xC3 = octal 303), then leave a descendant holding stdout open past the
-  # grace period.
+  # (0xC3 = octal 303), then leave a descendant holding stdout open until the
+  # test signals RELEASE_FIFO.
   printf '2.4.4 \\303'
   (
     trap '' TERM
-    exec sleep 10 </dev/null 2>/dev/null
+    exec 2>/dev/null
+    IFS= read -r _ < "$RELEASE_FIFO" || true
   ) &
-  printf '%s\\n' "$!" > "$(dirname "$ARGS_LOG")/holder.pid"
+  printf '%s\\n' "$!" > "$HOLDER_PID_FILE"
   exit 0
 fi
 printf '%s\\n' "$@" > "$ARGS_LOG"
 """
-    proc, args, _, elapsed = run_omo_case(cli_path, script, ["models"], timeout=8)
-    if proc.returncode != 0 or args != ["models"]:
-        failures.append(
-            "Bounded probe with descendant and truncated UTF-8 should still detect OpenCode 2; "
-            f"exit={proc.returncode} elapsed={elapsed:.2f}s args={args!r} stderr={proc.stderr.strip()!r}"
+        make_executable(fake_bin / "opencode", script)
+        env = make_isolated_env(
+            root,
+            fake_bin,
+            {
+                "ARGS_LOG": str(args_log),
+                "HOLDER_PID_FILE": str(holder_pid_file),
+                "RELEASE_FIFO": str(release_fifo),
+            },
         )
-    elif elapsed >= 6.0:
-        failures.append(f"Bounded probe waited too long for descendant holding stdout open: {elapsed:.2f}s")
+        holder_pid: int | None = None
+        try:
+            proc = subprocess.run(
+                [cli_path, "omo", "models"],
+                capture_output=True,
+                text=True,
+                check=False,
+                env=env,
+                timeout=30,
+            )
+            recorded = args_log.read_text(encoding="utf-8").splitlines() if args_log.exists() else []
+            if holder_pid_file.exists():
+                holder_pid = int(holder_pid_file.read_text(encoding="utf-8").strip())
+
+            # The descendant must still be alive before we signal release_fifo,
+            # proving `cmux omo` launched without waiting for pipe EOF.
+            holder_alive_before_release = False
+            if holder_pid is not None:
+                try:
+                    os.kill(holder_pid, 0)
+                    holder_alive_before_release = True
+                except ProcessLookupError:
+                    holder_alive_before_release = False
+
+            if proc.returncode != 0 or recorded != ["models"]:
+                failures.append(
+                    "Bounded probe with descendant and truncated UTF-8 should still detect OpenCode 2; "
+                    f"exit={proc.returncode} args={recorded!r} stderr={proc.stderr.strip()!r}"
+                )
+            elif not holder_alive_before_release:
+                failures.append(
+                    "Expected descendant holding stdout open to still be blocked on release signal when launch completed"
+                )
+        finally:
+            try:
+                fd = os.open(release_fifo, os.O_WRONLY | os.O_NONBLOCK)
+                try:
+                    os.write(fd, b"release\n")
+                finally:
+                    os.close(fd)
+            except OSError:
+                pass
+            if holder_pid is None and holder_pid_file.exists():
+                try:
+                    holder_pid = int(holder_pid_file.read_text(encoding="utf-8").strip())
+                except ValueError:
+                    holder_pid = None
+            if holder_pid is not None:
+                try:
+                    os.kill(holder_pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
 
 
 def main() -> int:

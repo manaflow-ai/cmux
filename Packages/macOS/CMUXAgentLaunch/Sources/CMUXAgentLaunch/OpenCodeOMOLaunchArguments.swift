@@ -7,9 +7,23 @@ import Foundation
 /// removed that flag: `opencode --port 4096` prints help and exits, and the TUI
 /// runs behind its own background server instead
 /// (https://github.com/manaflow-ai/cmux/issues/74559).
-public enum OpenCodeOMOLaunchArguments {
+public struct OpenCodeOMOLaunchArguments: Equatable, Sendable {
     /// The first major version that has no top-level `--port`.
     public static let firstMajorVersionWithoutPortFlag = 2
+
+    public let userArguments: [String]
+    public let openCodePort: String
+    public let majorVersion: Int?
+
+    public init(
+        userArguments: [String],
+        openCodePort: String,
+        majorVersion: Int?
+    ) {
+        self.userArguments = userArguments
+        self.openCodePort = openCodePort
+        self.majorVersion = majorVersion
+    }
 
     /// OpenCode's major version, read from `opencode --version` output such as
     /// `2.4.4` or `opencode 1.14.20`. Nil when the output names no version.
@@ -35,13 +49,9 @@ public enum OpenCodeOMOLaunchArguments {
     /// The user's arguments, plus `--port <openCodePort>` for OpenCode 1. An
     /// unknown version keeps the OpenCode 1 behavior, and a user's own `--port`
     /// is always passed through untouched.
-    public static func arguments(
-        userArguments: [String],
-        openCodePort: String,
-        majorVersion: Int?
-    ) -> [String] {
-        guard !requestsPort(userArguments) else { return userArguments }
-        if let majorVersion, majorVersion >= firstMajorVersionWithoutPortFlag {
+    public var resolvedArguments: [String] {
+        guard !Self.requestsPort(userArguments) else { return userArguments }
+        if let majorVersion, majorVersion >= Self.firstMajorVersionWithoutPortFlag {
             return userArguments
         }
         return userArguments + ["--port", openCodePort]

@@ -29619,11 +29619,11 @@ struct CMUXCLI {
         let majorVersion = OpenCodeOMOLaunchArguments.requestsPort(commandArgs)
             ? nil
             : omoOpenCodeMajorVersion(executablePath: launchPath)
-        let effectiveArgs = OpenCodeOMOLaunchArguments.arguments(
+        let effectiveArgs = OpenCodeOMOLaunchArguments(
             userArguments: commandArgs,
             openCodePort: openCodePort,
             majorVersion: majorVersion
-        )
+        ).resolvedArguments
         exportAgentLaunchCommandEnvironment(
             launcher: "omo",
             executablePath: executablePath,
