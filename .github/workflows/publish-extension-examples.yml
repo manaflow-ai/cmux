@@ -39,7 +39,7 @@ jobs:
   publish:
     name: publish extension examples
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next'
-    runs-on: cmux-linux
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
       contents: write

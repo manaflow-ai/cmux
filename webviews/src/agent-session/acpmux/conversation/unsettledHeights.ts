@@ -61,23 +61,28 @@ export function useUnsettledHeight(pending: boolean): void {
 /// parts of the rows that commit with `wanted` count themselves in that commit's layout effects,
 /// after this render read the store, so a value from the render would say settled too early. The
 /// hook renders again when the count or the ceiling changes, so the reader's effect runs again.
-export function useHeightsSettledFor(wanted: boolean): () => boolean {
-  // Settled once is settled for good (the pane reports its first paint once): from then on the count
-  // is not watched, so a part settling while the chat is read renders nothing here.
-  const [latched, setLatched] = useState(false);
+const UNLATCHED = Symbol("unlatched");
+
+export function useHeightsSettledFor(wanted: boolean, resetKey?: string): () => boolean {
+  // Settled once per `resetKey` (e.g. initial open or adopted session): from then on the count
+  // is not watched for that session, so a part settling while reading renders nothing here.
+  const key = resetKey ?? "";
+  const [latchedFor, setLatchedFor] = useState<string | typeof UNLATCHED>(UNLATCHED);
+  const latched = latchedFor === key;
   const settled = useSyncExternalStore(
     latched ? ignore : watchUnsettledHeights,
     () => latched || unsettled === 0,
     () => true,
   );
-  const [over, setOver] = useState(false);
+  const [overFor, setOverFor] = useState<string | typeof UNLATCHED>(UNLATCHED);
+  const over = overFor === key;
   useEffect(() => {
     if (!wanted || latched) return;
     // The live count: the render's `settled` was read before this commit's parts counted themselves.
-    if (over || unsettled === 0) return setLatched(true);
-    const timer = window.setTimeout(() => setOver(true), OPEN_SETTLE_MAX_MS);
+    if (over || unsettled === 0) return setLatchedFor(key);
+    const timer = window.setTimeout(() => setOverFor(key), OPEN_SETTLE_MAX_MS);
     return () => window.clearTimeout(timer);
-  }, [wanted, settled, over, latched]);
+  }, [wanted, settled, over, latched, key]);
   return useCallback(() => latched || over || (settled && unsettled === 0), [latched, over, settled]);
 }
 
@@ -97,6 +102,22 @@ export function holdUntilSettled(node: HTMLElement | null, show: () => void): ((
   node.style.opacity = "0";
   let released = false;
   let frame: number | undefined;
+  let showFallback: number | undefined;
+  let shown = false;
+  const finishShow = () => {
+    if (shown) return;
+    shown = true;
+    if (frame !== undefined) {
+      cancelAnimationFrame(frame);
+      frame = undefined;
+    }
+    if (showFallback !== undefined) {
+      window.clearTimeout(showFallback);
+      showFallback = undefined;
+    }
+    node.style.opacity = before;
+    show();
+  };
   const release = () => {
     if (released) return;
     released = true;
@@ -104,13 +125,14 @@ export function holdUntilSettled(node: HTMLElement | null, show: () => void): ((
     window.clearTimeout(timer);
     // The frame after the last part settled lays it out and the transcript places its row (its
     // ResizeObserver, before that frame paints); the frame after that is the first one shown.
+    // Cap stalled rAF on an occluded/offscreen page so the scroller can never stay opacity 0.
     frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
         frame = undefined;
-        node.style.opacity = before;
-        show();
+        finishShow();
       });
     });
+    showFallback = window.setTimeout(finishShow, 100);
   };
   const stop = watchUnsettledHeights(() => {
     if (unsettled === 0) release();
@@ -118,8 +140,10 @@ export function holdUntilSettled(node: HTMLElement | null, show: () => void): ((
   const timer = window.setTimeout(release, OPEN_SETTLE_MAX_MS);
   return () => {
     released = true;
+    shown = true;
     stop();
     window.clearTimeout(timer);
+    if (showFallback !== undefined) window.clearTimeout(showFallback);
     if (frame !== undefined) cancelAnimationFrame(frame);
     node.style.opacity = before;
   };

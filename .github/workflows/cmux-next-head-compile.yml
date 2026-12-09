@@ -148,7 +148,7 @@ jobs:
     name: cmux-next head compile report
     needs: compile-fleet
     if: ${{ !cancelled() && inputs.head == '' && needs.compile-fleet.outputs.verdict != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       issues: write
       pull-requests: write
@@ -216,13 +216,15 @@ jobs:
     # never drops the record.
     name: cmux-next merged-unverified record
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_HEAD_COMPILE == 'on' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds issues:write and pull-requests:write permissions (cmux#74737)
     permissions:
       contents: read
       checks: read
       issues: write
       pull-requests: write
     timeout-minutes: 10
+    env:
+      GH_HTTP_DEADLINE_S: "540"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -252,6 +254,7 @@ jobs:
             [ "$found" != "[]" ] || continue
             states="$(python3 -c 'import json,sys; print(", ".join(c["name"] + ": " + c["state"] for c in json.loads(sys.argv[1])))' "$found")"
             echo "::notice title=merged unverified::#$num ($login) merged with $states"
-            gh pr edit "$num" --add-label merged-unverified || true
+            # REST, not `gh pr edit`: that reads Projects (classic), which GitHub refuses (tests/test_mobile_ffi_pin.py).
+            gh api -X POST "repos/$GH_REPO/issues/$num/labels" -f "labels[]=merged-unverified" >/dev/null || true
             gh pr comment "$num" --body "Merged with marked checks not green at its head (\`${head:0:11}\`): $states. Not a gate; recorded so it is tracked. The post-merge [head compile]($GITHUB_SERVER_URL/$GH_REPO/actions/workflows/cmux-next-head-compile.yml) gives it a verdict ([record]($RUN_URL))." || true
           done

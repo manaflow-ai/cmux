@@ -8,10 +8,11 @@ import Foundation
 public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     let adapter: any ImmersiveOnboardingAppAdapter
     let opticalRegistry: OpticalScalerRegistry
+    let demoTracker: ImmersiveDemoWorkspaceTracker
     var hiddenNewTabViews: [ObjectIdentifier: NSView] = [:]
     var hideComposerTask: Task<Void, Never>?
 
-    var createdWorkspaceIDs: [String] = []
+    var createdWorkspaceIDs: [String] { get { demoTracker.createdWorkspaceIDs } set { demoTracker.createdWorkspaceIDs = newValue } }
     var workspaceIDByName: [String: String] = [:]
     var originalWorkspaceID: String?
     var didSplitBrowserForTour = false
@@ -25,6 +26,8 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     var didOpenTerminalForWorkStylePreview = false
     var hasAppliedTourDemoSettings = false
     var savedTourSettings: SettingsFileValues?
+    /// The on-disk copy of `savedTourSettings`, so a walk cut off by a quit or an update still puts it back.
+    let tourSettingsStore: ImmersiveTourSettingsStore
     var didHideSidebarBeforeTour = false
     var allowingInternalAction = false
     var tourBrowserTabID: String?
@@ -34,9 +37,9 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     var cursorTask: Task<Void, Never>?
     var computerUseTask: Task<Void, Never>?
     var replayTask: Task<Void, Never>?
-    var jumpWatchTask: Task<Void, Never>?
+    var jumpWatchTask: Task<Void, Never>? { didSet { oldValue?.cancel() } } // a reassign (two overlapping runs) ends the last one
     var shortcutTask: Task<Void, Never>?
-    var urlWatchTask: Task<Void, Never>?
+    var urlWatchTask: Task<Void, Never>? { didSet { oldValue?.cancel() } } // a reassign (two overlapping runs) ends the last one
     var scrubTask: Task<Void, Never>?
     var tourSettingsTask: Task<Void, Never>?
     var apiConfirmTask: Task<String?, Never>?
@@ -46,9 +49,9 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     var scrubDesiredPhase: Int = -1
     var personalizeComposerHidden = false
 
-    public init(adapter: any ImmersiveOnboardingAppAdapter, opticalRegistry: OpticalScalerRegistry) {
-        self.adapter = adapter
-        self.opticalRegistry = opticalRegistry
+    public init(adapter: any ImmersiveOnboardingAppAdapter, opticalRegistry: OpticalScalerRegistry, defaults: UserDefaults = .standard) {
+        self.adapter = adapter; self.opticalRegistry = opticalRegistry; self.demoTracker = ImmersiveDemoWorkspaceTracker(defaults: defaults)
+        self.tourSettingsStore = ImmersiveTourSettingsStore(defaults: defaults)
     }
 
     public func realAppWindow() -> NSWindow? {
@@ -82,6 +85,12 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
 
     public func agentIcon(_ agent: OnboardingAgent, side: CGFloat) -> NSImage? {
         adapter.agentIcon(agent, side: side)
+    }
+
+    public func probeClassicImport() async -> ImmersiveClassicImportAvailability { await adapter.probeClassicImport() }
+    public func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult {
+        await demoTracker.runClassicImport(adapter: adapter, restoreTourDemoSettingsIfNeeded: { if self.hasAppliedTourDemoSettings { await self.restoreTourDemoSettings() } },
+                                           clearOriginalWorkspace: { self.originalWorkspaceID = nil }, progress: progress)
     }
 
     public func stopTourDemos() {
@@ -218,7 +227,8 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         hasAppliedTourDemoSettings = true
         tourSettingsTask = Task { [weak self] in
             guard let self else { return }
-            let snapshot = await self.adapter.readAndResetDemoSettings(paths: ImmersiveDemoContent.tourDemoResetPaths)
+            let snapshot = await self.adapter.readAndResetDemoSettings(paths: ImmersiveDemoContent.tourDemoResetPaths,
+                                                                       store: self.tourSettingsStore)
             if let snapshot, self.savedTourSettings == nil {
                 self.savedTourSettings = snapshot
             }
@@ -230,15 +240,18 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         await tourSettingsTask?.value
     }
 
+    /// Puts the person's settings back. A clear still in flight is waited for, not cancelled: its write
+    /// lands anyway, and a restore that ran before it would leave the person's settings cleared.
     func restoreTourDemoSettings() async {
-        tourSettingsTask?.cancel()
-        tourSettingsTask = nil
         guard hasAppliedTourDemoSettings else { return }
         hasAppliedTourDemoSettings = false
-        let snapshot = savedTourSettings
+        let inFlight = tourSettingsTask
+        tourSettingsTask = nil
+        await inFlight?.value
+        let snapshot = savedTourSettings ?? tourSettingsStore.pending()
         savedTourSettings = nil
         if let snapshot {
-            await adapter.restoreDemoSettings(snapshot)
+            await adapter.restoreDemoSettings(snapshot, store: tourSettingsStore)
         }
     }
 
@@ -317,13 +330,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     }
 
     func captureOriginalWorkspaceIfNeeded() {
-        guard originalWorkspaceID == nil,
-              let current = adapter.activeWorkspaceID(),
-              let ws = adapter.allWorkspaceSummaries().first(where: { $0.id == current }),
-              !ImmersiveDemoContent.demoNames.contains(ws.displayName) else {
-            return
-        }
-        originalWorkspaceID = current
+        demoTracker.captureOriginalWorkspaceIfNeeded(originalWorkspaceID: &originalWorkspaceID, adapter: adapter)
     }
 
     func ensureDemoWorkspace(
@@ -385,14 +392,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         return (started.id, task)
     }
 
-    func sweepExistingDemoWorkspaces() async {
-        var ids = Set(createdWorkspaceIDs)
-        for ws in adapter.allWorkspaceSummaries() where ImmersiveDemoContent.demoNames.contains(ws.displayName) {
-            ids.insert(ws.id)
-        }
-        guard !ids.isEmpty else { return }
-        await adapter.closeWorkspaces(Array(ids))
-    }
+    func sweepExistingDemoWorkspaces() async { await demoTracker.sweepExistingDemoWorkspaces(adapter: adapter) }
 
     func selectWorkspaceAndWait(_ workspaceID: String) async {
         for _ in 0..<50 {

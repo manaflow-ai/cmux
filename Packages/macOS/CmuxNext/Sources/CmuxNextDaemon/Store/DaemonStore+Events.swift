@@ -36,7 +36,7 @@ extension DaemonStore {
         noteSnapshotTouch(event)
         let followup = applyState(event, envelope: envelope)
         if let transaction = event.clientTransactionID {
-            confirm(transaction)
+            confirm(transaction, unapplied: followup == .resync, at: sequence)
             ProvisionalTab.echoed(event, transaction: transaction, in: self)
             settleIntentOnEcho(transaction, needsResync: followup == .resync, sequence: sequence)
         } else {
@@ -130,20 +130,20 @@ extension DaemonStore {
                 if let existing = store.index.workspacesByID[WorkspaceModel.identity(delta.entity)] {
                     existing.update(delta.entity)
                     store.indexed(existing)
+                    store.sidebarNeedsRecompute = true
                 } else {
                     let index = min(max(delta.index ?? store.workspaces.count, 0), store.workspaces.count)
                     let workspace = store.confirmedWorkspace(delta.entity)
                     store.workspaces.insert(workspace, at: index)
-                    store.indexed(workspace)
+                    store.indexed(workspace); store.sidebarJoined(workspace, at: index) // its section takes it; no walk of the list
                 }
-                store.sidebarNeedsRecompute = true
             }
         case .workspaceClosed(let delta):
             return applyWorkspaceDelta(delta) { store, delta in
                 guard let closed = store.index.workspacesByID[WorkspaceModel.identity(delta.entity)] else { return }
                 store.workspaces.removeAll { $0 === closed }
                 store.index.remove(closed)
-                store.sidebarNeedsRecompute = true
+                store.sidebarLeft(closed)
             }
         case .workspaceRenamed(let delta), .workspaceChanged(let delta):
             return applyWorkspaceDelta(delta) { store, delta in

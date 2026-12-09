@@ -86,6 +86,7 @@
 //! The unix socket keeps today's behavior. The owner's phone with Full access on is held to the
 //! app's rules, not the Web's, and names what the unix socket names (`owner_phone_app.rs`, T45).
 
+use super::mux_meta;
 use crate::no_panic::JsonExt;
 use crate::rpc::{RpcError, method};
 use serde_json::Value;
@@ -98,6 +99,9 @@ mod cancel_owner;
 mod chat_folder;
 pub(crate) use chat_folder::CHAT_FOLDER_REASON;
 use chat_folder::{ChatFolderFault, chat_folder_fault, repair_writable};
+mod folder_path;
+use folder_path::canonical_dir;
+pub(crate) use folder_path::fs_spelling;
 pub(super) mod hint;
 pub(super) mod owner_phone_app;
 mod peer_folder;
@@ -382,13 +386,24 @@ pub(super) fn attest_owner_phone(
     forwarded: &mut Value,
 ) {
     let web = control_of(conn.origin, conn.auth, params) == crate::hub::Control::Web;
-    let Some(device) = sending_device(conn, params).filter(|d| web && hub.pairing.own_phone(d))
-    else {
+    let Some(device) = sending_device(conn, params).filter(|_| web) else {
         return;
     };
     // The clock before the setting: a claim read before a narrowing is older than it.
     let epoch = crate::store::now_ms();
-    let full = hub.pairing.full_access(&device);
+    // A phone paired here is claimed only on its own live credential (`Pairing::phone_credential`):
+    // a replaced one is closing, and the peers were told it ended (`pairing.rs` `issue`).
+    let special = device == crate::pairing::CLOUD_MOBILE_OWNER
+        || device.starts_with(crate::pairing::VOUCHED_PHONE_PREFIX);
+    let full = if special {
+        if !hub.pairing.own_phone(&device) {
+            return;
+        }
+        hub.pairing.full_access(&device)
+    } else {
+        let Some(full) = hub.pairing.phone_credential(&device) else { return };
+        full
+    };
     crate::hub::merge_mux_meta(
         forwarded,
         serde_json::json!({OWNER_PHONE: {"device": device, "fullAccess": full, "epoch": epoch}}),
@@ -640,7 +655,9 @@ async fn check_inner(
     // caller's are still checked here, against this machine's roots, whatever chat they name.
     let named_peer = super::peer_forward::trust_peer(m, params)?.is_some();
     let peers_folder = (m == method::ACP_TRUST_SET
-        && (named_peer || names_a_peers_session(hub, params)))
+        && (named_peer
+            || names_a_peers_session(hub, params)
+            || super::peer_forward::moved_trust_session(hub, params)))
         || (m == method::MUX_SET_DIRECTORIES && !web && names_a_peers_session(hub, params));
     if peers_folder
         && let Some(cwd) = params.get("cwd").filter(|v| !v.is_null())
@@ -648,7 +665,17 @@ async fn check_inner(
     {
         return Err(folder_refused("cwd"));
     }
+    // A start from the local pane with an explicit peer reaches that peer's guard with
+    // the selector removed. Keep the path spelling for that daemon to resolve.
+    let app_peer_start = m == method::SESSION_NEW
+        && origin == super::Origin::LocalApp
+        && auth == super::ConnAuth::LocalApp
+        && session_new_peer(params).is_some();
+    if app_peer_start {
+        check_peer_start_folders(params)?;
+    }
     let folders = !peers_folder
+        && !app_peer_start
         && matches!(
             m,
             method::SESSION_NEW
@@ -1373,6 +1400,28 @@ fn non_empty(v: Option<&Value>) -> bool {
     }
 }
 
+/// A nonempty peer selector routes a new session to another daemon.
+pub(super) fn session_new_peer(params: &Value) -> Option<&str> {
+    mux_meta(params).and_then(|m| m.get("peer")).and_then(Value::as_str).filter(|p| !p.is_empty())
+}
+
+fn check_peer_start_folders(params: &Value) -> Result<(), RpcError> {
+    let absolute_path = |value: &Value| {
+        value.as_str().is_some_and(|s| Path::new(s).is_absolute() && !s.contains('\0'))
+    };
+    if let Some(cwd) = params.get("cwd").filter(|v| !v.is_null())
+        && !absolute_path(cwd)
+    {
+        return Err(folder_refused("cwd"));
+    }
+    if let Some(dirs) = params.get("additionalDirectories").filter(|v| !v.is_null())
+        && !dirs.as_array().is_some_and(|dirs| dirs.iter().all(absolute_path))
+    {
+        return Err(folder_refused("additionalDirectories"));
+    }
+    Ok(())
+}
+
 fn folder_refused(field: &str) -> RpcError {
     RpcError::invalid_params(format!(
         "{field} is refused: from a WebSocket connection it must be an absolute path to an existing directory"
@@ -1521,50 +1570,6 @@ async fn web_roots(hub: &std::sync::Arc<crate::hub::Hub>) -> Vec<std::path::Path
     raw.sort();
     raw.dedup();
     guarded_roots(raw).await
-}
-
-/// `path` resolved (symlinks, `..`) and spelled as the filesystem stores it:
-/// on macOS, F_GETPATH gives the stored case and Unicode form of every
-/// component, so a case-different or differently normalized spelling of a
-/// path compares equal to its root. Elsewhere `realpath` already returns
-/// the stored names.
-pub(crate) async fn fs_spelling(path: &str) -> Option<std::path::PathBuf> {
-    let canonical = tokio::fs::canonicalize(path).await.ok()?;
-    #[cfg(target_os = "macos")]
-    if let Some(stored) = stored_path(&canonical) {
-        return Some(stored);
-    }
-    Some(canonical)
-}
-
-#[cfg(target_os = "macos")]
-fn stored_path(path: &Path) -> Option<std::path::PathBuf> {
-    use std::os::fd::AsRawFd;
-    use std::os::unix::ffi::OsStringExt;
-    let file = std::fs::File::open(path).ok()?;
-    let mut buf = vec![0u8; libc::PATH_MAX as usize];
-    // SAFETY: F_GETPATH writes at most PATH_MAX bytes into `buf`, which holds
-    // PATH_MAX bytes, for a descriptor this function owns.
-    let r = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) };
-    if r == -1 {
-        return None;
-    }
-    let end = buf.iter().position(|&b| b == 0)?;
-    buf.truncate(end);
-    Some(std::path::PathBuf::from(std::ffi::OsString::from_vec(buf)))
-}
-
-/// The canonical form of `path` when it is absolute and names a directory.
-async fn canonical_dir(path: &str) -> Option<String> {
-    if !Path::new(path).is_absolute() {
-        return None;
-    }
-    let canonical = fs_spelling(path).await?;
-    tokio::fs::metadata(&canonical)
-        .await
-        .ok()?
-        .is_dir()
-        .then(|| canonical.to_string_lossy().into_owned())
 }
 
 #[cfg(all(test, acpmux_tests_server))]

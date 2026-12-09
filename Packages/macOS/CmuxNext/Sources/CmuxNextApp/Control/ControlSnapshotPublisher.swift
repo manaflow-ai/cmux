@@ -3,7 +3,6 @@ import CmuxNextControl
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextFocusUI
-import Observation
 import os
 
 /// Publishes the control snapshot (architecture.md 5a) after the model
@@ -32,7 +31,7 @@ final class ControlSnapshotPublisher {
     private var isStopped = false
     private var observers: [MainActorObservation] = []
     /// Per-workspace control values kept between publishes (cx-9c8m).
-    private let workspaceInfos = ControlWorkspaceInfoCache()
+    let workspaceInfos = ControlWorkspaceInfoCache()
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "control.snapshot")
     /// Something the last build read changed since it ran. Set in the observation callback, which runs
     /// synchronously inside the mutation, so a sequence change that follows in the same batch sees it.
@@ -40,8 +39,7 @@ final class ControlSnapshotPublisher {
     nonisolated private let topologyDirty = Atomic<Bool>(false)
     private let tracking = SingleArmedTracking() // each stale CLI read armed another one (cmuxterm-hq#6338, stack 2)
     /// Topology builds and sequence-only publishes since start (tests, debug).
-    private(set) var builds = 0
-    private(set) var sequencePublishes = 0
+    private(set) var (builds, sequencePublishes) = (0, 0)
 
     init(router: ControlRouter, services: AppServices, frames: any ControlFrameSource, notifications: NotificationCenter = .default) {
         self.router = router
@@ -52,6 +50,7 @@ final class ControlSnapshotPublisher {
 
     func start() {
         workspaceInfos.onStale = { [weak self] in self?.modelChanged() }
+        workspaceInfos.onTitlesStale { [snapshots = router.snapshots] in snapshots.markStale() } // inside the mutation: a read before the hop builds the new title
         // Read-your-writes for local state: a CLI mutation's effect on focus or selection is in the snapshot before
         // the next request is read. A work-queue frame only marks the snapshot stale; the next read builds it
         // (`ControlSnapshotStore.fresh`), once for any number of frames, and a read waiting on its barrier now.
@@ -113,6 +112,8 @@ final class ControlSnapshotPublisher {
         topologyDirty.store(false, ordering: .releasing)
         // What the build walks unobserved: the windows, each one's mounted content and panes, and the active window.
         let shape = services.windows.controllers.flatMap { [ObjectIdentifier($0)] + ($0.content.map { [ObjectIdentifier($0)] + $0.panes.values.map { ObjectIdentifier($0) }.sorted() } ?? []) }
+        // Chat titles first, untracked here (each workspace's own tracking republishes): a nested build copies the outer access list.
+        _ = TabSearchFactsBuilder.titles(TabSearchFactsBuilder.workspaceModels(in: services.machines), TabTitleResolver(services: services), cache: workspaceInfos)
         let (built, settings, tabSearch) = tracking.track(shape: shape + (services.windows.active.map { [ObjectIdentifier($0)] } ?? [])) {
             (Self.topology(services, cache: workspaceInfos, sequences: false), services.settings?.snapshot.root, TabSearchFactsBuilder.facts(services, cache: workspaceInfos))
         } onChange: { [weak self, snapshots = router.snapshots] in
@@ -132,21 +133,20 @@ final class ControlSnapshotPublisher {
         let elapsed = ContinuousClock.now - started
         // The cache keeps the tab count as entries change: no walk of every tab per publish.
         DebugTimings.controlPublished(tabs: workspaceInfos.tabCount, elapsed)
-        if elapsed > .milliseconds(2) {
-            logger.debug("control snapshot took \(elapsed.components.attoseconds / 1_000_000_000_000_000) ms for \(self.workspaceInfos.tabCount) tabs")
-        }
+        if elapsed > .milliseconds(2) { logger.debug("control snapshot took \(elapsed.components.attoseconds / 1_000_000_000_000_000) ms for \(self.workspaceInfos.tabCount) tabs") }
     }
 
     /// Re-arms the daemon sequence observation: each applied batch either rides on the pending
     /// topology publish or moves only the published sequences.
     private func observeSequences() {
         guard !isStopped else { return }
-        withObservationTracking { // one value per store (`sequenceFacts`), not its sequence, load and identity
+        sequenceTracking = CancellableTracking.track { // one value per store (`sequenceFacts`), not its sequence, load and identity
             for daemon in services.machines.daemons { _ = daemon.store.sequenceFacts }
         } onChange: { [weak self] in
             Task { @MainActor in self?.sequencesChanged() }
-        }
+        }.registration.held
     }
+    private var sequenceTracking: CancellableTracking.Held? // the armed tracking above: one at a time, ends with the publisher
 
     private func sequencesChanged() {
         guard !isStopped else { return }

@@ -677,7 +677,7 @@ describe("auto-roll workflows", () => {
     for (const job of ["platform-readiness", "plan", "promote", "report"]) {
       const runsOn = roll.jobs[job]!["runs-on"]!;
       expect(runsOn).not.toContain("vars.LINUX_RUNNER");
-      expect(runsOn).toBe("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-deploy-jit-x64' }}");
+      expect(runsOn).toBe("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}");
       // report holds a contents: write token, so it runs only on a one-job VM, never a pool whose member is a
       // persistent owned label (linux_8): #51925, tests/test_ci_ephemeral_pool_readers.py.
       expect(runsOn).not.toContain("RUNNER_POOLS");

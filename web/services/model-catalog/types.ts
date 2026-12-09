@@ -38,9 +38,10 @@ export interface HarnessModel {
   statusReason?: string;
 }
 
-/** The feed rules a "catalog" harness's models come from, so a client that reads the public feed
- *  itself (acpmux, every hour) lists a model the day the feed has it, before this catalog is
- *  rebuilt. Same meaning as overrides.ts `HarnessSource` and the override fields named here. */
+/** The feed rules a "catalog" harness's models come from. The publish applies them (project.ts), so
+ *  `models` already lists every model they select; acpmux builds before 2026-12-06 also read the
+ *  public feed themselves and apply them again, and current builds read only this catalog. Same
+ *  meaning as overrides.ts `HarnessSource` and the override fields named here. */
 export interface HarnessFeed {
   sources: { provider: string; include?: string[]; exclude?: string[]; minReleaseDate?: string }[];
   shortNamePrefix?: string;
@@ -75,4 +76,14 @@ export interface ModelCatalog {
   harnesses: CatalogHarness[];
   models: Record<string, ModelInfo>;
   providers: Record<string, { name: string }>;
+  /** Words the app's model search reads besides model names, so a spelling ships without an app
+   *  release: each effort's and mode's other spellings ("hi", "uc") and each model's other names, by
+   *  id. The app adds them to its built-in words (webviews modelQuery.ts). Optional. */
+  searchWords?: SearchWords;
+}
+
+export interface SearchWords {
+  efforts?: Record<string, string[]>;
+  modes?: Record<string, string[]>;
+  models?: Record<string, string[]>;
 }

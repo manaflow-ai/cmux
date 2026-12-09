@@ -256,7 +256,10 @@ impl Hub {
     async fn care_if_due(self: &Arc<Self>, why: &'static str) {
         let Some(_running) = Running::claim(&CARE.running) else { return };
         let claim = tokio::task::spawn_blocking(move || {
-            if !auto_cleanup_enabled() {
+            // A daemon under a scratch `$HOME` (a script's or test's) keeps its claim and stamp
+            // there, so nothing spaces its passes against the machine's own, yet its families
+            // walk the real `/tmp` with an `lsof` per entry: only the account's daemon cares.
+            if !auto_cleanup_enabled() || !crate::daemon::home_is_accounts() {
                 return None;
             }
             let home = dirs::home_dir()?;
@@ -272,6 +275,15 @@ impl Hub {
             let now = now_ms();
             let floor = CARE.last_started_ms.load(Ordering::Relaxed);
             if now.saturating_sub(floor) < look.plan.spacing_ms {
+                return None;
+            }
+            // An automatic pass yields to a host past its cores (`budget::waits_for_load`); the
+            // next look tries again. Clean up now (`care_pass`) is never held back.
+            if cmux_worktree_care::budget::waits_for_load(
+                crate::gauges::host_overloaded(),
+                look.plan.used_fraction,
+            ) {
+                tracing::debug!(why, "worktree cleanup waits: host load at or over its cores");
                 return None;
             }
             match care::due(&store, &look) {

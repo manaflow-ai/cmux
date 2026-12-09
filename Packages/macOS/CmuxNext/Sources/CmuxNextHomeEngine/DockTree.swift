@@ -87,7 +87,7 @@ extension DockWorkspace.DockTab {
     @MainActor init(_ tab: TabModel) {
         self.init(id: tab.id, surface: tab.surface.rawValue, kind: tab.kind.rawValue, page: tab.page,
                   conversation: tab.snapshot.conversation?.conversation, hasAgentSession: tab.agentSession != nil,
-                  dead: tab.dead, name: tab.name, hasAgent: tab.agent != nil, commandRunning: tab.commandSinceMs != nil,
+                  dead: tab.dead, name: tab.name, hasAgent: tab.agent != nil, commandRunning: tab.runningCommandSinceMs != nil,
                   hasProgramStatus: !tab.programStatus.isEmpty, hasRelaunch: tab.relaunch != nil, isRemote: tab.remote != nil,
                   showsUnread: tab.showsUnread, pinned: tab.pinned, inTabGroup: tab.tabGroup != nil, cwd: tab.cwd,
                   title: tab.titleText)
