@@ -1307,6 +1307,10 @@ pub fn events(client: &RpcClient, session: &str, after: u64) -> Result<Vec<Acpmu
     }
 }
 
+/// acpmux's `_meta.acpmux` key that admits a create past this host's cap while it is saturated
+/// (acpmux hub/admission.rs `FORCE_FIELD`, `holds_saturated`; `acpmux new --force-admit`).
+pub const FORCE_ADMIT: &str = "forceAdmit";
+
 /// codex-acp's config option for the fast (priority) service tier.
 pub const FAST_MODE_OPTION: &str = "fast-mode";
 
@@ -1330,8 +1334,13 @@ pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
         }
     }
     // And it asks past the hold itself (`forceAdmit`, `acpmux new --force-admit`), so a daemon
-    // without the exemption admits it too. Only on this machine: a peer never honours it.
-    if spec.peer.is_none() && spec.tags.contains_key(CHIEF_TAG) {
+    // without the exemption admits it too. Only on this machine: a peer never honours it. A Chief
+    // turn is the person's own reply: from 2026-12-08 22:30 PT to 12-09 07:40 PT every Chief turn
+    // failed "new session refused: ... past its cap of 16, and is saturated" (38 in a row).
+    // Subagents and peers stay subject to the hold.
+    if spec.peer.is_none()
+        && (spec.tags.contains_key(CHIEF_TAG) || spec.tags.contains_key(CHIEF_ROLE_TAG))
+    {
         meta[FORCE_ADMIT] = json!(true);
     }
     if spec.peer.is_none() || matches!(spec.policy.as_str(), "ask" | "deny-all") {
@@ -1373,10 +1382,6 @@ pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
 pub const PRIORITY_TAG: &str = "priority";
 /// The class [`PRIORITY_TAG`] asks for.
 pub const INTERACTIVE: &str = "interactive";
-
-/// acpmux's `_meta.acpmux` key that admits a create past its saturated hold (acpmux
-/// `hub/admission.rs` `FORCE_FIELD`); the Chief's own sessions send it.
-pub const FORCE_ADMIT: &str = "forceAdmit";
 
 /// acpmux's `_meta.acpmux` key for a session's stop condition, and its session/new answer's flag
 /// that the session keeps it (acpmux `hub/stop_condition.rs`).
@@ -2193,6 +2198,49 @@ mod wait_start_tests {
         let meta = session_meta(&subagent, None);
         assert!(meta["tags"].get(super::CHIEF_TAG).is_none(), "{meta}");
         assert!(meta.get(super::FORCE_ADMIT).is_none(), "{meta}");
+    }
+
+    /// A Chief's own session (its turn, its compactor) is the person's chat and is never held by
+    /// acpmux's saturated over-cap hold (hub/admission.rs `holds_saturated`): it asks with
+    /// `forceAdmit`. From 2026-12-08 ~22:30 PT to 12-09 07:40 PT every Chief turn
+    /// failed "session/new: new session refused: ... past its cap of 16, and is saturated". Its subagents, a Cloud peer's sessions and any other create stay
+    /// under the hold.
+    #[test]
+    fn a_chiefs_own_session_is_admitted_past_a_saturated_cap_and_no_other_is() {
+        let role = |role: &str| SessionSpec {
+            tags: chief_tags("home", role),
+            ..SessionSpec::default()
+        };
+        for (what, spec) in [
+            ("turn", role("turn")),
+            ("compactor", role(super::COMPACTOR_ROLE)),
+        ] {
+            assert_eq!(
+                session_meta(&spec, None)[super::FORCE_ADMIT],
+                true,
+                "{what}"
+            );
+        }
+        let subagent = SessionSpec {
+            name: "optchat-sub-home-a1".into(),
+            ..SessionSpec::default()
+        };
+        let on_peer = SessionSpec {
+            peer: Some("cloud1".into()),
+            ..role("turn")
+        };
+        for (what, spec, preset) in [
+            ("subagent", subagent, Some("optchat-sub-home")),
+            ("peer", on_peer, None),
+            ("plain", SessionSpec::default(), None),
+        ] {
+            assert!(
+                session_meta(&spec, preset)
+                    .get(super::FORCE_ADMIT)
+                    .is_none(),
+                "{what}"
+            );
+        }
     }
 
     /// cmuxterm-hq#9636: a compactor node's session asks acpmux to keep no long prompt body; a

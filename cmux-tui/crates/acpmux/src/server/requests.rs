@@ -2231,7 +2231,7 @@ async fn dispatch_method(
             // (`hub/lane_report_reads.rs`). Held until this request returns.
             // It reads while its connection is open and it has not cancelled this request: a
             // cancel revokes it (`prompt_cancel.rs`, review F2 of #41361).
-            let reads_reply = flag(crate::cli::output::READS_REPLY_META) == Some(true);
+            let reads_reply = flag(crate::rpc::READS_REPLY_META) == Some(true);
             let reader = (reads_reply || flag("wakeOrFail") == Some(true))
                 .then(|| super::prompt_cancel::ReaderGone::new(hub, conn.ended.subscribe()));
             let reply_reader = reader
