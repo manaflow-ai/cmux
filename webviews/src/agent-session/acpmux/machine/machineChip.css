@@ -223,6 +223,13 @@
   text-align: start;
   cursor: default;
 }
+/* The row's icon takes the same box as every other Session Info row's icon (sessionInfo.css, --grid-icon-box), with the
+   glyph centered in it, so the laptop lines up with Share screen's monitor and the folder below it: same center, and
+   the name starts where theirs do (Leo, 2026-12-05: "that icon is still misaligned tho"). */
+.acpmux-machine-row > .acpmux-machine-chip-icon {
+  width: var(--grid-icon-box);
+  height: var(--grid-icon-box);
+}
 .acpmux-machine-row .acpmux-session-info-row__name {
   min-width: 0;
   overflow: hidden;

@@ -207,8 +207,8 @@ public final class TabStripView: NSView {
     var laidOutOneTab: Bool?
     /// `result` indexed by tab (`slotIndex`), built on first use after each layout.
     var slotIndexCache: TabSlotIndex?
-    /// The strip moves whose Core Animation transaction has not completed (`applyFrames`, `moveEnded`).
-    var movesInFlight: Set<Int> = []
+    /// The strip moves whose Core Animation transaction has not completed (`applyFrames`, `moveEnded`); the clock that begins them at their commit.
+    var movesInFlight: Set<Int> = [], moveClock = TabMoveClock()
     /// Work waiting for every strip move to end (``whenStill(_:)``).
     var stillWaiters: [@MainActor () -> Void] = []
     /// Passes over every cell, by kind (`occlusion`, `separators`, `frames`): what a change cost, for
