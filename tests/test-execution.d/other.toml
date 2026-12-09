@@ -151,6 +151,11 @@ path = "tests/test_bench_coverage_map.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_bench_hooks_guard.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_bench_hooks_guard.py"
+
+[[test]]
 path = "tests/test_bench_relevance_map.py"
 lane = "linux-guard"
 
@@ -633,6 +638,31 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_bench.py"
 
 [[test]]
+path = "tests/test_large_session_frame_rules.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_frame_rules.py"
+
+[[test]]
+path = "tests/test_large_session_lane_create_burst.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_lane_create_burst.py"
+
+[[test]]
+path = "tests/test_large_session_lane_input.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_lane_input.py"
+
+[[test]]
+path = "tests/test_large_session_lane_motion.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_lane_motion.py"
+
+[[test]]
+path = "tests/test_large_session_runner.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_runner.py"
+
+[[test]]
 path = "tests/test_large_session_summary.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_summary.py"
@@ -1071,6 +1101,10 @@ path = "tests/test_r2_cache_prune.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_r2_cargo_key_cargo_home.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_r2_cas.py"
 lane = "linux-guard"
 
@@ -1426,6 +1460,11 @@ reason = "No new CI tests (Lawrence 2026-10-23). Run it yourself: python3 tests/
 [[test]]
 path = "tests/test_swiftpm_test_product.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_tab_close_motion.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_tab_close_motion.py"
 
 [[test]]
 path = "tests/test_tab_content_lane.py"

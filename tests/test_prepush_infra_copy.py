@@ -64,5 +64,26 @@ class InfraCopyDrift(unittest.TestCase):
         self.assertEqual(self.drift(), [])
 
 
+    def test_putting_a_listed_file_back_to_its_manifest_bytes_passes(self):
+        # cmux#77506: a branch edited a listed file by hand, then put the pinned bytes back; the revert is no edit.
+        import hashlib
+        pinned = "a\n"
+        (self.repo / ".github" / "ci-infra.manifest").write_text(
+            hashlib.sha256(pinned.encode()).hexdigest() + "  scripts/ci/listed.sh\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "manifest names the pinned bytes")
+        self.commit(("scripts/ci/listed.sh", "hand edit\n"))
+        self.assertEqual(len(self.drift()), 1)
+        self.commit(("scripts/ci/listed.sh", pinned))
+        self.assertEqual(self.drift(), [])
+
+    def test_putting_a_listed_file_back_to_feat_cmux_next_copy_passes(self):
+        # feat-cmux-next's copy differs from the manifest (its own drift); the branch's revert to it is not this push's.
+        git(self.repo, "update-ref", "refs/remotes/origin/feat-cmux-next", "HEAD")
+        self.commit(("scripts/ci/listed.sh", "hand edit\n"))
+        self.assertEqual(len(self.drift()), 1)
+        self.commit(("scripts/ci/listed.sh", "a\n"))
+        self.assertEqual(self.drift(), [])
+
 if __name__ == "__main__":
     unittest.main()

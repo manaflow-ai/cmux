@@ -473,7 +473,7 @@ jobs:
   build:
     name: cmux-rd host (Windows)
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/lane/rd-windows-host') || github.event_name == 'workflow_dispatch' && inputs.jobs != 'selftest' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows }}
     timeout-minutes: 90
     defaults:
       run:
