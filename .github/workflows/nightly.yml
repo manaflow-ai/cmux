@@ -1676,6 +1676,8 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+      # The warm checkout replaces the tree: lay ci-stable's scripts over it again (see nightly-next-prebuild).
+      - *ci-infra-scripts
 
       - &x10
         name: Select Xcode
@@ -6915,6 +6917,8 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ steps.warm-fetch-token.outputs.token || github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+      # The warm checkout replaces the tree: lay ci-stable's scripts over it again (see nightly-next-prebuild).
+      - *ci-infra-scripts
       # Why: docs/ci/nightly-workflow-notes/2026-11-27-nightly-next-one-3.md
       - name: Leave the push slot to a newer nightly-next push
         id: one-leave
@@ -7552,6 +7556,9 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+      # The warm checkout replaces the tree, so ci-stable's scripts are laid over it again: run 48409134344 bundled
+      # with cmux's copy of app-bundle-cmux-tui-client.sh, which lacks ci-stable's tree-miss fallback (RFD 0021).
+      - *ci-infra-scripts
       - name: Skip when nightly-next-one compiles this run itself
         env:
           GH_TOKEN: ${{ github.token }}
@@ -7744,6 +7751,8 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+      # The warm checkout replaces the tree: lay ci-stable's scripts over it again (see nightly-next-prebuild).
+      - *ci-infra-scripts
       # The claim like nightly-next-one: glaeda gives the hedge the whole mini before any build step.
       - *claim-publication-mac
       - *one-paths
