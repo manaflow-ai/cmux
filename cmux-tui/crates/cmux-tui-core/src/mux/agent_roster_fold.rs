@@ -1033,13 +1033,12 @@ impl Mux {
                 .unwrap_or_else(PoisonError::into_inner)
                 .delete_agent_projection_for_terminal(&terminal_id)
                 .unwrap_or_else(|error| {
-                    eprintln!("cmux-tui: agent projection cleanup for {terminal_id} failed: {error}");
+                    eprintln!(
+                        "cmux-tui: agent projection cleanup for {terminal_id} failed: {error}"
+                    );
                     false
                 });
-            self.agent_records
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&terminal_id);
+            self.agent_records.lock().unwrap_or_else(PoisonError::into_inner).remove(&terminal_id);
             if deleted {
                 self.publish_resource_event();
             }
@@ -1103,13 +1102,12 @@ impl Mux {
                 .unwrap_or_else(PoisonError::into_inner)
                 .delete_agent_projection_for_terminal(&terminal_id)
                 .unwrap_or_else(|error| {
-                    eprintln!("cmux-tui: agent projection cleanup for {terminal_id} failed: {error}");
+                    eprintln!(
+                        "cmux-tui: agent projection cleanup for {terminal_id} failed: {error}"
+                    );
                     false
                 });
-            self.agent_records
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&terminal_id);
+            self.agent_records.lock().unwrap_or_else(PoisonError::into_inner).remove(&terminal_id);
             if deleted {
                 self.publish_resource_event();
             }
