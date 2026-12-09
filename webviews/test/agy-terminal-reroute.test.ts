@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { buildAgyTerminalReroutePayload, reroutedToAgyTerminal } from "../src/agent-session/acpmux/agyTerminalReroute";
 import { inlineToken } from "../src/agent-session/acpmux/attachments";
 import { setComposerSettings } from "../src/agent-session/acpmux/composerSettings";
+import { askAfterHandshake } from "../src/agent-session/acpmux/newtab/askAfterHandshake";
 import { newTabScreenActions } from "../src/agent-session/acpmux/newtab/screenActions";
 
 afterEach(() => {
@@ -197,5 +198,23 @@ describe("newTabScreenActions rerouting", () => {
       actions.onAsk("antigravity", "peer prompt", undefined, undefined, false, undefined, { peer: "cloud-1" }),
     ).rejects.toThrow();
     expect(calls).not.toContain("chat.rerouteToTerminal");
+  });
+});
+
+describe("askAfterHandshake", () => {
+  test("passes the reroute marker through after the handshake, so New Tab clears its draft", async () => {
+    const held: Array<() => void> = [];
+    const ask = askAfterHandshake(async (_text: string) => reroutedToAgyTerminal, (run) => held.push(run));
+    const answer = ask("hello");
+    expect(held).toHaveLength(1);
+    held[0]?.();
+    expect(await answer).toBe(reroutedToAgyTerminal);
+  });
+
+  test("rejects with the real onAsk's error", async () => {
+    const ask = askAfterHandshake(() => {
+      throw new Error("refused");
+    }, (run) => run());
+    await expect(ask()).rejects.toThrow("refused");
   });
 });

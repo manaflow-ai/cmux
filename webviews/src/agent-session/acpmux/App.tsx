@@ -80,6 +80,7 @@ import { errorMessage, isStartCancelled, knownRefusalText, startErrorMessage } f
 import { pageHostClient } from "./pageHost";
 import { type NewTabChat, type NewTabHost, pickedNewTabApp } from "./newTabModel";
 import type { NewTabScreenActions } from "./newtab/NewTabScreen";
+import { askAfterHandshake } from "./newtab/askAfterHandshake";
 import type { NewTabStartFailure } from "./newtab/StartFailure";
 import { startFailureCause, startFailureCode } from "./startFailure";
 import { HarnessesScreen } from "./lazyScreens";
@@ -1271,15 +1272,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     onAsk: (...args) => {
       setNewTabStartPage(newTabGeneration);
       newTabRetainsDraft.current = true;
-      return new Promise<void>((resolve, reject) => {
-        whenHandshaken(() => {
-          try {
-            Promise.resolve(actions.onAsk(...args)).then(() => resolve(), reject);
-          } catch (error) {
-            reject(error);
-          }
-        });
-      });
+      return askAfterHandshake(actions.onAsk, whenHandshaken)(...args);
     },
     onOpenSession: (...args) => whenHandshaken(() => actions.onOpenSession(...args)),
   });
