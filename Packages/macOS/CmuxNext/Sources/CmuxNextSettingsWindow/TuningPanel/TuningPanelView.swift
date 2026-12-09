@@ -1,6 +1,7 @@
 import CmuxNextDesign
 import CmuxNextIcons
 import SwiftUI
+import CmuxNextCompat
 
 /// One surface's tunables on live controls: a slider, an exact field and a stepper per number, a menu per choice,
 /// with Reset (one value or all) and Copy Values (every value as Swift constants). Edits go to the shared tunable
@@ -12,6 +13,7 @@ struct TuningPanelView: View {
     @State private var notice: String?
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         content(theme: SettingsTheme.shared.tokens)
     }
 
@@ -72,6 +74,7 @@ private struct TuningPanelRow: View {
     let descriptor: TunableDescriptor
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let changed = model.isChanged(descriptor)
         HStack(spacing: Metrics.space3) {
             Circle().fill(SettingsStyle.text).frame(width: Metrics.space2, height: Metrics.space2).opacity(changed ? 1 : 0)
