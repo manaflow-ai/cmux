@@ -37,6 +37,7 @@ pub const ARG: &str = "tools-mcp";
 pub const SERVER_META: &str = "cmux/server";
 
 /// The servers it serves, each with its own command word.
+#[cfg(feature = "fleet-hands")]
 pub const SERVERS: [(&str, &str); 9] = [
     (crate::secret_mcp::SERVER_NAME, "secret-mcp"),
     (crate::offer_mcp::SERVER_NAME, "offer-mcp"),
@@ -52,6 +53,21 @@ pub const SERVERS: [(&str, &str); 9] = [
     (crate::cloud_repo_mcp::SERVER_NAME, crate::cloud_repo_mcp::COMMAND),
     // A chat's file and shell tools on its hands machine (`hands/mcp.rs`).
     (crate::hands::mcp::SERVER_NAME, crate::hands::mcp::COMMAND),
+];
+#[cfg(not(feature = "fleet-hands"))]
+pub const SERVERS: [(&str, &str); 8] = [
+    (crate::secret_mcp::SERVER_NAME, "secret-mcp"),
+    (crate::offer_mcp::SERVER_NAME, "offer-mcp"),
+    (crate::subsession_mcp::SERVER_NAME, "subsession-mcp"),
+    (crate::forum_mcp::SERVER_NAME, "forum-mcp"),
+    (crate::acpmux_mcp_names::SERVER_NAME, "acpmux-mcp"),
+    // cmux Computer Use (`computer_use/served.rs`): in the gateway, no stdio bridge per chat.
+    (crate::computer_use::mcp::SERVER_NAME, crate::computer_use::mcp::COMMAND),
+    // cmux's hosted MCP (`hosted_mcp.rs`), on by default on a Mac: a bridge of its own per chat
+    // there, not a process.
+    (crate::hosted_mcp::SERVER_NAME, crate::hosted_mcp::COMMAND),
+    // Cloud repository tools on a Cloud machine (`cloud_repo_mcp.rs`).
+    (crate::cloud_repo_mcp::SERVER_NAME, crate::cloud_repo_mcp::COMMAND),
 ];
 
 static MCP_CLIENT: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
@@ -200,6 +216,7 @@ impl Daemon {
 }
 
 /// The makers of [`SERVERS`], in its order.
+#[cfg(feature = "fleet-hands")]
 pub(crate) const MAKERS: [fn(&Arc<Daemon>) -> Result<Served>; 9] = [
     crate::secret_mcp::served,
     crate::offer_mcp::served,
@@ -210,6 +227,17 @@ pub(crate) const MAKERS: [fn(&Arc<Daemon>) -> Result<Served>; 9] = [
     crate::hosted_mcp::served,
     crate::cloud_repo_mcp::served,
     crate::hands::mcp::served,
+];
+#[cfg(not(feature = "fleet-hands"))]
+pub(crate) const MAKERS: [fn(&Arc<Daemon>) -> Result<Served>; 8] = [
+    crate::secret_mcp::served,
+    crate::offer_mcp::served,
+    crate::subsession_mcp::served,
+    crate::forum_mcp::served,
+    crate::acpmux_mcp::served,
+    crate::computer_use::served::served,
+    crate::hosted_mcp::served,
+    crate::cloud_repo_mcp::served,
 ];
 
 /// Every server of [`SERVERS`] whose session the env ([`crate::tool_env`]) names, on `daemon`.

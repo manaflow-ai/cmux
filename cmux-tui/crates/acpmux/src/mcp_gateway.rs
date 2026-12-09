@@ -931,7 +931,8 @@ impl Gateway {
             crate::offer_mcp::SESSION_ENV,
             crate::computer_use::mcp::SESSION_ENV,
             crate::cloud_repo_mcp::SESSION_ENV,
-            crate::hands::mcp::SESSION_ENV,
+            // Remote hands' session key (`fleet-hands`, `hands/mcp.rs` SESSION_ENV).
+            "ACPMUX_HANDS_SESSION",
         ] {
             if let Some(value) = env.get_mut(key) {
                 *value = session.to_owned();

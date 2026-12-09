@@ -79,3 +79,9 @@ fn a_hands_machine_is_a_plain_name() {
     assert!(!is_machine_name("a b"));
     assert!(!is_machine_name("../x"));
 }
+
+/// The gateway's session-key list and session_env name these by value (no feature there).
+#[test]
+fn keys_match_the_literals_outside_the_feature() {
+    assert_eq!(SESSION_ENV, "ACPMUX_HANDS_SESSION");
+}

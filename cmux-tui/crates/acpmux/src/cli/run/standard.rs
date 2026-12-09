@@ -477,6 +477,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             if let Some((w, _)) = &launch.worktree {
                 meta["worktree"] = w.clone();
             }
+            #[cfg(feature = "fleet-hands")]
             if let Some(machine) = &args.hands {
                 let mut env = serde_json::Map::new();
                 env.insert(crate::hands::mcp::HANDS_ENV.into(), json!(machine));

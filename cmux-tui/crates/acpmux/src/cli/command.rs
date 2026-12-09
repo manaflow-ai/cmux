@@ -939,6 +939,7 @@ pub enum Command {
     /// A chat's file and shell tools on its hands machine (`acpmux new --hands`): an MCP stdio
     /// server for one agent session, where the daemon's gateway does not serve it
     /// (agent_tools.rs registers it; not for people).
+    #[cfg(feature = "fleet-hands")]
     #[command(hide = true)]
     HandsMcp,
     /// The agent's offer_session tool: an MCP stdio server for one agent

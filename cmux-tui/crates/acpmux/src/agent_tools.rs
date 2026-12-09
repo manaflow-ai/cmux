@@ -1194,6 +1194,7 @@ pub(crate) fn claude_args_and_hooks_for(
             .folded();
         if takes_appended_prompt(args) {
             prompt = tools.instructions_in_prompt();
+            #[cfg(feature = "fleet-hands")]
             if let Some(machine) = crate::hands::mcp::machine(env) {
                 let dir = env
                     .get(crate::hands::mcp::HANDS_DIR_ENV)
@@ -1216,9 +1217,11 @@ pub(crate) fn claude_args_and_hooks_for(
             project_servers.entry(name).or_insert(entry);
         }
     }
+    #[cfg_attr(not(feature = "fleet-hands"), allow(unused_mut))]
     let mut args = AgentTools { project_servers, ..tools }
         .claude_args(&mcp_config_path(&crate::config::home(), session_id));
     // A chat with a hands machine: its own file and shell tools are off, `cmux-hands` has them.
+    #[cfg(feature = "fleet-hands")]
     if crate::hands::mcp::machine(env).is_some() {
         args.extend(["--disallowedTools".to_owned(), crate::hands::mcp::DISALLOWED.join(",")]);
     }
@@ -1546,6 +1549,7 @@ impl AgentTools {
         // A chat with a hands machine (`hands/mcp.rs`) gets its file and shell tools from
         // `cmux-hands`, whatever list narrowed the rest: its own are off
         // ([`claude_args_and_hooks_for`]).
+        #[cfg(feature = "fleet-hands")]
         if let Some(machine) = crate::hands::mcp::machine(session_env)
             && let Ok(acpmux) = crate::self_command::SelfCommand::current()
         {
@@ -1674,6 +1678,7 @@ impl AgentTools {
             if server.name == crate::cloud_repo_mcp::SERVER_NAME {
                 server.env.push(("ACPMUX_SESSION_ID".to_owned(), session_id.to_owned()));
             }
+            #[cfg(feature = "fleet-hands")]
             if server.name == crate::hands::mcp::SERVER_NAME {
                 // The machine and folder from `scoped`, the session key and this daemon.
                 server.env.retain(|(k, _)| {
