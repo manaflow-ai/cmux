@@ -11,6 +11,14 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const workflowText = readFileSync(join(root, '.github/workflows/cloud-chat-proof-nightly-dispatch.yml'), 'utf8');
 
+test('the matrix isolates both checkouts and always has a GitHub token fallback', () => {
+  assert.match(workflowText, /path: \.gh-budget-tooling-\$\{\{ matrix\.agent \}\}/);
+  assert.match(workflowText, /path: \.cloud-chat-proof-dispatch-\$\{\{ matrix\.agent \}\}/);
+  assert.match(workflowText, /run: bash \.gh-budget-tooling-\$\{\{ matrix\.agent \}\}\/scripts\/ci\/gh_budget_wait\.sh --install/);
+  assert.match(workflowText, /FALLBACK_TOKEN: \$\{\{ github\.token \}\}/);
+  assert.match(workflowText, /import\(`\$\{process\.env\.GITHUB_WORKSPACE\}\/\.cloud-chat-proof-dispatch-\$\{process\.env\.AGENT\}\/scripts\/ci\/cloud_chat_proof_dispatch\.mjs`\)/);
+});
+
 // The `script: |` block of the workflow's one github-script step.
 function workflowScript() {
   const lines = workflowText.split('\n');
