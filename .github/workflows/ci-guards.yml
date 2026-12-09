@@ -139,6 +139,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_rust_cache_runner_cargo_home.py
 
+      - name: Validate every rust-cache save waits for a good build when a failed build or a target delete could empty it
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_rust_cache_saves_only_built_target.py
+
       # Fleet rules as a shrink-only ratchet: no fleet sudo keychain reads, no
       # new kill by process name or pattern, nothing depends on the personal
       # Linux workstation (tests/fleet-rule-allowlist.json).
