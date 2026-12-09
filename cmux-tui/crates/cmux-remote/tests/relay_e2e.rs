@@ -443,12 +443,28 @@ async fn native_relay_resumes_real_daemon_services_after_live_tunnel_carrier_los
                     (1..=MAXIMUM_EXPECTED_RECONNECT_GENERATION).contains(&resumed),
                     "relay reconnect burned too many generations: {resumed}"
                 );
+                // tunnel-resume-v1 (both ends ask by default): the tunnel outlives the carrier,
+                // so the target's close while the carrier was down arrives as its orderly end,
+                // not as an error.
+                let after = tokio::time::timeout(Duration::from_secs(2), async {
+                    loop {
+                        match held.receive().await {
+                            // Empty frames carry flow control, not the target's bytes.
+                            Ok(Some(chunk)) if chunk.payload.is_empty() => continue,
+                            other => return other,
+                        }
+                    }
+                })
+                .await
+                .expect("the resumed tunnel never delivered its target's close");
                 assert!(
-                    tokio::time::timeout(Duration::from_secs(2), held.receive())
-                        .await
-                        .expect("generation-bound tunnel remained open after reconnect")
-                        .is_err(),
-                    "generation-bound tunnel ended without its generation-change error"
+                    matches!(after, Ok(None)),
+                    "the resumed tunnel did not end with its target's close: {}",
+                    match &after {
+                        Ok(Some(chunk)) => format!("data {:?}", chunk.payload),
+                        Ok(None) => "end".into(),
+                        Err(error) => format!("error {error}"),
+                    }
                 );
 
                 let fresh_workspace = WorkspaceClient::connect(multiplexer.clone()).await.unwrap();
