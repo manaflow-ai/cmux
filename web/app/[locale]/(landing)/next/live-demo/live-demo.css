@@ -7855,3 +7855,98 @@
   width: 8px;
   height: 9px;
 }
+
+/* /next: the playing tour's controls are a compact frosted pill over the
+   painting in both themes, quieter than the page's Download button. */
+.cm-tour-deck,
+.dark .cm-tour-deck {
+  width: fit-content;
+  max-width: 100%;
+  margin: 14px auto 0;
+  min-height: 0;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(20, 22, 26, 0.42);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.22);
+  gap: 4px;
+}
+
+.cm-tour-deck-top {
+  gap: 4px;
+  justify-content: center;
+}
+
+.cm-tour-actions {
+  gap: 2px;
+}
+
+.cm-tour-ctl,
+.dark .cm-tour-ctl,
+.cm-tour-ctl.primary,
+.dark .cm-tour-ctl.primary {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.cm-tour-ctl.primary,
+.dark .cm-tour-ctl.primary {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.cm-tour-ctl:hover,
+.dark .cm-tour-ctl:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.cm-tour-chapters {
+  gap: 0;
+}
+
+.cm-tour-ch,
+.dark .cm-tour-ch {
+  height: 24px;
+  padding: 0 8px 0 4px;
+  font-size: 11.5px;
+  gap: 5px;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.cm-tour-ch:hover,
+.dark .cm-tour-ch:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.cm-tour-ch.on,
+.dark .cm-tour-ch.on {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.cm-tour-ch-num,
+.dark .cm-tour-ch-num {
+  width: 15px;
+  height: 15px;
+  font-size: 9.5px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.cm-tour-ch.on .cm-tour-ch-num,
+.dark .cm-tour-ch.on .cm-tour-ch-num {
+  background: rgba(255, 255, 255, 0.85);
+  color: #0c0c0e;
+}
+
+.cm-tour-caption {
+  padding: 0 10px 4px;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.7);
+}
