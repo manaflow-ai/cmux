@@ -25,7 +25,10 @@ Each run prints one line for readers (NOW, ci-health-report) to sum, and one mor
     job-token-pool: TAG at=EPOCH limit=L used=U remaining=R reset=S floor=F
     job-token-floor: TAG held remaining=R floor=F until=ISO
 
-plus a `::notice` naming the reset, so a held tick says why in the run's annotations. No token is printed.
+plus a `::warning` naming the reset, so a held tick says why in the run's annotations and the run is not silently
+green (2026-12-09: a ::notice here hid a 2 h Cloud channel stall behind green channel-heal ticks; a job whose skip
+can stall something also alarms on its own symptom, as cmux-tui-channel-heal.yml's held_channel_alarm.py). No token
+is printed.
 """
 
 from __future__ import annotations
@@ -73,7 +76,7 @@ def check(tag: str, raw_floor: str | None, env: Mapping[str, str], *, read: Call
     if held:
         until = datetime.fromtimestamp(pool["reset"], timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
         out(f"{HELD_MARK}{tag} held remaining={pool['remaining']} floor={floor} until={until}")
-        out(f"::notice title=GITHUB_TOKEN floor::{tag} sends nothing on github.token this pass: "
+        out(f"::warning title=GITHUB_TOKEN floor::{tag} sends nothing on github.token this pass: "
             f"{pool['remaining']} of {pool['limit']} left, under its floor of {floor}; the next pass after "
             f"{until} looks again. The rest of the hour is for publish, land and dispatch paths.")
     return 0
