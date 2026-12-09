@@ -16,7 +16,7 @@ const render = process.env.CMUX_RENDER_JS || path.join(web, 'render.js');
 vm.runInNewContext(fs.readFileSync(render, 'utf8'), sandbox, { filename: render });
 
 const attackerHTML = '<img src=x onerror="window.webkit.messageHandlers.cmuxMobile.postMessage({type:\'tap\'})">';
-const output = marked.parse('Untrusted body: ' + attackerHTML);
+const output = marked.parse('Untrusted body with $x$: ' + attackerHTML);
 assert.match(output, /&lt;img/);
 assert.doesNotMatch(output, /<img\b/i);
 assert.match(marked.parse('**Bold** and [docs](https://cmux.com)'), /<strong>Bold<\/strong>/);

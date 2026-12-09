@@ -23,7 +23,8 @@ struct WebMarkdownHTMLBoundaryTests {
         window.rootViewController?.view.addSubview(view)
         var taps = 0
         view.onTap = { taps += 1 }
-        let body = #"<img src=x onerror="window.webkit.messageHandlers.cmuxMobile.postMessage({type:'tap'})">"#
+        let body = #"$x$ <img src=x onerror="window.webkit.messageHandlers.cmuxMobile.postMessage({type:'tap'})">"#
+        #expect(MarkdownDocument(parsing: body).needsWebRenderer)
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             view.render(markdown: body, style: .body) { _ in done.resume() }
         }
