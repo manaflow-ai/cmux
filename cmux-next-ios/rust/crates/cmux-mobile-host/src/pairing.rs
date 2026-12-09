@@ -497,6 +497,16 @@ impl LinkAuth {
     }
 }
 
+/// Whether a live link must reauthenticate after the app updates its approved devices.
+pub async fn trust_watch_requires_reauthentication(
+    auth: &LinkAuth,
+    phone: &str,
+    trust: watch::Receiver<Option<DeviceTrust>>,
+) -> bool {
+    let _ = (auth, phone, trust);
+    false
+}
+
 /// `domain`, then each part after a NUL.
 fn joined(domain: &str, parts: &[&str]) -> Vec<u8> {
     let mut out = domain.as_bytes().to_vec();
@@ -941,6 +951,32 @@ async fn send(sender: &ChannelSender, value: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn changed_device_keys_revoke_an_existing_link() {
+        let original = DeviceTrust {
+            devices: vec![TrustedDevice {
+                id: "phone".into(), identity_key: "identity".into(), approval_key: "approval".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        for replacement in [
+            TrustedDevice { id: "phone".into(), identity_key: "new-identity".into(), approval_key: "approval".into(), ..Default::default() },
+            TrustedDevice { id: "phone".into(), identity_key: "identity".into(), approval_key: "new-approval".into(), ..Default::default() },
+        ] {
+            let (tx, rx) = watch::channel(Some(original.clone()));
+            let auth = Arc::new(LinkAuth::default());
+            auth.set_peer(crate::peer::PeerKind::Phone, "identity");
+            auth.end(true);
+            let watcher = tokio::spawn({
+                let auth = Arc::clone(&auth);
+                async move { trust_watch_requires_reauthentication(&auth, "phone", rx).await }
+            });
+            tx.send_replace(Some(DeviceTrust { devices: vec![replacement], ..Default::default() }));
+            assert!(tokio::time::timeout(Duration::from_secs(1), watcher).await.unwrap().unwrap());
+        }
+    }
 
     /// The Mac holds an unanswered ask long enough that the person reaches the Mac whenever they
     /// like (its prompt never expires), so the phone is not asked again every couple of minutes
