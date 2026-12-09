@@ -624,7 +624,7 @@ jobs:
       ratchet: ${{ steps.prepare.outputs.ratchet }}
       # A pull request that does not merge cleanly into the base: post reports no verdict, not failure.
       unmergeable: ${{ steps.prepare.outputs.unmergeable }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # Dispatches took 2.5 to 7.1 min on 11-08 and 11-09; cmux#38640's web lint alone took 302 s and its webviews
     # checks ran past 10 min twice, each a stopped run with no verdict. The gates get --budget-seconds 1260 (21 min)
     # below, more than the 15 minutes the whole job had before, so a slow runner never turns a passing run red; the
@@ -1210,8 +1210,15 @@ jobs:
   compile-swift-tests:
     name: compile (Swift test targets, build fleet)
     needs: [compile-route, resolve]
-    # A pull request does not ask the fleet to compile Swift test targets. A dispatch still reads the verdict.
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && format('{0}', vars.CI_FAST_SWIFT_TEST_COMPILE) != '0' && (needs.compile-route.outputs.swift_test_packages != '' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
+    # A pull request asks the build fleet (Linux, owned servers) to compile its Swift test targets again and hands the
+    # wait to the controller (--handoff below), so it holds no Mac and a runner only for the submit. #72470 (2026-12-01)
+    # skipped it on a pull request with the iPhone build and the package tests; after that, test files that no longer
+    # compiled landed through the land tier unread: #77128 (CEFFileDialogSavePackageTests, a C function pointer from a
+    # capturing closure) and the AutoCloud removal left ImportCardDeckTests calling a gone member, and every
+    # feat-cmux-next push's `generated files (Mac fallback)` and `daemon tests` failed in the build step for hours
+    # (2026-12-08: about 53 job-hours of Mac time in 24 h, nearly all these compile reds). The package tests and the
+    # iPhone build stay off on a pull request. tests/test_ci_pr_swift_test_compile.py.
+    if: ${{ !cancelled() && format('{0}', vars.CI_FAST_SWIFT_TEST_COMPILE) != '0' && (needs.compile-route.outputs.swift_test_packages != '' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
@@ -1589,7 +1596,8 @@ jobs:
           # The same key as cmux-tui-spec.yml's clippy job computes.
           inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
             | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
-          workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
+          # The checkout and CARGO_HOME, both in cargo's fingerprints (tests/test_r2_cargo_key_cargo_home.py).
+          workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
           {
             echo "target-prefix=cmux-tui-spec-clippy-cargo-v2-$workspace-"
             echo "target-key=cmux-tui-spec-clippy-cargo-v2-$workspace-$inputs"
@@ -1718,7 +1726,10 @@ jobs:
           echo "gib=$gib" >> "$GITHUB_OUTPUT"
           minutes=$(( 15 + 3 * n )); (( minutes >= 25 )) || minutes=25
           target="${CLIPPY_SEED_DIR:-cmux-tui/target}"
-          fingerprints="$(find -L "$target" -mindepth 3 -maxdepth 4 -type d -path '*/.fingerprint/*' 2>/dev/null | wc -l)"
+          # A seed that hit its own bound leaves no target at all: find then exits 1, and under the step's `bash -e` with
+          # pipefail the assignment ended the step before it wrote `minutes`, so the cold compile ran at the 25-min
+          # default instead of its +20 and timed out with no compile error. A missing target is the coldest one: 0.
+          fingerprints="$( { find -L "$target" -mindepth 3 -maxdepth 4 -type d -path '*/.fingerprint/*' 2>/dev/null || true; } | wc -l | tr -d ' ')"
           warmth="warm ($fingerprints fingerprints)"
           if (( fingerprints < 200 )); then minutes=$(( minutes + 20 )); warmth="cold ($fingerprints fingerprints): +20 min"; fi
           (( minutes <= 60 )) || minutes=60

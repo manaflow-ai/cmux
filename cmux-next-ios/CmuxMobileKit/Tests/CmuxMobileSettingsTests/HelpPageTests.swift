@@ -28,6 +28,8 @@ import CmuxTelemetryUplink
         let suite = "HelpPageTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        // The switch a new install sees is on.
+        #expect(TelemetryPreference.appStoreShares(defaults))
         #expect(TelemetryPreference.appStoreShares(defaults) == TelemetryPreference.appStoreDefaultOn)
         TelemetryPreference.setUserChoice(true, defaults: defaults)
         #expect(TelemetryPreference.appStoreShares(defaults))

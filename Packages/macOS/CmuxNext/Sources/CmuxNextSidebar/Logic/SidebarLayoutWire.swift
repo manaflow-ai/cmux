@@ -129,6 +129,8 @@ nonisolated enum SidebarLayoutWire {
     struct Workspace: Encodable {
         var id, title: String, done, archived, needsYou: Bool, lastActivity: Double?, folder: String?, statusSection, agentState: String
         var height: CGFloat, treeFold: SidebarTreeFold?, machineId: String
+        /// Pinned inside its group (`isPinnedInGroup`): no fold and no "Show N more" hides it.
+        var pinned: Bool
 
         /// `ws` with its row's height under `o` (`m` already resolved for `o`).
         init(_ ws: SidebarWorkspace, machine: String?, metrics m: SidebarLayoutMetrics, options o: SidebarLayoutOptions) {
@@ -138,6 +140,7 @@ nonisolated enum SidebarLayoutWire {
             statusSection = snake(o.grouping.section(ws).rawValue)
             agentState = agentStates[SidebarAgentState.of(ws, lane: o.sessionTree?.states[ws.id])] ?? "idle"
             machineId = ws.machineID.rawValue
+            pinned = ws.isPinnedInGroup
         }
     }
 

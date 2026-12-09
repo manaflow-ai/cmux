@@ -1,6 +1,7 @@
 public import AppKit
 import CmuxNextCompat
 import CmuxNextHibernation
+import CmuxNextPages
 import ImageIO
 public import CmuxNextDesign
 public import CmuxNextWakeups
@@ -15,6 +16,11 @@ public import CmuxNextWakeups
 /// window exists). A pane asks with ``take(_:size:appearance:)`` at its first frame and never waits: it gets
 /// its page when the read has ended (``LaunchRead``: no main-actor hop), else nothing (it shows its loading
 /// state, as with no saved page).
+///
+/// A released page's kept frame is a file. The few kept or asked for last stay decoded as well (``readyLimits``),
+/// so the pane that shows one again draws it in the turn it asks. One that is a file only is read and decoded off
+/// the main thread (``prepare(_:)`` ahead of the ask, else at the ask): the pane gets nothing in that turn and
+/// hears when it is ready (``whenReadEnds(_:_:)``). No ask opens a file or decodes a picture on the main thread.
 ///
 /// ```swift
 /// let images = AgentPaneLaunchImages(state: stateDirectory)
@@ -41,14 +47,29 @@ public final class AgentPaneLaunchImages {
     private let reader: LaunchFileReader
     /// Drops the read's pages after ``prefetch(on:keep:mark:)``'s `keep`.
     private let discard: DemandTimer
-    /// Released pages' dormant records (AgentPageHibernation): a page built again draws its old frame until
+    /// Released pages' kept frames (AgentPageHibernation): a page built again draws its old frame until
     /// it paints, as at launch. The record is the row; its frame's encoded bytes are a file of `heldFrames`,
     /// so a hidden chat costs app memory a record, not its picture (100 hidden chats held 50 to 200 MB of PNGs).
-    private var held: [String: DormantRecord] = [:]
+    private var held: [String: Held] = [:]
     /// The held frames' files (a temporary directory of this launch, under its disk budget, oldest out first).
     private lazy var heldFrames = HibernationSnapshots(capacityBytes: Self.heldFramesCapacity)
     /// The held frames' disk budget: 256 MB is 130 to 500 chat frames at 2x.
     nonisolated static let heldFramesCapacity = 256 << 20
+    /// The held frames kept decoded, the least recently used out first: what ``takePicture(_:size:appearance:where:)``
+    /// hands out. Every other held frame is a file only.
+    private var ready: DecodedPictures
+    /// The most held frames kept decoded, and the most bytes of their pixels: a 1,600 by 1,000 point pane's frame
+    /// at 2x is 25.6 MB, so five of those. A session of 1,500 workspaces holds no more than this decoded.
+    nonisolated static let readyLimits = DecodedPictures.Limits(count: 6, bytes: 128 << 20)
+    /// The held frames being read and decoded off the main thread, by key, each until its read ends (one whose key
+    /// was dropped or held again meanwhile ends too, and its result is discarded).
+    private var decodes: [String: Task<Void, Never>] = [:]
+    /// What runs once a key's read ends: the pane that asked before then (``whenReadEnds(_:_:)``).
+    private var decodeWaiters: [String: @MainActor () -> Void] = [:]
+    /// Counts the frames held: tells a key's frame from the one held for it before (``Held/serial``).
+    private var holds = 0
+    /// What became of released pages' held frames since launch, by event (``noteKeptPicture(_:)``), for diagnostics and tests.
+    public private(set) var keptPictureEvents: [String: Int] = [:]
     /// This Mac's machine id: its tabs keep the bare tab id as their key here (``slot(_:machine:)``).
     public var localMachine: () -> String? = { nil }
     /// The launch read of the saved pages, decoded, by tab key (``prefetch(on:keep:mark:)``); nil before it
@@ -72,13 +93,50 @@ public final class AgentPaneLaunchImages {
         let size: NSSize
     }
 
+    /// A released page's kept frame: its dormant record (the frame's point size and look), and where it was taken.
+    ///
+    /// A page's picture is of its web contents, which are not always the whole content area of its pane: a New Tab
+    /// page lies under its address row. Kept and asked for by one size, such a picture was never found again, and a
+    /// Chromium chat's, declared a point taller than the area, neither.
+    private nonisolated struct Held: Sendable {
+        var record: DormantRecord
+        /// Where the frame's pixels go in the content area: points, origin top-left, y down (``AgentPagePicture/page``).
+        var page: CGRect
+        /// The content area's size when the frame was taken: what a pane asks with (``AgentPagePicture/pane``).
+        var pane: CGSize
+        /// Which hold this is: a read that ends after its key was dropped or held again finds another.
+        var serial: Int
+    }
+
+    /// Where a held frame not kept decoded is read from: its file, or the picture still in memory while that is written.
+    private nonisolated enum KeptSource: Sendable {
+        case file(URL)
+        case image(CGImage)
+    }
+
+    /// How far an asking pane's content area may be from the one a frame was taken in and still be the same area, in
+    /// points: layout rounds a fraction of a point either way.
+    nonisolated static let paneTolerance: CGFloat = 0.5
+
+    /// Whether a pane whose content area is `asked` is the one a frame taken in `pane` was kept for. A pane not laid
+    /// out yet (zero) asks for whatever is kept.
+    nonisolated static func isSamePane(_ asked: CGSize, _ pane: CGSize) -> Bool {
+        asked == .zero || (abs(asked.width - pane.width) <= paneTolerance && abs(asked.height - pane.height) <= paneTolerance)
+    }
+
     /// - Parameters:
     ///   - directory: The saved pages' folder; nil keeps none.
     ///   - reader: Reads them; default from disk (tests record where it runs, or hold it).
     ///   - clock: Times ``prefetch(on:keep:mark:)``'s `keep`; tests pass their own.
-    public init(directory: URL?, reader: LaunchFileReader = LaunchFileReader(), clock: any Clock<Duration> = ContinuousClock()) {
+    public convenience init(directory: URL?, reader: LaunchFileReader = LaunchFileReader(), clock: any Clock<Duration> = ContinuousClock()) {
+        self.init(directory: directory, reader: reader, clock: clock, ready: Self.readyLimits)
+    }
+
+    /// - Parameter ready: The ceiling of the held frames kept decoded (tests pass a small one).
+    init(directory: URL?, reader: LaunchFileReader, clock: any Clock<Duration>, ready: DecodedPictures.Limits) {
         self.directory = directory
         self.reader = reader
+        self.ready = DecodedPictures(limits: ready)
         discard = DemandTimer(owner: "agent-pane.launch-images.keep", clock: clock)
     }
 
@@ -138,26 +196,63 @@ public final class AgentPaneLaunchImages {
     /// ask again and draw its page then instead of its loading state until the live page paints. One waiter per
     /// key: a later call for a waiting key keeps the first. False, and `body` never runs, when no read is under
     /// way (it ended, was dropped, or never started).
+    ///
+    /// The same for a released page's held frame that is being read and decoded off the main thread (the ask found
+    /// it a file only): `body` runs once that read ends, whether the frame is ready, could not be read, or was
+    /// dropped meanwhile; the pane asks again and gets what there is.
     @discardableResult
     public func whenReadEnds(_ key: String, _ body: @escaping @MainActor () -> Void) -> Bool {
+        if decodes[key] != nil {
+            if decodeWaiters[key] == nil { decodeWaiters[key] = body }
+            return true
+        }
         guard read != nil, delivered == nil else { return false }
         if readWaiters[key] == nil { readWaiters[key] = body }
         return true
     }
 
-    /// `key`'s last page for its pane's first frame, at once, never waiting. A released page's frame
-    /// comes first, once, when the pane still has its size (zero: not laid out yet) and appearance:
-    /// after a resize or a light/dark switch the pane shows its loading state instead. Then the page the
-    /// last quit saved, once, if the launch read has ended; before then nil (the pane shows its loading
-    /// state, as with no saved page).
+    /// `key`'s last page for its pane's first frame, at once, never waiting (``takePicture(_:size:appearance:where:)``,
+    /// the picture alone).
     public func take(_ key: String, size: NSSize = .zero, appearance: NSAppearance.Name? = nil) -> NSImage? {
-        if let record = held.removeValue(forKey: key) {
-            // Read before the file goes: the image stays drawable once the store deleted it.
-            let frame = heldFrames.image(for: key)
-            heldFrames.remove(key)
-            let frameSize = NSSize(width: record.width, height: record.height)
-            if let frame, record.appearance == appearance?.rawValue, size == .zero || size == frameSize {
-                return NSImage(cgImage: frame, size: frameSize)
+        takePicture(key, size: size, appearance: appearance)?.image
+    }
+
+    /// `key`'s last page for its pane's first frame, with where its pixels go in the pane's content area, at once,
+    /// never waiting. A released page's frame comes first, once, when it was taken in a content area of `size`
+    /// (``isSamePane(_:_:)``; zero: not laid out yet) and in `appearance`: after a resize or a light/dark switch the
+    /// pane shows its loading state instead. Then the page the last quit saved, once, if the launch read has ended;
+    /// before then nil (the pane shows its loading state, as with no saved page).
+    ///
+    /// An ask a kept frame does not answer leaves it kept: the ask that matches (the pane laid out, or in its own
+    /// look again) still finds it, and so does the hover card (``lastPage(_:appearance:)``). It goes when it is
+    /// handed out, and with ``drop(_:)``.
+    ///
+    /// A kept frame is handed out decoded, a finished bitmap, and only when it is one now. One that is a file only
+    /// starts its read off the main thread and the ask gets nil (not the older page of the last quit either: the
+    /// newer one is coming); ``whenReadEnds(_:_:)`` then tells the pane when to ask again.
+    ///
+    /// - Parameter covers: Whether the pane may draw this picture for its page; a picture it may not draw is not
+    ///   handed out and stays kept.
+    public func takePicture(_ key: String, size: NSSize = .zero, appearance: NSAppearance.Name? = nil,
+                            where covers: (NSImage) -> Bool = { _ in true }) -> AgentPagePicture? {
+        if let kept = held[key] {
+            if kept.record.appearance != appearance?.rawValue {
+                noteKeptPicture("other-look")
+            } else if !Self.isSamePane(size, kept.pane) {
+                noteKeptPicture("other-area")
+            } else if let frame = ready.use(key) {
+                let image = NSImage(cgImage: frame, size: kept.page.size)
+                if covers(image) {
+                    drop(key)
+                    noteKeptPicture("found")
+                    return AgentPagePicture(image: image, page: kept.page, pane: kept.pane)
+                }
+            } else {
+                readAhead(key)
+                if decodes[key] != nil {
+                    noteKeptPicture("reading")
+                    return nil
+                }
             }
         }
         guard let read else { return nil }
@@ -165,33 +260,141 @@ public final class AgentPaneLaunchImages {
             mark("agent_pane.launch_image_missed")
             return nil
         }
-        guard let page = pages[key], taken.insert(key).inserted else { return nil }
-        return NSImage(cgImage: page.image, size: page.size)
+        guard let page = pages[key], !taken.contains(key) else { return nil }
+        let image = NSImage(cgImage: page.image, size: page.size)
+        guard covers(image) else { return nil }
+        taken.insert(key)
+        return AgentPagePicture(filling: image)
     }
 
     /// `key`'s last page without handing it out: a released page's held frame, else the page the last quit saved
     /// while the launch read keeps it. The hover card's miniature shows it for a chat not on screen since (#51768).
     /// A held frame taken in the other light or dark look than `appearance` is skipped, as ``take(_:size:appearance:)`` does.
+    ///
+    /// It opens no file: a held frame that is a file only starts its read off the main thread and is not returned
+    /// by this call (``lastPageRead(_:appearance:)`` waits for it).
     public func lastPage(_ key: String, appearance: NSAppearance.Name? = nil) -> CGImage? {
-        if let record = held[key], appearance == nil || record.appearance == nil || record.appearance == appearance?.rawValue {
-            if let frame = heldFrames.image(for: key) { return frame }
-            held[key] = nil // the store's budget let it go
+        if let record = held[key]?.record, appearance == nil || record.appearance == nil || record.appearance == appearance?.rawValue {
+            if let frame = ready.peek(key) ?? heldFrames.memoryImage(for: key) { return frame }
+            readAhead(key)
         }
         return (delivered ?? read?.value)?[key]?.image
     }
 
-    /// Holds `image` as tab `key`'s frame until ``take(_:size:appearance:)`` or ``drop(_:)``.
+    /// ``lastPage(_:appearance:)``, waiting for a held frame that is a file only to be read and decoded off the
+    /// main thread: the hover card's miniature of a chat released long ago.
+    public func lastPageRead(_ key: String, appearance: NSAppearance.Name? = nil) async -> CGImage? {
+        let page = lastPage(key, appearance: appearance)
+        guard let decode = decodes[key] else { return page }
+        await decode.value
+        return lastPage(key, appearance: appearance) ?? page
+    }
+
+    /// Reads and decodes the held frames of `keys` off the main thread ahead of their panes' asks, the likeliest
+    /// first: the tabs a person can switch to next (the other tabs of a pane on screen, the nearest first). A key
+    /// with no held frame is skipped, so a caller passes every tab, released or not. Only as many as are kept
+    /// decoded count (``readyLimits``); the rest stay files, read when asked for.
+    public func prepare(_ keys: [String]) {
+        // The likeliest last, so it is the most recently used and the last to go.
+        for key in keys.filter({ held[$0] != nil }).prefix(ready.limits.count).reversed() {
+            if ready.use(key) != nil { continue }
+            guard decodes.count < ready.limits.count else { continue }
+            readAhead(key)
+        }
+    }
+
+    /// Starts reading and decoding `key`'s held frame off the main thread, unless it is decoded or being read.
+    private func readAhead(_ key: String) {
+        guard let kept = held[key], decodes[key] == nil, !ready.contains(key) else { return }
+        let source: KeptSource
+        if let image = heldFrames.memoryImage(for: key) {
+            source = .image(image)
+        } else if let url = heldFrames.fileURL(for: key) {
+            source = .file(url)
+        } else {
+            held[key] = nil // the store's budget let it go
+            return
+        }
+        let serial = kept.serial, reader = reader
+        // task-owner: one read and decode; `decodes` holds it until it ends, and a key dropped meanwhile discards its result
+        decodes[key] = Task { [weak self] in
+            let frame = await Self.decoded(source, reader)
+            self?.readAheadEnded(key, serial: serial, frame)
+        }
+    }
+
+    /// A held frame as a finished bitmap: its file read and decoded, or its picture still in memory drawn once. Off
+    /// the main thread.
+    @concurrent private nonisolated static func decoded(_ source: KeptSource, _ reader: LaunchFileReader) async -> CGImage? {
+        switch source {
+        case .file(let url): return reader.image(at: url, maximumBytes: heldFramesCapacity).map { DecodedPictures.bitmap(of: $0) }
+        case .image(let image): return DecodedPictures.bitmap(of: image)
+        }
+    }
+
+    /// `key`'s read for the hold `serial` ended with `frame` (nil: its file is gone or not a picture). The frame is
+    /// kept decoded when the key still holds that frame (not dropped or held again meanwhile), and the pane that
+    /// asked hears (``whenReadEnds(_:_:)``).
+    private func readAheadEnded(_ key: String, serial: Int, _ frame: CGImage?) {
+        decodes[key] = nil
+        let waiter = decodeWaiters.removeValue(forKey: key)
+        if held[key]?.serial == serial, !ready.contains(key) {
+            // A frame that cannot be read is no frame: the next ask says so at once.
+            if let frame, ready.fits(frame) {
+                ready.insert(frame, for: key)
+                noteKeptPicture("read")
+            } else {
+                drop(key)
+                noteKeptPicture("unread")
+            }
+        }
+        waiter?()
+    }
+
+    /// Counts `event` (``keptPictureEvents``) and writes it to the input journal (bench and Debug builds), as
+    /// `kept-picture EVENT`:
+    /// - `kept`, `refused`: a released page's frame was held, or was not (it could not be encoded, or is larger than
+    ///   the whole ceiling); `none`: a release whose page gave no frame at all.
+    /// - `found`: an ask was handed its frame, decoded. `reading`: an ask found a file only, and its read started.
+    /// - `read`, `unread`: a read ended with a frame, or without one.
+    /// - `other-area`, `other-look`: an ask a held frame did not answer, by why.
+    func noteKeptPicture(_ event: String) {
+        keptPictureEvents[event, default: 0] += 1
+        PagePictureJournal.note("kept-picture \(event)")
+    }
+
+    /// Holds `frame` as tab `key`'s frame until ``take(_:size:appearance:)`` or ``drop(_:)``: a picture of a whole
+    /// content area of `size` (a page with no native row above it).
     @discardableResult
     public func hold(_ key: String, _ frame: CGImage, size: NSSize, appearance: NSAppearance.Name?) async -> Bool {
-        guard size.width > 0, size.height > 0 else { return false }
-        let data = await Task.detached(priority: .utility) { frame.pageImageData() }.value
-        guard let data else {
+        await hold(key, frame, page: CGRect(origin: .zero, size: size), pane: size, appearance: appearance)
+    }
+
+    /// Holds `frame` as tab `key`'s frame until ``takePicture(_:size:appearance:where:)`` or ``drop(_:)``.
+    ///
+    /// - Parameters:
+    ///   - page: Where the frame's pixels go in its pane's content area: points, origin top-left, y down. Its size
+    ///     is the frame's point size.
+    ///   - pane: The content area's size now: a pane asks with it.
+    @discardableResult
+    public func hold(_ key: String, _ frame: CGImage, page: CGRect, pane: CGSize, appearance: NSAppearance.Name?) async -> Bool {
+        guard page.width > 0, page.height > 0 else { return false }
+        // The frame's file bytes, and the frame as a finished bitmap: the page released last is the likeliest shown next.
+        let made = await Task.detached(priority: .utility) { frame.pageImageData().map { ($0, DecodedPictures.bitmap(of: frame)) } }.value
+        // A frame larger than the whole ceiling could never be handed out: it is not kept.
+        guard let (data, bitmap) = made, ready.fits(bitmap) else {
             drop(key)
+            noteKeptPicture("refused")
             return false
         }
         heldFrames.insert(HibernationSnapshots.Picture(data: data, image: frame), for: key)
-        held[key] = DormantRecord(kind: .agentChat, key: key, width: size.width, height: size.height,
-                                  appearance: appearance?.rawValue, frameBytes: data.count)
+        holds += 1
+        held[key] = Held(record: DormantRecord(kind: .agentChat, key: key, width: page.width, height: page.height,
+                                               appearance: appearance?.rawValue, frameBytes: data.count),
+                         page: page, pane: pane, serial: holds)
+        ready.insert(bitmap, for: key)
+        noteKeptPicture("kept")
+        decodeWaiters.removeValue(forKey: key)?() // a pane that waited for the frame held before: this one is ready
         return true
     }
 
@@ -199,6 +402,16 @@ public final class AgentPaneLaunchImages {
     public func drop(_ key: String) {
         held[key] = nil
         heldFrames.remove(key)
+        ready.remove(key)
+    }
+
+    /// The held frames kept decoded now, the bytes of their pixels, and how many are being read and decoded, for
+    /// diagnostics and tests: never over ``readyLimits``.
+    public var readyCounts: (count: Int, bytes: Int, reading: Int) { (ready.count, ready.bytes, decodes.count) }
+
+    /// Returns once every read of a held frame started so far has ended (tests).
+    func readAheadSettled() async {
+        while let decode = decodes.values.first { await decode.value }
     }
 
     /// The held frames' count and bytes (on disk, and in memory while their files are written), for diagnostics and tests.
