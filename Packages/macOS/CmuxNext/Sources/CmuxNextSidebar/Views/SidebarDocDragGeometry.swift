@@ -49,6 +49,8 @@ import Foundation
     /// For a header's row: member rows whose per-side acceptance has `before != after` (pinned prefix and/or
     /// archived suffix boundaries), cached once per header so windowed geometry matches full geometry on large groups.
     private var boundaries: [Int: [Int]] = [:]
+    /// Top-level boundary rows per section (`topLevelBoundaryRows(in:)`), cached once per section per drag.
+    private var sectionBoundaries: [String: [Int]] = [:]
     /// The window the last question was answered from; the next one near it is answered from it too.
     private var window: Window?
 
@@ -155,6 +157,10 @@ import Foundation
             guard !own.isEmpty else { continue }
             if own.contains(where: { $0.slot.kind == .group }) { groups.insert(index) }
             groups.formUnion(headers(above: index))
+            // A clamped top-level row snaps to its section's boundary (archived suffix), which may be off the window.
+            for entry in own where entry.slot.parent == nil && isClamped(entry.slot) {
+                extra.formUnion(topLevelBoundaryRows(in: entry.slot.section))
+            }
         }
         for header in groups {
             extra.insert(header)
@@ -201,6 +207,29 @@ import Foundation
             }
         }
         boundaries[header] = found
+        return found
+    }
+
+    private func isClamped(_ slot: SidebarDragGeometry.Slot) -> Bool {
+        (acceptance[slot.key] ?? slot.item.flatMap { acceptance[$0] })?.clamped == true
+    }
+
+    /// Top-level rows of `section` whose per-side acceptance has `before != after` (the archived suffix
+    /// boundary), cached once per section per drag, so a clamped top-level hit snaps as the full geometry does.
+    private func topLevelBoundaryRows(in section: String) -> [Int] {
+        if let cached = sectionBoundaries[section] { return cached }
+        var found: [Int] = []
+        for index in layout.rows.indices {
+            // Read the table by the row's item first: only a one-sided row is made into slots.
+            let row = layout.rows[index]
+            guard row.depth == 0, row.group == nil, let id = doc.item(row.key),
+                  let acc = acceptance[id], acc.before != acc.after,
+                  let slot = entries(at: index).first?.slot, slot.section == section, slot.parent == nil,
+                  slot.kind == .row || slot.kind == .group else { continue }
+            found.append(index)
+            if found.count == 2 { break }
+        }
+        sectionBoundaries[section] = found
         return found
     }
 

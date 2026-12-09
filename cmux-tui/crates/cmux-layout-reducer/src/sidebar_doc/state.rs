@@ -215,11 +215,11 @@ impl<'a> DragTier<'a> {
 /// Aggregate pin-side classification of dragged workspaces when dropping inside a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DraggedPinKind {
-    /// No workspaces in payload (groups or untiered items only): no pinned-run constraint.
+    /// Empty payload: no pinned-run constraint.
     None,
     /// Every dragged workspace keeps a pin inside a group (`PinnedInBand` or `PinnedInGroup`).
     AllPinned,
-    /// Every dragged workspace is unpinned inside a group.
+    /// Every dragged item is unpinned inside a group (a dragged group counts as unpinned).
     AllUnpinned,
     /// Drag mixes pinned and unpinned workspaces: only the exact pinned/unpinned boundary is legal.
     Mixed,
@@ -252,10 +252,8 @@ impl DraggedArchiveKind {
 
 impl DraggedPinKind {
     pub const fn combine(self, item: ItemPinState<'_>, is_workspace: bool) -> Self {
-        if !is_workspace {
-            return self;
-        }
-        let pinned = item.keeps_pin_in_group();
+        // A dragged group never keeps a pin: `reduce::place` puts it on the unpinned side.
+        let pinned = is_workspace && item.keeps_pin_in_group();
         match (self, pinned) {
             (Self::None, true) => Self::AllPinned,
             (Self::None, false) => Self::AllUnpinned,

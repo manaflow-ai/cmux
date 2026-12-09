@@ -192,9 +192,8 @@ extension SidebarListViewComponents {
         autoscroll.stop()
         if SidebarListPinDrop.finish(self, drag) { return }
         if let windowPoint, finishDragOut(drag, at: windowPoint) { return } // the release decides; none: a programmatic end
-        // A non-document group dropped where it came from, or where nothing takes it, goes back as for a cancel.
-        // For a document group drag, `dropKeepsPlace` decides below so dragging the last pinned group across the
-        // hairline divider into index 0 of the unpinned list (same geometric slot, different section) succeeds.
+        // A group dropped where nothing takes it goes back as for a cancel. A non-document group also goes back
+        // from its origin slot; a document group's target alone decides (`dropKeepsPlace` below handles its origin).
         if let group = drag.group {
             if drag.docItems == nil {
                 if group.slot == group.slots.origin || drag.groupDrop == nil { return cancelDrag() }
@@ -234,6 +233,8 @@ extension SidebarListViewComponents {
             reload(animated: true, adopt: true)
             // A settle that ended inside that reload already aimed the card (landSettled): keep its target.
             if landing === drag { return }
+            // Refused or sent nothing: the card flies home, showing its own pin again (as `cancelDrag` does).
+            if settling == nil { updateDragLiftPinPreview(drag, revert: true) }
             return land(drag, at: settling == nil ? nil : settleFrame(drag))
         }
         guard let target = drag.target else { return cancelDrag() }

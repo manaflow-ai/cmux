@@ -554,6 +554,8 @@ fn exhaustive_bfs_model_check_proves_all_pin_drag_invariants() {
             vec!["g2".into()],
             vec![w1.clone(), w3.clone()], // potentially mixed pinned + unpinned!
             vec![w1.clone(), w2.clone()], // same-group pair (potentially mixed!)
+            vec![w1.clone(), "g2".into()], // workspace + group (group counts as unpinned)
+            vec![w3.clone(), "g1".into()],
         ];
 
         for payload in payloads {
