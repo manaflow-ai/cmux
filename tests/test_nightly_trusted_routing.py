@@ -689,8 +689,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                                    'vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER': 'on'}
                         allowed = ({hosted_route(name, attempt)} if name in HOSTED_SECRET_JOBS or name in HOSTED_PREFLIGHT_JOBS
                                    else {CMUX_LINUX} if name in CMUX_LINUX_JOBS
-                                   else {RESERVED_LINUX} if name in RESERVED_MEMORY_JOBS
-                                   or name in RESERVED_LINUX_CONTROLS or name == 'decide'
+                                   else {RESERVED_LINUX} if name in RESERVED_MEMORY_JOBS or name == 'decide'
                                    else OUR_LABELS - {HOSTED} | {RESERVED_LINUX} if name in NIGHTLY_NEXT_ONLY_OWNED
                                    else OUR_LABELS - {HOSTED})
                         with self.subTest(job=name, runner=runner, attempt=attempt, primary=primary):
@@ -1326,12 +1325,6 @@ CONTROL_ROUTE_EXEMPT = {
                             '(test_no_signing_job_reads_an_owned_runner_variable pins it)',
     'promote-nightly-next-acked': 'retired (if: false) twin of promote-nightly-next, same route',
 }
-# Credentialed Linux controls whose every manaflow-ai route is the nightly's reserved Linux label (RESERVED_LINUX), which
-# no pull request job may name (tests/test_ci_nightly_labels_reserved.py): checked as the nightly-only pool is, every
-# attempt and every RUNNER_POOLS value, forks on hosted Ubuntu. job -> why.
-RESERVED_LINUX_CONTROLS: dict[str, str] = {
-    'supersede-queued-nightly-next': 'cancels superseded runs with the job token on reserved Nightly Linux',
-}
 CONTROL_SCOPES = {
     'attest-nightly-remote-daemon': ('permissions', {'contents': 'read', 'attestations': 'write', 'id-token': 'write'}),
     'route-visual-gate-nightly': ('environment', {'name': 'ci-routing-agent', 'deployment': False}),
@@ -1370,7 +1363,7 @@ def control_route_failures(doc):
             # Both routes are reserved for Nightly. Keep checking main and RC separately from NEXT.
             refs = ('refs/heads/nightly-next', 'refs/heads/main', 'refs/heads/rc') if job == 'decide' else ('refs/heads/nightly-next',)
             for ref in refs:
-                reserved = job in RESERVED_LINUX_CONTROLS or (job == 'decide' and ref == 'refs/heads/nightly-next')
+                reserved = job == 'decide' and ref == 'refs/heads/nightly-next'
                 expected = RESERVED_LINUX if reserved else NIGHTLY_ONLY
                 for pool in ('', '{}', '{"linux":"blacksmith-16vcpu-ubuntu-2404"}', '{"linux":"cmux-fleet-linux-x64"}'):
                     for attempt in (1, 2, 3):
@@ -1397,12 +1390,6 @@ class CredentialedControls(unittest.TestCase):
                 self.assertIn(job, CREDENTIALED_CONTROL_JOBS)
                 self.assertTrue(reason.strip())
                 self.assertTrue(runs_on_text(DOC['jobs'][job], job).endswith(f"|| '{NIGHTLY_SLOT}' }}}}"))
-        for job, reason in RESERVED_LINUX_CONTROLS.items():
-            with self.subTest(job=job):
-                self.assertIn(job, CREDENTIALED_CONTROL_JOBS)
-                self.assertTrue(reason.strip())
-                self.assertEqual(control_select(DOC, job), RESERVED_LINUX)
-
     def test_every_control_takes_our_nightly_pool_and_forks_take_hosted(self):
         self.assertEqual(control_route_failures(DOC), {})
 
