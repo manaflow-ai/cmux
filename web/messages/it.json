@@ -3562,33 +3562,33 @@
       "docsLink": "Leggi la documentazione",
       "showcases": {
         "split": {
-          "title": "Agenti, terminali e browser in un'unica finestra",
-          "body": "Avvia qualsiasi cosa dal composer della nuova scheda, poi affiancala a ciò su cui stai lavorando.",
+          "title": "Una finestra. Tutti gli agenti.",
+          "body": "Chiedi, dividi, esegui e naviga senza uscirne.",
           "label": "cmux: una domanda a una chat di agente, poi un terminale e un browser in split",
           "points": {
-            "chats": {
-              "title": "Chat con gli agenti",
-              "body": ": Claude Code, Codex, OpenCode e Pi, ognuno con il suo modello e il suo livello di effort"
+            "ask": {
+              "title": "Chiedi qualsiasi cosa",
+              "body": "Scrivi in una nuova scheda e un agente se ne occupa."
             },
-            "terminals": {
-              "title": "Terminali Ghostty",
-              "body": ": esegui qualsiasi agente da CLI così com'è, come codex --yolo"
+            "split": {
+              "title": "Dividi",
+              "body": "⌘D apre un riquadro a destra, ⇧⌘D sotto."
             },
-            "browser": {
-              "title": "Schede Chromium",
-              "body": ": con le tue estensioni di Chrome, la cronologia e gli accessi"
+            "terminal": {
+              "title": "Qualsiasi CLI",
+              "body": "Codex, Claude Code o altro, in un terminale Ghostty."
             },
-            "splits": {
-              "title": "Split",
-              "body": ": ⌘D divide a destra, ⇧⌘D divide in basso"
+            "models": {
+              "title": "Scegli il modello",
+              "body": "Opus, Gemini o GPT, per ogni chat."
             },
-            "columns": {
-              "title": "Colonne scorrevoli",
-              "body": ": colonne in stile Niri, schermate e spazi (Spaces)"
+            "extensions": {
+              "title": "Le tue estensioni",
+              "body": "Vere schede Chromium con le tue estensioni di Chrome."
             },
-            "rings": {
-              "title": "Anelli di notifica",
-              "body": ": un punto blu nella barra laterale quando un agente ha bisogno di te"
+            "keepGoing": {
+              "title": "Vai avanti",
+              "body": "L'agente continua a rispondere mentre navighi."
             }
           }
         },

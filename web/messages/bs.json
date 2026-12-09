@@ -3562,33 +3562,33 @@
       "docsLink": "Pročitajte dokumentaciju",
       "showcases": {
         "split": {
-          "title": "Agenti, terminali i preglednici u jednom prozoru",
-          "body": "Pokrenite bilo šta iz composera nove kartice, pa ga podijelite pored onoga na čemu radite.",
+          "title": "Jedan prozor. Svi agenti.",
+          "body": "Pitajte, dijelite, pokrećite i pregledajte bez napuštanja prozora.",
           "label": "cmux: pitanje u chatu s agentom, zatim terminal i preglednik u podjelama",
           "points": {
-            "chats": {
-              "title": "Chatovi s agentima",
-              "body": ": Claude Code, Codex, OpenCode i Pi, svaki sa svojim modelom i nivoom truda"
+            "ask": {
+              "title": "Pitajte bilo šta",
+              "body": "Upišite u novu karticu i agent preuzima."
             },
-            "terminals": {
-              "title": "Ghostty terminali",
-              "body": ": pokrenite bilo kojeg CLI agenta kakav jeste, npr. codex --yolo"
+            "split": {
+              "title": "Podijelite",
+              "body": "⌘D otvara panel desno, ⇧⌘D ispod."
             },
-            "browser": {
-              "title": "Chromium kartice",
-              "body": ": s vašim Chrome ekstenzijama, historijom i prijavama"
+            "terminal": {
+              "title": "Bilo koji CLI",
+              "body": "Codex, Claude Code ili bilo šta drugo, u Ghostty terminalu."
             },
-            "splits": {
-              "title": "Podjele",
-              "body": ": ⌘D dijeli udesno, ⇧⌘D dijeli nadolje"
+            "models": {
+              "title": "Odaberite model",
+              "body": "Opus, Gemini ili GPT, za svaki chat posebno."
             },
-            "columns": {
-              "title": "Kolone koje se skrolaju",
-              "body": ": kolone u Niri stilu, ekrani i prostori (Spaces)"
+            "extensions": {
+              "title": "Vaše ekstenzije",
+              "body": "Prave Chromium kartice s vašim Chrome ekstenzijama."
             },
-            "rings": {
-              "title": "Prstenovi obavještenja",
-              "body": ": plava tačka u bočnoj traci kad agentu trebate"
+            "keepGoing": {
+              "title": "Nastavite",
+              "body": "Agent nastavlja odgovarati dok vi pregledate."
             }
           }
         },
