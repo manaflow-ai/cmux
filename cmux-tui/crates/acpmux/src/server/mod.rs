@@ -116,10 +116,6 @@ mod goal;
 mod harness_admin;
 mod harness_enable;
 mod held_rows;
-mod frame_rows;
-#[cfg(test)]
-#[path = "frame_rows_tests.rs"]
-mod frame_rows_tests;
 mod history;
 pub(crate) mod host_power;
 mod http_refusal;
@@ -511,8 +507,6 @@ pub struct Conn {
     /// The rows of an attached chat's turn-opening records, held so the turn's first output is
     /// not queued behind them (`held_rows.rs`).
     held_rows: held_rows::HeldRows,
-    /// Its unattached sidebar rows, one per chat per frame (`frame_rows.rs`).
-    frame_rows: frame_rows::FrameRows,
     /// The chats attached here that moved to a peer, or are being moved (`follow.rs`).
     follows: follow::Follows,
     /// The chats a `session/load` replayed here: their message notices go once.
