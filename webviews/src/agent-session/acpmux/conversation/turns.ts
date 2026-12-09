@@ -246,6 +246,8 @@ const footerSays = (row: AcpmuxRow) =>
 /// buttons shold also leav eif they expired").
 export const isEmptyFooter = (row: AcpmuxRow) =>
   row.kind === "turnSummary" &&
+  // The turn that just ended keeps the live line's slot until it is off screen (turnEndKeep.ts).
+  row.turnEndKept !== true &&
   !row.text &&
   !row.githubConnect &&
   (failureExpired(row) || (row.status !== "failed" && row.status !== "error" && !endsOnWork(row)));
