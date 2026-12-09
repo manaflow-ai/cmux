@@ -29,7 +29,8 @@ public final class BrowserPrompt: Identifiable {
     public var dismissalResponse: BrowserPromptResponse {
         switch kind {
         // Dismissing these questions leaves the site setting unchanged.
-        case .permission(.automaticDownloads), .permission(.clipboard), .permission(.location), .permission(.notifications): .cancel
+        case .permission(.automaticDownloads), .permission(.clipboard), .permission(.location), .permission(.notifications),
+             .permission(.localNetwork), .permission(.loopbackNetwork): .cancel
         case .permission, .screenShareSources: .deny
         case .alert: .accept
         // A tab closed without asking (quit, a replaced page) leaves the page.

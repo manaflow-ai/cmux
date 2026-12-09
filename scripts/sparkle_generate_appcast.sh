@@ -119,6 +119,12 @@ if [[ ! -x "$sign_update" ]]; then
   exit 1
 fi
 
+# macOS can clone the previous DMGs on APFS, with an ordinary copy as fallback.
+# Preserve the bases' metadata, as before; the new archive keeps its staging time.
+copy_previous_archive=(cp -p)
+if [[ "$OSTYPE" == darwin* ]]; then
+  copy_previous_archive+=(-c)
+fi
 archives_dir="$work_dir/archives"
 mkdir -p "$archives_dir"
 cp "$DMG_PATH" "$archives_dir/$(basename "$DMG_PATH")"
@@ -132,7 +138,7 @@ if [[ -n "$PREBUILD_ONLY_DIR" ]]; then
   previous_count=0
   for previous in "${SPARKLE_PREVIOUS_ARCHIVES_DIR:-/nonexistent}"/*.dmg; do
     [[ -f "$previous" ]] || continue
-    cp -p "$previous" "$archives_dir/$(basename "$previous")"
+    "${copy_previous_archive[@]}" "$previous" "$archives_dir/$(basename "$previous")"
     previous_count=$((previous_count + 1))
   done
   if [[ "$previous_count" -gt 0 ]]; then
@@ -203,7 +209,7 @@ if [[ -n "${SPARKLE_PREVIOUS_ARCHIVES_DIR:-}" ]]; then
   previous_count=0
   for previous in "$SPARKLE_PREVIOUS_ARCHIVES_DIR"/*.dmg; do
     [[ -f "$previous" ]] || continue
-    cp -p "$previous" "$archives_dir/$(basename "$previous")"
+    "${copy_previous_archive[@]}" "$previous" "$archives_dir/$(basename "$previous")"
     previous_count=$((previous_count + 1))
   done
   echo "Previous archives available for deltas: $previous_count"
@@ -354,6 +360,32 @@ fi
 floor_tool="$(dirname "$0")/ci/appcast_minimum_system_version.py"
 python3 "$floor_tool" enforce "$generated_appcast_path" \
   --archive "$(basename "$DMG_PATH")" --minimum "$SPARKLE_MINIMUM_SYSTEM_VERSION"
+
+# Optional: phased rollout for stable releases (Sparkle sparkle:phasedRolloutInterval,
+# seconds per group across 7 groups; e.g. 86400 rolls out ~1/7 of background updaters per day
+# while manual "Check for Updates" still offers the update immediately).
+if [[ -n "${SPARKLE_PHASED_ROLLOUT_INTERVAL:-}" ]]; then
+  python3 - "$generated_appcast_path" "$(basename "$DMG_PATH")" "$SPARKLE_PHASED_ROLLOUT_INTERVAL" <<'EOF'
+import re, sys, urllib.parse
+path, dmg_name, interval = sys.argv[1:4]
+if not re.fullmatch(r"[1-9][0-9]*", interval):
+    sys.exit(f"invalid SPARKLE_PHASED_ROLLOUT_INTERVAL {interval!r} (expected positive integer seconds)")
+xml = open(path, encoding="utf-8").read()
+names = {dmg_name, urllib.parse.quote(dmg_name)}
+tag = f"<sparkle:phasedRolloutInterval>{interval}</sparkle:phasedRolloutInterval>"
+items = list(re.finditer(r"<item>.*?</item>", xml, re.S))
+matched = [m for m in items if any(re.search(r'<enclosure[^>]*url="[^"]*/' + re.escape(n) + '"', m.group(0)) for n in names)]
+if len(matched) != 1:
+    sys.exit(f"ERROR: expected one item for {dmg_name} to tag phased rollout, found {len(matched)}")
+item = re.sub(r"\s*<sparkle:phasedRolloutInterval>[^<]*</sparkle:phasedRolloutInterval>", "", matched[0].group(0))
+item, count = re.subn(r"(<item>)", rf"\1\n            {tag}", item, count=1)
+if count != 1:
+    sys.exit("ERROR: failed to inject sparkle:phasedRolloutInterval")
+xml = xml[:matched[0].start()] + item + xml[matched[0].end():]
+open(path, "w", encoding="utf-8").write(xml)
+print(f"Set sparkle:phasedRolloutInterval={interval} on {dmg_name}")
+EOF
+fi
 # Optional: the last build below the floor (the final legacy release), so
 # older macOS keeps being offered it instead of nothing. See
 # skills/cmux-release/references/cmux-next-update-floor.md.

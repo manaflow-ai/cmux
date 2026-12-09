@@ -616,6 +616,45 @@ fn an_agent_never_inherits_another_harness_login() {
     );
 }
 
+/// A gateway launcher's Codex (`sr2 codex app-server`) runs as the launcher, with exactly the
+/// words a plain `codex app-server` launch gets after its `codex` word: the options acpmux adds
+/// (a hoisted `-c`) go to Codex, never before the launcher's subcommand, and `CODEX_PATH` does
+/// not replace the launcher, which picks its own codex.
+#[test]
+fn a_gateway_launchers_codex_gets_codexs_words_after_its_codex() {
+    let profile = |argv: &[&str], env: &[(&str, &str)]| crate::config::HarnessProfile {
+        kind: crate::config::HarnessKind::Acp,
+        argv: argv.iter().map(|a| (*a).to_owned()).collect(),
+        env: env.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
+        description: None,
+        fallback: None,
+        family: Some("codex".into()),
+        models: vec![],
+        model: None,
+        effort: None,
+        policy: None,
+    };
+    let built = |p: &crate::config::HarnessProfile| {
+        let cmd = harness_command("codex-sr2", p, &std::env::temp_dir(), None, None).unwrap();
+        let program = cmd.as_std().get_program().to_string_lossy().into_owned();
+        let args: Vec<String> =
+            cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        (program, args)
+    };
+    let tail = ["app-server", "-c", "personality=\"pragmatic\""];
+    let (_, plain) = built(&profile(&[&["codex"][..], &tail].concat(), &[]));
+    let (program, args) = built(&profile(
+        &[&["/opt/gw/sr2", "codex"][..], &tail].concat(),
+        &[("CODEX_PATH", "/opt/other/codex")],
+    ));
+    assert_eq!(program, "/opt/gw/sr2");
+    assert_eq!(args.first().map(String::as_str), Some("codex"), "{args:?}");
+    assert_eq!(args[1..], plain[..], "{args:?}");
+    let sub = args.iter().position(|a| a == "app-server").expect("app-server");
+    let config = args.iter().position(|a| a == "personality=\"pragmatic\"").expect("-c");
+    assert!(0 < config && config < sub, "{args:?}");
+}
+
 /// No agent ever starts with the background gateway priority, so no process it starts (a
 /// `claude -p` in its shell, a helper) inherits it: not from the hub's class, a profile, or a
 /// login's header line, on Claude Code or any other harness (Lawrence, 2026-12-04: "never send

@@ -20,10 +20,6 @@
 
 use super::*;
 
-/// Auto mode's import of a chat's Cloud copy: it settles an open turn as this file does.
-#[path = "auto_import.rs"]
-mod auto_import;
-
 /// What a deferred start read before its ready line, for the chat logs read after it.
 #[derive(Default)]
 pub(crate) struct LoadPlan {
@@ -163,7 +159,9 @@ impl Hub {
             adopted.as_mut().enable();
             {
                 let plan = self.load_plan.lock().unwrap_or_else(|e| e.into_inner());
-                if !plan.adopting.contains(id) || plan.adopted.contains(id) {
+                if plan.adopted.contains(id)
+                    || (!plan.adopting.contains(id) && (!plan.listed || *ready.borrow()))
+                {
                     return;
                 }
             }

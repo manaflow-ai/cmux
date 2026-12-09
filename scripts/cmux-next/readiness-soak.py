@@ -154,7 +154,9 @@ def own_copy(app, work):
     plist = os.path.join(copy, "Contents/Info.plist")
     with open(plist, "rb") as handle:
         info = plistlib.load(handle)
-    info["CFBundleIdentifier"] = f"{info.get('CFBundleIdentifier', '')}.soak{os.getpid()}"
+    soak_bundle_id = f"{info.get('CFBundleIdentifier', '')}.soak{os.getpid()}"
+    info["CFBundleIdentifier"] = soak_bundle_id
+    info["CrProductDirName"] = f"{soak_bundle_id}/Chromium"
     with open(plist, "wb") as handle:
         plistlib.dump(info, handle)
     signed = run("codesign", "--force", "--deep", "--sign", "-", copy, timeout=900)

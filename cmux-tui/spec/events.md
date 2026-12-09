@@ -1182,8 +1182,17 @@ object{event:"workspace-presentation-changed",workspace:Id,entity:Workspace}
 
 Emitted when a tab's metadata changes without a structural change: its
 pinned flag, its presented directory (and so its git HEAD), or its unread
-notification marker. `entity` is the full refreshed `Tab`. It carries no
-workspace revision.
+notification marker. Also emitted when a tab moves to another index of its
+pane or to another pane that exists: `pane` and `index` name where the tab
+is now, and a client moves its record there. `entity` is the full refreshed
+`Tab`. It carries no workspace revision.
+
+A notification that raises a tab's unread marker, the read or clear that
+takes it down, and a tab move between panes that exist send `tab-changed`
+alone, with no `tree-changed`: a `deltas` subscriber applies the delta and
+does not read the tree again. A `coarse` subscriber receives `tree-changed`
+in its place, as for every delta. A move that adds or removes a pane has no
+delta and sends `tree-changed`.
 
 ```text
 object{event:"tab-changed",workspace:Id,screen:Id,pane:Id,surface:Id,index:usize,entity:Tab,transaction?:string}
@@ -1193,7 +1202,8 @@ After a tab drag command (`move-tab`, `move-tab-to-workspace`,
 `move-tab-to-split`, `move-tab-to-column`, `move-tab-to-new-workspace`), the
 moved tab's `tab-changed` carries the request's `transaction` so the frontend
 that dropped the tab can reconcile its optimistic layout. It follows the
-drag's `tree-changed`.
+drag's `tree-changed` when the drag sends one: `move-tab` between panes that
+exist sends none.
 
 ### tree-changed
 
@@ -1955,7 +1965,7 @@ Meaning: Live PTY bytes applied after the `vt-state` snapshot. Chunks preserve b
 
 Without `attach-output-coalesce-v1`, each PTY read is one `output` event. A connection that declared `attach-output-coalesce-v1` in `set-client-info` before a bytes attach (see `attach-surface`, `output_coalesce_ms`) gets at most one `output` per interval (default 16.667 ms): the bytes of one interval concatenated in order, the first bytes after an idle interval at once, at most about 1 MiB per event, and any held bytes before any other attach event. Its `scroll-changed` events follow the same interval (the newest position). The event's shape is unchanged.
 
-`attach-frames-v1` (local Unix connections only; refused on a WebSocket and the remote entry): a connection that declared it in `set-client-info` gets each plain `output` of its byte attach and its snapshot viewer as a binary OUTPUT frame instead of this line, in the same order among the stream's JSON lines. A frame starts with byte `0xFF` (never the first byte of a JSON line) and a 16-byte little-endian header: `u8 0xFF`, `u8 kind` (1 = OUTPUT), `u16 stream` (0: the connection's only attach), `u32 len`, `u64 offset` (the terminal stream offset of the payload's first byte; a snapshot viewer's JSON `offset` is the end, so the first frame after a READY starts at the READY's `offset`), then `len` raw PTY bytes and no newline. `output` with `colors`, and every other event, stays a JSON line. Wire details: `plans/cmux-next/app-daemon-connection-DESIGN.md` section 3.2.
+`attach-frames-v1` (direct local Unix connections only; refused on a WebSocket, the remote entry, and remote/stamped Unix connections such as `carrier-role`, `owner-phone`, `set-client-info {remote: true}`, or `cloud-mobile-chat-v1`, and stripped by line-framed `Service::MuxControl` bridges): a connection that declared it in `set-client-info` gets each plain `output` of its byte attach and its snapshot viewer as a binary OUTPUT frame instead of this line, in the same order among the stream's JSON lines. A frame starts with byte `0xFF` (never the first byte of a JSON line) and a 16-byte little-endian header: `u8 0xFF`, `u8 kind` (1 = OUTPUT), `u16 stream` (0: the connection's only attach), `u32 len`, `u64 offset` (the terminal stream offset of the payload's first byte; a snapshot viewer's JSON `offset` is the end, so the first frame after a READY starts at the READY's `offset`), then `len` raw PTY bytes and no newline. `output` with `colors`, and every other event, stays a JSON line. Wire details: `plans/cmux-next/app-daemon-connection-DESIGN.md` section 3.2.
 
 Example:
 

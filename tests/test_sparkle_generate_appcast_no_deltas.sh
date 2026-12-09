@@ -230,6 +230,18 @@ for bash_bin in "${candidates[@]}"; do
   # The macOS floor reaches the new item even though the generator omitted it.
   grep -q '<sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>' "$out_dir/appcast.xml" \
     || fail "bash $version: appcast item lacks sparkle:minimumSystemVersion 26.0"
+  grep -q 'sparkle:phasedRolloutInterval' "$out_dir/appcast.xml" \
+    && fail "bash $version: phased rollout element appeared without SPARKLE_PHASED_ROLLOUT_INTERVAL"
+  # Optional phased rollout (B9): positive integer seconds tags the new item; invalid values fail closed.
+  if ! run_script "$bash_bin" "$out_dir/appcast-phased.xml" env -u SPARKLE_PREVIOUS_ARCHIVES_DIR SPARKLE_PHASED_ROLLOUT_INTERVAL=86400 >"$out_dir/run-phased.log" 2>&1; then
+    fail "bash $version: phased rollout failed: $(tail -n 5 "$out_dir/run-phased.log")"
+  fi
+  grep -q '<sparkle:phasedRolloutInterval>86400</sparkle:phasedRolloutInterval>' "$out_dir/appcast-phased.xml" \
+    || fail "bash $version: appcast item lacks sparkle:phasedRolloutInterval 86400"
+  if run_script "$bash_bin" "$out_dir/appcast-bad-phased.xml" env -u SPARKLE_PREVIOUS_ARCHIVES_DIR SPARKLE_PHASED_ROLLOUT_INTERVAL=0 >"$out_dir/run-bad-phased.log" 2>&1; then
+    fail "bash $version: generation succeeded with invalid SPARKLE_PHASED_ROLLOUT_INTERVAL=0"
+  fi
+  [ ! -e "$out_dir/appcast-bad-phased.xml" ] || fail "bash $version: an appcast was written with invalid phased rollout"
   if CMUX_TEST_MINIMUM_SYSTEM_VERSION= run_script "$bash_bin" "$out_dir/appcast-no-floor.xml" env -u SPARKLE_PREVIOUS_ARCHIVES_DIR >"$out_dir/run-no-floor.log" 2>&1; then
     fail "bash $version: generation succeeded without SPARKLE_MINIMUM_SYSTEM_VERSION"
   fi

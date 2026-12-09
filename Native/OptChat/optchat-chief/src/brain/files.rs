@@ -27,9 +27,14 @@ pub struct TurnFile {
 
 impl TurnFile {
     /// The log's (and the turn's) reference:
-    /// `[file sha256:<12 hex> "name" 1234 bytes type at /path]`.
+    /// `[file sha256:<12 hex> "name" 1234 bytes type at /path]`. A saved
+    /// video's names the tool that shows its frames (its first one is the
+    /// turn's image, `images::read_poster`).
     pub fn reference(&self) -> String {
         let place = match (&self.path, &self.note) {
+            (Some(path), _) if self.mime_type.starts_with("video/") => {
+                format!(" at {}, its frames: video_frames", path.display())
+            }
             (Some(path), _) => format!(" at {}", path.display()),
             (None, Some(note)) => format!(", not saved: {note}"),
             (None, None) => ", not saved".to_owned(),
@@ -517,6 +522,55 @@ mod tests {
                 0
             );
         }
+    }
+
+    /// A video is saved like any file; its line names `video_frames`, the
+    /// cmux tool a Chief turn keeps for looking past the first frame
+    /// (`session_dir::CHIEF_CMUX_TOOLS`).
+    #[test]
+    fn a_saved_video_names_the_tool_that_shows_its_frames() {
+        let root = temp_root();
+        let movie = vec![0u8, 0, 0, 0x14, b'f', b't', b'y', b'p', b'q', b't'];
+        let mut owner = Owner::default();
+        let hash = format!("{:x}", Sha256::digest(&movie));
+        owner.files.insert(hash.clone(), movie.clone());
+        let file = read_file(
+            &mut owner,
+            "c1",
+            &part(
+                &hash,
+                "CMUX-SCENES.mov",
+                "video/quicktime",
+                movie.len() as u64,
+            ),
+            &root,
+        )
+        .unwrap();
+        let path = file.path.clone().expect("saved");
+        assert_eq!(std::fs::read(&path).unwrap(), movie);
+        assert_eq!(
+            file.reference(),
+            format!(
+                "[file sha256:{} \"CMUX-SCENES.mov\" 10 bytes video/quicktime at {}, its frames: video_frames]",
+                &hash[..12],
+                path.display()
+            )
+        );
+        assert!(crate::session_dir::CHIEF_CMUX_TOOLS.contains(&"video_frames"));
+        assert!(crate::session_dir::CHIEF_CMUX_TOOLS.contains(&"video_info"));
+        // Unsaved, it says why and names no tool.
+        let unsaved = TurnFile {
+            path: None,
+            note: Some("reading it failed: gone".into()),
+            ..file
+        };
+        assert!(
+            unsaved
+                .reference()
+                .ends_with("video/quicktime, not saved: reading it failed: gone]"),
+            "{}",
+            unsaved.reference()
+        );
     }
 
     #[test]

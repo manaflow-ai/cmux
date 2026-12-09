@@ -12,7 +12,8 @@ import XCTest
 ///   `sleep` (its socket half open while it sleeps), which reads as asleep;
 /// - Workspaces with nothing kept (the page's empty state in the Mac's words);
 /// - two Macs offline for two reasons: "Your Macs are offline", each line its own reason;
-/// - Home for the Mac, nothing kept; Settings → Devices with one Mac per reason.
+/// - Settings → Devices with one Mac per reason. (Home's empty state for the Mac went with Home,
+///   2026-12-06: the Chief tab says a link's state in the app's top toast, as Workspaces does.)
 ///
 ///     scripts/ci/ios-sim-run --ref SHA --arg test --arg ui=MacOfflineReasonsUITests --arg video
 final class MacOfflineReasonsUITests: XCTestCase {
@@ -36,7 +37,6 @@ final class MacOfflineReasonsUITests: XCTestCase {
     @MainActor func testEachReasonWithNothingKeptLight() { nothingKept("light") }
     @MainActor func testSeveralMacsKeepTheGenericNoteLight() { several("light") }
     @MainActor func testSeveralMacsKeepTheGenericNoteDark() { several("dark") }
-    @MainActor func testEachReasonOnHomeLight() { home("light") }
     @MainActor func testDevicesSayEachReasonLight() { devices("light") }
     @MainActor func testDevicesSayEachReasonDark() { devices("dark") }
 
@@ -87,20 +87,6 @@ final class MacOfflineReasonsUITests: XCTestCase {
         expect(app, saying: "MacBook Pro · Asleep · Last seen 2h ago", name)
         settle(1)
         attach(app.screenshot(), name)
-    }
-
-    @MainActor
-    private func home(_ look: String) {
-        for reason in Self.reasons {
-            let name = "offline-reason-home-\(reason.word)-\(look)"
-            let app = launch(look, "offline-reason-home-\(reason.word)", tab: "home")
-            if expect(app, saying: reason.title, name) {
-                expect(app, saying: reason.message, name)
-                settle(1)
-                attach(app.screenshot(), name)
-            }
-            app.terminate()
-        }
     }
 
     @MainActor

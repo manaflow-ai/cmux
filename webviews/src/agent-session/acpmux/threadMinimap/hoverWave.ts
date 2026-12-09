@@ -62,7 +62,7 @@ export class HoverWave {
     const list = this.list();
     const rail = this.rail();
     if (!list || !rail) return;
-    // A rail that mounted again (shown again, or back from the full map) under a pointer that never
+    // A rail that mounted again (shown again) under a pointer that never
     // left: the wave starts over on it rather than writing to the old rail's ticks.
     if (this.active && !rail.hasAttribute(WAVE_ATTRIBUTE)) this.leave();
     // Reduce Motion read live as the pointer arrives (the rail's own state updates on the tick's

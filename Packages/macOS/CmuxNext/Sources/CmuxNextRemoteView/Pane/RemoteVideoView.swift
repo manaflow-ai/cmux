@@ -103,7 +103,7 @@ package final class RemoteVideoView: NSView {
         layer?.backgroundColor = color.cgColor
     }
 
-    package var backingScale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    package var backingScale: CGFloat { window?.backingScaleFactor ?? WindowlessScale.current ?? 2 }
 
     var geometry: RemoteViewGeometry? {
         guard framePixels.width > 0, framePixels.height > 0 else { return nil }

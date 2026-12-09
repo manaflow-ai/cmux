@@ -48,6 +48,8 @@ export type AcpmuxSessionEntry = {
   host?: string;
   /** The acpmux peer name for a remote daemon. */
   peer?: string;
+  /** Where a hub-discovered peer runs (`"cloud"` for a Cloud machine, `"device"` for a person's own machine). */
+  where?: "cloud" | "device";
   hostKind?: "local" | "cloud";
   branch?: string;
   /** Worktree path; set only when the session runs in a git worktree. */
@@ -102,7 +104,7 @@ export type AcpmuxSessionEntry = {
   forkSeq?: number;
   /** acpmux forks and edits through any completed turn (`forksAnyTurn`), not only the latest; unset from an older acpmux. */
   forksAnyTurn?: boolean;
-  /** Completed turns, the copied ones of a fork included. */
+  /** Turns dispatched (acpmux counts a turn as its prompt goes out), the copied ones of a fork included. */
   turnCount?: number;
   /** Nothing sent yet (no last prompt, turn, queue, or wait, none running): a New Tab chip pick starts such a session before its first prompt. */
   unsent?: boolean;
@@ -179,6 +181,8 @@ const CHECK_STATES = new Set(["passing", "failing", "pending"]);
 export const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
 /** "local" or "cloud", else undefined. */
 export const hostKind = (value: unknown) => (value === "local" || value === "cloud" ? value : undefined);
+/** "cloud" or "device" (hub peer location), else undefined. */
+export const peerWhere = (value: unknown) => (value === "cloud" || value === "device" ? value : undefined);
 
 /** The tag that pins a session to the top of the list. */
 export const PINNED_TAG = "pinned";
@@ -343,6 +347,7 @@ export function sessionEntry(session: Record<string, any> & { sessionId: string 
     indicator: INDICATORS.includes(session.indicator) ? session.indicator : undefined,
     host: text(session.host),
     peer: text(session.peer),
+    where: peerWhere(session.where),
     hostKind: hostKind(session.hostKind),
     branch: text(session.branch),
     worktree: text(session.worktree),

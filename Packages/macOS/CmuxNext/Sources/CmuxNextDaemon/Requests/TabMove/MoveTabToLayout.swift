@@ -25,6 +25,38 @@ public struct MoveTabToSplitKeepingFocusRequest: DaemonRequest {
     }
 }
 
+/// `move-tab-to-split` with `pane_id` (`tab-split-client-pane-v1`): the new pane takes the
+/// client-minted public id, under which the store already shows its stand-in
+/// (``ProvisionalTabSplit``). Refused before sending to a daemon without the capability,
+/// which would ignore the field and make a pane the stand-in never becomes.
+public struct MoveTabToSplitKeyedRequest: DaemonRequest {
+    public typealias Response = TabMoveResult
+    public static let command = "move-tab-to-split"
+    public static let requiredCapability: String? = DaemonCapability.tabSplitClientPane.rawValue
+    public var surface: SurfaceID
+    public var pane: PaneID
+    public var edge: PaneEdge
+    /// `tab-split-keep-focus-v1`: true when the new pane does not take focus; nil (not sent) otherwise.
+    public var keepFocus: Bool?
+    /// `split-sizing-policy-v1`; nil (not sent) for a daemon without it.
+    public var sizing: SplitSizingPolicy?
+    /// The new pane's public id, `pane_` and 32 lowercase hex digits (``ProvisionalPane/paneID``).
+    public var paneID: String
+    public var transaction: ClientTransactionID?
+    public init(surface: SurfaceID, pane: PaneID, edge: PaneEdge, keepFocus: Bool = false, sizing: SplitSizingPolicy? = nil,
+                paneID: String, transaction: ClientTransactionID? = nil) {
+        self.surface = surface
+        self.pane = pane
+        self.edge = edge
+        self.keepFocus = keepFocus ? true : nil
+        self.sizing = sizing
+        self.paneID = paneID
+        self.transaction = transaction
+    }
+
+    private enum CodingKeys: String, CodingKey { case surface, pane, edge, keepFocus, sizing, paneID = "pane_id", transaction }
+}
+
 /// Destination screen of a column drop: named directly or by any of its panes.
 public enum ColumnDropTarget: Sendable, Hashable {
     case screen(ScreenID)

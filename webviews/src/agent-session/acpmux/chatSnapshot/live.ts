@@ -446,6 +446,9 @@ export function liveStepsBack(doc: Document = document): boolean {
   const copy = doc.querySelector(SNAPSHOT_HOST_TAG)?.shadowRoot;
   const root = doc.getElementById("root");
   if (!copy || !root) return false;
+  // When hidden tabs temporarily release mounted row DOM (`useHiddenRelease`), 0 rows is expected
+  // rather than a short live transcript stepping back behind the saved copy.
+  if (root.querySelector("[data-rows-released]")) return false;
   const live = bandAboveRows(root);
   const drawn = bandAboveRows(copy);
   return live !== undefined && drawn !== undefined && live > drawn + BAND_SLACK_PX;

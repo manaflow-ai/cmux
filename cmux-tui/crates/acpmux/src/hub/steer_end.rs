@@ -316,7 +316,9 @@ impl Hub {
                     trigger: crate::prompt_provenance::is_trigger(opts.provenance.as_ref()),
                     asked: opts.provenance.clone(),
                 },
-                device: opts.full_access_device.clone().filter(|_| control == Control::Web),
+                // A Web steer's machine, or the phone served as the app (`Hub::turn_device`):
+                // a turn it starts once read late holds to that phone's Full access.
+                device: self.turn_device(control, opts.full_access_device.as_deref()),
             };
             now.sent.insert(prompt_id.clone(), sent);
             now.step.remove(&prompt_id) || opts.steer_now
@@ -435,11 +437,6 @@ impl Hub {
                 self.question_reply_in_turn(session, &prompt_id, turn_id);
                 if inbox_notice {
                     self.inbox_prompt_written(session, &prompt_id);
-                }
-                // A blocker that sits unread behind a step that never ends stops the step
-                // (`urgent_steer.rs`).
-                if inbox_notice && super::urgent_steer::carries_blocker(opts.provenance.as_ref()) {
-                    self.watch_urgent_steer(session, &prompt_id, turn_id);
                 }
             },
         );

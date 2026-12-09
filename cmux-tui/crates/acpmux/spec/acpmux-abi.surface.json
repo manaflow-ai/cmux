@@ -1,5 +1,5 @@
 {
-  "revision": 4,
+  "revision": 5,
   "surface": {
     "event:_acpmux/admission_waiting": {
       "/*untyped*": {
@@ -11114,6 +11114,10 @@
         "ty": "boolean",
         "nullable": true
       },
+      "/includeReplies": {
+        "ty": "boolean",
+        "nullable": true
+      },
       "/kinds": {
         "ty": "untagged_union|string|array",
         "nullable": true
@@ -11143,6 +11147,10 @@
       },
       "/subagent": {
         "ty": "string",
+        "nullable": true
+      },
+      "/turnOpener": {
+        "ty": "boolean",
         "nullable": true
       },
       "/turns": {
@@ -23499,6 +23507,30 @@
         "nullable": true
       }
     },
+    "request:_acpmux/read_grant_answer": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/read_grant_revoke": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/read_grant_set": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/read_grants_get": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/register": {
       "/*untyped*": {
         "ty": "json",
@@ -24200,12 +24232,6 @@
       },
       "/subagentId": {
         "ty": "string",
-        "nullable": true
-      }
-    },
-    "request:_acpmux/review_brief": {
-      "/*untyped*": {
-        "ty": "json",
         "nullable": true
       }
     },
@@ -32370,6 +32396,9 @@
       "/cwd": {
         "ty": "json"
       },
+      "/homeConfirmed": {
+        "ty": "json"
+      },
       "/level": {
         "ty": "json"
       },
@@ -39929,6 +39958,30 @@
         "nullable": true
       }
     },
+    "response:_acpmux/read_grant_answer": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/read_grant_revoke": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/read_grant_set": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/read_grants_get": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "response:_acpmux/register": {
       "/data/*untyped*": {
         "ty": "json",
@@ -40004,12 +40057,6 @@
       },
       "/data/turnId": {
         "ty": "string",
-        "nullable": true
-      }
-    },
-    "response:_acpmux/review_brief": {
-      "/data/*untyped*": {
-        "ty": "json",
         "nullable": true
       }
     },
@@ -42296,6 +42343,10 @@
       "/data/lastReturn/turns": {
         "ty": "uint64",
         "required": true
+      },
+      "/data/readThrough": {
+        "ty": "uint64",
+        "nullable": true
       }
     },
     "response:_acpmux/vm_host": {

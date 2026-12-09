@@ -132,7 +132,7 @@ FLEET = "cmux-next-ios-link-ffi-xcf-fleet-v1-${inputs}"
 def r2_restores():
     """(workflow, job, key template, namespace, public URL) for every R2 restore of the xcframework."""
     for wf in sorted(WORKFLOWS.glob("*.yml")):
-        if wf == SEED or XCF not in wf.read_text():
+        if XCF not in wf.read_text():
             continue
         jobs = load(wf).get("jobs") or {}
         for job, body in jobs.items():
@@ -176,7 +176,7 @@ class R2CopyMatchesRestores(unittest.TestCase):
     def test_every_hosted_reader_restores_the_r2_copy(self):
         found = {(wf, job) for wf, job, *_ in self.restores}
         self.assertEqual(found, {("pr-pipeline.yml", "ios-fast"), ("cmux-next-ios-kit.yml", "kit-tests"),
-                                 ("swift-linux-packages.yml", "mac-fallback"), ("ios-fast-verdict-seed.yml", "seed")},
+                                 ("swift-linux-packages.yml", "mac-fallback"), ("ios-link-ffi-cache-seed.yml", "seed")},
                          found)
         for wf, job, step, key, ns, url, backend in self.restores:
             with self.subTest(workflow=wf, job=job):

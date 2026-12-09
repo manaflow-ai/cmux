@@ -179,6 +179,17 @@ pub(crate) mod tabs;
 #[cfg(test)]
 mod tests;
 pub(crate) mod values;
+#[cfg(test)]
+mod window_record_damaged_tests;
+#[cfg(test)]
+mod window_record_limit_tests;
+pub(crate) mod window_record_parts;
+#[cfg(test)]
+mod window_record_parts_format_tests;
+pub(crate) mod window_record_patch;
+#[cfg(test)]
+mod window_record_patch_tests;
+pub(crate) mod window_record_route;
 pub(crate) mod window_record_store;
 pub(crate) mod window_records;
 pub(crate) mod workspace;
@@ -191,6 +202,9 @@ mod workspace_close_values_tests;
 pub(crate) mod workspace_extras;
 #[cfg(test)]
 pub(crate) mod workspace_extras_tests;
+#[cfg(test)]
+mod workspace_pin_tests;
+pub(crate) mod workspace_sidebar;
 pub(crate) mod workspace_status_store;
 
 pub(crate) use home_store::error_code as home_error_code;

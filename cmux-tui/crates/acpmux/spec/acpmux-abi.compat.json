@@ -115,6 +115,24 @@
           "default": null
         }
       ]
+    },
+    {
+      "rev": 5,
+      "note": "_acpmux/review_brief removed with the diff viewer's Brief row (cmux#76243): no reader is left; an old app's ask for a chat's brief gets method-not-found and draws no row",
+      "changes": [
+        {
+          "message": "request:_acpmux/review_brief",
+          "op": "remove",
+          "path": "/*untyped*",
+          "default": null
+        },
+        {
+          "message": "response:_acpmux/review_brief",
+          "op": "remove",
+          "path": "/data",
+          "default": null
+        }
+      ]
     }
   ]
 }

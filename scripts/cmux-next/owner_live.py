@@ -237,10 +237,7 @@ def pusher_holds(cell: str, rows: list[dict], pusher: str | None, area: str | No
                 return f"{SELF}, holds owns={w}"
         if area and owns_area(r, area):
             return f"{SELF}, holds owns={owns_area(r, area)}"
-    globs = cell_lanes(cell)
-    for name in dict.fromkeys(n for n in (_short(pusher), branch_lane(branch)) if n):
-        if globs and fills_role(name, globs):
-            return f"{SELF}, a lane of {','.join(globs)}"
+    # Never by name: a session or branch name filling the row's `lanes` globs holds nothing (2026-12-06).
     return None
 
 
@@ -356,30 +353,11 @@ def holder(cell: str, rows: list[dict], coordinator: str | None = None,
         tagged = sorted((r for r in live if owns_area(r, area)), key=lambda r: -(r.get("updatedAt") or 0))
         if tagged:
             return _name(tagged[0]), f"holds owns={owns_area(tagged[0], area)}"
-    globs = cell_lanes(cell)
-    if worked is not None:
-        # A PR finisher's commits are its one PR's (FINISHER); among the rest a lane the row's role names ranks
-        # first, then the newest commit.
-        spans = [(r, worked(r)) for r in live if not r.get(ENDED_KEY) and not FINISHER.match(_short(_name(r)))]
-        did = sorted(((r, s) for r, s in spans if s and _wrote(r, s)),
-                     key=lambda rs: (not fills_role(_short(_name(rs[0])), globs), -rs[1][1],
-                                     -(rs[0].get("updatedAt") or 0)))
-        if did:
-            (r, span) = did[0]
-            day = time.strftime("%Y-%m-%d", time.gmtime(span[1]))
-            role = f"a lane of {','.join(globs)}, " if fills_role(_short(_name(r)), globs) else ""
-            return _name(r), f"{role}committed in the area last ({day})"
-    for s in sessions:
-        named = _named(rows, s)
-        if named and is_live(named[0]):
-            return _name(named[0]), "named"
-    for s in sessions:
-        heir = successor(rows, s)
-        if heir:
-            return heir, f"successor of {s}"
-    gone = ", ".join(sessions) + " gone" if sessions else (
-        f"no live lane of {','.join(globs)} committed in it" if globs and worked is not None
-        else f"no live lane of {','.join(globs)}" if globs else "no live holder")
+    # Only an `owns=` tag holds a row. A commit in the area, a lane name filling the row's `lanes` globs, the session
+    # an owner cell names or its successor hold nothing (2026-12-06: notices 5a8a42654342 (server/requests/events.rs)
+    # and 739bae7165ed (consent_grant.rs) went to acpmux-hook-providers-p3, whose owns= tag covers neither file). With
+    # no tag, the push goes to the Performance Lead, then the coordinator. WORKED is accepted and unread.
+    gone = "no live lane owns it (owns= tag)"
     if workstreams:
         lead = sorted((r for r in live if owns(r, LEAD)), key=lambda r: -(r.get("updatedAt") or 0))
         if lead:
@@ -629,9 +607,11 @@ def tag_hint(area: str, cell: str) -> str:
     return _slug(re.split(r"[,(;]", area or "", maxsplit=1)[0]) or _slug(area) or "AREA"
 
 
-def is_fallback(how: str) -> bool:
-    """A holder() answer that is the Performance Lead or the coordinator standing in, not the area's own holder."""
-    return "; the " in how
+def is_fallback(how: str, who: str = "") -> bool:
+    """A holder() answer that is the Performance Lead or the coordinator standing in, not the area's own holder. A
+    coordinator session (its name says so) that carries an area's `owns=` tag among its many is a stand-in too: the
+    notice asks for no action, and it reached the coordinator on every push to that area."""
+    return "; the " in how or bool(re.search(r"coord", _short(who or ""), re.I))
 
 
 def unheld_notice(area: str, cell: str, files: list[str], head: str, branch: str | None, doc: str) -> str:

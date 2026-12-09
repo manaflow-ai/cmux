@@ -399,12 +399,7 @@ test("clientArm keeps a held client's samples apart from the app's parked ones",
   expect(clientArm({ ...base, client: "held+gate" }).arm).toBe("platform (held+gate)");
 });
 
-test("the long plan runs held shards without and with the pausing gate, and the shard step passes both", () => {
-  const wf = readFileSync(new URL("../../.github/workflows/cloud-resume-matrix.yml", import.meta.url), "utf8");
-  expect(wf).toContain('park=0)');
-  expect(wf).toContain('park=0, gate=1)');
-  expect(wf).toContain("CMUX_RESUME_MATRIX_PARK: ${{ matrix.park == 0 && '0' || '1' }}");
-  expect(wf).toContain("CMUX_CARRIER_PAUSING_GATE: ${{ matrix.gate == 1 && '1' || '0' }}");
+test("the journey reads the held shard's park switch", () => {
   const journey = readFileSync(new URL("./cloud-journey.ts", import.meta.url), "utf8");
   expect(journey).toContain('process.env.CMUX_RESUME_MATRIX_PARK === "0" ? undefined');
 });

@@ -1116,6 +1116,9 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
   white-space: nowrap;
   letter-spacing: var(--text-detail--letter-spacing);
 }
+.acpmux-queued-action.acpmux-queued-steer .ui-key-hint {
+  margin-inline-start: var(--grid-half-step);
+}
 .acpmux-queued-more .ui-menu-shortcut {
   margin-inline-start: auto;
   padding-inline-start: 20px;

@@ -113,8 +113,7 @@ async fn pump(
         }
     });
     let mut buffer = vec![0u8; 2 * 1024];
-    loop {
-        let Ok(read) = from.read(&mut buffer).await else { break };
+    while let Ok(read) = from.read(&mut buffer).await {
         if read == 0 {
             break;
         }

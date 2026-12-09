@@ -1,3 +1,5 @@
+// The coordinator is iOS-only: these run in the iOS simulator test pass.
+#if os(iOS)
 import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTransport
@@ -5,8 +7,6 @@ import Foundation
 import Testing
 @testable import CmuxMobileLive
 
-// The coordinator is iOS-only: these run in the iOS simulator test pass.
-#if os(iOS)
 /// Workspaces' pull to refresh with one, two and three linked Macs, one of them slow or never answering
 /// (`LiveCoordinator.refreshWorkspaces`). Every Mac lists at once and each Mac's rows show as its list
 /// answers; the pull waits for a Mac at most its bound, and a Mac's list already out is joined, not
@@ -16,8 +16,16 @@ import Testing
 ///
 /// A fast Mac answers its list 100 ms after it is asked, a slow one 1.5 s after; one that never answers
 /// holds it past the test. Each pull's Macs hold one more workspace, "<Mac> pulled", from the pull on.
+///
+/// Every case times the pull on the wall clock against the coordinator's real 2 s wait, so the suite runs only in a
+/// run of its own (`CMUX_KIT_MEASURED_ALONE=1`: each simulator run of the kit runs it after the rest, through
+/// scripts/ci/ios_kit_measured_alone.py). Beside the other `@MainActor` suites of CmuxMobileLiveTests the pull
+/// returned 3251 ms in, past its 3 s bound, in a whole-kit run (T54). No bound changes.
 @MainActor
-@Suite(.serialized, .timeLimit(.minutes(6))) struct WorkspacesPullTests {
+@Suite(.serialized, .timeLimit(.minutes(6)),
+       .enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                "times the pull on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+struct WorkspacesPullTests {
     let host = "svc-\(UUID().uuidString.prefix(8).lowercased()).cmuxMobile.test"
     static let fast: Duration = .milliseconds(100)
     static let slow: Duration = .milliseconds(1500)

@@ -125,7 +125,7 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 <div class="scroll" id="diskspeed"><div class="empty">Not run yet. It takes a few seconds and does not touch the list.</div></div>
 <div class="scroll" id="diskcache" style="margin-top:10px" hidden></div>
 
-<h2>What held the main thread <span class="sub" style="font-weight:400">every hold of 12 ms and over (a single late frame too) since the monitor started or the bench run began, added up by the app's innermost function on the stack; the most time first</span></h2>
+<h2>What held the main thread <span class="sub" style="font-weight:400">every hold of 12 ms and over (a single late frame too) since the monitor started or the bench run began, its time shared among the stacks taken through it (one every 4 ms) and added up by the app's innermost function on each; the most time first</span></h2>
 <div class="scroll" id="causes"></div>
 
 <h2>Events <span class="sub" style="font-weight:400">stalls over 25 ms, what the main thread was running when held over 25 ms (stack, innermost first), layout shifts, the list's pages (wall: the scroll reached the end of the rows held before the next page came; top: a status bar tap from another page), memory jumps and warnings, bench starts and stops; newest first</span></h2>
@@ -360,7 +360,7 @@ function drawCauses() {
   const causes = S.causes || [];
   if (!causes.length) { $("causes").innerHTML = `<div class="empty">Nothing has held it yet.</div>`; return; }
   const all = causes.reduce((sum, c) => sum + c.totalMs, 0);
-  $("causes").innerHTML = `<table><thead><tr><th>Cause</th><th class="n">Times</th><th class="n">Total</th><th class="n">Share</th><th class="n">Longest</th><th>Stack of its longest hold, innermost first</th></tr></thead><tbody>`
+  $("causes").innerHTML = `<table><thead><tr><th>Cause</th><th class="n">Times</th><th class="n">Total</th><th class="n">Share</th><th class="n">Longest</th><th>Stack of its longest part of a hold, innermost first</th></tr></thead><tbody>`
     + causes.map((c) => `<tr><td>${esc(c.cause)}</td><td class="n">${fmt(c.count)}</td><td class="n">${fmt(c.totalMs, 1)} ms</td><td class="n">${fmt(all ? 100 * c.totalMs / all : 0)}%</td>
       <td class="n">${fmt(c.maxMs, 1)} ms</td><td class="sub">${esc(c.stack)}</td></tr>`).join("") + "</tbody></table>";
 }

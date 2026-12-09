@@ -10,6 +10,7 @@ import { environmentReady, type Environment } from "./environments";
 import { postNative } from "./native";
 import { activeTeamFromReply, type ActiveTeamTag } from "./teamTagModel";
 import { cloudPlanFromReply, type CloudPlanView } from "./cloudPlans";
+import { cloudDefaultSizeFromReply, publishHostDefaultSize } from "./cloudOptions/defaultSize";
 
 /// One machine of the account: its id, name and `CloudMachineStage` name (`ready`, `paused`,
 /// `requesting`, `creating`, `booting`, `connecting`, `failed`). `evictAt` (epoch ms) is when a
@@ -316,7 +317,15 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
   return call("cloudMachine.list", fresh ? { fresh: true } : {}).then(
     (reply) => {
       const signedIn = cloudSignedInFromReply(reply);
-      const plan = signedIn ? cloudPlanFromReply(reply) : UNKNOWN_PLAN;
+      const answered = signedIn ? cloudPlanFromReply(reply) : UNKNOWN_PLAN;
+      // A signed-in reply that cannot say the plan right now (the app's plan read failed or timed out, a cold start's
+      // kept list, Cloud v2's list without the app's answer) keeps the active plan this page already read: the account
+      // and team are the same (a team change resets the plan first), and an `unknown` here dropped the size menu's
+      // lock badges at random (https://github.com/manaflow-ai/cmux/issues/76080). A `none` is never kept: it gates.
+      const plan =
+        signedIn === true && answered.state === "unknown" && cloudPlan.state === "active" && current()
+          ? cloudPlan
+          : answered;
       if (current()) {
         const list = cloudMachinesFromReply(reply);
         publishAccount(signedIn);
@@ -324,9 +333,11 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
         publishTeam(signedIn ? activeTeamFromReply(answer?.team, answer?.teams) : undefined);
         publishTeams(signedIn ? cloudTeamsFromReply(answer?.team, answer?.teams) : []);
         publishPlan(plan);
+        // Settings > Cloud > Default Machine Size, which the size menu marks Default (cloudOptions/defaultSize.ts).
+        publishHostDefaultSize(cloudDefaultSizeFromReply(reply));
         publishLastSeen(cloudLastSeenFromReply(reply));
         publish(list);
-        rereadUnknownPlan(call, signedIn === true && plan.state === "unknown");
+        rereadUnknownPlan(call, signedIn === true && answered.state === "unknown");
       }
       return plan;
     },

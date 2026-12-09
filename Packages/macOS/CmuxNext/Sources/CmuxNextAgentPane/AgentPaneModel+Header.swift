@@ -32,16 +32,9 @@ public struct AgentPaneMoveTarget: Equatable, Sendable {
         return shown == requested
     }
 
-    /// Move to… while Cloud v1 is off (``AgentPaneHandOff/cloudV1Off``): a chat can no longer move to one of the
-    /// first Cloud's machines, so those rows are not offered. This Mac (a chat a move took from here comes back)
-    /// and SSH machines stay. A move to Cloud is the chat's own (Session Info, on the `cloud-v2` harness).
+    /// Move to… filters out legacy Cloud v1 machine rows; SSH machines stay.
     public nonisolated static func withoutV1Machines(_ targets: [AgentPaneMoveTarget]) -> [AgentPaneMoveTarget] {
-        withoutV1Machines(targets, off: AgentPaneHandOff.cloudV1Off)
-    }
-
-    /// ``withoutV1Machines(_:)`` for a given `off` (tests name it; the guard is off in a test process).
-    nonisolated static func withoutV1Machines(_ targets: [AgentPaneMoveTarget], off: Bool) -> [AgentPaneMoveTarget] {
-        off ? targets.filter { $0.kind != "cloud" } : targets
+        targets.filter { $0.kind != "cloud" }
     }
 
     /// Whether the title menu may list Cloud move targets: signed in, with the machine list loaded
@@ -256,6 +249,12 @@ extension AgentPaneModel {
         case .preview(let url, let toggle):
             guard newTab == nil, let header else {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: pane.action preview")
+            }
+            if let url {
+                guard !chatIsElsewhere, URL(string: url)?.isAgentPanePreview == true else {
+                    return AgentPaneReply.failure(code: "open_failed", message: Self.openPreviewFailedMessage)
+                }
+                guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
             }
             header.preview(url, toggle)
             return AgentPaneReply.success()
