@@ -59,6 +59,14 @@ import Testing
             self.ready = nil
             ready?()
         }
+
+        /// Whether it has shown no picture yet and has drawn none, as a terminal just made for a split's new pane
+        /// (``PaneCommitSurface/commitAwaitsFirstPicture``); the test clears it when its first frame is drawn.
+        var awaitsFirstPicture = false
+        var commitAwaitsFirstPicture: Bool { awaitsFirstPicture }
+        /// How many changes told it that they show in this step (``PaneCommitSurface/commitDidShow()``).
+        private(set) var shows = 0
+        func commitDidShow() { shows += 1 }
     }
 
     /// Pane content that is no producer itself and names one inside it (`PaneCommitSurfaceHosting`), as a container of
