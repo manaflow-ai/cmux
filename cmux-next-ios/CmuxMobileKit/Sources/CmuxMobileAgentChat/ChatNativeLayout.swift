@@ -601,10 +601,15 @@ final class ChatNativeLayouts {
             }
             guard self.generation == generation else { return }
             var landed: [String] = []
-            for (job, layout) in made where self.entries[job.id].map({ $0.revision < job.revision || $0.expanded != job.expanded }) ?? true {
-                self.entries[job.id] = Entry(revision: job.revision, expanded: job.expanded, layout: layout)
-                self.madeOffMain += 1
-                landed.append(job.id)
+            for (job, layout) in made {
+                if self.entries[job.id].map({ $0.revision < job.revision || $0.expanded != job.expanded }) ?? true {
+                    self.entries[job.id] = Entry(revision: job.revision, expanded: job.expanded, layout: layout)
+                    self.madeOffMain += 1
+                    landed.append(job.id)
+                } else if self.has(job.id, revision: job.revision, expanded: job.expanded) {
+                    // Made on the main thread while this was on its way: whoever asked still waits to hear.
+                    landed.append(job.id)
+                }
             }
             if !landed.isEmpty { ready(landed) }
         }
