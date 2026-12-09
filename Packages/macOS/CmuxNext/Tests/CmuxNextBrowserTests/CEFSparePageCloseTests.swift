@@ -231,8 +231,10 @@ extension CEFSparePageSuites {
             let t1 = CEFTab(id: .random(), profile: .default, host: h1, runtime: runtime)
             h1.add(t1)
             t1.agentRelay.createBrowser()
+            let t1Browser = try #require(t1.browserID)
             #expect(h1.placeholder != nil, "T1 joined without adopting the placeholder, queuing closeSparePlaceholder")
             t1.close()
+            runtime.handle(.beforeClose(browser: t1Browser))
 
             // 4. Take H2 before the queued Task and MainRunLoopBlock drain, so spareWindow.host becomes nil.
             let takenH2 = runtime.host(for: CEFPaneKey(pane: BrowserPaneID(rawValue: UUID().uuidString), profile: .default))
