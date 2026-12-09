@@ -284,6 +284,17 @@ def test_rc_track_builds_and_verifies_cmux_next_and_release_yml_is_ready():
     # Publish metadata on rc uses the workflow-capable release-tag-token so feat-cmux-next workflow diffs never 403.
     publish = job_block("publish-nightly")
     assert "(needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && steps.release-tag-token.outputs.token" in publish
+    # publish-nightly runs .publish-tooling/scripts/ci/nightly-steps/publish-select-build.sh before Checkout publish ref,
+    # so publication tooling must be checked out before Select the build to publish and preserved across Checkout publish ref.
+    first_tooling = publish.index("name: Checkout publication tooling at the workflow commit")
+    select_build = publish.index("name: Select the build to publish")
+    checkout_ref = publish.index("name: Checkout publish ref")
+    assert first_tooling < select_build < checkout_ref, (
+        "publish-nightly must check out .publish-tooling before Select the build to publish"
+    )
+    assert "clean: false" in publish[checkout_ref:checkout_ref + 400], (
+        "Checkout publish ref must set clean: false so it does not wipe .publish-tooling"
+    )
     # Non-signing rc/* jobs route to CI_NIGHTLY_ONLY_RUNNER (glaeda-nightly-only-admit accepts rc/*) rather than
     # CI_NIGHTLY_NEXT_BUILD_RUNNER (glaeda-nightly-std-* nightly slots refuse rc/* pushes).
     for job_name in (

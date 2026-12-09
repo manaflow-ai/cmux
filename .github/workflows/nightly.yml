@@ -5031,6 +5031,8 @@ jobs:
     steps:
       - *hold-the-whole-mac
       - *clean-owned-workdir
+      - *github-token-for-git
+      - *checkout-publication-tooling-a
 
       - name: Select the build to publish
         id: source
@@ -5076,20 +5078,17 @@ jobs:
           SOURCE: ${{ steps.source.outputs.source }}
         run: '[ "$CHECKED" = "$SOURCE" ] || { echo "::error title=nightly-next macOS matrix::the matrix checked the ${CHECKED:-no} build, and this job would publish the $SOURCE one"; exit 1; }'
 
-      - *github-token-for-git
       - name: Checkout publish ref
         uses: *a-checkout
         with:
           persist-credentials: false
+          clean: false # *clean-owned-workdir already wiped the workspace; preserve .publish-tooling
           ref: ${{ steps.source.outputs.build_sha }}
           filter: blob:none
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
-
-      # Why: docs/ci/nightly-workflow-notes.md#note-45
-      - *checkout-publication-tooling-a
 
       - &claim-publication-mac
         name: Claim the whole Mac for signing
