@@ -3746,7 +3746,8 @@
           "q": "버그를 찾았거나 아이디어가 있어요",
           "a": "알려 주세요. GitHub에서 <issuesLink>이슈</issuesLink>나 <prLink>풀 리퀘스트</prLink>를 열거나, <discordLink>Discord의 #nightly-bugs</discordLink>에 올리거나, <mailLink>이메일을 보내 주세요</mailLink>."
         }
-      }
+      },
+      "ctaTitle": "에이전트에게 더 나은 집을."
     }
   },
   "languageSwitcher": {

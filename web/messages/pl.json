@@ -3749,7 +3749,8 @@
           "q": "Znalazłem błąd lub mam pomysł",
           "a": "Daj nam znać. Otwórz <issuesLink>zgłoszenie</issuesLink> lub <prLink>pull request</prLink> na GitHub, napisz na <discordLink>#nightly-bugs na Discordzie</discordLink> albo <mailLink>wyślij nam e-mail</mailLink>."
         }
-      }
+      },
+      "ctaTitle": "Twoi agenci zasługują na lepszy dom."
     }
   },
   "languageSwitcher": {

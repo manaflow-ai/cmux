@@ -3749,7 +3749,8 @@
           "q": "Я нашёл ошибку или у меня есть идея",
           "a": "Расскажите нам. Откройте <issuesLink>issue</issuesLink> или <prLink>pull request</prLink> на GitHub, напишите в <discordLink>#nightly-bugs в Discord</discordLink> или <mailLink>отправьте нам письмо</mailLink>."
         }
-      }
+      },
+      "ctaTitle": "Ваши агенты заслуживают дома получше."
     }
   },
   "languageSwitcher": {

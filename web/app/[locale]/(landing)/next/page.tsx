@@ -254,30 +254,32 @@ export default function NextLandingPage() {
           __html: JSON.stringify(faqJsonLd).replace(/</g, "\\u003c"),
         }}
       />
-      <SiteHeader edition="next" />
+      <SiteHeader edition="next" hideLogo />
 
       <main className="mx-auto w-full max-w-2xl px-6 py-16 sm:py-24">
         <div className="mb-10 flex items-center gap-4">
           <BrandLogoLink className="shrink-0">
             <img src="/logo.png" alt="cmux icon" width={48} height={48} className="rounded-xl" />
           </BrandLogoLink>
-          <h1 className="text-2xl font-semibold tracking-tight">cmux</h1>
+          <p className="text-2xl font-semibold tracking-tight">cmux</p>
         </div>
 
         {/* English cycles the blank in "The open-source ___ multiplexer for
             agentic work." through the c-words; other locales keep the static
             tagline until they have their own word list. */}
-        {locale === "en" ? (
-          <CyclingTagline
-            className="mb-3 text-lg leading-relaxed text-foreground"
-            label={tagline}
-            before={t("landing.taglineCycle.before")}
-            after={t("landing.taglineCycle.after")}
-            words={t.raw("landing.taglineCycle.words") as string[]}
-          />
-        ) : (
-          <p className="mb-3 text-lg leading-relaxed text-foreground">{tagline}</p>
-        )}
+        <h1 className="mb-3 text-lg font-normal leading-relaxed text-foreground">
+          {locale === "en" ? (
+            <CyclingTagline
+              as="span"
+              label={tagline}
+              before={t("landing.taglineCycle.before")}
+              after={t("landing.taglineCycle.after")}
+              words={t.raw("landing.taglineCycle.words") as string[]}
+            />
+          ) : (
+            tagline
+          )}
+        </h1>
         <HeroSubtitle
           subtitle={t("landing.subtitle")}
           className="text-base leading-[1.75] text-muted text-pretty"
@@ -326,8 +328,17 @@ export default function NextLandingPage() {
           </dl>
         </section>
 
-        <section id="download" className="pt-6">
-          {downloads("next-bottom")}
+        {/* Closing call to action on a painted sky, as wide as the demos. */}
+        <section
+          id="download"
+          className="next-cta relative left-1/2 mt-16 flex w-[min(84rem,100vw_-_3rem)] -translate-x-1/2 flex-col items-center justify-center gap-7 overflow-hidden rounded-[14px] px-6 py-24 text-center sm:py-32"
+        >
+          <h2 className="relative text-[28px] font-semibold tracking-[-0.03em] text-white text-balance sm:text-[40px]">
+            {t("landing.ctaTitle")}
+          </h2>
+          <div className="relative">
+            <DownloadButton location="next-bottom" macHref={CMUX_NEXT_DOWNLOAD_PATH} />
+          </div>
         </section>
       </main>
     </div>

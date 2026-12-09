@@ -66,8 +66,11 @@ describe("nightly download pages", () => {
     // The hero shows the normal cmux icon, not the NIGHTLY one.
     expect(html).toContain('src="/logo.png"');
     expect(html).not.toContain('src="/next/icon-96.webp"');
-    expect(html).toContain(">cmux</h1>");
-    // The bottom of the page is just the download buttons, no NIGHTLY blurb.
+    // The hero names cmux beside its icon; the tagline is the page heading.
+    expect(html).toContain(">cmux</p>");
+    expect(html.match(/<h1[\s\S]*?<\/h1>/)?.[0]).toContain(enMessages.next.landing.tagline);
+    // The page closes on a call to action, with no NIGHTLY blurb.
+    expect(html).toContain(`>${enMessages.next.landing.ctaTitle}</h2>`);
     expect(html).not.toContain(enMessages.next.description);
     expect(html).not.toContain("cmux-nightly-macos.dmg");
   });

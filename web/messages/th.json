@@ -3733,7 +3733,8 @@
           "q": "ฉันเจอบั๊กหรือมีไอเดีย",
           "a": "บอกเราได้เลย เปิด <issuesLink>issue</issuesLink> หรือ <prLink>pull request</prLink> บน GitHub โพสต์ใน <discordLink>#nightly-bugs บน Discord</discordLink> หรือ <mailLink>ส่งอีเมลถึงเรา</mailLink>"
         }
-      }
+      },
+      "ctaTitle": "เอเจนต์ของคุณควรได้บ้านที่ดีกว่านี้"
     }
   },
   "languageSwitcher": {

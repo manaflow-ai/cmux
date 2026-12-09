@@ -5515,7 +5515,8 @@
           "q": "I found a bug or have an idea",
           "a": "Tell us. Open an <issuesLink>issue</issuesLink> or a <prLink>pull request</prLink> on GitHub, post in <discordLink>#nightly-bugs on Discord</discordLink>, or <mailLink>email us</mailLink>."
         }
-      }
+      },
+      "ctaTitle": "Your agents deserve a better home."
     }
   },
   "languageSwitcher": {

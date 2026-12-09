@@ -3726,7 +3726,8 @@
           "q": "ខ្ញុំរកឃើញកំហុស ឬមានគំនិត",
           "a": "ប្រាប់យើង។ បើក <issuesLink>issue</issuesLink> ឬ <prLink>pull request</prLink> នៅលើ GitHub បង្ហោះក្នុង <discordLink>#nightly-bugs នៅលើ Discord</discordLink> ឬ <mailLink>ផ្ញើអ៊ីមែលមកយើង</mailLink>។"
         }
-      }
+      },
+      "ctaTitle": "ភ្នាក់ងាររបស់អ្នកសមនឹងទទួលបានផ្ទះដែលល្អជាងនេះ។"
     }
   },
   "languageSwitcher": {

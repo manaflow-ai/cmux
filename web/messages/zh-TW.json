@@ -3748,7 +3748,8 @@
           "q": "我發現了錯誤，或有個想法",
           "a": "告訴我們。在 GitHub 開一個 <issuesLink>Issue</issuesLink> 或 <prLink>Pull Request</prLink>，在 <discordLink>Discord 的 #nightly-bugs</discordLink> 發文，或<mailLink>寄信給我們</mailLink>。"
         }
-      }
+      },
+      "ctaTitle": "你的代理值得更好的家。"
     }
   },
   "languageSwitcher": {

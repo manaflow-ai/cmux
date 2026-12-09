@@ -3746,7 +3746,8 @@
           "q": "وجدت خطأً أو لديّ فكرة",
           "a": "أخبرنا. افتح <issuesLink>issue</issuesLink> أو <prLink>pull request</prLink> على GitHub، أو اكتب في <discordLink>#nightly-bugs على Discord</discordLink>، أو <mailLink>راسلنا بالبريد</mailLink>."
         }
-      }
+      },
+      "ctaTitle": "وكلاؤك يستحقون موطنًا أفضل."
     }
   },
   "languageSwitcher": {

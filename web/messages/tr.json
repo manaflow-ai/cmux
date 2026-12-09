@@ -3747,7 +3747,8 @@
           "q": "Bir hata buldum veya bir fikrim var",
           "a": "Bize söyleyin. GitHub'da bir <issuesLink>issue</issuesLink> veya <prLink>pull request</prLink> açın, <discordLink>Discord'daki #nightly-bugs</discordLink> kanalına yazın ya da <mailLink>bize e-posta gönderin</mailLink>."
         }
-      }
+      },
+      "ctaTitle": "Ajanlarınız daha iyi bir evi hak ediyor."
     }
   },
   "languageSwitcher": {

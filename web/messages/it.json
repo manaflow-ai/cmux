@@ -3749,7 +3749,8 @@
           "q": "Ho trovato un bug o ho un'idea",
           "a": "Faccelo sapere. Apri una <issuesLink>issue</issuesLink> o una <prLink>pull request</prLink> su GitHub, scrivi in <discordLink>#nightly-bugs su Discord</discordLink>, o <mailLink>mandaci un'email</mailLink>."
         }
-      }
+      },
+      "ctaTitle": "I tuoi agenti meritano una casa migliore."
     }
   },
   "languageSwitcher": {

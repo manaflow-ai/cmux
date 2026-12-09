@@ -3749,7 +3749,8 @@
           "q": "Našao/la sam grešku ili imam ideju",
           "a": "Javite nam. Otvorite <issuesLink>issue</issuesLink> ili <prLink>pull request</prLink> na GitHubu, pišite u <discordLink>#nightly-bugs na Discordu</discordLink> ili nam <mailLink>pošaljite email</mailLink>."
         }
-      }
+      },
+      "ctaTitle": "Vaši agenti zaslužuju bolji dom."
     }
   },
   "languageSwitcher": {

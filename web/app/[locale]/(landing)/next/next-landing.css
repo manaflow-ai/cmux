@@ -599,3 +599,16 @@
 .dark .next-shot-mat {
   background: #131317;
 }
+
+/* /next closing call to action: a cloud study behind the headline and the
+   Download button, darkened just enough for white text. */
+.next-cta {
+  background:
+    linear-gradient(180deg, rgba(10, 14, 22, 0.18), rgba(10, 14, 22, 0.42)),
+    url("/next/live/dahl-cloud-study.avif") center 40% / cover no-repeat;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.next-cta h2 {
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35);
+}

@@ -5279,7 +5279,8 @@
           "q": "バグを見つけた、またはアイデアがある",
           "a": "ぜひお知らせください。GitHubで<issuesLink>issue</issuesLink>や<prLink>プルリクエスト</prLink>を作成するか、<discordLink>Discordの#nightly-bugs</discordLink>に投稿するか、<mailLink>メールでご連絡ください</mailLink>。"
         }
-      }
+      },
+      "ctaTitle": "エージェントに、もっといい居場所を。"
     }
   },
   "languageSwitcher": {

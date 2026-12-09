@@ -3749,7 +3749,8 @@
           "q": "我发现了 bug 或有新想法",
           "a": "欢迎告诉我们。在 GitHub 上提交 <issuesLink>issue</issuesLink> 或 <prLink>pull request</prLink>，在 <discordLink>Discord 的 #nightly-bugs</discordLink> 发帖，或<mailLink>给我们发邮件</mailLink>。"
         }
-      }
+      },
+      "ctaTitle": "你的代理值得一个更好的家。"
     }
   },
   "languageSwitcher": {

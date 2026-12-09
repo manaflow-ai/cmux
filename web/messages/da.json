@@ -3746,7 +3746,8 @@
           "q": "Jeg har fundet en fejl eller har en idé",
           "a": "Sig til. Opret et <issuesLink>issue</issuesLink> eller en <prLink>pull request</prLink> på GitHub, skriv i <discordLink>#nightly-bugs på Discord</discordLink>, eller <mailLink>send os en e-mail</mailLink>."
         }
-      }
+      },
+      "ctaTitle": "Dine agenter fortjener et bedre hjem."
     }
   },
   "languageSwitcher": {
