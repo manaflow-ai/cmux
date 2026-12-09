@@ -96,6 +96,24 @@ import Testing
             """)
     }
 
+    /// scripts/cmux-next/safe-storage-keys.json is what the nightly's saved-data check (scripts/ci/safe_storage_keys.py)
+    /// compares between the live nightly and the next one; it must say what this app does.
+    @Test func theNightlyCheckReadsTheKeysThisAppUses() throws {
+        let data = try Data(contentsOf: Self.repoRoot.appending(path: "scripts/cmux-next/safe-storage-keys.json"))
+        let listed = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let keys = try #require(listed["keys"] as? [[String: String]])
+        #expect(keys.map { [$0["tag"] ?? "", $0["salt"] ?? ""] }
+            == CEFSafeStorageKeyTag.known.map { [String(decoding: $0.tag, as: UTF8.self), String(decoding: $0.salt, as: UTF8.self)] })
+        #expect(listed["verified_chromium_major"] as? Int == CEFSafeStorageKeyTag.verifiedChromiumMajor)
+        let shipped = try #require(listed["shipped_key"] as? String)
+        let support = URL(filePath: "/Users/someone/Library/Application Support")
+        let bundle = "com.cmuxterm.app.nightly"
+        let root = CEFProfileStorage.forApplication(bundleIdentifier: bundle, applicationSupport: support).root
+        let productDirName = try Self.infoPlistProductDirName().replacingOccurrences(of: "$(PRODUCT_BUNDLE_IDENTIFIER)", with: bundle)
+        #expect(CEFSafeStorageKeyTag.active(root: root, productDirName: productDirName, applicationSupport: support,
+                                            switches: []).description == shipped)
+    }
+
     // MARK: No key change drops a row
 
     /// The regression test for #75865 and #76493: whichever known key the previous build wrote and whichever this
