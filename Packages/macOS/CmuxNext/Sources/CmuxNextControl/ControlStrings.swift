@@ -4,8 +4,9 @@ import Foundation
 /// in this module's Localizable.xcstrings (21 languages). Error codes,
 /// method names, action ids, parameter names and handles are format
 /// arguments or literal tokens, never translated; clients branch on
-/// `ControlError.code`, not on the message.
-enum ControlStrings {
+/// `ControlError.code`, not on the message. Nonisolated: the access-mode resolver
+/// (``ControlService/resolveAccessModeReport(explicit:environment:configured:classic:)``) builds its warning off the main actor.
+nonisolated enum ControlStrings {
     /// The bundle holding the compiled string table.
     static var bundle: Bundle { .localizedModule }
 
