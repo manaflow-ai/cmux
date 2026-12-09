@@ -175,6 +175,9 @@ NOT_A_BUILD_INPUT = {
     # daemon_capability_needs.py (the bundle step's static capability check) names it in its docstring as
     # its other caller: nightly_fallback_covers.py imports that script, the app build never runs it.
     "scripts/ci/nightly_fallback_covers.py",
+    # reload.sh's agent fast path (#77184) runs `hot-verify.py plan` to decide whether a build is needed at all; the
+    # build never runs it, so neither it nor what it reads (ci/proof-record/, the look scripts) is a build input.
+    "scripts/cmux-next/hot-verify.py",
 }
 
 
@@ -211,7 +214,8 @@ def native_script_reads() -> dict[str, set[str]]:
     pending = list(NATIVE_SCRIPT_SEEDS)
     while pending:
         script = pending.pop()
-        if script in seen or not (ROOT / script).is_file():
+        # A script listed as no build input is a reader's mention, never walked: what it reads is no build input.
+        if script in seen or script in NOT_A_BUILD_INPUT or not (ROOT / script).is_file():
             continue
         seen.add(script)
         project = script.endswith(".pbxproj")
