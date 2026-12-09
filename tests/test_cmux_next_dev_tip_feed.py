@@ -191,11 +191,12 @@ build_job, dmg_job, feed_job = jobs["tip-dmg-build"], jobs["tip-dmg"], jobs["tip
 check(build_job["needs"] == ["sign", "runner"] and "verify" not in build_job["if"]
       and "needs.runner" not in build_job["if"], "tip-dmg-build starts right after sign, alongside verify")
 # Owned Macs first, Blacksmith macOS last, never a hosted Mac in this repository: attempt 1 takes
-# the runner job's dmg_label (two owned machines free now) and every re-run takes Blacksmith.
+# the runner job's dmg_label (two owned machines free now) and every re-run takes Blacksmith,
+# named by its need (cmux-need-mac26-6c), which RUNNER_POOLS maps to the Blacksmith macOS 26 shape.
 check(build_job["runs-on"] == "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
       "(github.run_attempt == 1 && needs.runner.outputs.dmg_label || github.run_attempt > 1 && "
       "needs.runner.outputs.cloud_dead == 'true' && needs.runner.outputs.owned || github.run_attempt > 1 && "
-      "needs.runner.outputs.attempt != github.run_attempt && needs.runner.outputs.alternate || needs.runner.outputs.cloud || 'blacksmith-6vcpu-macos-26') }}",
+      "needs.runner.outputs.attempt != github.run_attempt && needs.runner.outputs.alternate || needs.runner.outputs.cloud || fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-mac26-6c']) }}",
       "tip-dmg-build takes an owned pick on attempt 1, an owned label on a re-run while Blacksmith macOS 26 is dead, "
       "else Blacksmith macOS")
 check(jobs["verify"]["runs-on"] == build_job["runs-on"].replace("outputs.dmg_label", "outputs.label"),
