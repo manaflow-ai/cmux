@@ -375,7 +375,7 @@ fn an_acceptance_names_how_the_chat_took_it() {
     let inbox = json!({"promptId": "p", "queued": true, "inbox": true, "threadId": "t1"});
     assert_eq!(acceptance(&inbox), "inbox; threadId t1");
     let mut held = inbox.clone();
-    held[crate::cli::output::HELD_IN_INBOX] = json!(true);
+    held[crate::rpc::HELD_IN_INBOX] = json!(true);
     assert!(acceptance(&held).starts_with("inbox, held"), "{}", acceptance(&held));
     let started = json!({"promptId": "p", "turnId": "u1", "queued": false, "state": "started"});
     assert_eq!(acceptance(&started), "started; turnId u1");

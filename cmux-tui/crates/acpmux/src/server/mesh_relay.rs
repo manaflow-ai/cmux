@@ -1638,7 +1638,7 @@ pub async fn deliver(
 pub(crate) fn acceptance(accepted: &serde_json::Value) -> String {
     let flag = |k: &str| accepted.get(k) == Some(&serde_json::Value::Bool(true));
     let state = accepted.get("state").and_then(serde_json::Value::as_str);
-    let mut kind = if flag(crate::cli::output::HELD_IN_INBOX) {
+    let mut kind = if flag(crate::rpc::HELD_IN_INBOX) {
         "inbox, held: the idle chat does not wake for it".to_owned()
     } else if flag("inbox") {
         "inbox".to_owned()
