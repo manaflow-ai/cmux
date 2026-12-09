@@ -176,14 +176,13 @@ class WatchdogStepTests(unittest.TestCase):
         # nothing in manaflow-ai). A JIT label has no standing roster: the scaler mints a VM per queued job, so an
         # idle roster read would always say starved; the alert names the variable instead.
         done = self.run_step(label="cmux-gcp-repair-jit-x64", repo_runners=[runner(1)])
-        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Runner label recovery dispatched: cmux-gcp-repair-jit-x64", done.stdout)
         self.assertEqual([call for call in self.calls() if call["args"][:1] == ["api"] and "runner" in call["args"][1]], [])
-        [create] = self.issue_writes("create")
-        body = self.body_of(create)
-        self.assertIn("Runner label starved: cmux-gcp-repair-jit-x64", create)
-        self.assertIn("one-job JIT label", body)
-        self.assertIn("dispatched one real sweep with `on_fleet=true`", body)
-        self.assertNotIn("roster", body)
+        self.assertEqual(self.issue_writes("create"), [])
+        dispatches = [call["args"] for call in self.calls() if call["args"][:2] == ["workflow", "run"]]
+        self.assertEqual(dispatches, [["workflow", "run", "ci-queue-janitor.yml", "--ref", "main",
+                                       "-f", "on_fleet=true", "-f", "dry_run=false"]])
         # It recovers, not just reports: one real sweep on the fleet label (no repository variable to flip).
         dispatches = [call["args"] for call in self.calls() if call["args"][:2] == ["workflow", "run"]]
         self.assertEqual(dispatches, [["workflow", "run", "ci-queue-janitor.yml", "--ref", "main",
