@@ -64,14 +64,21 @@ import AppKit
         for (view, over) in lineViews where !over { container.addSubview(view) }
         for (view, over) in lineViews where over { container.addSubview(view) }
         // A row is drawn when it can first be seen (`SidebarLiftBlockView`): the cut card's rows, and the rows the
-        // list's window shows of the whole group now, while the card shrinks to its cut.
+        // list's window shows of the whole group now, while the card shrinks to its cut. Those shown now, at the
+        // lift, ride on the list's own views of them (`ownView`): the lift makes no row view.
         container.setRows(rows.map { row in
-            SidebarLiftBlockView.Row(frame: list.frame(for: row).offsetBy(dx: -block.minX, dy: -block.minY)) { [weak list] in
-                list.map { rowView($0, row) }
+            SidebarLiftBlockView.Row(frame: list.frame(for: row).offsetBy(dx: -block.minX, dy: -block.minY)) { [weak list, weak container] lifting in
+                guard let list else { return nil }
+                if lifting, let own = ownView(list, row) {
+                    container?.owed.append(row.key)
+                    return own
+                }
+                return rowView(list, row)
             }
         }, under: lineViews.first { $0.1 }?.0)
         container.show(first: cardRows)
         showRows(list, of: container, at: block.origin)
+        container.lifting = false
         return container
     }
 
@@ -89,8 +96,9 @@ import AppKit
     }
 
     /// How far past the list's window a lifted block's rows are drawn: the card moves and the list scrolls a little
-    /// before the next look at it.
-    private static let reach: CGFloat = 120
+    /// before the next look at it. Never past the rows the list itself keeps views for (`SidebarStyle.overscan`), so
+    /// every row the card shows at its lift has a view of the list's to ride on.
+    private static var reach: CGFloat { min(120, SidebarStyle.overscan) }
 
     /// A multi-selection's card (Leo 2026-11-08: "ours vs edge's group moving i think we need to make ours more like
     /// edge and chrome"): every selected row the list draws, stacked in `ids` order (the order the drop and the drag's
@@ -123,6 +131,18 @@ import AppKit
         let content = list.dequeue(row.key)
         content.targetSize = list.frame(for: row).size
         list.configure(content, row: row, animated: false)
+        return lifted(content)
+    }
+
+    /// The list's own view of `row` for the card (`SidebarListView.lendRowView`), shown as a view made for the
+    /// card is; nil when the list has none to give.
+    private static func ownView(_ list: SidebarListView, _ row: SidebarRow) -> SidebarRowView? {
+        guard let own = list.lendRowView(row) else { return nil }
+        return lifted(own)
+    }
+
+    /// `content` as it shows on the card.
+    private static func lifted(_ content: SidebarRowView) -> SidebarRowView {
         content.isHovered = false
         // A selected row keeps its selection fill on the card, so it reads the same lifted as in the list
         // before and after the drag (Leo 2026-10-18). The card shows no row to VoiceOver (DragLiftView).

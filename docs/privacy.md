@@ -39,7 +39,9 @@ acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
     reason codes, attempt number, round-trip time, retry delay and a random link id.
   - Performance (`latency_window`, `resource_window`, `launch`): response-time histograms; streaming and transfer
     quality for terminal, browser, screen and simulator streams (freezes, dropped frames, frame rate, bitrate, queue
-    sizes, bytes moved, uploads and downloads, timeouts and failures); memory, thermal and power state, memory warnings
+    sizes, bytes moved, uploads and downloads, timeouts and failures); for the link to a Mac, counts of its liveness
+    checks and loss repair, how long and how many bytes an upload was held back, the fastest second each way, and how
+    many dropped links had a transfer in flight or a failed check just before; memory, thermal and power state, memory warnings
     and free storage (TestFlight builds only, never in the App Store build); launch time, and at launch whether the
     person is signed in and how many Macs the account lists as paired (`signed_in`, `paired_macs`).
   - Usage (`usage_window`): per-feature foreground time and session counts (terminal, chat, browser, screen sharing,
