@@ -1125,7 +1125,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     }
 
     /// The first and last turns with a row on screen.
-    private func turnsOnScreen() -> (first: String, last: String)? {
+    func turnsOnScreen() -> (first: String, last: String)? {
         let visible = collectionView.indexPathsForVisibleItems.map(\.item)
         guard let low = visible.min(), let high = visible.max(), high < shownIDs.count,
               let first = rows[shownIDs[low]]?.turnID, let last = rows[shownIDs[high]]?.turnID else { return nil }
@@ -1415,6 +1415,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                   startLabels: store.startLabels,
                                   folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) })
         ChatPerfSignal.count("chat.rowsMs", (CACurrentMediaTime() - buildStart) * 1000)
+        // The last turn before the turns on disk waits for the page after it: what it shows depends
+        // on the turn that follows (a tagged ask is a card only with the reply that answered it,
+        // the last turn has Retry), so shown alone it changed height under the reader when that
+        // page went in (150 pt, at the end of a seek's page).
+        if endsEarly, built.count > 1 { built.removeLast() }
         // A subagent transcript: its parent's pill first, its state last (each its own "turn",
         // kept while its content is the same).
         if let frame = source.frame() {

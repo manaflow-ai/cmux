@@ -112,7 +112,16 @@ extension ChatTranscriptList {
                 case .refused: break
                 }
             }
-            // The rows' first: the pages before them are read toward the place (`readAheadIfNear`).
+            // The pages before the rows are read toward the place. The screen goes to the rows'
+            // first only every few pages, once a page is wholly in: going there with each reload
+            // drew a screen of new rows several times a frame (57 to 120 frames over 33 ms on the
+            // way to a place among the Mac's turns).
+            guard steadyWaitingTurns == 0 else { return }
+            if store.turnsOnDisk == 0, store.hasEarlierHistory, !store.isLoadingEarlier,
+               let reader = turnsOnScreen()?.first, let above = store.shownTurns.firstIndex(where: { $0.id == reader }),
+               above < Self.placePagesAhead * Self.seekPageTurns {
+                return store.loadEarlier()
+            }
             return show(rowsFrom: 0)
         }
         let into = Int(max(0, scrolled - geometry.content) / turn)
@@ -128,6 +137,10 @@ extension ChatTranscriptList {
         }
         show(rowsFrom: geometry.content)
     }
+
+    /// Pages read before the rows on the way to a place among the Mac's turns before the screen
+    /// goes to the rows' first (and the turns it left go to disk).
+    static let placePagesAhead = 3
 
     private enum SeekStart { case started, busy, refused }
 

@@ -422,6 +422,26 @@ final class ChatScrollBench: NSObject {
                 ]
                 continue
             }
+            if name == "knobfast" {
+                // A phone's sequence (Aziz's iPhone 16 Plus, 2026-12-08: 1,517 turns in memory): a long
+                // chat still streaming, fast drags of the indicator, each left before its rows
+                // show, then a jump to the top. What counts is the most turns in memory.
+                steps += [
+                    Step(pass: name, name: "streamOn", drive: .stream(on: true), seconds: 20, quiet: true),
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                    Step(pass: name, name: "settle", drive: .rest, seconds: 1, quiet: true),
+                ]
+                for (index, place) in [0.6, 0.2, 0.8, 0.05, 0.5, 0.95, 0.3, 0.1, 0.7, 0.4].enumerated() {
+                    steps.append(Step(pass: name, name: "fastKnob\(index)To\(Int(place * 100))", drive: .knob(place: place), seconds: 0.7))
+                }
+                steps += [
+                    Step(pass: name, name: "jumpToTop", drive: .jump(toTop: true), seconds: 60),
+                    Step(pass: name, name: "pauseAfterJumpToTop", drive: .rest, seconds: 2),
+                    Step(pass: name, name: "jumpToBottom", drive: .jump(toTop: false), seconds: 8),
+                    Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
+                ]
+                continue
+            }
             if name == "knob" {
                 // The scroll indicator dragged through the whole track (Aziz, 2026-12-07: the knob's
                 // place against the place in the chat): the middle, near each end, and back.
