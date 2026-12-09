@@ -86,12 +86,18 @@ public final class ControlSocketServer: Sendable {
         }
     }
 
-    public let configuration: Configuration
+    private let baseConfiguration: Configuration
+    public var configuration: Configuration {
+        var configuration = baseConfiguration
+        configuration.accessMode = state.withLock { $0.accessMode }
+        return configuration
+    }
     public let router: ControlRouter
     let acceptQueue = DispatchQueue(label: "com.cmuxterm.next.control.accept")
-    let state = Mutex(ServerState())
+    let state: Mutex<ServerState>
 
     struct ServerState {
+        var accessMode: ControlAccessMode
         var listener: (any DispatchSourceRead)?
         /// The listening socket that `listener` and `acceptWatch` read.
         var listenerHandle: ListenerDescriptor?
@@ -142,7 +148,8 @@ public final class ControlSocketServer: Sendable {
 
     init(configuration: Configuration, router: ControlRouter, accept: @escaping AcceptCall,
          bind: @escaping BindCall = { Darwin.bind($0, $1, $2) }, stallConfirmation: Duration = .seconds(1)) {
-        self.configuration = configuration
+        self.baseConfiguration = configuration
+        self.state = Mutex(ServerState(accessMode: configuration.accessMode))
         self.router = router
         self.acceptCall = accept
         self.bindCall = bind
@@ -262,6 +269,13 @@ public final class ControlSocketServer: Sendable {
         try start()
     }
 
+    /// Rebinds with the newly selected access mode. Turning it off only closes the listener.
+    func restart(accessMode: ControlAccessMode) throws {
+        stop()
+        state.withLock { $0.accessMode = accessMode }
+        if accessMode != .off { try start() }
+    }
+
     /// Stops accepting, closes every connection, and removes the socket file
     /// if it is still the one this server created.
     public func stop() {
@@ -307,11 +321,16 @@ public final class ControlSocketServer: Sendable {
     /// failure that leaves the connection queued (EMFILE, ENFILE, ENOBUFS,
     /// ENOMEM) suspends it and resumes after a capped backoff; retrying at
     /// once would spin at 100% CPU until descriptors free up.
-    func acceptPending(listener: Int32) {
-        state.withLock { $0.acceptRuns &+= 1 }
+    func acceptPending(listener: ListenerDescriptor) {
+        let current = state.withLock { state in
+            guard state.listenerHandle === listener else { return false }
+            state.acceptRuns &+= 1
+            return true
+        }
+        guard current else { return }
         // wakeup-allow: drains the accept backlog; EAGAIN returns (readiness), other failures pause with Backoff
         while true {
-            let client = acceptCall(listener)
+            let client = acceptCall(listener.value)
             if client < 0 {
                 switch errno {
                 case EINTR, ECONNABORTED, EPROTO:
@@ -319,37 +338,45 @@ public final class ControlSocketServer: Sendable {
                 case EAGAIN:
                     return // backlog drained; the source fires on the next one
                 case let code:
-                    pauseAccepting(errno: code)
+                    pauseAccepting(errno: code, listener: listener)
                     return
                 }
-            }
-            state.withLock {
-                $0.acceptBackoff.reset()
-                $0.acceptRuns &+= 1  // per connection too: a long drain is progress, not a stall
             }
             _ = fcntl(client, F_SETFD, FD_CLOEXEC)
             var noSigPipe: Int32 = 1
             setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
             _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) | O_NONBLOCK)
             let peer = Self.peer(of: client)
-            let consent = state.withLock { $0.sessionConsent }
-            let authorizer = ControlAuthorizer(configuration: configuration, peer: peer, consent: consent)
             let limits = ControlConnection.Limits(
-                maxLineBytes: configuration.maxLineBytes,
-                maxQueuedLines: configuration.maxQueuedLinesPerConnection,
-                maxOutboxBytes: configuration.maxOutboxBytesPerConnection
+                maxLineBytes: baseConfiguration.maxLineBytes,
+                maxQueuedLines: baseConfiguration.maxQueuedLinesPerConnection,
+                maxOutboxBytes: baseConfiguration.maxOutboxBytesPerConnection
             )
-            let id = state.withLock { state -> ControlConnectionID in
-                defer { state.nextConnection += 1 }
-                return ControlConnectionID(rawValue: state.nextConnection)
+            let accepted = state.withLock { state -> (ControlConnection, ControlAccessMode, SessionConsentResponder?)? in
+                // A callback from the previous listener must not register a connection
+                // after a restart retired that listener and closed its clients.
+                guard state.listenerHandle === listener else { return nil }
+                state.acceptBackoff.reset()
+                state.acceptRuns &+= 1
+                let id = ControlConnectionID(rawValue: state.nextConnection)
+                state.nextConnection += 1
+                let connection = ControlConnection(id: id, descriptor: client, limits: limits)
+                connection.onClosed = { [weak self] in
+                    _ = self?.state.withLock { $0.connections.removeValue(forKey: id) }
+                    // A confirmation still waiting for this client ends now.
+                    ControlConnectionClosures.shared.closed(id)
+                }
+                state.connections[id] = connection
+                return (connection, state.accessMode, state.sessionConsent)
             }
-            let connection = ControlConnection(id: id, descriptor: client, limits: limits)
-            state.withLock { $0.connections[id] = connection }
-            connection.onClosed = { [weak self] in
-                _ = self?.state.withLock { $0.connections.removeValue(forKey: id) }
-                // A request still waiting for this client (a confirmation sheet) ends now.
-                ControlConnectionClosures.shared.closed(id)
+            guard let (connection, accessMode, consent) = accepted else {
+                close(client)
+                return
             }
+            let id = connection.id
+            var configuration = baseConfiguration
+            configuration.accessMode = accessMode
+            let authorizer = ControlAuthorizer(configuration: configuration, peer: peer, consent: consent)
             let router = self.router
             connection.start { lines in
                 var authorizer = authorizer
