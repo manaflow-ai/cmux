@@ -128,7 +128,9 @@ import Testing
         let handOff = try #require(harness.handOff, "the drag never left the strip")
         #expect(harness.strip.detachedID == id)
         // The session resolves the own place to `.cancel` and restores the tab (`TabDragLifecycle.cancel`).
+        harness.settleNeighbours(of: tab)
         harness.strip.restoreDetachedTab(id)
+        #expect((harness.strip.newTabButton.layer?.animationKeys() ?? []).isEmpty, "the + slid in from where it hid")
         let cell = try #require(harness.strip.cells[id])
         #expect(harness.reorders.isEmpty, "a cancelled drag sent \(harness.reorders)")
         #expect(harness.order == before)
