@@ -192,6 +192,10 @@ path = "tests/test_ci_checkout_network_diagnostics.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_checkout_widens_sparse.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_classify_failures.py"
 lane = "linux-guard"
 
@@ -265,10 +269,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_delta_since_green.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_dispatch_ref_and_lipo_archs.py"
 lane = "linux-guard"
 
 [[test]]
