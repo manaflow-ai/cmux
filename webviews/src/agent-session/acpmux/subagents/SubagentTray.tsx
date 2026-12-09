@@ -89,7 +89,7 @@ import { entranceAllowed } from "../../shared/pageReveal";
 import { type PaneLanguage, usePaneLanguage, useT, type Translate } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
-import { type BackgroundCommand, sendLabel } from "../session-info/processes";
+import { type BackgroundCommand, sendLabel, stopId } from "../session-info/processes";
 import { commandRead } from "../session-info/commandRules";
 import { ROW_WIDTH, trimRawCommand } from "../conversation/shortCommand";
 import { currentCommandRules } from "../session-info/commandLabelSettings";
@@ -183,8 +183,8 @@ const stopKey = (item: TrayItem): string | undefined =>
     ? item.agent.state === "running" && !item.agent.command
       ? `agent:${item.agent.id}`
       : undefined
-    : item.kind === "command" && item.command.processId
-      ? `process:${item.command.processId}`
+    : item.kind === "command" && stopId(item.command)
+      ? `process:${stopId(item.command)}`
       : undefined;
 
 /// A line's menu with nothing to stop.
@@ -1283,8 +1283,9 @@ export const SubagentTray = memo(function SubagentTray({
         ),
       };
     }
-    if (item.kind === "command" && commandStatus(item.command) === "running" && item.command.processId && stopProcess) {
-      const processId = item.command.processId;
+    const commandStopId = item.kind === "command" ? stopId(item.command) : undefined;
+    if (item.kind === "command" && commandStatus(item.command) === "running" && commandStopId && stopProcess) {
+      const processId = commandStopId;
       return {
         control: (
           <ProcessStopButton
@@ -1680,7 +1681,7 @@ export const SubagentTray = memo(function SubagentTray({
       // running one stops.
       const status = commandStatus(item.command);
       const runs = status === "running";
-      const processId = runs ? item.command.processId : undefined;
+      const processId = runs ? stopId(item.command) : undefined;
       const commandElapsed = commandTime(item.command);
       const ownerParent =
         item.owner?.parent === null || item.owner?.parent === undefined ? undefined : agentsById.get(item.owner.parent);
@@ -1987,12 +1988,12 @@ const NO_FACES: readonly HatFace[] = [];
 /// How many names a kind's hover lists; the rest are a count.
 const PART_NAMES = 8;
 
-/// A command's stop, where it has one: only a registry process can be killed.
+/// A command's stop, where it has one: only a registry process acpmux can stop (`stopId`).
 function commandStop(
   command: BackgroundCommand,
   stopProcess: (processId: string) => Promise<unknown>,
 ): (() => Promise<unknown>) | undefined {
-  const { processId } = command;
+  const processId = stopId(command);
   return processId === undefined ? undefined : () => stopProcess(processId);
 }
 

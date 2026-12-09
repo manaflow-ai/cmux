@@ -5,13 +5,18 @@ import { OWNER_SENTENCE, userMessage } from "../shared/userMessage";
 import {
   CLIPBOARD_WRITE,
   FilesOps,
+  type ChooseFolderResult,
   type FileEntry,
   type FileReadResult,
   type FileSaveResult,
   type GitBadge,
+  type GitStatusResult,
   type Listing,
   type MarkdownViewMode,
+  type RecentFolderItem,
+  type RecentFoldersResult,
   type RootInfo,
+  type RootResponse,
 } from "./types";
 
 const SENTENCES = {
@@ -65,7 +70,11 @@ export interface SearchHit {
 }
 
 export interface FilesSnapshot {
+  loaded: boolean;
   root?: RootInfo;
+  homeDir?: string;
+  recentFolders: readonly RecentFolderItem[];
+  draggingPath?: string;
   failed?: string;
   unavailable?: boolean;
   notice?: string;
@@ -111,7 +120,13 @@ function writeStoredRecents(folder: string, items: readonly string[]): void {
 }
 
 export class FilesStore {
+  private loaded = false;
   private root?: RootInfo;
+  private homeDir?: string;
+  private recentFolders: RecentFolderItem[] = [];
+  private draggingPath?: string;
+  private dragSeq = 0;
+  private stopDragWatch?: () => void;
   private failed?: string;
   private unavailable = false;
   private notice?: string;
@@ -124,14 +139,22 @@ export class FilesStore {
   private activeFile: ActiveFileState | null = null;
   private mdMode: MarkdownViewMode = "preview";
   private recents: string[] = [];
-  private history: (string | null)[] = [null];
-  private historyIndex = 0;
+  private history: Array<{ folder: string; file: string | null }> = [];
+  private historyIndex = -1;
   private drafts = new Map<string, { text: string; baseHash: string }>();
+  private gitStatuses: Record<string, GitBadge> = {};
+  private gitStatusEpoch = 0;
+  private gitVersion = 0;
+  private lastGitVersion = 0;
   private prefetchedSearch = false;
+  private rootEpoch = 0;
+  private folderSwitchSeq = 0;
   private selectionEpoch = 0;
   private openAttempt = 0;
   private copyAttempt = 0;
   private snapshot: FilesSnapshot = {
+    loaded: false,
+    recentFolders: [],
     rows: [],
     folders: this.folders,
     expanded: new Set(),
@@ -155,32 +178,216 @@ export class FilesStore {
 
   getSnapshot = () => this.snapshot;
 
+  dispose(): void {
+    this.dragSeq++;
+    this.stopDragWatch?.();
+    this.stopDragWatch = undefined;
+    if (this.draggingPath !== undefined) {
+      this.draggingPath = undefined;
+      this.emit();
+    }
+  }
+
   async start(): Promise<void> {
     if (!this.client) {
       this.unavailable = true;
+      this.loaded = true;
       return this.emit();
     }
+    let info: RootResponse;
     try {
-      this.root = await this.client.call<RootInfo>(FilesOps.root, {});
+      info = await this.client.call<RootResponse>(FilesOps.root, {});
     } catch (error) {
+      this.loaded = true;
       return this.fail(userMessage(error, SENTENCES));
     }
+    this.loaded = true;
+    this.homeDir = info.home;
+    const isRemote = Boolean(info.remote);
+    if (!isRemote) void this.fetchRecentFolders();
+    if (!info.folder) {
+      this.root = undefined;
+      this.emit();
+      return;
+    }
+    const epoch = ++this.rootEpoch;
+    this.root = {
+      folder: info.folder,
+      name: info.name || baseName(info.folder) || "/",
+      ...(isRemote ? { remote: true } : {}),
+      ...(info.initialFile ? { initialFile: info.initialFile } : {}),
+    };
+    this.history = [{ folder: info.folder, file: null }];
+    this.historyIndex = 0;
     this.recents = readStoredRecents(this.root.folder);
     this.emit();
+    void this.fetchGitStatus();
     await this.list("");
+    if (this.rootEpoch !== epoch) return;
+    if (this.root.initialFile) this.openFile(this.root.initialFile);
+  }
+
+  async chooseFolder(): Promise<boolean> {
+    if (!this.client || this.root?.remote) return false;
+    const seq = ++this.folderSwitchSeq;
+    this.notice = undefined;
+    try {
+      const result = await this.client.call<ChooseFolderResult>(FilesOps.chooseFolder, {});
+      if (this.folderSwitchSeq !== seq || result.cancelled || !result.folder) return false;
+      await this.switchToRoot(result.folder, result.name || baseName(result.folder) || "/", { pushHistory: true });
+      return true;
+    } catch (error) {
+      if (this.folderSwitchSeq !== seq) return false;
+      this.notice = userMessage(error, SENTENCES);
+      this.emit();
+      return false;
+    }
+  }
+
+  async openFolder(
+    path: string,
+    { pushHistory = true, openFileAfter }: { pushHistory?: boolean; openFileAfter?: string | null } = {},
+  ): Promise<boolean> {
+    if (!this.client || !path || this.root?.remote) return false;
+    const seq = ++this.folderSwitchSeq;
+    this.notice = undefined;
+    try {
+      const result = await this.client.call<RootInfo>(FilesOps.openFolder, { path });
+      if (this.folderSwitchSeq !== seq) return false;
+      await this.switchToRoot(result.folder, result.name || baseName(result.folder) || "/", {
+        pushHistory,
+        openFileAfter,
+      });
+      return true;
+    } catch (error) {
+      if (this.folderSwitchSeq !== seq) return false;
+      this.notice = userMessage(error, SENTENCES);
+      this.emit();
+      return false;
+    }
+  }
+
+  startDrag(path: string): void {
+    if (!this.client) return;
+    void this.runNativeDrag(path, { path });
+  }
+
+  startDragFolder(folderPath: string): void {
+    if (!this.client || !folderPath) return;
+    void this.runNativeDrag(folderPath, { folderPath });
+  }
+
+  private async runNativeDrag(label: string, params: { path?: string; folderPath?: string }): Promise<void> {
+    if (!this.client || this.root?.remote) return;
+    const seq = ++this.dragSeq;
+    this.stopDragWatch?.();
+    this.stopDragWatch = undefined;
+    if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
+      // focus-route: clear row focus-within before starting a person-initiated native drag
+      document.activeElement.blur();
+    }
+    this.draggingPath = label;
+    this.emit();
+    const endDrag = () => {
+      if (this.dragSeq !== seq) return;
+      this.stopDragWatch?.();
+      this.stopDragWatch = undefined;
+      if (this.draggingPath === undefined) return;
+      this.draggingPath = undefined;
+      this.emit();
+    };
+    if (typeof window !== "undefined") {
+      const onMove = (event: PointerEvent) => {
+        if ((event.buttons & 1) === 0) endDrag();
+      };
+      const onKey = (event: KeyboardEvent) => {
+        if (event.key === "Escape") endDrag();
+      };
+      const cleanup = () => {
+        window.removeEventListener("pointerup", endDrag, true);
+        window.removeEventListener("pointercancel", endDrag, true);
+        window.removeEventListener("pointerdown", endDrag, true);
+        window.removeEventListener("pointermove", onMove, true);
+        window.removeEventListener("keydown", onKey, true);
+        window.removeEventListener("blur", endDrag);
+      };
+      this.stopDragWatch = cleanup;
+      window.addEventListener("pointerup", endDrag, true);
+      window.addEventListener("pointercancel", endDrag, true);
+      window.addEventListener("pointerdown", endDrag, true);
+      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("keydown", onKey, true);
+      window.addEventListener("blur", endDrag);
+    }
+    try {
+      const res = await this.client.call<{ awaited?: boolean } | null>(FilesOps.startDrag, params);
+      if (res && typeof res === "object" && res.awaited) endDrag();
+    } catch {
+      endDrag();
+    }
+  }
+
+  private async switchToRoot(
+    folder: string,
+    name: string,
+    { pushHistory = true, openFileAfter }: { pushHistory?: boolean; openFileAfter?: string | null } = {},
+  ): Promise<void> {
+    const epoch = ++this.rootEpoch;
+    this.root = { folder, name };
+    this.failed = undefined;
+    this.notice = undefined;
+    this.requests.clear();
+    this.folders = new Map();
+    this.expanded = new Set();
+    this.selected = undefined;
+    this.readSeq++;
+    this.activeFile = null;
+    this.drafts.clear();
+    if (pushHistory) {
+      const cur = this.history[this.historyIndex];
+      if (!cur || cur.folder !== folder || cur.file !== null) {
+        this.history = [...this.history.slice(0, this.historyIndex + 1), { folder, file: null }].slice(-MAX_HISTORY);
+        this.historyIndex = this.history.length - 1;
+      }
+    }
+    this.prefetchedSearch = false;
+    this.gitStatuses = {};
+    this.gitVersion++;
+    this.recents = readStoredRecents(folder);
+    this.emit();
+    void this.fetchGitStatus();
+    void this.fetchRecentFolders();
+    await this.list("");
+    if (this.rootEpoch !== epoch) return;
+    if (openFileAfter) this.openFile(openFileAfter, { pushHistory: false });
+  }
+
+  private async fetchRecentFolders(): Promise<void> {
+    if (!this.client) return;
+    try {
+      const result = await this.client.call<RecentFoldersResult>(FilesOps.recentFolders, {});
+      if (result.home) this.homeDir = result.home;
+      this.recentFolders = Array.isArray(result.items) ? result.items : [];
+      this.emit();
+    } catch {
+      // Best-effort: older hosts without recentFolders simply omit the list.
+    }
   }
 
   async refresh(): Promise<void> {
     const unique = new Set<string>(["", ...this.expanded]);
+    void this.fetchGitStatus();
     await Promise.all([...unique].sort().map((folder) => this.list(folder)));
   }
 
-  /** Lazily loads top-level folders once when the user searches so nested files show up in quick search. */
+  /** Lazily loads top-level folders once when the user searches, prioritizing visible directories over dotfiles. */
   prefetchForSearch(): void {
     if (this.prefetchedSearch) return;
     this.prefetchedSearch = true;
-    const topDirs = (this.folders.get("")?.entries ?? []).filter((e) => e.kind === "directory").slice(0, 18);
-    for (const dir of topDirs) {
+    const dirs = (this.folders.get("")?.entries ?? []).filter((e) => e.kind === "directory");
+    const visible = dirs.filter((e) => !e.name.startsWith("."));
+    const hidden = dirs.filter((e) => e.name.startsWith("."));
+    for (const dir of [...visible, ...hidden].slice(0, 24)) {
       if (!this.folders.get(dir.name)?.entries) void this.list(dir.name);
     }
   }
@@ -188,24 +395,43 @@ export class FilesStore {
   searchEntries(query: string): SearchHit[] {
     const q = query.trim().toLowerCase();
     if (!q) return [];
-    const hits: SearchHit[] = [];
+    const wantsHidden = q.startsWith(".");
+    const scored: Array<{ hit: SearchHit; rank: number; hidden: number; depth: number }> = [];
     for (const [folder, state] of this.folders.entries()) {
       for (const entry of state.entries ?? []) {
         const path = joinPath(folder, entry.name);
-        const hay = path.toLowerCase();
-        if (hay.includes(q)) {
-          hits.push({ path, name: entry.name, folder, kind: entry.kind, ...(entry.git ? { git: entry.git } : {}) });
+        const nameLower = entry.name.toLowerCase();
+        const pathLower = path.toLowerCase();
+        if (!pathLower.includes(q)) continue;
+        const isHidden = path.split("/").some((segment) => segment.startsWith("."));
+        if (isHidden && !wantsHidden && !nameLower.startsWith(q)) continue;
+        let rank = 4;
+        if (nameLower === q) rank = 0;
+        else if (nameLower.startsWith(q)) rank = 1;
+        else if (nameLower.includes(q)) {
+          const idx = nameLower.indexOf(q);
+          const prev = idx > 0 ? nameLower[idx - 1] : "";
+          rank = prev === "-" || prev === "_" || prev === "." || prev === " " ? 2 : 3;
         }
+        const depth = folder ? folder.split("/").length : 0;
+        const git = entry.git ?? this.gitBadgeFor(path);
+        scored.push({
+          hit: { path, name: entry.name, folder, kind: entry.kind, ...(git ? { git } : {}) },
+          rank,
+          hidden: isHidden ? 1 : 0,
+          depth,
+        });
       }
     }
-    hits.sort((a, b) => {
-      const aStarts = a.name.toLowerCase().startsWith(q) ? 0 : 1;
-      const bStarts = b.name.toLowerCase().startsWith(q) ? 0 : 1;
-      if (aStarts !== bStarts) return aStarts - bStarts;
-      if (a.kind !== b.kind) return a.kind === "file" ? -1 : 1;
-      return a.path.localeCompare(b.path);
-    });
-    return hits.slice(0, 40);
+    scored.sort(
+      (a, b) =>
+        a.hidden - b.hidden ||
+        a.rank - b.rank ||
+        a.depth - b.depth ||
+        a.hit.name.length - b.hit.name.length ||
+        a.hit.path.localeCompare(b.hit.path),
+    );
+    return scored.slice(0, 40).map((item) => item.hit);
   }
 
   select(path: string | undefined): void {
@@ -225,9 +451,15 @@ export class FilesStore {
     this.stashActiveDraft();
     this.setSelection(clean);
     this.expandAncestors(clean);
-    if (pushHistory && this.history[this.historyIndex] !== clean) {
-      this.history = [...this.history.slice(0, this.historyIndex + 1), clean].slice(-MAX_HISTORY);
-      this.historyIndex = this.history.length - 1;
+    if (pushHistory && this.root) {
+      const cur = this.history[this.historyIndex];
+      if (!cur || cur.folder !== this.root.folder || cur.file !== clean) {
+        this.history = [
+          ...this.history.slice(0, this.historyIndex + 1),
+          { folder: this.root.folder, file: clean },
+        ].slice(-MAX_HISTORY);
+        this.historyIndex = this.history.length - 1;
+      }
     }
     this.recordRecent(clean);
     this.emit();
@@ -238,32 +470,67 @@ export class FilesStore {
     this.stashActiveDraft();
     this.readSeq++;
     this.activeFile = null;
-    if (pushHistory && this.history[this.historyIndex] !== null) {
-      this.history = [...this.history.slice(0, this.historyIndex + 1), null].slice(-MAX_HISTORY);
-      this.historyIndex = this.history.length - 1;
+    if (pushHistory && this.root) {
+      const cur = this.history[this.historyIndex];
+      if (!cur || cur.folder !== this.root.folder || cur.file !== null) {
+        this.history = [
+          ...this.history.slice(0, this.historyIndex + 1),
+          { folder: this.root.folder, file: null },
+        ].slice(-MAX_HISTORY);
+        this.historyIndex = this.history.length - 1;
+      }
     }
     this.emit();
   }
 
   goBack(): void {
     if (this.historyIndex <= 0) return;
-    this.historyIndex--;
-    const target = this.history[this.historyIndex] ?? null;
-    if (target === null) this.goHome({ pushHistory: false });
-    else this.openFile(target, { pushHistory: false });
+    const prevIndex = this.historyIndex;
+    const nextIndex = prevIndex - 1;
+    const target = this.history[nextIndex];
+    if (!target) return;
+    this.historyIndex = nextIndex;
+    if (this.root && target.folder !== this.root.folder) {
+      this.emit();
+      void this.openFolder(target.folder, { pushHistory: false, openFileAfter: target.file }).then((ok) => {
+        if (!ok && this.historyIndex === nextIndex) {
+          this.historyIndex = prevIndex;
+          this.emit();
+        }
+      });
+    } else if (target.file === null) {
+      this.goHome({ pushHistory: false });
+    } else {
+      this.openFile(target.file, { pushHistory: false });
+    }
   }
 
   goForward(): void {
     if (this.historyIndex >= this.history.length - 1) return;
-    this.historyIndex++;
-    const target = this.history[this.historyIndex] ?? null;
-    if (target === null) this.goHome({ pushHistory: false });
-    else this.openFile(target, { pushHistory: false });
+    const prevIndex = this.historyIndex;
+    const nextIndex = prevIndex + 1;
+    const target = this.history[nextIndex];
+    if (!target) return;
+    this.historyIndex = nextIndex;
+    if (this.root && target.folder !== this.root.folder) {
+      this.emit();
+      void this.openFolder(target.folder, { pushHistory: false, openFileAfter: target.file }).then((ok) => {
+        if (!ok && this.historyIndex === nextIndex) {
+          this.historyIndex = prevIndex;
+          this.emit();
+        }
+      });
+    } else if (target.file === null) {
+      this.goHome({ pushHistory: false });
+    } else {
+      this.openFile(target.file, { pushHistory: false });
+    }
   }
 
   async createFile(folder: string, rawName: string): Promise<boolean> {
     const name = rawName.trim().replace(/^\/+|\/+$/g, "");
-    if (!name || name.includes("/") || name.includes("..") || !this.client) return false;
+    if (!name || name === "." || name === ".." || name.includes("/") || !this.client) return false;
+    const epoch = this.rootEpoch;
     const targetPath = joinPath(folder, name);
     this.notice = undefined;
     try {
@@ -271,11 +538,40 @@ export class FilesStore {
         path: targetPath,
         text: "",
       });
+      if (this.rootEpoch !== epoch) return false;
       if (folder) this.expanded.add(folder);
       await this.list(folder);
+      if (this.rootEpoch !== epoch) return false;
+      void this.fetchGitStatus();
       this.openFile(targetPath);
       return true;
     } catch (error) {
+      if (this.rootEpoch !== epoch) return false;
+      this.notice = userMessage(error, SENTENCES);
+      this.emit();
+      return false;
+    }
+  }
+
+  async createFolder(folder: string, rawName: string): Promise<boolean> {
+    const name = rawName.trim().replace(/^\/+|\/+$/g, "");
+    if (!name || name === "." || name === ".." || name.includes("/") || !this.client || this.root?.remote) return false;
+    const epoch = this.rootEpoch;
+    const targetPath = joinPath(folder, name);
+    this.notice = undefined;
+    try {
+      await this.client.call(FilesOps.mkdir, { path: targetPath });
+      if (this.rootEpoch !== epoch) return false;
+      if (folder) this.expanded.add(folder);
+      this.expanded.add(targetPath);
+      await this.list(folder);
+      if (this.rootEpoch !== epoch) return false;
+      this.setSelection(targetPath);
+      this.emit();
+      void this.fetchGitStatus();
+      return true;
+    } catch (error) {
+      if (this.rootEpoch !== epoch) return false;
       this.notice = userMessage(error, SENTENCES);
       this.emit();
       return false;
@@ -324,6 +620,7 @@ export class FilesStore {
         error: undefined,
       };
       this.emit();
+      void this.fetchGitStatus();
     } catch (error) {
       if (this.readSeq !== seq || this.activeFile?.path !== targetPath) return;
       this.notice = userMessage(error, SENTENCES);
@@ -552,19 +849,45 @@ export class FilesStore {
     this.emit();
   }
 
+  private async fetchGitStatus(): Promise<void> {
+    if (!this.client) return;
+    const epoch = ++this.gitStatusEpoch;
+    try {
+      const result = await this.client.call<GitStatusResult>(FilesOps.gitStatus, {});
+      if (this.gitStatusEpoch !== epoch) return;
+      this.gitStatuses = result?.statuses ?? {};
+      this.gitVersion++;
+      this.emit();
+    } catch {
+      // Best-effort: older hosts or non-git folders simply omit git badges.
+    }
+  }
+
+  private gitBadgeFor(path: string): GitBadge | undefined {
+    const direct = this.gitStatuses[path];
+    if (direct) return direct;
+    let cur = parentPath(path);
+    while (cur) {
+      if (this.gitStatuses[cur] === "U") return "U";
+      cur = parentPath(cur);
+    }
+    return undefined;
+  }
+
   private rows(): Row[] {
     const rows: Row[] = [];
     const walk = (folder: string, depth: number) => {
       for (const entry of this.folders.get(folder)?.entries ?? []) {
         const path = joinPath(folder, entry.name);
         const expanded = entry.kind === "directory" && this.expanded.has(path);
+        const git = entry.git ?? this.gitBadgeFor(path);
         rows.push({
           path,
           name: entry.name,
           kind: entry.kind,
           depth,
           expanded,
-          ...(entry.git ? { git: entry.git } : {}),
+          ...(git ? { git } : {}),
         });
         if (expanded) walk(path, depth + 1);
       }
@@ -575,9 +898,17 @@ export class FilesStore {
 
   private emit(): void {
     const previous = this.snapshot;
-    const same = previous.folders === this.folders && sameSet(previous.expanded, this.expanded);
+    const same =
+      previous.folders === this.folders &&
+      sameSet(previous.expanded, this.expanded) &&
+      this.lastGitVersion === this.gitVersion;
+    this.lastGitVersion = this.gitVersion;
     this.snapshot = {
+      loaded: this.loaded,
       root: this.root,
+      homeDir: this.homeDir,
+      recentFolders: this.recentFolders,
+      draggingPath: this.draggingPath,
       failed: this.failed,
       unavailable: this.unavailable,
       notice: this.notice,

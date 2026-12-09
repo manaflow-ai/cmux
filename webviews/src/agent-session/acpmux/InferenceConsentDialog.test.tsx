@@ -142,6 +142,10 @@ test("shown when the picked model needs agreement, and never once the person agr
   expect(consentView({ state: "unavailable" })).toEqual({ show: false, reason: "unavailable" });
   expect(consentView(undefined)).toEqual({ show: false, reason: "unavailable" });
   // A multiple of one or none is not "more": the line is left out, never made up.
+  // A model the backend names with its provider is listed bare: the sheet names the provider once.
+  expect(
+    consentView(tiers({ models: [{ id: "particle-ai/glm-5.3-flash", name: "GLM 5.3 Flash (Particle)" }] })),
+  ).toMatchObject({ models: ["GLM 5.3 Flash"] });
   expect(consentView(tiers({ retained_multiplier: null }))).toMatchObject({ multiplier: null });
   expect(consentView(tiers({ retained_multiplier: 1 }))).toMatchObject({ multiplier: null });
 });
@@ -165,6 +169,22 @@ test("the ask is short: how much more in its title, who may keep the data, where
   await act(async () => button("inference-consent-not-now").click());
   expect(on).toEqual({ closed: 1, agreed: [] });
   expect(sent).toEqual([]);
+});
+
+test("free for everyone signed in: the title says free, and the lead says cmux keeps the data to train models", async () => {
+  // cmux issue https://github.com/manaflow-ai/cmux/issues/74496: the backend says shared-data mode is free (`free`)
+  // and has no multiple; the person agrees knowing cmux keeps prompts and outputs for training.
+  const view = consentView(tiers({ free: true, retained_multiplier: null }));
+  expect(view).toMatchObject({ show: true, free: true, multiplier: null });
+  const on = { closed: 0, agreed: [] as InferenceTiers[] };
+  const { port } = fakePort();
+  const { doc } = await render(view, port, on);
+  const text = doc.body.textContent ?? "";
+  expect(text).toContain("Use Particle free with shared data?");
+  expect(text).toContain("Particle and cmux may keep and use your prompts and outputs to improve and train models.");
+  expect(text).toContain("Free while signed in, within fair-use limits.");
+  expect(text).not.toContain("more included usage");
+  expect(consentView(tiers())).toMatchObject({ free: false });
 });
 
 test("Agree and use sends exactly one ask, with the ticket of that press", async () => {
@@ -220,4 +240,15 @@ test("a shared team: a member cannot agree until an admin allows it; an admin's 
     team: "none",
     canAgree: true,
   });
+});
+
+test("the sheet stands in the middle of the window, both ways", async () => {
+  // The shared dialog hangs a share of the height from the top; this sheet centres itself (Austin 2026-12-06)
+  // with margins, so the sheet role's open and close, which move it with `scale` alone, leave its place be.
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("./inferenceConsent.css", import.meta.url), "utf8");
+  const rule = css.slice(css.indexOf("\n.acpmux-inference-consent {"));
+  const own = rule.slice(0, rule.indexOf("}"));
+  for (const line of ["inset: 0;", "margin: auto;", "height: fit-content;"]) expect(own).toContain(line);
+  expect(own).not.toMatch(/transform|translate/);
 });

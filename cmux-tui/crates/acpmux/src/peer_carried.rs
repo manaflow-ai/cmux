@@ -51,6 +51,9 @@ struct Carried {
     /// Its line, when it is bound to its link's connection: sent again on the next link after
     /// a path switch.
     bound: Option<String>,
+    /// A read that runs again on the next link when the daemon restarts under its link
+    /// (`peer_dual::rerun_on_restart`); its line is `bound`.
+    rerun: bool,
     carriers: Vec<Carrier>,
 }
 
@@ -76,7 +79,20 @@ impl Carriers {
     /// Request `key` is queued to go out on the link of epoch `link`; `bound`: its line, sent
     /// again on the next link after a switch.
     pub(super) fn sent(&mut self, key: String, link: u64, bound: Option<String>) {
-        self.entries.insert(key, Carried { bound, carriers: vec![Carrier::Link(link)] });
+        self.entries
+            .insert(key, Carried { bound, rerun: false, carriers: vec![Carrier::Link(link)] });
+    }
+
+    /// Bound request `key` also goes again on the next link when its daemon restarts under it.
+    pub(super) fn rerun_on_restart(&mut self, key: &str) {
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.rerun = entry.bound.is_some();
+        }
+    }
+
+    /// Whether request `key` goes again on the next link when its daemon restarts under it.
+    pub(super) fn reruns_on_restart(&self, key: &str) -> bool {
+        self.entries.get(key).is_some_and(|e| e.rerun)
     }
 
     /// `copy` of request `key` onto the shadow of link `link`, when the request is still owed:
@@ -162,10 +178,13 @@ impl Carriers {
     }
 
     /// A link ended (the live one is epoch `epoch` now): requests no live link carries leave the
-    /// record, but for bound ones a switch sends again (`switched`).
-    pub(super) fn link_ended(&mut self, epoch: u64, switched: bool) {
+    /// record, but for bound ones a switch sends again (`switched`), and reads a restart of the
+    /// daemon sends again (`restarted`).
+    pub(super) fn link_ended(&mut self, epoch: u64, switched: bool, restarted: bool) {
         self.entries.retain(|_, e| {
-            (switched && e.bound.is_some()) || e.carriers.iter().any(|c| c.live(epoch))
+            (switched && e.bound.is_some())
+                || (restarted && e.rerun)
+                || e.carriers.iter().any(|c| c.live(epoch))
         });
     }
 

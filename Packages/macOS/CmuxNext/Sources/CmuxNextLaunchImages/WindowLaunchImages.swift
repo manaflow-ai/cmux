@@ -133,7 +133,7 @@ public final class WindowLaunchImages {
         for running in pending.values.map(\.task) { await running.value }
         var captures: [Task<Void, Never>] = []
         for (id, window) in windows {
-            guard let schedule = schedules[id], cmux_launch_image_schedule_take_quit(schedule) else { continue }
+            guard window.isVisible, let schedule = schedules[id], cmux_launch_image_schedule_take_quit(schedule) else { continue }
             captures.append(Task { await capture(id: id, window: window, schedule: schedule) })
         }
         for capture in captures { await capture.value }
@@ -198,7 +198,8 @@ public final class WindowLaunchImages {
     public static func snapshot(id: String, window: NSWindow, background color: ThemeRGB, image: LaunchRecordImage?,
                                 workspaceID: String, tabIDs: [String]) -> LaunchRecordWindowSnapshot {
         let rgba = (LayoutCacheTheme.byte(color.red), LayoutCacheTheme.byte(color.green), LayoutCacheTheme.byte(color.blue), LayoutCacheTheme.byte(color.alpha))
-        return stamped(LaunchRecordWindowSnapshot(id: id, frame: window.frame, displayID: LayoutCacheDisplay.id(of: window.screen),
+        let screen = WindowPlacementFallback.screen(for: window.frame, preferred: window.screen)
+        return stamped(LaunchRecordWindowSnapshot(id: id, frame: window.frame, displayID: LayoutCacheDisplay.id(of: screen),
             backgroundRGBA: rgba, barRGBA: rgba, imageKey: image?.key ?? "", imagePixelSize: (image?.pixelWidth ?? 0, image?.pixelHeight ?? 0),
             workspaceID: workspaceID, tabIDs: tabIDs), for: window)
     }
@@ -207,8 +208,9 @@ public final class WindowLaunchImages {
     /// frame and scale, the system's appearance (the record's is compared with the launch's), full screen.
     static func stamped(_ snapshot: LaunchRecordWindowSnapshot, for window: NSWindow) -> LaunchRecordWindowSnapshot {
         var snapshot = snapshot
-        snapshot.backingScale = Double(window.screen?.backingScaleFactor ?? 0)
-        snapshot.screenFrame = window.screen?.frame ?? .zero
+        let screen = WindowPlacementFallback.screen(for: window.frame, preferred: window.screen)
+        snapshot.backingScale = Double(screen?.backingScaleFactor ?? window.backingScaleFactor)
+        snapshot.screenFrame = screen?.frame ?? .zero
         snapshot.appearance = systemIsDark ? 1 : 0
         snapshot.appearanceFollowsSystem = true
         snapshot.fullscreen = window.styleMask.contains(.fullScreen)

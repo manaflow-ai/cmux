@@ -520,7 +520,11 @@ impl Pending {
 
     /// Whether a fired task's generation `fired_gen` is still the current one.
     pub(super) fn current(&self, fired_gen: u64) -> bool {
-        self.generation.load(std::sync::atomic::Ordering::SeqCst) == fired_gen
+        self.generation() == fired_gen
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Run a synchronous operation while fencing the mark against a concurrent Stop.
@@ -1882,8 +1886,17 @@ impl Hub {
             return;
         }
         // A sustained overload: this attempt runs on a smaller model (`capacity_failover.rs`).
+        // Serialize the model change with the prompt that can supersede this attempt.
         if reason == "capacity" {
-            self.fail_over_on_capacity(session, root, attempt, cut.error).await;
+            let _turn = session.turn_lock.lock().await;
+            if session.auto_resume.current(fired_gen)
+                && still_cut_by(session, cut_turn, rate)
+                && session.status() != SessionStatus::Closed
+                && session.moving().is_none()
+                && !self.shutting_down()
+            {
+                self.fail_over_on_capacity(session, root, attempt, cut.error).await;
+            }
         }
         let held = self.held_by(session, root, cut_turn);
         // At a rate limit's reset, what queued meanwhile goes in as the one next turn, carrying
@@ -1990,7 +2003,7 @@ impl Hub {
     /// A prompt can finish after its session was replaced. Serialize its terminal records
     /// and held-queue release with replacement's Stop, just like a waiting timer's records.
     fn finish_auto_resume(
-        &self,
+        self: &Arc<Self>,
         session: &Arc<Session>,
         cut: &CutTurn<'_>,
         attempt: usize,
@@ -2031,6 +2044,12 @@ impl Hub {
                 // A failure that is itself a transient error scheduled the next attempt.
                 _ => tracing::warn!(session = %session.id, attempt, "auto resume: {}", e.message),
             },
+        }
+        drop(_pending);
+        // A refused retry never reached turn completion. Its model still needs to go back
+        // if the retry already installed a provider-requested fallback.
+        if !accepted {
+            self.restore_capacity_for_generation(session, false, fired_gen);
         }
     }
 

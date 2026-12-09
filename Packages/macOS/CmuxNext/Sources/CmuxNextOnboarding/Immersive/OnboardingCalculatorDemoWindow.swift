@@ -96,7 +96,7 @@ final class OnboardingCalculatorDemoController {
         card.setPresentation(opacity: 0, scale: 0.92, duration: 0)
         container.addSubview(card)
 
-        let scale = max(win.backingScaleFactor, NSScreen.main?.backingScaleFactor ?? 2)
+        let scale = max(win.backingScaleFactor, WindowlessScale.current ?? 2)
         let overlay = CalculatorCursorOverlayView(frame: bounds, scale: scale)
         overlay.autoresizingMask = [.width, .height]
         container.addSubview(overlay)

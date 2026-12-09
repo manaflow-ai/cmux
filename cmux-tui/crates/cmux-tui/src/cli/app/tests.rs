@@ -1244,6 +1244,7 @@ fn only_a_confirmed_settings_write_waits_without_a_deadline() {
         | AppCommand::WebPieces(_)
         | AppCommand::Phone { .. }
         | AppCommand::WebCas(_)
+        | AppCommand::Ui(_)
         | AppCommand::PerfDoctor(_)
         | AppCommand::Version => panic!("expected a call"),
     };

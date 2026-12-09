@@ -128,6 +128,37 @@ impl FloorState {
 }
 
 impl Hub {
+    /// The device a new turn records as its sender (`TurnInfo::device`): a Web turn's paired
+    /// device, or the phone served as the app's pane (`server/pairing.rs` `origin_of`) that sent
+    /// a Local one, so its Full access going off or its removal holds that turn as it holds the
+    /// phone's Web turn (`hold_policies_again`, T45). Kept for a phone removed meanwhile: only
+    /// such a phone gives a Local request a device (`Hub::phone_as_app_ended`), and a turn that
+    /// dropped it would read as the Mac's own. None for any other turn.
+    pub(super) fn turn_device(&self, control: Control, device: Option<&str>) -> Option<String> {
+        device.filter(|_| matches!(control, Control::Web | Control::Local)).map(str::to_owned)
+    }
+
+    /// Why a turn past its dispatch check sends no prompt now, if it does not: a Web turn the
+    /// floor fired for in the gap (a mode write), or whose machine's Full access ended since
+    /// (`full_access_hold`); a Local one from the phone served as the app whose Full access ended
+    /// or that was removed since (`Hub::phone_as_app_ended`). After its prompt went out, the
+    /// floor's cancel reaches the agent after the prompt.
+    pub(super) fn floor_before_prompt(
+        &self,
+        session: &Session,
+        control: Control,
+        device: Option<&str>,
+    ) -> Option<&'static str> {
+        let full_access_ended = || {
+            let held = self.full_access_hold(&session.meta(), control, device).is_err();
+            held.then_some("remote.full_access_device")
+        };
+        match control {
+            Control::Web => self.remote_floor_breach(session).or_else(full_access_ended),
+            _ => self.phone_as_app_ended(control, device).map(|_| "remote.full_access_ended"),
+        }
+    }
+
     /// Whether `session`'s current turn was started or steered by a remote
     /// device. A turn adopted after a restart keeps its recorded control.
     pub(super) fn web_turn(session: &Session) -> bool {

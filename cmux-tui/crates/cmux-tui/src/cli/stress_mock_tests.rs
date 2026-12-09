@@ -188,10 +188,10 @@ fn seeding_sets_the_builds_own_codex_aside_and_clear_puts_it_back() {
     std::fs::create_dir_all(path.parent().expect("dir")).expect("dir");
     std::fs::write(&path, "id = \"codex\"\ncommand = \"/usr/local/bin/codex\"\n").expect("write");
     let mock = Path::new("/opt/bin/cmux-mock-codex");
-    t.write_profile(mock, 1.0, 120).expect("seed's profile");
+    t.write_profile(mock, 1.0, 120, false).expect("seed's profile");
     assert!(std::fs::read_to_string(&path).unwrap_or_default().contains("cmux-mock-codex"));
     // A second seed keeps the build's own profile where it was set aside.
-    t.write_profile(mock, 2.0, 120).expect("again");
+    t.write_profile(mock, 2.0, 120, false).expect("again");
     assert!(
         std::fs::read_to_string(t.set_aside_file())
             .unwrap_or_default()
@@ -205,9 +205,9 @@ fn seeding_sets_the_builds_own_codex_aside_and_clear_puts_it_back() {
     assert!(!t.set_aside_file().exists());
     // A profile the person added while seeded, beside the one set aside: the next seed stops
     // rather than write over either (review of #73936), and clear leaves both.
-    t.write_profile(mock, 1.0, 120).expect("seed");
+    t.write_profile(mock, 1.0, 120, false).expect("seed");
     std::fs::write(&path, "id = \"codex\"\ncommand = \"/opt/new/codex\"\n").expect("added");
-    assert!(t.write_profile(mock, 1.0, 120).is_err());
+    assert!(t.write_profile(mock, 1.0, 120, false).is_err());
     assert!(std::fs::read_to_string(&path).unwrap_or_default().contains("/opt/new/codex"));
     assert!(
         std::fs::read_to_string(t.set_aside_file())
@@ -219,7 +219,7 @@ fn seeding_sets_the_builds_own_codex_aside_and_clear_puts_it_back() {
     std::fs::remove_file(t.set_aside_file()).expect("rm aside");
     // With none to put back, clear leaves no codex profile at all (acpmux finds Codex again).
     std::fs::remove_file(&path).expect("rm");
-    t.write_profile(mock, 1.0, 120).expect("seed");
+    t.write_profile(mock, 1.0, 120, false).expect("seed");
     t.restore_profile().expect("clear");
     assert!(!path.exists());
     // Every other name of Codex the seed took is gone after clear too.
@@ -259,7 +259,7 @@ fn the_seed_replaces_every_name_acpmux_gives_codex() {
     let home = short_home("names");
     let t = Target::of_tag("ios-next", &home).expect("a DEV tag");
     let mock = Path::new("/opt/bin/cmux-mock-codex");
-    t.write_profile(mock, 1.0, 120).expect("seed's profiles");
+    t.write_profile(mock, 1.0, 120, false).expect("seed's profiles");
     let loaded = acpmux::config::profiles::load(&acpmux::config::profiles::ProfileSources {
         user_dir: t.profile_file().parent().map(Path::to_path_buf),
         ..Default::default()
@@ -433,4 +433,158 @@ async fn run_stops_on_its_own_once_clear_removed_the_chats() {
     assert!(began.elapsed() < Duration::from_secs(10));
     app.abort();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `seed --pool`: the profile carries the mock's pool knob, and only then.
+#[test]
+fn the_pool_flag_sets_the_mocks_knob_in_the_profile_and_nothing_else() {
+    use super::target::profile_toml_as;
+    let o = parse_for_test(&["seed", "--tag", "ios-next"]).expect("parses");
+    assert!(!o.pool, "an app-server per chat unless asked");
+    let o =
+        parse_for_test(&["seed", "--tag", "ios-next", "--pool", "--count", "3"]).expect("parses");
+    assert!(o.pool);
+    assert_eq!(o.count, 3, "a flag after --pool is still read");
+    let mock = Path::new("/opt/bin/cmux-mock-codex");
+    let plain = profile_toml_as("codex", mock, 1.0, 120, Path::new("/s"), false);
+    assert_eq!(plain, profile_toml(mock, 1.0, 120, Path::new("/s")));
+    assert!(!plain.contains("CMUX_MOCK_CODEX_POOL"));
+    let pooled = profile_toml_as("codex", mock, 1.0, 120, Path::new("/s"), true);
+    assert_eq!(pooled, format!("{plain}CMUX_MOCK_CODEX_POOL = \"1\"\n"));
+    let v: toml::Value = toml::from_str(&pooled).expect("valid TOML");
+    assert_eq!(v["env"]["CMUX_MOCK_CODEX_POOL"].as_str(), Some("1"));
+    // The knob the mock reads, by the mock's own list.
+    assert!(cmux_mock_codex::config::VARS.contains(&"CMUX_MOCK_CODEX_POOL"));
+    // acpmux's own switch stays out of the profile: `ACPMUX_CODEX_POOL=0` there would turn it off.
+    assert!(!pooled.contains("ACPMUX_CODEX_POOL"));
+}
+
+/// `status` counts the shared servers that take a connection, not the socket files left behind.
+#[cfg(unix)]
+#[test]
+fn status_counts_the_pools_listening_servers() {
+    let dir = short_home("pool");
+    let t =
+        Target { acpmux_home: dir.join("h"), ..Target::of_tag("ios-next", &dir).expect("target") };
+    assert_eq!(t.pool_servers(), 0, "no pool folder yet");
+    let folder = t.acpmux_home.join("run").join("codex-pool");
+    std::fs::create_dir_all(&folder).expect("folder");
+    let live = std::os::unix::net::UnixListener::bind(folder.join("k-0.sock")).expect("bind");
+    // A server that ended without removing its socket, and the pool's other files.
+    drop(std::os::unix::net::UnixListener::bind(folder.join("k-1.sock")).expect("bind"));
+    std::fs::write(folder.join("k-0.seat0"), "").expect("seat");
+    std::fs::write(folder.join("k-0.log"), "").expect("log");
+    assert_eq!(t.pool_servers(), 1);
+    drop(live);
+    assert_eq!(t.pool_servers(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_refused_start_keeps_its_error_text_bounded_and_capped() {
+    use super::tally::{ERROR_MAX, FAILURES_KEPT, FAILURES_SAID, Failures, bounded};
+    let mut failures = Failures::default();
+    let long = format!("session busy:\n  {}", "é".repeat(400));
+    for i in 0..FAILURES_KEPT + 7 {
+        let said = failures.record(
+            &format!("api-server-{i:03}"),
+            &format!("s{i}"),
+            &long,
+            1.26 + i as f64,
+        );
+        assert_eq!(said, i < FAILURES_SAID, "{i}: only the first few are printed");
+    }
+    assert_eq!(failures.total(), FAILURES_KEPT + 7, "every refusal is counted");
+    let listed = failures.listed();
+    let rows = listed.as_array().expect("an array");
+    assert_eq!(rows.len(), FAILURES_KEPT, "the list is capped");
+    assert_eq!(rows[0]["chat"], "api-server-000");
+    assert_eq!(rows[0]["session"], "s0");
+    assert_eq!(rows[0]["seconds"], 1.3);
+    let error = rows[0]["error"].as_str().expect("text");
+    assert!(error.starts_with("session busy: é"), "one line: {error}");
+    assert!(error.len() <= ERROR_MAX + 3 && error.ends_with("..."), "{}", error.len());
+    assert_eq!(bounded("unknown  harness\ncodex"), "unknown harness codex");
+}
+
+#[test]
+fn a_turns_end_is_read_from_the_chats_last_turn() {
+    use super::tally::{End, Ends, end_of, waits_on_approval};
+    let row = |status: &str, prompt: &str| {
+        json!({"sessions": [{"sessionId": "s", "status": "ready",
+               "lastTurn": {"promptId": prompt, "status": status, "stopReason": "x"}}],
+               "resolved": ["s"], "timedOut": false})
+    };
+    assert_eq!(end_of(&row("completed", "p1"), "p1", false), End::Completed);
+    assert_eq!(end_of(&row("failed", "p1"), "p1", false), End::Failed);
+    // Stopped after an approval nobody answered: the mock's own timeout ended the wait.
+    assert_eq!(end_of(&row("cancelled", "p1"), "p1", true), End::ApprovalTimeout);
+    // Stopped with no approval seen: not counted as one.
+    assert_eq!(end_of(&row("cancelled", "p1"), "p1", false), End::Cancelled);
+    // An approval that was asked and the turn then ran to its end is no timeout.
+    assert_eq!(end_of(&row("completed", "p1"), "p1", true), End::Completed);
+    // Another prompt's end, a wait that timed out, a chat that is gone: not guessed.
+    assert_eq!(end_of(&row("completed", "p0"), "p1", false), End::Unknown);
+    assert_eq!(end_of(&Value::Null, "p1", true), End::Unknown);
+    assert_eq!(end_of(&json!({"sessions": [], "timedOut": true}), "p1", false), End::Unknown);
+
+    assert!(waits_on_approval(&json!({"sessions": [{"status": "waiting"}]})));
+    assert!(waits_on_approval(
+        &json!({"sessions": [{"status": "running", "pendingPermissions": 1}]})
+    ));
+    assert!(!waits_on_approval(
+        &json!({"sessions": [{"status": "ready", "pendingPermissions": 0}]})
+    ));
+    assert!(!waits_on_approval(&Value::Null));
+
+    let mut ends = Ends::default();
+    for end in [End::Completed, End::Completed, End::ApprovalTimeout, End::Failed, End::Unknown] {
+        ends.count(end);
+    }
+    assert_eq!(
+        ends.listed(),
+        json!({"completed": 2, "failed": 1, "approval_timeout": 1, "cancelled": 0, "unknown": 1})
+    );
+}
+
+/// The summary the benchmark reads: its old fields as they were, the new ones beside them.
+#[test]
+fn the_run_summary_keeps_its_fields_and_adds_why() {
+    use super::tally::{End, Ends, Failures, summary};
+    let mut failures = Failures::default();
+    failures.record("web-app-001", "s1", "unknown harness codex", 4.0);
+    let mut ends = Ends::default();
+    ends.count(End::Completed);
+    ends.count(End::ApprovalTimeout);
+    let s = summary("said".into(), [2, 1, 3], 4, &failures, &ends, 5);
+    assert_eq!(
+        (&s["ok"], &s["say"], &s["turns"], &s["failed"], &s["cut"], &s["reconnects"]),
+        (&json!(true), &json!("said"), &json!(2), &json!(1), &json!(3), &json!(4))
+    );
+    assert_eq!(
+        s["failures"],
+        json!([{"chat": "web-app-001", "session": "s1", "error": "unknown harness codex", "seconds": 4.0}])
+    );
+    assert_eq!(s["approval_timeouts"], 1);
+    assert_eq!(s["ends"]["completed"], 1);
+    assert_eq!(s["carried_over"], 5);
+    let quiet = summary(String::new(), [0, 0, 0], 0, &Failures::default(), &Ends::default(), 0);
+    assert_eq!(quiet["failures"], json!([]));
+    assert_eq!(quiet["approval_timeouts"], 0);
+}
+
+/// A chat an earlier run left running, or waiting on an approval, gets no prompt from this one.
+#[test]
+fn chats_mid_turn_from_an_earlier_run_are_held_back() {
+    use super::tally::mid_turn;
+    let sessions: Vec<String> = ["a", "b", "c", "d", "e"].iter().map(|s| (*s).to_owned()).collect();
+    let rows = [
+        json!({"sessionId": "a", "status": "ready", "turn": null}),
+        json!({"sessionId": "b", "status": "running", "turn": {"turnId": "t"}}),
+        json!({"sessionId": "c", "status": "waiting", "pendingPermissions": 1}),
+        json!({"sessionId": "d", "status": "idle", "turn": {"turnId": "t2"}}),
+        json!({"sessionId": "another", "status": "running"}),
+    ];
+    assert_eq!(mid_turn(&sessions, &rows), [false, true, true, true, false]);
+    assert_eq!(mid_turn(&sessions, &[]), [false; 5], "no list: every chat is idle, as before");
 }
