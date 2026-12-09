@@ -194,6 +194,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'simulator-e2e'}),
     'nightly-sign.yml': ('nightly signing admission: an ephemeral label the signing rule checks literally',
      {'admit'}),
+    'ci-dead-label-reaper.yml': ('Actions control-plane write token: the one-job queue JIT label, as ci-stale-run-janitor.yml',
+     {'reap'}),
 }
 
 
