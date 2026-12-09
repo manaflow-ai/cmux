@@ -38,7 +38,9 @@ DERIVED_SET=0
 NATIVE_ARCH=""
 TAG=""
 LAUNCH=0
+NO_LIVE_CODE=0
 BUILD_ONLY=0
+RAW=0
 # 1: a tagged Debug --launch loads its web UI from this checkout's dev server (--no-live-web: 0).
 LIVE_WEB="${CMUX_RELOAD_LIVE_WEB:-1}"
 LIVE_WEB_URL=""
@@ -732,7 +734,8 @@ usage() {
 Usage: ./scripts/reload.sh --tag <name> [options]
 
 A web or daemon change needs no build: `cmux app try .` copies your NIGHTLY and
-swaps your code into the copy. This script is for changes that need a build.
+swaps your code into the copy. An agent's reload of such a tree runs that instead
+and says so (--raw, or CMUX_RAW=1, builds anyway).
 
 Options:
   --tag <name>           Required. Short tag for parallel builds (e.g., feature-xyz-lol).
@@ -1240,6 +1243,10 @@ while [[ $# -gt 0 ]]; do
       BUILD_ONLY=1
       shift
       ;;
+    --raw)
+      RAW=1
+      shift
+      ;;
     --keep-app)
       KEEP_APP="${2:-}"
       if [[ -z "$KEEP_APP" ]]; then
@@ -1317,6 +1324,10 @@ while [[ $# -gt 0 ]]; do
       NO_GLOBAL_CLI_LINKS=1
       shift
       ;;
+    --no-live-code)
+      NO_LIVE_CODE=1
+      shift
+      ;;
     --native-arch)
       NATIVE_ARCH=1
       shift
@@ -1363,6 +1374,35 @@ if [[ -z "$TAG" ]]; then
   usage
   exit 1
 fi
+
+# One door (Leo, 2026-12-08: "we replace the commands that you run. It should just be routed directly over. You can
+# override to have the normal command if you want"): an agent's reload of a tree whose change needs no new app is
+# `cmux app try .` (a copy of the NIGHTLY with this tree's web and daemon swapped in, beside it), not a build.
+# hot-verify.py plan decides against the NIGHTLY; anything it cannot answer, a failed try, --build-only (a script that
+# wants the bundle), --raw or CMUX_RAW=1 builds as before. One line says which and how long.
+reload_fast_path() {
+  [[ "$RAW" -ne 1 && "${CMUX_RAW:-}" != 1 && -z "${CMUX_FAST_PATH_DEPTH:-}" && "$BUILD_ONLY" -ne 1 ]] || return 1
+  [[ -n "${CLAUDECODE:-}" || -n "${ACPMUX_SESSION_ID:-}${ACPMUX_SESSION_NAME:-}" ]] || compgen -e | grep -q '^CODEX_' || return 1
+  local nightly="${CMUX_RELOAD_TRY_APP:-/Applications/cmux NIGHTLY.app}" repo started=$SECONDS needs
+  [[ -d "$nightly" ]] && command -v cmux >/dev/null 2>&1 || return 1
+  repo="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+  needs="$(python3 "$repo/scripts/cmux-next/hot-verify.py" plan --source "dir:$repo" --app "$nightly" --json 2>/dev/null |
+    python3 -c 'import json,sys; print(json.load(sys.stdin).get("needs_build"))' 2>/dev/null || true)"
+  if [[ "$needs" != False ]]; then
+    [[ "$needs" == True ]] && echo "fast path: this tree needs a new app binary: building tag $TAG ($((SECONDS - started)) s to decide)" >&2
+    return 1
+  fi
+  if (cd "$repo" && CMUX_FAST_PATH_DEPTH=1 cmux app try .); then
+    echo "fast path: cmux app try . (this tree needs no new app) in $((SECONDS - started)) s; --raw builds tag $TAG" >&2
+    exit 0
+  fi
+  echo "fast path: cmux app try . did not take it: building tag $TAG" >&2
+  return 1
+}
+reload_fast_path || true
+# The build below is the routed path: its own xcodebuild and cargo calls run as typed (the fast-path shim on PATH
+# passes every call through while this is set).
+export CMUX_FAST_PATH_DEPTH=1
 
 # A dogfood tag's --release is the bench configuration: optimized as Release (-O, whole module, no DEBUG) with the
 # debug.* socket commands that the dogfood gate, the smoke, the journeys and the benches drive. The fleet recipe
@@ -1957,6 +1997,31 @@ if [[ "$BENCH_HOOKS" -eq 1 ]]; then
   SWIFT_OTHER_FLAGS+=" $CMUX_BENCH_SWIFT_DEFINES"
   echo "==> bench configuration: Release optimization with $CMUX_BENCH_SWIFT_DEFINES (no DEBUG)"
 fi
+# Swift live code is a tagged DEV build's default. Leo (2026-12-08): "what even causes us to need to
+# rebuild the whole app JUST for swift/its ui anyways. shouldn't there be ways to just... not?" A tagged
+# Debug build is the live code build, and after it launches scripts/live-code/live-mode.py adopt patches
+# each saved CmuxNext Swift file into it, its state kept (docs/cmux-next/live-code.md, "On by default
+# in DEV"). Debug is -Onone already, so the app runs as fast; the build compiles CmuxNext a file at a
+# time and links twice only when the set of CmuxNext symbols changed. --no-live-code (or
+# CMUX_LIVE_CODE_BUILD=0) builds the plain one.
+LIVE_CODE_DEV=0
+if [[ -n "${TAG_SLUG:-}" && "$BUILD_CONFIGURATION" == "Debug" && "${BENCH_HOOKS:-0}" == "0" && "$NO_LIVE_CODE" -ne 1 \
+      && ( -z "${CMUX_LIVE_CODE_BUILD+set}" || "${CMUX_LIVE_CODE_DEV_RELINK:-0}" == "1" ) ]]; then
+  LIVE_CODE_DEV=1
+  export CMUX_LIVE_CODE_BUILD=1
+  LIVE_CODE_DEV_DIR="$HOME/Library/Caches/cmux-next/live-mode/$TAG_SLUG/dev"
+  mkdir -p "$LIVE_CODE_DEV_DIR/build"
+  if [[ -z "${CMUX_LIVE_CODE_INTERPOSABLE_LIST:-}" && -s "$LIVE_CODE_DEV_DIR/interposable.path" ]]; then
+    live_code_previous_list="$(cat "$LIVE_CODE_DEV_DIR/interposable.path")"
+    # The last build's list: this build links once with it, and again only if its symbols changed.
+    [[ -s "$live_code_previous_list" ]] && export CMUX_LIVE_CODE_INTERPOSABLE_LIST="$live_code_previous_list"
+  fi
+  if [[ "${CMUX_LIVE_CODE_DEV_RELINK:-0}" != "1" ]]; then
+    # What this build compiles: a file that differs from it after the launch patches in.
+    python3 "$SCRIPT_DIR/live-code/live-mode.py" snapshot --tree "$PWD" --out "$LIVE_CODE_DEV_DIR/sources.next.json" \
+      || echo "warning: live code: no record of the sources built; the first save patches everything" >&2
+  fi
+fi
 if [[ "$BUILD_CONFIGURATION" == "Release" && "${CMUX_LIVE_CODE_BUILD:-0}" != "1" ]]; then
   # Release Swift for size, hot targets at -O, as the NIGHTLY builds it (scripts/cmux-next/lib/swift-size-opt.sh).
   # shellcheck source=scripts/cmux-next/lib/swift-size-opt.sh
@@ -2360,6 +2425,33 @@ if [[ -n "$PACKAGE_RESOLUTION_STAMP" && -n "$PACKAGE_RESOLUTION_KEY" ]]; then
   printf '%s\n' "$PACKAGE_RESOLUTION_KEY" > "$PACKAGE_RESOLUTION_STAMP"
 fi
 
+if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
+  # The compile commands patch.py reads, each module's latest over the tag's earlier builds.
+  python3 "$SCRIPT_DIR/live-code/live-mode.py" merge-log --log "$RELOAD_LOG" --into "$LIVE_CODE_DEV_DIR/build/xcodebuild.log" \
+    || echo "warning: live code: could not keep this build's compile commands" >&2
+  # shellcheck source=scripts/live-code/lib/two-pass.sh
+  source "$SCRIPT_DIR/live-code/lib/two-pass.sh"
+  if live_code_list "$APP_PATH/Contents/MacOS/$APP_EXECUTABLE_NAME" "$LIVE_CODE_DEV_DIR" >/dev/null 2>&1; then
+    live_code_list_sum="$(shasum "$LIVE_CODE_DEV_DIR/interposable.txt" | cut -c1-12)"
+    live_code_list_path="$LIVE_CODE_DEV_DIR/interposable-$live_code_list_sum.txt"
+    mv -f "$LIVE_CODE_DEV_DIR/interposable.txt" "$live_code_list_path"
+    if [[ "${CMUX_LIVE_CODE_INTERPOSABLE_LIST:-}" != "$live_code_list_path" && "${CMUX_LIVE_CODE_DEV_RELINK:-0}" != "1" ]]; then
+      # New or removed CmuxNext symbols: link again with the new list (only the link step runs), so a
+      # patch can repoint every function this build has. Its name carries its contents, so Xcode sees
+      # a changed flag and relinks.
+      echo "==> live code: the CmuxNext symbols changed; linking again so every one can be repointed"
+      # The exec keeps this pid, so the tag lock's supervisor is still the parent: tell the new run it holds the lock.
+      # Without it the run (CMUX_RELOAD_TAG_LOCK_OWNER was unset above) waited on its own supervisor's lock for good.
+      exec env ${TAG:+CMUX_RELOAD_TAG_LOCK_OWNER=$PPID} CMUX_LIVE_CODE_DEV_RELINK=1 \
+        CMUX_LIVE_CODE_INTERPOSABLE_LIST="$live_code_list_path" "$SCRIPT_DIR/reload.sh" "${RELOAD_ORIGINAL_ARGS[@]}"
+    fi
+    printf '%s\n' "$live_code_list_path" > "$LIVE_CODE_DEV_DIR/interposable.path"
+  else
+    echo "warning: live code: the app exports no CmuxNext symbol; saves will not patch in (scripts/live-code/build.sh says why)" >&2
+  fi
+  [[ -f "$LIVE_CODE_DEV_DIR/sources.next.json" ]] && mv -f "$LIVE_CODE_DEV_DIR/sources.next.json" "$LIVE_CODE_DEV_DIR/sources.json"
+fi
+
 if [[ "${SWIFT_INCREMENTAL_DIAGNOSTICS_EFFECTIVE:-0}" -eq 1 ]]; then
   incremental_receipt="${RELOAD_LOG}.incremental.json"
   if python3 "$SCRIPT_DIR/ci/swift_incremental_diagnostics.py" \
@@ -2433,6 +2525,10 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
       /usr/libexec/PlistBuddy -c 'Delete :CMUXLiveCodeBuild' "$INFO_PLIST" 2>/dev/null || true
       if [[ "${CMUX_LIVE_CODE_BUILD:-0}" == "1" ]]; then
         /usr/libexec/PlistBuddy -c "Add :CMUXLiveCodeBuild bool true" "$INFO_PLIST"
+      fi
+      if [[ "${LIVE_CODE_DEV:-0}" -eq 1 ]]; then
+        # The tag's own live folder: two tagged DEV apps never load each other's patches.
+        set_plist_env "$INFO_PLIST" CMUX_LIVE_CODE_DIR "$LIVE_CODE_DEV_DIR/live-code"
       fi
       set_plist_env "$INFO_PLIST" CMUX_AUTH_CALLBACK_SCHEME "$CMUX_AUTH_CALLBACK_SCHEME_VALUE"
       set_plist_env "$INFO_PLIST" CMUX_SOCKET_ENABLE "1"
@@ -2910,6 +3006,13 @@ fi
 # hint, "pass --launch") is printed by the reload_finalize EXIT trap. The
 # tag-cleanup reminder still runs here, but its output goes to $RELOAD_LOG
 # (visible by tail -f or by inspecting the log path printed in the summary).
+if [[ "${LIVE_CODE_DEV:-0}" -eq 1 && "$LAUNCH" -eq 1 && "${SOCKET_READY:-0}" -eq 1 ]]; then
+  # Live from the first launch: each saved CmuxNext Swift file patches into this app.
+  python3 "$SCRIPT_DIR/live-code/live-mode.py" adopt --tag "$TAG" --tree "$PWD" \
+    --app "${TAG_APP_FINAL_PATH:-$APP_PATH}" --dev-dir "$LIVE_CODE_DEV_DIR" \
+    || echo "warning: live code: the watcher did not start; cmux live start --swift starts it" >&2
+fi
+
 if [[ -n "${TAG_SLUG:-}" ]]; then
   print_tag_cleanup_reminder "$TAG_SLUG" "$DERIVED_DATA"
 fi
