@@ -43,6 +43,8 @@ public actor AnonInferenceLease {
         case end(Outcome)
         /// The server refused the key (`false`), or App Attest no longer has it (`true`): make a new one (once).
         case newKey(Bool = false)
+        /// `inference.anon.not_enrolled`: the key's enrollment expired (72 h); enroll the same key again (once).
+        case reenroll
     }
 
     private nonisolated struct ErrorEnvelope: Decodable {
@@ -53,7 +55,6 @@ public actor AnonInferenceLease {
     }
 
     nonisolated static let leasePrefix = "cmux-anon-lease-v1"
-    nonisolated static let blockedCode = "inference.device.blocked"
 
     private let device: any HardwareAttestDevice
     private let transport: any InstallAuthTransport
@@ -173,8 +174,8 @@ public actor AnonInferenceLease {
     /// when an earlier launch enrolled it (a key enrolled now and refused at once is a server or clock problem, which a
     /// new key does not fix: ``Outcome/refused``, and the failure wait).
     private func perform() async -> Outcome {
-        var madeNewKey = false
-        for _ in 0..<2 {
+        var madeNewKey = false, reenrolled = false
+        for _ in 0..<3 {
             let keyID: String
             if let stored = storedKey() {
                 keyID = stored
@@ -182,7 +183,7 @@ public actor AnonInferenceLease {
                 switch await enroll(regenerated: madeNewKey) {
                 case .done(let enrolled): keyID = enrolled; madeNewKey = true
                 case .end(let outcome): return outcome
-                case .newKey: return .refused
+                case .newKey, .reenroll: return .refused
                 }
             }
             switch await requestLease(keyID: keyID) {
@@ -191,6 +192,15 @@ public actor AnonInferenceLease {
                 if enrolledThisLaunch == keyID { enrolledThisLaunch = nil }
                 return .lease(lease)
             case .end(let outcome): return outcome
+            case .reenroll:
+                guard !reenrolled else { return .refused }
+                reenrolled = true
+                logger.info("anon enrollment expired; enrolling the same key again")
+                switch await enroll(regenerated: madeNewKey, existing: keyID) {
+                case .done(let enrolled): madeNewKey = madeNewKey || enrolled != keyID
+                case .end(let outcome): return outcome
+                case .newKey, .reenroll: return .refused
+                }
             case .newKey(let deviceLostKey):
                 if madeNewKey || (!deviceLostKey && enrolledThisLaunch == keyID) {
                     logger.warning("anon lease refused a key enrolled in this launch")
@@ -203,16 +213,22 @@ public actor AnonInferenceLease {
         return .refused
     }
 
-    /// Makes an App Attest key, attests it against a fresh challenge and enrolls it; keeps the key id on success.
-    /// An `invalidKey` attestation or a refused enrollment makes one more key.
-    private func enroll(regenerated: Bool) async -> Step<String> {
-        var regenerated = regenerated
-        for _ in 0..<2 {
+    /// Makes an App Attest key (or takes `existing`, whose enrollment expired), attests it against a fresh challenge
+    /// and enrolls it with a new DeviceCheck token; keeps the key id on success. The server checks an attestation on
+    /// every enrollment, and App Attest may refuse to attest a key twice: then, as for an `invalidKey` attestation or a
+    /// refused enrollment, one more key is made.
+    private func enroll(regenerated: Bool, existing: String? = nil) async -> Step<String> {
+        var regenerated = regenerated, reuse = existing
+        for _ in 0..<3 {
             let keyID: String
-            do {
-                keyID = try await device.generateKey()
-            } catch {
-                return .end(deviceFailure(error, step: "generate_key"))
+            if let reuse {
+                keyID = reuse
+            } else {
+                do {
+                    keyID = try await device.generateKey()
+                } catch {
+                    return .end(deviceFailure(error, step: "generate_key"))
+                }
             }
             let challenge: String
             switch await post("/v1/inference/anon/challenge", ["key_id": keyID], step: "challenge") {
@@ -221,12 +237,17 @@ public actor AnonInferenceLease {
                       !value.isEmpty else { return .end(.failed("challenge_malformed")) }
                 challenge = value
             case .end(let outcome): return .end(outcome)
-            case .newKey: return .end(.refused)
+            case .newKey, .reenroll: return .end(.refused)
             }
             let attestation: Data, deviceToken: Data
             do {
                 attestation = try await device.attestKey(keyID, clientDataHash: Data(SHA256.hash(data: Data(challenge.utf8))))
                 deviceToken = try await device.deviceCheckToken()
+            } catch let error where reuse != nil && !(error is CancellationError)
+                        && (error as? HardwareAttestDeviceError) != .unsupported {
+                reuse = nil
+                logger.info("anon enroll: the expired key was not attested again; making a new one")
+                continue
             } catch HardwareAttestDeviceError.invalidKey where !regenerated {
                 regenerated = true
                 logger.info("anon enroll: the new key is invalid; making another")
@@ -244,8 +265,9 @@ public actor AnonInferenceLease {
             case .end(let outcome): return .end(outcome)
             case .newKey where !regenerated:
                 regenerated = true
+                reuse = nil
                 logger.info("anon enroll refused; making another key")
-            case .newKey: return .end(.refused)
+            case .newKey, .reenroll: return .end(.refused)
             }
         }
         return .end(.refused)
@@ -272,11 +294,15 @@ public actor AnonInferenceLease {
             return .done(Lease(token: token, expiresAt: Self.expiry(object?["expires_at"], started: started)))
         case .end(let outcome): return .end(outcome)
         case .newKey: return .newKey(false)
+        case .reenroll: return .reenroll
         }
     }
 
-    /// One POST and how its status reads: 2xx done; 404 the flag is off; 403 `inference.device.blocked` blocked;
-    /// another 400/401/403/409/422 refuses the key; 408/429/5xx and transport errors are transient.
+    /// One POST and how it reads (cmux-platform AnonRouter.ts): 2xx done; 404 the flag is off; then by error code:
+    /// `inference.device.blocked` blocked; `inference.anon.not_enrolled` enroll again; `inference.device.invalid`,
+    /// `inference.anon.replay` and `validation.invalid` refuse the key; `inference.anon.sign_in_required` off here;
+    /// `inference.device.challenge`, 408/429 (`inference.anon.lease_limit`, `enroll_limit`), 5xx and transport errors
+    /// are transient (the failure wait, never a new key); any other 4xx (`inference.anon.clock_skew`) refused.
     private func post(_ path: String, _ payload: [String: Any], step: String) async -> Step<Data> {
         let reply: (status: Int, body: Data)
         do {
@@ -290,18 +316,18 @@ public actor AnonInferenceLease {
             return .end(.failed("\(step)_transport"))
         }
         let code = (try? JSONDecoder().decode(ErrorEnvelope.self, from: reply.body))?.errorCode
-        switch reply.status {
-        case 200..<300: return .done(reply.body)
-        case 404: return .end(.unavailable)
-        case 403 where code == Self.blockedCode:
-            logger.warning("anon \(step, privacy: .public): this Mac is refused free inference")
-            return .end(.blocked)
-        case 400, 401, 403, 409, 422:
-            logger.warning("anon \(step, privacy: .public) refused: http \(reply.status, privacy: .public) code=\(code ?? "unknown", privacy: .public)")
-            return .newKey(false)
+        if (200..<300).contains(reply.status) { return .done(reply.body) }
+        if reply.status == 404 { return .end(.unavailable) }
+        logger.warning("anon \(step, privacy: .public): http \(reply.status, privacy: .public) code=\(code ?? "unknown", privacy: .public)")
+        switch code {
+        case "inference.device.blocked": return .end(.blocked)
+        case "inference.anon.not_enrolled": return .reenroll
+        case "inference.device.invalid", "inference.anon.replay", "validation.invalid": return .newKey(false)
+        case "inference.anon.sign_in_required": return .end(.unavailable)
+        case "inference.device.challenge": return .end(.failed("challenge_refused"))
         default:
-            logger.warning("anon \(step, privacy: .public) failed: http \(reply.status, privacy: .public) code=\(code ?? "unknown", privacy: .public)")
-            return .end(.failed(code ?? "\(step)_http_\(reply.status)"))
+            let transient = reply.status == 408 || reply.status == 429 || reply.status >= 500 || reply.status < 400
+            return .end(transient ? .failed(code ?? "\(step)_http_\(reply.status)") : .refused)
         }
     }
 
@@ -331,54 +357,5 @@ public actor AnonInferenceLease {
         let lifetime = server.map { $0.timeIntervalSince(started) } ?? 0
         if (10...120).contains(lifetime) { return started.addingTimeInterval(lifetime) }
         return started.addingTimeInterval(120)
-    }
-}
-
-/// Where the enrolled App Attest key id (it names a Secure Enclave key; it is not a secret) and the person's agreement
-/// live. Called only from ``AnonInferenceLease``, off the main thread.
-public nonisolated protocol AnonInferenceStore: Sendable {
-    func loadKey() -> String?
-    func saveKey(_ keyID: String)
-    func clearKey()
-    func loadAgreement() -> Bool
-    func saveAgreement(at date: Date)
-}
-
-/// Small files in the app's Cloud folder: the key id per Cloud API host (a key enrolled with one backend is never sent
-/// to another) and one agreement file; a relaunch reuses both.
-public nonisolated struct AnonInferenceFiles: AnonInferenceStore {
-    public let keyURL: URL
-    public let agreementURL: URL
-    private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud.anon")
-
-    public init(directory: URL, host: String) {
-        let safe = host.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "." || $0 == "-" ? String($0) : "_" }.joined()
-        keyURL = directory.appendingPathComponent("anon-key-\(safe.isEmpty ? "unknown" : safe)", isDirectory: false)
-        agreementURL = directory.appendingPathComponent("agreed-v1", isDirectory: false)
-    }
-
-    public func loadKey() -> String? {
-        guard let data = try? Data(blockingContentsOf: keyURL),
-              let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !text.isEmpty, text.count <= 512 else { return nil }
-        return text
-    }
-
-    public func saveKey(_ keyID: String) { write(Data(keyID.utf8), to: keyURL) }
-
-    public func clearKey() { try? FileManager.checked.removeItem(at: keyURL) }
-
-    public func loadAgreement() -> Bool { FileManager.checked.fileExists(atPath: agreementURL.path) }
-
-    public func saveAgreement(at date: Date) { write(Data(date.formatted(.iso8601).utf8), to: agreementURL) }
-
-    private func write(_ data: Data, to url: URL) {
-        do {
-            try FileManager.checked.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
-            try data.blockingWrite(to: url, options: [.atomic])
-        } catch {
-            logger.error("anon inference file not saved: \(String(describing: error), privacy: .public)")
-        }
     }
 }
