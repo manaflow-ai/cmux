@@ -379,11 +379,6 @@ public final class PanePaintHold {
     }
 }
 
-extension AgentPaneView: WorkspacePageRedrawing {
-    public var hasDrawnFrame: Bool { model.hasPainted || (model.newTab != nil && model.hasBootPainted) }
-    public func whenRedrawn(_ body: @escaping () -> Void) { redraw.when(self, body) }
-}
-
 /// The pages that drew before in `root`'s shown part: not in a hidden tab or pane, not in a column
 /// scrolled out of the viewport.
 @MainActor
