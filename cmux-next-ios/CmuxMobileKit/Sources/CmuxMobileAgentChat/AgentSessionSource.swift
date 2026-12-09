@@ -362,6 +362,9 @@ public protocol AgentSessionSource: AnyObject {
     /// as ``AgentSessionEvent/firstPage(_:)`` (or as the last older page when it reaches the
     /// turns held). Sources that hold the whole history do nothing.
     func loadFirstPage()
+    /// Whether the source reads a first page (``loadFirstPage()``): Jump to top then shows it in
+    /// one step, and otherwise goes on through the older pages.
+    var readsFirstPage: Bool { get }
     /// The reader is on the first page and nears its end: read the turns after it, delivered as
     /// ``AgentSessionEvent/forwardPage(_:done:failed:)``.
     func loadAfterFirstPage()
@@ -409,6 +412,7 @@ extension AgentSessionSource {
     public func fullToolOutput(_ cut: ACPToolOutputCut) async -> ACPToolCallUpdate? { nil }
     public func loadEarlierHistory() {}
     public func loadFirstPage() {}
+    public var readsFirstPage: Bool { false }
     public func loadAfterFirstPage() {}
     public func leaveFirstPage() {}
     public var earlierShare: Double? { nil }

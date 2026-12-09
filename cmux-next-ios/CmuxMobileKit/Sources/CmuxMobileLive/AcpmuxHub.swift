@@ -2874,11 +2874,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// the top has it. One bounded read from the start of the log (`afterSeq`), at low priority;
     /// when it reaches the oldest record this phone holds, it is the rest of the history and
     /// goes in as an older page.
+    public var readsFirstPage: Bool { true }
+
     public func loadFirstPage() {
-        if let firstPage {
+        if let firstPage, let end = earlierBefore, firstPage.cursor < end - 1 {
             for continuation in continuations.values { continuation.yield(.firstPage(firstPage.events)) }
             return
         }
+        // None kept, or the older pages read since reach into it: it is read against where they end now.
+        firstPage = nil
+        forwardFrom = nil
         guard firstPageTask == nil, let end = earlierBefore, let hub, hub.isReady else { return }
         let sessionID = sessionID
         let mapper = records

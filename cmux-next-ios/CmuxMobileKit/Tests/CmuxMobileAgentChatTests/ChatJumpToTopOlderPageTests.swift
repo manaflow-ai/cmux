@@ -19,6 +19,7 @@ import UIKit
         var firstPageAsks = 0
         var forwardAsks = 0
         var left = 0
+        var readsFirstPage: Bool { true }
         func loadFirstPage() { firstPageAsks += 1 }
         func loadAfterFirstPage() { forwardAsks += 1 }
         func leaveFirstPage() { left += 1 }

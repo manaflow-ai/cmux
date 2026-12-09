@@ -1735,6 +1735,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             _ = store.isLoadingEarlier
             _ = store.isLoadingNewer
             _ = store.turnsOnDisk
+            _ = store.isFillingGap
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.resolveTopWait() }
         }

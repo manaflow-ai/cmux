@@ -1052,7 +1052,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// Whether turns before the first one in the list are elsewhere (on disk, on the Mac) and a
     /// jump to the top can show the chat's first page in their place (`showOldest`), now or once
     /// it is read. False: the first turn is in the list, or this list pages another way.
-    var pagesToTop: Bool { steady != nil && source.pagesHistory && loaded && store.hasEarlierHistory }
+    var pagesToTop: Bool {
+        steady != nil && source.pagesHistory && loaded && store.hasEarlierHistory
+            && (store.source.readsFirstPage || !store.earlierOnMac)
+    }
 
     /// The chat's first page is read ahead once the chat has been open for a moment
     /// (`AgentChatStore.readFirstPageAhead`), so a jump to the top has it.
