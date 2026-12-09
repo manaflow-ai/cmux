@@ -132,6 +132,9 @@ pub const GITHUB_LOGIN_ARGS: [&str; 7] =
     ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"];
 /// How much of the CLI's output is kept.
 pub const OUTPUT_CAP: usize = 64 * 1024;
+/// How long `finish` waits, after the CLI exited, for its stdout and stderr to be read to their
+/// end (a child it left behind may hold them open).
+pub const OUTPUT_DRAIN_WAIT: Duration = Duration::from_secs(2);
 /// How long a sign-in lives (Codex's device code expires in 15 minutes).
 pub const EXPIRY: Duration = Duration::from_secs(15 * 60);
 /// How long Claude has to exit after it got the code.
@@ -940,6 +943,10 @@ struct Entry {
     /// What the CLI printed (at most [`OUTPUT_CAP`]): a device flow's failure names why
     /// ([`parse::device_stop`]).
     output: Arc<StdMutex<Vec<u8>>>,
+    /// The CLI's pipes read to their end, and the wake for each ([`pump`]): a CLI's exit can be
+    /// seen before its last words are read, so `finish` waits for these before it reads `output`.
+    pipes_ended: Arc<AtomicUsize>,
+    pipes_notify: Arc<Notify>,
 }
 
 /// A sign-in's place in the table: the agent and the store it signs in to.
@@ -1308,6 +1315,8 @@ pub async fn start_in(
             _folder: folder,
         })),
         output,
+        pipes_ended: ended,
+        pipes_notify: notify,
     };
     if let Some(old) = lock_table().insert(slot, entry) {
         // A start that raced this one: the later one wins.
@@ -1355,6 +1364,7 @@ pub async fn finish(
                 e.code_sent.clone(),
                 e.running.clone(),
                 e.output.clone(),
+                (e.pipes_ended.clone(), e.pipes_notify.clone()),
             )
         })
     };
@@ -1369,6 +1379,7 @@ pub async fn finish(
         code_sent,
         running,
         output,
+        (pipes_ended, pipes_notify),
     )) = found
     else {
         return Err(LoginError::new(
@@ -1461,7 +1472,14 @@ pub async fn finish(
         Ok(Ok(status)) => status,
     };
     if !status.success() {
-        // A device flow says why it stopped: off for the account, declined, lapsed.
+        // A device flow says why it stopped: off for the account, declined, lapsed. Its exit can
+        // be seen before its last line is read: read the pipes to their end first.
+        let drained = Instant::now() + OUTPUT_DRAIN_WAIT;
+        while pipes_ended.load(Ordering::SeqCst) < 2 {
+            if tokio::time::timeout_at(drained, pipes_notify.notified()).await.is_err() {
+                break;
+            }
+        }
         if let Some(stop) = device_flow::device_stop(agent, &output_text(&output)) {
             return Err(device_stop_error(agent, stop));
         }

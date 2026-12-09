@@ -135,6 +135,9 @@ case "${CLIPPY_JSON:-}" in
     exit 101 ;;
   ratchet) ratchet_json warning; lint_json warning; echo '{"reason":"build-finished","success":true}'; exit 0 ;;
   warn) lint_json warning; lint_json warning; echo '{"reason":"build-finished","success":true}'; exit 0 ;;
+  orphan)
+    printf '{"reason":"compiler-message","message":{"level":"warning","code":{"code":"unused_imports"},"message":"unused import: `inner::in_dev_bundle`","rendered":"warning: unused import: `inner::in_dev_bundle`\\\\n  --> crates/a/src/lib.rs:1:9\\\\n","spans":[{"is_primary":true,"file_name":"crates/a/src/lib.rs","line_start":1,"column_start":9}]}}\\n'
+    echo '{"reason":"build-finished","success":true}'; exit 0 ;;
   build-script) lint_json error; echo "error: failed to run custom build command for pkg-a v0.1.0" >&2; exit 101 ;;
   deny) lint_json error; summary_json; echo "error: could not compile pkg-a (lib) due to 1 previous error" >&2; echo '{"reason":"build-finished","success":false}'; exit 101 ;;
   compile)
@@ -773,6 +776,65 @@ class ClippyChangedTests(unittest.TestCase):
         result = self.run_check("--base", self.base, env_extra={"CLIPPY_JSON": "warn"})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("::error", result.stdout)
+
+    def orphan_base(self) -> str:
+        self.write("cmux-tui/crates/a/src/lib.rs", "pub use inner::in_dev_bundle;\nmod inner;\n")
+        self.write("cmux-tui/crates/a/src/caller.rs", "pub fn c() -> bool {\n    in_dev_bundle()\n}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base with a caller")
+        return self.head()
+
+    def test_lints_on_changed_lines_fails_on_an_import_the_change_leaves_unused(self) -> None:
+        # #76577 deleted the last caller of in_dev_bundle; its import (a line #76577 never touched) went unused and
+        # every -D warnings build of acpmux with hub-carrier went red on feat-cmux-next (run 48047652942).
+        base = self.orphan_base()
+        self.change("cmux-tui/crates/a/src/caller.rs", "pub fn c() -> bool {\n    false\n}\n")
+        result = self.run_check("--base", base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "orphan"})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("::error file=cmux-tui/crates/a/src/lib.rs,line=1,col=9,"
+                      "title=clippy unused_imports (this change deletes its last use)::", result.stdout)
+
+    def test_lints_on_changed_lines_passes_an_unused_import_the_change_does_not_orphan(self) -> None:
+        # The base's own unused import: the change never mentions the name, so it stays a warning.
+        base = self.orphan_base()
+        self.change("cmux-tui/crates/a/src/other.rs", "pub fn other() {}\n")
+        result = self.run_check("--base", base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "orphan"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("::error", result.stdout)
+
+    def test_lints_on_changed_lines_passes_a_use_the_change_only_moves(self) -> None:
+        # The call moves to another file: removed once, added once, so the change orphaned nothing.
+        base = self.orphan_base()
+        (self.repo / "cmux-tui/crates/a/src/caller.rs").unlink()
+        self.change("cmux-tui/crates/a/src/moved.rs", "pub fn moved() -> u8 {\n    if in_dev_bundle() { 1 } else { 0 }\n}\n")
+        result = self.run_check("--base", base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "orphan"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("::error", result.stdout)
+
+    def test_lints_on_changed_lines_passes_a_name_another_crate_deletes(self) -> None:
+        # dead_code and unused_imports are judged per crate: #77258 deleted `Box::pin(` lines in acpmux only, and the
+        # rule blamed it for cmux-tui's old dead `fn pin` (run 48098878355).
+        base = self.orphan_base()
+        self.write("cmux-tui/crates/b/src/lib.rs", "pub fn d() -> bool {\n    in_dev_bundle()\n}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "another crate names it too")
+        base = self.head()
+        self.change("cmux-tui/crates/b/src/lib.rs", "pub fn d() -> bool {\n    false\n}\n")
+        result = self.run_check("--base", base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "orphan"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("::error", result.stdout)
+
+    def test_crate_of_names_the_folder_rustc_compiled(self) -> None:
+        self.assertEqual(MODULE.crate_of("crates/acpmux/src/hub/session.rs"), "crates/acpmux")
+        self.assertEqual(MODULE.crate_of("crates/cmux-tui-lib/../cmux-tui/src/link/start_chat_cli.rs"),
+                         "crates/cmux-tui")
+        self.assertEqual(MODULE.crate_of("build-support/a.rs"), "build-support")
+
+    def test_lint_names_reads_the_items_a_dead_code_message_quotes(self) -> None:
+        self.assertEqual(MODULE.lint_names("unused import: `app_orphan::in_dev_bundle`"), {"in_dev_bundle"})
+        self.assertEqual(MODULE.lint_names("methods `prepare_turn` and `validate_prepared` are never used"),
+                         {"prepare_turn", "validate_prepared"})
+        self.assertEqual(MODULE.lint_names("unused imports: `self::{a, b}`"), {"a", "b"})
 
     def test_changed_lines_follows_a_rename_and_counts_only_its_edits(self) -> None:
         self.write("cmux-tui/crates/a/src/old.rs", "".join(f"fn f{i}() {{}}\n" for i in range(20)))

@@ -32,7 +32,7 @@ enum DebugDialog {
     /// for (it exposes the chat's transcript, #30263), and cmux Remote's `remote.confirm` (its Allow may sign a share approval).
     static let userOnly: Set<String> = Set([ClipboardReadStrings.identifier, AgentShareConsentSheet.identifier, AgentPaneView.harnessEnableIdentifier, CloudPresenter.createConfirmIdentifier, CloudPresenter.environmentConfirmIdentifier,
                                             DaemonPairingStrings.identifier, IPhoneHostService.pairDialogIdentifier, ExternalLinkGate.sshDialogIdentifier,
-                                            SessionLinkGate.dialogIdentifier, CmuxRemoteActionEnvironment.confirmIdentifier]).union(CmuxRemoteActionEnvironment.setupIdentifiers)
+                                            SessionLinkGate.dialogIdentifier, CmuxRemoteActionEnvironment.confirmIdentifier]).union(CmuxRemoteActionEnvironment.setupIdentifiers).union(AgentPaneView.renderActionIdentifiers)
 
     /// `debug.key`, `debug.view_key`, `debug.mouse` while a ``userOnly`` dialog shows (`CmuxDialogKeys.syntheticInputRefusal`).
     static func syntheticInputRefusal(onlyCancels: Bool) -> JSONValue? {

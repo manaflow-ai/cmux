@@ -10,17 +10,12 @@ import CmuxNextDesign
 // final place, and its tabs then move with the column, never pinned to the
 // traffic lights while the column slides under them or under the sidebar.
 extension TabStripView {
-    /// Re-checks the traffic lights and the top row's line after the strip moved in its window
-    /// without a resize (the App calls it when the pane's window frame changes: a column or row
-    /// scroll, a split, the sidebar's slide, a pane coming to rest); relays out only when the inset
-    /// or the tabs' top changes, then lets the pane's toolbar re-check its own place.
+    /// Re-checks traffic lights, top row alignment, and edge border cover after moving in the window.
     public func updateWindowControlsAvoidance() {
-        if computeWindowControlsInset() != windowControlsInset || (appliedTabTop != nil && computeTabTop() != appliedTabTop) {
-            needsLayout = true
-        }
-        onMovedInWindow?()
-        // The flush corner's tab row reads the strip's place in the window: report a move (a canvas pan).
-        reportCornerLead()
+        let scale = window?.backingScaleFactor ?? 2
+        let cover = (isPaneTabRow && !CornerFlush.isShellActive) ? PaneEdgeLineCover.insets(for: self, scale: scale) : .zero
+        if computeWindowControlsInset() != windowControlsInset || (appliedTabTop != nil && computeTabTop() != appliedTabTop) || cover != appliedEdgeLineCover { needsLayout = true }
+        onMovedInWindow?(); reportCornerLead()
     }
 
     /// Tabs are vertically centered in whatever height the strip gets; in a minimal window's top row
@@ -56,7 +51,7 @@ extension TabStripView {
         guard let window else { return 0 }
         let host = window as? TitlebarAccessoryHosting
         let (strip, shown, moving) = restingWindowRect()
-        let padding = (isPaneTabRow && CornerFlush.isShellActive && !PaneTabRowFieldRow.followsField(self)) ? 0 : metrics.endGap(scale: window.backingScaleFactor)
+        let padding = PaneEdgeLineCover.stripEdges(for: self, isPaneTabRow: isPaneTabRow, endGap: metrics.endGap(scale: window.backingScaleFactor), scale: window.backingScaleFactor).leading
         let resting = Self.windowControlsInset(strip: strip, shown: shown, lights: WindowTitlebar.trafficLightsFrame(in: window),
                                                accessory: host?.titlebarAccessoryFrame, padding: padding)
         // On the way, the larger of the inset it shows and the one it rests with: a column leaving
