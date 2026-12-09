@@ -23,6 +23,11 @@ public struct ConnectionBannerState: Sendable, Hashable {
     /// A reconnect the link keeps trying on its own: shown only once the link has been down for
     /// ``LinkNoticeGrace/delay``. A hard failure (offline, signed out, a refusal) never waits.
     public var waitsOutGrace = false
+    /// Drawn over the content, taking no room of its own (``View/cmuxMobileBanner(_:retry:)``):
+    /// "Updating…" comes and goes while the rows stay, and as a slot of its own it slid every row
+    /// down and back up each time it toggled (the rig, 2026-12-08, Aziz: "the pill must not shift
+    /// the rows"). The connection states keep their room (T40).
+    public var overlaysContent = false
 
     public static func reconnecting(to mac: String, identity: String? = nil) -> Self {
         Self(symbol: nil, showsSpinner: true, text: "Reconnecting…", identity: identity ?? mac, waitsOutGrace: true)
@@ -37,7 +42,8 @@ public struct ConnectionBannerState: Sendable, Hashable {
     /// connection state applies: "Reconnecting…", "Offline" and the rest win (one toast at a time).
     /// `id` is the toast's accessibility identifier (`home.updating`, `workspaces.updating`).
     public static func updating(id: String, identity: String? = nil) -> Self {
-        Self(symbol: nil, showsSpinner: true, text: String(localized: "Updating…"), identity: identity ?? id, elementID: id)
+        Self(symbol: nil, showsSpinner: true, text: String(localized: "Updating…"), identity: identity ?? id, elementID: id,
+             overlaysContent: true)
     }
     /// The focused Mac is offline. `why`: the Mac's own reason, when it said one (`MacOfflineReason`'s
     /// short words and symbol: "Asleep" under the moon, "cmux isn't open"); else "Offline" under the moon.

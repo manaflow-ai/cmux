@@ -185,6 +185,8 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         var dripsDaemon = false
         var pagedWorkspaces = 0
         var pagesAfter: [Int] = []
+        var syncWorkspaces = 0
+        var syncAsked: [[Int]] = []
         var silent = false
         var holdsDials = false
         var heldOpens: [CheckedContinuation<Void, Never>] = []
@@ -251,6 +253,55 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         get { locked { $0.pagedWorkspaces } }
         set { locked { $0.pagedWorkspaces = newValue } }
     }
+    /// The Mac holds this many workspaces and serves `workspace-list-sync-v1`, 50 rows a reply; 0: off.
+    var syncWorkspaces: Int {
+        get { locked { $0.syncWorkspaces } }
+        set { locked { $0.syncWorkspaces = newValue } }
+    }
+    /// The ids each rows request named, in order.
+    var syncAsked: [[Int]] { locked { $0.syncAsked } }
+    fileprivate func noteSyncAsked(_ ids: [Int]) { locked { $0.syncAsked.append(ids) } }
+
+    /// A `workspace-list-sync-v1` answer for a Mac of `count` workspaces that never changes: one
+    /// cursor (`e`, 1); a `since` from it finds nothing, any other is `too_old` with the first rows.
+    fileprivate func syncAnswer(_ id: String, since: [String: Any], count: Int) -> String {
+        let row = { (n: Int) in
+            #"{"id":\#(n),"key":"ws-\#(n)","name":"W\#(n)","screens":[{"id":1,"active":true,"active_pane":1,"panes":[{"id":1,"active_tab":0,"tabs":[{"surface":\#(n),"kind":"pty","title":"zsh"}]}]}]}"#
+        }
+        let perReply = 50
+        let order = Array(1...count)
+        var parts = [#""registry_id":"reg","generation":"g1","workspace_revision":1,"groups":[],"tree_revision":"t1","epoch":"e","seq":1,"workspaces":[]"#,
+                     #""sidebar_order":[\#(order.map(String.init).joined(separator: ","))]"#]
+        if let ids = since["ids"] as? [Int] {
+            noteSyncAsked(ids)
+            parts.append(#""rows":[\#(ids.prefix(perReply).map(row).joined(separator: ","))]"#)
+            parts.append(#""rest":[\#(ids.dropFirst(perReply).map(String.init).joined(separator: ","))],"closed":[]"#)
+        } else if since["epoch"] as? String == "e", since["seq"] as? Int == 1 {
+            parts.append(#""delta":true,"changed":[],"stale":[],"removed":[]"#)
+        } else if since["epoch"] as? String == "e", since["seq"] as? Int == 0 {
+            // Held from before every row changed, past what a reply carries: all stale.
+            parts.append(#""delta":true,"changed":[],"stale":[\#(order.map(String.init).joined(separator: ","))],"removed":[]"#)
+        } else {
+            parts.append(#""too_old":true,"rows":[\#(order.prefix(perReply).map(row).joined(separator: ","))]"#)
+        }
+        return #"{"id":"\#(id)","ok":true,"data":{\#(parts.joined(separator: ","))}}"#
+    }
+
+    /// A page of a Mac read by id: 50 rows from `after`, the first page with the ring's cursor
+    /// (`e`, 1), read before its rows, as the daemon sends it.
+    fileprivate func syncPage(_ id: String, after: Int, count: Int) -> String {
+        notePage(after: after)
+        let end = min(count, after + 50)
+        let rows = (after..<end).map { n in Self.syncRow(n + 1) }.joined(separator: ",")
+        let next = end < count ? #","next":\#(end)"# : ""
+        let cursor = after == 0 ? #","epoch":"e","seq":1"# : ""
+        return #"{"id":"\#(id)","ok":true,"data":{"registry_id":"reg","generation":"g1","workspace_revision":1,"total":\#(count),"workspaces":[\#(rows)]\#(next)\#(cursor)}}"#
+    }
+
+    static func syncRow(_ n: Int) -> String {
+        #"{"id":\#(n),"key":"ws-\#(n)","name":"W\#(n)","screens":[{"id":1,"active":true,"active_pane":1,"panes":[{"id":1,"active_tab":0,"tabs":[{"surface":\#(n),"kind":"pty","title":"zsh"}]}]}]}"#
+    }
+
     /// The `after` of each page asked for, in order (0 for a first page).
     var pagesAfter: [Int] { locked { $0.pagesAfter } }
     fileprivate func notePage(after: Int) { locked { $0.pagesAfter.append(after) } }
@@ -369,8 +420,16 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
                       let id = object["id"] as? String else { return nil }
                 let line: String
                 let paged = self?.pagedWorkspaces ?? 0
+                let synced = self?.syncWorkspaces ?? 0
                 if object["operation"] != nil {
                     line = #"{"id":"\#(id)","ok":true,"result":{}}"#
+                } else if synced > 0, object["cmd"] as? String == "identify" {
+                    line = #"{"id":"\#(id)","ok":true,"data":{"capabilities":["\#(WorkspaceSync.syncCapability)","\#(WorkspaceSync.pagesCapability)"]}}"#
+                } else if synced > 0, object["cmd"] as? String == "list-workspaces", let since = object["since"] as? [String: Any],
+                          let self {
+                    line = self.syncAnswer(id, since: since, count: synced)
+                } else if synced > 0, object["cmd"] as? String == "list-workspaces", object["limit"] != nil, let self {
+                    line = self.syncPage(id, after: object["after"] as? Int ?? 0, count: synced)
                 } else if paged > 0, object["cmd"] as? String == "identify" {
                     line = #"{"id":"\#(id)","ok":true,"data":{"capabilities":["\#(WorkspaceSync.pagesCapability)"]}}"#
                 } else if paged > 0, object["cmd"] as? String == "list-workspaces", object["limit"] != nil {
@@ -1447,6 +1506,206 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         #expect(second.dropFirst().first == 10, "the read did not go on where it stopped: \(asked)")
         #expect(second.filter { $0 > 0 && $0 < 10 }.isEmpty, "pages read before the stall were read again: \(asked)")
         #expect(!rig.saidNotAnswering)
+    }
+
+    /// A Mac read by id (`workspace-list-sync-v1`) whose held list is behind on every row: its delta
+    /// read takes the rows again by id and stalls at 600 of 1,500 (the relay stops). The stalled try
+    /// is ended, the rebind's next try goes on from the held rows (a `since` from their cursor, then
+    /// only the rows still to read), and the list goes live with no Offline and no Retry (merge
+    /// review of #77177). A cold load reads pages (`aNewLargeMacWhosePagesStallIsNotLeftPartAndLive`).
+    @Test(.timeLimit(.minutes(2))) func aDeltaReadThatStallsGoesOnFromItsHeldRows() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        WorkspaceSync.heldLists.forget("m1")
+        WorkspaceSync.noteSync(true, macID: "m1")
+        defer {
+            WorkspaceSync.noteSync(false, macID: "m1")
+            WorkspaceSync.heldLists.forget("m1")
+        }
+        let link = try #require(rig.session.currentLink)
+        let total = 1_500
+        rig.dialer.syncWorkspaces = total
+        // Held at (e, 0), from before the Mac changed every row.
+        let rows = (1...total).map(ClosingDaemonDialer.syncRow).joined(separator: ",")
+        let tree = Data(#"{"ok":true,"data":{"registry_id":"reg","generation":"g1","workspace_revision":1,"epoch":"e","seq":0,"workspaces":[\#(rows)]}}"#.utf8)
+        WorkspaceSync.heldLists.hold(try #require(WorkspaceListLoad(paged: tree)), for: "m1")
+        rig.dialer.dripsDaemon = true
+        let opened = rig.dialer.daemonOpens
+        rig.dialer.closeDaemonChannels()
+        try await nextTry(rig, in: Self.tries[0], "the first try")
+        try await eventually("the try's open") { rig.dialer.daemonOpens == opened + 1 }
+        let first = try #require(rig.dialer.channels(on: link).last)
+        // The setup's answers (the delta that marks every row stale among them), then rows, one
+        // line at a time, until 600 are read again.
+        func readAgain() -> Int {
+            guard let load = WorkspaceSync.heldLists.load(for: "m1"), load.cursor?.seq == 1 else { return 0 }
+            return total - load.staleIDs.count
+        }
+        var lines = 0
+        while readAgain() < 600 {
+            try await eventually("answer \(lines) on the slow path") { first.heldBytes > 0 }
+            first.deliverLine()
+            try await letWokenTasksRun()
+            lines += 1
+            try #require(lines < 80, "600 rows never read again")
+        }
+        let stillStale = try #require(WorkspaceSync.heldLists.load(for: "m1")).staleIDs
+        let read = Set(1...total).subtracting(stillStale)
+        let askedBefore = rig.dialer.syncAsked.count
+        // The relay stops: the bound passes once with the rows above (progress), then with nothing.
+        try await nextTry(rig, in: Self.deadline, "the bound after the rows")
+        try await nextTry(rig, in: Self.deadline, "the bound with nothing")
+        try await eventually("the stalled channel to close") { first.closedByPhone }
+        rig.dialer.dripsDaemon = false
+        try await nextTry(rig, in: Self.tries[0], "the try after the stall")
+        try await eventually("the list to go live after the stall") {
+            rig.phase == .live && rig.store.workspaces.filter({ $0.macID == "m1" }).count == total
+        }
+        // From the stall on, only rows still stale were asked (the stalled channel's last asks were
+        // for rows it never got; the new channel asks only what the stall left).
+        let askedAfter = rig.dialer.syncAsked.dropFirst(askedBefore).flatMap { $0 }
+        let again = Set(askedAfter).intersection(read)
+        #expect(again.isEmpty, "\(again.count) rows read again")
+        #expect(Set(askedAfter).union(read).isSuperset(of: Set(1...total)))
+        #expect(rig.dialer.pagesAfter.isEmpty, "a held list's read went to pages")
+        #expect(!rig.saidNotAnswering)
+        #expect(!rig.store.listsLoadingMore.contains("m1"))
+    }
+
+    /// A Mac read by id that the phone shows nothing of, its sidebar arrangement not known yet (a
+    /// cold load): its first rows, which come with the order in the setup's own reply, wait for the
+    /// Mac's sidebar document, so they first draw in their groups and pins and never regroup
+    /// (DaemonTree.apply(nil) draws flat); they show as soon as it comes, before any more rows, with
+    /// the loading line under them.
+    @Test(.timeLimit(.minutes(3))) func aNewSyncMacShowsItsFirstRowsInTheirArrangement() async throws {
+        WorkspaceSync.heldLists.forget("m1")
+        WorkspaceSync.noteSync(true, macID: "m1")
+        defer {
+            WorkspaceSync.noteSync(false, macID: "m1")
+            WorkspaceSync.heldLists.forget("m1")
+        }
+        let total = 1_500
+        // A cold load: the Mac's first bind, no tree and no arrangement on this line yet.
+        let rig = try await rig(untilLive: false) { dialer in
+            dialer.syncWorkspaces = total
+            dialer.dripsDaemon = true
+        }
+        defer { rig.stop() }
+        let link = try #require(rig.session.currentLink)
+        let channel = try #require(rig.dialer.channels(on: link).last)
+        #expect(rig.session.workspaces.tree == nil, "the Mac's list was read before the test")
+        #expect(rig.session.workspaces.arrangement == nil)
+        // The setup's five answers, the last with the order and its first 50 rows: no row yet, the
+        // arrangement is still to come.
+        for line in 0..<5 {
+            try await eventually("setup answer \(line)", within: .seconds(30)) { channel.heldBytes > 0 }
+            channel.deliverLine()
+            try await letWokenTasksRun()
+        }
+        try await letWokenTasksRun()
+        #expect(rig.store.workspaces.filter { $0.macID == "m1" }.isEmpty, "rows drawn before their arrangement")
+        // While the document comes, the list says it is loading: never a bare skeleton.
+        try await eventually("the loading line while the document comes") {
+            rig.store.listsLoadingMore.contains("m1") && rig.store.macListReading.contains("m1")
+        }
+        // The sidebar document: the first rows show now, before any more rows come.
+        try await eventually("the sidebar document's answer", within: .seconds(30)) { channel.heldBytes > 0 }
+        channel.deliverLine()
+        try await eventually("the first rows to show with the arrangement") {
+            rig.store.workspaces.filter { $0.macID == "m1" }.count == 50
+        }
+        #expect(rig.store.listsLoadingMore.contains("m1"), "the loading line under them")
+        // The rest come: the list goes live whole.
+        channel.deliverAll()
+        try await eventually("the whole list") {
+            rig.phase == .live && !rig.session.showsFirstRows
+                && rig.store.workspaces.filter({ $0.macID == "m1" }).count == total
+        }
+        #expect(!rig.store.listsLoadingMore.contains("m1"))
+        #expect(!rig.saidNotAnswering)
+    }
+
+    /// A cold bind's sidebar document that comes slowly while its bytes keep coming is waited for:
+    /// its first rows never draw before it (the rig, 2026-12-08: on a 256 kbit relay the document's
+    /// fixed 10 s bound passed 10.1 to 10.6 s after the setup in every slow cold run, and the first
+    /// part drew flat, with no Pinned or Workspaces header, then every row moved at live).
+    @Test(.timeLimit(.minutes(3))) func aColdMacsSlowDocumentIsWaitedForWhileItsBytesCome() async throws {
+        WorkspaceSync.heldLists.forget("m1")
+        WorkspaceSync.noteSync(true, macID: "m1")
+        defer {
+            WorkspaceSync.noteSync(false, macID: "m1")
+            WorkspaceSync.heldLists.forget("m1")
+        }
+        let rig = try await rig(untilLive: false) { dialer in
+            dialer.syncWorkspaces = 1_500
+            dialer.dripsDaemon = true
+        }
+        defer { rig.stop() }
+        // The bound on the document's silence, shortened: a fixed bound this long fails the read below.
+        rig.session.workspaces.arrangementStall = .milliseconds(300)
+        let link = try #require(rig.session.currentLink)
+        let channel = try #require(rig.dialer.channels(on: link).last)
+        for line in 0..<5 {
+            try await eventually("setup answer \(line)", within: .seconds(30)) { channel.heldBytes > 0 }
+            channel.deliverLine()
+            try await letWokenTasksRun()
+        }
+        try await eventually("the sidebar document's answer", within: .seconds(30)) { channel.heldBytes > 0 }
+        // Its bytes come a few at a time, each well within the bound, in all four times past it.
+        for _ in 0..<8 {
+            channel.deliver(4)
+            try await Task.sleep(for: .milliseconds(150)) // test: real time, the client's own bound runs on it
+            #expect(rig.store.workspaces.filter { $0.macID == "m1" }.isEmpty, "rows drawn before their arrangement")
+        }
+        #expect(rig.store.listsLoadingMore.contains("m1") && rig.store.macListReading.contains("m1"))
+        channel.deliverLine()
+        try await eventually("the first rows to show after the document") {
+            rig.store.workspaces.filter { $0.macID == "m1" }.count == 50
+        }
+        channel.deliverAll()
+        try await eventually("the whole list") {
+            rig.phase == .live && rig.store.workspaces.filter({ $0.macID == "m1" }).count == 1_500
+        }
+    }
+
+    /// The list's bound passes while the link redials under a part of the list (a missed probe, its
+    /// standby kept with the list's channel on it): that silence is the link's, not cmux's, and the
+    /// list never says it did not arrive (the rig, 2026-12-08: "workspaces did not arrive in time"
+    /// four times in one slow cold run, each 2 to 7 s into a redial, the list still coming).
+    @Test(.timeLimit(.minutes(3))) func theListsBoundWhileItsLinkRedialsIsNotAFailure() async throws {
+        WorkspaceSync.heldLists.forget("m1")
+        WorkspaceSync.noteSync(true, macID: "m1")
+        defer {
+            WorkspaceSync.noteSync(false, macID: "m1")
+            WorkspaceSync.heldLists.forget("m1")
+        }
+        let rig = try await rig(untilLive: false) { dialer in
+            dialer.syncWorkspaces = 1_500
+            dialer.dripsDaemon = true
+        }
+        defer { rig.stop() }
+        let link = try #require(rig.session.currentLink)
+        let channel = try #require(rig.dialer.channels(on: link).last)
+        for line in 0..<6 {
+            try await eventually("answer \(line)", within: .seconds(30)) { channel.heldBytes > 0 }
+            channel.deliverLine()
+            try await letWokenTasksRun()
+        }
+        try await eventually("the first rows") {
+            rig.store.workspaces.filter { $0.macID == "m1" }.count == 50 && rig.session.showsFirstRows
+        }
+        let bound = rig.clock.now.advanced(by: Self.deadline)
+        try await eventually("the list's bound", within: .seconds(30)) { rig.clock.isSleeping(until: bound) }
+        // A missed probe: the link redials, its standby kept, and the redial does not land.
+        rig.dialer.silent = true
+        rig.dialer.holdsDials = true
+        rig.session.link.send(.probeFailed(generation: rig.session.link.dialGeneration, reason: "probe timed out"))
+        try await eventually("the link to redial") { !rig.session.link.phase.isConnected }
+        rig.clock.advance(by: Self.deadline)
+        try await letWokenTasksRun()
+        try await letWokenTasksRun()
+        #expect(!rig.offersRetry, "the list said it did not arrive while its link redialed")
+        #expect(rig.session.daemonError != LiveCoordinator.workspacesLate)
     }
 
     /// A large Mac the phone holds nothing of (no cache, no tree): its first list reads live from its

@@ -226,6 +226,10 @@ impl Mux {
             registry.session_journal_database_path().as_deref(),
         );
         parts.record("mux.build.committed_snapshots_open", opening.elapsed());
+        let workspace_delta = crate::workspace_delta::WorkspaceDelta::open(
+            registry.session_journal_database_path().as_deref().and_then(Path::parent),
+            &registry_identity.0,
+        );
         let mux = Arc::new(Mux {
             launch_identity,
             registry_connection: registry.connection.clone(),
@@ -484,7 +488,7 @@ impl Mux {
             computer_use_reaper: Default::default(),
             input_lane,
             tree_reply_flight: Default::default(),
-            workspace_delta: Default::default(),
+            workspace_delta,
             #[cfg(unix)]
             agent_transfers: Default::default(),
             #[cfg(unix)]

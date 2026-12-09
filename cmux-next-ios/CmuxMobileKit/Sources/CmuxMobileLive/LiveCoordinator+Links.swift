@@ -74,6 +74,10 @@ extension LiveCoordinator {
         }
         session.workspaces.onErrorChanged = { [weak self, weak session] in
             guard let self, let session else { return }
+            // A list read that failed says so; no loading line spins beside it.
+            if session.workspaces.lastError != nil, self.store.listsLoadingMore.contains(session.macID) {
+                self.store.listsLoadingMore.remove(session.macID)
+            }
             self.updateDiagnostics(session)
         }
         // The list's channel lost under a link that stays up (`workspacesChannelLost`).
@@ -125,6 +129,7 @@ extension LiveCoordinator {
             }
             session.daemonError = nil
             self.store.replaceWorkspaces(macID: macID, with: part.workspaces)
+            if !self.store.listsLoadingMore.contains(macID) { self.store.listsLoadingMore.insert(macID) }
             self.store.handleMacData(.received(count: part.workspaces.count), macID: macID)
             // Part of the list: it says "Updating…" until whole, and a read that stops here is
             // watched by the list's bound (whichever path read it: a bind, a try, a refresh), never
@@ -136,6 +141,16 @@ extension LiveCoordinator {
                 self.armWorkspacesDeadline(session, link)
             }
             ConnectTimeline.shared.mark("workspaces_first_rows", detail: "\(part.workspaces.count) workspaces")
+        }
+        // A cold load waiting for the Mac's sidebar document before its first rows: the loading line
+        // and "reading" say so, never a bare skeleton (the rig, 2026-12-08: 14 s with no indicator
+        // on a 128 kbit relay).
+        session.workspaces.onAwaitingArrangement = { [weak self, weak session] in
+            guard let self, let session, self.sessions[session.macID] === session else { return }
+            let macID = session.macID
+            guard !self.store.workspaces.contains(where: { $0.macID == macID }) else { return }
+            if !self.store.listsLoadingMore.contains(macID) { self.store.listsLoadingMore.insert(macID) }
+            self.noteListReading(session, true)
         }
         session.workspaces.movesFast = { [weak self] in
             self?.store.listMotion.holdsTrees(now: ProcessInfo.processInfo.systemUptime) ?? false
@@ -306,8 +321,9 @@ extension LiveCoordinator {
             ConnectTimeline.shared.mark("daemon_channel_open")
             let pages = macID.map(WorkspaceSync.listsFirstPage) ?? false
             let known = macID.map(WorkspaceSync.pagedBefore) ?? false
+            let sync = macID.flatMap(WorkspaceSync.syncSeed)
             return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName,
-                                                                                        pages: pages, known: known)))
+                                                                                         pages: pages, known: known, sync: sync)))
         } catch {
             return PreparedLink(auth: auth, daemon: .failure(error as? LinkError ?? LinkError(code: "daemon", message: LinkController.reason(error))))
         }
@@ -753,6 +769,7 @@ extension LiveCoordinator {
                 if owner.workspacesRebind?.id == id { owner.workspacesRebind?.attempt = attempt }
                 coordinator.armWorkspacesDeadline(owner, link)
                 let pagesBefore = owner.workspaces.listResume?.count ?? 0
+                let rowsBefore = WorkspaceSync.syncResume(macID) ?? 0
                 await withTaskCancellationHandler { await attempt.value } onCancel: { attempt.cancel() }
                 if !counted {
                     // Any answer from the Mac proves a route: a refusal, an error reply, any reply bytes.
@@ -765,7 +782,9 @@ extension LiveCoordinator {
                 }
                 // A try that read more of a long list before it stopped is progress, not a failure:
                 // the tries start over, so a slow relay that keeps cutting a 110-page read finishes it.
-                if (owner.workspaces.listResume?.count ?? 0) > pagesBefore { owner.workspacesRebindTries = 0 }
+                if (owner.workspaces.listResume?.count ?? 0) > pagesBefore || (WorkspaceSync.syncResume(macID) ?? 0) > rowsBefore {
+                    owner.workspacesRebindTries = 0
+                }
                 // Ended (a new link, Retry, the Mac's removal): the deadline now is whoever ended it's.
                 guard !Task.isCancelled else { return finished() }
                 owner.workspacesTimeout?.cancel()
@@ -859,7 +878,14 @@ extension LiveCoordinator {
                 do { try await clock.sleep(for: after) } catch { return }
                 guard let self, let session, session.currentLink === link, !self.listLive(session) else { return }
                 let now = await Self.workspacesProgress(session)
-                guard now.isProgress(since: heard) else { break }
+                // A window in which the link itself was redialing under the list's first read (a
+                // missed probe, its standby kept with the list's channel on it) is the link's
+                // silence, not cmux's: the link's outcome decides (promoted: the read goes on; lost: the channel's loss rebinds).
+                // Failing it said "did not arrive" over a list still coming, four times in one
+                // slow cold run, each while the link redialed (the rig, 2026-12-08).
+                // A rebind's try is cut at its bound as before, the link down or not: the loop
+                // decides what that try counts for (`aLastTryTheLinkDropsUnder…`).
+                guard now.isProgress(since: heard) || (session.workspacesRebind == nil && !session.link.phase.isConnected) else { break }
                 heard = now
             }
             guard let self, let session, session.currentLink === link, !self.listLive(session) else { return }
@@ -917,8 +943,17 @@ extension LiveCoordinator {
         guard session.currentLink === link, session.link.phase.isConnected,
               let client = session.workspaces.daemon else { return false }
         let resume = session.workspaces.freshResume.flatMap { $0.macID == session.macID ? $0 : nil }
-        guard resume != nil || session.showsFirstRows else { return false }
-        log.info("workspaces: the list stopped after \(resume?.count ?? 1, privacy: .public) pages: going on on a new channel")
+        // A Mac read by id (`workspace-list-sync-v1`): the next try asks only for what changed past the
+        // held rows' cursor, and the rows it lacks.
+        let rows = WorkspaceSync.syncResume(session.macID) ?? 0
+        guard resume != nil || rows > 0 || session.showsFirstRows else { return false }
+        if let resume {
+            log.info("workspaces: the list stopped after \(resume.count, privacy: .public) pages: going on on a new channel")
+        } else if rows > 0 {
+            log.info("workspaces: the list stopped after \(rows, privacy: .public) rows: going on on a new channel")
+        } else {
+            log.info("workspaces: the list stopped while its first rows showed: going on on a new channel")
+        }
         noteListReading(session, true)
         await client.close()
         return true
@@ -1576,6 +1611,7 @@ extension LiveCoordinator {
         session.showsFirstRows = false
         store.setMacListPartial(false, macID: macID)
         noteListReading(session, false)
+        if store.listsLoadingMore.contains(macID) { store.listsLoadingMore.remove(macID) }
         // Paced: a Mac whose workspaces come and go many times a second lists whole each time.
         scheduleSnapshotSave(paced: true)
         // History items name their workspace and tab once the tree places their session.

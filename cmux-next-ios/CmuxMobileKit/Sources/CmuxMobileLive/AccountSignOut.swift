@@ -108,6 +108,9 @@ public struct AccountSignOut {
         }
         snapshots.removeAll()
         WorkspaceSync.forgetAllPages()
+        // The held lists hold this account's rows and cursors: none may outlive it (on disk or in a
+        // write already scheduled), and the next account reads each Mac cold.
+        WorkspaceSync.heldLists.removeAll()
         discardChiefTranscripts()
         discardKeptChats()
     }

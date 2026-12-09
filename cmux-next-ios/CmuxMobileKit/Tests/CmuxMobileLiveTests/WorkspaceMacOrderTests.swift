@@ -71,6 +71,33 @@ import Testing
         await sync.unbind()
     }
 
+    /// A part of the list (its first pages, read in the Mac's sidebar order) draws in the Mac's
+    /// arrangement, in its groups, and no row it shows moves when the list goes whole: each part
+    /// is the top of the whole list as drawn, and each group header it shows stands where the whole
+    /// list draws it (the rig, 2026-12-08: a first part drawn flat, then every row moved at live).
+    @Test func aPartOfTheListNeverMovesARowWhenItGoesWhole() throws {
+        let arrangement = WorkspaceSync.arrangement(personal: nil, layout: nil, document: Data(Self.shipFirst.utf8))
+        // The pages: the Mac's sidebar order, three, one, four, two.
+        let rows = [3, 1, 4, 2].map { n in #"{"id":\#(n),"key":"w\#(n)","name":"n\#(n)","resource_id":"ws_\#(n)","screens":[]}"# }
+        func drawn(_ count: Int) throws -> DaemonTree {
+            let body = #"{"ok":true,"data":{"workspace_revision":1,"registry_id":"r","workspaces":["# + rows.prefix(count).joined(separator: ",") + "]}}"
+            var tree = try DaemonTree(reply: Data(body.utf8), macID: "mac")
+            tree.apply(arrangement)
+            return tree
+        }
+        let whole = try drawn(rows.count)
+        #expect(Self.drawn(whole) == ["w3", "w1@g1", "w4@g1", "w2"])
+        for count in 1..<rows.count {
+            let part = try drawn(count)
+            #expect(Self.drawn(part) == Array(Self.drawn(whole).prefix(count)), "a row of the \(count)-row part moved going whole")
+            for group in part.groups {
+                guard let top = group.topIndex, top < count else { continue }
+                let place: Int? = whole.groups.first { $0.id == group.id }?.topIndex ?? nil
+                #expect(place == top, "group \(group.id) drawn at \(top) in the part, \(place ?? -1) whole")
+            }
+        }
+    }
+
     /// A Mac with no sidebar document (an older Mac) answers `sidebar.get` with nothing: its first
     /// list is the daemon's order, at once.
     @Test func aMacWithoutTheDocumentDrawsTheDaemonsOrder() async throws {

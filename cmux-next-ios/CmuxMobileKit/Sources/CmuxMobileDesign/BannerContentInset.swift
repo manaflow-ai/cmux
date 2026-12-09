@@ -67,12 +67,25 @@ struct BannerSlot: ViewModifier {
     @State private var height: CGFloat = 0
 
     func body(content: Content) -> some View {
+        let room = Self.takesRoom(state)
         content
-            .environment(\.cmuxMobileBannerInset, height)
+            .environment(\.cmuxMobileBannerInset, room ? height : 0)
             .safeAreaInset(edge: .top, spacing: 0) {
-                BannerHost(state: state, retry: retry, onDismiss: onDismiss)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                if room {
+                    BannerHost(state: state, retry: retry, onDismiss: onDismiss)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                }
             }
+            .overlay(alignment: .top) {
+                if !room { BannerHost(state: state, retry: retry, onDismiss: onDismiss) }
+            }
+    }
+
+    /// Whether `state`'s banner takes room above the content (no banner, or one drawn over the
+    /// content, ``ConnectionBannerState/overlaysContent``: none, so the rows never move for it).
+    static func takesRoom(_ state: ConnectionBannerState?) -> Bool {
+        guard let state else { return false }
+        return !state.overlaysContent
     }
 }
 #endif

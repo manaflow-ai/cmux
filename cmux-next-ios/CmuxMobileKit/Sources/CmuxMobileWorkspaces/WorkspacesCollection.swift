@@ -24,6 +24,9 @@ enum WorkspacesListItem: Equatable {
     case row(WorkspaceRowModel)
     /// Placeholder rows under the Mac lines while a Mac links.
     case loading
+    /// Under a Mac's rows while the rest of its list is read (`AppStore.listsLoadingMore`): one
+    /// line, one row high, never a placeholder row (`LoadingMoreFooter`).
+    case loadingMore
 
     var isRow: Bool {
         if case .row = self { return true }
@@ -770,6 +773,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         case .fold: EdgeInsets(top: 10, leading: 0, bottom: 4, trailing: 20)
         case .asleep: EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)
         case .loading: EdgeInsets()
+        // A row's insets, so the line is a row high and the rows that take its place do not jump.
+        case .loadingMore: EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 20)
         }
     }
 

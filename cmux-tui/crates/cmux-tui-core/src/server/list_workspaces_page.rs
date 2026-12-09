@@ -145,6 +145,19 @@ pub(super) fn list_workspaces_reply_first(
     Ok((reply, whole))
 }
 
+/// The ids (`id` of each tree entry) of every workspace in sidebar order, as `limit` pages them
+/// (`workspace-list-sync-v1`'s `sidebar_order`).
+pub(super) fn sidebar_order_ids(
+    mux: &Mux,
+    hidden: Option<&incognito_remote::Hidden>,
+) -> anyhow::Result<Vec<u64>> {
+    let order = SidebarOrder::read(mux)?;
+    Ok(mux.with_state(|state| {
+        let (indices, _) = order.first(state, usize::MAX, hidden);
+        indices.iter().filter_map(|index| state.workspaces.get(*index)).map(|ws| ws.id).collect()
+    }))
+}
+
 /// The sidebar order `limit` reads (`list_workspaces_reply_first`).
 enum SidebarOrder {
     Document(crate::state::sidebar_doc_order::DocumentOrder),
@@ -323,3 +336,7 @@ mod list_workspaces_limit_tests;
 #[cfg(test)]
 #[path = "list_workspaces_bench_tests.rs"]
 mod list_workspaces_bench_tests;
+
+#[cfg(test)]
+#[path = "list_workspaces_sync_bench_tests.rs"]
+mod list_workspaces_sync_bench_tests;
