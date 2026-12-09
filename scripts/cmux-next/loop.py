@@ -185,9 +185,19 @@ def remote_json(host: str, op: list[str], timeout=60):
 
 
 def all_slots(hosts: list[str]) -> list[dict]:
+    """Every host asked at once: one slow or unreachable host costs its own 30 s, not every later host's."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def ask(host: str):
+        try:
+            return remote_json(host, ["status"], timeout=30)
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as e:
+            return {"host": host, "error": str(e)[-300:]}
+
+    with ThreadPoolExecutor(max_workers=max(1, min(16, len(hosts)))) as pool:
+        answers = list(pool.map(ask, hosts))
     slots = []
-    for host in hosts:
-        out = remote_json(host, ["status"], timeout=30)
+    for host, out in zip(hosts, answers):
         if isinstance(out, dict) and "slots" in out:
             for s in out["slots"]:
                 s["host"] = host
@@ -431,11 +441,15 @@ def cmd_lease(args) -> int:
         side = out.get("side") or f"warm-{slot}"
         seat = f"~/Projects/cmux-warm/slot-{slot}/scripts/cmux-next/side-instance.sh"
         window = out.get("window") or f"cmux warm {slot}"
+        scratch = 'dir=$(mktemp -d "${TMPDIR:-/tmp}/cmux-loop.XXXXXX")'
+        shot_cmd = shlex.join([here, "shot", "--host", host, "--slot", slot])
+        capture = f"{seat} cli {shlex.quote(side)} -- computer-use"
+        screenshot = f'{scratch} && {capture} screenshot --out "$dir/shot.png" --window {shlex.quote(window)}'
+        recording = f'{scratch} && {capture} record --out "$dir/record.mp4" --seconds 10'
         out["view"] = {
-            "shot": f"{here} shot --host {host} --slot {slot} --out /tmp/{side}.png",
-            "screenshot_on_host": f"ssh {host} '{seat} cli {side} -- computer-use screenshot --out /tmp/{side}.png "
-                                  f"--window \"{window}\"'",
-            "record_on_host": f"ssh {host} '{seat} cli {side} -- computer-use record --out /tmp/{side}.mp4 --seconds 10'",
+            "shot": f'({scratch} && {shot_cmd} --out "$dir/shot.png")',
+            "screenshot_on_host": shlex.join(["ssh", host, screenshot]),
+            "record_on_host": shlex.join(["ssh", host, recording]),
             "drive": f"ssh {host} '{seat} cli {side} -- <cmux command>'",
         }
         out["renew"] = f"{here} renew --lease {lease_id}"
@@ -464,16 +478,22 @@ def cmd_refresh(args) -> int:
 
 def cmd_shot(args) -> int:
     host, slot = resolve_slot(args)
-    remote_png = f"/tmp/loop-shot-{slot}-{os.getpid()}.png"
-    res = remote(host, ["shot", "--slot", slot, "--out", remote_png, "--json"], check=False, timeout=120)
+    res = remote(host, ["shot", "--slot", slot, "--json"], check=False, timeout=120)
     try:
         out = json.loads(res.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         out = {"ok": False, "error": (res.stderr or "").strip()[-400:]}
     if out.get("ok"):
-        subprocess.run(["scp", "-q", *SSH_OPTS, f"{host}:{remote_png}", args.out], check=False)
-        subprocess.run(["ssh", *SSH_OPTS, host, f"rm -f {shlex.quote(remote_png)}"], check=False)
-        out["path"] = str(Path(args.out).resolve())
+        remote_png = out["path"]
+        try:
+            copied = subprocess.run(["scp", "-q", *SSH_OPTS, f"{host}:{remote_png}", args.out], check=False)
+        finally:
+            cleanup = f"rm -f {shlex.quote(remote_png)} && rmdir {shlex.quote(str(Path(remote_png).parent))}"
+            subprocess.run(["ssh", *SSH_OPTS, host, cleanup], check=False)
+        if copied.returncode == 0:
+            out["path"] = str(Path(args.out).resolve())
+        else:
+            out.update(ok=False, error=f"scp exited {copied.returncode}")
     print(json.dumps(out))
     return 0 if out.get("ok") and Path(args.out).is_file() else 1
 
@@ -633,6 +653,10 @@ def side(p, *args, check=True, timeout=600) -> subprocess.CompletedProcess:
 
 def health(p, slot: str) -> dict:
     t = time.monotonic()
+    if not (p["checkout"] / "scripts/cmux-next/side-instance.sh").is_file():
+        # A slot whose first setup is still cloning: answering here keeps `status` of the host's other slots working
+        # (it raised FileNotFoundError, and the whole host read unreachable).
+        return {"ok": False, "detail": "no checkout yet (setup running)", "seconds": 0.0}
     res = side(p, "cli", side_name(slot), "--", "ping", check=False, timeout=30)
     ok = res.returncode == 0 and "PONG" in (res.stdout or "").upper()
     detail = (res.stdout or res.stderr or "").strip().splitlines()
@@ -1125,10 +1149,24 @@ def remote_setup(args) -> int:
             raise SystemExit(f"loop setup: {os.environ.get('USER')} has no GUI login session here; a side instance needs one")
         state["console_user"] = console
         write_shim(p, args.cores)
-        fresh = not (p["checkout"] / ".git").exists()
+        # Fresh: no clone yet, or a first setup that died before its checkout finished (an ssh drop mid-clone left
+        # a .git with no tree and no submodules, and every later setup then skipped the checkout and failed on
+        # missing scripts, then on an empty ghostty-next, 2026-12-09). The tree's own copy of this
+        # file is the mark of a finished checkout.
+        fresh = not (p["checkout"] / ".git").exists() or not (p["checkout"] / "scripts/cmux-next/loop.py").is_file()
         ensure_checkout(p, args.branch if (args.branch and (fresh or args.branch != state.get("branch"))) else None)
         if fresh and not args.branch:
-            checkout_sha(p, git(p, "rev-parse", "refs/remotes/origin/feat-cmux-next"))
+            # Latest-ish, as keep-warm and refresh pick: the newest feat-cmux-next commit whose cmux-tui is published,
+            # so a new slot downloads its daemons instead of compiling them (the exact tip cost a cold slot a cargo
+            # build of cmux-tui and acpmux before its first app, 2026-12-09).
+            # The resolver is the tree's own script, so the tip's files come first (no submodules: cheap).
+            tip = git(p, "rev-parse", f"refs/remotes/origin/{BASE_BRANCH}")
+            git(p, "checkout", "--force", "--quiet", "--detach", tip)
+            target = resolve_target(p, exact_tip=False)
+            log(f"setup at {target['sha'][:12]} ({target['how']}{', ' + str(target.get('behind')) + ' behind the tip' if target.get('behind') else ''})")
+            checkout_sha(p, target["sha"] or tip)
+        elif not fresh:
+            sync_submodules(p)  # idempotent and quick when they are in place; a setup that died left them empty
         if args.branch:
             state["branch"] = args.branch
         state["sha"] = git(p, "rev-parse", "HEAD")
@@ -1171,17 +1209,45 @@ def snapshot_base(p, state) -> None:
     snaps.mkdir(exist_ok=True)
     seat = p["dd"] if state.get("build") == "live" else p["dd_debug"]
     target = snaps / f"base-{seat.name}-{tip[:12]}"
-    if not target.exists():
-        run(["cp", "-c", "-R", str(seat), str(target)], check=False, timeout=600)
+    if target.exists() or not seat.is_dir():
+        return
+    seat_bytes = tree_bytes(seat, require_complete=True)
+    if not seat_bytes or seat_bytes > SNAPSHOT_CAP_GB * GIB:
+        log(f"snapshot skipped for {seat}: size unknown or above {SNAPSHOT_CAP_GB:g} GiB")
+        return
+    # A base is replaceable. Retire the previous clone before placing the next one, while Busy holds the slot.
+    for old in snaps.glob(f"base-{seat.name}-*"):
+        drop(old, "superseded base snapshot", [])
+        if old.exists():
+            return
+    if clone_derived_data(seat, target):
         state["base_snapshot"] = str(target)
+
+
+def clone_derived_data(source: Path, target: Path) -> bool:
+    # The slot lock protects both callers. If a process died midway, reuse its staging slot.
+    staged = target.parent / ".derived-data-stage"
+    try:
+        if staged.exists():
+            shutil.rmtree(staged)
+        result = run(["cp", "-c", "-R", str(source), str(staged)], check=False, timeout=600)
+        if result.returncode == 0 and staged.is_dir():
+            staged.rename(target)
+            return True
+    except (OSError, subprocess.TimeoutExpired) as error:
+        log(f"could not clone DerivedData from {source}: {error}")
+    finally:
+        if staged.is_dir():
+            shutil.rmtree(staged, ignore_errors=True)
+    return False
 
 
 def restore_base(p, state) -> float:
     t = time.monotonic()
     seat = p["dd"] if state.get("build") == "live" else p["dd_debug"]
     snaps = sorted((p["cache"] / "snapshots").glob(f"base-{seat.name}-*"), key=lambda d: d.stat().st_mtime)
-    if snaps:
-        run(["cp", "-c", "-R", str(snaps[-1]), str(seat)], check=False, timeout=600)
+    if snaps and 0 < tree_bytes(snaps[-1], require_complete=True) <= SNAPSHOT_CAP_GB * GIB:
+        clone_derived_data(snaps[-1], seat)
     return round(time.monotonic() - t, 2)
 
 
@@ -1363,21 +1429,30 @@ DISK_FLOOR_GB = float(os.environ.get("LOOP_DISK_FLOOR_GB", "60"))
 CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
 CARGO_STALE_H = float(os.environ.get("LOOP_CARGO_STALE_H", "6"))
 CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
+SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
+INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
 TRY_KEEP_H = float(os.environ.get("LOOP_TRY_KEEP_H", "24"))
 SIDE_ROOT = Path.home() / "Library/Application Support/cmux-side"
 ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/disk-alarm.jsonl"
 
 
-def free_gb(path: Path = Path.home()) -> float:
+def free_gb(path: Path | None = None) -> float:
+    """Free space on the volume the slots live on: ~/Library/Caches/cmux-warm, followed through a symlink (a Mac
+    may keep its slots on a larger instance volume such as /Volumes/ephemeral0, its system volume being the full one)."""
+    if path is None:
+        root = Path.home() / "Library/Caches/cmux-warm"
+        path = root.resolve() if root.exists() else Path.home()
     return shutil.disk_usage(path).free / GIB
 
 
-def tree_bytes(path: Path) -> int:
+def tree_bytes(path: Path, *, require_complete: bool = False) -> int:
     """Allocated bytes under path (du -sk: APFS clones and sparse files counted as du counts them)."""
     if not path.exists():
         return 0
     try:
         out = run(["du", "-sk", str(path)], check=False, timeout=900)
+        if require_complete and out.returncode != 0:
+            return 0
         return int(out.stdout.split()[0]) * 1024
     except (IndexError, ValueError, subprocess.TimeoutExpired):
         return 0
@@ -1464,9 +1539,11 @@ def trim_snapshots(p, report: list) -> None:
     """Keep the newest DerivedData base snapshot per seat; older ones are superseded."""
     snaps = p["cache"] / "snapshots"
     for seat in ("dd-live", "dd-debug"):
-        old = sorted(snaps.glob(f"base-{seat}-*"), key=lambda d: d.stat().st_mtime)[:-1]
-        for d in old:
+        copies = sorted(snaps.glob(f"base-{seat}-*"), key=lambda d: d.stat().st_mtime)
+        for d in copies[:-1]:
             drop(d, "superseded base snapshot", report)
+        if copies and tree_bytes(copies[-1]) > SNAPSHOT_CAP_GB * GIB:
+            drop(copies[-1], f"base snapshot over {SNAPSHOT_CAP_GB:g} GiB", report)
 
 
 def trim_cas(report: list) -> None:
@@ -1512,9 +1589,22 @@ def disk_alarm(free: float, report: list) -> None:
 def trim_disk(slots: list) -> dict:
     report: list = []
     for p in slots:
-        trim_snapshots(p, report)
-        if not held(p["cargo"]):
-            trim_cargo(p, report)
+        with p["lock"].open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            trim_snapshots(p, report)
+            state = load_state(p)
+            build = state.get("build")
+            if build in ("live", "debug"):
+                inactive = p["dd_debug"] if build == "live" else p["dd"]
+                if (inactive.is_dir() and
+                        inactive.stat().st_mtime < time.time() - INACTIVE_SEAT_KEEP_H * 3600 and
+                        not held(inactive)):
+                    drop(inactive, f"inactive DerivedData over {INACTIVE_SEAT_KEEP_H:g} h old", report)
+            if not held(p["cargo"]):
+                trim_cargo(p, report)
     trim_cas(report)
     trim_tries(slots, report)
     free = free_gb()
@@ -1661,10 +1751,18 @@ def app_commit(p, slot: str) -> str | None:
 
 def remote_shot(args) -> int:
     p = slot_paths(args.slot)
-    out = shot(p, args.slot, args.out)
-    out["app_commit"] = app_commit(p, args.slot)
-    print(json.dumps(out))
-    return 0 if out["ok"] else 1
+    # With no explicit output, keep a private staging directory until the client copies the shot.
+    scratch = tempfile.mkdtemp(prefix="cmux-loop-shot.") if args.out is None else None
+    keep = False
+    try:
+        out = shot(p, args.slot, str(Path(scratch) / "shot.png") if scratch else args.out)
+        out["app_commit"] = app_commit(p, args.slot)
+        print(json.dumps(out), flush=True)
+        keep = out["ok"]
+        return 0 if keep else 1
+    finally:
+        if scratch and not keep:
+            shutil.rmtree(scratch, ignore_errors=True)
 
 
 def fetch_target(p, args) -> tuple[str, str]:
@@ -2035,7 +2133,7 @@ def main() -> int:
     s.set_defaults(fn=remote_web)
     s = rsub.add_parser("shot")
     s.add_argument("--slot", default="a")
-    s.add_argument("--out", required=True)
+    s.add_argument("--out")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_shot)
 
