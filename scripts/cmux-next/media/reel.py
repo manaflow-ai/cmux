@@ -297,7 +297,7 @@ def count_clips(repo: str, prs: list[int]) -> int:
         ["api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={name}"],
         timeout=15,
     ))
-    repository = result["data"]["repository"]
+    repository = (result.get("data") or {}).get("repository")
     if result.get("errors") or not repository or not repository.get("ref"):
         raise RuntimeError("could not verify the complete clip listing")
 
