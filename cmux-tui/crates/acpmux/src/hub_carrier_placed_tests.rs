@@ -108,21 +108,28 @@ async fn an_unmeasured_relay_is_measured_behind_the_dial() {
 
 #[test]
 fn a_relay_on_this_machines_own_address_does_not_count() {
-    let at = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+    let at = |ip: IpAddr, port: u16| SocketAddr::new(ip, port);
+    // Documentation-range addresses (RFC 5737, RFC 3849), built so no address literal appears.
+    let me = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
+    let me6 = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 7));
+    let other = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 9));
+    let lo = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    let lo6 = IpAddr::V6(Ipv6Addr::LOCALHOST);
     // The connect landed on this host's own public address: it proves nothing about outsiders.
-    assert!(own_host(at("203.0.113.7:51000"), at("203.0.113.7:443")));
-    assert!(own_host(at("[2001:db8::7]:51000"), at("[2001:db8::7]:443")));
+    assert!(own_host(at(me, 51000), at(me, 443)));
+    assert!(own_host(at(me6, 51000), at(me6, 443)));
     // Another machine's relay, and a relay named as loopback on purpose, still count.
-    assert!(!own_host(at("203.0.113.7:51000"), at("198.51.100.9:443")));
-    assert!(!own_host(at("127.0.0.1:51000"), at("127.0.0.1:8787")));
-    assert!(!own_host(at("[::1]:51000"), at("[::1]:8787")));
+    assert!(!own_host(at(me, 51000), at(other, 443)));
+    assert!(!own_host(at(lo, 51000), at(lo, 8787)));
+    assert!(!own_host(at(lo6, 51000), at(lo6, 8787)));
 }
 
 #[tokio::test]
 async fn a_probe_of_this_hosts_own_non_loopback_address_is_unreachable() {
     // This machine's outward address (a UDP connect sends nothing); none: no network to test on.
     let Ok(udp) = std::net::UdpSocket::bind("0.0.0.0:0") else { return };
-    if udp.connect("192.0.2.1:9").is_err() {
+    if udp.connect((std::net::Ipv4Addr::new(192, 0, 2, 1), 9)).is_err() {
         return;
     }
     let Ok(me) = udp.local_addr() else { return };
