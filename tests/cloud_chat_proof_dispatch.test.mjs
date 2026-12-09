@@ -2,14 +2,22 @@
 // Runs the script step of .github/workflows/cloud-chat-proof-nightly-dispatch.yml against an
 // in-memory GitHub and a fake clock: a proof slower than the old 160 min wait, and one transient
 // API error, must not file a red issue.
-import { test, beforeEach, afterEach } from 'node:test';
+import { test, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdirSync, symlinkSync, rmSync, mkdtempSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const workflowText = readFileSync(join(root, '.github/workflows/cloud-chat-proof-nightly-dispatch.yml'), 'utf8');
+const workflowWorkspace = mkdtempSync(join(tmpdir(), 'cloud-chat-proof-workspace-'));
+for (const agent of ['claude', 'codex']) {
+  const checkout = join(workflowWorkspace, `.cloud-chat-proof-dispatch-${agent}`);
+  mkdirSync(checkout, { recursive: true });
+  symlinkSync(join(root, 'scripts'), join(checkout, 'scripts'), 'dir');
+}
+after(() => rmSync(workflowWorkspace, { recursive: true, force: true }));
 
 test('the matrix isolates both checkouts and always has a GitHub token fallback', () => {
   assert.match(workflowText, /path: \.gh-budget-tooling-\$\{\{ matrix\.agent \}\}/);
@@ -108,7 +116,7 @@ function fakeGitHub({ minutes = 30, conclusion = 'success', openIssue = null, fa
 async function runStep(github, agent = 'claude') {
   const core = { notices: [], failed: null, info() {}, notice(m) { this.notices.push(m); }, setFailed(m) { this.failed = m; } };
   const context = { repo: { owner: 'o', repo: 'r' }, runId: 42 };
-  const env = { ...process.env, AGENT: agent, GITHUB_RUN_ATTEMPT: '1', GITHUB_WORKSPACE: root };
+  const env = { ...process.env, AGENT: agent, GITHUB_RUN_ATTEMPT: '1', GITHUB_WORKSPACE: workflowWorkspace };
   const fakeProcess = { ...process, env };
   await new AsyncFunction('github', 'context', 'core', 'process', workflowScript())(github, context, core, fakeProcess);
   return core;
