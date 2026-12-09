@@ -180,6 +180,12 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_fix_cause_labels_start_no_jobs.py
 
+      # cmux-need-secret-nightly (the scaler's critical band) carries only
+      # nightly and release workflows (RFD 0185).
+      - name: Validate the nightly secret label is nightly and release only
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_nightly_label_nightly_only.py
+
       - name: Validate machine-failure detection for focused reruns
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_machine_failure.py
