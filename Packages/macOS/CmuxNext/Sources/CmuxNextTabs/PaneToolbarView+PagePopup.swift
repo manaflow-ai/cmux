@@ -13,12 +13,20 @@ extension PaneToolbarView {
             endPagePopup()
             return true
         }
-        guard let open = onNativeToolPopup, button.window != nil,
-              open(item.id, button.convert(button.bounds, to: nil)) else { return false }
-        endPagePopup()
+        guard let open = onNativeToolPopup, button.window != nil else { return false }
+        closeOpenPagePopup()
+        guard open(item.id, button.convert(button.bounds, to: nil)) else { return false }
         pagePopup = (item.id, reveal.hold())
         applyTint()
         return true
+    }
+
+    /// Closes the page's open popup, if any, as a press outside a web menu does: a press of another native button is
+    /// one, though it never reaches the page (Session Info pressed under an open "..." left both open, 2026-12-09).
+    func closeOpenPagePopup() {
+        guard let open = pagePopup else { return }
+        onNativeToolPopupClose?(open.id)
+        endPagePopup()
     }
 
     func endPagePopup() {
