@@ -24,6 +24,11 @@ describe("walk helpers: Computer Use and the chime", () => {
     expect(finishSoundOn({})).toBe(false);
   });
 
+  test("a stored Ask Every Time (folded into Approved Apps) opens on Approved Apps", () => {
+    expect(computerUse({ "computerUse.mode": "askEveryTime" })).toBe("approvedApps");
+    expect(computerUse({ "computerUse.mode": "ask" })).toBe("approvedApps");
+  });
+
   test("a pick writes the mode; going back to the opening value puts the unset back", () => {
     const opened = {};
     expect(computerUseWrites("lookOnly", opened, {})).toEqual([{ path: "computerUse.mode", value: "lookOnly" }]);
@@ -75,7 +80,7 @@ describe("intro walk: Trust screen rows", () => {
   test("Computer Use opens on Full Access; a pick sends one walk write", async () => {
     const { calls, root, done } = await mount();
     const radios = root.querySelectorAll<HTMLInputElement>('input[name="computerUse"]');
-    expect(radios.length).toBe(5);
+    expect(radios.length).toBe(4);
     expect(root.querySelector<HTMLInputElement>('input[name="computerUse"][value="fullAccess"]')!.checked).toBe(true);
     await act(async () => root.querySelector<HTMLInputElement>('input[name="computerUse"][value="lookOnly"]')!.click());
     expect(calls).toEqual([{ op: OPS.walk, params: { writes: [{ path: "computerUse.mode", value: "lookOnly" }] } }]);

@@ -134,7 +134,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "status",
         access: Access::Discover,
-        description: "cmux Computer Use on this machine: platform, display server, permissions, mode (fullAccess, approvedApps, askEveryTime, lookOnly, off) and denied apps. Call first when something is refused.",
+        description: "cmux Computer Use on this machine: platform, display server, permissions, mode (fullAccess, approvedApps, lookOnly, off) and denied apps. Call first when something is refused.",
         schema: || obj(json!({}), &[]),
     },
     Tool {

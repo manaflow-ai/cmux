@@ -138,8 +138,8 @@ export const PHASE1_CARDS: Readonly<
     trail: ["agentCustomization", "agentSkills", "agentTools", "worktreeSetup"],
     actions: [],
   },
-  cloud: { lead: ["cloudModels"], trail: ["cloudCompute"], actions: [] },
-  projects: { lead: ["cloudEnvironments"], trail: [], actions: [] },
+  // Projects & Setup (Environments) folded into Cloud as its last card (Settings audit, Leo 2026-12-08: "ok agreed").
+  cloud: { lead: ["cloudModels"], trail: ["cloudCompute", "cloudEnvironments"], actions: [] },
   computerUse: { lead: ["computerUse"], trail: [], actions: [] },
   models: { lead: ["models"], trail: [], actions: [] },
   mcpServers: { lead: ["mcpServers"], trail: [], actions: [] },

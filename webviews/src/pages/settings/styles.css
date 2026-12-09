@@ -3121,14 +3121,13 @@ button.menu-disclosure {
   font-weight: var(--weight-emphasis);
 }
 
+/* No inner scroller: one capped at 240px cut the last Denied App in half (Settings audit, Leo 2026-12-08). */
 .computer-use-list {
   display: grid;
   gap: 0;
   margin: var(--ds-space-2) 0 0;
   padding: 0;
   list-style: none;
-  max-height: 240px;
-  overflow-y: auto;
 }
 
 .computer-use-list-row {
@@ -3148,11 +3147,29 @@ button.menu-disclosure {
 .computer-use-app {
   display: flex;
   gap: var(--ds-space-2);
-  align-items: baseline;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.computer-use-app-name,
+.computer-use-app-id {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+/* The app's own icon; a quiet rounded square where Launch Services has none (not installed, `name:` entries). */
+.computer-use-app-icon {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  border-radius: 4px;
+}
+
+span.computer-use-app-icon {
+  background: var(--border);
 }
 
 .computer-use-app-id {

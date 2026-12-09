@@ -30,7 +30,8 @@ fn computer_use_maps_earlier_modes_and_the_retired_switch() {
         |root: Value| run("computer_use.parse", json!({"root": root}))["values"]["mode"].clone();
     assert_eq!(mode(json!({"computerUse": {"mode": "standard"}})), "fullAccess");
     assert_eq!(mode(json!({"computerUse": {"mode": "bounded"}})), "approvedApps");
-    assert_eq!(mode(json!({"computerUse": {"mode": "ask"}})), "askEveryTime");
+    assert_eq!(mode(json!({"computerUse": {"mode": "ask"}})), "approvedApps");
+    assert_eq!(mode(json!({"computerUse": {"mode": "askEveryTime"}})), "approvedApps");
     assert_eq!(mode(json!({"computerUse": {"enabled": false}})), "off");
     let junk = run("computer_use.parse", json!({"root": {"computerUse": {"mode": "zzz"}}}));
     assert_eq!(junk["diagnostics"][0]["path"], "computerUse.mode");

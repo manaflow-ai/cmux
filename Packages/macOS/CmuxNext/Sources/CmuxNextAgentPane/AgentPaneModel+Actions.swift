@@ -72,17 +72,18 @@ extension AgentPaneModel {
     /// The arguments a settings action runs with: Settings > Cloud unless the page names one of ``settingsSections``.
     static let settingsArguments: [String: [String: String]] = ["openSettings": ["route": "#/settings/cloud"]]
     /// The Settings pages a page may name for `openSettings` (`section`), each the route it opens; any other name opens
-    /// Settings > Cloud, so the route stays the app's. The composer's Cloud options open Projects & Setup (Environment
-    /// variables), Settings > Cloud (Snapshot > Open Settings), Connections (MCP servers > Manage) and Machines' default
-    /// Cloud size (Change default size…) through it.
+    /// Settings > Cloud, so the route stays the app's. The composer's Cloud options open Cloud > Environments (Environment
+    /// variables; `projects`, the page's name before the Settings audit folded it into Cloud), Settings > Cloud
+    /// (Snapshot > Open Settings), Connections (MCP servers > Manage) and Machines' default Cloud size (Change default
+    /// size…) through it.
     static let settingsSections: [String: String] = [
         "cloud": "#/settings/cloud",
-        "projects": "#/settings/projects",
+        "projects": "#/settings/cloudEnvironments",
         "connections": "#/settings/integrations",
         "machineSize": "#/settings/machines?focus=cloud.defaultMachineSize",
     ]
     /// The Settings pages that open on one Cloud environment the page names (`environment`, the page's own focus,
-    /// `?focus=<id>`): Projects & Setup, from the composer's Cloud options > Environment variables. Only an id that
+    /// `?focus=<id>`): Cloud > Environments, from the composer's Cloud options > Environment variables. Only an id that
     /// is a plain token goes into the route; anything else opens the page on its Default.
     static let settingsEnvironmentSections: Set<String> = ["projects"]
 

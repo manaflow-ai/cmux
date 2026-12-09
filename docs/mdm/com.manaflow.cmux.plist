@@ -1184,7 +1184,6 @@
 			<array>
 				<string>fullAccess</string>
 				<string>approvedApps</string>
-				<string>askEveryTime</string>
 				<string>lookOnly</string>
 				<string>off</string>
 			</array>

@@ -176,7 +176,9 @@ fn earlier_build_modes_read_as_the_nearest_mode() {
     assert_eq!(Mode::parse("standard"), Some(Mode::FullAccess));
     assert_eq!(Mode::parse("unrestricted"), Some(Mode::FullAccess));
     assert_eq!(Mode::parse("bounded"), Some(Mode::ApprovedApps));
-    assert_eq!(Mode::parse("ask"), Some(Mode::AskEveryTime));
+    assert_eq!(Mode::parse("ask"), Some(Mode::ApprovedApps));
+    assert_eq!(Mode::parse("askEveryTime"), Some(Mode::ApprovedApps));
+    assert_eq!(serde_json::from_str::<Mode>(r#""askEveryTime""#).unwrap(), Mode::ApprovedApps);
     assert_eq!(Mode::parse("god"), None);
 }
 

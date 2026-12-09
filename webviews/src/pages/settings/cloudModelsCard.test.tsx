@@ -54,14 +54,16 @@ const storeChange = (rendered: Rendered, done: () => boolean) =>
     });
   });
 
-test("Cloud models sits alongside GitHub auth controls; Cloud environments moved to Projects & Setup and legacy Environment vault removed", async () => {
+test("Cloud models sits alongside GitHub auth controls; Environments is the page's last card and the legacy Environment vault is gone", async () => {
   const rendered = await render({ ...mockModels.macLogins, organization: mockModels.empty.organization });
   expect(card(rendered).querySelector("h3")?.textContent).toBe("Cloud models");
   expect(ids(rendered)).toEqual(["chatgpt", "claude-token", "openrouter-key"]);
   expect(card(rendered).querySelectorAll(".models-rows > .row")).toHaveLength(4);
   expect(rendered.container.querySelector("[data-models-catalog]")).toBeNull();
   expect(rendered.container.querySelector('[data-card="environmentVault"]')).toBeNull();
-  expect(rendered.container.querySelector('[data-card="cloudEnvironments"]')).toBeNull();
+  // Projects & Setup folded into Cloud (Settings audit, Leo 2026-12-08): its environments are Cloud's last card.
+  const cards = Array.from(rendered.container.querySelectorAll<HTMLElement>("[data-card-slot]"));
+  expect(cards.at(-1)?.dataset.cardSlot).toBe("cloudEnvironments");
   expect(rendered.container.querySelector('[data-card="github-connection"]')?.textContent).toContain("GitHub");
   expect(rendered.container.querySelectorAll('[data-row-key="cloud.useMyGitHubLogin"]')).toHaveLength(1);
   expect(ops(rendered.provider, "cmux.settings.models.state")).toHaveLength(1);

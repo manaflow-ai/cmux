@@ -253,11 +253,14 @@ fn rows_parse(request: &Value) -> Result<Value, OpError> {
     Ok(json!({"values": values, "diagnostics": diagnostics}))
 }
 
-const EARLIER_MODES: [(&str, &str); 4] = [
+// Earlier values: the development builds' modes, and `askEveryTime` (folded into
+// Approved Apps 2026-12: it differed only in remembering the answer per session).
+const EARLIER_MODES: [(&str, &str); 5] = [
     ("standard", "fullAccess"),
     ("unrestricted", "fullAccess"),
     ("bounded", "approvedApps"),
-    ("ask", "askEveryTime"),
+    ("ask", "approvedApps"),
+    ("askEveryTime", "approvedApps"),
 ];
 
 fn computer_use(request: &Value) -> Result<Value, OpError> {

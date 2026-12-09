@@ -86,11 +86,9 @@ test("the categories are the approved ones, in order", () => {
     "chief",
     // Settings > Models: which subscription or key each Cloud thread runs on (model-connections.md).
     "models",
-    // Settings > Cloud: what Cloud chats run on and Cloud Workspaces; under AI, next to Models (#69330).
+    // Settings > Cloud: what Cloud chats run on, Cloud Workspaces and, last, the Environments new Cloud machines
+    // start from (Projects & Setup until the Settings audit, Leo 2026-12-08); under AI, next to Models (#69330).
     "cloud",
-    // Settings > Projects & Setup: how new Cloud machines start (environments, setup script, variables,
-    // secrets, network), its own page (2026-12-04).
-    "projects",
     // Settings > Automations: cloud automations, what sets an agent off and what it does (Leo
     // 2026-11-24: "having people be able to set up their own conditions for when autocloud will go off").
     "automations",

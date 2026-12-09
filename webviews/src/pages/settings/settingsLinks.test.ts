@@ -127,30 +127,36 @@ test("duress: every id resolves, 20 passes, in bounded time", () => {
   expect(ms).toBeLessThan(5_000);
 });
 
-test("Environments deep links open Settings > Environments on the chat's project subpage and section", () => {
-  const { section, focus } = splitSettingsPath("projects/env_01JABC-network");
-  expect(resolveSettingsLink(section, focus)).toMatchObject({
-    section: "projects",
-    focus: "env_01JABC-network",
-    missing: null,
-  });
-  expect(resolveSettingsLink("projects", "env_01JABC")).toMatchObject({
-    section: "projects",
-    focus: "env_01JABC",
-    missing: null,
-  });
+test("Open Settings from the composer's Environment variables opens Cloud on the chat's environment", () => {
+  // The app's route is `#/settings/cloudEnvironments?focus=<id>` (AgentPaneModel `settingsRoute`); CloudOptionsMenu's
+  // fallback still opens `<scheme>://settings/projects/<environment id>`, the page's name before it folded into
+  // Cloud. Both open Cloud, scrolled to its Environments card, which picks the environment (EnvironmentsSetup).
+  for (const [path, id] of [
+    ["cloudEnvironments/env_01JABC", "env_01JABC"],
+    ["projects/env_01JABC", "env_01JABC"],
+    ["projects/env_01JABC-network", "env_01JABC-network"],
+  ]) {
+    const { section, focus } = splitSettingsPath(path);
+    expect(resolveSettingsLink(section, focus)).toMatchObject({
+      section: "cloud",
+      focus: id,
+      target: '[data-card-slot="cloudEnvironments"]',
+      missing: null,
+    });
+  }
+  expect(resolveSettingsLink("projects", "env_01JABC")).toMatchObject({ section: "cloud", focus: "env_01JABC" });
 });
 
-test("the Environments category and card links resolve directly to projects", () => {
-  expect(resolveSettingsLink("projects", undefined)).toMatchObject({
-    section: "projects",
-    missing: null,
-  });
-  const { section, focus } = splitSettingsPath("projects/cloudEnvironments");
-  expect(resolveSettingsLink(section, focus)).toMatchObject({
-    section: "projects",
-    card: "cloudEnvironments",
-    target: '[data-card-slot="cloudEnvironments"]',
-    missing: null,
-  });
+test("an old Projects & Setup link opens Cloud on its Environments card", () => {
+  // CloudOptionsMenu opens `<scheme>://settings/projects`; the app passes it through as `#/settings/projects`
+  // (DeepLink+AppLink.swift settingsPassThrough). Projects & Setup is Cloud's last card now (legacy_ids).
+  for (const path of ["projects", "cloud/cloudEnvironments", "cloudEnvironments"]) {
+    const { section, focus } = splitSettingsPath(path);
+    expect(resolveSettingsLink(section, focus)).toMatchObject({
+      section: "cloud",
+      card: "cloudEnvironments",
+      target: '[data-card-slot="cloudEnvironments"]',
+      missing: null,
+    });
+  }
 });

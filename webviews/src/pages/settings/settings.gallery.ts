@@ -1188,9 +1188,9 @@ Object.assign(variants, {
       card.scrollIntoView({ block: "center" });
     },
   }),
-  "cloud-environments-row-shape": variant("projects", {
+  "cloud-environments-row-shape": variant("cloud", {
     environments: rowShapeEnvironments,
-    note: "Projects & Setup: the Default, marked and open, above a team environment with a long name.",
+    note: "Cloud > Environments: the Default, named Personal with a Default tag and open, above a team environment with a long name.",
     play: async (ctx) => {
       const card = ctx.find({ selector: '[data-card="cloudEnvironments"]' });
       card.setAttribute("data-gallery-capture", "");

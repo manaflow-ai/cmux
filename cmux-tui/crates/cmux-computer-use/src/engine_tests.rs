@@ -129,7 +129,7 @@ fn approved_apps_asks_and_saves_always() {
 #[test]
 fn nobody_to_ask_fails_closed() {
     let d = Arc::new(FakeDesktop::standard());
-    let e = engine(d.clone(), PolicyConfig { mode: Mode::AskEveryTime, ..PolicyConfig::default() });
+    let e = engine(d.clone(), PolicyConfig { mode: Mode::ApprovedApps, ..PolicyConfig::default() });
     let out = e.call(&ctx(None), "click", &json!({"window_id": "1", "element_id": "e1"}));
     assert_eq!(out.code.as_deref(), Some("approval_unavailable"));
     assert!(d.events().is_empty());

@@ -6,6 +6,7 @@ import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextServer
 import CmuxNextSettings
+import CmuxNextSettingsWindow
 import CmuxNextTerminal
 import Foundation
 import Observation
@@ -334,13 +335,11 @@ final class SettingsPageProvider: PageProvider {
                 throw PageError(code: "cmux.settings.invalid", message: "\(edits.map(\.0.id).joined(separator: ", ")) does not accept this value")
             }
             return ["previewing": .string(edits[0].0.id)]
-        case "cmux.settings.preview.end":
-            settings.endPreview()
-            return .object([:])
+        case "cmux.settings.preview.end": settings.endPreview(); return .object([:])
+        case "cmux.settings.apps.info": return await SettingsAppInfo.answer(params)
         case "cmux.settings.sound.play":
             guard let name = params["name"]?.stringValue else { throw PageError.invalidParams("name is required") }
-            try Self.host(sounds, "sounds").preview(name)
-            return .object([:])
+            try Self.host(sounds, "sounds").preview(name); return .object([:])
         case "cmux.settings.sound.import": // Custom Sound…: the person picks the file in the open panel, so the write is theirs.
             let descriptor = try descriptor(params)
             guard descriptor.kind == .sound else { throw PageError.invalidParams("\(descriptor.id) is not a sound") }

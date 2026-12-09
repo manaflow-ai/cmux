@@ -111,6 +111,7 @@ import {
   type CloudEnvironmentCall,
   type CloudEnvironmentsRun,
   type CloudEnvironmentsState,
+  type AppInfo,
 } from "./ops";
 import { mockLooks, previewLook, runLooks } from "./mockLooks";
 import { rowsByKey, schema, hostRowsByKey } from "./schema";
@@ -349,6 +350,23 @@ function sameValues(a: ReadonlyMap<string, unknown>, b: ReadonlyMap<string, unkn
   return true;
 }
 
+/** Apps "installed" on the mock Mac, by Computer Use entry (`cmux.settings.apps.info`); others answer only their id. */
+const MOCK_APP_NAMES: Readonly<Record<string, string>> = {
+  "com.apple.keychainaccess": "Keychain Access",
+  "com.apple.Passwords": "Passwords",
+  "com.1password.*": "1Password",
+  "com.bitwarden.*": "Bitwarden",
+  "me.proton.pass": "Proton Pass",
+  "org.keepassxc.keepassxc": "KeePassXC",
+  "com.apple.systempreferences": "System Settings",
+};
+
+function mockAppInfo(id: string): AppInfo {
+  if (id.startsWith("name:")) return { id, name: id.slice("name:".length) };
+  const name = MOCK_APP_NAMES[id];
+  return name ? { id, name } : { id };
+}
+
 export class MockSettingsProvider {
   slack: SlackConnection = { connected: false, teams: [] };
   slackAllowance: number | null = null;
@@ -463,6 +481,7 @@ export class MockSettingsProvider {
       "cmux.settings.preview": () => ({}),
       "cmux.settings.preview.end": () => ({}),
       "cmux.settings.sound.play": () => ({}),
+      "cmux.settings.apps.info": (params) => ({ apps: (params.ids as string[]).map(mockAppInfo) }),
       "cmux.settings.sound.import": (params) => this.importSound(params.key as string),
       "cmux.settings.host.lists": async () => {
         if (this.holdHost) await this.holdHost;
@@ -1377,6 +1396,7 @@ export class MockSettingsProvider {
       "cmux.settings.preview",
       "cmux.settings.preview.end",
       "cmux.settings.sound.play",
+      "cmux.settings.apps.info",
       "cmux.settings.sound.import",
       "cmux.settings.host.lists",
       "cmux.settings.devices.remove",

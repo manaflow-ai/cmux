@@ -12,7 +12,7 @@ import { Input } from "../../../ui/Input";
 import { useRowState, useSettingsState, useStore } from "../context";
 import { Select } from "../editors/Select";
 import { Icon } from "../icons";
-import type { ComputerUseApproval, ComputerUseState, SettingsPageAction } from "../ops";
+import type { AppInfo, ComputerUseApproval, ComputerUseState, SettingsPageAction } from "../ops";
 import { rowsByKey } from "../schema";
 import { t, text } from "../strings";
 import { ActionRow } from "./ActionRow";
@@ -27,8 +27,15 @@ import {
 
 export { COMPUTER_USE_MODE, COMPUTER_USE_DENIED_APPS, COMPUTER_USE_MENUS, COMPUTER_USE_SWITCHES, COMPUTER_USE_ROWS };
 
-/** The modes in the order the picker lists them: most access first. */
-export const COMPUTER_USE_MODES = ["fullAccess", "approvedApps", "askEveryTime", "lookOnly", "off"] as const;
+/** The modes in the order the picker lists them: most access first. Ask Every Time folded into Approved Apps
+ * (Settings audit, Leo 2026-12-08: the two differed only in whether an answer is remembered); a stored
+ * `askEveryTime` reads as Approved Apps here as in the engine. */
+export const COMPUTER_USE_MODES = ["fullAccess", "approvedApps", "lookOnly", "off"] as const;
+
+/** The mode the picker shows checked: an old stored Ask Every Time is Approved Apps. */
+export function shownMode(value: unknown): unknown {
+  return value === "askEveryTime" || value === "ask" ? "approvedApps" : value;
+}
 
 function statusText(state: ComputerUseState): string {
   if (state.phase === "ready") {
@@ -48,8 +55,9 @@ const CORE_SWITCHES = new Set<string>([
   "computerUse.whileLocked",
 ]);
 
-/** Schema rows kept off the Computer Use page. */
-const HIDDEN_SWITCHES = new Set<string>(["computerUse.cursorTag"]);
+/** Schema rows kept off the Computer Use page. After Each Action is model plumbing with a provider's name in its
+ * label; the engine picks per model (Settings audit, Leo 2026-12-08), and cmux.json still sets it. */
+const HIDDEN_SWITCHES = new Set<string>(["computerUse.cursorTag", "computerUse.settle"]);
 
 function Grant({ granted }: { granted: boolean | null }) {
   if (granted === null) {
@@ -83,7 +91,9 @@ function Grant({ granted }: { granted: boolean | null }) {
 
 type Run = (action: SettingsPageAction, args?: Record<string, unknown>) => void;
 
-/** Engine and macOS permissions. A policy lock or Off leaves only the status line. */
+/** Engine and macOS permissions. The engine line is status, not a setting: it shows only while the engine is
+ * not ready (starting, failed, locked by policy), with its fix (Settings audit, Leo 2026-12-08). Off, or a
+ * policy lock, leaves no permission rows. */
 function StatusRows({ state, mode, run }: { state: ComputerUseState | null; mode: unknown; run: Run }) {
   const locked = state?.phase === "disabled_by_policy";
   const failed = state?.phase === "failed";
@@ -102,30 +112,27 @@ function StatusRows({ state, mode, run }: { state: ComputerUseState | null; mode
       )}
     </ActionRow>
   );
+  const engineReady = state?.phase === "ready";
   return (
     <>
-      <ActionRow
-        title={t("settingsWindow.computerUse.engine")}
-        help={
-          off
-            ? t("settingsWindow.computerUse.statusOff")
-            : state
-              ? statusText(state)
-              : t("settingsWindow.computerUse.phase.starting")
-        }
-      >
-        {state?.engine && <span className="computer-use-status-text">{state.engine}</span>}
-        {failed && (
-          <Button
-            type="button"
-            className="button"
-            data-action="palette.computerUse.restart"
-            onClick={() => run("palette.computerUse.restart")}
-          >
-            {t("settingsWindow.computerUse.restartWorker")}
-          </Button>
-        )}
-      </ActionRow>
+      {!off && !engineReady && (
+        <ActionRow
+          title={t("settingsWindow.computerUse.engine")}
+          help={state ? statusText(state) : t("settingsWindow.computerUse.phase.starting")}
+        >
+          {state?.engine && <span className="computer-use-status-text">{state.engine}</span>}
+          {failed && (
+            <Button
+              type="button"
+              className="button"
+              data-action="palette.computerUse.restart"
+              onClick={() => run("palette.computerUse.restart")}
+            >
+              {t("settingsWindow.computerUse.restartWorker")}
+            </Button>
+          )}
+        </ActionRow>
+      )}
       {state && !locked && !failed && !off && (
         <>
           {grant("accessibility", state.accessibility, "palette.computerUse.accessibility")}
@@ -181,14 +188,14 @@ function ModePicker({ focused }: { focused: boolean }) {
             key={mode}
             className="computer-use-mode"
             data-mode={mode}
-            data-checked={state.value === mode ? "" : undefined}
+            data-checked={shownMode(state.value) === mode ? "" : undefined}
           >
             <input
               type="radio"
               name={`${labelId}-mode`}
               aria-label={titles.get(mode) ?? mode}
               value={mode}
-              checked={state.value === mode}
+              checked={shownMode(state.value) === mode}
               disabled={disabled}
               onChange={() => void store.set(row.key, mode)}
             />
@@ -203,16 +210,56 @@ function ModePicker({ focused }: { focused: boolean }) {
   );
 }
 
-/** Denied Apps: the list with Remove, Add by a running app or a typed id, Restore Defaults. */
+/** Each entry's name and icon as this Mac's Launch Services has them (`cmux.settings.apps.info`), read again when
+ * the list changes; an entry no installed app answers stays as written. */
+function useAppInfo(ids: readonly string[]): ReadonlyMap<string, AppInfo> {
+  const store = useStore();
+  const [info, setInfo] = useState<ReadonlyMap<string, AppInfo>>(new Map());
+  const key = ids.join("\n");
+  useEffect(() => {
+    let live = true;
+    void store.appsInfo(key === "" ? [] : key.split("\n")).then((apps) => {
+      if (live) setInfo(new Map(apps.map((app) => [app.id, app])));
+    });
+    return () => {
+      live = false;
+    };
+  }, [store, key]);
+  return info;
+}
+
+/** One app entry: its icon and name, the entry itself (an app id, `prefix.*` or `name:`) on hover; the entry as
+ * written when no installed app answers it. */
+function AppLabel({ entry, info, fallbackName }: { entry: string; info?: AppInfo; fallbackName?: string }) {
+  const name = info?.name || fallbackName;
+  return (
+    <span className="computer-use-app" title={entry} data-app-named={name ? "" : undefined}>
+      {info?.icon ? (
+        <img className="computer-use-app-icon" src={info.icon} alt="" width={16} height={16} draggable={false} />
+      ) : (
+        <span className="computer-use-app-icon" aria-hidden="true" />
+      )}
+      {name ? (
+        <span className="computer-use-app-name">{name}</span>
+      ) : (
+        <span className="computer-use-app-id">{entry}</span>
+      )}
+    </span>
+  );
+}
+
+/** Denied Apps: the list (names and icons; the raw entry on hover) with Remove, Add by a running app or a typed
+ * id, Restore Defaults. */
 function DeniedApps({ runningApps }: { runningApps: Array<{ id: string; name: string }> }) {
   const store = useStore();
   const row = rowsByKey.get(COMPUTER_USE_DENIED_APPS);
   const state = useRowState(COMPUTER_USE_DENIED_APPS);
   const labelId = useId();
   const [draft, setDraft] = useState("");
+  const apps = Array.isArray(state.value) ? state.value.map(String) : [];
+  const info = useAppInfo(apps);
   if (!row) return null;
   const disabled = !state.connected || !state.readable || state.managed !== null;
-  const apps = Array.isArray(state.value) ? state.value.map(String) : [];
   const write = (next: string[]) => void store.set(row.key, next);
   const add = (id: string) => {
     const app = id.trim();
@@ -247,16 +294,13 @@ function DeniedApps({ runningApps }: { runningApps: Array<{ id: string; name: st
         {apps.length === 0 && <li className="row-help">{t("settingsWindow.computerUse.deniedEmpty")}</li>}
         {apps.map((app) => (
           <li key={app} className="computer-use-list-row" data-denied-app={app}>
-            <span className="computer-use-app">
-              {names.get(app) && <span className="computer-use-app-name">{names.get(app)}</span>}
-              <span className="computer-use-app-id">{app}</span>
-            </span>
+            <AppLabel entry={app} info={info.get(app)} fallbackName={names.get(app)} />
             <Button
               type="button"
               icon
               size="sm"
               variant="ghost"
-              aria-label={`${t("settingsPage.remove")} ${app}`}
+              aria-label={`${t("settingsPage.remove")} ${info.get(app)?.name || names.get(app) || app}`}
               disabled={disabled}
               onClick={() => write(apps.filter((item) => item !== app))}
             >
@@ -333,10 +377,10 @@ function Approvals({ approvals, run, disabled }: { approvals: ComputerUseApprova
         <ul className="computer-use-list" aria-labelledby={labelId}>
           {approvals.map((approval) => (
             <li key={approval.app_id} className="computer-use-list-row" data-approval={approval.app_id}>
-              <span className="computer-use-app">
-                <span className="computer-use-app-name">{approval.name}</span>
-                <span className="computer-use-app-id">{approval.app_id}</span>
-              </span>
+              <AppLabel
+                entry={approval.app_id}
+                fallbackName={approval.name !== approval.app_id ? approval.name : undefined}
+              />
               <span className="computer-use-approval-controls">
                 <fieldset className="segmented" aria-label={approval.name}>
                   {(["always", "never"] as const).map((decision) => (
@@ -395,6 +439,10 @@ export function ComputerUseCard({ focus = null }: { focus?: string | null }) {
   }, [focusInMore, focus]);
   const expanded = showMore;
   const approvals = state?.approvals ?? [];
+  // Saved answers belong to Approved Apps: shown there (empty or not). In another mode a saved Never still refuses,
+  // so answers already saved stay listed; an always-empty list is not (Settings audit, Leo 2026-12-08).
+  const approvedApps = shownMode(mode.value) === "approvedApps";
+  const showApprovals = approvedApps || approvals.length > 0;
   const row = (key: string) => {
     const schemaRow = rowsByKey.get(key);
     return schemaRow ? <SettingRow key={key} row={schemaRow} focused={focus === key} /> : null;
@@ -408,7 +456,7 @@ export function ComputerUseCard({ focus = null }: { focus?: string | null }) {
         <StatusRows state={state} mode={mode.value} run={run} />
         <ModePicker focused={focus === COMPUTER_USE_MODE} />
         {coreSwitches.map(row)}
-        {approvals.length > 0 && (
+        {showApprovals && (
           <Approvals approvals={approvals} run={run} disabled={locked || !mode.connected || mode.value === "off"} />
         )}
       </div>
@@ -442,9 +490,6 @@ export function ComputerUseCard({ focus = null }: { focus?: string | null }) {
         <div className="rows computer-use-more-rows" data-computer-use-more="">
           <WorkerRow state={state} mode={mode.value} />
           <DeniedApps runningApps={state?.running_apps ?? []} />
-          {approvals.length === 0 && (
-            <Approvals approvals={approvals} run={run} disabled={locked || !mode.connected || mode.value === "off"} />
-          )}
           {row(COMPUTER_USE_MENUS)}
           {extraSwitches.map(row)}
         </div>

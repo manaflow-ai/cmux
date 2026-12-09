@@ -1902,7 +1902,7 @@
 
         ],
         "aliases" : [
-
+          "projects"
         ],
         "groups" : [
           {
@@ -1930,30 +1930,7 @@
           "text" : "Cloud"
         },
         "trail" : [
-
-        ]
-      },
-      {
-        "actions" : [
-
-        ],
-        "aliases" : [
-
-        ],
-        "groups" : [
-
-        ],
-        "id" : "projects",
-        "lead" : [
           "cloudEnvironments"
-        ],
-        "symbol" : "folder",
-        "title" : {
-          "key" : "settings.category.projects",
-          "text" : "Projects & Setup"
-        },
-        "trail" : [
-
         ]
       },
       {
@@ -2955,7 +2932,6 @@
           "chief",
           "models",
           "cloud",
-          "projects",
           "automations"
         ],
         "id" : "ai",
@@ -14471,7 +14447,6 @@
       "accepts" : [
         "fullAccess",
         "approvedApps",
-        "askEveryTime",
         "lookOnly",
         "off"
       ],
@@ -14491,13 +14466,6 @@
             "text" : "Approved Apps"
           },
           "value" : "approvedApps"
-        },
-        {
-          "title" : {
-            "key" : "settings.computerUse.mode.askEveryTime",
-            "text" : "Ask Every Time"
-          },
-          "value" : "askEveryTime"
         },
         {
           "title" : {

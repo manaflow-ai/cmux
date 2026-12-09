@@ -73,25 +73,27 @@ test("Computer Use is its own category, and Agents no longer draws it", async ()
     "computerUse.allowOwnMachines",
     "computerUse.pauseOnTakeover",
     "computerUse.showCursor",
-    "computerUse.settle",
     "computerUse.livePreview",
     "computerUse.allowForeground",
   ]) {
     expect(page.container.querySelectorAll(`[data-row-key="${key}"]`)).toHaveLength(1);
   }
   expect(page.container.querySelector('[data-row-key="computerUse.cursorTag"]')).toBeNull();
+  // After Each Action is cut from the page (Settings audit): model plumbing the engine picks per model.
+  expect(page.container.querySelector('[data-row-key="computerUse.settle"]')).toBeNull();
   // The retired keys never show.
   expect(page.container.querySelector('[data-row-key="computerUse.enabled"]')).toBeNull();
   expect(page.container.querySelector('[data-row-key="computerUse.driver"]')).toBeNull();
   page.unmount();
 });
 
-test("the status shows the engine, each grant and the worker, and follows a change live", async () => {
+test("a ready engine is no row; the status shows each grant and the worker, and follows a change live", async () => {
   const page = await renderPage({ path: PATH });
   await act(async () => page.provider.setHost({ ...page.provider.host, computer_use: ready }));
   await settle();
   const element = card(page.container)!;
-  expect(element.textContent).toContain("cmux Computer Use 1.0");
+  // "Computer Use is ready" is status, not a setting (Settings audit): the engine row shows only when it is not.
+  expect(element.textContent).not.toContain("cmux Computer Use 1.0");
   expect(grants(element)).toEqual(["true", "false"]);
   await act(async () => element.querySelector<HTMLButtonElement>("[data-computer-use-more-toggle]")!.click());
   await settle();
@@ -117,19 +119,13 @@ test("the mode picker lists every mode with its line and writes computerUse.mode
   await settle();
   const element = card(page.container)!;
   const modes = [...element.querySelectorAll<HTMLElement>("[data-mode]")];
-  expect(modes.map((mode) => mode.dataset.mode)).toEqual([
-    "fullAccess",
-    "approvedApps",
-    "askEveryTime",
-    "lookOnly",
-    "off",
-  ]);
+  // Four modes: Ask Every Time folded into Approved Apps (Settings audit, Leo 2026-12-08).
+  expect(modes.map((mode) => mode.dataset.mode)).toEqual(["fullAccess", "approvedApps", "lookOnly", "off"]);
   expect(modes[0]!.dataset.checked).toBe("");
   expect(modes[0]!.textContent).toContain("any app except denied ones");
   expect(modes[1]!.textContent).toContain("Asks the first time each app is used");
-  expect(modes[2]!.textContent).toContain("once per app in each agent session");
-  expect(modes[3]!.textContent).toContain("No clicks or typing");
-  await act(async () => modes[3]!.querySelector<HTMLInputElement>("input")!.click());
+  expect(modes[2]!.textContent).toContain("No clicks or typing");
+  await act(async () => modes[2]!.querySelector<HTMLInputElement>("input")!.click());
   await settle();
   expect(wrote(page.provider.log, "computerUse.mode", "lookOnly")).toBe(true);
   page.unmount();
@@ -142,7 +138,8 @@ test("off, the status says so and hides the grants", async () => {
   const element = card(page.container)!;
   expect(grants(element)).toEqual([]);
   expect(element.querySelector("[data-worker]")).toBeNull();
-  expect(element.textContent).toContain("Computer Use is off");
+  // The Off choice says it; no engine row repeats it.
+  expect(element.textContent).not.toContain("Computer Use is off");
   expect(element.querySelector<HTMLElement>('[data-mode="off"]')!.dataset.checked).toBe("");
   page.unmount();
 });
@@ -165,6 +162,11 @@ test("the denied apps editor removes, adds by id or running app, and restores th
   const listed = () =>
     [...element.querySelectorAll<HTMLElement>("[data-denied-app]")].map((row) => row.dataset.deniedApp);
   expect(listed()).toEqual(["com.apple.Terminal", "com.1password.*"]);
+  // Names, not raw ids, with the entry on hover; an entry no installed app answers stays as written.
+  const label = (id: string) => element.querySelector<HTMLElement>(`[data-denied-app="${id}"] .computer-use-app`)!;
+  expect(label("com.1password.*").textContent).toBe("1Password");
+  expect(label("com.1password.*").title).toBe("com.1password.*");
+  expect(label("com.apple.Terminal").textContent).toBe("com.apple.Terminal");
   await act(async () =>
     element.querySelector<HTMLButtonElement>('[data-denied-app="com.apple.Terminal"] button')!.click(),
   );
@@ -237,6 +239,31 @@ test("the switches are schema rows and write their keys", async () => {
   await act(async () => toggle.click());
   await settle();
   expect(wrote(page.provider.log, "computerUse.allowForeground", true)).toBe(true);
+  page.unmount();
+});
+
+test("Saved Approvals shows on Approved Apps even when empty, and elsewhere only with answers saved", async () => {
+  const page = await renderPage({ path: PATH, mock: { values: { "computerUse.mode": "approvedApps" } } });
+  await act(async () => page.provider.setHost({ ...page.provider.host, computer_use: ready }));
+  await settle();
+  expect(card(page.container)!.querySelector("[data-approvals]")!.textContent).toContain("No saved answers yet");
+  page.unmount();
+  const full = await renderPage({ path: PATH });
+  await act(async () => full.provider.setHost({ ...full.provider.host, computer_use: ready }));
+  await settle();
+  const element = card(full.container)!;
+  expect(element.querySelector("[data-approvals]")).toBeNull();
+  await act(async () => element.querySelector<HTMLButtonElement>("[data-computer-use-more-toggle]")!.click());
+  await settle();
+  expect(element.querySelector("[data-approvals]")).toBeNull();
+  full.unmount();
+});
+
+test("a stored Ask Every Time shows as Approved Apps", async () => {
+  const page = await renderPage({ path: PATH, mock: { values: { "computerUse.mode": "askEveryTime" } } });
+  await settle();
+  const checked = card(page.container)!.querySelector<HTMLElement>("[data-mode][data-checked]");
+  expect(checked?.dataset.mode).toBe("approvedApps");
   page.unmount();
 });
 

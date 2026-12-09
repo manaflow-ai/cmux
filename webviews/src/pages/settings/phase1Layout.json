@@ -20,7 +20,7 @@
     {
       "id": "ai",
       "label": "AI & Cloud",
-      "categories": ["agents", "chief", "models", "cloud", "projects", "computerUse"]
+      "categories": ["agents", "chief", "models", "cloud", "computerUse"]
     },
     {
       "id": "system",

@@ -433,19 +433,13 @@
           "id": "cloud",
           "title": {"key": "settings.category.cloud", "text": "Cloud"},
           "symbol": "cloud",
-          "note": "Manage Cloud models, environments and workspaces.",
+          "note": "Manage Cloud models, environments and workspaces. Its Environments card (cloudEnvironments, last) is how new Cloud machines start: the account's Cloud environments (the Default first) and the picked one's setup script, variables, network secrets and network access; signed in only. It was its own Projects & Setup page until the Settings audit (Leo 2026-12-08, \"ok agreed\": the page held nothing but Cloud environments and its name did not say so); old #/settings/projects links, the composer's Environment variables > Open Settings included, open this page on that card (legacy_ids).",
           "groups": [
             {"group": "settings.group.cloudWorkspaces"}
           ],
-          "lead": ["cloudModels", "environmentVault", "cloudCompute"]
-        },
-        {
-          "id": "projects",
-          "title": {"key": "settings.category.projects", "text": "Projects & Setup"},
-          "symbol": "folder",
-          "note": "How new Cloud machines start: the account's Cloud environments (the Default first) and the picked one's setup script, variables, network secrets and network access, on one page. Signed in only.",
-          "groups": [],
-          "lead": ["cloudEnvironments"]
+          "lead": ["cloudModels", "environmentVault", "cloudCompute"],
+          "trail": ["cloudEnvironments"],
+          "legacy_ids": ["projects"]
         },
         {
           "id": "automations",

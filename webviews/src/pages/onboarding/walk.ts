@@ -250,17 +250,22 @@ export function permissionWrites(value: WalkPermission, opened: WalkValues, curr
 // MARK: Trust: Computer Use (cmux#56827)
 
 /** `computerUse.mode`'s values, Settings' order (most open first). */
-export type WalkComputerUse = "fullAccess" | "approvedApps" | "askEveryTime" | "lookOnly" | "off";
-export const COMPUTER_USE_MODES: readonly WalkComputerUse[] = [
-  "fullAccess",
-  "approvedApps",
-  "askEveryTime",
-  "lookOnly",
-  "off",
-];
+export type WalkComputerUse = "fullAccess" | "approvedApps" | "lookOnly" | "off";
+export const COMPUTER_USE_MODES: readonly WalkComputerUse[] = ["fullAccess", "approvedApps", "lookOnly", "off"];
+
+/** Earlier values read as today's mode, as the engine does (cmux_computer_use::policy::Mode::parse):
+ *  Ask Every Time was folded into Approved Apps (2026-12). */
+const EARLIER_COMPUTER_USE: Readonly<Record<string, WalkComputerUse>> = {
+  askEveryTime: "approvedApps",
+  ask: "approvedApps",
+  bounded: "approvedApps",
+  standard: "fullAccess",
+  unrestricted: "fullAccess",
+};
 
 export function computerUse(current: WalkValues): WalkComputerUse {
   const value = effective(current, P.computerUse);
+  if (typeof value === "string" && Object.hasOwn(EARLIER_COMPUTER_USE, value)) return EARLIER_COMPUTER_USE[value];
   return COMPUTER_USE_MODES.includes(value as WalkComputerUse) ? (value as WalkComputerUse) : "fullAccess";
 }
 

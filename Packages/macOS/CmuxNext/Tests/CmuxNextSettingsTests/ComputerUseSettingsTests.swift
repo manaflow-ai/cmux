@@ -33,11 +33,13 @@ import Testing
         #expect(row?.defaultValue == .string("fullAccess"))
     }
 
-    /// A file written by an earlier Computer Use development build (`"mode": "standard"`, found in
-    /// a real cmux-next.json) reads as the nearest mode today, with no invalid-value warning.
+    /// A file written by an earlier Computer Use build (`"mode": "standard"`, found in a real
+    /// cmux-next.json, or `"askEveryTime"`, folded into approved apps) reads as the nearest mode
+    /// today, with no invalid-value warning.
     @Test func earlierBuildModesReadAsTheNearestModeWithoutAWarning() {
         let cases: [(String, ComputerUseMode)] = [
-            ("standard", .fullAccess), ("unrestricted", .fullAccess), ("bounded", .approvedApps), ("ask", .askEveryTime),
+            ("standard", .fullAccess), ("unrestricted", .fullAccess), ("bounded", .approvedApps), ("ask", .approvedApps),
+            ("askEveryTime", .approvedApps),
         ]
         for (raw, mode) in cases {
             let snapshot = CmuxConfigSnapshot.parse(.object(["computerUse": .object(["mode": .string(raw)])]),

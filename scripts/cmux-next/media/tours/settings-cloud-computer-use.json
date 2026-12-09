@@ -1,0 +1,25 @@
+{
+  "title": "Settings audit F (Leo 2026-12-08, \"ok agreed\"): Projects & Setup folded into Cloud as its Environments card (the AI & Cloud sidebar has no Projects & Setup; an old #/settings/projects link lands on the card), and Computer Use with four modes, no engine row while ready, Denied Apps by name and icon (the entry on hover) and no After Each Action. Light and dark. Record it with: cmux-ci capture SHA --state tour:settings-cloud-computer-use",
+  "settings": {},
+  "steps": [
+    {"title": "Launch", "wait": 3, "shot": false},
+    {"title": "Open Settings", "cmux": ["action", "run", "openSettings"], "wait": 3, "shot": false},
+    {"title": "Settings > Cloud: the sidebar's AI & Cloud has no Projects & Setup", "rpc": {"method": "debug.page", "params": {"page": "cmux.settings", "action": "route", "route": "/settings/cloud"}}, "wait": 3},
+    {"title": "Wait for the Environments card", "rpc": {"method": "debug.page", "params": {"page": "cmux.settings", "action": "wait", "selector": "[data-card-slot=\"cloudEnvironments\"]", "timeout_ms": 15000}}, "wait": 0.5, "shot": false,
+     "optional": "on f248439 this wait timed out on cmux21 while a query a second later found the card; the still is what counts"},
+    {"title": "Cloud > Environments, the page's last card", "rpc": {"method": "debug.page", "params": {"page": "cmux.settings", "action": "scroll", "selector": "[data-card-slot=\"cloudEnvironments\"]", "block": "start"}}, "wait": 2,
+     "optional": "see Wait for the Environments card"},
+    {"title": "An old Projects & Setup link lands on Cloud > Environments", "rpc": {"method": "debug.page", "params": {"page": "cmux.settings", "action": "route", "route": "/settings/projects"}}, "wait": 3},
+    {"title": "Cloud > Environments, dark", "rpc": {"method": "debug.appearance", "params": {"mode": "dark"}}, "wait": 2,
+     "optional": "debug.appearance is DEBUG only"},
+    {"title": "Back to light", "rpc": {"method": "debug.appearance", "params": {"mode": "light"}}, "wait": 1, "shot": false,
+     "optional": "debug.appearance is DEBUG only"},
+    {"title": "Settings > Computer Use: four modes, no engine row while ready", "rpc": {"method": "debug.page", "params": {"page": "cmux.settings", "action": "route", "route": "/settings/computerUse"}}, "wait": 3},
+    {"title": "Advanced options open", "rpc": {"method": "debug.page", "params": {"page": "cmux.settings", "action": "click", "selector": "[data-computer-use-more-toggle]"}}, "wait": 1, "shot": false},
+    {"title": "Denied Apps by name and icon, the whole list (no inner scroller)", "rpc": {"method": "debug.page", "params": {"page": "cmux.settings", "action": "scroll", "selector": "[data-denied-list]", "block": "start"}}, "wait": 2},
+    {"title": "Denied Apps, dark", "rpc": {"method": "debug.appearance", "params": {"mode": "dark"}}, "wait": 2,
+     "optional": "debug.appearance is DEBUG only"},
+    {"title": "Back to light", "rpc": {"method": "debug.appearance", "params": {"mode": "light"}}, "wait": 1, "shot": false,
+     "optional": "debug.appearance is DEBUG only"}
+  ]
+}

@@ -506,6 +506,9 @@ export type ComputerUseState = {
   running_apps?: Array<{ id: string; name: string }>;
 };
 
+/** An app entry as Launch Services names it: `icon` is a `data:image/png` URL; both absent when not installed. */
+export type AppInfo = { id: string; name?: string | null; icon?: string | null };
+
 /** A saved Computer Use answer for an app (`computerUse.approval.*` actions change it). */
 export type ComputerUseApproval = { app_id: string; name: string; decision: "always" | "never" };
 
@@ -3160,6 +3163,9 @@ export type SettingsOps = {
   "cmux.settings.preview.end": [{ key: string }, unknown];
   /** Native: play a notification sound. */
   "cmux.settings.sound.play": [{ name: string }, unknown];
+  /** Native: each Computer Use app entry's name and icon (Launch Services), for Denied Apps (SettingsAppInfo.swift).
+   * An entry that names no installed app answers only its `id`. */
+  "cmux.settings.apps.info": [{ ids: string[] }, { apps: AppInfo[] }];
   /** Custom Sound…: host's open panel; the picked file is copied into cmux's sounds folder and
    * set as `key`. `name` is null if the person left the panel. */
   "cmux.settings.sound.import": [{ key: string }, { name: string | null }];

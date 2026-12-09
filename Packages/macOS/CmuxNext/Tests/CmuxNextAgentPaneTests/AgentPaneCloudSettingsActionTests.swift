@@ -29,12 +29,12 @@ struct AgentPaneCloudSettingsActionTests {
             #expect(await model.respond(to: .runAction("openSettings", section: section))["ok"] as? Bool == true)
         }
         #expect(arguments.map { $0["route"] } == [
-            "#/settings/projects", "#/settings/integrations", "#/settings/machines?focus=cloud.defaultMachineSize",
+            "#/settings/cloudEnvironments", "#/settings/integrations", "#/settings/machines?focus=cloud.defaultMachineSize",
             "#/settings/cloud", "#/settings/cloud", "#/settings/cloud",
         ])
     }
 
-    /// Cloud options > Environment variables > Open Projects & Setup: the page opens on the chat's environment. An
+    /// Cloud options > Environment variables > Open Settings: Cloud > Environments opens on the chat's environment. An
     /// id that is not a plain token, or one named for another page, never reaches the route.
     @Test func projectsOpensOnTheNamedEnvironmentOnly() async {
         let model = AgentPaneModel(host: NoHost())
@@ -46,9 +46,12 @@ struct AgentPaneCloudSettingsActionTests {
             #expect(await model.respond(to: .runAction("openSettings", environment: environment, section: section))["ok"] as? Bool == true)
         }
         #expect(routes == [
-            "#/settings/projects?focus=env_01JABC-x", "#/settings/projects", "#/settings/projects",
-            "#/settings/cloud", "#/settings/projects",
+            "#/settings/cloudEnvironments?focus=env_01JABC-x", "#/settings/cloudEnvironments", "#/settings/cloudEnvironments",
+            "#/settings/cloud", "#/settings/cloudEnvironments",
         ])
-        #expect(AgentPaneModel.settingsRoute("#/settings/projects", section: "projects", environment: nil) == "#/settings/projects")
+        #expect(
+            AgentPaneModel.settingsRoute("#/settings/cloudEnvironments", section: "projects", environment: nil)
+                == "#/settings/cloudEnvironments"
+        )
     }
 }

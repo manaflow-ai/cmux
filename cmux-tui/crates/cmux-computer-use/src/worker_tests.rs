@@ -118,7 +118,7 @@ fn recv(reader: &mut BufReader<UnixStream>) -> Value {
 #[test]
 fn configure_ready_ask_answer_and_exit_on_stdin_close() {
     let mut h = Harness::start("ask", fake, ASK_TIMEOUT);
-    let ready = h.configure(json!({"mode": "askEveryTime"}));
+    let ready = h.configure(json!({"mode": "approvedApps"}));
     assert_eq!(ready["type"], "ready", "{ready}");
     assert_eq!(ready["pid"], std::process::id());
     let (mut w, mut r) = agent(&h.socket());
@@ -164,6 +164,7 @@ fn configure_ready_ask_answer_and_exit_on_stdin_close() {
 #[test]
 fn an_unanswered_question_is_unavailable() {
     let mut h = Harness::start("timeout", fake, Duration::from_millis(50));
+    // A stored `askEveryTime` (an earlier mode) reads as approvedApps and still asks.
     assert_eq!(h.configure(json!({"mode": "askEveryTime"}))["type"], "ready");
     let (mut w, mut r) = agent(&h.socket());
     writeln!(
@@ -227,7 +228,7 @@ fn a_replaced_helper_finishes_the_call_in_flight_then_hands_the_next_one_over() 
     let exe = PathBuf::from(format!("/tmp/cuwexe{}", std::process::id()));
     std::fs::write(&exe, "the old helper").unwrap();
     let mut h = Harness::start_watching("swap", fake, ASK_TIMEOUT, Some(exe.clone()));
-    assert_eq!(h.configure(json!({"mode": "askEveryTime"}))["type"], "ready");
+    assert_eq!(h.configure(json!({"mode": "approvedApps"}))["type"], "ready");
     // A call in flight: it waits on the person's answer.
     let (mut w, mut r) = agent(&h.socket());
     writeln!(

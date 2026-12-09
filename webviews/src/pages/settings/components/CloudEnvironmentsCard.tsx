@@ -1,7 +1,8 @@
-// Settings > Environments: the account's Cloud environments and local projects, drilling into each
-// project's full setup subpage via EnvironmentsSetup. The page is its own Settings category
-// (page-layout.json `projects`, titled "Environments"); the composer's Cloud options rows deep-link
-// directly into a project's subpage and exact section (`<scheme>://settings/projects/<envId>-<part>`).
+// Settings > Cloud > Environments: the account's Cloud environments and local projects, drilling into each
+// project's full setup subpage via EnvironmentsSetup. It was its own Settings page until the Settings audit folded
+// it into Cloud as the page's last card (Leo 2026-12-08, "ok agreed"); the composer's links still land here
+// (`#/settings/cloudEnvironments?focus=<id>`, and the old `<scheme>://settings/projects/<envId>-<part>` through
+// settingsLinks.ts FOLDED_PAGES).
 import { t } from "../strings";
 import { EnvironmentsSetup } from "./EnvironmentsSetup";
 

@@ -1,4 +1,5 @@
-// Settings > Environments (#47676, #76199): the page always renders the search bar first (including while
+// Settings > Cloud > Environments (#47676, #76199; its own page until the Settings audit folded it into Cloud,
+// Leo 2026-12-08 "ok agreed", so `/settings/projects` opens Cloud on this card): the page always renders the search bar first (including while
 // loading), pins `No folder · Default` and `+ Add project…` (picker menu) at the top, and populates the
 // list only with already configured environments linked with their local project/repo icons and metadata,
 // drilling into a clean subpage with single-container cards and bottom `+ Add secret` action.
@@ -29,8 +30,8 @@ async function open(setup?: (provider: MockSettingsProvider) => void, path = "/s
 
 test("Settings > Environments pins Add project… at top, lists only environments with setup, and drills into a clean subpage", async () => {
   const page = await open();
-  expect(page.container.querySelector('[data-section="projects"]')).not.toBeNull();
-  expect(page.container.querySelector("h1")?.textContent).toBe("Environments");
+  expect(page.container.querySelector('[data-section="cloud"]')).not.toBeNull();
+  expect(card(page.container).querySelector("h3")?.textContent).toBe("Environments");
   expect(card(page.container).querySelector('[data-environments-view="list"]')).not.toBeNull();
   expect(card(page.container).querySelector('[data-environments="search"]')).not.toBeNull();
   expect(methods(page.provider)).toEqual(["cloud.environment.list"]);

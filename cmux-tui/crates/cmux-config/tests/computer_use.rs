@@ -1,5 +1,5 @@
 //! cmux Computer Use settings (Swift `ComputerUseSettings`): `computerUse.mode` is a `choice` of the
-//! engine's five modes and `computerUse.deniedApps` a `string_list` of non-empty app matchers. The
+//! engine's four modes and `computerUse.deniedApps` a `string_list` of non-empty app matchers. The
 //! daemon (the CLI's `settings validate|set`) must agree with Swift on both, refuse the retired
 //! `computerUse.enabled` and `computerUse.driver` as removed, and the embedded schema must carry the
 //! rows user-only (never agent-settable).
@@ -8,7 +8,7 @@ use cmux_config::Domains;
 use cmux_config::schema::{Schema, accepts, retired_reason};
 use serde_json::{Value, json};
 
-const MODES: [&str; 5] = ["off", "lookOnly", "askEveryTime", "approvedApps", "fullAccess"];
+const MODES: [&str; 4] = ["off", "lookOnly", "approvedApps", "fullAccess"];
 
 fn text(value: &str) -> Value {
     json!({"text": value, "key": null})
