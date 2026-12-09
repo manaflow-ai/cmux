@@ -58,6 +58,7 @@ pub(super) fn list_workspaces(
     known: Option<&KnownTree>,
     limit: Option<usize>,
     after: Option<usize>,
+    shape: super::tree_json::RowShape,
 ) -> anyhow::Result<Value> {
     // `after` pages only with `limit` (`list-workspaces-page-v1`).
     let after = if limit.is_some() { after.unwrap_or(0) } else { 0 };
@@ -68,12 +69,16 @@ pub(super) fn list_workspaces(
     // the others, all read with one view of them.
     let mut reply = match (known, limit) {
         (Some(known), limit) => super::incognito_remote::list_with_one_view(mux, client, |view| {
-            list_workspaces_reply_since(mux, known, limit, after, view)
+            list_workspaces_reply_since(mux, known, limit, after, view, shape)
         })?,
         (None, Some(limit)) => super::incognito_remote::list_with_one_view(mux, client, |view| {
-            Ok(list_workspaces_reply_first(mux, limit, after, view)?.0)
+            Ok(list_workspaces_reply_first(mux, limit, after, view, shape)?.0)
         })?,
-        (None, None) => list_workspaces_reply(mux)?,
+        (None, None) => {
+            let mut reply = list_workspaces_reply(mux)?;
+            super::shape_rows(&mut reply, shape);
+            reply
+        }
     };
     if let Some(lines) = lines_written {
         reply.set("lines_written_before_read", json!(lines));
