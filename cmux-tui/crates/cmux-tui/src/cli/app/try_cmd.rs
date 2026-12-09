@@ -737,10 +737,23 @@ fn find_app(
         return (Some(app.to_path_buf()), stream.filter(|_| same));
     }
     let app = from_socket.or_else(|| {
-        let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-        crate::app_identity::containing_app_bundle(&exe)
+        let exe = std::env::current_exe().ok().and_then(|exe| exe.canonicalize().ok());
+        exe_app(exe.as_deref(), std::env::var_os("CMUX_BUNDLED_CLI_PATH").as_deref())
     });
     (app, stream)
+}
+
+/// The app around the running CLI, else the app around `CMUX_BUNDLED_CLI_PATH`: the CLI the rest
+/// of cmux resolves to (Resources/bin/cmux-claude-wrapper resolve_hook_cmux_bin, the shell
+/// integrations). A CLI run from a copy outside its app keeps its app this way: while macOS's
+/// policy daemon stalls on the bundle path, every exec of the bundled CLI waits in the kernel and
+/// a copy of the same signed CLI elsewhere still launches. The variable only names which app; it
+/// grants nothing the caller could not do by running that app's CLI.
+fn exe_app(exe: Option<&Path>, bundled_cli: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    exe.and_then(crate::app_identity::containing_app_bundle).or_else(|| {
+        let cli = Path::new(bundled_cli.filter(|cli| !cli.is_empty())?);
+        crate::app_identity::containing_app_bundle(cli)
+    })
 }
 
 /// CMUXCommit of the app's Info.plist (a nightly stamps it short).
