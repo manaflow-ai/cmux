@@ -389,7 +389,9 @@ impl Hub {
         }
         // Startup may have been cancelled before adoption reached these hosts. Keep their
         // state and router on an ordinary restart, even when no child link exists yet.
-        let live = tokio::task::spawn_blocking(Self::read_live_host_sessions).await.ok().flatten();
+        // The same read names every host the next daemon is handed (`hand_over_hosts`).
+        let read = tokio::task::spawn_blocking(Self::read_hosts_for_handoff).await.ok().flatten();
+        let (live, all) = read.map_or((None, None), |(live, all)| (Some(live), Some(all)));
         let mut children = Vec::new();
         let mut hosted = Vec::new();
         // Sessions whose agent host must end without its link: no child
@@ -472,6 +474,7 @@ impl Hub {
         for s in &sessions {
             let _ = self.store_deferred(s);
         }
+        let _ = tokio::task::spawn_blocking(move || Self::hand_over_hosts(all)).await;
         hosted.len() + unreached
     }
 

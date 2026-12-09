@@ -9,6 +9,21 @@ pub(super) struct StoreLoad {
     /// Which chats' agent hosts may run: the start's read, then read again as hosts start and
     /// end (`host_view.rs`). What a row's residency reads.
     pub hosts: Arc<host_view::HostView>,
+    /// The agent hosts the previous daemon handed over, read once by the start
+    /// (`Hub::start_host_records`).
+    pub handed_hosts: std::sync::Mutex<HandedHosts>,
+}
+
+/// What the start knows of the agent hosts the previous daemon left running.
+#[derive(Debug, Default)]
+pub(super) enum HandedHosts {
+    /// The table is not read yet.
+    #[default]
+    Unread,
+    /// The sessions it listed, still matching `hosts/` when it was read.
+    Listed(Vec<String>),
+    /// No table, a stale one, or adoption has read the hosts: `hosts/` is listed.
+    List,
 }
 
 impl StoreLoad {
@@ -16,6 +31,7 @@ impl StoreLoad {
         Self {
             ready: tokio::sync::watch::channel(!loading).0,
             total: Default::default(),
+            handed_hosts: Default::default(),
             hosts: Default::default(),
         }
     }
@@ -42,7 +58,8 @@ impl Hub {
         };
         tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: store listed");
         // The small index the chat logs load by (`log_load.rs`): agent hosts still running.
-        let read = Self::read_live_host_sessions();
+        // The previous daemon's table names them when it left one (`agent_host/handoff_table.rs`).
+        let read = self.start_live_host_sessions();
         // Records that can not be read may hide a host whose lines adoption holds again: an off
         // push waits for adoption then too (`full_access_turned_off`).
         let unknown = read.is_none();
