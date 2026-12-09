@@ -1,7 +1,7 @@
 // The Harnesses page's rows (cx-uj5g8): every harness the model catalog names and every one acpmux
 // found on this Mac, each with its state here. The installed ones first, then the rest, each in
 // the catalog's order: a sign-in check that answers later changes a row's state, never its place.
-import { type HarnessHealth, needsLogin } from "../harnessHealthNoticeModel";
+import { type HarnessHealth, type HarnessVerdict, needsLogin } from "../harnessHealthNoticeModel";
 import type { AcpmuxSnapshot } from "../model";
 import type { PickerCatalog } from "../modelCatalogData";
 import { withNetworkRetry } from "./installRetry";
@@ -101,6 +101,13 @@ function chiefRow(chief: HarnessRow, agent: HarnessRow): HarnessRow {
   };
 }
 
+/// A row's state from acpmux's one verdict (harness_health/verdict.rs), as the picker and Settings read it.
+function verdictStatus(verdict: HarnessVerdict, unavailable: string | undefined): HarnessStatus {
+  if (verdict === "missing") return "notInstalled";
+  if (verdict === "installed-signed-out") return "signIn";
+  return unavailable ? "unavailable" : "ready";
+}
+
 export function harnessRows(
   catalog: PickerCatalog,
   acpmux: AcpmuxSnapshot["catalog"],
@@ -118,7 +125,10 @@ export function harnessRows(
       // is the unqualified fallback while health has not answered.
       const login =
         checked?.login?.trim() || acpmux.find((candidate) => candidate.id === harness)?.auth?.login || undefined;
-      const status: HarnessStatus = !entry.installed
+      const verdict = checked?.verdict;
+      const status: HarnessStatus = verdict
+        ? verdictStatus(verdict, entry.unavailable)
+        : !entry.installed
         ? checking
           ? "checking"
           : "notInstalled"

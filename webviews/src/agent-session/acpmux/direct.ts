@@ -468,6 +468,7 @@ export {
   appendThought,
 } from "./direct/toolItems";
 import { unknownParamRefused, withoutParam } from "./relaySkew";
+import { askNextPick, type RouteOffer, type RuleChange, type RuleOutcome, type RulePick } from "./pickRule";
 export { permissionFromMessage, permissionDiffs, permissionPlan } from "./direct/permissions";
 export {
   queuedMessage,
@@ -16118,6 +16119,11 @@ export class AcpmuxDirectClient {
       cwd,
       release: true,
     }).catch(() => undefined);
+  }
+  /// acpmux's picker rule (`_acpmux/pick/next`, pick_rule.rs): the next pick for one change over
+  /// `offers`. Undefined when acpmux predates it or could not be asked.
+  nextPick(current: RulePick, change: RuleChange, offers: readonly RouteOffer[]): Promise<RuleOutcome | undefined> {
+    return askNextPick((method, params) => this.request(method, params as Record<string, unknown>), current, change, offers);
   }
   /// The permission mode acpmux would start a new chat on `harness` in `cwd` with (cx-wx93i);
   /// undefined when it sets none, does not know, or predates the method.
