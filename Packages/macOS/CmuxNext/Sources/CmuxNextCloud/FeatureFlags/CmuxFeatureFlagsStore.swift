@@ -162,7 +162,7 @@ public final class CmuxFeatureFlagsStore {
         let payload = CmuxFeatureFlagsWire.EvalPayload(
             distinctId: installID,
             installId: installID,
-            crashInstallId: crashInstallID,
+            crashInstallId: telemetryAllowed() ? crashInstallID : nil,
             commit: commit,
             channel: channel,
             platform: "macos",

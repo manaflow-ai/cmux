@@ -31,10 +31,15 @@ public nonisolated struct CrashEventLabels: Sendable, Equatable {
         tags["channel"] = policy.channel?.rawValue ?? "unknown"
         if let tag = policy.devTag { tags["dev_tag"] = tag }
         if !featureFlags.isEmpty {
-            if !featureFlags.env.isEmpty { tags["feature_flags_env"] = featureFlags.env }
+            if !featureFlags.env.isEmpty, tags["feature_flags_env"] == nil {
+                tags["feature_flags_env"] = featureFlags.env
+            }
+            // Preserve crash-time flags already persisted on Sentry's Scope by KSCrash from a prior launch.
             var context = event.context ?? [:]
-            context["flags"] = ["values": featureFlags.sentryContextValues]
-            event.context = context
+            if context["flags"] == nil {
+                context["flags"] = ["values": featureFlags.sentryContextValues]
+                event.context = context
+            }
         }
         event.tags = tags
         let parts = event.fingerprint ?? ["{{ default }}"]

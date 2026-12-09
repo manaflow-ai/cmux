@@ -3,11 +3,12 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { importJWK, SignJWT, type JWK } from "jose"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import worker from "../src/index.ts"
+import { userIdFor } from "../src/domains/user.ts"
 import { MemoryFeatureFlagsStore, setFeatureFlagsStoreForTest } from "../src/feature-flags/store.ts"
 
 const ADMIN = "flags-admin-test-token-0123456789"
 const runEnv = (extra: Record<string, string> = {}) =>
-  ({ ...env, ENVIRONMENT: "development", FEATURE_FLAGS_ADMIN_TOKEN: ADMIN, ...extra }) as any
+  ({ ...env, FEATURE_FLAGS_ADMIN_TOKEN: ADMIN, ...extra }) as any
 
 const signStackToken = async (sub: string) => {
   const e = env as unknown as { STACK_PROJECT_ID: string; STACK_TEST_PRIVATE_JWK: string }
@@ -376,6 +377,8 @@ describe("cmux-next feature flags", () => {
     expect(logs.some((l) => l.msg === "feature_flags.admin.mutation" && l.op === "rollout" && l.flag_key === "onboarding-pricing-wall-release" && l.rollout_pct === 100)).toBe(true)
 
     // 2. Authenticated evaluate logs active_flags, crash_install_id, commit
+    const e = env as unknown as { STACK_PROJECT_ID: string }
+    const expectedUserId = userIdFor(e.STACK_PROJECT_ID, "user_corr_1")
     const bearer = await signStackToken("user_corr_1")
     const evalRes = await call("POST", "/v1/flags/evaluate", {
       auth: bearer,
@@ -398,7 +401,7 @@ describe("cmux-next feature flags", () => {
       (l.active_flags as Array<string>).includes("onboarding-pricing-wall-release")
     )).toBe(true)
 
-    // 3. Authenticated /v1/flags/events stitches user_id + $anon_distinct_id + $feature/* + $active_feature_flags, strips unknown props
+    // 3. Authenticated /v1/flags/events emits $identify + event with verified user_id, $feature/*, $active_feature_flags, and strips unknown props
     const postedBatches: Array<any> = []
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       postedBatches.push({ url: String(input), body: JSON.parse(String(init?.body ?? "{}")) })
@@ -409,6 +412,20 @@ describe("cmux-next feature flags", () => {
       body: { distinctId: "inst_corr_1", events: [{ event: "arbitrary_pii_event", properties: {} }] }
     })
     expect(badEvent.status).toBe(400)
+
+    const badExposure = await call("POST", "/v1/flags/exposures", {
+      body: { distinctId: "inst_corr_1", exposures: [{ key: "onboarding-pricing-wall-release", value: { pii: "secret" } }] }
+    })
+    expect(badExposure.status).toBe(400)
+
+    // Unauthenticated callers cannot spoof a victim's `user_*` distinct_id in PostHog
+    const spoofRes = await call("POST", "/v1/flags/events", {
+      e: runEnv({ POSTHOG_HOST: "https://posthog.test", POSTHOG_PROJECT_KEY: "phc_test_key" }),
+      body: { distinctId: expectedUserId, events: [{ event: "onboarding_started", properties: { stage: "splash" } }] }
+    })
+    expect(spoofRes.status).toBe(202)
+    expect(postedBatches[0].body.batch[0].distinct_id).toBe(`anon_${expectedUserId}`)
+    postedBatches.length = 0
 
     const evRes = await call("POST", "/v1/flags/events", {
       auth: bearer,
@@ -442,12 +459,20 @@ describe("cmux-next feature flags", () => {
     expect(evRes.status).toBe(202)
     expect(evRes.json()).toEqual({ accepted: 1 })
     expect(postedBatches).toHaveLength(1)
+    expect(postedBatches[0].body.batch).toHaveLength(2)
     expect(postedBatches[0].body.batch[0]).toMatchObject({
-      event: "onboarding_cta_clicked",
-      distinct_id: "user_corr_1",
+      event: "$identify",
+      distinct_id: expectedUserId,
       properties: {
         $anon_distinct_id: "inst_corr_1",
-        user_id: "user_corr_1",
+        $geoip_disable: true
+      }
+    })
+    expect(postedBatches[0].body.batch[1]).toMatchObject({
+      event: "onboarding_cta_clicked",
+      distinct_id: expectedUserId,
+      properties: {
+        user_id: expectedUserId,
         authenticated: true,
         install_id: "inst_corr_1",
         crash_install_id: "11111111-2222-3333-4444-555555555555",
@@ -462,7 +487,7 @@ describe("cmux-next feature flags", () => {
         $geoip_disable: true
       }
     })
-    expect(postedBatches[0].body.batch[0].properties.secret_user_text).toBeUndefined()
+    expect(postedBatches[0].body.batch[1].properties.secret_user_text).toBeUndefined()
     expect(logs.some((l) => l.msg === "feature_flags.event" && l.crash_install_id === "11111111-2222-3333-4444-555555555555")).toBe(true)
 
     // 4. PostHog non-2xx emits warning log for Axiom alerting

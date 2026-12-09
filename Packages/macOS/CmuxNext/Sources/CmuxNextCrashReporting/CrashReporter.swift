@@ -57,14 +57,16 @@ public final class CrashReporter: Sendable {
     /// The evaluated feature flags attached to every Sentry event (`contexts.flags.values`).
     public var featureFlags: CrashFeatureFlags { featureFlagsState.withLock { $0 } }
 
-    /// Updates the feature flags attached to every subsequent Sentry event and records a
-    /// `feature_flag` breadcrumb for every flag that loaded or changed value/revision.
+    /// Updates the feature flags attached to every subsequent Sentry event, persists them on
+    /// Sentry's active Scope so KSCrash retains exact crash-time flags across relaunches, and
+    /// records a `feature_flag` breadcrumb for every flag that loaded or changed value/revision.
     public func setFeatureFlags(_ flags: CrashFeatureFlags) {
         let changed = featureFlagsState.withLock { state -> [CrashFeatureFlag] in
             let diff = flags.changedFlags(from: state)
             state = flags
             return diff
         }
+        applyFeatureFlagsToScope(flags)
         for flag in changed {
             var data = [
                 "flag": flag.key,
@@ -74,6 +76,18 @@ public final class CrashReporter: Sendable {
             ]
             if !flags.env.isEmpty { data["env"] = flags.env }
             addBreadcrumb(category: "feature_flag", message: "\(flag.key)=\(flag.boolValue)", data: data)
+        }
+    }
+
+    private func applyFeatureFlagsToScope(_ flags: CrashFeatureFlags) {
+        guard isStarted else { return }
+        SentrySDK.configureScope { scope in
+            if !flags.isEmpty {
+                scope.setContext(value: ["values": flags.sentryContextValues], key: "flags")
+                if !flags.env.isEmpty { scope.setTag(value: flags.env, key: "feature_flags_env") }
+            } else {
+                scope.removeContext(key: "flags")
+            }
         }
     }
 
@@ -148,6 +162,8 @@ public final class CrashReporter: Sendable {
         appOwned.restore()
         let handlers = SignalActions(capturing: Self.fatalSignals)
         sentryHandlers.withLock { $0 = handlers }
+        let currentFlags = featureFlags
+        if !currentFlags.isEmpty { applyFeatureFlagsToScope(currentFlags) }
         return true
     }
 

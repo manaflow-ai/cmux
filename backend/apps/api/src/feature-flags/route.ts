@@ -8,7 +8,12 @@ import {
   forwardExposuresToPostHog,
   MAX_EXPOSURE_BODY_BYTES,
   parseExposureBatch,
-  parseProductEventBatch
+  parseProductEventBatch,
+  safeAppVersion,
+  safeChannel,
+  safeCommit,
+  safeId,
+  safePlatform
 } from "./exposures.ts"
 import { readCompiledSnapshot, storeFromEnv } from "./store.ts"
 import { activeFlagKeysFromMap, logEvaluate } from "./telemetry.ts"
@@ -179,19 +184,17 @@ const handleEvaluate = async (env: Env, request: Request): Promise<Response> => 
     "cache-control": request.method === "POST" || hasBearer ? "private, no-store" : "private, max-age=5"
   }
   const notModified = request.method === "GET" && !hasBearer && matchesEtag(request.headers.get("if-none-match"), result.etag)
-  const rawCommit = optString(rawBody.commit, 40)
-  const safeCommit = rawCommit && /^[a-fA-F0-9]{7,40}$/.test(rawCommit) ? rawCommit.slice(0, 12).toLowerCase() : undefined
   logEvaluate({
     env: flagEnv,
     ms: Date.now() - startedAt,
     flagCount: Object.keys(result.flags).length,
     activeFlags: activeFlagKeysFromMap(result.featureFlags),
-    channel: evalCtx.channel,
-    platform: evalCtx.platform,
-    appVersion: evalCtx.appVersion,
-    commit: safeCommit,
-    installId: evalCtx.installId,
-    crashInstallId: optString(rawBody.crashInstallId, 128),
+    channel: safeChannel(evalCtx.channel),
+    platform: safePlatform(evalCtx.platform),
+    appVersion: safeAppVersion(evalCtx.appVersion),
+    commit: safeCommit(rawBody.commit),
+    installId: safeId(evalCtx.installId, 128),
+    crashInstallId: safeId(rawBody.crashInstallId, 128),
     authenticated: Boolean(principal?.user),
     notModified
   })

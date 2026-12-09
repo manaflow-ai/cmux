@@ -28,7 +28,8 @@ public nonisolated struct CrashFeatureFlags: Sendable, Equatable {
 
     public init(env: String, flags: [CrashFeatureFlag]) {
         self.env = env
-        self.flags = Array(flags.sorted { $0.key < $1.key }.prefix(Self.maxContextFlags))
+        let deduped = Dictionary(flags.map { ($0.key, $0) }, uniquingKeysWith: { _, latest in latest })
+        self.flags = Array(deduped.values.sorted { $0.key < $1.key }.prefix(Self.maxContextFlags))
     }
 
     public var isEmpty: Bool { flags.isEmpty }
@@ -40,7 +41,7 @@ public nonisolated struct CrashFeatureFlags: Sendable, Equatable {
 
     /// Flags newly added or changed in value/revision compared to `previous`, for Sentry breadcrumbs.
     public func changedFlags(from previous: CrashFeatureFlags) -> [CrashFeatureFlag] {
-        let prior = Dictionary(uniqueKeysWithValues: previous.flags.map { ($0.key, $0) })
+        let prior = Dictionary(previous.flags.map { ($0.key, $0) }, uniquingKeysWith: { _, latest in latest })
         return flags.filter { flag in
             guard let old = prior[flag.key] else { return true }
             return old.boolValue != flag.boolValue || old.revision != flag.revision

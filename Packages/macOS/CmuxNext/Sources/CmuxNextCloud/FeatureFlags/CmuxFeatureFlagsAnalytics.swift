@@ -58,6 +58,11 @@ public extension CmuxFeatureFlagsStore {
         return merged
     }
 
+    /// Environment label only when a remote or cached snapshot has actually been loaded.
+    var effectiveEnvironment: String {
+        (hasLoadedRemote || !snapshot.evaluatedAt.isEmpty) ? snapshot.env : ""
+    }
+
     /// Current effective boolean flags with revision and reason metadata, for Sentry correlation.
     func effectiveBooleanFlags() -> [(key: String, boolValue: Bool, revision: Int, reason: String)] {
         var byKey: [String: (boolValue: Bool, revision: Int, reason: String)] = [:]
@@ -69,6 +74,8 @@ public extension CmuxFeatureFlagsStore {
         for (key, val) in localOverrides {
             if let b = val.boolValue {
                 byKey[key] = (b, 0, "local_override")
+            } else {
+                byKey.removeValue(forKey: key)
             }
         }
         return byKey.keys.sorted().compactMap { key in

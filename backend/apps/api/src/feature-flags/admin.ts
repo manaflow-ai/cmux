@@ -2,7 +2,8 @@ import type { Env } from "../env.ts"
 import { readRawBody } from "../ingress/verify.ts"
 import { evaluateAll } from "./evaluate.ts"
 import { invalidateFlagSnapshotCache, readCompiledSnapshot, type ActorMeta, type FeatureFlagsStore } from "./store.ts"
-import { logAdminMutation } from "./telemetry.ts"
+import { logAdminMutation, type AdminMutationOp } from "./telemetry.ts"
+import type { FeatureFlagConfigRecord } from "./types.ts"
 import {
   envFromWorker,
   isAsciiString,
@@ -37,11 +38,8 @@ import {
 
 const MAX_ADMIN_BODY_BYTES = 256 * 1024
 
-const json = (status: number, body: unknown) =>
-  Response.json(body, { status, headers: { "cache-control": "no-store" } })
-
-const fail = (status: number, code: string, message: string) =>
-  json(status, { error: { code, message } })
+const json = (status: number, body: unknown) => Response.json(body, { status, headers: { "cache-control": "no-store" } })
+const fail = (status: number, code: string, message: string) => json(status, { error: { code, message } })
 
 type JsonReadResult =
   | { readonly ok: true; readonly body: Record<string, unknown> }
@@ -61,13 +59,10 @@ const readJson = async (request: Request): Promise<JsonReadResult> => {
   }
 }
 
-const safeDecode = (s: string): string | null => {
-  try {
-    return decodeURIComponent(s)
-  } catch {
-    return null
-  }
-}
+const logConfigOp = (op: AdminMutationOp, env: FlagEnv, flagKey: string, config: FeatureFlagConfigRecord, meta: ActorMeta, fromEnv?: FlagEnv) =>
+  logAdminMutation({ op, env, fromEnv, flagKey, revision: config.revision, enabled: config.enabled, rolloutPct: config.fallthrough.rollout?.percentage, actor: meta.actor, actorKind: meta.actorKind, reason: meta.reason })
+
+const safeDecode = (s: string): string | null => { try { return decodeURIComponent(s) } catch { return null } }
 
 const headerActor = (request: Request, body?: Record<string, unknown>): string => {
   const raw = typeof body?.actor === "string" && body.actor.trim()
@@ -263,18 +258,7 @@ export const handleAdminFlags = async (
     const config = await store.promoteConfig(body.key, body.fromEnv, body.toEnv, meta)
     if (!config) return fail(404, "flag.not_found", "source flag config not found")
     invalidateFlagSnapshotCache(body.toEnv)
-    logAdminMutation({
-      op: "promote",
-      env: body.toEnv,
-      fromEnv: body.fromEnv,
-      flagKey: body.key,
-      revision: config.revision,
-      enabled: config.enabled,
-      rolloutPct: config.fallthrough.rollout?.percentage,
-      actor: meta.actor,
-      actorKind: meta.actorKind,
-      reason: meta.reason
-    })
+    logConfigOp("promote", body.toEnv, body.key, config, meta, body.fromEnv)
     return json(200, { config })
   }
 
@@ -364,17 +348,7 @@ export const handleAdminFlags = async (
     }, meta)
     if (!config) return fail(404, "flag.not_found", "flag not found")
     invalidateFlagSnapshotCache(targetEnv)
-    logAdminMutation({
-      op: "config",
-      env: targetEnv,
-      flagKey,
-      revision: config.revision,
-      enabled: config.enabled,
-      rolloutPct: config.fallthrough.rollout?.percentage,
-      actor: meta.actor,
-      actorKind: meta.actorKind,
-      reason: meta.reason
-    })
+    logConfigOp("config", targetEnv, flagKey, config, meta)
     return json(200, { config })
   }
 
@@ -418,19 +392,7 @@ export const handleAdminFlags = async (
       schedule: cur?.schedule ?? null
     }, meta)
     invalidateFlagSnapshotCache(targetEnv)
-    if (config) {
-      logAdminMutation({
-        op: "rollout",
-        env: targetEnv,
-        flagKey,
-        revision: config.revision,
-        enabled: config.enabled,
-        rolloutPct: config.fallthrough.rollout?.percentage,
-        actor: meta.actor,
-        actorKind: meta.actorKind,
-        reason: meta.reason
-      })
-    }
+    if (config) logConfigOp("rollout", targetEnv, flagKey, config, meta)
     return json(200, { config })
   }
 
@@ -505,17 +467,7 @@ export const handleAdminFlags = async (
     const config = await store.rollbackConfig(flagKey, targetEnv, revision, meta)
     if (!config) return fail(404, "revision.not_found", `revision ${revision} not found`)
     invalidateFlagSnapshotCache(targetEnv)
-    logAdminMutation({
-      op: "rollback",
-      env: targetEnv,
-      flagKey,
-      revision: config.revision,
-      enabled: config.enabled,
-      rolloutPct: config.fallthrough.rollout?.percentage,
-      actor: meta.actor,
-      actorKind: meta.actorKind,
-      reason: meta.reason
-    })
+    logConfigOp("rollback", targetEnv, flagKey, config, meta)
     return json(200, { config })
   }
 
