@@ -79,7 +79,8 @@ def path_packages() -> list[Path]:
 
 
 def available_modules() -> set[str]:
-    names = set(LINUX_TOOLCHAIN) | EXTERNAL_PRODUCTS | linux_modules()
+    # The kit's own targets, and any (a system library) its Linux block declares.
+    names = set(LINUX_TOOLCHAIN) | EXTERNAL_PRODUCTS | linux_modules() | set(TARGET_NAME.findall(linux_block()))
     for pkg in path_packages():
         names |= set(TARGET_NAME.findall((pkg / "Package.swift").read_text(encoding="utf-8")))
     return names
