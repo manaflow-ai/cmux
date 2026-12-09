@@ -94,6 +94,9 @@ BREAKDOWN_PREFIX = "memory.app_agents.breakdown."
 GPU_ROW = "memory.app_agents.idle_gpu_device_pct"
 DISK_ROW = "memory.app_agents.idle_disk_write_mb_per_h"
 IDLE_COVERAGE_ROW = BREAKDOWN_PREFIX + "idle_gpu_disk_settled_windows"
+# The scored windows' shortest length in seconds: NOW (cmuxterm-hq now_benches) scores a capture only with this row at
+# GOAL_WINDOW_S or more, so a capture from a cron that ran short windows reads "too short to score", not a value.
+IDLE_WINDOW_ROW = BREAKDOWN_PREFIX + "idle_gpu_disk_window_s"
 IDLE_GOAL_WORKSPACES = 11  # the launch workspace plus ten agent chats
 IDLE_GOAL_LABELS = {"settled-launch": 1, f"settled-{IDLE_GOAL_WORKSPACES}": IDLE_GOAL_WORKSPACES}
 GPU_FLOOR_PCT = 1.0  # ioreg's Device Utilization % is a whole number: one step of it is noise, not a regression
@@ -247,6 +250,9 @@ def idle_rows(report: dict, *, score: bool = True) -> list[dict]:
             rows.append({"name": name, "p50": worst[index], "p95": worst[index], "unit": unit, "floor": floor,
                          "window": worst[0]})
         rows.append({"name": IDLE_COVERAGE_ROW, "p50": len(scored), "p95": len(scored), "unit": "windows"})
+        shortest = min(s["measure_s"] for s in idle_windows(report, "settled") if s.get("label") in IDLE_GOAL_LABELS
+                       and s.get("workspaces") == IDLE_GOAL_LABELS[s["label"]])
+        rows.append({"name": IDLE_WINDOW_ROW, "p50": shortest, "p95": shortest, "unit": "s"})
     return rows
 KIND_FLOOR_MB = 1.0  # kinds under this at every sample fold into "other": a row each would only be noise
 
