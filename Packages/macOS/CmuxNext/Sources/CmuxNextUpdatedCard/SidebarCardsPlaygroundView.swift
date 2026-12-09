@@ -3,39 +3,15 @@ public import CmuxNextDesign
 public import CmuxNextSidebar
 public import CmuxNextUpdater
 
-/// Callbacks that trigger real sidebar card states in the active window's live sidebar.
-@MainActor
-public struct SidebarCardLiveActions {
-    public var showUpdated: () -> Void
-    public var showStaged: () -> Void
-    public var showAvailable: () -> Void
-    public var showNewest: () -> Void
-    public var showTip: () -> Void
-    public var showStar: () -> Void
-    public var clearAll: () -> Void
-
-    public init(showUpdated: @escaping () -> Void, showStaged: @escaping () -> Void,
-                showAvailable: @escaping () -> Void, showNewest: @escaping () -> Void,
-                showTip: @escaping () -> Void, showStar: @escaping () -> Void,
-                clearAll: @escaping () -> Void) {
-        self.showUpdated = showUpdated
-        self.showStaged = showStaged
-        self.showAvailable = showAvailable
-        self.showNewest = showNewest
-        self.showTip = showTip
-        self.showStar = showStar
-        self.clearAll = clearAll
-    }
-}
-
 /// Interactive Light & Dark playground displaying every native Swift sidebar card, hover popover,
 /// chat history block, and workspace group editor state inside a REAL cmux Swift `SidebarView`
 /// populated with sample workspaces, groups, pinned rows, unread/working states, and footer spaces.
 @MainActor
 public final class SidebarCardsPlaygroundView: NSView {
     private static let sidebarWidth: CGFloat = 268
-    private static let sidebarHeight: CGFloat = 468
+    private static let sidebarHeight: CGFloat = 520
     private static let popoverGap: CGFloat = 10
+    private static let listWidth: CGFloat = 296
 
     private let themes: SidebarStatesPlaygroundThemes
     private let liveActions: SidebarCardLiveActions?
@@ -44,8 +20,14 @@ public final class SidebarCardsPlaygroundView: NSView {
     private let categoryPicker = NSSegmentedControl(labels: SidebarCardsPlaygroundCategory.allCases.map(\.label), trackingMode: .selectOne, target: nil, action: nil)
     private let topBar = NSStackView()
     private let liveBar = NSStackView()
+    private let listScroll = OverlayScrollView()
+    private let listDocument = FlippedCanvasView()
+    private let divider = NSView()
     private let scroll = OverlayScrollView()
     private let document = FlippedCanvasView()
+    private var visibleSpecimens: [SidebarCardsPlaygroundSpecimen] = []
+    private var selectedIndex = 0
+    private var rowButtons: [SidebarCardsPlaygroundRowButton] = []
     private var retainedScopes: [ThemeScope] = []
     private var retainedSurfaces: [StaticSidebarUpdateSurfaces] = []
 
@@ -137,9 +119,9 @@ public final class SidebarCardsPlaygroundView: NSView {
         liveBar.spacing = Metrics.space2
         liveBar.translatesAutoresizingMaskIntoConstraints = false
         if liveActions != nil {
-            let label = ThemedLabel(font: Typography.caption)
-            label.stringValue = "Try in Live Sidebar:"
-            label.ink = .secondary
+            let label = ChromeLabel(labelWithString: "Try in Live Sidebar:")
+            label.font = Typography.caption
+            label.textColor = .secondaryLabelColor
             liveBar.addArrangedSubview(label)
             let specs: [(String, Selector)] = [
                 ("Updated", #selector(triggerUpdated)),
@@ -159,6 +141,18 @@ public final class SidebarCardsPlaygroundView: NSView {
             addSubview(liveBar)
         }
 
+        listScroll.documentView = listDocument
+        listScroll.hasVerticalScroller = true
+        listScroll.drawsBackground = false
+        listScroll.translatesAutoresizingMaskIntoConstraints = false
+        SystemScrollers.followThin(listScroll)
+        addSubview(listScroll)
+
+        divider.wantsLayer = true
+        divider.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(divider)
+
         scroll.documentView = document
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
@@ -167,10 +161,20 @@ public final class SidebarCardsPlaygroundView: NSView {
         SystemScrollers.followThin(scroll)
         addSubview(scroll)
 
+        let bodyTop = liveActions != nil ? liveBar.bottomAnchor : topBar.bottomAnchor
         var constraints = [
             topBar.topAnchor.constraint(equalTo: topAnchor, constant: Metrics.space3),
             topBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.space5),
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            listScroll.topAnchor.constraint(equalTo: bodyTop, constant: Metrics.space3),
+            listScroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            listScroll.widthAnchor.constraint(equalToConstant: Self.listWidth),
+            listScroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            divider.topAnchor.constraint(equalTo: bodyTop, constant: Metrics.space3),
+            divider.leadingAnchor.constraint(equalTo: listScroll.trailingAnchor),
+            divider.widthAnchor.constraint(equalToConstant: 1),
+            divider.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.topAnchor.constraint(equalTo: bodyTop, constant: Metrics.space3),
+            scroll.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
         ]
@@ -178,10 +182,7 @@ public final class SidebarCardsPlaygroundView: NSView {
             constraints += [
                 liveBar.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: Metrics.space2),
                 liveBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.space5),
-                scroll.topAnchor.constraint(equalTo: liveBar.bottomAnchor, constant: Metrics.space3),
             ]
-        } else {
-            constraints.append(scroll.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: Metrics.space3))
         }
         NSLayoutConstraint.activate(constraints)
     }
@@ -194,7 +195,19 @@ public final class SidebarCardsPlaygroundView: NSView {
         if index >= 0, index < densities.count {
             DesignSettings.shared.sidebarSections.density = densities[index]
         }
-        rebuildCanvas()
+        rebuildStage()
+    }
+
+    @objc private func selectSpecimen(_ sender: SidebarCardsPlaygroundRowButton) {
+        guard sender.index != selectedIndex, sender.index >= 0, sender.index < visibleSpecimens.count else { return }
+        selectedIndex = sender.index
+        for row in rowButtons { row.isChosen = (row.index == selectedIndex) }
+        rebuildStage()
+    }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        divider.layer?.backgroundColor = NSColor.separatorColor.cgColor
     }
 
     @objc private func triggerUpdated() { liveActions?.showUpdated() }
@@ -218,41 +231,70 @@ public final class SidebarCardsPlaygroundView: NSView {
     }
 
     private func rebuildCanvas() {
+        let previousTitle = (selectedIndex >= 0 && selectedIndex < visibleSpecimens.count)
+            ? visibleSpecimens[selectedIndex].title : nil
+        let category = selectedCategory()
+        visibleSpecimens = SidebarCardsPlaygroundSpecimen.all().filter { category == .all || $0.category == category }
+        if let previousTitle, let kept = visibleSpecimens.firstIndex(where: { $0.title == previousTitle }) {
+            selectedIndex = kept
+        } else {
+            selectedIndex = 0
+        }
+        rebuildList()
+        rebuildStage()
+    }
+
+    private func rebuildList() {
+        listDocument.subviews.forEach { $0.removeFromSuperview() }
+        rowButtons = []
+        let padX: CGFloat = 10
+        let rowW = Self.listWidth - 2 * padX
+        var y: CGFloat = 10
+        for (idx, specimen) in visibleSpecimens.enumerated() {
+            let row = SidebarCardsPlaygroundRowButton(index: idx, title: specimen.title, category: specimen.category.label)
+            row.isChosen = (idx == selectedIndex)
+            row.target = self
+            row.action = #selector(selectSpecimen(_:))
+            row.frame = NSRect(x: padX, y: y, width: rowW, height: 42)
+            listDocument.addSubview(row)
+            rowButtons.append(row)
+            y += 46
+        }
+        listDocument.frame = NSRect(x: 0, y: 0, width: Self.listWidth, height: max(y + 10, bounds.height))
+    }
+
+    /// Mounts only the selected specimen's real `SidebarView` instances (at most 2: Light & Dark)
+    /// so AppKit's `NSISEngine` stays small and state switching is instantaneous.
+    private func rebuildStage() {
         document.subviews.forEach { $0.removeFromSuperview() }
         retainedScopes = []
         retainedSurfaces = []
+        guard selectedIndex >= 0, selectedIndex < visibleSpecimens.count else { return }
+        let specimen = visibleSpecimens[selectedIndex]
         let appearances = selectedAppearances()
-        let category = selectedCategory()
-        let specimens = SidebarCardsPlaygroundSpecimen.all().filter { category == .all || $0.category == category }
 
         let pad: CGFloat = 20
         let pairGap: CGFloat = 24
-        let rowGap: CGFloat = 26
         var y: CGFloat = pad
-        var maxX: CGFloat = 0
 
-        for specimen in specimens {
-            let heading = ChromeLabel(labelWithString: "\(specimen.title) · \(DesignSettings.shared.sidebarSections.density.rawValue.capitalized)")
-            heading.font = Typography.system(.default, size: 13, weight: .semibold)
-            heading.textColor = .labelColor
-            heading.frame = NSRect(x: pad, y: y, width: 880, height: 18)
-            document.addSubview(heading)
-            y += 24
+        let heading = ChromeLabel(labelWithString: "\(specimen.title) · \(DesignSettings.shared.sidebarSections.density.rawValue.capitalized)")
+        heading.font = Typography.system(.default, size: 13, weight: .semibold)
+        heading.textColor = .labelColor
+        heading.frame = NSRect(x: pad, y: y, width: 920, height: 18)
+        document.addSubview(heading)
+        y += 26
 
-            var x = pad
-            var rowH: CGFloat = 0
-            for appearance in appearances {
-                let stage = buildRealSidebarStage(specimen: specimen, appearance: appearance)
-                stage.frame.origin = NSPoint(x: x, y: y)
-                document.addSubview(stage)
-                x += stage.frame.width + pairGap
-                rowH = max(rowH, stage.frame.height)
-            }
-            maxX = max(maxX, x - pairGap + pad)
-            y += rowH + rowGap
+        var x = pad
+        var rowH: CGFloat = 0
+        for appearance in appearances {
+            let stage = buildRealSidebarStage(specimen: specimen, appearance: appearance)
+            stage.frame.origin = NSPoint(x: x, y: y)
+            document.addSubview(stage)
+            x += stage.frame.width + pairGap
+            rowH = max(rowH, stage.frame.height)
         }
-
-        document.frame = NSRect(x: 0, y: 0, width: max(maxX, bounds.width), height: y + pad)
+        let contentW = max(x - pairGap + pad, scroll.bounds.width)
+        document.frame = NSRect(x: 0, y: 0, width: contentW, height: max(y + rowH + pad, scroll.bounds.height))
     }
 
     /// Renders one real cmux Swift `SidebarView` in `appearance` (with optional anchored popover right
