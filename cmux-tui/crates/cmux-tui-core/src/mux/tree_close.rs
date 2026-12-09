@@ -535,6 +535,13 @@ impl Mux {
             let previous_active = state.active_pane();
             let key = state.workspaces[index].key.clone();
             registry.read_state(|db| crate::state::home_store::refuse_close_key(db, &key))?;
+            let surfaces = state.workspaces[index]
+                .screens
+                .iter()
+                .flat_map(|screen| screen_tabs(&state, screen))
+                .filter_map(|id| state.surfaces.get(&id).cloned())
+                .collect::<Vec<_>>();
+            self.ensure_live_chat_tabs_not_closed_by(&mutation.actor, &surfaces)?;
             let mut desired = self.registry_projection(&state);
             desired.remove(index);
             let desired_active_workspace = if state.active_workspace == index {

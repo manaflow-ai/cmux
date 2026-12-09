@@ -166,6 +166,7 @@ impl Mux {
 
     pub(super) fn undo_layout_with_confirmation_token_for_resource_effect(
         &self,
+        actor: &Actor,
         pane: PaneId,
         expected_revision: Option<u64>,
         confirm_close: bool,
@@ -383,6 +384,9 @@ impl Mux {
                     deltas.push(delta);
                 }
             }
+            let surfaces =
+                tabs.iter().filter_map(|id| state.surfaces.get(id).cloned()).collect::<Vec<_>>();
+            self.ensure_live_chat_tabs_not_closed_by(actor, &surfaces)?;
             let mut removed = Vec::new();
             for surface in tabs {
                 if let (Some(surface), _) = remove_surface(self, &mut state, surface) {

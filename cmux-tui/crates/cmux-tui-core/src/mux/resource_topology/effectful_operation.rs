@@ -85,11 +85,15 @@ impl Mux {
                         &mutation.id,
                         &operation_name,
                         fingerprint,
+                        &mutation.actor,
                     ) {
                         Ok(committed) => committed,
                         Err(error) => {
-                            // A refused home close is a typed, committed failure.
-                            let error = crate::state::home_store::resource_error(&error)
+                            // A refused close (home, pinned column, live chat tab) is a typed, committed failure.
+                            let error = error
+                                .downcast_ref::<ResourceError>()
+                                .cloned()
+                                .or_else(|| crate::state::home_store::resource_error(&error))
                                 .unwrap_or_else(|| {
                                     ResourceError::operation_failed(
                                         &operation_name,
@@ -125,10 +129,10 @@ impl Mux {
                 ) {
                     Ok(result) => result,
                     Err(error)
-                        if error
-                            .downcast_ref::<ResourceError>()
-                            .is_some_and(|error| error.code == "confirmation.required")
-                            || crate::state::home_store::resource_error(&error).is_some() =>
+                        if error.downcast_ref::<ResourceError>().is_some_and(|error| {
+                            error.code == "confirmation.required"
+                                || error.code == crate::request_origin::ORIGIN_FORBIDDEN
+                        }) || crate::state::home_store::resource_error(&error).is_some() =>
                     {
                         let error = crate::state::home_store::resource_error(&error)
                             .or_else(|| error.downcast_ref::<ResourceError>().cloned())

@@ -392,7 +392,10 @@ pub(super) fn normalize_words(words: &mut Vec<String>) {
             break;
         }
         let action = instance_action(&resource, &next);
-        if instance_actions(&resource).contains(&action) {
+        // Never implicitly target `current` for destructive closes: an empty
+        // shell variable (`cmux tab $T close`) must fail as bad usage instead
+        // of closing the caller's own tab, pane, screen, or workspace.
+        if action != "close" && instance_actions(&resource).contains(&action) {
             words[at + 1] = action.to_string();
             words.insert(at + 1, "current".into());
         }

@@ -114,6 +114,7 @@ impl Mux {
         close_sizing: Option<CloseSizingPolicy>,
     ) -> anyhow::Result<(Option<Vec<SurfaceId>>, ResourcePatchCommit)> {
         let group_id = group.to_string();
+        let actor = request.mutation.actor.clone();
         let mut removed_surfaces = Vec::new();
         let (closed, commit) =
             self.commit_tab_strip_change(request, None, |mux, state, edit| {
@@ -121,6 +122,11 @@ impl Mux {
                 if members.is_empty() {
                     return Err(crate::state::commit::state_not_found("tab_group", &group_id));
                 }
+                let surfaces = members
+                    .iter()
+                    .filter_map(|surface| state.surfaces.get(surface).cloned())
+                    .collect::<Vec<_>>();
+                mux.ensure_live_chat_tabs_not_closed_by(&actor, &surfaces)?;
                 let tabs = members
                     .iter()
                     .map(|s| tab_public_id(state, *s))

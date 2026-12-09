@@ -473,15 +473,20 @@ fn run_command(
     writer: &MessageWriter,
     cancellation: Option<&ConnectionCancellation>,
 ) -> anyhow::Result<Value> {
-    // Under `dx serve --hot-patch` every request runs the newest patched code.
-    #[cfg(feature = "hotpatch")]
-    return crate::hotpatch::call(
-        handle_command_with_cancellation,
-        (mux, client, cmd, writer, cancellation),
+    crate::state::conversation_tabs::with_human_bridge_close(
+        origin_gate::is_trusted_human_bridge(mux, client),
+        || {
+            // Under `dx serve --hot-patch` every request runs the newest patched code.
+            #[cfg(feature = "hotpatch")]
+            return crate::hotpatch::call(
+                handle_command_with_cancellation,
+                (mux, client, cmd, writer, cancellation),
+            )
+            .and_then(|result| result);
+            #[cfg(not(feature = "hotpatch"))]
+            handle_command_with_cancellation(mux, client, cmd, writer, cancellation)
+        },
     )
-    .and_then(|result| result);
-    #[cfg(not(feature = "hotpatch"))]
-    handle_command_with_cancellation(mux, client, cmd, writer, cancellation)
 }
 
 fn send_vt_state_command_response(

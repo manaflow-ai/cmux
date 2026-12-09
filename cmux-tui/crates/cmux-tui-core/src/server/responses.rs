@@ -143,6 +143,7 @@ pub(super) fn response_error_code(error: &anyhow::Error) -> Option<String> {
         .or_else(|| super::computer_use_command::error_code(error))
         .or_else(|| super::tab_restart::error_code(error))
         .or_else(|| super::conversation_tabs_wire::error_code(error))
+        .or_else(|| origin_forbidden_code(error))
         .or_else(|| surface_not_found_code(error))
 }
 
@@ -202,4 +203,13 @@ fn resource_refusal_code(error: &anyhow::Error, code: &str) -> Option<String> {
             || cause.to_string().starts_with(code)
     });
     refused.then(|| code.to_string())
+}
+
+fn origin_forbidden_code(error: &anyhow::Error) -> Option<String> {
+    let forbidden = error.chain().any(|cause| {
+        cause
+            .downcast_ref::<crate::resource::ResourceError>()
+            .is_some_and(|refusal| refusal.code == crate::request_origin::ORIGIN_FORBIDDEN)
+    });
+    forbidden.then(|| crate::request_origin::ORIGIN_FORBIDDEN.to_string())
 }

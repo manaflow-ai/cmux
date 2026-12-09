@@ -258,6 +258,7 @@ impl Mux {
                 &notifications,
                 true,
                 request.close_sizing,
+                &request.mutation.actor,
             )?,
             BatchCloseTarget::Screen(screen) => self.resource_close_plan_locked(
                 ResourceOperation::ScreenClose,
@@ -267,6 +268,7 @@ impl Mux {
                 &notifications,
                 true,
                 None,
+                &request.mutation.actor,
             )?,
             BatchCloseTarget::Workspace(_) => self.resource_close_plan_locked(
                 ResourceOperation::WorkspaceClose,
@@ -276,8 +278,10 @@ impl Mux {
                 &notifications,
                 true,
                 None,
+                &request.mutation.actor,
             )?,
         };
+        self.ensure_live_chat_tabs_not_closed_by(&request.mutation.actor, &plan.removed)?;
         let closed = plan.removed.iter().map(|surface| surface.id).collect::<Vec<_>>();
         let (ended_runtimes, ended_ids, ended) = if request.end_terminals {
             self.end_unplaced_terminals_locked(&mut plan, &registry)?

@@ -201,8 +201,13 @@ impl ConnectionOrigin {
     /// is `frontend`, any other local connection starts as the local `user`.
     /// The server refines that user to a terminal from kernel peer ancestry.
     pub(crate) fn actor(&self) -> crate::workspace_registry::Actor {
+        self.actor_for(self.derive())
+    }
+
+    /// Like [`Self::actor`], respecting a narrowed effective [`RequestOrigin`].
+    pub(crate) fn actor_for(&self, origin: RequestOrigin) -> crate::workspace_registry::Actor {
         use crate::workspace_registry::Actor;
-        match self.derive() {
+        match origin {
             RequestOrigin::User => {
                 let install_id =
                     self.install_id.clone().unwrap_or_else(|| "signed_app".to_string());

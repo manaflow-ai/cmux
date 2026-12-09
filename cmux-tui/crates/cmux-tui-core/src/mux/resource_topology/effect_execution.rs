@@ -332,12 +332,12 @@ impl Mux {
                 let revision = intent["layout_revision"]
                     .as_u64()
                     .context("stored undo intent omitted its layout revision")?;
-                let confirmation_token = fields.get("confirmation_token").and_then(Value::as_str);
                 match self.undo_layout_with_confirmation_token_for_resource_effect(
+                    actor,
                     pane,
                     Some(revision),
                     fields.get("confirm_close").and_then(Value::as_bool).unwrap_or(false),
-                    confirmation_token,
+                    fields.get("confirmation_token").and_then(Value::as_str),
                 )? {
                     LayoutUndoResult::Undone { .. } => {
                         let screen =

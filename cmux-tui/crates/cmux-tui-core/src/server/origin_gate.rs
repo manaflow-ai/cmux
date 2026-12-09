@@ -39,6 +39,7 @@ pub(super) fn handle_resource_line(
     // The launch credential leaves the envelope here; it is verified after
     // the clients lock is released and before any owner takes its locks.
     let credential = envelope.credential.take();
+    let narrowed = envelope.origin.is_some();
     let admitted = check(mux, client, &envelope)
         .and_then(|actor| {
             check_credential_owner(mux, client, operation, &actor, credential.is_some())?;
@@ -53,7 +54,10 @@ pub(super) fn handle_resource_line(
         .and_then(|actor| crate::resource_router::validate_resource_envelope(envelope, actor));
     crate::debug_spans::mark("origin.admitted");
     match admitted {
-        Ok(request) => handle_resource_connection_message(mux, client, request, writer),
+        Ok(request) => crate::state::conversation_tabs::with_human_bridge_close(
+            !narrowed && is_trusted_human_bridge(mux, client),
+            || handle_resource_connection_message(mux, client, request, writer),
+        ),
         Err(error) => {
             if operation == ResourceOperation::HistoryTrailRecord {
                 // The trail's failure log (cx-hnmbt.14): an origin refusal
@@ -83,15 +87,28 @@ fn check(mux: &Mux, client: u64, envelope: &RequestEnvelope) -> Result<Actor, Re
             }),
         ));
     };
-    record.origin.request_origin(
+    let effective = record.origin.request_origin(
         envelope.operation,
         &envelope.params,
         envelope.origin.as_ref(),
         now_ms,
     )?;
-    let (transport, local) = (record.transport, record.origin.actor());
+    let (transport, local) = (record.transport, record.origin.actor_for(effective));
     drop(state);
     Ok(peer_or_local(mux, client, transport, local))
+}
+
+/// Whether `client` is a human-UI bridge that connects over the local Unix
+/// socket without a macOS `client-hello` proof: bundled `cmux-mobile-host`
+/// (paired iPhone) or an owner `cmux-remote` `mux-control` carrier stream
+/// (Cloud VM / paired remote Mac).
+pub(super) fn is_trusted_human_bridge(mux: &Mux, client: u64) -> bool {
+    let state = mux.control_clients().state.lock().recover_poison();
+    state.clients.get(&client).is_some_and(|record| {
+        record.origin.role != HelloRole::PageRelay
+            && (record.origin.mobile_host
+                || record.native_vm_kind == Some(Some(cmux_link::token::VmKind::Owner)))
+    })
 }
 
 /// Classifies one accepted local peer while its kernel PID evidence is live.

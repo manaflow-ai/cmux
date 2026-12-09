@@ -1002,7 +1002,7 @@ pub(super) fn run(mux: &Arc<Mux>, request: Value) -> Value {
     let command: Command = serde_json::from_value(request).unwrap();
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound, control: None });
-    handle_command(mux, mux.local_test_client(0), command, &writer).unwrap()
+    handle_command(mux, mux.frontend_test_client(0), command, &writer).unwrap()
 }
 
 /// A workspace with one terminal; returns (terminal surface, its pane).

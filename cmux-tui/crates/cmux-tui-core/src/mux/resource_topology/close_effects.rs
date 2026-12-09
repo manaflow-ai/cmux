@@ -12,6 +12,7 @@ impl Mux {
         idempotency_key: &str,
         operation_name: &str,
         fingerprint: &Value,
+        actor: &Actor,
     ) -> anyhow::Result<CommittedResourceClose> {
         debug_assert!(is_resource_close_operation(operation));
         #[cfg(test)]
@@ -33,6 +34,7 @@ impl Mux {
             operation_name,
             fingerprint,
             close_sizing,
+            actor,
             move |state, _| self.effect_slots_in_state(state, &path),
         )
     }
@@ -55,6 +57,7 @@ impl Mux {
             operation_name,
             fingerprint,
             None,
+            &Actor::local_user(),
             move |state, _| {
                 anyhow::ensure!(state.surfaces.contains_key(&surface), "content disappeared");
                 let pane = state.pane_of(surface).context("content has no pane")?;
@@ -97,6 +100,7 @@ impl Mux {
             operation_name,
             fingerprint,
             None,
+            &Actor::Daemon,
             move |state, registry| {
                 if guard.requires_unplaced() {
                     // A terminal with no durable host has no keep mark to
@@ -234,6 +238,7 @@ impl Mux {
                 &notifications,
                 mutation.origin != terminal_reap::END_TERMINALS_MUTATION_ORIGIN,
                 None,
+                &mutation.actor,
             )?;
             (target, plan)
         } else {
@@ -536,6 +541,7 @@ impl Mux {
         operation_name: &str,
         fingerprint: &Value,
         close_sizing: Option<crate::CloseSizingPolicy>,
+        actor: &Actor,
         resolve_slots: impl FnOnce(&State, &WorkspaceRegistry) -> anyhow::Result<EffectSlots>,
     ) -> anyhow::Result<CommittedResourceClose> {
         let lifecycle = workspace.map(|workspace| self.workspace_lifecycle(workspace));
@@ -566,6 +572,7 @@ impl Mux {
             &notifications,
             true,
             close_sizing,
+            actor,
         )?;
         // A tab, pane or screen close that keeps its workspace changes that
         // workspace only: project it alone, as a create does, so the close's
@@ -686,6 +693,7 @@ impl Mux {
         notifications: &TreeDecorations,
         close_emptied_workspaces: bool,
         close_sizing: Option<crate::CloseSizingPolicy>,
+        actor: &Actor,
     ) -> anyhow::Result<ResourceClosePlan> {
         let selection_before = active_tree_selection(state);
         let mut projected = state.clone();
@@ -843,6 +851,7 @@ impl Mux {
                     removed.push(surface);
                 }
             }
+            self.ensure_live_chat_tabs_not_closed_by(actor, &removed)?;
             for surface in surface_ids {
                 let (_, changed) = remove_surface(self, &mut projected, surface);
                 anyhow::ensure!(

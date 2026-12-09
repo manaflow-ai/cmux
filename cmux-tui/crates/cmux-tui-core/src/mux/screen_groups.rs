@@ -844,11 +844,36 @@ impl Mux {
             workspace_screens.is_some_and(|count| count > members.len()),
             "bad request: closing the group would leave its workspace without a screen; close the workspace instead"
         );
+        let surfaces = self.with_state(|state| {
+            members
+                .iter()
+                .filter_map(|screen| {
+                    let (wi, si) = locate_screen(state, *screen)?;
+                    Some(screen_tabs(state, &state.workspaces[wi].screens[si]))
+                })
+                .flatten()
+                .filter_map(|id| state.surfaces.get(&id).cloned())
+                .collect::<Vec<_>>()
+        });
+        self.ensure_live_chat_tabs_not_closed_by(actor, &surfaces)?;
         let mut closed = Vec::new();
         for screen in &members {
             let ok = if end_terminals {
-                self.close_container_ending_terminals_as(actor, BatchCloseTarget::Screen(*screen))
-                    .is_ok()
+                match self
+                    .close_container_ending_terminals_as(actor, BatchCloseTarget::Screen(*screen))
+                {
+                    Ok(_) => true,
+                    Err(error)
+                        if error.chain().any(|cause| {
+                            cause.downcast_ref::<ResourceError>().is_some_and(|err| {
+                                err.code == crate::request_origin::ORIGIN_FORBIDDEN
+                            })
+                        }) =>
+                    {
+                        return Err(error);
+                    }
+                    Err(_) => false,
+                }
             } else {
                 self.close_screen_as(actor, *screen)?
             };

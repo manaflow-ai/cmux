@@ -35,6 +35,8 @@ mod agents_wait_cli;
 mod cloud_harness_start;
 #[path = "events_until.rs"]
 mod events_until;
+#[path = "live_chat_tab_close.rs"]
+mod live_chat_tab_close;
 
 const FAKE_AGENT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../acpmux/tests/fake_agent.py");
 /// The app's install key, so one connection can prove itself the verified
