@@ -92,7 +92,7 @@ extension AgentLaneStore {
     }
 
     /// The library's answer for `facts`; nil when it does not answer.
-    nonisolated static func sessionTarget(_ facts: SessionTargetFacts) -> SessionTargetReply? {
+    public nonisolated static func sessionTarget(_ facts: SessionTargetFacts) -> SessionTargetReply? {
         WorkspaceCreationFFI.call("session_target", facts, as: SessionTargetReply.self)
     }
 
