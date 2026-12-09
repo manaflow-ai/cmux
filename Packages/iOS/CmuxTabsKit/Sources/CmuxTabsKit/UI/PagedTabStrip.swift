@@ -677,7 +677,7 @@ struct PagedTabStrip: View {
             q.state.landingTarget = nil
             q.state.landFrom = nil
         }
-        withAnimation(UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.78)) {
+        q.state.moveCard(UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.78)) {
             q.state.dockOpen = 1
             if interrupting { q.state.landProgress = 0 }
             if let finger { q.state.dockFocus = fisheye.focus(forFinger: finger.x + scroll) - scroll }
