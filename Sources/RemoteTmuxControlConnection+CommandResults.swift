@@ -1,3 +1,4 @@
+import CmuxRemoteSession
 import Foundation
 
 extension RemoteTmuxControlConnection {
@@ -213,6 +214,8 @@ extension RemoteTmuxControlConnection {
                 windowsByID = windowsByID.filter { liveIDs.contains($0.key) }
                 prunePublishedPaneOwnership(liveWindowIds: liveIDs)
                 pendingLayouts = pendingLayouts.filter { liveIDs.contains($0.key) }
+                verifiedRawLayouts = verifiedRawLayouts.filter { liveIDs.contains($0.key) }
+                windowsOwingRectsRefetch.formIntersection(liveIDs)
                 // A population that starts from an empty table (first attach,
                 // reconnect reseed after every window closed) publishes
                 // atomically: hold each window's verified tree in staging
@@ -228,16 +231,33 @@ extension RemoteTmuxControlConnection {
                 } else if var awaiting = initialBatchAwaiting {
                     awaiting.formIntersection(liveIDs)
                     initialBatchAwaiting = awaiting
-                    flushInitialBatchIfDrained()
                 }
+                // Only a window whose layout differs from the newest one cmux already verified
+                // or is fetching needs its rects. A list runs for every window added, closed or
+                // reordered, and refetching every window each time costs one `list-panes` per
+                // window, each answered by a rebuild of every mirror.
+                var unchangedWindows = 0
                 for (id, window) in next {
                     applyWindowName(windowId: id, name: window.name)
+                    let raw = RemoteTmuxRawWindowLayout(
+                        node: window.layout, visibleNode: window.visibleLayout, zoomed: window.zoomed
+                    )
+                    if layoutIsAlreadyCurrent(windowId: id, raw: raw) {
+                        ensureBorderStatusSubscription(windowId: id)
+                        unchangedWindows += 1
+                        continue
+                    }
                     stagePendingLayout(
                         windowId: id,
                         node: window.layout, visibleNode: window.visibleLayout,
                         zoomed: window.zoomed, name: window.name
                     )
                 }
+                #if DEBUG
+                if unchangedWindows > 0 {
+                    cmuxDebugLog("remote.rects.skip windows=\(unchangedWindows) layout unchanged")
+                }
+                #endif
                 // This complete snapshot decides only the close gaps already
                 // represented when its request was sent. A later overlapping
                 // close remains retained for its own snapshot.
@@ -282,9 +302,15 @@ extension RemoteTmuxControlConnection {
                         )
                     }
                 }
-                // Publish removals/order/names; geometry rides each window's
-                // rects reply.
-                observers.notifyTopologyChanged()
+                // If the last window awaiting rects disappeared, the surviving staged windows
+                // may already be current. Publish the batch now that the snapshot's order and
+                // names are installed, since no rects reply may come to flush it.
+                if initialBatchAwaiting?.isEmpty == true {
+                    flushInitialBatchIfDrained()
+                } else {
+                    // Publish removals/order/names; geometry rides each window's rects reply.
+                    observers.notifyTopologyChanged()
+                }
                 // The attach block is drained and the topology is fresh — run the
                 // deferred post-attach work; commands queued here correlate cleanly
                 // (see ``PostAttachAction``).
