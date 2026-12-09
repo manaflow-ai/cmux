@@ -135,7 +135,6 @@
     "Packages/macOS/CmuxNext/CEFShim/src/helper_main.mm": {"count": 2, "reason": "safe: comments naming pkill and killall as the stray signals the helper ignores; it signals nothing"},
     "Packages/macOS/CmuxNext/CEFShim/src/helper_signal_policy.h": {"count": 2, "reason": "safe: comments naming pkill and killall as the stray signals the policy ignores; it signals nothing"},
     "Packages/macOS/CmuxNext/CEFShim/tests/helper_signal_policy_test.cpp": {"count": 4, "reason": "safe: test comments and case names describing a stranger's pkill or killall; the test signals its own child only"},
-    "scripts/ci/signal-quit-probe.sh": {"count": 1, "reason": "safe: a usage comment comparing the probe's own SIGTERM to pkill -TERM; the probe signals only the app it launched"},
     "webviews/src/agent-session/acpmux/newtab/commandIntent.ts": {"count": 2, "reason": "safe: the words killall and pkill in the list of command names the new tab field reads as a shell command (#45483); nothing here signals a process"},
     "cmux-tui/crates/acpmux/skills/cmux-quota/SKILL.md": {"count": 3, "reason": "safe: prose that tells agents never to pkill, killall or kill $(pgrep NAME); it runs nothing"},
     "cmux-tui/scripts/remote-route-race-bench.sh": {"count": 1, "reason": "safe: the pattern names this run's own session (rrb$$, the bench's PID), so it matches only the daemon this run started"},

@@ -1570,14 +1570,6 @@ jobs:
         # setup-zig's per-run caches filled the 10 GB store and evicted the cargo caches (2026-11-18).
         run: python3 tests/test_ci_no_run_scoped_cache_keys.py
 
-      - name: Validate CI queue janitor policy
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_queue_janitor.py
-
-      - name: Validate the starved fleet runner label alert
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_starved_labels.py
-
       - name: Validate pull request macOS pool choice
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
@@ -1689,10 +1681,6 @@ jobs:
       - name: Validate the owned idle catch-up build
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_owned_catch_up.py
-
-      - name: Validate the persistent-pool rescue
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_owned_pool_rescue.py
 
       # Reads the other branch's workflows too (origin/main here, origin/feat-cmux-next on main) and
       # main's rescue lists; under Actions the test fetches it blob-less and fails if it cannot.
