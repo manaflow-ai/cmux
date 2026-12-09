@@ -97,8 +97,12 @@ final class ComposerBackdropSweepUITests: XCTestCase {
         guard field.waitForExistence(timeout: 30) else { XCTFail("\(name): the message box\n\(app.debugDescription)"); return }
         // The background (a photo decodes) and the transcript settle.
         Thread.sleep(forTimeInterval: 3)
+        // The first launch on a fresh simulator can miss the first tap (no keyboard): tap once more.
         field.tap()
-        guard app.keyboards.firstMatch.waitForExistence(timeout: 10) else { XCTFail("\(name): the keyboard"); return }
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 8) {
+            field.tap()
+            guard app.keyboards.firstMatch.waitForExistence(timeout: 12) else { XCTFail("\(name): the keyboard"); return }
+        }
         if let value = field.value as? String, !value.isEmpty, field.frame.height > 45 {
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
         }
@@ -128,8 +132,6 @@ final class ComposerBackdropSweepUITests: XCTestCase {
         note.name = "backdrop-\(surface)-\(tag)-\(key)-numbers"
         note.lifetime = .keepAlways
         add(note)
-        // No draft for the next launch.
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: ((field.value as? String)?.count ?? 0) + 2))
     }
 
     /// The field's glass: 16 pt left of the text view (`fieldTextInset`), the text view's height,
