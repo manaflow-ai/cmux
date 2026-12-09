@@ -43,6 +43,11 @@ type Snapshot = {
   liveChat?: { canFork: boolean };
   liveTakeOver?: { canFork: boolean };
   summary?: { watching?: string };
+  rows?: {
+    kind?: string;
+    text?: string;
+    delivery?: { promptId?: string; state?: string };
+  }[];
 };
 
 const agentSessionId = "11111111-2222-3333-4444-555555555555";
@@ -56,6 +61,7 @@ async function open(
   {
     watchGate,
     answerGate,
+    promptGate,
     attachGate,
     adoptGate,
     trustOnce = false,
@@ -64,6 +70,7 @@ async function open(
   }: {
     watchGate?: Promise<void>;
     answerGate?: Promise<void>;
+    promptGate?: Promise<void>;
     attachGate?: Promise<void>;
     adoptGate?: Promise<void>;
     trustOnce?: boolean;
@@ -95,6 +102,7 @@ async function open(
       other = String(hooks.sessions[0]!.sessionId);
       hooks.answer = async (method, params) => {
         methods.push(method);
+        if (method === "session/prompt") await promptGate;
         if (method === "_acpmux/kill") killed.push(String(params.sessionId));
         if (method === "_acpmux/attach" && params.sessionId === "fork-1") await attachGate;
         if (method === "_acpmux/watch_take_over" && params.ifLive) await answerGate;
@@ -160,17 +168,30 @@ test("a chat another app runs opens View Only and asks nothing until a take over
   }
 });
 
-// Leo, 2026-12-08: "we shouldnt be seeing that message liek that nor encountering that situation". A reply to a
-// chat another app runs never asks Fork It or Open Anyway: acpmux holds its take over until that app lets go.
-test("a reply to a chat another app runs waits for it and asks nothing", async () => {
-  const { client, takeOvers, now } = await open(true);
+test("a reply to a live chat another app runs is sent at once and then answered", async () => {
+  let release = () => undefined as void;
+  const promptGate = new Promise<void>((resolve) => (release = resolve));
+  const { client, methods, takeOvers, now } = await open(true, { promptGate, saved: true });
   try {
     await settle(() => now().sessionId === "watched-1" && now().summary?.watching === "claude");
-    expect(await client.takeOver(undefined, { waitWhileLive: true })).toBe(true);
-    await settle(() => false);
-    expect(takeOvers).toEqual([{ sessionId: "watched-1", waitWhileLive: true }]);
+    const sent = client.send("reply from the pane", [], "reply-1");
+    await settle(() =>
+      Boolean(
+        now().rows?.some(
+          (row) => row.text === "reply from the pane" && row.delivery?.promptId === "reply-1" && row.delivery.state === "sending",
+        ),
+      ),
+    );
+    await settle(() => methods.includes("session/prompt"));
+    expect(methods).toContain("session/prompt");
+    expect(methods).not.toContain("_acpmux/watch_take_over");
+    expect(takeOvers).toEqual([]);
     expect(now().liveTakeOver).toBeUndefined();
     expect(now().liveChat).toBeUndefined();
+    release();
+    await sent;
+    await settle(() => Boolean(now().rows?.some((row) => row.kind === "assistant" && row.text)));
+    expect(now().rows?.some((row) => row.kind === "assistant" && row.text)).toBe(true);
   } finally {
     client.close?.();
   }
