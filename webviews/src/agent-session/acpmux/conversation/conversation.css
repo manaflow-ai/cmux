@@ -7065,6 +7065,7 @@ a.cv-sha:focus-visible {
   padding-block: 0;
 }
 .cv-turn-error--inline .cv-turn-error__cause {
+  flex: 0 1 auto;
   align-items: center;
   min-width: 0;
 }
@@ -7085,7 +7086,16 @@ a.cv-sha:focus-visible {
   flex-wrap: nowrap;
   padding-inline-start: 0;
 }
+/* The way out never gives up width: the cause ellipsizes first (a shrunk button showed half its word). */
+.cv-turn-error--inline .cv-turn-auth-action,
+.cv-turn-error--inline .cv-turn-error__details:not([open]),
+.cv-turn-error--inline .cv-turn-error__dismiss {
+  flex: none;
+  min-width: max-content;
+}
 .cv-turn-error--inline .cv-turn-auth-action {
+  display: inline-flex;
+  align-items: center;
   min-height: var(--cv-footer-button);
   padding-block: 0;
   white-space: nowrap;
