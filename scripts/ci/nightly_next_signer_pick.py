@@ -365,7 +365,10 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
             continue
         runner = str((idle[host] or online[host])[0].get("name"))
         if not claims[host]:
-            ranked.append(((host in sick, 0, ""), host, runner, "busy only with a signer tail job"))
+            if others[host] and finishing_host:
+                ranked.append(((host in sick, 1, "~"), host, runner, f"it must first drain {', '.join(others[host])}"))
+            else:
+                ranked.append(((host in sick, 0, ""), host, runner, "busy only with a signer tail job"))
             continue
         job = claims[host][0]
         started = str(job.get("started_at") or "")
