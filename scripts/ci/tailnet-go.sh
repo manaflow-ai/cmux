@@ -83,7 +83,7 @@ ensure_tailnet_go() {
   # golang.org/toolchain into .build/go-path read-only, and on a reused self-hosted runner the next job's
   # actions/checkout then fails before any step can chmod it ("EACCES: permission denied, unlink
   # .../go-path/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.1.darwin-arm64/LICENSE", punch-pair-staging run
-  # 46468739474 on cmux26-glaeda-4). An older host go takes the pinned release below instead.
+  # 46468739474 on a fleet mini's runner 4). An older host go takes the pinned release below instead.
   local installed="" have=""
   if command -v go >/dev/null 2>&1; then installed="$(go version 2>/dev/null || true)"; fi
   [[ "$installed" =~ go([0-9]+\.[0-9]+(\.[0-9]+)?)([[:space:]]|$) ]] && have="${BASH_REMATCH[1]}"

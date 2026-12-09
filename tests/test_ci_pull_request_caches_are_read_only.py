@@ -247,7 +247,7 @@ def main() -> int:
     """.replace("SCRIPT", decision)
     result = subprocess.run(["node", "-e", harness], env={**os.environ,
         "SEED_ONLY": "true", "FORCE_BUILD": "true", "BUILD_ONLY": "true", "FAST_BUILD": "true"},
-        text=True, capture_output=True, check=True)
+        text=True, capture_output=True, check=True, stdin=subprocess.DEVNULL)
     outputs = json.loads(result.stdout)
     if outputs.get("should_build") != "false" or outputs.get("should_publish") != "false":
         failures.append("manual cache-only dispatch must neither build nor publish an app")

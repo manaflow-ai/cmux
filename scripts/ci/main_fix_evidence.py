@@ -255,8 +255,14 @@ def job_for(repo: str, check: dict, sha: str, github: GitHub) -> dict:
     return job
 
 
+def build_step_named(step_name: str, name: str) -> bool:
+    """Whether STEP_NAME is the build step NAME, with or without the cache receipt a compile step ends its name
+    with ("Compile the cmux scheme (warm DerivedData)"; ci-dash fleet_use.py reads it as the build's receipt)."""
+    return step_name == name or step_name.startswith(name + " (")
+
+
 def require_build(job: dict, name: str) -> None:
-    matches = [step for step in job.get("steps", []) if step["name"] == name]
+    matches = [step for step in job.get("steps", []) if build_step_named(step["name"], name)]
     if len(matches) != 1 or not completed_success(matches[0]):
         raise Refused(f"{name}: build step must succeed on the PR's own head")
 

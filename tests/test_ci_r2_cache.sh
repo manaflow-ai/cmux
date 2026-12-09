@@ -179,6 +179,22 @@ grep -q '^cache-hit=true$' <<<"$out" || fail "a download that stalled once must 
 rm -rf "$WORK/dst"
 echo "PASS: a stalled download is cut and retried (${elapsed} s)"
 
+# A bounded consumer can move on to a clean build when the cache backend stalls.
+mkdir -p "$WORK/dst" "$WORK/bounded-tmp"
+echo keep > "$WORK/dst/sentinel"
+: > "$WORK/store/stall-archive"
+started=$SECONDS
+out="$(CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS=6 TMPDIR="$WORK/bounded-tmp" output_of restore "$WORK/dst" stall-one stall-)"
+elapsed=$((SECONDS - started))
+[[ "$out" == "cache-hit=false" ]] || fail "an expired fetch budget must report a miss, got: $out"
+grep -q 'restore fetch budget of 6s exhausted' "$WORK/log" || fail "an expired budget must explain the miss"
+[[ ! -e "$WORK/store/stall-archive" ]] || fail "the bounded stall was never served"
+[[ "$(cat "$WORK/dst/sentinel")" == keep && ! -e "$WORK/dst/big.bin" ]] || fail "an expired budget changed the target"
+[[ -z "$(ls -A "$WORK/bounded-tmp")" ]] || fail "an expired budget left temporary downloads"
+((elapsed < 20)) || fail "the budget must cover the direct transfer and prefix fallback (${elapsed} s)"
+rm -rf "$WORK/dst"
+echo "PASS: the fetch deadline preserves the target and cleans up a partial download (${elapsed} s)"
+
 before="$(ls -l "$NS/objects/")"
 output_of save "$WORK/src" family-tool-one >/dev/null
 grep -q "already exists" "$WORK/log" || fail "saving an existing key must be skipped"

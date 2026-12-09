@@ -1,10 +1,10 @@
 """The whole nightly runs on one Mac mini while vars.CI_NIGHTLY_MINI is set.
 
 Lawrence, 2026-11-04: "we need to just make nightlies build on a single mac mini", and no one cancels nightlies.
-Before this, nightly-next run 41900945757 ran on cmux15, cmux7s and GitHub-hosted Ubuntu, and build-nightly-app
-sometimes on ultra1. The whole-Mac signing claim on cmux15 then held jobs sent elsewhere (a verify waited 35 min).
+Before this, nightly-next run 41900945757 ran on the signer Mac, another mini and GitHub-hosted Ubuntu, and build-nightly-app
+sometimes on the second signer Mac. The whole-Mac signing claim on the signer Mac then held jobs sent elsewhere (a verify waited 35 min).
 
-With vars.CI_NIGHTLY_MINI (cmux15's light nightly-only runners, `glaeda-nightly-mini`), every job of nightly.yml,
+With vars.CI_NIGHTLY_MINI (the signer Mac's light nightly-only runners, `glaeda-nightly-mini`), every job of nightly.yml,
 on every attempt, event and picker output, takes one of three labels that only that mini carries
 (cmuxterm-hq build-fleet/nightly_mini_policy_test.py):
   - glaeda's signing jobs (the hook's SIGNING_JOBS for nightly.yml, the whole-Mac claim):

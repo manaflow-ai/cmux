@@ -60,11 +60,14 @@ leave() {
   echo "superseded=true" >> "$GITHUB_OUTPUT"
   if [[ -n "${IN_SLOT:-}" ]]; then echo "LEFT_SLOT=1" >> "$GITHUB_ENV"; fi
   yielded_to="$(newer_run_url "$1")"
+  # Not "${yielded_to:-...'s...}": macOS /bin/bash 3.2 reads an apostrophe inside ${...} in double quotes as a quote
+  # and the whole script stops parsing (signing-keychain-macos.yml bash32-syntax, after cmux#75676).
+  [[ -n "$yielded_to" ]] || yielded_to="the newer push's run"
   {
     echo "### Yielded, built nothing"
-    echo "- this run's commit \`$TIP_SHA\` yielded to \`$1\` (${yielded_to:-the run of the newer push}); nothing from this run is published."
+    echo "- this run's commit \`$TIP_SHA\` yielded to \`$1\` ($yielded_to); nothing from this run is published."
   } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-  echo "::warning title=Yielded, nothing published::nightly-next moved from $TIP_SHA to $1; this run built nothing and yielded to ${yielded_to:-the run of the newer push}"
+  echo "::warning title=Yielded, nothing published::nightly-next moved from $TIP_SHA to $1; this run built nothing and yielded to $yielded_to"
   exit 0
 }
 # Another run can publish while this job waits for the signer. Recheck the resolved
@@ -80,6 +83,19 @@ current="$(next_head)"
 if moved "$current" && [[ -n "${LOOP_RETRY:-}" || "${SUPERSEDE_SKIP:-}" == 1 ]]; then
   leave "$current"
 fi
+# Another run at this commit already published it, or is building it past its own leave step: a second build of
+# the same commit holds the signer and publishes nothing new (e32a221ab, 517fad3d8 on 2026-12-07;
+# scripts/ci/nightly_next_same_sha.py). Unread counts as not published: the run builds as before.
+if same="$(python3 "$here/../nightly_next_same_sha.py" "$REPOSITORY" "$TIP_SHA" "${GITHUB_RUN_ID:-}" --building 2>/dev/null)"; then
+  echo "superseded=true" >> "$GITHUB_OUTPUT"
+  if [[ -n "${IN_SLOT:-}" ]]; then echo "LEFT_SLOT=1" >> "$GITHUB_ENV"; fi
+  {
+    echo "### Same commit, built nothing"
+    echo "- run ${same##* } (${same% *}) already has \`$TIP_SHA\`; this run left the slot and published nothing."
+  } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  echo "::notice title=Same commit, nothing built::run ${same##* } (${same% *}) already has $TIP_SHA; this run built nothing"
+  exit 0
+fi
 minutes_since() { python3 -c 'import datetime as d,sys; print(int((d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(sys.argv[1].replace("Z","+00:00"))).total_seconds()//60))' "$1" 2>/dev/null; }
 # Whole minutes from ISO time $1 to ISO time $2; nothing when either is not a time.
 minutes_between() { python3 -c 'import datetime as d,sys; t=lambda v: d.datetime.fromisoformat(v.replace("Z","+00:00")); print(int((t(sys.argv[2])-t(sys.argv[1])).total_seconds()//60))' "$1" "$2" 2>/dev/null; }
@@ -89,7 +105,7 @@ if [[ -n "${IN_SLOT:-}" ]]; then
   # start (the group admitted it and a runner took it). A retry's age was already counted before the slot; here only
   # the slot wait counts, so a run admitted at once builds at once. Not up to now: the job's own runner set-up and
   # checkout are not a wait behind another build. Retry 46215755555 of b9665b95 (2026-11-29) was admitted at once at
-  # 02:33:47 on cmux15, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" at 02:44 and left the free
+  # 02:33:47 on the signer Mac, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" at 02:44 and left the free
   # Mac; with its own retry counted as building, main's tick promoted nothing and no build started until 02:55.
   # With no start time in the answer (an older reading), it counts to now as before.
   if slot="$(gh_bounded api "repos/$REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100" \
@@ -169,6 +185,8 @@ else:
     *) echo down ;;
   esac
 }
+# A newer commit counts once its tree is ready: its tree-commit marker, else its own Rust-input tree published
+# (tree-commit-marker.sh ready, RFD 0279), so a commit whose marker job is still queued does not hold this run back.
 newer_marked() {
   local marker="$here/../../cmux-next/tree-commit-marker.sh" shas sha rc deadline left
   [[ -f "$marker" ]] || return 0
@@ -184,7 +202,7 @@ newer_marked() {
     (( left > 0 )) || return 0
     (( left <= ${GH_CALL_SECONDS:-30} )) || left=${GH_CALL_SECONDS:-30}
     [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 0
-    rc=0; bash "$here/../timeout.sh" "$left" bash "$marker" check "$sha" >/dev/null 2>&1 || rc=$?
+    rc=0; bash "$here/../timeout.sh" "$left" bash "$marker" ready "$sha" >/dev/null 2>&1 || rc=$?
     case "$rc" in
       0)
         left=$(( deadline - $(date -u +%s) ))
