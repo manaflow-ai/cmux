@@ -856,6 +856,11 @@ pub(super) fn push_since_last(socket: &Path, local: &Path, remote: &str) -> anyh
             if partial {
                 return resume_partial(&machine, &local, remote);
             }
+        } else if pull::partial_reason(machine.socket, remote)?.is_some() {
+            // No fill to wait on, yet the machine folder is still partial (its copy ended short,
+            // then a promote and its `--undo` came between): the push resumes it all the same,
+            // so it deletes nothing there.
+            return resume_partial(&machine, &local, remote);
         }
         return copy(&machine, &local, remote, None);
     }
@@ -912,7 +917,10 @@ fn resume_partial(machine: &Machine<'_>, local: &Path, remote: &str) -> anyhow::
     if let Some(hold) = held::take(machine, local, remote, "")? {
         return held::copy(machine, local, remote, "", hold, None);
     }
-    copy(machine, local, remote, None)
+    // The resume deletes nothing on the machine (RFD 0206 goal 5): what landed and what the chat
+    // wrote there both stay.
+    let summary = sync_cli::push_sparing(machine.socket, local, remote)?;
+    Ok(copied(machine, local, remote, &summary, None, None))
 }
 
 /// Why a full seed did not happen.
