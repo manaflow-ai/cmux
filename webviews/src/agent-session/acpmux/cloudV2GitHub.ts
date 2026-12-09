@@ -3,26 +3,26 @@
 ///   1. cmux GitHub App (answered by `host`, the native app's `AgentPaneGitHub`), AND
 ///   2. Local Mac `gh` login proxy (answered by the `cmux-bridge` picker when `cloud.useMyGitHubLogin` is enabled).
 ///
-/// Routing rules:
-///   - `cloud.github.setAuthMode`: clears the cached bridge picker and forwards to `host` so an immediate
-///     re-read after opting into `"local"` or `"app"` sees the updated setting.
+/// Routing rules (App-first, #76486):
+///   - `cloud.github.setAuthMode`: forwards to `host`, clears cached picker/host state and failure cooldown,
+///     and routes immediately to `"bridge"` or `"host"` so opting into Mac's GitHub login reads fresh repos
+///     without waiting 20 s.
 ///   - `github.status`:
-///       * When `picker.carried` is true AND a signed-in local `gh` account exists: return the bridge status
-///         (`own_login: true`, `repos_scope: "all"`) directly with zero extra host round-trips.
-///       * Otherwise (local `gh` proxy is off, or no local `gh` account is signed in): check `host("github.status")`.
-///         If the host reports a connected cmux GitHub App (`state === "ready"`), or an explicit
-///         `github_auth_mode` (`"unset"`, `"app"`, `"none"`), return the host reply (enriched with any
-///         detected `local_account`) so both the GitHub App and first-time `GitHubCloudSetupCard` work.
-///         Only fall back to the bridge's `not_connected` message when the host has no App and no `github_auth_mode`.
+///       * Ask `host("github.status")` first (~100 ms). If the cmux GitHub App is connected (`state === "ready"`
+///         and `github_auth_mode !== "local"`) OR `use_my_github_login === false`, return the host reply
+///         immediately without spawning a hidden Cloud v2 bridge session (avoiding a 12 s timeout on every open).
+///       * Otherwise (`use_my_github_login` is opted in, `github_auth_mode === "local"`, or an older host omits
+///         `use_my_github_login`): read from the local `gh` bridge. When `picker.carried` is true and an active
+///         local account exists, return the bridge status (`own_login: true`, `repos_scope: "all"`) merged with
+///         host auth metadata. If the bridge is disabled or has no account and `hostOwnsFlow(hostReply)`, let the
+///         host reply win (enriched with any detected `local_account`).
 ///   - `github.repos.list`:
-///       * When `picker.carried` is true AND a signed-in local `gh` account exists: list repositories from the
-///         local `gh` bridge (`gh api user/repos`), with search past the initial page via `picker:<q>`.
-///       * Otherwise delegate to `host` (cmux GitHub App) when the App is connected, or report `not_connected`.
+///       * When routed to `"host"` (or a ready GitHub App outside `"local"` mode): delegate directly to `host`.
+///       * Otherwise read from the local `gh` bridge (`gh api user/repos`), with search past the initial page via
+///         `picker:<q>`, falling back to `host` if the bridge is disabled while the App is ready.
 ///   - `github.connect`:
-///       * When `picker.carried` is true AND a signed-in local `gh` account exists (local-only mode): re-read
-///         and return `{ opened: false }`.
-///       * When `picker.carried` is false and the host manages App onboarding/connections: forward to `host`
-///         so installing/reconfiguring the cmux GitHub App works seamlessly.
+///       * When routed to `"host"`: forward to `host` so installing/reconfiguring the cmux GitHub App works.
+///       * Otherwise re-read the local `gh` bridge (forwarding to `host` if disabled and `hostOwnsFlow`).
 import { translate } from "./i18n";
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
@@ -106,12 +106,27 @@ function hostOwnsFlow(reply: HostStatusReply | undefined): boolean {
   return mode === "unset" || mode === "app" || mode === "none";
 }
 
-/// The picker's host (`createGitHubPicker`'s `call`) with Cloud v2 local `gh` and cmux GitHub App routing.
+function mergeHostAuthMeta(
+  status: Record<string, unknown>,
+  hostReply: HostStatusReply | undefined,
+): Record<string, unknown> {
+  return {
+    ...status,
+    ...(hostReply?.github_auth_mode !== undefined ? { github_auth_mode: hostReply.github_auth_mode } : {}),
+    ...(hostReply?.use_my_github_login !== undefined ? { use_my_github_login: hostReply.use_my_github_login } : {}),
+    ...(hostReply?.local_account !== undefined ? { local_account: hostReply.local_account } : {}),
+  };
+}
+
+/// The picker's host (`createGitHubPicker`'s `call`) with App-first Cloud v2 local `gh` and cmux GitHub App routing.
 export function cloudV2GitHubCall(port: CloudV2GitHubPort, host: Call, now: () => number = Date.now): Call {
   let last: { at: number; picker: CloudV2Picker } | undefined;
   let lastHostStatus: HostStatusReply | undefined;
   const out = new Map<string, Promise<CloudV2Picker | undefined>>();
   let failed: number | undefined;
+  /// Which backing answered the latest `github.status`: `"host"` (cmux GitHub App connected, or
+  /// `cloud.useMyGitHubLogin` is explicitly off) skips spawning a hidden bridge session.
+  let route: "unknown" | "host" | "bridge" = "unknown";
   // What was read last, with `query`'s words over it; undefined when nothing ever was.
   const stale = (query: string | null): CloudV2Picker | undefined => {
     if (!last) return undefined;
@@ -177,31 +192,51 @@ export function cloudV2GitHubCall(port: CloudV2GitHubPort, host: Call, now: () =
   return async (method, params) => {
     if (!port.on()) return host(method, params);
     if (method === "cloud.github.setAuthMode") {
-      // Clear cached picker state so the next status/list read reflects the newly chosen auth mode.
+      // Switching auth mode invalidates any cached bridge/host state or failure cooldown so opting into
+      // Mac's GitHub login immediately reads fresh repositories instead of waiting 20 s.
+      const reply = await host(method, params);
       last = undefined;
       failed = undefined;
       lastHostStatus = undefined;
-      return host(method, params);
+      route = params.mode === "local" || params.use_my_github_login === true ? "bridge" : "host";
+      return reply;
     }
     if (method === "github.status") {
-      const picker = await read(null);
-      if (!picker) return readHostStatus(params).then((reply) => reply ?? host(method, params));
-      // When the user explicitly opted into Mac `gh` login proxy and has an active local `gh` account,
-      // serve the local bridge status directly without extra host round-trips.
-      if (picker.carried && picker.accounts.length > 0) {
-        return cloudV2GitHubStatus(picker);
-      }
-      // Otherwise (Mac `gh` proxy is off — the default — or no local `gh` login is present), check the host
-      // so a connected cmux GitHub App or first-time `GitHubCloudSetupCard` (`github_auth_mode: "unset"`)
-      // is never shadowed by the disabled local bridge.
       const hostReply = await readHostStatus(params);
-      if (hostOwnsFlow(hostReply)) {
-        const localAccount = activeBridgeAccount(picker);
-        return localAccount && !hostReply!.local_account ? { ...hostReply!, local_account: localAccount } : hostReply!;
+      // App-first (#76486): an installed cmux GitHub App (outside explicit "local" mode) or an explicit
+      // opt-out of Mac's GitHub login settles status immediately without spawning a hidden bridge session.
+      if (
+        hostReply &&
+        ((hostReply.state === "ready" && hostReply.github_auth_mode !== "local") ||
+          hostReply.use_my_github_login === false)
+      ) {
+        route = "host";
+        const localAccount = activeBridgeAccount(last?.picker);
+        return localAccount && !hostReply.local_account ? { ...hostReply, local_account: localAccount } : hostReply;
       }
-      return cloudV2GitHubStatus(picker);
+      const picker = await read(null);
+      if (picker) {
+        if (picker.carried && picker.accounts.length > 0) {
+          route = "bridge";
+          return mergeHostAuthMeta(cloudV2GitHubStatus(picker), hostReply);
+        }
+        // Local gh proxy is disabled (`carried: false`) or no local account is present:
+        // let an App-managing host reply win over the bridge's `not_connected` message.
+        if (hostOwnsFlow(hostReply)) {
+          route = "host";
+          const localAccount = activeBridgeAccount(picker);
+          return localAccount && !hostReply!.local_account
+            ? { ...hostReply!, local_account: localAccount }
+            : hostReply!;
+        }
+        route = "bridge";
+        return mergeHostAuthMeta(cloudV2GitHubStatus(picker), hostReply);
+      }
+      route = "host";
+      return hostReply ?? host(method, params);
     }
     if (method === "github.repos.list") {
+      if (route === "host") return host(method, params);
       const query = typeof params.query === "string" && params.query.trim() ? params.query.trim() : null;
       if (lastHostStatus?.state === "ready" && lastHostStatus.github_auth_mode !== "local") {
         return host(method, params);
@@ -218,6 +253,7 @@ export function cloudV2GitHubCall(port: CloudV2GitHubPort, host: Call, now: () =
       return { repos: picker.repos, truncated: picker.truncated };
     }
     if (method === "github.connect") {
+      if (route === "host") return host(method, params);
       const picker = await read(null, true);
       if (!picker) return host(method, params);
       if (!picker.carried) {

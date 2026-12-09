@@ -1,10 +1,8 @@
 import CmuxNextAgentActivity
 @testable import CmuxNextAgentLanes
 import CmuxNextDesign
-import CoreGraphics
 import Foundation
 @testable import CmuxNextApp
-import CmuxNextChiefPetWiring
 @testable import CmuxNextSidebar
 import Testing
 
@@ -103,17 +101,16 @@ struct ChiefSidebarItemTests {
         #expect(ChiefSidebar.menuRemovals(isApp: true, isChief: false) == [ChiefSidebar.toggleIdleAction])
     }
 
-    /// The Chief item wears no pet character by default (Lawrence 2026-10-31: "no more default profile
-    /// pic thing"): with no upload it keeps its plain glyph whatever character is picked.
+    /// The Chief item wears no picture (Lawrence 2026-10-31: "no more default profile pic thing"): it
+    /// keeps its plain glyph.
     @Test func theChiefItemWearsNoDefaultPicture() {
         let layout = SidebarLayoutDocument(sections: [LayoutSection(id: LayoutSectionID("sec_top"), region: .top, items: [Self.chiefItem])])
         #expect(SidebarBridge.itemInfo(for: layout, registered: { _ in true })[Self.chiefItem.id]?.favicon == nil)
-        #expect(ChiefSidebarPictures().favicon(still: nil, image: nil) == nil, "no upload: no picture")
     }
 
     /// Leo 2026-10-21: the Chief dragged into a group or a machine list is still the Chief there: the list
-    /// draws its picture, status and badge (no band holds it).
-    @Test func aChiefListedInAGroupKeepsItsLook() throws {
+    /// draws its status and badge (no band holds it).
+    @Test func aChiefListedInAGroupKeepsItsLook() {
         let shown = ChiefSidebar.shared.status
         defer { ChiefSidebar.shared.status = shown }
         ChiefSidebar.shared.status = ChiefSidebar.Status(activity: .waiting, badge: 2)
@@ -122,14 +119,10 @@ struct ChiefSidebarItemTests {
         let link = SidebarListItem(id: "itm_link", ref: .url("https://cmux.dev"), title: "cmux")
         model.sections = [SidebarSection(kind: .custom(SidebarCustomSection(id: "sec_pinned")), nodes: [.item(listed), .item(link)])]
         #expect(model.listedBuiltIns.map(\.id) == [Self.chiefItem.id])
-        // The Chief's worn picture, as the App hands it over (`ChiefSidebarPictures`).
-        let picture = try #require(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
-                                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
         let info = SidebarBridge.itemInfo(for: SidebarLayoutDocument(sections: []), registered: { _ in true },
-                                          chiefFavicon: SidebarFavicon(picture), listed: model.listedBuiltIns)[Self.chiefItem.id]
+                                          listed: model.listedBuiltIns)[Self.chiefItem.id]
         #expect(info?.activity == .waiting)
         #expect(info?.badge == nil, "the Chief row counts no badge (cmux#65795)")
-        #expect(info?.favicon != nil)
     }
 
     /// An unread Chief conversation shows a dot on the item; subagents that need you count no badge on it (cmux#65795).

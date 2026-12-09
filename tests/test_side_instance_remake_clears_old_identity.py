@@ -193,5 +193,23 @@ class SideInstanceRemakeTests(unittest.TestCase):
         self.assertFalse((self.tmp / "side/pr-1").exists())
 
 
+    def test_a_folder_holding_only_a_looks_capture_home_is_remade(self):
+        # a fleet Mac's hv-fleet held only capture/home (a look's, from before make's marker) and refused every look.
+        stale = self.tmp / "side/pr-1/capture/home/.claude"
+        stale.mkdir(parents=True)
+        ident = self.make(self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next"))
+        self.assertTrue(Path(ident["app"]).is_dir())
+        self.assertTrue(stale.is_dir(), "the capture home is kept")
+
+    def test_a_folder_that_is_not_a_side_instance_is_moved_aside_not_refused(self):
+        foreign = self.tmp / "side/pr-1/notes.txt"
+        foreign.parent.mkdir(parents=True)
+        foreign.write_text("someone else's")
+        ident = self.make(self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next"))
+        self.assertTrue(Path(ident["app"]).is_dir())
+        aside = list((self.tmp / "side").glob("pr-1.stale-*"))
+        self.assertEqual(len(aside), 1)
+        self.assertEqual((aside[0] / "notes.txt").read_text(), "someone else's")
+
 if __name__ == "__main__":
     unittest.main()
