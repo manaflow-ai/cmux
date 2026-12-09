@@ -20,6 +20,7 @@ import type {
 import { rowsByKey } from "../schema";
 import { t, text } from "../strings";
 import { graphemePrefix } from "../../../ui/initials";
+import { Icon } from "../icons";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
 import { MACHINE_COLORS_KEY, SPACE_ROWS, useSeveralSpaces } from "../cardRows";
 
@@ -583,15 +584,23 @@ function MachineColor({
 function BrowserProfilesSection({ host }: { host: HostLists }) {
   const store = useStore();
   const [expanded, setExpanded] = useState<string | null>(null);
+  const profiles = host.browser_profiles;
+  // The profile new tabs open in (the app's cascade, `is_new_tab_default`); an app that does not
+  // send it yet only knows the built-in one.
+  const knowsNewTabDefault = profiles.some((profile) => profile.is_new_tab_default !== undefined);
+  const newTabDefault = profiles.find((profile) =>
+    knowsNewTabDefault ? profile.is_new_tab_default === true : profile.is_default,
+  )?.id;
   return (
     <section className="group" data-card="browserProfiles">
       <h3 className="group-title">{t("settingsWindow.browserProfiles")}</h3>
       <div className="rows">
-        {host.browser_profiles.map((profile) => (
+        {profiles.map((profile) => (
           <ProfileRow
             key={profile.id}
             profile={profile}
             colors={host.profile_colors}
+            newTabDefault={profile.id === newTabDefault}
             expanded={expanded === profile.id}
             onToggle={() => setExpanded(expanded === profile.id ? null : profile.id)}
           />
@@ -611,19 +620,28 @@ function BrowserProfilesSection({ host }: { host: HostLists }) {
   );
 }
 
+/**
+ * One browser profile: a disclosure row (chevron, hover, focus ring, Return or Space opens it)
+ * whose editor runs the profile's `browserProfile.*` actions. The Default badge marks the profile
+ * new tabs open in, which need not be the built-in one named "Default"; Set as Default makes another
+ * one that (the active window's space default, the setting the new-tab cascade reads).
+ */
 function ProfileRow({
   profile,
   colors,
+  newTabDefault,
   expanded,
   onToggle,
 }: {
   profile: BrowserProfile;
   colors: HostLists["profile_colors"];
+  newTabDefault: boolean;
   expanded: boolean;
   onToggle: () => void;
 }) {
   const store = useStore();
   const target = `browser-profile:${profile.id}`;
+  const formID = `browser-profile-form-${profile.id}`;
   // The color fills the mark's disc; a stored image draws with none.
   const asset = profile.icon != null && ASSET_ICON.test(profile.icon);
   const fill = asset ? undefined : colors.find((color) => color.name === profile.color)?.fill;
@@ -639,8 +657,14 @@ function ProfileRow({
   const run = (action: Parameters<typeof store.runAction>[0], args: Record<string, unknown> = {}) =>
     void store.runAction(action, args, target);
   return (
-    <div className="row" data-profile={profile.id}>
-      <button type="button" className="row-main host-toggle" aria-expanded={expanded} onClick={onToggle}>
+    <div className="row" data-profile={profile.id} data-expanded={expanded || undefined}>
+      <button
+        type="button"
+        className="row-main host-toggle"
+        aria-expanded={expanded}
+        aria-controls={expanded ? formID : undefined}
+        onClick={onToggle}
+      >
         <span className="host-avatar" style={fill ? { background: fill } : undefined}>
           <IconMark icon={profile.icon} name={profile.name} />
         </span>
@@ -648,9 +672,15 @@ function ProfileRow({
           <span className="row-title">{profile.name}</span>
           {profile.source && <span className="row-help"> {profile.source}</span>}
         </span>
+        {newTabDefault && (
+          <span className="profile-default-badge" data-default-badge="" title={t("settingsWindow.profileDefaultHelp")}>
+            {t("settingsWindow.profileDefaultBadge")}
+          </span>
+        )}
+        <Icon name="chevron" className="host-toggle-chevron" />
       </button>
       {expanded && (
-        <div className="host-form">
+        <div className="host-form" id={formID}>
           <label className="host-field">
             <span className="row-help">{t("settingsWindow.profileName")}</span>
             <Input
@@ -685,11 +715,12 @@ function ProfileRow({
               />
             </span>
           </div>
-          <label className="host-field">
+          <div className="host-field">
             <span className="row-help">{t("settingsWindow.profileIcon")}</span>
             <Input
               className="field"
               aria-label={t("settingsWindow.profileIcon")}
+              placeholder={t("settingsWindow.profileIconPlaceholder")}
               value={icon}
               onChange={(event) => setDraft({ for: current, name, icon: event.target.value })}
               onKeyDown={(event) => {
@@ -698,9 +729,26 @@ function ProfileRow({
                 else run("browserProfile.clearIcon");
               }}
             />
-          </label>
+            {/* No icon argument: the app opens its icon picker (emoji, symbols, images). */}
+            <Button type="button" className="button" data-choose-icon="" onClick={() => run("browserProfile.setIcon")}>
+              {t("settingsWindow.profileIconChoose")}
+            </Button>
+          </div>
           <ClearBrowsingData target={target} />
-          <div className="host-actions">
+          <div className="host-actions profile-actions">
+            {!newTabDefault && (
+              <Button
+                type="button"
+                className="button"
+                data-set-default=""
+                // The built-in profile is the cascade's own fallback: choosing it clears the space's pick.
+                onClick={() =>
+                  run(profile.is_default ? "browserProfile.clearSpaceDefault" : "browserProfile.setSpaceDefault")
+                }
+              >
+                {t("settingsWindow.profileSetDefault")}
+              </Button>
+            )}
             <Button type="button" className="button" onClick={() => run("browserProfile.manageExtensions")}>
               {t("action.browserProfile.manageExtensions").replace(/…$/, "")}
             </Button>
@@ -710,6 +758,8 @@ function ProfileRow({
                 type="button"
                 className="button danger"
                 data-delete-profile=""
+                // The app asks first (its delete confirmation) and moves this profile's tabs and
+                // defaults to the built-in profile.
                 onClick={() => run("browserProfile.delete")}
               >
                 {t("settingsWindow.deleteProfile")}

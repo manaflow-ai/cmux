@@ -198,9 +198,10 @@ final class SettingsWindowService: InternalPageProvider {
     }
 
     var browserProfiles: [SettingsBrowserProfileRow] {
-        services.browserProfiles.ordered.map { record in
-            SettingsBrowserProfileRow(id: record.id, name: record.name, color: record.color, icon: record.icon,
-                                      isDefault: record.isDefault, source: record.source?["display_name"])
+        let newTabs = services.browserProfiles.effectiveProfile(forWorkspace: nil) // the Default badge: the new-tab cascade's answer
+        return services.browserProfiles.ordered.map { record in
+            SettingsBrowserProfileRow(id: record.id, name: record.name, color: record.color, icon: record.icon, isDefault: record.isDefault,
+                                      isNewTabDefault: record.id == newTabs, source: record.source?["display_name"])
         }
     }
 }

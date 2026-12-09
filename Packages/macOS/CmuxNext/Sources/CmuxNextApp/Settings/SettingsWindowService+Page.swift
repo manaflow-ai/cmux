@@ -45,7 +45,7 @@ extension SettingsWindowService {
                     [
                         "id": .string(profile.id), "name": .string(profile.name),
                         "color": profile.color.map(JSONValue.string) ?? .null, "icon": profile.icon.map(JSONValue.string) ?? .null,
-                        "is_default": .bool(profile.isDefault), "source": profile.source.map(JSONValue.string) ?? .null,
+                        "is_default": .bool(profile.isDefault), "is_new_tab_default": .bool(profile.isNewTabDefault), "source": profile.source.map(JSONValue.string) ?? .null,
                     ]
                 }),
                  "profile_colors": .array(GroupColor.allCases.map { color in
