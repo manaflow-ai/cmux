@@ -74,6 +74,81 @@ public struct HomeChiefOnboardingEngine: Sendable, Equatable {
     public var failed: Bool
     /// Whether picks wait (a harness check, the first read).
     public var busy: Bool
+    /// What this Mac has signed in, per offered harness (`_acpmux/harness/health`), in ``offered`` order.
+    public var accounts: [Account] = []
+    /// The startup sign-in check: still reading, or done.
+    public var detection: Detection = .resolved
+    /// The default the check picked and applied (or what already runs), for Chief's "By default" line.
+    public var detected: Detected?
+    /// The DEV preview Meet Chief shows instead of this Mac (``HomeChiefOnboardingSimulation/live``: none).
+    public var simulation: HomeChiefOnboardingSimulation = .live
+
+    /// One harness's sign-in as the health check reads it, with no secret: what it signs in with and where its
+    /// requests go.
+    public struct Account: Sendable, Equatable, Identifiable {
+        public var id: String
+        public var installed: Bool
+        /// Signed in (or a sign-in the check cannot see without a Keychain prompt).
+        public var ready: Bool
+        /// "Claude subscription", "ChatGPT sign-in (~/.codex/auth.json)", "Not signed in".
+        public var authSource: String?
+        /// "api.anthropic.com", "chatgpt.com", a custom host.
+        public var endpoint: String?
+
+        public init(id: String, installed: Bool, ready: Bool, authSource: String?, endpoint: String?) {
+            self.id = id
+            self.installed = installed
+            self.ready = ready
+            self.authSource = authSource
+            self.endpoint = endpoint
+        }
+    }
+
+    /// The startup check's progress.
+    public enum Detection: Sendable, Equatable {
+        case checking
+        case resolved
+    }
+
+    /// The default Chief runs on after the check.
+    public struct Detected: Sendable, Equatable {
+        public var harness: String
+        public var modelTitle: String
+        public var authSource: String?
+        public var endpoint: String?
+        /// None of Claude, Antigravity or Codex was signed in: Particle-1 stands in.
+        public var noneSignedIn: Bool
+
+        public init(harness: String, modelTitle: String, authSource: String?, endpoint: String?, noneSignedIn: Bool) {
+            self.harness = harness
+            self.modelTitle = modelTitle
+            self.authSource = authSource
+            self.endpoint = endpoint
+            self.noneSignedIn = noneSignedIn
+        }
+    }
+
+    /// `id`'s account, nil when the check has none.
+    public func account(_ id: String?) -> Account? { accounts.first { $0.id == id } }
+
+    /// The model as a sentence names it: Particle-1's own name, else the popup's title ("Opus 5.5"). Only a
+    /// "Default (Opus 5.5)" item (a pinned FFI older than the standing rows) is cut to "Opus 5.5", so a model named
+    /// "Opus (1M context)" keeps its name (#78331).
+    public var shortModelTitle: String {
+        if harness == Self.particle { return HomeChiefOnboardingStrings.particle }
+        let title = modelTitle
+        if model == nil, let open = title.firstIndex(of: "("), title.hasSuffix(")") {
+            let inner = title[title.index(after: open)..<title.index(before: title.endIndex)]
+            if !inner.isEmpty { return String(inner) }
+        }
+        return title
+    }
+
+    /// The picked effort's title ("High"), nil with none.
+    public var effortTitle: String? {
+        guard let effort else { return nil }
+        return efforts.first { $0.value == effort }?.title ?? effort.capitalized
+    }
 
     public init(harnesses: [Harness], harness: String?, models: [Item], model: String?, modelTitle: String, efforts: [Item],
                 effort: String?, modelChosen: Bool = true, note: String? = nil, failed: Bool = false, busy: Bool = false) {

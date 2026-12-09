@@ -9,17 +9,17 @@ use serde_json::{Value, json};
 /// The default the state lives in: absent before a first run started it, "pending", then "done".
 pub const STATE_KEY: &str = "home.firstRun.chiefOnboarding";
 
-/// `ChiefOnboardingStep`, in order.
+/// `ChiefOnboardingStep`: Meet Chief is a single cohesive setup step. Legacy `access` and `look`
+/// names still decode to `Meet` for persisted state and debug tours.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Step {
     #[default]
+    #[serde(alias = "access", alias = "look")]
     Meet,
-    Access,
-    Look,
 }
 
-pub const STEPS: [Step; 3] = [Step::Meet, Step::Access, Step::Look];
+pub const STEPS: [Step; 1] = [Step::Meet];
 
 impl Step {
     fn index(self) -> usize {

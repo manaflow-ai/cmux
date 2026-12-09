@@ -46,6 +46,11 @@ public final class ChiefOnboarding {
     public var holdsWelcome: Bool { now.holdsWelcome }
     /// The state the properties above read: the rules' last answer (`welcome.onboarding`).
     private var now = View()
+    /// Meet Chief started on this launch (``begin(freshInstall:)``): the first run's own chat workspace stays away,
+    /// so the person lands in Chief with the composer ready.
+    public private(set) var startedThisLaunch = false
+    /// Whether this install has met Chief (Meet Chief started once, pending or done): Chief's old welcome never plays.
+    public var hasMet: Bool { defaults.string(forKey: Self.stateKey) != nil }
     /// The person's permission pick while its write runs (optimistic), else nil.
     private var pendingMode: ChiefPermissionMode?
     /// The person's subagent routing pick while its write runs (optimistic), else nil.
@@ -74,7 +79,11 @@ public final class ChiefOnboarding {
     /// - Parameter freshInstall: This install's first run, before it met Chief (``ChiefIntroStore/welcomePending``).
     /// - Returns: True when it started now.
     @discardableResult
-    public func begin(freshInstall: Bool) -> Bool { apply("begin", freshInstall: freshInstall) }
+    public func begin(freshInstall: Bool) -> Bool {
+        let started = apply("begin", freshInstall: freshInstall)
+        if started { startedThisLaunch = true }
+        return started
+    }
 
     /// Returns once Meet Chief is not on screen: at once when it is not. The first run's own chat workspace waits on this, so Home
     /// and Meet Chief stay in front until it ended (Continue, Skip, Start chatting): onboarding-golden-path-production red 2.
@@ -82,8 +91,8 @@ public final class ChiefOnboarding {
         for await shows in ObservationStream({ self.shows }) where !shows { return }
     }
 
-    /// The steps, in order.
-    public var steps: [ChiefOnboardingStep] { ChiefOnboardingStep.allCases }
+    /// The steps, in order: one calm conversation (`welcome/onboarding.rs` `STEPS`).
+    public var steps: [ChiefOnboardingStep] { [.meet] }
 
     /// The primary button: the next step, or on the last one, the end.
     public func next() { apply("next") }

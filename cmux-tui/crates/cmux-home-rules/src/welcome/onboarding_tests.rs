@@ -33,7 +33,7 @@ fn launch_reads_the_stored_state() {
 fn begin_starts_once_on_a_fresh_install() {
     let begin = |fresh, stored: Option<&str>, skips| {
         let cx = Context { fresh_install: fresh, ..cx(stored, skips) };
-        apply(State { step: Step::Look, ..State::default() }, Event::Begin, &cx)
+        apply(State::default(), Event::Begin, &cx)
     };
     let started = begin(true, None, false);
     assert!(started.started && started.state.shows && started.state.decided);
@@ -45,44 +45,35 @@ fn begin_starts_once_on_a_fresh_install() {
         begin(true, None, true),
     ] {
         assert!(!out.started && !out.state.shows && out.state.decided && out.store.is_none());
-        assert_eq!(out.state.step, Step::Look, "a refused begin leaves the step");
+        assert_eq!(out.state.step, Step::Meet);
     }
 }
 
-/// Next and Back walk the three steps; next on the last finishes; neither acts while hidden.
+/// Next finishes the single step; Back on the only step does nothing; neither acts while hidden.
 #[test]
 fn next_and_back_walk_the_steps() {
     let none = Context::default();
-    let failed = State { write_failed: true, ..shown(Step::Meet) };
-    let access = apply(failed, Event::Next, &none);
-    assert_eq!(
-        (access.state.step, access.state.write_failed, access.store),
-        (Step::Access, false, None)
-    );
-    assert_eq!(apply(shown(Step::Access), Event::Next, &none).state.step, Step::Look);
-    let end = apply(State { reopened: true, ..shown(Step::Look) }, Event::Next, &none);
+    let end = apply(State { reopened: true, write_failed: true, ..shown(Step::Meet) }, Event::Next, &none);
     assert_eq!(end.store, Some("done"));
-    assert_eq!(end.state, State { decided: true, ..State::default() });
-    let back = apply(State { write_failed: true, ..shown(Step::Look) }, Event::Back, &none);
-    assert_eq!((back.state.step, back.state.write_failed), (Step::Access, false));
+    assert_eq!(end.state, State { decided: true, write_failed: true, ..State::default() });
     let first = State { write_failed: true, ..shown(Step::Meet) };
     assert_eq!(
         apply(first, Event::Back, &none).state,
         first,
-        "Back on the first step does nothing"
+        "Back on the only step does nothing"
     );
-    let hidden = State { step: Step::Access, write_failed: true, ..State::default() };
+    let hidden = State { write_failed: true, ..State::default() };
     for event in [Event::Next, Event::Back, Event::Finish] {
         let out = apply(hidden, event, &none);
         assert_eq!((out.state, out.store), (hidden, None));
     }
 }
 
-/// Finish ends it for good at any step; reopen shows it again, at a named step.
+/// Finish ends it for good; reopen shows it again (unknown or legacy step names land on Meet).
 #[test]
 fn finish_and_reopen() {
     let out = apply(
-        State { reopened: true, write_failed: true, ..shown(Step::Access) },
+        State { reopened: true, write_failed: true, ..shown(Step::Meet) },
         Event::Finish,
         &Context::default(),
     );
@@ -90,11 +81,7 @@ fn finish_and_reopen() {
     assert_eq!(out.state, State { decided: true, write_failed: true, ..State::default() });
     let reopen = |step: Option<&str>| {
         let cx = Context { step: step.map(str::to_owned), ..Context::default() };
-        apply(
-            State { write_failed: true, step: Step::Access, ..State::default() },
-            Event::Reopen,
-            &cx,
-        )
+        apply(State { write_failed: true, ..State::default() }, Event::Reopen, &cx)
     };
     let again = reopen(None);
     assert_eq!(
@@ -102,8 +89,9 @@ fn finish_and_reopen() {
         State { shows: true, decided: true, reopened: true, ..State::default() }
     );
     assert_eq!(again.store, None);
-    assert_eq!(reopen(Some("look")).state.step, Step::Look);
-    assert_eq!(reopen(Some("access")).state.step, Step::Access);
+    assert_eq!(reopen(Some("meet")).state.step, Step::Meet);
+    assert_eq!(reopen(Some("look")).state.step, Step::Meet);
+    assert_eq!(reopen(Some("access")).state.step, Step::Meet);
     assert_eq!(reopen(Some("nope")).state.step, Step::Meet);
 }
 
@@ -147,28 +135,29 @@ fn look_cases() {
 /// The ops' wire: Swift's request and reply keys.
 #[test]
 fn ops_wire() {
-    let out = call("onboarding", &json!({"state": {"shows": true, "decided": true, "step": "access", "reopened": false, "writeFailed": true}, "event": "next", "stored": "pending", "skips": false, "freshInstall": false})).unwrap();
+    let out = call("onboarding", &json!({"state": {"shows": true, "decided": true, "step": "access", "reopened": false, "writeFailed": false}, "event": "next", "stored": "pending", "skips": false, "freshInstall": false})).unwrap();
     assert_eq!(
         out,
-        json!({"view": {"shows": true, "decided": true, "step": "look", "reopened": false, "writeFailed": false,
-        "index": 2, "canGoBack": true, "isLast": true, "holdsWelcome": true}, "store": null, "started": false})
+        json!({"view": {"shows": false, "decided": true, "step": "meet", "reopened": false, "writeFailed": false,
+        "index": 0, "canGoBack": false, "isLast": true, "holdsWelcome": false}, "store": "done", "started": false})
     );
-    let back = call("onboarding", &json!({"state": out["view"], "event": "back"})).unwrap();
-    assert_eq!(back["view"]["step"], json!("access"), "the view's derived keys are read past");
+    let back = call("onboarding", &json!({"state": {"shows": true, "decided": true, "step": "meet"}, "event": "back"})).unwrap();
+    assert_eq!(back["view"]["step"], json!("meet"), "the view's derived keys are read past");
     let launch = call("onboarding", &json!({"event": "launch"})).unwrap();
     assert_eq!(
         (
             launch["view"]["holdsWelcome"].clone(),
             launch["view"]["index"].clone(),
-            launch["view"]["canGoBack"].clone()
+            launch["view"]["canGoBack"].clone(),
+            launch["view"]["isLast"].clone(),
         ),
-        (json!(true), json!(0), json!(false))
+        (json!(true), json!(0), json!(false), json!(true))
     );
     let begin = call("onboarding", &json!({"event": "begin", "freshInstall": true})).unwrap();
     assert_eq!((begin["store"].clone(), begin["started"].clone()), (json!("pending"), json!(true)));
     assert_eq!(
         call("onboarding", &json!({"event": "reopen", "step": "look"})).unwrap()["view"]["step"],
-        json!("look")
+        json!("meet")
     );
     assert_eq!(
         call("onboardingPlace", &json!({"state": {"shows": true}, "lastSeq": 0, "otherChiefs": 0}))

@@ -51,6 +51,7 @@ final class HomeChiefOnboardingButton: NSView {
         self.style = style
         super.init(frame: .zero)
         wantsLayer = true
+        focusRingType = .none
         label.isSelectable = false
         label.alignment = .center
         label.lineBreakMode = .byTruncatingTail
@@ -144,7 +145,8 @@ final class HomeChiefOnboardingButton: NSView {
         }
         layer?.shadowOpacity = 0
         label.textColor = isHovered && live ? ink.hoverText : ink.text
-        let fill = isPressed && live ? ink.pressedFill : isHovered && live ? ink.hoverFill : ink.fill
+        // Keyboard focus is the hover fill: a quiet concentric highlight, never the system's blue ring.
+        let fill = isPressed && live ? ink.pressedFill : (isHovered || isFocused) && live ? ink.hoverFill : ink.fill
         layer?.backgroundColor = fill.cgColor
         layer?.borderWidth = style == .secondary ? hairline : 0
         layer?.borderColor = ink.border.cgColor
@@ -180,19 +182,31 @@ final class HomeChiefOnboardingButton: NSView {
         if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { onClick() }
     }
 
-    override var acceptsFirstResponder: Bool { isEnabled }
-    override var canBecomeKeyView: Bool { isEnabled }
-    override var focusRingMaskBounds: NSRect { bounds }
+    /// False keeps the keys where they are (a picker's search field): a click on it does not take them.
+    var takesKeyFocus = true
 
-    override func drawFocusRingMask() {
-        let radius = layer?.cornerRadius ?? 0
-        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+    override var acceptsFirstResponder: Bool { isEnabled && takesKeyFocus }
+    override var canBecomeKeyView: Bool { isEnabled && takesKeyFocus }
+
+    /// Keyboard focus, drawn as the hover fill.
+    private var isFocused = false { didSet { if isFocused != oldValue { paint() } } }
+
+    override func becomeFirstResponder() -> Bool {
+        let took = super.becomeFirstResponder()
+        if took { isFocused = true }
+        return took
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let gave = super.resignFirstResponder()
+        if gave { isFocused = false }
+        return gave
     }
 
     override func keyDown(with event: NSEvent) {
         guard isEnabled, !isHiddenOrHasHiddenAncestor else { return super.keyDown(with: event) }
         switch event.keyCode {
-        case 36, 76: if !event.isARepeat { onClick() } // Return, keypad Enter
+        case 36, 76, 49: if !event.isARepeat { onClick() } // Return, keypad Enter, Space
         default: super.keyDown(with: event)
         }
     }

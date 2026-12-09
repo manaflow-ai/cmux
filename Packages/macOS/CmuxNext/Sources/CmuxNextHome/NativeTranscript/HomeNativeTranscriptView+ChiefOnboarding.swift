@@ -24,18 +24,42 @@ extension HomeNativeTranscriptView {
         if appearing { chiefOnboarding.animateIn() }
     }
 
-    /// A click on the card: the host runs it; Start chatting also puts the keyboard in the message box.
+    /// A click on the card: the host runs it; a prompt also puts the keyboard back in the message box.
     func chiefOnboardingClicked(_ action: HomeChiefOnboardingAction) {
-        let starts = action == .next && chiefOnboarding.state?.isLast == true
         onChiefOnboarding(action)
-        if starts { transcript.focusPrimaryInputForTyping() }
+        if case .starter = action { transcript.focusPrimaryInputForTyping() }
     }
 
-    /// A message typed in the box while the card shows: the card takes it as the step's answer (true), and the box
-    /// clears; false sends it as usual.
+    /// A message sent from the box while the card shows: the host holds it until the startup check ends (true: the
+    /// box clears and the card shows it as sent); false sends it as usual.
     func chiefOnboardingAnswered(_ text: String) -> Bool {
-        guard !chiefOnboarding.isHidden, chiefOnboarding.state != nil else { return false }
-        return chiefOnboarding.takeAnswer(text)
+        guard !sendingChiefOnboardingHeld, !chiefOnboarding.isHidden, chiefOnboarding.state != nil else { return false }
+        return onChiefOnboardingSend(text)
+    }
+
+    /// Shows `text` on the card as the person's message waiting for the check (nil: none).
+    public func showChiefOnboardingHeld(_ text: String?) {
+        chiefOnboarding.showHeld(text)
+        needsLayout = true
+    }
+
+    /// Whether a message waits on the card for the startup check.
+    public var isChiefOnboardingHolding: Bool { !chiefOnboarding.held.isHidden }
+
+    /// Sends `text` to Chief through the message box, as if typed: the held message once the check ended, or a prompt.
+    /// - Returns: The box's send result (nil: sent).
+    @discardableResult
+    public func sendChiefOnboardingMessage(_ text: String) -> String? {
+        sendingChiefOnboardingHeld = true
+        defer { sendingChiefOnboardingHeld = false }
+        transcript.setDraft(text)
+        return transcript.sendDraft()
+    }
+
+    /// Chief's opening lines as the card shows them (the greeting, what it does, and what it runs on), to keep as
+    /// Chief's messages when the conversation starts.
+    public var chiefOnboardingLines: [String] {
+        [chiefOnboarding.greeting.text, chiefOnboarding.capabilities.text, chiefOnboarding.detected.text]
     }
 
     /// Places Meet Chief as the chat's first messages (the lab's inline variant): the column runs from the

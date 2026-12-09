@@ -1,0 +1,70 @@
+import CmuxNextDaemon
+import CmuxNextHome
+@testable import CmuxNextHomeEngine
+import Foundation
+import Testing
+
+/// Meet Chief's startup check (2026-12-08 brief): Claude first, then Antigravity, then Codex, else Particle-1; a
+/// sign-in the check cannot see without the Keychain counts as signed in; a model the catalog lacks is Default.
+@MainActor @Suite struct ChiefOnboardingDetectionTests {
+    static func json(_ text: String) throws -> JSONValue {
+        try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+    }
+
+    static let catalog = """
+    {"harnesses": [
+      {"harness": "claude", "models": [{"id": "claude-opus-5-5", "name": "Opus 5.5"}, {"id": "claude-sonnet-5-5", "name": "Sonnet 5.5"}]},
+      {"harness": "antigravity", "models": [{"id": "gemini-4-neon-medium", "name": "Gemini 4 Neon"}]},
+      {"harness": "codex", "models": [{"id": "gpt-6.1-sol-preview", "name": "GPT-6.1 Sol"}]}
+    ]}
+    """
+
+    static func health(claude: String?, antigravity: String?, codex: String?) throws -> JSONValue {
+        func row(_ id: String, _ auth: String?) -> String {
+            guard let auth else { return #"{"id": "\#(id)", "auth": "signedOut"}"# }
+            return #"{"id": "\#(id)", "path": "/usr/local/bin/\#(id)", "auth": "\#(auth)", "authSource": "src-\#(id)", "endpoint": "host-\#(id)"}"#
+        }
+        return try json(#"{"harnesses": [\#(row("claude", claude)), \#(row("antigravity", antigravity)), \#(row("codex", codex))]}"#)
+    }
+
+    @Test func healthRowsBecomeAccountsWithNoSecret() throws {
+        let accounts = HomeChiefOnboardingChief.accounts(from: try Self.health(claude: "unknown", antigravity: "expired", codex: nil))
+        #expect(accounts.map(\.id) == ["claude", "antigravity", "codex"])
+        #expect(accounts.map(\.ready) == [true, false, false], "unknown is ready (no Keychain read); expired and missing are not")
+        #expect(accounts.map(\.installed) == [true, true, false])
+        #expect(accounts.first?.authSource == "src-claude" && accounts.first?.endpoint == "host-claude")
+    }
+
+    @Test func claudeWinsThenAntigravityThenCodexElseParticle() throws {
+        let catalog = try Self.json(Self.catalog)
+        func winner(_ claude: String?, _ antigravity: String?, _ codex: String?) throws -> HomeChiefOnboardingChief.Winner {
+            let accounts = HomeChiefOnboardingChief.accounts(from: try Self.health(claude: claude, antigravity: antigravity, codex: codex))
+            return HomeChiefOnboardingChief.winner(accounts, catalog: catalog, shown: nil)
+        }
+        #expect(try winner("signedIn", "signedIn", "signedIn") == .init(harness: "claude", model: "claude-opus-5-5", effort: "high"))
+        #expect(try winner("signedOut", "signedIn", "signedIn") == .init(harness: "antigravity", model: "gemini-4-neon-medium", effort: "medium"))
+        // GPT-6.2 Sol is not in the catalog: GPT-6.1 Sol by prefix.
+        #expect(try winner(nil, nil, "signedIn") == .init(harness: "codex", model: "gpt-6.1-sol-preview", effort: "medium"))
+        #expect(try winner(nil, "expired", "signedOut") == .init(harness: "cmux", model: nil, effort: nil))
+    }
+
+    @Test func aModelTheCatalogLacksIsDefault() throws {
+        let accounts = HomeChiefOnboardingChief.accounts(from: try Self.health(claude: "signedIn", antigravity: nil, codex: nil))
+        #expect(HomeChiefOnboardingChief.winner(accounts, catalog: nil, shown: nil).model == nil)
+    }
+
+    /// Each DEV simulation shows the waterfall's own default, also on a Mac whose catalog lacks the model: Antigravity
+    /// on Gemini 4 Neon Medium at Medium (never Low), and a clean Mac on Particle-1.
+    @Test func eachSimulationShowsTheWaterfallsDefault() {
+        func winner(_ simulation: HomeChiefOnboardingSimulation) -> HomeChiefOnboardingChief.Winner {
+            HomeChiefOnboardingChief.winner(HomeChiefOnboardingChief.simulatedAccounts(simulation), catalog: nil, shown: nil, simulated: true)
+        }
+        #expect(winner(.claude) == .init(harness: "claude", model: "claude-opus-5-5", effort: "high"))
+        #expect(winner(.antigravity) == .init(harness: "antigravity", model: "gemini-4-neon-medium", effort: "medium"))
+        #expect(winner(.codex) == .init(harness: "codex", model: "gpt-6.2-sol", effort: "medium"))
+        #expect(winner(.cleanMissing) == .init(harness: "cmux", model: nil, effort: nil))
+        #expect(winner(.cleanSignedOut) == .init(harness: "cmux", model: nil, effort: nil))
+        #expect(HomeChiefOnboardingChief.simulatedAccounts(.cleanSignedOut).filter { $0.id != "cmux" }.allSatisfy { $0.installed && !$0.ready })
+        #expect(HomeChiefOnboardingChief.simulatedAccounts(.cleanMissing).filter { $0.id != "cmux" }.allSatisfy { !$0.installed })
+    }
+}
