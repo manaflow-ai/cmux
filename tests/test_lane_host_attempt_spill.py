@@ -5,7 +5,7 @@ Leo, 2026-12-06: "can blacksmith/namespace help? can better utilization help. ne
 value, this goes for everybody". On 2026-12-09 the label's p95 queue wait was 18 min while Namespace and Blacksmith
 had room: runs-on was the bare label, so a re-run rejoined the same queue. Now attempt 1 asks for the owned lane
 hosts, and an attempt past 1 asks for vars.CI_GATE_LINUX (Namespace first, Blacksmith when the watchdog turns
-Namespace off), with Blacksmith 4 vCPU when the variable is unset. The fleet's queue rescue cancels and re-runs a held
+Namespace off), with the 4-vCPU pool (vars.RUNNER_POOLS linux_4) when it is unset. The fleet's queue rescue cancels and re-runs a held
 attempt-1 run of these jobs past 120 s. A job that reads a secret or names an environment keeps the bare label: a
 vendor runner is never handed a credentialed job by a re-run.
 """
@@ -20,7 +20,7 @@ import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 LABEL = "'cmux-lane-host-linux'"
-SPILL = "github.run_attempt > 1 && (vars.CI_GATE_LINUX || 'blacksmith-4vcpu-ubuntu-2404') || 'cmux-lane-host-linux' }}"
+SPILL = "github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}"
 
 
 def lane_host_jobs():
