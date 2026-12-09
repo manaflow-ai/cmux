@@ -715,11 +715,8 @@ class SigningOwnedMacTests(unittest.TestCase):
     def test_the_signer_pick_never_widens(self) -> None:
         """nightly-next-one reads SIGNER_PICKER's pin like an owned pick: whatever the census and holders say, the pin
         starts with the signer label and adds at most one runner label of a runner carrying it."""
-        import importlib.util
         import random
-        spec = importlib.util.spec_from_file_location("nightly_next_signer_pick", ROOT / SIGNER_PICKER)
-        picker = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(picker)
+        import nightly_next_signer_pick as picker  # scripts/ci, on sys.path above
         rng = random.Random(17011)
         names = ["cmux15-glaeda", "cmux15-glaeda-1", "ultra1-glaeda", "ultra1-glaeda-1", "ultra2-glaeda",
                  "cmux7s-mac-mini-glaeda", "cmux15-glaeda-nightly-only-4"]

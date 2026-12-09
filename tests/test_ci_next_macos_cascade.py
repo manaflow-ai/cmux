@@ -2652,6 +2652,9 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         # Counts the decisions a fresh Mac's first launch shows (#70435): a clean VM with no Claude Code, no Codex and
         # no cmux state. An owned side-lane Mac has all three, and the walk reads one as "not judged", never a count.
         "first-run-decisions-check.yml walk: runs-on[0]",
+        # smoke-26 is the Stable DMG's UI test on macOS 26 and refuses any other OS. The owned side lane is the
+        # macOS 27 Xcode 27.2 pool, so Blacksmith macOS 26 is the only macOS 26 there is (run 48235870162).
+        "stable-next.yml smoke-26: runs-on[0]",
         # The AX driver's Accessibility grant takes root, which the owned mac-gui hosts lack (#68684, run 46308821592).
         "screen-share-remote-commands-timing.yml viewer: runs-on[0]",
         "cmux-next-dev-daily.yml sign: runs-on[0]",
