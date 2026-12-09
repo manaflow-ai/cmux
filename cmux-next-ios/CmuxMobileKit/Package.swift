@@ -167,7 +167,7 @@ let package = Package(
             .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
             // Toggle Terminal and Chat: which faces a tab offers and what a tap does are Rust's.
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
-        ]),
+        ], resources: [.process("Resources")]),
         // Home: the Messages-style conversation list and the Chief chat over CmuxConversation.
         // CmuxMobileBrowserStream: the info page's Computer card streams a Cloud machine's screen.
         .target(name: "CmuxMobileChief", dependencies: [
@@ -429,6 +429,8 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
         let present = sources.filter { entries.contains($0) }
         target.exclude = entries.filter { !present.contains($0) }.sorted()
         target.sources = present
+        // A projected target's resources (its string catalog) are excluded with the rest.
+        target.resources = nil
         target.dependencies = dependencies
     }
     try project("CmuxMobileLive", directory: "Sources/CmuxMobileLive", sources: [
@@ -454,6 +456,9 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
         .package(path: "../../Packages/Shared/CMUXAuthCore"),
         .package(path: "../../Packages/Shared/CmuxConnectivityTelemetry"),
         .package(path: "../../Packages/Shared/CmuxTelemetryUplink"),
+        // CmuxMobileTransport and its tests record surface latency through it (run 48191264852:
+        // "unknown package 'CmuxSurfaceLatency' in dependencies of target 'CmuxMobileTransport'").
+        .package(path: "../../Packages/Shared/CmuxSurfaceLatency"),
         .package(path: "../../Packages/Shared/CmuxEgress"),
         .package(path: "../../vendor/stack-auth-swift-sdk-prerelease"),
         // CryptoKit's API for CmuxMobileNotifications (`import Crypto` where CryptoKit is absent).

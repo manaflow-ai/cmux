@@ -80,7 +80,7 @@ extension LiveFeed {
                 switch event {
                 case .userMessage:
                     (message, messageID, startKnown, boundary, broken) = ("", nil, false, true, true)
-                case .turnResult(let id, _, _, _) where id == turnID:
+                case .turnResult(let id, _, _, _, _) where id == turnID:
                     ended = true
                     break scan
                 case .update(.agentMessageChunk(let text, let id)):

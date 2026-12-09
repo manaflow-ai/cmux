@@ -11,7 +11,48 @@ import { useRowState, useSettingsRouter, useSettingsSelector, useStore } from ".
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
 import { CLOUD_GITHUB_AUTH_MODE_KEY, CLOUD_USE_MY_GITHUB_LOGIN_KEY } from "./CloudGitHubRows";
 import { terminalSignIn, type SettingsSignIn } from "./useSettingsSignIn";
+import type { GitHubConnectionState } from "../ops";
 import { t } from "../strings";
+
+type GitHubConnectionRow = GitHubConnectionState["connections"][number];
+
+/**
+ * Collapses duplicate GitHub App rows referencing the same installation (`accountKey`, or identical
+ * active rows on older hosts without `accountKey`), preferring an active/owned/newer entry.
+ */
+export function dedupeGitHubConnections(connections: readonly GitHubConnectionRow[]): GitHubConnectionRow[] {
+  const result: GitHubConnectionRow[] = [];
+  const indexByKey = new Map<string, number>();
+  for (const row of connections) {
+    const rawKey = row.accountKey?.trim().toLowerCase();
+    const key = rawKey
+      ? `key:${rawKey}`
+      : row.canReconfigure
+        ? `active:${row.account.trim().toLowerCase()}|${row.status}|${row.canDisconnect ? "1" : "0"}|${[...row.permissions].sort().join(",")}`
+        : null;
+    if (!key) {
+      result.push(row);
+      continue;
+    }
+    const existingIndex = indexByKey.get(key);
+    if (existingIndex === undefined) {
+      indexByKey.set(key, result.length);
+      result.push(row);
+      continue;
+    }
+    const existing = result[existingIndex]!;
+    if (Boolean(row.canReconfigure) !== Boolean(existing.canReconfigure)) {
+      if (row.canReconfigure) result[existingIndex] = row;
+      continue;
+    }
+    if (row.canDisconnect !== existing.canDisconnect) {
+      if (row.canDisconnect) result[existingIndex] = row;
+      continue;
+    }
+    result[existingIndex] = row;
+  }
+  return result;
+}
 
 export function shouldShowGitHubSignIn(running: ActiveSignIn | null, rows: readonly AccountRowWire[]): boolean {
   return running?.family === "github" && (running.account === null || !rows.some((row) => row.id === running.account));
@@ -115,7 +156,8 @@ export function GitHubAccountsCard({
   if (!hasContent) return null;
 
   const signedOutOfCmux = Boolean(github?.signIn);
-  const appConnected = (github?.connections.length ?? 0) > 0;
+  const appConnections = github ? dedupeGitHubConnections(github.connections) : [];
+  const appConnected = appConnections.length > 0;
   const activeCliRow =
     githubCliRows.find((row) => row.default && row.signedIn) ?? githubCliRows.find((row) => row.signedIn);
   const mode = typeof authModeState.value === "string" ? authModeState.value : "unset";
@@ -171,7 +213,7 @@ export function GitHubAccountsCard({
           </div>
         )}
 
-        {github && !signedOutOfCmux && github.connections.length === 0 && (
+        {github && !signedOutOfCmux && appConnections.length === 0 && (
           <div className="row accounts-row" data-github-app="">
             <div className="row-main">
               <GitHubIcon />
@@ -196,96 +238,95 @@ export function GitHubAccountsCard({
           </div>
         )}
 
-        {github?.connections.map((connection, index) => (
-          <div className="row accounts-row" key={connection.id} data-github-connection={connection.id}>
-            <div className="row-main">
-              <GitHubIcon />
-              <div className="row-label">
-                <div className="accounts-title-line">
-                  <span className="row-title">{connection.account}</span>
-                  <span className="accounts-badge" data-github-method="app">
-                    GitHub App
-                  </span>
+        {github &&
+          appConnections.map((connection, index) => (
+            <div className="row accounts-row" key={connection.id} data-github-connection={connection.id}>
+              <div className="row-main">
+                <GitHubIcon />
+                <div className="row-label">
+                  <div className="accounts-title-line">
+                    <span className="row-title">{connection.account}</span>
+                    <span className="accounts-badge" data-github-method="app">
+                      GitHub App
+                    </span>
+                  </div>
+                  <div className="row-help">
+                    {[connection.status, ...connection.permissions].filter(Boolean).join(" · ")}
+                  </div>
+                  {confirming === connection.id && <output className="row-help">{github.confirm}</output>}
                 </div>
-                <div className="row-help">
-                  {[connection.status, ...connection.permissions].filter(Boolean).join(" · ")}
-                </div>
-                {confirming === connection.id && <output className="row-help">{github.confirm}</output>}
-              </div>
-              <div className="row-control accounts-buttons">
-                {confirming === connection.id ? (
-                  <>
-                    <Button
-                      danger
-                      type="button"
-                      className="button danger"
-                      disabled={github.busy}
-                      onClick={() => {
-                        setConfirming(null);
-                        void store.runAccounts({
-                          action: "githubDisconnect",
-                          account: connection.id,
-                        });
-                      }}
-                    >
-                      {github.disconnect}
-                    </Button>
-                    <Button type="button" className="button" onClick={() => setConfirming(null)}>
-                      {github.cancel}
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    {github.reconfigure && connection.canReconfigure && (
+                <div className="row-control accounts-buttons">
+                  {confirming === connection.id ? (
+                    <>
                       <Button
+                        danger
                         type="button"
-                        className="button"
-                        data-github-action="reconfigure"
+                        className="button danger"
                         disabled={github.busy}
-                        onClick={() => void store.runAccounts({ action: "githubReconfigure", account: connection.id })}
+                        onClick={() => {
+                          setConfirming(null);
+                          void store.runAccounts({
+                            action: "githubDisconnect",
+                            account: connection.id,
+                          });
+                        }}
                       >
-                        {github.reconfigure}
+                        {github.disconnect}
                       </Button>
-                    )}
-                    {index === github.connections.length - 1 && github.canConnect && (
+                      <Button type="button" className="button" onClick={() => setConfirming(null)}>
+                        {github.cancel}
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      {github.reconfigure && connection.canReconfigure && (
+                        <Button
+                          type="button"
+                          className="button"
+                          data-github-action="reconfigure"
+                          disabled={github.busy}
+                          onClick={() =>
+                            void store.runAccounts({ action: "githubReconfigure", account: connection.id })
+                          }
+                        >
+                          {github.reconfigure}
+                        </Button>
+                      )}
+                      {index === appConnections.length - 1 && github.canConnect && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="button accounts-connect-btn"
+                          data-github-action="connect"
+                          disabled={github.busy}
+                          onClick={() => void store.runAccounts({ action: "githubConnect" })}
+                        >
+                          {github.connect}
+                          <ExternalArrow />
+                        </Button>
+                      )}
                       <Button
-                        type="button"
+                        danger
                         variant="ghost"
-                        className="button accounts-connect-btn"
-                        data-github-action="connect"
-                        disabled={github.busy}
-                        onClick={() => void store.runAccounts({ action: "githubConnect" })}
+                        type="button"
+                        className="button accounts-ghost-danger"
+                        data-github-action="disconnect"
+                        disabled={github.busy || !connection.canDisconnect}
+                        onClick={() => setConfirming(connection.id)}
                       >
-                        {github.connect}
-                        <ExternalArrow />
+                        {github.disconnect}
                       </Button>
-                    )}
-                    <Button
-                      danger
-                      variant="ghost"
-                      type="button"
-                      className="button accounts-ghost-danger"
-                      data-github-action="disconnect"
-                      disabled={github.busy || !connection.canDisconnect}
-                      onClick={() => setConfirming(connection.id)}
-                    >
-                      {github.disconnect}
-                    </Button>
-                  </>
-                )}
+                    </>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        ))}
+          ))}
 
         {githubCliRows.map((row) => {
           const signingThisRow = running?.family === "github" && running.account === row.id;
           const waits = signIn.busy === row.id || signingThisRow;
-          const meta = [
-            row.email && row.email !== row.name ? row.email : null,
-            row.plan ?? null,
-            row.builtin ? strings.t("signIn.account.cliLogin") : "GitHub CLI",
-          ]
+          const meta = [row.email && row.email !== row.name ? row.email : null, row.plan ?? null]
             .filter(Boolean)
             .join(" · ");
           return (
@@ -378,8 +419,14 @@ export function GitHubAccountsCard({
             <div className="row accounts-row accounts-row-action" data-sign-in-add="github">
               <div className="row-main">
                 <div className="row-label">
-                  <div className="row-title">GitHub CLI</div>
-                  <div className="row-help">{cliDetail}</div>
+                  {githubCliRows.length > 0 ? (
+                    <div className="row-help">Add another GitHub CLI account</div>
+                  ) : (
+                    <>
+                      <div className="row-title">GitHub CLI</div>
+                      <div className="row-help">{cliDetail}</div>
+                    </>
+                  )}
                 </div>
                 <div className="row-control accounts-buttons">
                   <Button

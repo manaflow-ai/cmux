@@ -252,6 +252,18 @@
     "class": "brand",
     "source": "Codex"
   },
+  "home.chiefOnboarding.harness.antigravity.title": {
+    "class": "brand",
+    "source": "Antigravity"
+  },
+  "home.chiefOnboarding.harness.particle.title": {
+    "class": "brand",
+    "source": "Particle-1"
+  },
+  "home.chiefOnboarding.harness.particle.model": {
+    "class": "technical",
+    "source": "Non-ZDR"
+  },
   "cloud.welcome.title.eyebrow": {
     "class": "brand",
     "source": "cmux cloud"
@@ -8751,6 +8763,17 @@
       "vi": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
       "zh-Hans": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
       "zh-Hant": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660)."
+    }
+  },
+  "menu.browserMore.closedTabsCount": {
+    "source": "%lld Tabs",
+    "identityLocales": {
+      "de": {
+        "reason": "Tabs is the standard German plural noun for browser tabs.",
+        "values": [
+          "%lld Tabs"
+        ]
+      }
     }
   }
 }

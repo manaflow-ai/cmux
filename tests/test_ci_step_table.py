@@ -873,8 +873,11 @@ PIPELINE_RUNS_ON_FORKS = ("${{ github.repository_owner != 'manaflow-ai' && 'ubun
                           "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
                           "'ubuntu-24.04' || ")
 PIPELINE_LINUX_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
+                          + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || "
                           + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
-PIPELINE_WEB_BROWSER_RUNS_ON = PIPELINE_RUNS_ON_FORKS + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
+# Both measure over the 4x8 overflow shape under pr-router.yml (11.3 and 15.0 GiB): the L label first (overflow_memory_floor.py).
+PIPELINE_WEB_BROWSER_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
+                                + "vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
 PIPELINE_NEVER_ON_A_PULL_REQUEST = ("ios", "ios-macos")
 # The linux job's heavy-at-land switch (CI_PR_LINUX_AT_LAND=1): a ready-to-land head runs it only on the event that
 # adds the label. Unset, the expression reads as PIPELINE_LAND_TIER.
@@ -1823,6 +1826,45 @@ class SetupTest(unittest.TestCase):
         code, out = self.run_job(t, "linux", ["docs/x.md"])
         self.assertNotIn("made-", out)
 
+    def test_rust_setup_installs_only_when_pinned_components_are_missing(self) -> None:
+        cases = {
+            "warm mac": ("clippy-aarch64-apple-darwin\nrustfmt-aarch64-apple-darwin", 0, False),
+            "warm linux": ("clippy-x86_64-unknown-linux-gnu\nrustfmt-x86_64-unknown-linux-gnu", 0, False),
+            "missing clippy": ("rustfmt-x86_64-unknown-linux-gnu", 0, True),
+            "missing rustfmt": ("clippy-x86_64-unknown-linux-gnu", 0, True),
+            "missing toolchain": ("", 1, True),
+        }
+        setup = ci_steps.load().tools["rust"]
+        for name, (components, query_exit, installs) in cases.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                bin_dir = root / "cargo" / "bin"
+                bin_dir.mkdir(parents=True)
+                rustup = bin_dir / "rustup"
+                rustup.write_text(
+                    '#!/bin/sh\n'
+                    'case "$*" in\n'
+                    '  "component list --toolchain 1.94.0 --installed")\n'
+                    '    [ "$RUSTUP_AUTO_INSTALL" = 0 ] || exit 90\n'
+                    '    printf "%s\\n" "$COMPONENTS"; exit "$QUERY_EXIT" ;;\n'
+                    '  "toolchain install 1.94.0 --profile minimal --component clippy,rustfmt")\n'
+                    '    touch "$INSTALL_RECORD" ;;\n'
+                    '  *) exit 91 ;;\n'
+                    'esac\n'
+                )
+                rustup.chmod(0o755)
+                marker = root / "installed"
+                env = dict(os.environ, CARGO_HOME=str(bin_dir.parent), CI_TOOLS=str(root / "tools"),
+                           GITHUB_ACTIONS="false", COMPONENTS=components, QUERY_EXIT=str(query_exit),
+                           INSTALL_RECORD=str(marker))
+                result = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", setup],
+                    env=env, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(marker.exists(), installs)
+                self.assertTrue((root / "tools" / "bin" / "cargo").is_symlink())
+
     def test_tools_only_makes_every_routed_steps_tools_and_runs_no_step(self) -> None:
         # A pool image bake warms the caches the tools keep (RUNNER_TOOL_CACHE, CARGO_HOME) without a step.
         t = table('''
@@ -2446,6 +2488,9 @@ class PipelineTest(unittest.TestCase):
                     self.assertEqual(job["runs-on"], PIPELINE_WEB_BROWSER_RUNS_ON if name == "web-browser"
                                      else PIPELINE_LINUX_RUNS_ON)
                 steps = [s for s in ci_steps.load().steps.values() if s.job == name and s.name not in elsewhere]
+                # A named step's first line exits 0 unless `ci/run step` named it, so a routed job spends no budget on it.
+                steps = [s for s in steps if not (s.klass == "named" and s.run.strip().splitlines()[0].startswith(
+                    f'[ "${{CI_STEP_NAMED:-}}" = {s.name} ] || '))]
                 shared = [s for s in steps if not s.alone]
                 need = (ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT
                         + -(-len(shared) // 2) * max((s.timeout for s in shared), default=0)
@@ -2960,49 +3005,53 @@ class MacJobTest(unittest.TestCase):
                          "cmux-next-fast-tier-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}")
 
     def test_each_step_asks_the_router_first(self) -> None:
-        steps = [s for s in ci_steps.load().steps.values() if s.job == "mac"]
+        table = ci_steps.load()
+        mac_steps = [step for step in table.steps.values() if step.job == "mac"]
+        steps = [step for step in mac_steps if step.klass == "pr"]
+        named = [step for step in mac_steps if step.klass == "named"]
+        self.assertLessEqual({"chat-renderer-placement", "lifecycle-accounts-walk"}, {step.name for step in named})
         # The accounts walk (#70592) checks the published NIGHTLY, not the change: it runs only by name (`ci/run step`
         # sets CI_STEP_NAMED), so a routed mac job (a pipeline change, an unknown diff) skips it on its first line.
-        named_only = {"lifecycle-accounts-walk"}
+        first = table.steps["lifecycle-accounts-walk"].run.strip().splitlines()[0]
+        self.assertTrue(first.startswith('[ "${CI_STEP_NAMED:-}" = lifecycle-accounts-walk ] || '), first)
+        self.assertTrue(first.endswith("exit 0; }"), first)
         # head-compile.sh's verdict tests on macOS awk (the compile-check-fleet job reads verdicts on a Mac): routed by
         # their own named files alone, no glob and no Swift tier, so the router has nothing to narrow.
+        named_only = {"chat-renderer-placement", "lifecycle-accounts-walk"}
         own_files = {"head-compile-verdicts-macos"}
-        # The CmuxNext CI target graph's --check needs swift package dump-package: routed by the manifest, the graph,
-        # the test sources and its script, and it asks for no Swift tier (no build, only the dump).
         own_inputs = {"ci-target-graph"}
         # The stable Assets.car check (#72876) runs actool on a Mac: routed by its script, its test and the asset
         # catalogs (globs), and it asks for no Swift tier (no build).
         own_catalog = {"ios-stable-assets-car"}
-        self.assertEqual(sorted(s.name for s in steps),
-                         ["ci-target-graph", "head-compile-verdicts-macos", "ios-stable-assets-car",
-                          "lifecycle-accounts-walk", "mac-fast-tier"])
-        for step in [s for s in steps if s.name in named_only]:
+        self.assertEqual(sorted(step.name for step in steps),
+                         ["ci-target-graph", "head-compile-verdicts-macos", "ios-stable-assets-car", "mac-fast-tier"])
+        for step in [step for step in named if step.name in named_only]:
             with self.subTest(step=step.name):
                 first = step.run.strip().splitlines()[0]
                 self.assertTrue(first.startswith(f'[ "${{CI_STEP_NAMED:-}}" = {step.name} ] || '), first)
                 self.assertTrue(first.endswith("exit 0; }"), first)
-        for step in [s for s in steps if s.name in own_files]:
+        for step in [step for step in steps if step.name in own_files]:
             with self.subTest(step=step.name):
                 self.assertTrue(step.inputs and step.blocks)
                 for path in step.inputs:
                     self.assertTrue((ROOT / path).is_file(), path)
                 self.assertNotIn("mac_tiers.py", step.run)
-        for step in [s for s in steps if s.name in own_inputs]:
+        for step in [step for step in steps if step.name in own_inputs]:
             with self.subTest(step=step.name):
                 self.assertTrue(step.inputs and step.blocks and step.land_gate)
                 for path in step.inputs:
                     if "*" not in path:
                         self.assertTrue((ROOT / path).is_file(), path)
                 self.assertNotIn("mac_tiers.py", step.run)
-        for step in [s for s in steps if s.name in own_catalog]:
+        for step in [step for step in steps if step.name in own_catalog]:
             with self.subTest(step=step.name):
                 self.assertTrue(step.inputs and step.blocks)
                 for path in step.inputs:
                     if "*" not in path:
                         self.assertTrue((ROOT / path).is_file(), path)
                 self.assertNotIn("mac_tiers.py", step.run)
-        steps = [s for s in steps if s.name not in named_only | own_files | own_inputs | own_catalog]
-        canary = ci_steps.load().steps["swift-canary"]
+        steps = [step for step in steps if step.name not in own_files | own_inputs | own_catalog]
+        canary = table.steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):
                 tier = {"mac-fast-tier": "fast_tier", "swift-canary": "swift_canary"}[step.name]
@@ -3010,7 +3059,10 @@ class MacJobTest(unittest.TestCase):
                 self.assertTrue(first.startswith(f"python3 -I scripts/ci/mac_tiers.py has {tier} "), first)
                 self.assertTrue(first.endswith("|| exit 0"), first)
                 self.assertTrue(step.inputs and step.blocks)
-        self.assertTrue(ci_steps.load().steps["mac-fast-tier"].alone)
+        for step in named:
+            with self.subTest(named_step=step.name):
+                self.assertFalse(step.run.strip().splitlines()[0].startswith("python3 -I scripts/ci/mac_tiers.py has "))
+        self.assertTrue(table.steps["mac-fast-tier"].alone)
 
     def test_the_canary_compiles_on_the_build_fleet_not_a_mac(self) -> None:
         # Leo, 2026-11-25: "stop waiting on ci to get these things in" (the Mac queue was 175 deep).

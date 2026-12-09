@@ -34,6 +34,7 @@ import argparse
 import base64
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -307,6 +308,20 @@ def _git(args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess | 
         return None
 
 
+def _is_shallow() -> bool:
+    """Whether this checkout is shallow (its git dir holds a `shallow` file). A depth-limited fetch into a full clone
+    would make it shallow (tests/test_ci_no_shallow_dev_fetch.py), so push_ref passes --depth=1 only here."""
+    root = Path(__file__).resolve().parents[2]
+    git = root / ".git"
+    if git.is_file():
+        text = git.read_text(encoding="utf-8", errors="replace").strip()
+        git = (root / text.split(":", 1)[1].strip()).resolve() if text.startswith("gitdir:") else git
+        common = git / "commondir"
+        if common.is_file():
+            git = (git / common.read_text(encoding="utf-8").strip()).resolve()
+    return (git / "shallow").exists()
+
+
 def push_ref(repo: str, sha: str, expect: str) -> bool:
     """Move GOLDEN_REF from EXPECT (its value just read) to sha with `git push` over HTTPS, leased on EXPECT.
 
@@ -328,7 +343,8 @@ def push_ref(repo: str, sha: str, expect: str) -> bool:
            "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
            "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}"}
     url = f"https://github.com/{repo}.git"
-    got = _git(["fetch", "--no-tags", "--depth=1", url, expect], env)
+    depth = ["--depth=1"] if _is_shallow() else []
+    got = _git(["fetch", "--no-tags", *depth, url, expect], env)
     if got is None or got.returncode != 0:
         if got is not None:
             print(f"nightly_golden: git fetch {expect[:12]} failed: {got.stderr.strip()[-300:]}", file=sys.stderr)
