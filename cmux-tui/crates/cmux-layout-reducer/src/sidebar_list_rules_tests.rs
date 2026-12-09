@@ -289,6 +289,42 @@ fn past_the_row_limit_the_rest_hide_behind_show_more_but_the_active_and_needing_
     );
 }
 
+#[test]
+fn a_member_pinned_in_its_group_stays_out_of_every_fold_and_of_show_more() {
+    let pin = |w: Workspace| Workspace { pinned: true, ..w };
+    // A group's members as the document lists them: its pins first.
+    let workspaces = vec![
+        Some(pin(done("pinned-done"))),
+        Some(pin(ws("pinned-settled"))),
+        Some(pin(ws("pinned-auto"))),
+        Some(done("done")),
+        Some(ws("live")),
+    ];
+    let drawn = entries(&[(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)]);
+    let o = FoldOptions {
+        folds_done: true,
+        settled: HashSet::from(["pinned-settled".to_owned()]),
+        automatic: HashSet::from(["pinned-auto".to_owned()]),
+        ..FoldOptions::default()
+    };
+    assert_eq!(
+        fold(&drawn, &workspaces, &[], &o),
+        entries(&[(0, 0), (1, 0), (2, 0), (4, 0), (DONE_FOLD, 1)]),
+        "only the unpinned Done row folds"
+    );
+    // More pins than the row limit: each still shows, and the limit counts them.
+    let limited = FoldOptions { row_limit: 1, ..FoldOptions::default() };
+    assert_eq!(
+        fold(&drawn, &workspaces, &[], &limited),
+        entries(&[(0, 0), (1, 0), (2, 0), (SHOW_MORE, 2)])
+    );
+    // A pin under a Done parent of the session tree keeps the parent's run in place.
+    let tree = vec![Some(done("root")), Some(pin(ws("child"))), Some(done("other"))];
+    let nested = entries(&[(0, 0), (1, 1), (2, 0)]);
+    let o = FoldOptions { folds_done: true, ..FoldOptions::default() };
+    assert_eq!(fold(&nested, &tree, &[], &o), entries(&[(0, 0), (1, 1), (DONE_FOLD, 1)]));
+}
+
 // SidebarDragKeepsDoneFoldTests
 
 #[test]

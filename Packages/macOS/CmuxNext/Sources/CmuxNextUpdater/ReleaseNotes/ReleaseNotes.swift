@@ -137,10 +137,18 @@ nonisolated public struct ContentSignature {
     /// The `content-signing` public key (raw, base64), compiled in.
     public static let publicKey = "AnrDI4vqN4lFGX2IpzeWPZsa/Hk7yQMkVIKppFwAst4="
 
-    /// Whether `signature` (base64) signs `data` with `publicKey` (raw base64).
+    /// Whether `signature` (canonical base64, 64 bytes) signs `data` with `publicKey` (canonical raw base64, 32 bytes).
     public static func verify(_ data: Data, signature: String, publicKey: String = ContentSignature.publicKey) -> Bool {
-        guard let signatureBytes = Data(base64Encoded: signature), let keyBytes = Data(base64Encoded: publicKey),
+        guard let signatureBytes = canonicalBase64(signature), signatureBytes.count == 64,
+              let keyBytes = canonicalBase64(publicKey), keyBytes.count == 32,
               let key = try? Curve25519.Signing.PublicKey(rawRepresentation: keyBytes) else { return false }
         return key.isValidSignature(signatureBytes, for: data)
+    }
+
+    private static func canonicalBase64(_ text: String) -> Data? {
+        guard !text.isEmpty, text.count.isMultiple(of: 4),
+              let bytes = Data(base64Encoded: text),
+              bytes.base64EncodedString() == text else { return nil }
+        return bytes
     }
 }

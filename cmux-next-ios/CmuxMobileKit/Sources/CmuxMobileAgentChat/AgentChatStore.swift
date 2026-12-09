@@ -1445,7 +1445,7 @@ public final class AgentChatStore {
 
     /// The reader reached the oldest turn shown: the source reads the page before it.
     public func loadEarlier() {
-        guard hasEarlierHistory, !isLoadingEarlier else { return }
+        guard hasEarlierHistory, !isLoadingEarlier, !isSeeking else { return }
         isLoadingEarlier = true
         // Turns this phone spilled are newer than anything the Mac has not sent yet: they come
         // back first, from disk, and only then does the Mac read further back.
@@ -1973,6 +1973,110 @@ public final class AgentChatStore {
         refreshEarlierHistory()
         refreshDerived()
         loadNewer()
+        return true
+    }
+
+    // MARK: Seek (a list as long as the whole chat, `ChatListLength`)
+
+    /// Whether the Mac still has turns before the oldest this phone has read.
+    public var earlierOnMac: Bool { sourceHasEarlier }
+    /// Every turn this phone has read and holds: in memory, and on disk either side of the window.
+    public var turnsSeen: Int { turns.count + turnsOnDisk + newerOnDisk }
+    /// A seek is moving turns between the two spills (`seek(toHeld:)`).
+    public private(set) var isSeeking = false
+
+    /// The reader went to a place far from the window, among the turns on this phone's disk (the
+    /// scroll indicator dragged, a fling into the room a list keeps for them): the window becomes
+    /// the page there. `place` counts the turns before it among the turns held on disk and in the
+    /// window (0: the oldest on disk). The turns between the old window and the new one change
+    /// sides on disk a page at a time, never through memory, and one page is read back. The page
+    /// starts at or before `place` (pages are whole). Whether it started.
+    @discardableResult
+    public func seek(toHeld place: Int) -> Bool {
+        guard !isLoadingEarlier, !isLoadingNewer, !isSeeking, gapFiller == nil else { return false }
+        var edge = newerEdge ?? turns.count
+        let older = turnsOnDisk
+        if place < older {
+            // Up: the window, then the newest of the older turns on disk, become newer history.
+            guard let spill else { return false }
+            if newerOnDisk == 0 {
+                // The newest turns stay in memory, with any running turn or open ask and all after it.
+                edge = max(0, turns.count - Self.liveKeep)
+                if let live = turns[..<edge].firstIndex(where: { turn in
+                    turn.status == .running || Self.openPermission(turn) != nil || Self.openQuestion(turn) != nil
+                }) {
+                    edge = live
+                }
+                guard edge < turns.count else { return false }
+                liveFirstID = turns[edge].id
+            }
+            let window = Array(turns[..<edge])
+            let newer = newerSpill ?? makeNewerSpill()
+            newerSpill = newer
+            newer.pushBottom(window.reversed())
+            diffs.forget(window)
+            let entries: [(id: String, completed: Bool)] = window.map { ($0.id, $0.status == .completed) }
+            newerSpilled.insert(contentsOf: entries, at: 0)
+            newerSpilledIDs.formUnion(window.map(\.id))
+            newerOnDisk += window.count
+            turns.removeFirst(edge)
+            isLoadingNewer = true
+            isSeeking = true
+            revision &+= 1
+            refreshDerived()
+            Task { @MainActor [weak self] in
+                let moved = await spill.moveTop(atLeast: older - place, toBottomOf: newer)
+                guard let self else { return }
+                let count = min(moved, self.spilledTurns.count)
+                let crossing = Array(self.spilledTurns.suffix(count))
+                self.spilledTurns.removeLast(count)
+                self.newerSpilled.insert(contentsOf: crossing, at: 0)
+                self.spilledTurnIDs.subtract(crossing.map(\.id))
+                self.newerSpilledIDs.formUnion(crossing.map(\.id))
+                self.turnsOnDisk = max(0, self.turnsOnDisk - moved)
+                self.newerOnDisk += moved
+                self.refreshEarlierHistory()
+                let page = await newer.popBottom()
+                self.isSeeking = false
+                self.restoreNewer(page.reversed())
+            }
+            return true
+        }
+        // Down: the window, then the oldest of the newer turns on disk, become older history.
+        let skip = place - older - edge
+        guard newerOnDisk > 0, let newerSpill, skip >= newerSpill.pageSize, skip < newerOnDisk else { return false }
+        let window = Array(turns[..<edge])
+        let spill = spill ?? makeSpill()
+        self.spill = spill
+        if turnsOnDisk == 0, !sourceHasEarlier { spilledFirstPrompt = window.first?.prompt ?? spilledFirstPrompt }
+        spill.push(window.reversed())
+        diffs.forget(window)
+        spilledTurns += window.map { ($0.id, $0.status == .completed) }
+        spilledTurnIDs.formUnion(window.map(\.id))
+        turnsOnDisk += window.count
+        turns.removeFirst(edge)
+        isLoadingNewer = true
+        isSeeking = true
+        revision &+= 1
+        refreshEarlierHistory()
+        refreshDerived()
+        Task { @MainActor [weak self] in
+            // Whole pages, short of the place: the page read back after them holds it.
+            let moved = await newerSpill.moveBottom(atLeast: skip - newerSpill.pageSize + 1, toTopOf: spill)
+            guard let self else { return }
+            let count = min(moved, self.newerSpilled.count)
+            let crossing = Array(self.newerSpilled.prefix(count))
+            self.newerSpilled.removeFirst(count)
+            self.spilledTurns += crossing
+            self.newerSpilledIDs.subtract(crossing.map(\.id))
+            self.spilledTurnIDs.formUnion(crossing.map(\.id))
+            self.newerOnDisk = max(0, self.newerOnDisk - moved)
+            self.turnsOnDisk += moved
+            self.refreshEarlierHistory()
+            let page = await newerSpill.popBottom()
+            self.isSeeking = false
+            self.restoreNewer(page.reversed())
+        }
         return true
     }
 

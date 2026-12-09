@@ -1221,7 +1221,7 @@ sim_create() {
     rm -f "$err"; die "simctl create $* failed (above)"
   fi
   rm -f "$err"
-  echo "ios-live: $(date -u +%FT%TZ) simctl create: runtime path not found with no simulator running; restarting this user's CoreSimulatorService and creating again" >&2
+  ( trap '' PIPE; echo "ios-live: $(date -u +%FT%TZ) simctl create: runtime path not found with no simulator running; restarting this user's CoreSimulatorService and creating again" >&2 ) || true
   launchctl kill SIGTERM "user/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService" || true
   sleep 2
   simctl create "$@"
@@ -1683,7 +1683,10 @@ else: print("held")' "$d/lease/owner.json" "$cap_owner" 2>/dev/null || echo free
 #     (cmux-next-ios/rust/target, which every build since the FFI cache removes anyway), then pair-e2e's kept Mac
 #     DerivedData (test-dd/mac-dd, ~14 GiB, cmux-next-ios-sim.sh), the test tree's host-side cargo target
 #     (test-src/cmux-tui/target), then test-dd. Only in a slot that is free (or the cap's own hold) and whose drive and test locks it
-#     takes, so no build or run is using it. Never a held slot, a pair, a person slot, a checkout or a running app's build.
+#     takes, so no build or run is using it. Never a held slot, a pair, a person slot, a checkout or a running app's build;
+#   - a slot the cap has held for a day (parked: nobody can take it) gives up the rest first: its app and test DerivedData
+#     (dd, test-dd) and its checkouts (test-src, src), which no other phase takes, so slots held for days kept them
+#     (2026-12-08). A cold take checks it out again.
 # IOS_LIVE_MIN_FREE_GIB=0 turns the cap off with the floor; IOS_LIVE_SUPERVISE=0 leaves the holds and trims off.
 disk_py() {  # disk_py room | cap | trim
   python3 -I -c '
@@ -1695,6 +1698,7 @@ now = time.time()
 # A hold outlives a supervise pass: one app relaunch held a pass for 38 min on cmux11s-mac-mini (2026-12-04), and a
 # 10 min hold lapsed meanwhile. It is renewed once under 90 min is left, and released as soon as there is room.
 PENDING_S, HOLD_S, RENEW_S, RUN_AGE_S = 90 * 60, 2 * 3600, 90 * 60, 2 * 3600
+PARKED_S = 24 * 3600  # a cap hold this old: the slot is parked, its checkouts and DerivedData only take room
 stamp = lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 def free_gib():  # df -g as below_floor reads it; None when it says nothing readable (no floor, no cap)
     try:
@@ -1840,9 +1844,15 @@ def builds(i, s):  # the kept Mac DerivedData of pair-e2e (only a rerun of its t
         cur = holder(i)  # a take since in_slot looked (its up and test runs wait for the locks held here) keeps the rest
         if done() or (cur and cur.get("owner") != cap): return
         remove(i, os.path.join(s, rel), rel)
+def parked(i, s):  # a slot the cap has held PARKED_S: nobody can take it, so nothing in it is warm for anyone
+    cur = holder(i)
+    if not cur or cur.get("owner") != cap or now - cur.get("since", now) < PARKED_S: return
+    for rel in ("dd", "test-dd", "test-src", "src"):
+        if done(): return
+        remove(i, os.path.join(s, rel), "%s (parked %.0f h)" % (rel, (now - cur.get("since", now)) / 3600))
 f0 = free_gib()
 say("start: Data %s GiB free, under the %d GiB mark (the %d GiB floor and one %d GiB cold slot)" % (f0, mark, floor, cold))
-for phase in (old_runs, leftovers, builds):
+for phase in (old_runs, parked, leftovers, builds):
     for i in sorted(slot_nums(), reverse=True):
         if done(): break
         in_slot(i, phase)
@@ -2077,7 +2087,7 @@ plist_label=com.cmux.ios-live.supervise
 # disk trim removes pair-e2e's kept Mac DerivedData (test-dd/mac-dd) first.
 # 11: app_running reads the app from the host's process list (by the device's UDID in its path), asks the device's
 # launchctl only when that shows none, and a listing that times out skips the pass instead of relaunching a live app.
-supervisor_version=11
+supervisor_version=12
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"

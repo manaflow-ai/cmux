@@ -1,7 +1,7 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextIcons
-import Observation
 import QuartzCore
 
 /// Group header (Lawrence 2026-10-11, cx-qno.22: the solid color bar is
@@ -155,6 +155,7 @@ final class GroupHeaderRowView: SidebarRowView {
 
     override func prepareForReuse(key: SidebarRowKey) {
         super.prepareForReuse(key: key)
+        lookTracking = nil // its end cancels it; the next paint arms one for the new group
         isDropTarget = false
         isKeyboardFocused = false
         isEditing = false
@@ -162,7 +163,7 @@ final class GroupHeaderRowView: SidebarRowView {
         configuredOnce = false
         chevron.setOpen(true, animated: false)
         activityEnding = false
-        activity.configure(.idle)
+        activity.configure(.idle); activity.unreadOverlay = .none
         onMore = nil
         onEdit = nil
         onAdd = nil
@@ -175,8 +176,8 @@ final class GroupHeaderRowView: SidebarRowView {
     /// `status` is the header's roll-up over its whole subtree (``SidebarGroup/statusRollUp(collapsed:)``
     /// of the group and its subgroups); nil rolls up `group`'s own members.
     func configure(_ group: SidebarGroup, row: SidebarRow, details: GroupHeaderDetails = GroupHeaderDetails(),
-                   status rollUp: StatusIndicatorState? = nil, animated: Bool) {
-        let content = Content(group, row: row, details: details, rollUp: rollUp)
+                   status rollUp: StatusIndicatorState? = nil, busyAndUnread: Bool? = nil, busyUnreadMark: SidebarBusyUnreadMark? = nil, animated: Bool) {
+        let content = Content(group, row: row, details: details, rollUp: rollUp, busyAndUnread: busyAndUnread, busyUnreadMark: busyUnreadMark)
         guard needsConfigure(content) else { return }
         tint = group.tint
         backgroundStyle = details.background
@@ -200,7 +201,7 @@ final class GroupHeaderRowView: SidebarRowView {
         configuredOnce = true
         if content.status.isVisible {
             activityEnding = false
-            activity.configure(content.status)
+            activity.configure(content.status); activity.unreadOverlay = content.unreadOverlay
         } else if activity.state.isVisible {
             activityEnding = true
         }
@@ -301,19 +302,18 @@ final class GroupHeaderRowView: SidebarRowView {
             _ = (SidebarStyle.groupLineLayout, SidebarGroupGlass.tunable.value, DesignSettings.shared.groupWallpaperTint)
             return (SidebarGroupHeaderStyle.tunable.value, DesignSettings.shared.sidebarSections.groupPalette)
         }
-        guard !observesLook else { return read() }
-        observesLook = true
-        return withObservationTracking(read) { [weak self] in
+        if let lookTracking, !lookTracking.registration.isEnded { return read() }
+        let (look, registration) = CancellableTracking.track(read) { [weak self] in
             Task { @MainActor [weak self] in
-                self?.observesLook = false
                 self?.needsLayout = true
                 self?.needsDisplay = true
             }
         }
+        lookTracking = registration.held
+        return look
     }
 
-    /// One observation of the look is registered at a time.
-    private var observesLook = false
+    private var lookTracking: CancellableTracking.Held? // the one registration of the look; ends with the header or its reuse
 
     override func updateLayer() {
         performWithTheme {
@@ -625,7 +625,7 @@ final class GroupHeaderRowView: SidebarRowView {
         setHoverSlotShown(activitySlot, onColumn, frame: slotFrame, fades: (fadesNextActivity || fades) && !showsActions) { [weak self] in
             guard let self, self.activityEnding else { return }
             self.activityEnding = false
-            self.activity.configure(.idle)
+            self.activity.configure(.idle); self.activity.unreadOverlay = .none
         }
         // A pinned group's icon is a pinned workspace row's size, the optical glyph square, in either look, so the two
         // kinds of pinned row draw their icons at one size on one center line (#42431).

@@ -12,8 +12,12 @@ else
   acpmux_bin="$RUNNER_TEMP/cmux-next-acpmux/acpmux"
   # Another commit of this checkout's own tree may have built it already (acpmux-tree-cache.sh).
   if ! bash scripts/ci/acpmux-tree-cache.sh restore "$acpmux_bin"; then
-    scripts/cmux-next/build-acpmux.sh --output "$acpmux_bin"
-    bash scripts/ci/acpmux-tree-cache.sh save "$acpmux_bin" || true
+    # A miss builds 16 codegen units, thin LTO kept: the nightly profile's acpmux
+    # (scripts/ci/cmux-tui-release-profile.sh). At one unit this build was the app compile's
+    # longest step (p50 19.6 min on the Macs, 2026-12-05 Xcode CI cache audit). The variable names
+    # the build's cache entry and the save's name, so it never stands for a release-profile acpmux.
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 scripts/cmux-next/build-acpmux.sh --output "$acpmux_bin"
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 bash scripts/ci/acpmux-tree-cache.sh save "$acpmux_bin" || true
   fi
 fi
 echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"

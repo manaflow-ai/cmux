@@ -12,7 +12,7 @@ extension ShellWindow: AfterLayoutPassScheduling {}
 
 /// A page tab: transparent until its document paints, like an agent page
 /// (no-flicker audit). Content that is not a page has nothing to wait for.
-extension InternalPageView: PaneFirstPaintGated {
+extension InternalPageView: PaneFirstPaintGated, PanePaintHoldPagePlacing {
     public var awaitsFirstPaint: Bool { (content as? PageWebView).map { !$0.hasPainted } ?? false }
 
     public func whenFirstPainted(_ body: @escaping () -> Void) {

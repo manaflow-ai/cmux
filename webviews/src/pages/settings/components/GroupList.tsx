@@ -23,7 +23,6 @@ import { parseThemeSpec, themeFor } from "../themeSpec";
 import { PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
 import { APP_LANGUAGE_KEY, LanguageRelaunchRow } from "./LanguageRelaunchRow";
 import { SettingRow } from "./SettingRow";
-import { MoreOptions } from "./MoreOptions";
 import type { ArrangedGroup } from "../rowLevels";
 import { GroupHeader } from "./GroupHeader";
 import { BackgroundShelf } from "./BackgroundShelf";
@@ -166,8 +165,6 @@ export function GroupList({
                     {row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
                   </Fragment>
                 ))}
-            {/* The card's More Options row and the rows it opens (rowLevels.ts). */}
-            {proposed.more && proposed.more.length > 0 && <MoreOptions rows={proposed.more} focus={focus} />}
           </div>
         </div>
       </section>

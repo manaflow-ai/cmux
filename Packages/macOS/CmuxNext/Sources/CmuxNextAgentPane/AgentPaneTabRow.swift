@@ -35,9 +35,11 @@ public import Foundation
     /// Only a shared page host has the return event stream needed by native controls.
     var supportsNativeTools = false
     public var nativeToolsEnabled: Bool { supportsNativeTools && ChromeTunables.nativeRowTools.value }
-    /// In Shell Islands (Shell / Connected Tab Sheet), keep the chat strictly inside the rounded card below
-    /// the tab strip so React renders the chat header and tool buttons inside the card without overlapping content.
-    private var keepsHeaderInCard: Bool { CornerFlush.isShellActive && !nativeToolsEnabled }
+    /// In Shell Islands (Shell / Connected Tab Sheet), keep the chat inside the rounded card below the tab strip
+    /// unless native row tools are explicitly enabled. Flat keeps its existing tab-row placement unchanged.
+    private var keepsHeaderInCard: Bool {
+        CornerFlush.isShellActive && !nativeToolsEnabled
+    }
 
     /// The page loaded again and has not reported since: its tools keep their place in the row until it does
     /// (``sharedWidth(zoom:)``). A report, 0 included, ends it.
@@ -145,12 +147,21 @@ public import Foundation
         let zoom = max(0.25, view.page.map { CGFloat($0.pageZoom) } ?? view.webView.pageZoom)
         let row = view.model.tabRow
         let nativeRowTools = row.nativeToolsEnabled
-        let on = height > 0 && !row.keepsHeaderInCard
+        // A New Tab page's omnibar row sits between the pane's tabs and the page (``AgentPaneTopBar``): the page is
+        // never in the tab row then. The pane offers a row to every view whose tools' need fits, and an offered page
+        // cleared its background in the row's band, which showed the window's dark ground as a strip under the
+        // omnibar, in no color of the theme (Lucas 2026-12-07).
+        let on = height > 0 && !row.keepsHeaderInCard && !view.topBar.shows
         let next = (height: on ? height / zoom : 0, trailingInset: on ? max(0, trailingInset) / zoom : 0,
                     soloTab: on && !row.tabsShown,
                     accessoryRoom: on ? accessoryRoomCSS(row.accessoryRoom / zoom) : nil)
         let shares = on && row.sharedWidth(zoom: zoom) != nil
         view.setTabRowCover(shares ? height : 0) // the pane lays the view under the strip only then
+        // Keep WebKit's under-page backing clear while sharing the tab row so the shell/tab-bar backdrop
+        // shows behind the tabs and right-side icons (AgentPaneGround backs the card below the row).
+        view.webKitViewIfLoaded?.underPageBackgroundColor = shares
+            ? .clear
+            : view.performWithTheme { AgentPaneTheme.underPageColor(view.themeTokens, surface: view.surfaceKind).nsColor }
         // The engine, not the shared host (which runs WebKit too, where the page is under the toolbar).
         row.holeFill = holeFill(chromium: view.chromiumPage != nil, shares: shares, tabsShown: row.tabsShown,
                                 page: view.performWithTheme { AgentPaneTheme.pageBackground(view.themeTokens, surface: view.surfaceKind) })
@@ -197,6 +208,16 @@ public import Foundation
         guard chromium, shares, !tabsShown else { return nil }
         let color = page()
         return color.alpha > 0 ? color.cgColor : nil
+    }
+
+    /// Trims the shared tab-row cover off the top of `frame` so the loading veil stays inside the card below the tabs.
+    static func belowTabRowFrame(_ frame: NSRect, in bounds: NSRect, cover: CGFloat, isFlipped: Bool) -> NSRect {
+        guard cover > 0 else { return frame }
+        if isFlipped {
+            let top = max(frame.minY, bounds.minY + cover)
+            return NSRect(x: frame.minX, y: top, width: frame.width, height: max(0, frame.maxY - top))
+        }
+        return NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: max(0, min(frame.maxY, bounds.maxY - cover) - frame.minY))
     }
 }
 

@@ -6,7 +6,7 @@ import CmuxNextDesign
 /// primary Chief. The switch is on and fixed for the primary one (another Chief is made primary
 /// instead); on another Chief, a click makes it primary through ``HomeChiefSettingsView/onMakePrimary``.
 extension HomeChiefSettingsView {
-    func addPrimaryRow(to target: NSStackView) {
+    func addPrimaryRow(to target: HomeChiefFormGroup) {
         primaryBox.target = self
         primaryBox.action = #selector(primaryClicked)
         primaryBox.controlSize = .small
@@ -14,9 +14,7 @@ extension HomeChiefSettingsView {
         primaryBox.setAccessibilityLabel(HomeEngineStrings.primaryRow)
         // Its row only: what Primary means is the switch's tooltip, not a paragraph under it.
         primaryBox.toolTip = HomeEngineStrings.primaryNote
-        primaryRowView.translatesAutoresizingMaskIntoConstraints = false
-        target.addArrangedSubview(primaryRowView)
-        primaryRowView.widthAnchor.constraint(equalTo: target.widthAnchor).isActive = true
+        target.add(primaryRowView)
         setPrimary(nil)
     }
 

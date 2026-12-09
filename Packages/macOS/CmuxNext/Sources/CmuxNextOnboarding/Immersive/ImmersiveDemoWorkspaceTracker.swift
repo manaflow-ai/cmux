@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// Demo workspace readiness and cleanup hooks exposed on `ImmersiveOnboardingAppAdapter`.
 @MainActor
@@ -21,6 +21,13 @@ public final class ImmersiveDemoWorkspaceTracker {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+    }
+
+    /// Reads and clears any leftover demo workspace IDs from a crashed or quit launch.
+    public static func consumeCrashed(_ defaults: UserDefaults) -> [String] {
+        let crashed = defaults.stringArray(forKey: demoWorkspacesKey) ?? []
+        if !crashed.isEmpty { defaults.removeObject(forKey: demoWorkspacesKey) }
+        return crashed
     }
 
     func captureOriginalWorkspaceIfNeeded(

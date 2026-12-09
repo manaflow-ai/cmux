@@ -9,9 +9,11 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
 - No analytics SDK. Sentry is linked for crashes, app hangs and out-of-memory terminations only (see "Sentry").
 - **Who sends:** cmux team accounts and TestFlight (cmux INTERNAL) builds always; App Store builds by default, with
   Settings → Help → Diagnostics → Share diagnostics to turn it off. App Store records carry no name, email or account id, but they are not anonymous: a random
-  per-install id is stored with each record, which the App Store label declares as linked; fixed vocabulary only. The upload's network address is used only for the anonymous rate limit and is not stored; Sentry receives, and may keep under its own retention, the address of the connection that delivers a crash report: for now the Sentry project does not turn on "Prevent Storing of IP Addresses" (a decision of 2026-12-05), and the privacy policy says so. The service decides the audience from the verified
-  token; the phone never claims it. Turning the App Store default on waits for the privacy-policy decision
-  (PrivacyInfo.xcprivacy, App Store Connect label, review note), so it ships default-off until that lands.
+  per-install id is stored with each record, which the App Store label declares as linked; fixed vocabulary only. The upload's network address is used only for the anonymous rate limit and is not stored; Sentry receives, and may keep under its own retention, the address of the connection that delivers a crash report, and derives an approximate location (country, region, city) from it that it keeps with the report: for now the Sentry project does not turn on "Prevent Storing of IP Addresses" (a decision of 2026-12-05), and the privacy policy, `docs/privacy.md` and the App Store label (Coarse Location) say so. Axiom deletes the records 30 days after they arrive (dataset retention, set 2026-12-08). The service decides the audience from the verified
+  token; the phone never claims it. The App Store default is on (`TelemetryPreference.appStoreDefaultOn`, Aziz,
+  2026-12-08): a new install shares until the person turns the switch off, and an install that never chose starts
+  sharing with the update that carries this. The privacy policy, `docs/privacy.md`, PrivacyInfo.xcprivacy and the App
+  Store Connect label must say so before a build with it ships.
 
 ## Principles
 
@@ -150,6 +152,17 @@ record has. Scrubbing: `CmuxSentryScrubbing` first (the Mac's scrubber), then `M
 allowlist and drops the rest (message, `extra`, user, request, other contexts and tags, free-text exception values, source
 lines and variables, any breadcrumb that is not the app's). Same audience gate and Share switch as the uplink.
 
+What a crash report holds (read from a test crash, `CMUX-NEXT-IOS-1`, 2026-12-08): the exception (`SIGSEGV`), its threads and
+debug images; the `app` context (version, build, bundle id, `app_id`, and `device_app_hash`, a hashed identifier for the app on the
+device that sentry-cocoa adds); the `device` context (model, architecture, memory sizes, `locale`, low-power mode); the `os`
+context (version, build, kernel version); the tags `cmux.config` and `cmux.audience`; `user.id`, `email`, `username` and
+`ip_address` all empty, no request, no breadcrumbs on a fresh launch. So a crash report is an install-level record (the hash),
+carries neither the diagnostic code nor an account id, and is declared linked on the label. Sentry itself adds `user.geo`
+(country, region, city) from the connection address even with `user.ip_address` empty; with "Prevent Storing of IP Addresses" off
+it also keeps the address. Not done, for the owner to decide: a Sentry Advanced Data Scrubbing rule on `$user.geo.**` (reports
+say "Prevent Storing of IP Addresses" alone leaves the geo) removes the location; dropping `app.device_app_hash` and `app_id` in
+`MobileSentryEventGate` removes the install-level hash. Either would let the policy and label shrink.
+
 - **Code:** `MobileSentryOptions` / `MobileSentryEventGate` / `MobileSentryRuntime` (`CmuxSentryReporting`, static
   sentry-cocoa on iOS); the start policy and controller `IOSSentry` (`CmuxMobileSentry`); the app calls
   `IOSSentry.shared.launch` first in `CmuxMobileApp.init`. `release` is `cmux-ios@<version>+<build>`, `dist` the build,
@@ -160,7 +173,7 @@ lines and variables, any breadcrumb that is not the app's). Same audience gate a
   workflows read it from the secret `CMUX_IOS_SENTRY_DSN`, a local build from `CMUX_SENTRY_DSN=... xcodebuild ...`.
 - **Who runs it** (`IOSSentryPolicy`, with a DSN): Debug and Demo builds always; Production and Release the team's accounts
   only; TestFlight always; App Store the team's accounts, or everyone else when they share diagnostics
-  (`TelemetryPreference.appStoreShares()`: their choice, else `appStoreDefaultOn`, which is `false`). The account
+  (`TelemetryPreference.appStoreShares()`: their choice, else `appStoreDefaultOn`, which is `true`). The account
   (`RootView`) and the Share switch (`UserDefaults.didChangeNotification`) re-evaluate it: a change starts or stops the SDK
   (`SentrySDK.close()`) at once, with no relaunch. A report an earlier launch left on disk is sent when Sentry next starts.
   Leaving the team forgets the team's breadcrumbs.
@@ -171,7 +184,8 @@ lines and variables, any breadcrumb that is not the app's). Same audience gate a
   1Password and the workflow secret, never in the repository.
 - **Privacy:** `App/PrivacyInfo.xcprivacy` declares `CrashData`, `PerformanceData` and `OtherDiagnosticData` (not linked,
   no tracking, App Functionality), and sentry-cocoa carries its own manifest. The App Store Connect privacy label must list
-  the same three types before `appStoreDefaultOn` is turned on (App Store reports are off until the person shares).
+  the same three types before a build with `appStoreDefaultOn` on ships (App Store reports are on until the person
+  turns Share diagnostics off).
 
 ## Resources
 

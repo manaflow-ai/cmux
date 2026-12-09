@@ -167,6 +167,11 @@ path = "tests/test_ci_changed_test_files.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_changed_tests_full_tree.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_changed_tests_full_tree.py"
+
+[[test]]
 path = "tests/test_ci_check_huge_files.py"
 lane = "linux-guard"
 
@@ -854,6 +859,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_owned_catch_up.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_owned_linux_secret_jobs_no_sudo.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1558,6 +1567,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_tui_clippy_skipped_stops_job.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_cold_darwin_reroute.py"
 lane = "linux-guard"
 
 [[test]]

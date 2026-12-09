@@ -1459,8 +1459,12 @@ export function ComposerContext({
               answers, and again after a team change or a refused read, which hid this button at random:
               https://github.com/manaflow-ai/cmux/issues/76080). A send signs in first when it must. */}
           {cloudOptionsShown && runMode?.cloudOptions && (
-            // This Mac's folder going to Cloud: the variables section reads its .env names.
-            <CloudOptionsMenu {...runMode.cloudOptions} cwd={localOnCloud ? pickedFolder : undefined} />
+            // This Mac's folder or GitHub repo going to Cloud: the Environment variables popover shows and matches it.
+            <CloudOptionsMenu
+              {...runMode.cloudOptions}
+              cwd={localOnCloud ? pickedFolder : undefined}
+              repo={currentGitHub}
+            />
           )}
         </div>
         {/* retry-prompt-ok: BrowseFailure's Retry opens the folder chooser again (BrowseFailure.tsx). */}

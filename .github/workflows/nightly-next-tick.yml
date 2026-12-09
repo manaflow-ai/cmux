@@ -90,6 +90,22 @@ jobs:
       - name: Wait through GitHub API rate limits in this job's gh calls
         run: bash .tick-tooling/scripts/ci/gh_budget_wait.sh --install --job-minutes 10
 
+      # The tick's GitHub calls (tip read, run reads, the promote dispatch, the ref checks) go on the cmux-bot
+      # App's own rate budget, not github.token's: the repository's installation budget is shared by every
+      # workflow, and when it is spent the dispatch is refused for up to an hour, longer than this job's wait
+      # (run 48020022455, 2026-12-08 08:29Z: "API rate limit exceeded for installation" after 240 s). github.token
+      # is the fallback when the App is not configured or its mint fails.
+      - name: Mint the cmux-bot token for the tick's GitHub calls
+        id: cmux-bot-token
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: write
+          permission-contents: read
+
       # The release train (nightly-next-train.yml, docs/ci/nightly-next-train.md).
       # on: the train replaces the promotion below (a train commit is not on
       # feat-cmux-next, so a plain promotion after one is refused). Anything
@@ -100,7 +116,7 @@ jobs:
       - name: Start the nightly-next train
         if: vars.NIGHTLY_NEXT_TRAIN == 'on'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.cmux-bot-token.outputs.token || github.token }}
           MODE: drive
         run: |
           set -euo pipefail
@@ -121,7 +137,7 @@ jobs:
 
       - name: Ask for a nightly of the tip, unless one is running
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.cmux-bot-token.outputs.token || github.token }}
           REQUESTED_SHA: ${{ inputs.sha }}
           HOLD_WHOLE_RUN: ${{ vars.NIGHTLY_NEXT_TICK_HOLD_WHOLE_RUN }}
           PROMOTE_WAIT_SECONDS: "1200"
@@ -166,10 +182,19 @@ jobs:
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth")
           deadline=$((SECONDS + PROMOTE_WAIT_SECONDS))
           while :; do
-            current="$("${with_auth[@]}" git ls-remote "$remote" refs/heads/nightly-next 2>/dev/null |
-              awk '$2 == "refs/heads/nightly-next" { print $1 }')" || current=""
+            refs="$("${with_auth[@]}" git ls-remote "$remote" refs/heads/nightly-next refs/golden/compile 2>/dev/null)" || refs=""
+            current="$(awk '$2 == "refs/heads/nightly-next" { print $1 }' <<<"$refs")"
+            golden="$(awk '$2 == "refs/golden/compile" { print $1 }' <<<"$refs")"
             if [[ "$current" == "$sha" ]]; then
               echo "nightly-next is at $sha; its push run builds and publishes it"
+              exit 0
+            fi
+            # RFD 0021 (fallback on tree miss): when the tip has no green golden compile yet, the promoter
+            # moves nightly-next to refs/golden/compile, the newest commit known to compile, or skips when it
+            # is already there. Either is the promoter's answer, not a failed tick; a later tick asks again
+            # once the tip compiles (run 48049297481 waited 1200 s for a tip the promoter had fallen back from).
+            if [[ -n "$golden" && "$current" == "$golden" ]]; then
+              echo "::notice title=nightly-next tick::nightly-next is at refs/golden/compile $golden, the newest commit known to compile; $sha waits for its golden compile"
               exit 0
             fi
             if (( SECONDS >= deadline )); then

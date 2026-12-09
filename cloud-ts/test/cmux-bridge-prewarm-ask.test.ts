@@ -178,3 +178,65 @@ test("a hidden agent-home session with warm harnesses.json still delivers GET /v
     removeDir(dir);
   }
 }, 30_000);
+
+test("draft-open GET /v1/harnesses carries cloud.defaultMachineSize so the server prewarms the default size", async () => {
+  const dir = tempDir("bridge-harnesses-size-test");
+  const configFile = join(dir, "cmux-next.json");
+  writeFileSync(configFile, JSON.stringify({ cloud: { defaultMachineSize: "md" } }));
+  const harnessQueries: string[] = [];
+  const backend = Bun.serve({
+    port: 0,
+    fetch(req) {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/harnesses") {
+        harnessQueries.push(url.search);
+        return Response.json({ harnesses: [] });
+      }
+      if (url.pathname === "/v1/machines") return Response.json({ machines: [] });
+      if (url.pathname === "/v1/threads") return Response.json({ threads: [] });
+      if (url.pathname === "/v1/capabilities") return Response.json({ features: { prewarm: true }, sizes: [] });
+      return Response.json({});
+    },
+  });
+  const proc = Bun.spawn(["bun", BRIDGE], {
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "inherit",
+    env: {
+      ...process.env,
+      BUN_OPTIONS: "",
+      CMUX_NEXT_CONFIG_FILE: configFile,
+      CMUX_CLOUD_V2_URL: `http://127.0.0.1:${backend.port}`,
+      CMUX_CLOUD_V2_TOKEN: "tok-test",
+      CMUX_CLOUD_V2_AGENT: "echo",
+      CMUX_CLOUD_V2_STATE: `${dir}/state`,
+      CMUX_CLOUD_V2_GITHUB_LOGIN: "off",
+      CMUX_CLOUD_V2_HOST: "off",
+      CMUX_CLOUD_V2_AUTO: "off",
+      CMUX_CLOUD_V2_FOLDERS: "off",
+    },
+  });
+  const peer = new RpcPeer((line) => {
+    proc.stdin.write(line);
+    proc.stdin.flush();
+  });
+  void (async () => {
+    const dec = new TextDecoder();
+    const reader = proc.stdout.getReader();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      peer.feed(dec.decode(value, { stream: true }));
+    }
+  })();
+  try {
+    await peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    const s = await peer.request<{ _meta?: { "cmux.cloud"?: { size?: { id?: string } } } }>("session/new", { cwd: "/tmp", mcpServers: [] });
+    expect(s._meta?.["cmux.cloud"]?.size?.id).toBe("md");
+    expect(harnessQueries).toEqual(["?size=md"]);
+  } finally {
+    proc.kill();
+    backend.stop(true);
+    removeDir(dir);
+  }
+}, 30_000);

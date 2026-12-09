@@ -30,6 +30,7 @@ pub(crate) mod machine_update;
 mod mesh;
 mod paired_streams;
 mod process_exit;
+mod state_dir_watch;
 // `cmux link seed plan`; `cmux link seed push|clone|pull|move` is [`seed_cli`].
 #[cfg_attr(not(test), allow(dead_code))]
 mod seed;
@@ -792,6 +793,16 @@ async fn serve(
         () = tunnel => Ok(()),
         signal = shutdown_signal() => signal,
         outcome = launchd_agent_outcome(watch) => outcome,
+        // Its state directory removed: nothing is served from here anymore, and the key lock it
+        // holds keeps acpmux's hub carrier off (`state_dir_watch.rs`).
+        () = state_dir_watch::removed(state.dir().to_path_buf(), state_dir_watch::EVERY) => {
+            eprintln!(
+                "cmux link: its state directory {} was removed; stopping, which frees this \
+                 machine's WireGuard key lock",
+                state.dir().display()
+            );
+            Ok(())
+        }
     };
     registration::remove_if_owned(&state.registration_dir(), pid);
     let _ = std::fs::remove_file(&socket_path);

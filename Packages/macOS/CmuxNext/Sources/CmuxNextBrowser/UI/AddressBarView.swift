@@ -44,6 +44,7 @@ public final class AddressBarView: NSView {
     let field = AddressField()
     private let machineBadgeView = MachineBadgeView()
     let starButton = BookmarkStarButton()
+    let zoomButton = OmnibarZoomButton()
     let annotateButton = AnnotatePageButton(), egressButton = CloudEgressButton() // the egress switch: a Cloud browser's
     /// Whether the page on screen can be annotated (`setAnnotatePage`).
     var annotatePageAvailable = false
@@ -55,7 +56,7 @@ public final class AddressBarView: NSView {
     /// Whether a narrow bar folds, instead of ``OmnibarNarrowFit/setting`` (tests).
     var foldsWhenNarrowOverride: Bool?
     private var foldsWhenNarrow: Bool { foldsWhenNarrowOverride ?? OmnibarNarrowFit.setting.value }
-    lazy var badges = NSStackView(views: [focusModeBadgeView, machineBadgeView, egressButton, annotateButton, starButton])
+    lazy var badges = NSStackView(views: [focusModeBadgeView, machineBadgeView, egressButton, zoomButton, annotateButton, starButton])
     // Built on first use in init (no IUO).
     private lazy var fieldToEdge = field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -OmnibarStyle.trailingPadding)
     private lazy var fieldToBadge = field.trailingAnchor.constraint(equalTo: badges.leadingAnchor, constant: -OmnibarStyle.fieldTrailingGap)
@@ -91,8 +92,8 @@ public final class AddressBarView: NSView {
     /// Set by `focus()` for the responder change it causes.
     var pendingFocusSource: OmnibarInput.FocusSource?
     /// `beginSearch()` ran before the field had focus: the next focus starts the search.
-    private var pendingSearch = false
-    private var security: BrowserSecurityState = .none
+    var pendingSearch = false
+    var security: BrowserSecurityState = .none
     /// Built in init, where `onEffect` is set (no IUO; lazy because its closures capture self).
     private(set) lazy var controller = OmnibarController(
         field: field,
@@ -208,7 +209,7 @@ public final class AddressBarView: NSView {
         addSubview(pill)
         addSubview(chip)
         addSubview(field)
-        for view in [machineBadgeView, focusModeBadgeView, starButton, annotateButton, egressButton] as [NSView] { view.isHidden = true }
+        for view in [machineBadgeView, focusModeBadgeView, zoomButton, starButton, annotateButton, egressButton] as [NSView] { view.isHidden = true }
         badges.orientation = .horizontal
         badges.spacing = 4
         badges.translatesAutoresizingMaskIntoConstraints = false
@@ -332,7 +333,7 @@ public final class AddressBarView: NSView {
 
     func updateBadgeSpace() {
         let wanted = !machineBadgeView.isHidden || !starButton.isHidden || !focusModeBadgeView.isHidden
-            || !annotateButton.isHidden || !egressButton.isHidden
+            || !zoomButton.isHidden || !annotateButton.isHidden || !egressButton.isHidden
         applyNarrowFit()
         let visible = wanted && !badges.isHidden
         guard fieldToBadge.isActive != visible else { return }
@@ -670,6 +671,6 @@ public final class AddressBarView: NSView {
     func repaintInk() {
         field.repaintInk()
         chip.repaintInk()
-        for view in [starButton, annotateButton, egressButton, machineBadgeView] as [NSView] { view.needsDisplay = true }
+        for view in [starButton, zoomButton, annotateButton, egressButton, machineBadgeView] as [NSView] { view.needsDisplay = true }
     }
 }
