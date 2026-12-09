@@ -13,7 +13,8 @@
 #   cmux-ci run --class exclusive --display --measurement --script scripts/measure/ui-edit-to-see.sh \
 #     --ref SHA --arg OUT --artifact OUT
 set -euo pipefail
-out="$(mkdir -p "${1:?usage: ui-edit-to-see.sh OUT [--rounds N] [--before-rounds N]}" && cd "$1" && pwd)"; shift
+source "$(dirname "${BASH_SOURCE[0]}")/out-dir.sh"  # measure_out_dir: never an empty OUT
+out="$(measure_out_dir ui-edit-to-see.sh "${1:-}")" || exit 2; shift || true
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 for sub in ghostty ghostty-next; do
   [ -e "$sub/.git" ] || git submodule update --init --depth 1 "$sub"
