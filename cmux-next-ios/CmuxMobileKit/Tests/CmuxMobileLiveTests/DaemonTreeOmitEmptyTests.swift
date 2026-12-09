@@ -43,6 +43,32 @@ import CmuxMobileModel
         return ["id": reply["id"] as Any, "ok": true, "data": data]
     }
 
+    /// The daemon's `tree_json::slim_fields` then `omit_empty_fields`: only the fields the phone reads.
+    static func slim(_ reply: [String: Any]) -> [String: Any] {
+        let workspaceFields: Set = ["id", "key", "resource_id", "name", "title", "color", "icon", "group", "pinned",
+                                    "unread_count", "marked_unread", "kind", "screens"]
+        let screenFields: Set = ["id", "name", "active", "active_pane", "zoomed_pane", "layout", "columns", "panes"]
+        let paneFields: Set = ["id", "resource_id", "name", "dead", "active_tab", "focused_at", "tab_groups", "tabs"]
+        let tabFields: Set = ["surface", "kind", "short_id", "name", "title", "dead", "relaunch", "pinned", "group", "cwd",
+                              "git_branch", "url", "conversation", "notification", "tab_resource_id", "content_resource_id",
+                              "terminal_id", "terminal_incarnation", "terminal_resource_id"]
+        var data = reply["data"] as! [String: Any]
+        data["workspaces"] = (data["workspaces"] as! [[String: Any]]).map { workspace in
+            var workspace = workspace.filter { workspaceFields.contains($0.key) }
+            workspace["screens"] = (workspace["screens"] as? [[String: Any]])?.map { screen in
+                var screen = screen.filter { screenFields.contains($0.key) }
+                screen["panes"] = (screen["panes"] as? [[String: Any]])?.map { pane in
+                    var pane = pane.filter { paneFields.contains($0.key) }
+                    pane["tabs"] = (pane["tabs"] as? [[String: Any]])?.map { $0.filter { tabFields.contains($0.key) } }
+                    return pane
+                }
+                return screen
+            }
+            return workspace
+        }
+        return omitEmpty(["id": reply["id"] as Any, "ok": true, "data": data])
+    }
+
     static func tab(_ surface: Int, kind: String, _ fields: [String: Any] = [:]) -> [String: Any] {
         var tab: [String: Any] = [
             "surface": surface, "kind": kind, "short_id": "00\(surface)", "tab_resource_id": "tab_\(surface)",
@@ -51,6 +77,7 @@ import CmuxMobileModel
             "conversation": NSNull(), "url": NSNull(), "terminal_id": NSNull(), "terminal_incarnation": NSNull(),
             "terminal_resource_id": NSNull(), "browser_engine": NSNull(), "browser_error": NSNull(),
             "browser_frames_stalled": false, "attention": NSNull(), "size": ["cols": 80, "rows": 24],
+            "title_text": "", "program_status": NSNull(), "terminal_state": ["phase": "running"], "host_record_version": 3,
         ]
         for (key, value) in fields { tab[key] = value }
         return tab
@@ -81,6 +108,7 @@ import CmuxMobileModel
             ["id": 1, "key": "ws-1", "resource_id": "ws_1", "name": "app", "title": NSNull(), "pinned": true,
              "color": "#ff0000", "icon": NSNull(), "group": NSNull(), "marked_unread": false, "unread_count": 2,
              "kind": "normal", "app": NSNull(), "recovered": false, "keep_awake": false, "active": true, "screen_groups": [],
+             "short_id": "0001", "name_source": "user", "name_revision": "3",
              "screens": [["id": 5, "active": true, "active_pane": 2, "name": NSNull(), "zoomed_pane": NSNull(),
                           "layout": split, "columns": [], "panes": [
                               pane(2, [terminal, ended, parked], active: 0),
@@ -107,14 +135,17 @@ import CmuxMobileModel
                               now: Date(timeIntervalSince1970: 1_800_000_000))
     }
 
-    @Test func aRowWithoutItsEmptyFieldsReadsAsTheWholeRow() throws {
+    @Test(arguments: ["omit-empty", "slim"])
+    func aSmallerRowReadsAsTheWholeRow(_ shape: String) throws {
         let full = try Self.tree(Self.reply)
-        let slimReply = Self.omitEmpty(Self.reply)
+        let slimReply = shape == "slim" ? Self.slim(Self.reply) : Self.omitEmpty(Self.reply)
         let slim = try Self.tree(slimReply)
         // Something was left out, or this proves nothing.
         let fullBytes = try JSONSerialization.data(withJSONObject: Self.reply).count
         let slimBytes = try JSONSerialization.data(withJSONObject: slimReply).count
-        #expect(slimBytes * 10 < fullBytes * 7, "\(slimBytes) of \(fullBytes)")
+        let omitBytes = try JSONSerialization.data(withJSONObject: Self.omitEmpty(Self.reply)).count
+        #expect(slimBytes * 10 < fullBytes * 8, "\(slimBytes) of \(fullBytes)")
+        if shape == "slim" { #expect(slimBytes < omitBytes, "\(slimBytes) slim, \(omitBytes) omit-empty") }
         #expect(slim.workspaces == full.workspaces)
         #expect(slim.homeWorkspaces == full.homeWorkspaces)
         #expect(slim.agentTabs == full.agentTabs)

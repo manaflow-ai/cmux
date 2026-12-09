@@ -24,6 +24,7 @@ use super::super::tests::captured_writer;
 use super::*;
 use crate::SurfaceOptions;
 use crate::server::remote_relay::MuxRemoteRelayTestExt;
+use crate::tree_wire::tree_json::RowShape;
 use flate2::Compression;
 use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
@@ -127,27 +128,29 @@ fn inflate(body: &[u8], text_len: usize) -> f64 {
 #[derive(Clone, Copy)]
 struct Variant {
     name: &'static str,
-    omit_empty: bool,
+    shape: RowShape,
     deflate: bool,
 }
 
-const VARIANTS: [Variant; 4] = [
-    Variant { name: "today", omit_empty: false, deflate: false },
-    Variant { name: "deflate", omit_empty: false, deflate: true },
-    Variant { name: "omit-empty", omit_empty: true, deflate: false },
-    Variant { name: "omit-empty+deflate", omit_empty: true, deflate: true },
+const VARIANTS: [Variant; 6] = [
+    Variant { name: "today", shape: RowShape::Full, deflate: false },
+    Variant { name: "deflate", shape: RowShape::Full, deflate: true },
+    Variant { name: "omit-empty", shape: RowShape::OmitEmpty, deflate: false },
+    Variant { name: "omit-empty+deflate", shape: RowShape::OmitEmpty, deflate: true },
+    Variant { name: "slim", shape: RowShape::Slim, deflate: false },
+    Variant { name: "slim+deflate", shape: RowShape::Slim, deflate: true },
 ];
 
-/// A writer for a connection that declared `omit_empty` or not.
-fn writer(omit_empty: bool) -> MessageWriter {
+/// A writer for a connection that declared `shape`'s capability.
+fn writer(shape: RowShape) -> MessageWriter {
     let (writer, _) = captured_writer();
-    writer.omit_empty_rows.store(omit_empty, Ordering::Release);
+    writer.set_row_shape(shape);
     writer
 }
 
 struct Link {
     profile: Profile,
-    omit_empty: bool,
+    shape: RowShape,
     deflate: bool,
     mux: Arc<Mux>,
     client: u64,
@@ -167,7 +170,7 @@ impl Link {
     fn new(mux: &Arc<Mux>, profile: Profile, variant: Variant, now: f64) -> Self {
         Self {
             profile,
-            omit_empty: variant.omit_empty,
+            shape: variant.shape,
             deflate: variant.deflate,
             mux: mux.clone(),
             client: mux.local_test_client(0),
@@ -196,7 +199,7 @@ impl Link {
         let start = arrives.max(self.server_free);
         churn.until(&self.mux, start);
         let command: Command = serde_json::from_value(request).unwrap();
-        let writer = writer(self.omit_empty);
+        let writer = writer(self.shape);
         let began = Instant::now();
         let reply = handle_command(&self.mux, self.client, command, &writer).unwrap();
         let text = json!({"id": "m7", "ok": true, "data": &reply}).to_string();
@@ -293,9 +296,13 @@ fn line(name: &str, case: &str, arm: &str, run: &Run) -> String {
 /// The CPU of the envelope on one machine, on real page lines: ms per MB of text to deflate (the
 /// Mac's mobile host) and to inflate (the phone, as flate2 here), and what a line under the
 /// threshold costs (the length check alone: it is sent as it is).
-fn cpu(mux: &Arc<Mux>, omit_empty: bool) -> Vec<String> {
+fn cpu(mux: &Arc<Mux>, row_shape: RowShape) -> Vec<String> {
     let client = mux.local_test_client(0);
-    let shape = if omit_empty { "omit-empty" } else { "full" };
+    let shape = match row_shape {
+        RowShape::Full => "full",
+        RowShape::OmitEmpty => "omit-empty",
+        RowShape::Slim => "slim",
+    };
     let mut texts = Vec::new();
     let mut after = None::<u64>;
     loop {
@@ -303,7 +310,7 @@ fn cpu(mux: &Arc<Mux>, omit_empty: bool) -> Vec<String> {
             None => json!({"cmd": "list-workspaces", "known": {}, "limit": 100_000}),
             Some(after) => json!({"cmd": "list-workspaces", "limit": 100_000, "after": after}),
         };
-        let writer = writer(omit_empty);
+        let writer = writer(row_shape);
         let reply =
             handle_command(mux, client, serde_json::from_value(request).unwrap(), &writer).unwrap();
         texts.push(json!({"id": "m7", "ok": true, "data": &reply}).to_string());
@@ -313,7 +320,7 @@ fn cpu(mux: &Arc<Mux>, omit_empty: bool) -> Vec<String> {
         }
     }
     let whole = {
-        let writer = writer(omit_empty);
+        let writer = writer(row_shape);
         let reply = handle_command(
             mux,
             client,
@@ -387,7 +394,7 @@ fn cpu(mux: &Arc<Mux>, omit_empty: bool) -> Vec<String> {
             began.elapsed().as_secs_f64() * 1e3 / (text_bytes as f64 / 1e6)
         ));
     }
-    if omit_empty {
+    if row_shape != RowShape::Full {
         return out;
     }
     // A small reply (an identify, an `unchanged`): sent as it is, behind one length check.
@@ -442,8 +449,9 @@ fn list_deflate_bench() {
         )
         .unwrap();
     }
-    let mut lines = cpu(&mux, false);
-    lines.extend(cpu(&mux, true));
+    let mut lines = cpu(&mux, RowShape::Full);
+    lines.extend(cpu(&mux, RowShape::OmitEmpty));
+    lines.extend(cpu(&mux, RowShape::Slim));
     for line in &lines {
         eprintln!("{line}");
     }
@@ -490,7 +498,7 @@ fn a_page_of_real_rows_deflates_at_least_four_times() {
         mux.new_workspace(Some(format!("Workspace {index}")), Some((80, 24))).unwrap();
     }
     let client = mux.local_test_client(0);
-    let writer = writer(false);
+    let writer = writer(RowShape::Full);
     let reply = handle_command(
         &mux,
         client,

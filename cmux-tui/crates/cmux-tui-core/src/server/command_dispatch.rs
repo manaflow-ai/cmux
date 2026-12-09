@@ -279,7 +279,7 @@ fn dispatch_command(
                 known.as_ref(),
                 limit,
                 after,
-                writer.omits_empty_rows(),
+                writer.row_shape(),
             ),
         },
         Command::GetFrontendProjection { frontend, scope, subject_key } => {

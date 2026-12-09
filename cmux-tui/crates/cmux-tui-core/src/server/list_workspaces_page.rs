@@ -29,13 +29,19 @@ pub const LIST_WORKSPACES_PAGE_BYTES: usize = 64 * 1024;
 /// tree delta, gets the whole shape.
 pub const LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY: &str = "list-workspaces-omit-empty-v1";
 
-/// Leaves out the empty fields of each row of `reply` (`omit_empty`: the connection asked).
-pub(super) fn omit_empty_rows(reply: &mut Value, omit_empty: bool) {
-    if !omit_empty {
+/// A client capability (`set-client-info`): this connection's `list-workspaces` rows are slim
+/// (`tree_json::slim_fields`, then without their empty fields): every workspace, screen, pane
+/// and tab, with only the fields the phone's list row, its actions, opening a workspace and
+/// switching its tabs read. It implies `list-workspaces-omit-empty-v1`.
+pub const LIST_WORKSPACES_SLIM_CAPABILITY: &str = "list-workspaces-slim-v1";
+
+/// The rows of `reply` in `shape` (the connection's, `MessageWriter::row_shape`).
+pub(super) fn shape_rows(reply: &mut Value, shape: tree_json::RowShape) {
+    if shape == tree_json::RowShape::Full {
         return;
     }
     for row in reply.get_mut("workspaces").and_then(Value::as_array_mut).into_iter().flatten() {
-        tree_json::omit_empty_fields(row);
+        shape.apply(row);
     }
 }
 
@@ -70,10 +76,10 @@ pub(super) fn list_workspaces_reply_since(
     limit: Option<usize>,
     after: usize,
     remote_view: Option<&incognito_remote::Hidden>,
-    omit_empty: bool,
+    shape: tree_json::RowShape,
 ) -> anyhow::Result<Value> {
     if let Some(hidden) = remote_view {
-        return list_workspaces_reply_seen(mux, known, limit, after, hidden, omit_empty);
+        return list_workspaces_reply_seen(mux, known, limit, after, hidden, shape);
     }
     // A branch switch reaches the cache from the watch of its HEAD file; a HEAD the watch can
     // miss goes to the background refresh past its lifetime (git_heads.rs), and one that moved
@@ -109,7 +115,7 @@ pub(super) fn list_workspaces_reply_since(
         }));
     }
     if let Some(limit) = limit {
-        let (mut reply, whole) = list_workspaces_reply_first(mux, limit, after, None, omit_empty)?;
+        let (mut reply, whole) = list_workspaces_reply_first(mux, limit, after, None, shape)?;
         // A part of the tree is not a tree to hold: only a whole one gets the revision
         // a later `known` sends back.
         if whole {
@@ -119,7 +125,7 @@ pub(super) fn list_workspaces_reply_since(
     }
     let mut reply = list_workspaces_reply(mux)?;
     reply.set("tree_revision", json!(tree_revision));
-    omit_empty_rows(&mut reply, omit_empty);
+    shape_rows(&mut reply, shape);
     Ok(reply)
 }
 
@@ -137,7 +143,7 @@ pub(super) fn list_workspaces_reply_first(
     limit: usize,
     after: usize,
     hidden: Option<&incognito_remote::Hidden>,
-    omit_empty: bool,
+    shape: tree_json::RowShape,
 ) -> anyhow::Result<(Value, bool)> {
     let order = SidebarOrder::read(mux)?;
     let notifications = mux.tree_decorations();
@@ -149,7 +155,7 @@ pub(super) fn list_workspaces_reply_first(
             &page,
             total,
             LIST_WORKSPACES_PAGE_BYTES,
-            omit_empty,
+            shape,
         );
         let next = after.saturating_add(taken);
         if next < total {
@@ -263,7 +269,7 @@ fn list_workspaces_reply_seen(
     limit: Option<usize>,
     after: usize,
     hidden: &incognito_remote::Hidden,
-    omit_empty: bool,
+    shape: tree_json::RowShape,
 ) -> anyhow::Result<Value> {
     use std::hash::{Hash, Hasher};
     let daemon_revision = mux.tree_revision();
@@ -311,7 +317,7 @@ fn list_workspaces_reply_seen(
     }
     if let Some(limit) = limit {
         let (mut page, whole) =
-            list_workspaces_reply_first(mux, limit, after, Some(hidden), omit_empty)?;
+            list_workspaces_reply_first(mux, limit, after, Some(hidden), shape)?;
         if whole && mux.tree_revision() == daemon_revision {
             page.set("tree_revision", json!(tree_revision));
         }
@@ -320,7 +326,7 @@ fn list_workspaces_reply_seen(
     if settled {
         reply.set("tree_revision", json!(tree_revision));
     }
-    omit_empty_rows(&mut reply, omit_empty);
+    shape_rows(&mut reply, shape);
     Ok(reply)
 }
 

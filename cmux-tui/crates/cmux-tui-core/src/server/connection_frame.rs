@@ -377,7 +377,7 @@ fn handle_request_uncounted(
     let result = if matches!(
         cmd,
         Command::ListWorkspaces { known: None, limit: None, after: None, since: None }
-    ) && !writer.omits_empty_rows()
+    ) && writer.row_shape() == super::tree_json::RowShape::Full
         && reads_the_built_tree(mux, client)
     {
         // The readers of one build share its tree's text (tree_reply_text.rs). A `known` or
