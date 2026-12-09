@@ -487,8 +487,13 @@ class EvaluateTests(unittest.TestCase):
             out.unlink()
             with mock.patch.object(pick_mod, "evaluate_all", return_value=(("evil", '["macos-26"]', "x"), ("cmux15", cmux, "free"))):
                 pick_mod.main({"GITHUB_OUTPUT": str(out)})
-            self.assertIn(f"host=cmux15\npin={LABEL_ONLY}\n", out.read_text())
+            # The label alone names no Mac, so it names no slot: host is empty and nightly-next-one's group is its run's.
+            self.assertIn(f"host=\npin={LABEL_ONLY}\n", out.read_text())
             self.assertIn("hedge_host=\nhedge_pin=\n", out.read_text(), "a refused pick has no hedge")
+            out.unlink()
+            with mock.patch.object(pick_mod, "evaluate_all", return_value=((pick_mod.FALLBACK_HOST, LABEL_ONLY, "pick failed"), ("", "", "none"))):
+                pick_mod.main({"GITHUB_OUTPUT": str(out)})
+            self.assertIn(f"host=\npin={LABEL_ONLY}\n", out.read_text(), "a fallback pick never claims a shared host slot")
             out.unlink()
             # A hedge on the primary's own host, or one that is not a signer pin, is refused.
             for bad in (("ultra1", ultra, "same"), ("cmux15", '["macos-26"]', "wide")):

@@ -476,6 +476,13 @@ def api_get(repo: str, tokens: Sequence[str]) -> Callable[[str], Any]:
                     remaining.pop(0)
                     continue
                 raise
+            except deadline_http.RequestTimeout:
+                # A slow answer (run 48181025488, 2026-12-08: "reading the answer: past the 10 s deadline") moves to
+                # the next token once, as a 403 does; with none left the pick falls back.
+                if len(remaining) > 1:
+                    remaining.pop(0)
+                    continue
+                raise
             return json.loads(body)
     return get
 
@@ -553,10 +560,17 @@ def main(env: Mapping[str, str] = os.environ) -> int:
     if hedge_pin and (not HOST_NAME.fullmatch(hedge_host or "") or hedge_host == host or not hedge_pin.startswith(f'["{SIGNER_LABEL}",')):
         hedge_host, hedge_pin, hedge_why = "", "", f"no hedge: refused an unexpected hedge ({hedge_host!r}, {hedge_pin!r})"
     guest_pin = guest_pin_for(host, pin)
+    # LABEL_ALONE_IS_RUN_SCOPED (Leo, 2026-12-08: "OVERLAP NOW"): the label alone names no Mac, so it names no slot.
+    # nightly.yml's nightly-next-one takes nightly-next-one-push-<host> when host is set, else its run's own group.
+    # Writing host=FALLBACK_HOST here put every fallback build in one shared group whatever Mac it ran on: run 48181025488's
+    # pick timed out (10 s read), took group nightly-next-one-push-<fallback host> and ran on ultra1, so a second fallback (or a
+    # real pick of that host) would wait for it while other signers sat free. With host empty, the job queues on the signer
+    # label and GitHub hands it the first free signer runner; nothing shares its group, so nothing is replaced.
+    slot_host = "" if pin == FALLBACK_PIN else host
     print(f"nightly-next signer: host={host} pin={pin} ({why}); hedge: {hedge_host or 'none'} ({hedge_why})")
     if env.get("GITHUB_OUTPUT"):
         with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
-            handle.write(f"host={host}\npin={pin}\nreason={why}\n"
+            handle.write(f"host={slot_host}\npin={pin}\nreason={why}\n"
                          f"hedge_host={hedge_host}\nhedge_pin={hedge_pin}\nhedge_reason={hedge_why}\n"
                          f"guest_pin={guest_pin}\n")
     if env.get("GITHUB_STEP_SUMMARY"):

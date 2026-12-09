@@ -29,7 +29,7 @@ go red with it, so the fixture is shown to need the guard.
 The first 22 fixtures: 11 from the nightly, signing and routing groups (tests/test_nightly_trusted_routing.py,
 tests/test_nightly_sign_runner.py, tests/test_seed_derived_data.py, tests/test_ci_signing_owned_mac.py,
 tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py's GATED_SECRET_JOBS,
-tests/test_ci_fork_runner_routing.py, tests/test_publish_app_token_workflow.py) and the four keychain lists
+the retired tests/test_ci_fork_runner_routing.py, tests/test_publish_app_token_workflow.py) and the four keychain lists
 (KeychainListFixtures below), and six for the readers' last gaps, one or more per field the resolve step reads: runs-on
 (a matrix Linux control with issues: write, a matrix Mac job calling notarytool), env (a secret in the workflow-level
 env), environment (a release environment in another case, for the release and App-token lists) and name (a required
@@ -76,7 +76,6 @@ sys.path.insert(0, str(TESTS))
 import workflow_jobs  # noqa: E402
 # Every test module a fixture runs or patches, imported by literal name: tests/test_script_module_loads.py reads
 # these to keep one module object per file, and the tables below look them up in sys.modules.
-import test_ci_fork_runner_routing  # noqa: E402,F401
 import test_ci_signing_keychain_is_deleted_before_bundle_code  # noqa: E402,F401
 import test_ci_signing_owned_mac  # noqa: E402,F401
 import test_nightly_sign_runner  # noqa: E402,F401
@@ -556,12 +555,6 @@ FIXTURES = (
     ("SIGNING_JOBS (signing_runner)", "test_ci_signing_owned_mac", "ClassificationTests",
      "test_an_unlisted_job_reading_the_owned_pick_and_its_secrets_by_index_is_named", None),
     ("GATED_SECRET_JOBS", HERE, "KeychainListFixtures", "test_gated_secret_jobs", None),
-    ("TRUSTED_RUNNER_JOBS", "test_ci_fork_runner_routing", "ForkRunnerRoutingTests",
-     "test_a_merge_gating_job_whose_header_carries_a_comment_is_checked",
-     "test_a_listed_merge_gating_job_on_the_trusted_route_stays_green"),
-    ("RELEASE_PUBLICATION_JOBS", "test_ci_fork_runner_routing", "ForkRunnerRoutingTests",
-     "test_a_release_environment_from_a_matrix_or_an_unknown_expression_is_unclassified",
-     "test_a_listed_release_job_with_a_matrix_environment_stays_green"),
     ("APP_JOBS", "test_publish_app_token_workflow", "WorkflowTests",
      "test_a_new_release_app_job_must_be_classified",
      "test_a_listed_release_app_job_reading_the_key_by_bracket_stays_green"),
@@ -573,12 +566,6 @@ FIXTURES = (
     ("GLAEDA_EXCLUSIVE_JOBS (workflow env)", "test_ci_signing_owned_mac", "ClassificationTests",
      "test_an_unlisted_job_inheriting_a_workflow_env_secret_is_named",
      "test_a_listed_job_inheriting_a_workflow_env_secret_stays_green"),
-    ("TRUSTED_RUNNER_JOBS (name expression)", "test_ci_fork_runner_routing", "ForkRunnerRoutingTests",
-     "test_a_merge_gating_job_whose_name_is_an_expression_is_checked",
-     "test_a_merge_gating_job_named_by_an_expression_on_the_trusted_route_stays_green"),
-    ("RELEASE_PUBLICATION_JOBS (environment case)", "test_ci_fork_runner_routing", "ForkRunnerRoutingTests",
-     "test_a_release_environment_in_another_case_is_unclassified",
-     "test_a_listed_release_job_in_another_case_stays_green"),
     ("APP_JOBS (environment case)", "test_publish_app_token_workflow", "WorkflowTests",
      "test_a_release_app_job_whose_environment_differs_in_case_must_be_classified",
      "test_a_listed_release_app_job_in_another_case_stays_green"),
@@ -625,8 +612,9 @@ def outcome(result: unittest.TestResult) -> str:
 
 
 class PreFixMutation(unittest.TestCase):
-    def test_there_are_thirty_one_fixtures(self) -> None:
-        self.assertEqual(len({row[3] for row in FIXTURES}), 31)
+    def test_there_are_twenty_seven_fixtures(self) -> None:
+        # 31 until the fork runner routing guard's four went with it (Leo asked to remove that guard, 2026-12-08).
+        self.assertEqual(len({row[3] for row in FIXTURES}), 27)
         self.assertLessEqual(set(PRE_FIX_ONLY), {row[0] for row in FIXTURES})
 
     def test_each_fixture_is_green_with_the_shared_reader(self) -> None:

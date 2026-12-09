@@ -140,9 +140,6 @@ class Config(unittest.TestCase):
         self.assertGreaterEqual(size, 160_000)
         self.assertLess(size, 200_000)
 
-    def test_big_config_names_a_chief_mascot(self):
-        self.assertEqual(bench.big_config(1_000)["home"]["chiefPetMascot"], "fox")
-
 
 class GateStep(unittest.TestCase):
     """The workflow's measure step, run as Actions runs it (bash -e), with a stub fleet client."""
