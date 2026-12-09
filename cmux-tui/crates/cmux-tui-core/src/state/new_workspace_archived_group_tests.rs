@@ -136,8 +136,13 @@ fn create(mux: &Arc<Mux>, name: &str, placement: &str, created_by: Option<Value>
         .to_string()
 }
 
+/// Selects `workspace`. A key per call: the same workspace selected twice is
+/// two requests, not one and its replay.
 fn focus(mux: &Arc<Mux>, workspace: &str) {
-    mutate(mux, "workspace.focus", json!({"workspace": workspace}), &format!("focus-{workspace}"));
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let key = format!("focus-{workspace}-{call}");
+    mutate(mux, "workspace.focus", json!({"workspace": workspace}), &key);
 }
 
 /// The group is archived as it was: its header, and by which rule.
