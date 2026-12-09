@@ -6403,10 +6403,11 @@ jobs:
           # A forced build waits its turn; any other run whose source another live run is building is a
           # duplicate: that run publishes this source, so this one ends now instead of holding a runner and
           # the feed alarm until it can find the source published. published=true skips the build and retry.
-          duplicate=()
-          [[ "$FORCE_BUILD" == 'true' ]] || duplicate=(--exit-if-building)
+          # A plain string, not an array: bash 3.2 (a macOS runner's /bin/bash) treats an empty array as unbound under set -u.
+          duplicate=''
+          [[ "$FORCE_BUILD" == 'true' ]] || duplicate='--exit-if-building'
           rc=0
-          python3 scripts/ci/nightly_next_signer_admission.py acquire --wait-seconds 21600 --public-owner-status "${duplicate[@]}" || rc=$?
+          python3 scripts/ci/nightly_next_signer_admission.py acquire --wait-seconds 21600 --public-owner-status ${duplicate:+"$duplicate"} || rc=$?
           if [[ "$rc" == 4 ]]; then
             echo "::notice::Another live run is building source $BUILD_SHA and publishes it; this run ends as a duplicate"
             echo "published=true" >> "$GITHUB_OUTPUT"
