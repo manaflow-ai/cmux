@@ -51,11 +51,14 @@ extension SidebarListViewComponents {
         let before = geometry.hit(CGPoint(x: deepest, y: gapY + 1))?.target
         if drag.tileSource != nil {
             // A block's item is no member of the group over it. Only one that follows that group in its own band
-            // is under its end (a block under another section's last group is not). Named as "before the item
-            // under it" when its run has one: the gap that drop opens is the slot the lift closed.
-            guard let after, after != member.target, dropKeepsPlace(items, after) else { return }
-            if before != after, before != member.target, holds(before) { return }
-            _ = holds(after)
+            // is under its end (a block under another section's last group is not): "after the group" is then its
+            // own place. That place is read on the last member's bottom edge, where the rule answers it whatever
+            // the x; over the row the x picks a level only where two groups end. Named as "before the item under
+            // it" when its run has one: the gap that drop opens is the slot the lift closed.
+            let under = geometry.hit(CGPoint(x: inset, y: edgeOver(gapY)))?.target
+            guard let under, under != member.target, dropKeepsPlace(items, under) else { return }
+            if before != under, before != member.target, holds(before) { return }
+            _ = holds(under)
             return
         }
         if holds(member.target) { return }
@@ -94,7 +97,13 @@ extension SidebarListViewComponents {
         guard drag.target == nil, drag.blockTarget == nil else { return nil }
         // "Before the item under it" is the top of that item, "after the group" the bottom edge of its last member.
         let top = drag.restFrame.minY
-        return [top + 1, top - displayed.rowSpacing].first { geometry.hit(CGPoint(x: x, y: $0))?.target == home }
+        return [top + 1, edgeOver(top)].first { geometry.hit(CGPoint(x: x, y: $0))?.target == home }
+    }
+
+    /// A y under the bottom edge of the row over a slot whose top is `top`, short of that slot: a point there is out
+    /// of every group that ends at the row, at any x (`Geometry::outlined` in Rust).
+    private func edgeOver(_ top: CGFloat) -> CGFloat {
+        top - max(displayed.rowSpacing / 2, 0.25)
     }
 
     /// Names the rows' own place again to the hit geometry made again under the held `drag`: the rows changed under
