@@ -31,6 +31,7 @@ afterAll(async () => {
 
 /// Waits for `done`; false past 2 s (a mock daemon answers in microtasks).
 const settle = async (done: () => boolean) => {
+  // timeout: a mock daemon answers in microtasks; past this the test fails, it never hangs
   const deadline = performance.now() + 2_000;
   while (!done()) {
     if (performance.now() > deadline) return false;
