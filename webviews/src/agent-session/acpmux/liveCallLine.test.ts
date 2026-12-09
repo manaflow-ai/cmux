@@ -276,3 +276,34 @@ test("with followed readers, a call under the turn's open fold moves only the ro
   paneDraws(first, expanded);
   expect(callOnly(first, ended)).toBeUndefined();
 });
+
+test("with followed readers, a call into the last turn after it ended moves only the rows it changed", () => {
+  // The chat is not working: the turn's own pass notes its idle shape (turns.ts `shapedTurn`). Before,
+  // the bypass compared the turn's last running shape and each call redrew the pane.
+  const idle = { now: 10_000, working: false };
+  const summary = {
+    id: "s1",
+    version: 1,
+    at: 2_400,
+    kind: "turnSummary",
+    status: "completed",
+    durationMs: 1_400,
+  } as AcpmuxRow;
+  const late = (version: number, items: AcpmuxActivity[]): AcpmuxRow =>
+    ({ id: "a2", version, at: 3_000, kind: "activity", items }) as AcpmuxRow;
+  const expanded = new Set<string>();
+  const first = snapshot([prompt, reply, summary, late(1, [read("r1", "in_progress", "execute")])]);
+  liveCallLine.redraw(first);
+  const drew = turnView(first.rows as AcpmuxRow[], expanded, idle);
+  drewThoughts(drew);
+  drewLiveLine(drew);
+  const ended = after(first, [prompt, reply, summary, late(2, [read("r1", "completed", "execute")])], 3);
+  const call = callOnly(first, ended, true);
+  expect(call).toBeDefined();
+  expect(call!.line).toBeUndefined();
+  const shaped = turnView(ended.rows as AcpmuxRow[], expanded, idle);
+  for (const [from, to] of call!.rows) {
+    expect(drew).toContain(from);
+    expect(shaped.find((row) => row.id === to.id)).toEqual(to);
+  }
+});

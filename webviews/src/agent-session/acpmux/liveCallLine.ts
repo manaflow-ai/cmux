@@ -18,7 +18,7 @@
 // layout effect, before that pass paints.
 import { useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "./model";
-import { LIVE_THINKING, THINKING, liveTurnShapes, sameShape, type LiveTurnShape } from "./conversation/turns";
+import { LIVE_THINKING, THINKING, dbgNote, liveTurnShapes, sameShape, type LiveTurnShape } from "./conversation/turns";
 import { oneRowChangeFrom } from "./rowChanges";
 import { settledRead, whenSettled } from "./paneSettle";
 import { sameButRows } from "./liveToolOutput";
@@ -194,7 +194,7 @@ export function drewLiveLine(rows: readonly AcpmuxRow[] | undefined): void {
           : !shape
             ? "noshape"
             : !drewShaped(shape.shaped, open)
-              ? `drewShaped/${shapedMiss(shape.shaped, open)}`
+              ? `drewShaped/${shapedMiss(shape.shaped, open)}|dbg=${shape.dbg}|pr=${dbgNote.prevRet}|now=${dbgNote.folds}|x=${dbgRow(shape, open!)}|ws=${[...open!.values()].filter((r) => r.kind === "worked").map((r) => (r.foldOpen ? "O" : "c")).join("")}/${shape.shaped.filter((r) => r.kind === "worked").map((r) => (r.foldOpen ? "O" : "c")).join("")}`
               : "turnOf"
       }`;
     return;
@@ -241,6 +241,20 @@ function drewShaped(shaped: readonly AcpmuxRow[], open: ReadonlyMap<string, Acpm
     count += 1;
   }
   return count === open.size;
+}
+
+function dbgRow(shape: LiveTurnShape, open: ReadonlyMap<string, AcpmuxRow>): string {
+  const row = shape.shaped.find((r) => r.kind !== "user" && open.get(r.id) && !sameShape(open.get(r.id), r, COMPARE_DEPTH));
+  if (!row) return "none";
+  const drew = open.get(row.id)!;
+  const lastSet = dbgNote.sets.get(shape.user.id);
+  const re = shape.shapeOf(shape.turn as AcpmuxRow[]).find((r) => r.id === row.id);
+  const idx = shape.shaped.indexOf(row);
+  const ks = (r: AcpmuxRow | undefined) => (r ? Object.keys(r).sort().join("+") : "nil");
+  dbgNote.inner = "hit";
+  const re2 = shape.shapeOf(shape.turn as AcpmuxRow[]);
+  void re2;
+  return `LS=${lastSet};RIN=${dbgNote.inner};idx=${idx}/${shape.shaped.length}/${open.size};v=${row.version}/${drew.version};same=${drew === row};reS=${re?.settled ? 1 : 0}${re === row ? "eq" : ""};nk=${ks(row)};dk=${ks(drew)};tl=${shape.turn.length};kinds=${shape.shaped.map((r) => r.kind.slice(0, 3) + (r.settled ? "S" : "")).join(".")}`;
 }
 
 /// Debug (replay bench RENDERS=1): where `drewShaped` failed.

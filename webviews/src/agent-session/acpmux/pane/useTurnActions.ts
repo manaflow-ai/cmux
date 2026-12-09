@@ -42,7 +42,7 @@ import {
   withoutHeldRows,
 } from "../conversation/turnEndHold";
 import { retryFailedPrompt, sendUntilTaken } from "../conversation/turnRetry";
-import { NO_MESSAGE_BREAKS, trayWaitAgents, turnViewFrom, warmLiveTurn, type TurnView } from "../conversation/turns";
+import { NO_MESSAGE_BREAKS, dbgNote, trayWaitAgents, turnViewFrom, warmLiveTurn, type TurnView } from "../conversation/turns";
 import type { Folds } from "../conversation/viewFolds";
 import type { AcpmuxDirectClient, WarmedChat } from "../direct";
 import { currentTranslator, translate } from "../i18n";
@@ -193,6 +193,7 @@ export function shapeAhead(
   const source = splitSilent ? splitSilentTurnsFull(all, false).rows : all;
   // As in `turnRowsShownFrom`: no started chat is known before it shows, so none is drawn.
   const rows = withSubagentLines(source, doneLines, workflowLabsEnabled);
+  dbgNote.ahead += 1;
   const turns = turnViewFrom(rows, expanded, {
     clockOffset,
     agentFamily: warmed.family,
@@ -342,7 +343,8 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
       heldWorked.current.keys.size === 0
         ? heldFolds.current.keys
         : new Set([...heldFolds.current.keys, ...heldWorked.current.keys]);
-    let turns = shape(withHeldFolds(folds, heldOpen()));
+    dbgNote.folds = `h${heldFolds.current.keys.size}w${heldWorked.current.keys.size}v${viewNow ? 1 : 0}`;
+    let turns = (dbgNote.phase = "base", shape(withHeldFolds(folds, heldOpen())));
     const inView = ownChange ? null : transcriptInView.current?.();
     if (inView) {
       const worked = new Set<string>();
@@ -350,12 +352,12 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
       for (const key of workedLetGo ?? []) worked.delete(key);
       if (worked.size > 0) {
         heldWorked.current = { session: shownSessionId, keys: new Set([...heldWorked.current.keys, ...worked]) };
-        turns = shape(withHeldFolds(folds, heldOpen()));
+        turns = (dbgNote.phase = "worked", shape(withHeldFolds(folds, heldOpen())));
       }
       if (held.length > 0) {
         const kept = heldFolds.current.keys;
         heldFolds.current = { session: shownSessionId, keys: new Set([...kept, ...held]) };
-        turns = shape(withHeldFolds(folds, heldOpen()));
+        turns = (dbgNote.phase = "held", shape(withHeldFolds(folds, heldOpen())));
         // One key per message run, the one its line closes by (turnEndHold.ts), so line and rows draw alike.
         const one = oneKeyPerMessageRun(held, turns.rows, turns.reusedRows);
         if (one.length !== held.length)
@@ -365,33 +367,35 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
       const back = asked ? [] : rowsToHold(rows, turns.rows, last?.turns.rows, turns.reusedRows, inView);
       if (back.length > 0) {
         heldRuns.current = { session: shownSessionId, keys: new Set([...heldRuns.current.keys, ...back]) };
-        turns = shape(withHeldFolds(folds, heldOpen()));
+        turns = (dbgNote.phase = "back", shape(withHeldFolds(folds, heldOpen())));
       }
     }
     // A command the live line named but no longer names stays out of its run while the reader is scrolled up (turnEndHold.ts, cmux#33200).
     let lined = linedCallOf(turns.rows);
     // A held, still-running command the line would name again (a newer call took the line and finished) goes back to the line, so it is never in neither its run nor the line. Shaped from every row only while one is held.
     if (snapshot.isWorking && heldCalls.current.keys.size > 0) {
-      const again = linedCallOf(shapeFrom(rows, withHeldFolds(folds, heldOpen())).rows);
+      const again = linedCallOf((dbgNote.phase = "again", shapeFrom(rows, withHeldFolds(folds, heldOpen()))).rows);
       if (again !== undefined && heldCalls.current.keys.has(again)) {
         const keys = new Set(heldCalls.current.keys);
         keys.delete(again);
         heldCalls.current = { ...heldCalls.current, keys };
-        turns = shape(withHeldFolds(folds, heldOpen()));
+        turns = (dbgNote.phase = "againRe", shape(withHeldFolds(folds, heldOpen())));
         lined = linedCallOf(turns.rows);
       }
     }
     const letGo = viewNow ? callsToHold(heldCalls.current.lined, lined, heldCalls.current.keys) : undefined;
     if (letGo !== undefined) {
       heldCalls.current = { ...heldCalls.current, keys: new Set([...heldCalls.current.keys, letGo]) };
-      turns = shape(withHeldFolds(folds, heldOpen()));
+      turns = (dbgNote.phase = "letGo", shape(withHeldFolds(folds, heldOpen())));
       lined = linedCallOf(turns.rows);
     }
     heldCalls.current.lined = lined;
+    dbgNote.phase = "other";
     // Inbox summaries expand only after turn shaping: source rows stay the anchors for turn boundaries, retries and queue actions; this is display-only.
     const displayRows = projectInboxRows(turns.rows, last?.turns.rows, turns.reusedRows);
     const subagents = subagentRowsFrom(displayRows, folds, last?.subagents);
     lastTurns.current = { sessionId: shownSessionId, turns, subagents };
+    dbgNote.folds += `>p${dbgNote.prevRet}`;
     // After the turns: a live turn's status reads its last row, the call's included.
     return withoutAskedCalls(withShellRows(subagents.rows, chatShellRuns), panelAsks);
   });
