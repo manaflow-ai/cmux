@@ -1441,6 +1441,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // Turns before the first one shown are still to come: the jump goes on to them.
             topIntent = list.readOlderForTop()
             topIntentOldest = list.oldestTurnShown
+            paceTopIntent()
             return
         }
         topIntent = false
@@ -1454,7 +1455,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// this is set, a page that lands above puts the reader on its first row in the same layout
     /// pass and the page before it is asked for, until the chat's first turn is shown. The
     /// reader's own drag, a jump to the newest row or another chat ends it.
-    private var topIntent = false
+    private var topIntent = false {
+        didSet { list.placingAtTop = topIntent }
+    }
     /// `followTopIntent` put the reader at the top in a layout pass that may be inside a reload.
     private var topOwed = false
     /// The oldest turn shown when the reader was last put at the top: an older page has landed
@@ -1485,7 +1488,28 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             #endif
         }
         topIntentOldest = oldest
-        topIntent = list.readOlderForTop()
+        topIntent = list.olderForTop
+        paceTopIntent()
+    }
+
+    /// The page before is asked for at a display frame's start, one a frame at most. Asked for
+    /// from the layout pass that placed the reader, and again from the pass `keepTopIntent`'s
+    /// offset caused, two pages went in within one frame and it ran over (39 to 42 ms frames in
+    /// the bench's pause after Jump to top, 2026-12-09).
+    private var topLink: CADisplayLink?
+
+    private func paceTopIntent() {
+        guard topIntent, topLink == nil else { return }
+        let link = CADisplayLink(target: TopLinkTarget(self), selector: #selector(TopLinkTarget.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        topLink = link
+    }
+
+    fileprivate func topFrame() {
+        if topIntent, view.window != nil { topIntent = list.readOlderForTop() }
+        guard !topIntent || view.window == nil else { return }
+        topLink?.invalidate()
+        topLink = nil
     }
 
     /// A reload ended while the reader's ask for the top stands. `followTopIntent` runs in the
@@ -1499,7 +1523,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let top = list.topRest - pinnedTop
         guard scrollView.contentOffset.y > top + 0.5 else { return }
         scrollView.layer.removeAllAnimations()
+        list.placingAtTop = true
         UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: top) }
+        list.placingAtTop = topIntent
         lastOffsetY = scrollView.contentOffset.y
         updateJump()
     }
@@ -1887,6 +1913,17 @@ private final class DragLinkTarget: NSObject {
     weak var owner: ChatTranscriptController?
     init(_ owner: ChatTranscriptController) { self.owner = owner }
     @objc func tick() { owner?.draggedKeyboardFrame() }
+}
+
+/// Breaks the top link's retain of the controller.
+@MainActor
+private final class TopLinkTarget: NSObject {
+    weak var owner: ChatTranscriptController?
+    init(_ owner: ChatTranscriptController) { self.owner = owner }
+    @objc func tick(_ link: CADisplayLink) {
+        guard let owner else { return link.invalidate() }
+        owner.topFrame()
+    }
 }
 
 /// Breaks the zoom's display link's retain of the controller.
