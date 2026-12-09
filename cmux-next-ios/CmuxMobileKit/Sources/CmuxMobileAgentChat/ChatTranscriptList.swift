@@ -769,6 +769,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     let placeMeasure: ChatListLength?
     /// The scroll indicator the app draws (`ChatIndicatorMode.app`); nil in the other modes.
     let knob: ListScrollKnob?
+    /// The indicator in use (`ChatIndicatorMode`, as the list was built for it).
+    let indicatorMode: ChatIndicatorMode
+    /// `seek`: the most pages one read toward a far place asks the Mac for (`pursuePlace`); 1 in
+    /// the other modes. `CMUX_MOBILE_SEEK_REACH` sets it in DEBUG builds (the bench sweeps it).
+    let farReach: Int
     /// The turns before the rows in the list, in them and after them, as the last reload counted
     /// them (`keepRoom`).
     var placeTurns = (older: 0, held: 0, newer: 0)
@@ -863,8 +868,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let indicator: ChatIndicatorMode = source == nil && ChatListEngine.isSteady ? .chosen : .pages
         let length = indicator == .length && !UIAccessibility.isVoiceOverRunning ? ChatListLength() : nil
         self.length = length
-        placeMeasure = length ?? (indicator == .app ? ChatListLength() : nil)
-        knob = indicator == .app ? ListScrollKnob() : nil
+        placeMeasure = length ?? (indicator.drawsKnob ? ChatListLength() : nil)
+        knob = indicator.drawsKnob ? ListScrollKnob() : nil
+        indicatorMode = indicator
+        farReach = indicator == .seek ? Self.seekReach : 1
         pace = source == nil ? ChatStreamPace() : nil
         let source = source ?? .chat(store)
         self.source = source

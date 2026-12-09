@@ -1460,8 +1460,9 @@ public final class AgentChatStore {
         #endif
     }
 
-    /// The reader reached the oldest turn shown: the source reads the page before it.
-    public func loadEarlier() {
+    /// The reader reached the oldest turn shown: the source reads the page before it. `reach` is
+    /// how many pages the read may take from the Mac at once (a far seek, `ChatIndicatorMode.seek`).
+    public func loadEarlier(reach: Int = 1) {
         guard hasEarlierHistory, !isLoadingEarlier, !isSeeking else { return }
         isLoadingEarlier = true
         // Turns this phone spilled are newer than anything the Mac has not sent yet: they come
@@ -1475,7 +1476,7 @@ public final class AgentChatStore {
             }
             return
         }
-        source.loadEarlierHistory()
+        if reach > 1 { source.loadEarlierHistory(reach: reach) } else { source.loadEarlierHistory() }
     }
 
     /// `loadEarlier` for a page on disk, returning once it is shown (tests).

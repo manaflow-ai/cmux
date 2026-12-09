@@ -1012,7 +1012,7 @@ final class ChatScrollBench: NSObject {
 
     /// The scroll indicator in use (`ChatIndicatorMode`, as the list was built for it).
     private static func indicatorName(_ list: ChatTranscriptList) -> String {
-        list.knob?.isOn == true ? "app" : list.length != nil ? "length" : "pages"
+        list.knob?.isOn == true ? list.indicatorMode.rawValue : list.length != nil ? "length" : "pages"
     }
 
     private func beginDrag(_ scrollView: ChatTranscriptCollectionView, _ list: ChatTranscriptList) {

@@ -13,8 +13,15 @@ enum ChatIndicatorMode: String {
     case length
     /// The system's, on the list as long as the turns it holds: the place in those.
     case pages
+    /// The `app` indicator, whose seek into turns the phone has never read reads them in deep
+    /// pages (`ChatTranscriptList.farReach`): fewer round trips to the Mac for a far place.
+    /// Candidate C, set by `CMUX_MOBILE_CHAT_INDICATOR=seek` (DEBUG and Demo builds).
+    case seek
 
     static let standard: Self = .app
+
+    /// The indicator is the one cmux draws (`app`, and `seek` which seeks deeper).
+    var drawsKnob: Bool { self == .app || self == .seek }
     /// The developer switch's name (`DevSwitch.chatIndicator`).
     static let switchName = "chat.indicator"
 
@@ -213,6 +220,19 @@ extension ChatTranscriptList {
     }
 
     static var seekPageTurns: Int { ChatListLength.pageTurns }
+
+    /// Pages one read asks the Mac for when the place asked is far among turns this phone has
+    /// not read (`seek`): a page is about 20 turns, and the reads toward a far place went one
+    /// page at a time, each waiting on the list before the next (1,033 turns: 52 reads, 1.6 s in
+    /// the bench with a Mac that answers at once). The Mac caps a page at 4 MiB.
+    static var seekReach: Int {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_SEEK_REACH"].flatMap(Int.init), asked >= 1 {
+            return min(asked, 16)
+        }
+        #endif
+        return 8
+    }
 
     /// A fling stops at the end of the rows held, as it does on a list as long as its turns: the
     /// pages read ahead of it go in as it comes, and one it outran is waited for there, never in

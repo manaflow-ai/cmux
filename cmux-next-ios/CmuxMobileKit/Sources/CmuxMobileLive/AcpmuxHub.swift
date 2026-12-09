@@ -752,6 +752,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     static let openBytes = 128 * 1024
     /// Each older page's byte cap (``loadEarlierHistory()``, as the reader scrolls up).
     static let olderBytes = 256 * 1024
+    /// The most pages one older read takes at once (`loadEarlierHistory(reach:)`): 8 x 256 KiB = 2 MiB,
+    /// half of what the Mac allows a page.
+    static let olderReachMax = 8
     /// A tool call record past this goes in a page with its output cut to its head
     /// (`toolOutputMaxBytes`, cmux-tui acpmux `hub/tool_output_cut.rs`), and is read whole when
     /// the person opens the output (``fullToolOutput(_:)``). A page always carries its records
@@ -2656,12 +2659,30 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// shown at once; one on the wire shows when it lands. After each page the next is read
     /// ahead, decoded off the main actor and held, so a reader flinging up never waits for one.
     public func loadEarlierHistory() {
+        earlierReach = 1
+        askEarlier()
+    }
+
+    /// A far place (the scroll indicator dragged into turns never read): the read takes up to
+    /// `reach` pages of records at once, in one round trip, so the reads toward the place are
+    /// `reach` times fewer. Each page's own bounds are the same, scaled; the Mac caps a page at
+    /// 4 MiB (`MAX_PAGE_BYTES`), so the reach is cut to keep a page inside half of it.
+    public func loadEarlierHistory(reach: Int) {
+        earlierReach = min(max(1, reach), Self.olderReachMax)
+        askEarlier()
+    }
+
+    private func askEarlier() {
         if let hub {
             hub.loadEarlierHistory(sessionID: sessionID)
         } else {
             loadEarlierHistoryDirect()
         }
     }
+
+    /// How many pages the next older read may take (see ``loadEarlierHistory(reach:)``); 1 for
+    /// the plain ask, so a reader scrolling up reads what it always did.
+    private var earlierReach = 1
 
     /// Records before the oldest prompt read, over the records from it to the newest (a record's
     /// seq counts up from the chat's first).
@@ -2703,8 +2724,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let sessionID = sessionID
         let mapper = records
         let carry = earlierCarry
+        let reach = earlierReach
         earlierTask = Task { [weak self] in
-            let page = await Self.fetchEarlier(hub, sessionID: sessionID, before: before, carry: carry, mapper: mapper)
+            let page = await Self.fetchEarlier(hub, sessionID: sessionID, before: before, carry: carry, mapper: mapper, reach: reach)
             // Cancelled (`stopEarlier`): another read may be on the wire by now, and this one's
             // failure is not the chat's.
             guard !Task.isCancelled else { return }
@@ -2718,7 +2740,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// the turn above it, carried raw to the next page. `carry` (the last page's) maps at once,
     /// while the first read is on the wire, and goes in at the end.
     private static func fetchEarlier(_ hub: AcpmuxHub, sessionID: String, before: Int,
-                                     carry: [JSONValue], mapper: AcpmuxRecords) async -> AcpmuxEarlierPage {
+                                     carry: [JSONValue], mapper: AcpmuxRecords, reach: Int = 1) async -> AcpmuxEarlierPage {
         var page = AcpmuxEarlierPage(before: before)
         let carried = Task.detached(priority: .userInitiated) { carry.flatMap(mapper.map) }
         var cursor = before
@@ -2728,7 +2750,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             while true {
                 let reply = try await hub.request("_acpmux/events", .object([
                     "sessionId": .string(sessionID), "beforeSeq": .number(Double(cursor)),
-                    "limit": .number(Double(pageSize)), "maxBytes": .number(Double(olderBytes)),
+                    "limit": .number(Double(pageSize * reach)), "maxBytes": .number(Double(olderBytes * reach)),
                     "toolOutputMaxBytes": .number(Double(toolOutputMaxBytes)), "kinds": kinds(hub),
                     "joinChunks": .bool(true),
                 ]), timeout: pageTimeout)

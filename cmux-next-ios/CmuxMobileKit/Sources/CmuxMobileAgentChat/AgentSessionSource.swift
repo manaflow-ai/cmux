@@ -350,6 +350,9 @@ public protocol AgentSessionSource: AnyObject {
     /// The chat reached the oldest turn it shows: read the page before it, delivered as
     /// ``AgentSessionEvent/earlierPage(_:hasEarlier:)``. Sources that hold the whole history do nothing.
     func loadEarlierHistory()
+    /// ``loadEarlierHistory()`` for a far place: the read may take up to `reach` pages at once.
+    /// Sources that hold the whole history, or read one page at a time, do the same as the plain ask.
+    func loadEarlierHistory(reach: Int)
     /// How much of the chat the Mac still has before the oldest turn this phone has read, as a
     /// share of what it has read (records not read over records read; nil: not known, or none).
     /// A list as long as the whole chat keeps room for those turns by it (`ChatListLength`).
@@ -391,6 +394,7 @@ extension AgentSessionSource {
     public func attachmentData(_ attachment: AgentAttachment) async -> Data? { nil }
     public func fullToolOutput(_ cut: ACPToolOutputCut) async -> ACPToolCallUpdate? { nil }
     public func loadEarlierHistory() {}
+    public func loadEarlierHistory(reach: Int) { loadEarlierHistory() }
     public var earlierShare: Double? { nil }
     public func markSeen() {}
     public func stoppedReading() {}

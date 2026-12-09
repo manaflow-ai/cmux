@@ -158,7 +158,11 @@ extension ChatTranscriptList {
         if store.shownTurns.count > AgentChatStore.windowTrigger, let oldest = store.shownTurns.first?.id {
             store.spillNewer(below: oldest, keeping: AgentChatStore.newerKeep)
         }
-        store.loadEarlier()
+        // A far place is read in deeper pages (`seek`): the pages still to read, as many as the
+        // reach allows. The place is `pursuedTurns` turns from the chat's first, and the oldest
+        // turn read is `onMac` turns from it.
+        let pagesToRead = max(1, (onMac - pursuedTurns + Self.seekPageTurns - 1) / Self.seekPageTurns)
+        store.loadEarlier(reach: min(farReach, pagesToRead))
     }
 
     /// The place is among the turns read (or the finger let go): the list takes the window as it is now.
