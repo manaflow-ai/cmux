@@ -206,8 +206,9 @@ def problems(source_packages: Path, resolved_files: list[Path],
     # A recorded artifact whose url the manifests now pin at another checksum: SwiftPM refuses it ("artifact of
     # binary target 'X' has changed checksum; this is a potential security risk so the new artifact won't be
     # downloaded", status 74) and never fetches the new one. NIGHTLY prebuilds 48362972296, 48364113067 and
-    # 48365329391 (2026-12-09, two Macs) stopped there: release cmux-app-ffi-48dec129's zip was uploaded again
-    # 41 min after the release was made, and the build roots had recorded the first upload's checksum.
+    # 48365329391 (2026-12-09, two Macs) stopped there: before release cmux-app-ffi-48dec129 existed, the tip pin
+    # (nightly-app-ffi-tip-pin.sh) built that FFI from source under the release's url, the build roots recorded
+    # the from-source zip's checksum, and the published release's zip has another one.
     pins = pinned_checksums(local_packages(local_roots or []))
     for artifact in state.get('artifacts') or []:
         source = artifact.get('source') or {}

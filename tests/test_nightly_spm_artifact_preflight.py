@@ -182,8 +182,8 @@ class SpmArtifactPreflight(unittest.TestCase):
         self.assertNotIn('resolving again', result.stdout)
 
     def test_a_recorded_artifact_at_an_old_checksum_resolves_again(self):
-        # NIGHTLY prebuilds 48362972296, 48364113067, 48365329391 (2026-12-09): CCmuxAppFFI's release zip was
-        # uploaded again under the same url, the build root's workspace-state.json kept the first upload's checksum,
+        # NIGHTLY prebuilds 48362972296, 48364113067, 48365329391 (2026-12-09): the tip pin built CCmuxAppFFI from
+        # source under its release url, workspace-state.json kept that zip's checksum, the release's zip has another,
         # and SwiftPM refused the build ("artifact of binary target 'CCmuxAppFFI' has changed checksum").
         project, wanted = self.local_packages()
         for path in wanted:
