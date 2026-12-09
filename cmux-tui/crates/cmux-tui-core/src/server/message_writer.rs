@@ -197,6 +197,10 @@ pub(super) struct MessageWriter {
     /// The `list-workspaces` row shape this connection declared (server/list_workspaces_page.rs):
     /// 0 whole, 1 without empty fields, 2 slim.
     pub(super) row_shape: Arc<std::sync::atomic::AtomicU8>,
+    /// The connection's `list-workspaces` snapshot (`list-workspaces-snapshot-v1`,
+    /// server/list_workspaces_snapshot.rs), dropped when the connection closes.
+    pub(super) list_snapshots:
+        Arc<super::list_workspaces_page::list_workspaces_snapshot::ListSnapshots>,
 }
 
 impl MessageWriter {
@@ -240,6 +244,7 @@ impl MessageWriter {
             kind: Arc::default(),
             long: Arc::default(),
             row_shape: Arc::default(),
+            list_snapshots: Arc::default(),
         }
     }
 
@@ -613,6 +618,7 @@ impl MessageWriter {
     }
 
     pub(super) fn close_with(&self, preserve_control: bool) {
+        self.list_snapshots.clear();
         if self.open.swap(false, Ordering::AcqRel) {
             let wakeups = std::mem::take(&mut *self.wait_wakeups.lock().recover_poison());
             for wake in wakeups.into_iter().filter_map(|wake| wake.upgrade()) {
@@ -628,6 +634,7 @@ impl MessageWriter {
     }
 
     pub(super) fn abort(&self) {
+        self.list_snapshots.clear();
         if self.open.swap(false, Ordering::AcqRel) {
             let wakeups = std::mem::take(&mut *self.wait_wakeups.lock().recover_poison());
             for wake in wakeups.into_iter().filter_map(|wake| wake.upgrade()) {

@@ -675,6 +675,7 @@ fn a_request_with_no_known_tree_reads_no_cached_git_head_in_its_reply() {
                 None,
                 None,
                 tree_json::RowShape::Full,
+                None,
             )
             .unwrap()
             .to_string()

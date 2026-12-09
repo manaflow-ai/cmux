@@ -59,8 +59,9 @@ pub(super) fn list_workspaces(
     limit: Option<usize>,
     after: Option<usize>,
     shape: super::tree_json::RowShape,
+    snapshot: Option<super::ListSnapshotAsk<'_>>,
 ) -> anyhow::Result<Value> {
-    // `after` pages only with `limit` (`list-workspaces-page-v1`).
+    // `after` pages only with `limit` (`list-workspaces-page-v1`); so does `snapshot`.
     let after = if limit.is_some() { after.unwrap_or(0) } else { 0 };
     // Each form of the request draws the git HEADs from the cache, stale or not, and never waits on
     // a read of one: the watch of the HEAD files keeps them current (git_heads.rs).
@@ -69,10 +70,20 @@ pub(super) fn list_workspaces(
     // the others, all read with one view of them.
     let mut reply = match (known, limit) {
         (Some(known), limit) => super::incognito_remote::list_with_one_view(mux, client, |view| {
-            list_workspaces_reply_since(mux, known, limit, after, view, shape)
+            list_workspaces_reply_since(mux, known, limit, after, view, shape, snapshot)
         })?,
         (None, Some(limit)) => super::incognito_remote::list_with_one_view(mux, client, |view| {
-            Ok(list_workspaces_reply_first(mux, limit, after, view, shape)?.0)
+            Ok(match (view, snapshot) {
+                // A remote device that must not see some workspaces reads the live tree, as
+                // before: its view is read per page.
+                (None, Some((snapshot, held))) => {
+                    super::list_workspaces_snapshot::list_workspaces_snapshot_page(
+                        mux, held, snapshot, limit, after, shape,
+                    )?
+                    .0
+                }
+                _ => list_workspaces_reply_first(mux, limit, after, view, shape)?.0,
+            })
         })?,
         (None, None) => {
             let mut reply = list_workspaces_reply(mux)?;
@@ -95,10 +106,12 @@ pub(super) fn list_workspaces_delta(
     client: u64,
     lines_written: Option<u64>,
     since: &super::list_workspaces_delta::DeltaCursor,
+    limit: bool,
+    shape: super::tree_json::RowShape,
 ) -> anyhow::Result<Value> {
     let mut reply = super::incognito_remote::list_with_one_view(mux, client, |view| match view {
         Some(_) => list_workspaces_reply(mux),
-        None => super::list_workspaces_delta::list_workspaces_reply_delta(mux, since),
+        None => super::list_workspaces_delta::list_workspaces_reply_delta(mux, since, limit, shape),
     })?;
     if let Some(lines) = lines_written {
         reply.set("lines_written_before_read", json!(lines));

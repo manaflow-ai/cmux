@@ -184,7 +184,8 @@ impl WorkspaceDelta {
     }
 }
 
-fn random_epoch() -> String {
+/// 16 random hex digits (a daemon run's epoch; a list snapshot's id).
+pub(crate) fn random_epoch() -> String {
     let mut bytes = [0u8; 8];
     if getrandom::fill(&mut bytes).is_err() {
         let nanos = std::time::SystemTime::now()
@@ -222,13 +223,28 @@ impl WorkspaceDelta {
     /// `read_tree` only when the revision moved since the last read), diffed against the ring
     /// and answered for `since`. `server` passes its tree read, so this state holds no server
     /// type and `Mux` holds it without depending on `server`.
-    pub(crate) fn reply(
+    ///
+    /// With `stale_without_tree` (a `since` that came with `limit`: the catch-up
+    /// after a snapshot's pages, `list-workspaces-snapshot-v1`), a cursor the ring cannot answer
+    /// gets `{"since_stale": true}` instead of the whole tree, so no reply to a phone that reads
+    /// its list as pages is ever the whole tree. A cursor that cannot be answered before the read
+    /// (another daemon run, a seq the ring never gave out) is refused with no read of the tree.
+    pub(crate) fn reply_or_stale(
         &self,
         revision: impl FnOnce() -> String,
         read_tree: impl FnOnce() -> anyhow::Result<Value>,
         since: &DeltaCursor,
+        stale_without_tree: bool,
     ) -> anyhow::Result<Value> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if stale_without_tree
+            && (!state.ring.baseline
+                || since.epoch != state.ring.epoch
+                || since.seq > state.ring.seq
+                || since.seq < state.ring.floor)
+        {
+            return Ok(stale_reply(state.ring.epoch(), state.ring.seq()));
+        }
         let revision = revision();
         let tree = match &state.read {
             // Nothing the tree shows changed since the last read: answer from it, with no read.
@@ -245,6 +261,9 @@ impl WorkspaceDelta {
         let delta = state.ring.since(since);
         drop(state);
         let Some(delta) = delta else {
+            if stale_without_tree {
+                return Ok(stale_reply(&epoch, seq));
+            }
             let mut whole = Value::clone(&tree);
             whole.set("epoch", json!(epoch));
             whole.set("seq", json!(seq));
@@ -252,6 +271,33 @@ impl WorkspaceDelta {
         };
         Ok(delta_reply(&tree, &delta, epoch, seq))
     }
+
+    /// The ring's cursor as of its last read of the tree, for a reply that hands one out without
+    /// answering a `since` (a snapshot's first page, `list-workspaces-snapshot-v1`). The tree is
+    /// read only when the ring never read one. A cursor from a read older than the caller's
+    /// snapshot is a superset: a later `since` with it gets every entry that changed after that
+    /// read, the snapshot's own changes included.
+    pub(crate) fn cursor(
+        &self,
+        revision: impl FnOnce() -> String,
+        read_tree: impl FnOnce() -> anyhow::Result<Value>,
+    ) -> anyhow::Result<DeltaCursor> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.read.is_none() {
+            let revision = revision();
+            let tree = Arc::new(read_tree()?);
+            let (entries, groups) = digests_of(&tree);
+            state.ring.record(&entries, groups);
+            state.read = Some((revision, tree));
+        }
+        Ok(DeltaCursor { epoch: state.ring.epoch().to_string(), seq: state.ring.seq() })
+    }
+}
+
+/// `{"since_stale": true}`: the ring cannot answer the cursor; the client keeps what it holds
+/// and reads the list again later (`known`).
+fn stale_reply(epoch: &str, seq: u64) -> Value {
+    json!({"since_stale": true, "workspaces": [], "epoch": epoch, "seq": seq})
 }
 
 /// The reply for `delta` against `tree`: the identity and revisions of the whole tree, its
@@ -266,7 +312,8 @@ fn delta_reply(tree: &Value, delta: &Delta, epoch: String, seq: u64) -> Value {
             }
         }
     }
-    let entries = tree.get("workspaces").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let entries =
+        tree.get("workspaces").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let changed = entries
         .iter()
         .filter(|entry| entry_id(entry).is_some_and(|id| delta.ids.contains(&id)))
