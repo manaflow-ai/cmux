@@ -189,11 +189,15 @@ claude_stub_arg=()
 # Leo, 2026-12-08: "i have told you all to ffucking stub shit forever". The claude rows answer from the same model stub
 # as the codex rows (Anthropic Messages): a profile whose endpoint is the stub on this Mac, and on the machine the
 # Claude Code settings the python rig writes (--claude-stub). claude-model=real keeps the cmux models profile.
+# The models are Claude Code's own aliases, which the stub answers like any name: a move sets the chat's model on the
+# Cloud machine, and Claude Code checks a name it does not know with a model call there, which went to the team model
+# plane and 403'd ("could not set model stub-sonnet: API error: 403 verify this Mac", runs 48225688660, 48239098361).
+# An alias is taken without a call; the laps run no turn in Cloud.
 if [[ ",$harness," == *",claude,"* && "$claude_model" == stub ]]; then
   if cstub="$(python3 -I scripts/measure/codex-stub-home.py local "$work/claude-home" "$out" 2>"$out/claude-stub.err")"; then
     claude_stub_pid="${cstub##* }"; claude_port="$(printf "%s\n" "$cstub" | sed -n 's/^port \([0-9]*\) .*/\1/p')"
     if printf 'cmm-stub-key\n' | "$cli" acp harness add cmm-claude --example anthropic-endpoint --base-url "http://127.0.0.1:$claude_port" \
-        --model stub-sonnet,stub-sonnet,stub-sonnet --name "Claude (stub)" --key --force >"$out/claude-stub-profile.log" 2>&1; then
+        --model sonnet,sonnet,haiku --name "Claude (stub)" --key --force >"$out/claude-stub-profile.log" 2>&1; then
       claude_profile=(--claude-profile cmm-claude); claude_stub_arg=(--claude-stub)
       echo "CMM claude runs on the model stub (profile cmm-claude, port $claude_port)"
     else
