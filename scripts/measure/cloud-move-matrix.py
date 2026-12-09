@@ -226,7 +226,7 @@ SIGNED_OUT = re.compile(r"authentication_error|not signed in|refused the agent's
 CLAUDE_PROFILE = ""
 # --claude-stub: Cloud machine -> "port N" once its Claude Code answers from the model stub (or why it does not); None: off.
 CLAUDE_STUB: dict[str, str] | None = None
-CODEX_STUB: dict[str, str] = {}  # machine -> "port N" or why, for the codex rows under --codex-stub
+CODEX_STUB: dict[str, str] = {}  # --codex-stub: the same per machine for the codex rows
 MACHINE_ARG = ""  # --machine: where a move lands when its dry run names no machine
 
 
@@ -277,20 +277,27 @@ class Scenario:
             stubs, which = CODEX_STUB, "remote"
         else:
             return
+        what = f"{self.harness} stub on"
         code, ans, _ = self.cli(["--json", "move", self.session, "--to", "cloud", "--dry-run"], 60, "dry-run-cloud")
         named = [m["machine_id"] for m in (ans.get("moves") or [] if code == 0 else [])
                  if isinstance(m, dict) and isinstance(m.get("machine_id"), str) and m["machine_id"]]
         machine = named[0] if named else MACHINE_ARG
         if not machine:
-            self.step(f"{self.harness} stub on cloud", False, 0, why="the move's dry run names no machine and no --machine was given")
+            self.row.setdefault("notes", []).append(f"{what} cloud: the move's dry run names no machine and no --machine was given")
             return
-        if stubs.get(machine, "").startswith("port "):
+        if machine in stubs:  # once per machine, done or refused
             return
         t0 = time.monotonic()
         stubs[machine] = codex_stub_remote(self.cli, machine, which)
         ok = stubs[machine].startswith("port ")
-        self.step(f"{self.harness} stub on {machine}", ok, round((time.monotonic() - t0) * 1000),
-                  **({} if ok else {"why": stubs[machine]}))
+        if ok:
+            self.step(f"{what} {machine}", ok, round((time.monotonic() - t0) * 1000))
+        else:
+            # Cloud v2 has no `vm exec` for this CLI (run 48239098361: "cloudListMachines unavailable"), and a move
+            # names its machine only when it lands. A note, not a failed row: the move itself needs no model call
+            # (the profile's models are aliases, cloud-move-matrix.sh) and the laps run no turn in Cloud.
+            self.row.setdefault("notes", []).append(f"{what} {machine}: {stubs[machine]}")
+            print(f"CMM {self.harness}/{self.name} note: {what} {machine}: {stubs[machine]}", flush=True)
 
     def move(self, to: str, *flags: str, expect_ok: bool = True, label: str = "") -> dict:
         if to != "here":

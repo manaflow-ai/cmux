@@ -111,16 +111,20 @@ describe("the journey's start goes through the v2 standby claim first", () => {
 });
 
 describe("v2 marks on the journey's first-text clock", () => {
-  test("thread two's marks are placed at its own POST; our_path_ms excludes the model's turn", () => {
-    const { marks, first_token } = v2FirstTextMarks({
+  test("thread two's marks are placed at its own POST; our_path_ms excludes the model's turn and the journey's stub write", () => {
+    const { marks, first_token, stub_ms } = v2FirstTextMarks({
       created: 120,
       claim: { machine_claimed: 50, machine_ready: 1100, path: "pool" },
+      claimed: 1150,
       stubbed: 2300,
       startSent: 2310,
       startAnswered: 2400,
       chat: { machine_claimed: 5, machine_ready: 20, session_sent: 30, session_ready: 700, prompt_sent: 31, first_text: 3031 },
     });
-    expect(marks).toEqual({ create: 0, created: 120, running: 1100, stub_ready: 2300, session_start: 2310, send: 2310, sent: 2400, session_ready: 3010, first_text: 5341 });
+    // The 1160 ms from the claim read back to thread two's POST is the stub write: answered, not counted.
+    expect(stub_ms).toBe(1160);
+    expect(marks).toEqual({ create: 0, created: 120, running: 1100, stub_ready: 1150, session_start: 1150, send: 1150, sent: 1240, session_ready: 1850, first_text: 4181 });
+    expect(marks.first_text + stub_ms).toBe(5341);
     expect(first_token).toBe(3000);
     let clock = 0;
     const timing = new FirstTextTiming(() => clock);
@@ -129,8 +133,8 @@ describe("v2 marks on the journey's first-text clock", () => {
     timing.guest("first_token", first_token);
     clock = 99_999; // at() never reads the clock
     const f = timing.fields();
-    expect(f.create_to_first_text_ms).toBe(5341);
-    expect(f.our_path_ms).toBe(2341);
+    expect(f.create_to_first_text_ms).toBe(4181);
+    expect(f.our_path_ms).toBe(1181);
     expect(f.model_ms).toBe(3000);
   });
 
