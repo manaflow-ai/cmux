@@ -133,6 +133,9 @@ final class FFIMacLink: TimedMacLink, @unchecked Sendable {
         handle.timings().map { ($0.name, $0.millis) }
     }
 
+    var linkReading: LinkReading? { LinkReading(handle.report()) }
+    func takeLinkProof() -> LinkProofSample? { LinkProofSample(handle.takeProof()) }
+
     func ping() async throws -> UInt32 {
         do { return try await handle.ping() } catch let error as CmuxMobileError { throw error.linkError }
     }
@@ -174,6 +177,10 @@ extension FFIMacLink: BrowserStreamOpening {
 
     func openLocalhost(port: UInt16) async throws -> any LinkChannel {
         try await openChannel(service: "localhost", args: ["port": String(port)])
+    }
+
+    func openSiteData(tab: String, url: String, trigger: String) async throws -> any LinkChannel {
+        try await openChannel(service: "site-data", args: ["surface": tab, "url": url, "trigger": trigger])
     }
 
     func openSurface(tab: String, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection {
@@ -316,6 +323,81 @@ final class StateObserver: LinkObserver, @unchecked Sendable {
             case .disconnected(let reason):
                 continuation.yield(.disconnected(reason: reason))
             }
+        }
+    }
+}
+
+extension LinkReading {
+    init(_ report: LinkReport) {
+        self.init(
+            transport: report.transport.name, path: report.path.name,
+            localCandidate: report.localCandidate?.name, remoteCandidate: report.remoteCandidate?.name,
+            rttMillis: report.rttMillis, rttP50Millis: report.rttP50Millis,
+            echoMillis: report.echoMillis, echoP50Millis: report.echoP50Millis, echoSamples: report.echoSamples,
+            sendBytesPerSecond: report.sendBytesPerSecond, receiveBytesPerSecond: report.receiveBytesPerSecond,
+            proof: LinkProofReading(report.proof))
+    }
+}
+
+extension LinkProofSample {
+    init(_ window: LinkProofWindow) {
+        self.init(
+            busyRoundTripMillis: window.busyRttMillis, busyGivenUp: window.busyGivenUp,
+            afterPathChangeMillis: window.movedMillis, afterPathChangeGivenUp: window.movedGivenUp,
+            probes: window.probes, probesLate: window.probesLate, probesOnInputLane: window.probesLane,
+            heldMillis: window.heldMillis, heldBytes: window.heldBytes,
+            peakSendBytes: window.peakSendBytes, peakReceiveBytes: window.peakReceiveBytes,
+            repairTurnOns: window.repairTurnOns, repairRebuilt: window.repairRebuilt,
+            closed: window.closed, closedBusy: window.closedBusy, closedAfterProbe: window.closedAfterProbe)
+    }
+}
+
+extension LinkProofReading {
+    init(_ proof: LinkProof) {
+        self.init(
+            inputRoundTrip: Timing(millis: proof.ackMillis, p50Millis: proof.ackP50Millis, samples: proof.ackSamples),
+            busyRoundTrip: Timing(millis: proof.busyRttMillis, p50Millis: proof.busyRttP50Millis, samples: proof.busyRttSamples),
+            afterPathChange: Timing(millis: proof.movedMillis, p50Millis: proof.movedP50Millis, samples: proof.movedSamples),
+            probes: proof.probes, probesLate: proof.probesLate, probesOnInputLane: proof.probesLane,
+            probesFailed: proof.probesFailed, heldUploadBytesPerSecond: proof.uploadBusyBytesPerSecond,
+            peakSendBytesPerSecond: proof.peakSendBytesPerSecond, peakReceiveBytesPerSecond: proof.peakReceiveBytesPerSecond,
+            repairTurnOns: proof.repairTurnOns, repairRebuilt: proof.repairRebuilt)
+    }
+}
+
+/// The Rust side's stable names (`PathLabel::as_str`, `CandidateKind::as_str`, `transport_name`).
+extension LinkPathLabel {
+    var name: String {
+        switch self {
+        case .directLan: "direct-lan"
+        case .directInternet: "direct-internet"
+        case .directTailnet: "direct-tailnet"
+        case .turn: "turn"
+        case .turnTls: "turn-tls"
+        case .httpsRelay: "https-relay"
+        case .noPath: "none"
+        }
+    }
+}
+
+extension LinkCandidateKind {
+    var name: String {
+        switch self {
+        case .host: "host"
+        case .serverReflexive: "srflx"
+        case .peerReflexive: "prflx"
+        case .relay: "relay"
+        case .tailnet: "tailnet"
+        }
+    }
+}
+
+extension Transport {
+    var name: String {
+        switch self {
+        case .webRtc: "webrtc"
+        case .wireGuard: "wireguard"
+        case .tailnet: "tailnet"
         }
     }
 }

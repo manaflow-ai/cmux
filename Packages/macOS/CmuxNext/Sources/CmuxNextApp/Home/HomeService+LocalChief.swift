@@ -14,7 +14,7 @@ extension HomeService {
     /// pinned Chief row at once (``HomeChiefDirectMessages``). Runs after each conversation-list read,
     /// so a Chief whose direct message exists is never opened twice.
     func openChiefDirectMessages() {
-        guard let connection else { return }
+        guard HomeTunables.multipleChiefs.value, let connection else { return }
         let direct = Set(conversations.filter { $0.participants.count == 2 }.flatMap { $0.participants.map(\.id) })
         let opener = HomeChiefDirectMessages(connection: connection, me: Self.localUser)
         // task-owner: one chief.profile.list and an idempotent conversation-create per Chief without one;

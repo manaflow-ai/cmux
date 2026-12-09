@@ -436,6 +436,7 @@ pub(super) fn subscribe_command(
                 MuxEvent::ComputerUseActivity(_)
                 | MuxEvent::ComputerUsePreview(_)
                 | MuxEvent::SwapDone(_)
+                | MuxEvent::AgentResumeOffer(_)
                     if !trusted_pairing_client || page_events.is_some() =>
                 {
                     continue;
@@ -537,7 +538,8 @@ pub(super) fn subscribed_event_name(event: &MuxEvent) -> Option<&str> {
         | MuxEvent::TasksChanged(payload)
         | MuxEvent::ComputerUseActivity(payload)
         | MuxEvent::ComputerUsePreview(payload)
-        | MuxEvent::SwapDone(payload) => {
+        | MuxEvent::SwapDone(payload)
+        | MuxEvent::AgentResumeOffer(payload) => {
             return payload.get("event").and_then(Value::as_str);
         }
         MuxEvent::ChatsChanged { .. }
@@ -828,7 +830,8 @@ pub(super) fn subscribed_event_json(event: &MuxEvent) -> Value {
         MuxEvent::TasksChanged(payload) => payload.as_ref().clone(),
         MuxEvent::ComputerUseActivity(payload)
         | MuxEvent::ComputerUsePreview(payload)
-        | MuxEvent::SwapDone(payload) => payload.as_ref().clone(),
+        | MuxEvent::SwapDone(payload)
+        | MuxEvent::AgentResumeOffer(payload) => payload.as_ref().clone(),
         // The subscribe loop never sends a chat change (apps hear it as `chat.changed`).
         MuxEvent::ChatsChanged { .. }
         | MuxEvent::GitHubChanged { .. }

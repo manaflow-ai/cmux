@@ -1,0 +1,37 @@
+{
+  "id": "closed-under-you",
+  "title": "A tab or workspace the person is using closes on the Mac: the page lands at once on the tab the Mac's own close lands on, or goes back to Workspaces when the workspace (or its last tab) went, never a blank page, a 10 s wait on a stale frame or a new tab opened on the Mac; the top toast says what closed and where, once, and offers back unsent text (Copy Text) until dismissed; the keyboard goes and the closed terminal's attach and size claim end; in the background the landing is waiting on return; a Mac that only went away (asleep, reconnecting) closes nothing",
+  "source": [
+    "aziz:2026-12-05-closed-under-you"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/ClosedUnderYouTests",
+    "CmuxMobileWorkspacesTests/StickyTabSelectionTests",
+    "CmuxMobileModelTests/ClosedLedgerTests",
+    "CmuxMobileLiveTests/DaemonClosesTests",
+    "CmuxMobileShellTests/TerminalClosedUnderYouTests"
+  ],
+  "ui": [
+    "ClosedUnderYouUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/ClosedOnMac.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/AppStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTree+Closes.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+ClosedUnderYou.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+StickySelection.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+PageNotice.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/TerminalTabContent.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/GhosttyTerminalTabContent.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/Screens.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentSessionDirectory.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+ClosedUnderYou.swift",
+    "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/close_landing.rs",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "cmux-next-ios/UITests/ClosedUnderYouUITests.swift"
+  ]
+}

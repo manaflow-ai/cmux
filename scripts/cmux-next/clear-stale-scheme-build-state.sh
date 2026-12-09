@@ -58,6 +58,12 @@ elif [[ "$(basename -- "$own_checkout")" == test-src && "$derived_data" == "${ow
   # of this checkout's own slot. Refused, every stale module failed the slot's run at its retry
   # (cmux11s-mac-mini slot 1, 2026-12-04: "refusing unexpected DerivedData path", exit 65).
   :
+elif [[ "$(basename -- "$own_checkout")" == src && "$derived_data" == "${own_checkout%/*}"/mac-dd ]]; then
+  # An ios-live pair (scripts/ios-live/host.sh pair-up) checks its tree out in PAIR/src and builds its tagged
+  # Mac app in PAIR/mac-dd: that one folder, of this checkout's own pair, for the retry after a stale module.
+  # Refused, a stale GhosttyNextKit PCM failed the pair's Mac build twice (cmux10s-mac-mini pair 1, 2026-12-05:
+  # "ghostty.h has been modified since the module file ... was built", "the Mac app did not build twice").
+  :
 else
   case "$derived_data" in
     /tmp/?*|/private/tmp/?*|*/Library/Caches/cmux-next-ci/?*) ;;

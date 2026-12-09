@@ -103,15 +103,19 @@ extension AccountCloudTests {
         #expect(model.failure == "You're at your plan's machine limit. Pause or delete one first.")
     }
 
-    @Test func aHeldCloudMachineApprovalIsANoteNotAFailure() async throws {
+    /// The approval waits where the person can give it: in the Feed when it shows, else (the Feed
+    /// hidden, as in every Release build since #73886) in cmux on the Mac.
+    @Test(arguments: [(false, "Approve it in cmux on your Mac to finish."), (true, "Approve it in your Feed to finish.")])
+    func aHeldCloudMachineApprovalIsANoteNotAFailure(feedShown: Bool, notice: String) async throws {
         var answers = Machines.reads
         answers["cloud.machine.create"] = (409, #"{"error":{"code":"approval.pending","message":"waiting"}}"#)
         Service.reset(answers)
         let model = Machines.model()
+        model.feedShown = { feedShown }
         await model.load()
         await model.create(name: "", memoryMB: nil)
         #expect(model.failure == nil)
-        #expect(model.notice == "Approve it in your Feed to finish.")
+        #expect(model.notice == notice)
         #expect(Service.params("cloud.machine.create")?["name"] == nil)
     }
 

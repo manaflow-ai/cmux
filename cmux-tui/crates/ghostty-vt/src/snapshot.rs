@@ -390,7 +390,7 @@ impl Terminal {
         // SAFETY: an all-zero GhosttyTerminalScreenDigest is valid plain
         // data; `size` is set before the call (the sized-struct ABI).
         let mut header: sys::GhosttyTerminalScreenDigest = unsafe { std::mem::zeroed() };
-        header.size = std::mem::size_of::<sys::GhosttyTerminalScreenDigest>();
+        header.size = size_of::<sys::GhosttyTerminalScreenDigest>();
         let mut rows = vec![0u64; usize::from(self.rows())];
         for _ in 0..2 {
             // The pointers are valid for the call and `rows.len()` is the

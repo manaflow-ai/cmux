@@ -366,3 +366,136 @@ fn carrier_role_and_owner_phone_unix_connections_never_negotiate_frames() {
     }
     mux.shutdown();
 }
+
+#[test]
+fn remote_device_unix_connections_never_negotiate_frames() {
+    let (mux, surface) = quiet_surface("attach-frames-remote-device");
+    let scheduler =
+        Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
+
+    // `remote: true` and `attach-frames-v1` in the same `set-client-info`,
+    // verified on the wire with a real `attach-surface` + PTY output.
+    let mut same_call = connect(&mux, ClientTransport::Unix, &[]);
+    handle_command(
+        &mux,
+        same_call.client,
+        command(json!({
+            "cmd": "set-client-info",
+            "name": "remote-peer",
+            "remote": true,
+            "capabilities": [FRAMES],
+        })),
+        &same_call.writer,
+    )
+    .unwrap();
+    assert!(
+        !mux.control_clients().supports_capability(same_call.client, FRAMES),
+        "remote: true in set-client-info must not grant {FRAMES}"
+    );
+
+    // A later `set-client-info` on an already-remote connection still refuses it.
+    handle_command(
+        &mux,
+        same_call.client,
+        command(json!({
+            "cmd": "set-client-info",
+            "capabilities": [FRAMES],
+        })),
+        &same_call.writer,
+    )
+    .unwrap();
+    assert!(
+        !mux.control_clients().supports_capability(same_call.client, FRAMES),
+        "already-remote connection must never grant {FRAMES}"
+    );
+    handle_command(
+        &mux,
+        same_call.client,
+        command(json!({"cmd": "attach-surface", "surface": surface.id})),
+        &same_call.writer,
+    )
+    .unwrap();
+    surface.inject_output_for_test(b"remote json only\r\n");
+    let output = loop {
+        match same_call.wire.next(Duration::from_secs(5)).expect("an output event") {
+            Message::Json(value) if value["event"] == "output" => break value,
+            Message::Json(_) => {}
+            frame => panic!("remote Unix connection received binary frame: {frame:?}"),
+        }
+    };
+    assert!(output["data"].is_string(), "{output}");
+    disconnect_client(&mux, same_call.client, false);
+
+    // Marking `remote: true` after `attach-frames-v1` was negotiated strips it.
+    let late = connect(&mux, ClientTransport::Unix, &[FRAMES]);
+    assert!(mux.control_clients().supports_capability(late.client, FRAMES));
+    handle_command(
+        &mux,
+        late.client,
+        command(json!({
+            "cmd": "set-client-info",
+            "remote": true,
+        })),
+        &late.writer,
+    )
+    .unwrap();
+    assert!(
+        !mux.control_clients().supports_capability(late.client, FRAMES),
+        "late remote: true must strip {FRAMES}"
+    );
+    disconnect_client(&mux, late.client, false);
+
+    // A phone-carrier connection (`cloud-mobile-chat-v1`) declared via either
+    // v1 `set-client-info` or v2 `client.metadata.update` is marked remote on
+    // Unix and must never negotiate `attach-frames-v1`.
+    let phone = connect(&mux, ClientTransport::Unix, &[]);
+    handle_command(
+        &mux,
+        phone.client,
+        command(json!({
+            "cmd": "set-client-info",
+            "kind": "ios",
+            "capabilities": ["cloud-mobile-chat-v1", FRAMES],
+        })),
+        &phone.writer,
+    )
+    .unwrap();
+    assert!(
+        !mux.control_clients().supports_capability(phone.client, FRAMES),
+        "cloud-mobile-chat-v1 phone carrier must never negotiate {FRAMES}"
+    );
+    disconnect_client(&mux, phone.client, false);
+
+    let v2_phone = connect(&mux, ClientTransport::Unix, &[]);
+    let v2_update = json!({
+        "protocol": "cmux.protocol/2",
+        "type": "request",
+        "id": "v2-phone-caps",
+        "operation": "client.metadata.update",
+        "params": {
+            "machine": "current",
+            "session": "current",
+            "client": "current",
+            "capabilities": ["cloud-mobile-chat-v1", FRAMES],
+        },
+    })
+    .to_string();
+    handle_connection_frame(
+        &mux,
+        v2_phone.client,
+        ClientTransport::Unix,
+        &v2_update,
+        &v2_phone.writer,
+        &scheduler,
+    );
+    assert!(
+        super::incognito_remote::is_remote_device(&mux, v2_phone.client),
+        "v2 client.metadata.update with cloud-mobile-chat-v1 must mark remote_device"
+    );
+    assert!(
+        !mux.control_clients().supports_capability(v2_phone.client, FRAMES),
+        "v2 client.metadata.update with cloud-mobile-chat-v1 must never negotiate {FRAMES}"
+    );
+    disconnect_client(&mux, v2_phone.client, false);
+    mux.shutdown();
+}

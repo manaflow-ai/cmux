@@ -430,11 +430,38 @@ fn the_saturated_hold_is_off_unless_opted_in() {
     let env = |v: &'static str| move |k: &str| (k == SATURATED_HOLD_ENV).then(|| v.to_owned());
     let on = json!({"lane_place": {"hold_saturated": true}});
     let off = json!({"lane_place": {}});
-    assert!(!saturated_hold_on(None, none));
-    assert!(!saturated_hold_on(Some(&off), none));
-    assert!(saturated_hold_on(Some(&on), none));
-    assert!(saturated_hold_on(Some(&off), env("1")));
-    assert!(!saturated_hold_on(Some(&on), env("0")));
+    assert!(!saturated_hold_on(None, None, none));
+    assert!(!saturated_hold_on(Some(&off), None, none));
+    assert!(saturated_hold_on(Some(&on), None, none));
+    assert!(saturated_hold_on(Some(&off), None, env("1")));
+    assert!(!saturated_hold_on(Some(&on), None, env("0")));
+}
+
+/// A person's Mac turns the hold on in its own registry record while the fleet stays
+/// warn-only, so daemon-side creates (fork, offer_session, sessions_new) that never pass
+/// the shim are held past its cap there (2026-12-09). Its own `false` wins over
+/// a fleet-wide `true`; another machine keeps the fleet setting; env `0` still wins.
+#[test]
+fn a_hosts_own_record_turns_the_saturated_hold_on() {
+    let none = |_: &str| None;
+    let env0 = |k: &str| (k == SATURATED_HOLD_ENV).then(|| "0".to_owned());
+    let reg = json!({
+        "lane_place": {},
+        "machines": {
+            "person-mac": {"lanes": {"max_lanes": 16, "hold_saturated": true}},
+            "fleet-host": {"lanes": {"max_lanes": 12}}
+        }
+    });
+    assert!(saturated_hold_on(Some(&reg), Some("person-mac"), none));
+    assert!(!saturated_hold_on(Some(&reg), Some("fleet-host"), none));
+    assert!(!saturated_hold_on(Some(&reg), None, none));
+    assert!(!saturated_hold_on(Some(&reg), Some("person-mac"), env0));
+    let fleet_on = json!({
+        "lane_place": {"hold_saturated": true},
+        "machines": {"quiet": {"lanes": {"hold_saturated": false}}, "other": {"lanes": {}}}
+    });
+    assert!(!saturated_hold_on(Some(&fleet_on), Some("quiet"), none));
+    assert!(saturated_hold_on(Some(&fleet_on), Some("other"), none));
 }
 
 /// The refusal names the host, its count, why it is saturated and where to start instead.
@@ -456,4 +483,28 @@ fn the_saturated_refusal_names_the_next_step() {
         assert_eq!(data["reason"], json!(REASON));
         assert_eq!(data["suggestedHost"], json!(peer));
     }
+}
+
+/// Leo 2026-11-21: "lanes dont count if they are idle and out of usage".
+#[test]
+fn an_idle_session_whose_lane_failed_holds_no_lane() {
+    let usage_limit = json!({"status": "ready", "updatedAt": 9, "createdAt": 1,
+        "lastTurn": {"endedAt": 8, "status": "failed",
+                     "errorText": "You've hit your usage limit"}});
+    assert!(lane_failed(&usage_limit));
+    assert!(idle_dead_lane(SessionStatus::Ready, || lane_failed(&usage_limit)));
+    // An agent host still runs it after a restart: idle, its lane dead, not counted.
+    assert!(idle_dead_lane(SessionStatus::Idle, || true));
+    assert!(idle_dead_lane(SessionStatus::Disconnected, || true));
+    // Inside a turn it holds its lane whatever its lane says, and is never asked.
+    assert!(!idle_dead_lane(SessionStatus::Running, || panic!("asked mid-turn")));
+    assert!(!idle_dead_lane(SessionStatus::Waiting, || panic!("asked mid-turn")));
+    // A lane whose last turn completed, or that waits on a person, still counts.
+    let done = json!({"status": "ready", "lastTurn": {"endedAt": 8, "status": "completed"}});
+    assert!(!lane_failed(&done));
+    assert!(!idle_dead_lane(SessionStatus::Ready, || lane_failed(&done)));
+    let asking = json!({"status": "ready", "pendingPermissions": 1,
+        "lastTurn": {"endedAt": 8, "status": "failed"}});
+    assert!(!lane_failed(&asking));
+    assert!(!idle_dead_lane(SessionStatus::Ready, || lane_failed(&asking)));
 }

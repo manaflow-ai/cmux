@@ -19,4 +19,20 @@ extension MotionGate {
         step.duration = time
         return step
     }
+
+    /// Holds a layer at `from` opacity until `duration` elapses, then steps discretely to `to` (held forward on the
+    /// render server so completion visibility never waits on a stalled main thread). Non-positive or non-finite
+    /// durations hold `to` immediately with a minimal positive duration (`1e-6`) because Core Animation treats
+    /// `duration == 0` as `0.25 s`.
+    public func stepOpacity(from: Float, to: Float, after duration: TimeInterval) -> CAKeyframeAnimation {
+        let step = CAKeyframeAnimation(keyPath: "opacity")
+        step.calculationMode = .discrete
+        let active = duration.isFinite && duration > 0
+        step.values = [NSNumber(value: active ? from : to), NSNumber(value: to)]
+        step.keyTimes = [0, 1, 1]
+        step.duration = active ? max(duration, 1e-6) : 1e-6
+        step.fillMode = .forwards
+        step.isRemovedOnCompletion = false
+        return step
+    }
 }

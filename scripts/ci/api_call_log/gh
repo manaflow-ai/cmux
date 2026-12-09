@@ -58,7 +58,7 @@ export API_CALL_LOG_GH_SEEN="$real" API_CALL_LOG_GH_PID="$$"
 word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
 
 {
-  cmd="" sub="" ep="" meth="" fields="" n=0 skip="" take=""
+  cmd="" sub="" ep="" meth="" fields="" n=0 skip="" take="" bundle=""
   for a in "$@"; do
     if [ -n "$skip" ]; then
       [ "$take" = method ] && meth=$a
@@ -70,6 +70,8 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
       --method=*) meth=${a#--method=}; continue ;;
       -f | -F | --field | --raw-field | --input) skip=1 fields=1; continue ;;
       --field=* | --raw-field=* | --input=*) fields=1; continue ;;
+      -b | --bundle) skip=1 bundle=1; continue ;;
+      --bundle=*) bundle=1; continue ;;
       -H | --header | -q | --jq | -t | --template | --hostname | --cache | -p | --preview | -R | --repo) skip=1; continue ;;
       -*) continue ;;
     esac
@@ -162,8 +164,13 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
 # spends the same quota 2 minutes later (12-01 09-12Z, after #71020: resolve, post and path-route jobs slept 120 s
 # 1,015-1,856 calls ahead, 13-23 minutes off the line, and the call still met "rate limit exceeded").
 # It changes only when a call starts, never its argv, output or status. One `job-token-pace:` line per wait.
+# A call that spends no core quota is never paced: `gh attestation verify --bundle FILE` checks a local Sigstore
+# bundle against the Sigstore trust root and asks the GitHub API nothing, yet NIGHTLY 47225896809 (2026-12-03)
+# slept 120 s before one in "Bundle the cmux-tui client" (that step's p95 over the last 10 runs: 139 s; p50 17 s).
+offline=""
+[ "${cmd:-}" = attestation ] && [ "${sub:-}" = verify ] && [ -n "${bundle:-}" ] && offline=1
 if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "${meth:-}" != GRAPHQL ] &&
-  [ "${ep:-}" != /rate_limit ] && [ -d "$API_CALL_LOG_DIR" ]; then
+  [ "${ep:-}" != /rate_limit ] && [ -z "$offline" ] && [ -d "$API_CALL_LOG_DIR" ]; then
   {
     st="$API_CALL_LOG_DIR/pace-$fp"
     now=$(date +%s)

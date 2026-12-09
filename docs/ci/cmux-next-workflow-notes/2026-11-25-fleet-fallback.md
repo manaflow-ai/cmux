@@ -3,7 +3,7 @@
 The "Say why this runs on a Mac (fleet fallback)" steps of `swift-canary`, `release-compile` and
 `cmux-scheme-compile` in `.github/workflows/cmux-next.yml`, and `scripts/ci/fleet_fallback.py`.
 
-Leo, 2026-11-25: "linux... more motherfucking linux, better motherfucking caching".
+Leo, 2026-11-25: "linux... more linux, better caching".
 
 Each of these Mac jobs has a fleet job partner that answers first; when the partner is skipped, fails or gives no
 usable verdict, the Mac does the work itself. That fall was silent when the partner never ran: cmux#55653's scheme

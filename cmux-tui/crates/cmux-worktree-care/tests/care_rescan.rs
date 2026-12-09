@@ -165,3 +165,64 @@ fn rescan_runs_the_same_git_whatever_the_count() {
     }
     assert_eq!(runs[0], runs[1], "a rescan's git runs grew with the count: {runs:?}");
 }
+
+/// Clean up one folder (`only`, the machine view's Clean up now for one
+/// worktree): it goes, no other worktree is read or listed, and the pass
+/// runs the same git with 10 or 120 linked worktrees.
+#[test]
+fn a_pass_for_one_folder_reads_only_that_folder() {
+    use cmux_worktree_care::Store;
+    use cmux_worktree_care::pass::{self, Options};
+    use cmux_worktree_care::policy::{Pressure, Settings};
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut runs = Vec::new();
+    for count in [10, 120] {
+        let (root, _common, paths) = repository(count);
+        let target = paths[0].clone();
+        let zero = [0; 3];
+        let options = Options {
+            roots: vec![root.path().to_path_buf()],
+            sessions: Vec::new(),
+            settings: Settings {
+                recent_hours: zero,
+                idle_pushed_hours: zero,
+                idle_unpushed_hours: zero,
+                trim_hours: zero,
+                ..Settings::default()
+            },
+            uses: Arc::new(|| Ok(Vec::new())),
+            open: Arc::new(|_| Ok(None)),
+            guarded: Arc::new(|_| false),
+            apply: true,
+            pressure: Some(Pressure::Critical),
+            only: vec![target.clone()],
+            measure: false,
+        };
+        let store = Store::open(root.path().join("store")).unwrap();
+        let trace = shim(root.path());
+        let old_path = std::env::var_os("PATH").unwrap_or_default();
+        let mut path = root.path().join("bin").into_os_string();
+        path.push(":");
+        path.push(&old_path);
+        // SAFETY: ENV_LOCK keeps the other tests of this binary from reading PATH meanwhile.
+        unsafe { std::env::set_var("PATH", &path) };
+        let start = Instant::now();
+        let report = pass::run(&options, &store);
+        let elapsed = start.elapsed();
+        unsafe { std::env::set_var("PATH", &old_path) };
+        let report = report.unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(report.items.len(), 1, "a pass for one folder decided on others");
+        assert!(!target.exists(), "the folder stayed: {:?}", report.items[0].verdict);
+        assert!(paths[1].exists());
+        let log = std::fs::read_to_string(&trace).unwrap_or_default();
+        let git_runs = log.lines().count();
+        println!(
+            "one-folder pass worktrees={count} git_runs={git_runs} us={}",
+            elapsed.as_micros()
+        );
+        assert_eq!(listings(&trace), 0, "a one-folder pass listed every worktree:\n{log}");
+        runs.push(git_runs);
+    }
+    assert_eq!(runs[0], runs[1], "a one-folder pass's git runs grew with the count: {runs:?}");
+}

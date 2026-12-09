@@ -193,15 +193,27 @@ public actor RemoteApprovalPreparations {
     /// daemon, or a start turning approvals on ahead of its chat): done when a run already holds the key (`held`), and
     /// only an `idle` daemon restarts, a busy answer kept for a minute. False: the chat starts unkeyed, and its Allow shows
     /// the normal restart notice.
-    public func prepare(machine: String, daemonSaidSafe: Bool, held: Bool, joinBudget: Duration? = nil, idle: @escaping @Sendable () async -> Bool,
-                        restart: @escaping @Sendable () async -> Bool) async -> Bool {
+    ///
+    /// `enroll` (cmux#73990), when given, goes first: the running daemon takes the key and nothing restarts, so it needs
+    /// no status read and no idle daemon. True or false is the answer; nil (the machine takes the key only by a restart)
+    /// goes on as above. `enrollOnly`: nil is false, and nothing is kept busy (a start keying beside its connect, which
+    /// tries again after it).
+    public func prepare(machine: String, daemonSaidSafe: Bool, held: Bool, joinBudget: Duration? = nil, enroll: (@Sendable () async -> Bool?)? = nil,
+                        enrollOnly: Bool = false, idle: @escaping @Sendable () async -> Bool, restart: @escaping @Sendable () async -> Bool) async -> Bool {
         let keyed = Self.timed("approvals.key") { [self] in guard await mayRestart(machine) else { return false }; return await restart() }
         let idleNow = Self.timed("approvals.status", idle)
-        if daemonSaidSafe { return await run(machine: machine, keepBusy: false, joinBudget: joinBudget, keyed) }
-        if held { return true }
-        return await run(machine: machine, keepBusy: true, joinBudget: joinBudget) {
-            guard await idleNow() else { return false }
-            return await keyed()
+        let classic: @Sendable () async -> Bool
+        if daemonSaidSafe { classic = keyed } else { classic = { @Sendable in guard await idleNow() else { return false }; return await keyed() } }
+        if !daemonSaidSafe, held { return true }
+        guard let enroll else {
+            if enrollOnly { return false }
+            return await run(machine: machine, keepBusy: !daemonSaidSafe, joinBudget: joinBudget, classic)
+        }
+        let enrolled = Self.timed("approvals.key", enroll)
+        return await run(machine: machine, keepBusy: !daemonSaidSafe && !enrollOnly, joinBudget: joinBudget) {
+            if let answer = await enrolled() { return answer }
+            if enrollOnly { return false }
+            return await classic()
         }
     }
 
@@ -228,17 +240,9 @@ public actor RemoteApprovalPreparations {
     /// ``CloudStartStepRecord`` is current in the task that runs it (`cloud start-session`'s `stages_detail_ms`):
     /// the preparation runs beside the start's other steps, so its parts are timed on a clock of their own.
     /// Outside a recorded start (a pane's Allow) it marks and logs nothing.
-    static func timed(_ name: String, _ work: @escaping @Sendable () async -> Bool) -> @Sendable () async -> Bool {
-        {
-            let steps = await clock()
-            let value = await work()
-            await steps?.done(name)
-            return value
-        }
+    static func timed<T: Sendable>(_ name: String, _ work: @escaping @Sendable () async -> T) -> @Sendable () async -> T {
+        work
     }
-
-    /// A clock of the recorded start this task runs for; nil outside one.
-    @MainActor private static func clock() -> CloudStartSteps? { CloudStartStepRecord.current == nil ? nil : CloudStartSteps(logger: logger) }
 
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud")
 
@@ -260,14 +264,17 @@ public actor RemoteApprovalPreparations {
     /// A start's preparation, owned as ``owned(_:_:)``, read once: with `early`, `prepare(true)` runs beside `connect`
     /// (which, when it throws, cancels and awaits it first) and its answer stands, a busy one too (each status read is a
     /// provider exec of 1 to 3 s; reading it again after the connect held the start on a second one); without, `prepare(false)`
-    /// runs beside `body`.
-    @MainActor public static func owned<T>(early: Bool, connect: @MainActor () async throws -> Void,
+    /// runs beside `body`. `again` (cmux#73990: an early enroll on a machine not linked yet, which may not answer before
+    /// its daemon is up): a false early answer is followed by `prepare(false)` beside `body`.
+    @MainActor public static func owned<T>(early: Bool, again: Bool = false, connect: @MainActor () async throws -> Void,
                                            prepare: @escaping @MainActor @Sendable (_ early: Bool) async -> Bool, _ body: @MainActor () async throws -> T) async throws -> T {
         let ahead: Task<Bool, Never>? = early ? Task { await prepare(true) } : nil // task-owner: awaited (or cancelled, then awaited) on every exit
         do { try await connect() } catch { ahead?.cancel(); _ = await ahead?.value; throw error }
         return try await owned({
             guard let ahead else { return await prepare(false) }
-            return await withTaskCancellationHandler(operation: { await ahead.value }, onCancel: { ahead.cancel() })
+            let answer = await withTaskCancellationHandler(operation: { await ahead.value }, onCancel: { ahead.cancel() })
+            guard !answer, again, !Task.isCancelled else { return answer }
+            return await prepare(false)
         }, body)
     }
 }

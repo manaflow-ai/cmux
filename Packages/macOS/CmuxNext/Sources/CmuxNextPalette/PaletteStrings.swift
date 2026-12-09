@@ -29,6 +29,8 @@ nonisolated enum PaletteStrings {
     static var settingsTitle: String { String(localized: "palette.page.settings", defaultValue: "Change Settings", bundle: .localizedModule) }
     static var settingsPlaceholder: String { String(localized: "palette.placeholder.settings", defaultValue: "Search settings…", bundle: .localizedModule) }
     static var searchActionsPlaceholder: String { String(localized: "palette.placeholder.actions", defaultValue: "Search actions…", bundle: .localizedModule) }
+    /// The Actions panel's one row when its filter matches nothing.
+    static var noActions: String { String(localized: "palette.actions.empty", defaultValue: "No actions", bundle: .localizedModule) }
     /// A title with its state at the end ("Toggle Left Sidebar · On").
     static func titleWithState(_ title: String, _ state: String) -> String {
         String(localized: "palette.toggle.titleWithState", defaultValue: "\(title) · \(state)", bundle: .localizedModule)
@@ -49,6 +51,8 @@ nonisolated enum PaletteStrings {
         String(localized: "palette.noMatch.runCommand", defaultValue: "Run “\(text)” in a New Workspace", bundle: .localizedModule)
     }
     static var actions: String { String(localized: "palette.footer.actions", defaultValue: "Actions", bundle: .localizedModule) }
+    /// The footer's short name for the Settings scope (", Settings"): the scope's own title, "Change Settings", is long there.
+    static var footHintSettings: String { String(localized: "palette.footer.hint.settings", defaultValue: "Settings", bundle: .localizedModule) }
     // The preview pane's Information list (`experiments.palettePreview`): its heading and each fact's label.
     static var previewInformation: String { String(localized: "palette.preview.information", defaultValue: "Information", bundle: .localizedModule) }
     static var factName: String { String(localized: "palette.preview.fact.name", defaultValue: "Name", bundle: .localizedModule) }
@@ -148,6 +152,8 @@ nonisolated enum PaletteStrings {
     static var kindFile: String { String(localized: "palette.kind.file", defaultValue: "File", bundle: .localizedModule) }
     static var kindPage: String { String(localized: "palette.kind.page", defaultValue: "Page", bundle: .localizedModule) }
     static var kindWorkspace: String { String(localized: "palette.kind.workspace", defaultValue: "Workspace", bundle: .localizedModule) }
+    static var kindCommand: String { String(localized: "palette.kind.command", defaultValue: "Command", bundle: .localizedModule) }
+    static var kindSetting: String { String(localized: "palette.kind.setting", defaultValue: "Setting", bundle: .localizedModule) }
     /// A row's kind with its state after it ("Agent Chat · Current"), the kind alone without one.
     static func kindWithState(_ kind: String, state: String?) -> String {
         guard let state else { return kind }

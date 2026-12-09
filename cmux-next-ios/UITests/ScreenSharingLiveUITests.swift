@@ -27,7 +27,7 @@ final class ScreenSharingLiveUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_STACK_EMAIL"] = email
         app.launchEnvironment["CMUX_MOBILE_STACK_PASSWORD"] = password
         if let hub = environment["CMUX_SS_HUB"] { app.launchEnvironment["CMUX_MOBILE_DEVICE_HUB_URL"] = hub }
-        app.launchArguments += ["-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmux-mobile-no-restore", "-devswitch.features.screenSharing", "on"]
         app.launch()
         passSetup(app)
         attach(app, "01-signed-in")

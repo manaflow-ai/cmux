@@ -28,7 +28,7 @@
 
   // Layout: the content sits in one rounded card beside the floating sidebar (Tahoe's inset content),
   // hairline separators, one tone across the toolbar and the content.
-  "appearance.chromeStyle": "card",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "oneColor",
   "appearance.focusIndicator": "border",

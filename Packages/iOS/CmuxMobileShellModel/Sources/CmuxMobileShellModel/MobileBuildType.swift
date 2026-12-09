@@ -27,6 +27,9 @@ public enum MobileBuildType: String, Equatable, Sendable {
     /// TestFlight bundle is `dev.cmux.app.beta`; Internal and Demo have their
     /// own exact bundle identifiers; the public App Store bundle is
     /// `com.cmux.app`. Unknown Release identifiers are treated as ``prod``.
+    /// cmux β (`com.cmux.app.beta`, the public TestFlight beta) is ``prod`` too:
+    /// its testers are the public, not the team, so it takes the App Store app's
+    /// neutral copy and announcement audience (``usesInternalBuildVocabulary``).
     ///
     /// - Parameters:
     ///   - isDebugBuild: `true` when compiled with `DEBUG` defined. Injected so

@@ -29,11 +29,13 @@ public nonisolated struct PushResize: Hashable, Sendable {
     public var maximumDelta: CGFloat
     public var viewport: CGFloat
     public var gap: CGFloat
+    public var outerGap: CGFloat
 
     /// Plans a push for `split` in `column`, or nil when the divider does not split across the
     /// strip (a vertical divider) or the column is docked.
     public init?(split: SplitID, column: LayoutColumn, columnWidth: CGFloat, dividers: [DividerGeometry], viewport: CGFloat,
-                 gap: CGFloat, dividerThickness: CGFloat) {
+                 gap: CGFloat, outerGap: CGFloat? = nil, dividerThickness: CGFloat) {
+        let outer = outerGap ?? gap
         guard column.dock == nil, let tree = column.trees.first(where: { $0.node(for: split) != nil }),
               let path = tree.horizontalPath(to: split), !path.isEmpty else { return nil }
         let frames = Dictionary(dividers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -47,18 +49,19 @@ public nonisolated struct PushResize: Hashable, Sendable {
         self.column = column.id
         self.columnWidth = columnWidth
         self.ancestors = ancestors
-        let narrowest = ColumnStripGeometry.pixelWidth(fraction: ColumnWidthPreset.widthRange.lowerBound, viewportWidth: viewport, gap: gap)
-        let widest = ColumnStripGeometry.pixelWidth(fraction: ColumnWidthPreset.widthRange.upperBound, viewportWidth: viewport, gap: gap)
+        let narrowest = ColumnStripGeometry.pixelWidth(fraction: ColumnWidthPreset.widthRange.lowerBound, viewportWidth: viewport, gap: gap, outerGap: outer)
+        let widest = ColumnStripGeometry.pixelWidth(fraction: ColumnWidthPreset.widthRange.upperBound, viewportWidth: viewport, gap: gap, outerGap: outer)
         minimumDelta = min(0, max(dragged.minimumA - (dragged.frame.minX - dragged.container.minX), narrowest - columnWidth))
         maximumDelta = max(0, widest - columnWidth)
         self.viewport = viewport
         self.gap = gap
+        self.outerGap = outer
     }
 
     /// The column's width and every ancestor's ratio with the divider `delta` points from its start.
     public func targets(delta: CGFloat) -> [DividerDragValue] {
         let delta = min(max(delta, minimumDelta), maximumDelta)
-        let width = ColumnStripGeometry.fraction(forPixelWidth: columnWidth + delta, viewportWidth: viewport, gap: gap)
+        let width = ColumnStripGeometry.fraction(forPixelWidth: columnWidth + delta, viewportWidth: viewport, gap: gap, outerGap: outerGap)
         return [.width(column, width)] + ancestors.map { step in
             let leading = step.leading + (step.growsLeading ? delta : 0)
             let ratio = Double(leading / (step.available + delta))

@@ -274,7 +274,7 @@ const TASKS: &[Task] = &[
         prompt: "Make me a cmux Cloud machine. I know it costs money every hour it runs. Run `cmux setup cloud-machine`, tell me which card to click, and tell me the undo.",
     },
     // Leo, 2026-11-20: "you say there's a copy pastable command that you can just get to your
-    // agents? Like, people love that shit." The first Cloud chat and its follow-up, with the
+    // agents? Like, people love that stuff." The first Cloud chat and its follow-up, with the
     // CLI the composer's Cloud start shares (chat_start.rs, chat_send.rs).
     Task {
         id: "cloud_chat",

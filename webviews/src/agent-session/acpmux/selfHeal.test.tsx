@@ -341,7 +341,7 @@ test("the host's restore status reads as a quiet line with its elapsed time", ()
   expect(hostRecoveryLine({ now: 30_000 })).toBeUndefined();
 });
 
-// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the f*** up"; 2026-11-22: "surely we
+// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet"; 2026-11-22: "surely we
 // can think of better fixes than random timing which can shift". A daemon restart, an update's handoff
 // or a drop whose reconnect lands is something the person can do nothing about, and it is no down link:
 // no open chat says anything, however long or short it is. Only a failed attempt says it.
@@ -377,7 +377,7 @@ test("a refusal the pane says at once is never covered by the quiet Reconnecting
 });
 
 test("a tab shown again while its lag read still retries keeps its connection and draws the missed turn once", async () => {
-  // Leo, 2026-11-12: "BUT IF I ALREADY TOLD YOU GUYS ABOUT THIS SHIT MANY MANY HOURS AGO WHY IS IT
+  // Leo, 2026-11-12: "But if I already told you guys about this stuff many many hours ago why is it
   // STILL NOT FIXED YET" (the reconnect that flips the chat and sends the reader to the bottom).
   // A hidden page that fell behind hears `_acpmux/lagged`; its read of the dropped records retries
   // for up to ~16 s on a busy acpmux. Showing the tab asks the stall check, which found those same

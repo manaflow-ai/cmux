@@ -33,7 +33,7 @@
 # own acpmux and cmux-tui: COUNTS workspaces, each with a terminal tab and an agent chat, through simulated
 # days (days=DAYS, default 3) of switches, tab cycles, streaming turns and a sleep/wake, as INFINITE lines.
 # soak=MINUTES (soak_every=MIN, default 10; soak_agents=N, default 3 chats): one app left alone for MINUTES (CMUX-571:
-# what grows over uptime; Leo, 2026-11-21: "we need to fix the starved threads and bullshit ram being taken up NOW"):
+# what grows over uptime; Leo, 2026-11-21: "we need to fix the starved threads and nonsense ram being taken up NOW"):
 # bench_memory.py --idle-minutes --soak-vm, per sample the footprint of each kind (PERF-SOAK lines) and the app's and the
 # largest Chromium renderer's vmmap --summary, footprint and heap (SOAK-VM lines; diff idle-launch against the last
 # soak-Nm sample), the JS heaps and the growth by kind. Artifact: .build/perf-idle/soak.json and soak.log.

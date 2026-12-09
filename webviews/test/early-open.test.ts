@@ -168,7 +168,7 @@ test("a handshake that answers past the bound (a daemon still starting) still ha
   socket.close();
 });
 
-// Leo, 2026-11-22: "where the fuck is the cached thing + delta + simply showing the rendered appearance and the
+// Leo, 2026-11-22: "where is the cached thing + delta + simply showing the rendered appearance and the
 // bare interactivity or whatever and then gradually loading the rest in but still doing that asap." The boot
 // script sends the chat's first requests on the early socket too (`initialize`, then the attach and the draft
 // read), and the bundle's same requests take those answers instead of going out again.

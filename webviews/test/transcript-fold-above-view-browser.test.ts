@@ -1,7 +1,7 @@
 // cmux-web-test-timeout: 600
 // Leo's fold case, played through and scrolled, as a gate. Leo, 2026-11-22: "your chat folds or whatever,
-// i scroll down, some bullshit ABOVE folds...? and plays an animation!? ... edge cases at teh top area of
-// teh screeen and a long turn/tool call/sterring situation that has a wide-ass aggressive fold... yeah we
+// i scroll down, some nonsense ABOVE folds...? and plays an animation!? ... edge cases at teh top area of
+// teh screeen and a long turn/tool call/sterring situation that has a wide aggressive fold... yeah we
 // gotta think deep and hill climb that."
 //
 // transcript-motion-fuzz-browser.test.ts gates the fuzzer's drawn seeds, but it plays them with the

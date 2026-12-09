@@ -1,5 +1,5 @@
 // A new chat settles in (Leo, 2026-11-22: "claude code has such a nice animation on startup... it's so
-// smooth and nice... I WANT US TO HAVE SHIT LIKE THAT TOO"): the hero's question, the line under it,
+// smooth and nice... I want us to have stuff like that too"): the hero's question, the line under it,
 // the home lists and the composer rise into place on one spring, a few tens of milliseconds apart.
 //
 // Nothing waits on it. The parts are mounted, laid out and focusable in the commit that mounts the

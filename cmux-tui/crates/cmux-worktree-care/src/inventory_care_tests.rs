@@ -144,3 +144,45 @@ fn a_fetch_keeps_memoized_facts_and_rereads_what_it_moved() {
     assert_eq!(second.unpushed, 0, "what the fetch moved was not read again");
     crate::walk_memo::reset_for_test();
 }
+
+/// A scan read each candidate folder's common git folder with a run of git, and a fork of the
+/// daemon takes every allocator lock in it. The folders here hold no real repository, so a git
+/// run would find none: a folder answered at all was answered from its files.
+#[test]
+fn the_common_git_folder_is_read_from_files_with_no_git_run() {
+    let root = crate::store::care_tests::scratch("common-dir-files");
+    let main = root.join("main");
+    std::fs::create_dir_all(main.join(".git/objects")).unwrap();
+    std::fs::create_dir_all(main.join(".git/worktrees/w")).unwrap();
+    std::fs::write(main.join(".git/worktrees/w/commondir"), "../..\n").unwrap();
+    let linked = root.join("linked");
+    std::fs::create_dir_all(&linked).unwrap();
+    std::fs::write(
+        linked.join(".git"),
+        format!("gitdir: {}\n", main.join(".git/worktrees/w").display()),
+    )
+    .unwrap();
+    let want = std::fs::canonicalize(main.join(".git")).unwrap();
+    assert_eq!(common_dir(&main), Some(want.clone()));
+    assert_eq!(common_dir(&linked), Some(want));
+    // Neither a folder with no `.git` nor a `.git` folder with no object store is guessed at:
+    // those go to git, which finds no repository here.
+    let bare = root.join("bare");
+    std::fs::create_dir_all(bare.join(".git")).unwrap();
+    assert_eq!(common_dir_from_files(&bare), None);
+    assert_eq!(common_dir_from_files(&root.join("nothing")), None);
+}
+
+/// The cost the scan paid per candidate: the files, against a process. Printed, never asserted
+/// as a time (`cargo test -- --nocapture`).
+#[test]
+fn the_common_git_folder_read_costs_microseconds_not_a_fork() {
+    let root = crate::store::care_tests::scratch("common-dir-cost");
+    let main = root.join("main");
+    std::fs::create_dir_all(main.join(".git/objects")).unwrap();
+    let started = Instant::now();
+    for _ in 0..1000 {
+        assert!(common_dir_from_files(&main).is_some());
+    }
+    eprintln!("common_dir_from_files: {:?} per folder", started.elapsed() / 1000);
+}

@@ -266,6 +266,24 @@ class LoadWaitBudget(unittest.TestCase):
     def test_the_default_budget_and_flag(self):
         self.assertEqual(M.LOAD_WAIT_TOTAL_S, 300.0)
 
+    def test_a_short_cell_keeps_its_wait_past_the_shared_budget(self):
+        """Run 47551223162 (build 4754941361301): the 300 s went to warm and cold_after_update rounds, and the
+        cold_install:terminal rounds launched at once into their own load; 4 of 27 cold_install rounds were quiet."""
+        self.assertEqual(M.next_round_wait(120.0, 300.0, 600.0, 300.0, short=False), 0.0)
+        self.assertEqual(M.next_round_wait(120.0, 300.0, 600.0, 300.0, short=True), 120.0)
+        self.assertEqual(M.next_round_wait(120.0, 300.0, 600.0, 850.0, short=True), 50.0)
+        self.assertEqual(M.next_round_wait(120.0, 300.0, 600.0, 900.0, short=True), 0.0)
+        self.assertEqual(M.next_round_wait(120.0, 300.0, 600.0, 100.0, short=False), 120.0)
+
+    def test_a_cell_is_short_until_min_quiet_quiet_measured_rounds(self):
+        def row(lpc, ms=900.0, kind="cold_install", front="terminal", **more):
+            return {"kind": kind, "front": front, "load_per_core": lpc, "input_ms": ms, **more}
+        rounds = [row(0.3), row(0.4), row(1.2), row(0.2, ms=None), row(0.1, load="busy"),
+                  row(0.1, kind="warm"), row(0.1, front="chat"), row(0.5)]
+        self.assertTrue(M.cell_short(rounds, "cold_install", "terminal", 0.5, 5))
+        self.assertFalse(M.cell_short(rounds + [row(0.45), row(0.2)], "cold_install", "terminal", 0.5, 5))
+        self.assertTrue(M.cell_short([], "warm", "chat", 0.5, 5))
+
 
 class FrontStillRunning(unittest.TestCase):
     """Nightly 4632039939901 round 10: `tab focus` passed the CLI's 1999 ms deadline at load 18 with the focus done and

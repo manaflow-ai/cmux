@@ -95,7 +95,11 @@ final class RemoteTerminalService {
         guard let ref = tab.remote else { return .placeholder(placeholder(for: tab, home: home, ref: nil)) }
         if isAvailable(ref.sessionID), let daemon = services.machines.daemon(session: ref.sessionID) {
             if let resource = resource(for: ref, on: daemon) {
-                if let entry = services.cache.remoteTerminal(for: tab, ref: ref, resource: resource, daemon: daemon, size: tab.size) {
+                let pane = services.windows.controllers.compactMap { $0.content?.panes.values.first { $0.pane.tabs.contains { $0.id == tab.id } } }.first
+                let targetFrame = pane.flatMap { paneTargetTerminalContentSize($0, addingTab: false) }.map { NSRect(origin: .zero, size: $0) }
+                if let entry = services.cache.remoteTerminal(for: tab, ref: ref, resource: resource, daemon: daemon, size: tab.size,
+                                                             targetSize: pane?.existingTerminalSize ?? servicesSinglePaneTerminalSize(services),
+                                                             initialFrame: targetFrame, initialScale: pane?.view.targetBackingScale) {
                     live[tab.id] = (ref, home)
                     placeholders[tab.id] = nil
                     followTitle(of: entry, tab: tab, home: home)
@@ -170,7 +174,6 @@ final class RemoteTerminalService {
         let name = ref.map(machineName) ?? tab.displayTitle
         let daemon = ref.flatMap { services.machines.daemon(session: $0.sessionID) }
         view.onConnect = daemon.flatMap { connector(for: $0) }
-        if let cloud = daemon.flatMap({ services.machines.session($0.machineID) }), cloud.machine.status == .paused { services.agentTabs.cloudMachines.intent(cloud.machineID, signal: "terminal") }
         let state: RemoteTerminalPlaceholderView.State = switch daemon?.store.connectionState {
         case nil: .unknown
         case .connecting?, .connected?: .reconnecting
@@ -185,10 +188,6 @@ final class RemoteTerminalService {
         if let ssh = machines.sshSession(daemon.machineID) {
             let service = services.ssh
             return { service.reconnect(ssh) }
-        }
-        // A paused Cloud machine (idle auto-pause) resumes on Connect.
-        if let cloud = machines.session(daemon.machineID) {
-            return { cloud.machine.status == .paused ? cloud.attach(origin: .user) : cloud.connect(origin: .user) }
         }
         if let server = machines.server(daemon.machineID) { return { server.connect() } }
         return nil

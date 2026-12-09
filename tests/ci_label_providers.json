@@ -22,9 +22,9 @@
     },
     "vm-host-runner": {
       "kind": "runner-set",
-      "serves": ["cmux-lawrence-2"],
-      "what": "The macOS VM matrix host's persistent runner registration (nightly.yml macos-matrix-nightly); the host details are kept in the maintainers' notes.",
-      "runs_on": ["owned Mac: the runner's launchd agent on the VM host"]
+      "serves": ["cmux-lawrence-2", "cmux-macos-vm-*"],
+      "what": "The macOS VM pool's persistent runner registrations (.github/macos-vm-pool.json; nightly.yml macos-matrix-vm and macos-matrix-vm-fallback); the host details are kept in the maintainers' notes.",
+      "runs_on": ["owned Macs: the runners' launchd agents on the VM pool hosts (cmuxterm-hq build-fleet/mini-fleet.json)"]
     },
     "glaeda-minis": {
       "kind": "runner-set",
@@ -34,20 +34,20 @@
     },
     "gcp-lane-build-runners": {
       "kind": "runner-set",
-      "serves": ["cmux-gcp-lane-build-x64", "cmux-gcp-nightly-x64"],
+      "serves": ["cmux-need-l", "cmux-need-xl"],
       "what": "Persistent ghrun runners on the owned GCP lane VMs (cmuxterm-hq build-fleet/swift-linux-builder/lane-build-runners).",
       "runs_on": ["owned GCP lane VMs: systemd runner units under ghrun"]
     },
     "ci-controller-mac-grants": {
       "kind": "reconciler",
-      "serves": ["cmux-mac", "cmux-*-*-mac"],
-      "what": "The CI controller's Mac asker (CI v2 step 9, scripts/ci/mac_grants.py): a Mac with free capacity asks the controller and registers a one-job JIT runner carrying the granted job's labels, plain cmux-mac or the per-run cmux-<run_id>-<attempt>-mac, beside xcode-<version>.",
+      "serves": ["cmux-mac", "cmux-*-*-mac", "cmux-size-*c", "cmux-mem-*g", "cmux-sim-*", "cmux-disk-*g"],
+      "what": "The CI controller's Mac asker (CI v2 step 9, scripts/ci/mac_grants.py): a Mac with free capacity asks the controller and registers a one-job JIT runner carrying the granted job's labels, plain cmux-mac or the per-run cmux-<run_id>-<attempt>-mac, beside xcode-<version> and the job's size units (cmux-size-<N>c, cmux-mem-<N>g, cmux-sim-<N>, cmux-disk-<N>g: hq sched grant.go SizeOf).",
       "runs_on": ["owned Macs: the CI controller's asker on each Mac"]
     },
     "gha-runners": {
       "kind": "reconciler",
-      "serves": ["cmux-fleet-linux-x64", "cmux-gcp-*-jit-x64", "cmux-linux"],
-      "what": "cmuxterm-hq tools/fleet-reconcilers/gha_runners.py and runner_pool.py: boots one-job JIT runners on GCP VMs for jobs queued on cmux-fleet-linux-x64 and the reserved cmux-gcp-*-jit-x64 labels (nightly, repair, pr-control, deploy, autoland), and keeps the persistent cmux-runner-pool-* runners on cmux-linux.",
+      "serves": ["cmux-fleet-linux-x64", "cmux-need-*", "cmux-linux"],
+      "what": "cmuxterm-hq tools/fleet-reconcilers/gha_runners.py and runner_pool.py: boots one-job JIT runners on GCP VMs for jobs queued on cmux-fleet-linux-x64 and the reserved cmux-need-* labels (nightly, repair, pr-control, deploy, autoland), and keeps the persistent cmux-runner-pool-* runners on cmux-linux.",
       "workflow": "manaflow-ai/cmuxterm-hq .github/workflows/fleet-reconciler-gha-runners.yml",
       "runs_on": ["${{ fromJSON(vars.RUNNER_POOLS || '{}').small || 'blacksmith-2vcpu-ubuntu-2404' }}"],
       "blacksmith_exempt": "2026-11-19: being moved onto the build controller, off HQ's small Blacksmith pool (fleet-capacity-routing-2). The day's 168-job outage was this route. Write the new route here when it lands and delete this line. Until then NOW's LABEL PROVIDER DOWN (cmuxterm-hq now_runner_starve.py) pages within minutes when it happens again."

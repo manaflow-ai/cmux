@@ -34,7 +34,9 @@ await requireBrowserLane("agent-pane-background-tasks.test.ts", async () => {
   const webviews = path.resolve(import.meta.dir, "..");
 
   const CHAT = "0190a000-0000-7000-8000-0000000000e1";
-  const START = Date.UTC(2026, 9, 12, 9, 0, 0);
+  // Two hours before now, not a fixed date: since #69979 a running task no registry confirms reads Stopped
+  // 12 h after it started (UNCONFIRMED_RUNNING_MS), so a fixed date ages these running tasks out.
+  const START = Date.now() - 2 * 60 * 60 * 1000;
   const update = (update: Record<string, unknown>) => ({
     method: "session/update",
     params: { sessionId: "agent-1", update },

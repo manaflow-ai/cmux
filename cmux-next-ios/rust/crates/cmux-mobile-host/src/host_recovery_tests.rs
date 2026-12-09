@@ -123,7 +123,7 @@ async fn recovery_sample(wake: bool) -> Duration {
     let config = rig_config(base_url, dir.path());
     let (changes, receiver) = watch::channel(0);
     tasks.0.push(tokio::spawn(async move {
-        run_with_changes(config, receiver).await.unwrap();
+        run_with_changes(config, receiver, tokio::sync::broadcast::channel(1).1).await.unwrap();
     }));
     let phone = SignalingClient::connect(&backend.base_url, "user:owner", "team", "phone").await.unwrap();
     connections.recv().await.unwrap();
@@ -195,7 +195,11 @@ async fn a_device_id_another_account_registered_stops_hostd() {
     let (_changes, receiver) = watch::channel(0);
     let stopped = tokio::time::timeout(
         Duration::from_secs(10),
-        run_with_changes(rig_config(backend.base_url.clone(), dir.path()), receiver),
+        run_with_changes(
+            rig_config(backend.base_url.clone(), dir.path()),
+            receiver,
+            tokio::sync::broadcast::channel(1).1,
+        ),
     )
     .await
     .expect("hostd stops instead of retrying the refused id")
@@ -219,4 +223,77 @@ async fn the_owner_registering_its_id_again_is_accepted() {
     };
     api.register_device(&registration).await.unwrap();
     api.register_device(&registration).await.unwrap();
+}
+
+/// The app's `going_offline` reaches the service on hostd's open signaling socket before hostd
+/// answers it (PROTOCOL.md "Why a Mac is offline"), so the phone can say why this Mac is gone.
+#[tokio::test]
+async fn going_offline_is_said_on_the_open_socket_before_hostd_answers() {
+    let backend = FakeSignaling::start(FakeOptions::default()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (_changes, receiver) = watch::channel(0);
+    let (offline, requests) = tokio::sync::broadcast::channel(8);
+    let mut tasks = Tasks(Vec::new());
+    let config = rig_config(backend.base_url.clone(), dir.path());
+    tasks.0.push(tokio::spawn(async move {
+        run_with_changes(config, receiver, requests).await.unwrap();
+    }));
+    // A phone of the same owner can dial the Mac once hostd's socket is up.
+    let phone = SignalingClient::connect(&backend.base_url, "user:owner", "team", "phone").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if dial::connect(
+                &phone,
+                "mac",
+                TransportKind::WireGuard,
+                &DialOptions {
+                    include_loopback: true,
+                    timeout: Duration::from_secs(3),
+                    ..DialOptions::default()
+                },
+                LinkConfig::default(),
+            )
+            .await
+            .map(|connected| connected.link.close("up"))
+            .is_ok()
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("hostd came online");
+    offline.send(control::OfflineReason::Sleep).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while backend.offline_said("mac").is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("hostd said it on its socket");
+    assert_eq!(backend.offline_said("mac"), ["sleep"]);
+    phone.close();
+}
+
+/// No socket open (hostd not connected yet, or between reconnects): nothing to tell, answered at once.
+#[tokio::test]
+async fn going_offline_with_no_socket_answers_at_once() {
+    let started = std::time::Instant::now();
+    assert!(!said_offline(None, control::OfflineReason::Quit).await);
+    assert!(started.elapsed() < Duration::from_millis(100));
+}
+
+/// With a socket, `noted` follows the service: kept, or an older Worker that refuses the frame.
+#[tokio::test]
+async fn going_offline_is_noted_only_when_the_service_kept_it() {
+    let current = FakeSignaling::start(FakeOptions::default()).await;
+    let socket = SignalingClient::connect(&current.base_url, "user:owner", "team", "mac").await.unwrap();
+    assert!(said_offline(Some(socket), control::OfflineReason::ConnectionsOff).await);
+    assert_eq!(current.offline_said("mac"), ["connections_off"]);
+    let older =
+        FakeSignaling::start(FakeOptions { refuse_going_offline: true, ..FakeOptions::default() }).await;
+    let socket = SignalingClient::connect(&older.base_url, "user:owner", "team", "mac").await.unwrap();
+    let started = std::time::Instant::now();
+    assert!(!said_offline(Some(socket), control::OfflineReason::SignedOut).await);
+    assert!(started.elapsed() < OFFLINE_WAIT, "an older Worker's refusal ends the wait at once");
 }

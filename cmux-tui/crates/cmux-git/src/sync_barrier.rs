@@ -122,6 +122,17 @@ pub fn partial(folder: &Path) -> Option<String> {
     std::fs::read_to_string(note).ok().filter(|reason| !reason.trim().is_empty())
 }
 
+/// The partial folder ([`partial`]) that holds `path`, the folder itself or one of its
+/// ancestors, with its note: the innermost one, as the tool reads it. None when every synced
+/// folder holding `path` is whole, or none is synced.
+pub fn partial_within(path: &Path) -> Option<(PathBuf, String)> {
+    let path = resolved(path).ok()?;
+    path.ancestors().filter(|folder| folder.parent().is_some()).find_map(|folder| {
+        let note = std::fs::read_to_string(partial_note(folder).ok()?).ok()?;
+        (!note.trim().is_empty()).then(|| (folder.to_path_buf(), note.trim().to_owned()))
+    })
+}
+
 /// Whether `ledger` (the lines of a `<marker>.filled`) holds `relative`, a path below the
 /// synced folder (`/`-separated, empty for the folder itself). A line is a file (`a/b.rs`),
 /// `/` (the folder's own files), `a/b/` (that folder's own files, not its subfolders) or
@@ -144,6 +155,19 @@ pub fn ledger_holds(ledger: &str, relative: &str, is_dir: bool) -> bool {
         None if entry.ends_with('/') => !is_dir && !relative.is_empty() && entry == parent,
         None => !is_dir && entry == relative,
     })
+}
+
+/// Whether `ledger` holds a shallow (depth-1, non-recursive) listing of directory `relative`
+/// (`""` for the synced folder itself): true when the whole folder is held ([`ledger_holds`]),
+/// or when the ledger explicitly lists `relative`'s own directory line (`/` for root, `a/b/` for
+/// `a/b`). Recursive tools still use [`ledger_holds`].
+pub fn ledger_holds_shallow(ledger: &str, relative: &str) -> bool {
+    if ledger_holds(ledger, relative, true) {
+        return true;
+    }
+    let relative = relative.trim_matches('/');
+    let dir_line = if relative.is_empty() { String::from("/") } else { format!("{relative}/") };
+    ledger.lines().any(|entry| entry == dir_line)
 }
 
 fn sidecar(folder: &Path, suffix: &str) -> io::Result<PathBuf> {
@@ -514,6 +538,17 @@ fn probe_with(
 /// still syncing says it holds `path` ([`Sync::filled`]), or once the whole checkout is in.
 /// While it waits it asks the producer for `path` ([`Sync::wants`]), about every 500 ms.
 pub fn wait_filled(path: &Path, timeout: Duration) -> io::Result<()> {
+    wait_filled_mode(path, timeout, false)
+}
+
+/// [`wait_filled`] for a shallow (depth-1, non-recursive) directory listing such as `LS` or a
+/// single-directory `Glob` like `*`: goes ahead as soon as the directory's own immediate entries
+/// are marked filled (`/` for root, `a/b/` for `a/b`), without waiting for deep subtrees.
+pub fn wait_filled_shallow(path: &Path, timeout: Duration) -> io::Result<()> {
+    wait_filled_mode(path, timeout, true)
+}
+
+fn wait_filled_mode(path: &Path, timeout: Duration, shallow: bool) -> io::Result<()> {
     let deadline = Instant::now() + timeout;
     let mut asked: Option<Instant> = None;
     loop {
@@ -528,7 +563,11 @@ pub fn wait_filled(path: &Path, timeout: Duration) -> io::Result<()> {
             if let Ok(mut file) = open(&filled_ledger(folder)?, false) {
                 file.read_to_string(&mut ledger)?;
             }
-            let held = ledger_holds(&ledger, &relative, is_dir);
+            let held = if shallow && is_dir {
+                ledger_holds_shallow(&ledger, &relative)
+            } else {
+                ledger_holds(&ledger, &relative, is_dir)
+            };
             if !held
                 && ask
                 && let Ok(mut want) = open_append(&want_ledger(folder)?)

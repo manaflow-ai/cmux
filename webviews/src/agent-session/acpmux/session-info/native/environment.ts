@@ -2,6 +2,7 @@
 // its project, repository, branch, Remote Control, and active access grants.
 // It heads the panel bare: rows only, always open.
 import { MACHINE_PLACE_KEYS, machinePlaceGate, machinePlaceModes, machinePlaceOpen } from "../../hybrid/machinePlace";
+import { gatedPlaceModes } from "../../autoCloudLab";
 import { gateAction } from "../../hybrid/blockedAction";
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
 import type { MachineCardModel } from "../../machineCardModel";
@@ -14,6 +15,7 @@ import { homePath } from "../../sessionList";
 import { chatProject } from "../chatFolders";
 import { machineHue } from "../../machineColor";
 import type { ProjectRowLook } from "../EnvironmentSection";
+import { SESSION_INFO_MACHINE_MOVES, SESSION_INFO_MACHINE_WORDS } from "../environmentSectionModel";
 import { chatMachine, type ChatPlace } from "../../chatMachine";
 import type { AttachedCloudRepo, PendingCloudRepo } from "../cloudRepositoryPickerModel";
 import type { NativeInfoRect } from "./model";
@@ -54,10 +56,15 @@ export type EnvironmentInput = {
   /// Share (this Mac) or View screen (a Cloud machine): the row is drawn only with one.
   screenShareKind?: ScreenSharingKind;
   screenShareNote?: string;
+  /// Whether the machine row offers moving the chat (its menu and the place choices); off by default
+  /// (environmentSectionModel.ts `SESSION_INFO_MACHINE_MOVES`).
+  machineMoves?: boolean;
   /// The machine row's menu: the composer machine chip's menu as a flat list (sessionMachineMoves.ts `machineMenuEntries`).
   machineMenu?: readonly MachineMenuEntry[];
   /// The machine's name on screen (useMachineName: never a raw id); the raw id goes to the row's tooltip.
   machineTitle?: string;
+  /// The machine row's tooltip when it is not the machine's raw name: a Cloud v2 machine's id.
+  machineHelp?: string;
   /// A Cloud chat's machine card (useMachineCard's `model` and `wake`), the composer chip's own data.
   machineCard?: { model: MachineCardModel; wake?: () => void };
 };
@@ -69,9 +76,11 @@ function machineAreaRows(
   card: EnvironmentInput["machineCard"],
   actions: NativeInfoActions,
   t: Translate,
+  moves: boolean,
 ): NativeInfoRow[] {
   const rows: NativeInfoRow[] = [];
-  const gate = machinePlaceGate(cloud?.blocked);
+  // The gate's line says what a move to Cloud needs: none while the row offers no move.
+  const gate = moves ? machinePlaceGate(cloud?.blocked) : undefined;
   if (gate)
     rows.push({
       id: "place-gate",
@@ -203,7 +212,8 @@ export function environmentSection(
   const rows: NativeInfoRow[] = [];
   // With AutoCloud's choices (`cloud.modes`) the machine row picks the chat's place, as the web row's
   // MachinePlace menu: its name stays, its end is the choice, and its menu offers Local, AutoCloud and Cloud.
-  const placeModes = cloud?.modes?.length ? machinePlaceModes(cloud.modes) : [];
+  const moves = input.machineMoves ?? SESSION_INFO_MACHINE_MOVES;
+  const placeModes = moves && cloud?.modes?.length ? machinePlaceModes(cloud.modes) : [];
   const machinePlace =
     cloud && placeModes.length
       ? {
@@ -217,7 +227,7 @@ export function environmentSection(
         }
       : undefined;
   // The composer chip's menu on the row, when the page built it; else the place choices alone.
-  const machineMenu = input.machineMenu?.length
+  const machineMenu = moves && input.machineMenu?.length
     ? {
         menu: input.machineMenu.map((entry) => ({
           label: entry.label,
@@ -232,10 +242,13 @@ export function environmentSection(
     id: "machine",
     symbol: MACHINE_SYMBOLS[machine.kind],
     title: title ?? "—",
-    ...(title && machine.name && title !== machine.name ? { help: machine.name } : {}),
-    trailing: t(
-      machine.kind === "local" ? "composer.envLocal" : machine.kind === "ssh" ? "composer.envSSH" : "composer.cloud",
-    ),
+    ...(input.machineHelp
+      ? { help: input.machineHelp }
+      : title && machine.name && title !== machine.name
+        ? { help: machine.name }
+        : {}),
+    // Where it runs, plainly: This Mac, SSH or Cloud (https://github.com/manaflow-ai/cmux/issues/76198).
+    trailing: t(SESSION_INFO_MACHINE_WORDS[machine.kind]),
     ...machinePlace,
     ...machineMenu,
     ...(machine.kind !== "local" && machine.name ? { symbolColor: machineHue(machine.name) } : {}),
@@ -243,7 +256,7 @@ export function environmentSection(
     // (EnvironmentSection.tsx, data-note="cloud-lifetime").
     ...(machine.kind === "cloud" ? { subtitle: t("cloudRepository.lifetime") } : {}),
   });
-  rows.push(...machineAreaRows(cloud, machine.kind === "cloud" ? input.machineCard : undefined, actions, t));
+  rows.push(...machineAreaRows(cloud, machine.kind === "cloud" ? input.machineCard : undefined, actions, t, moves));
   const cloudSession = machine.kind === "cloud" && summary?.sessionId;
   if (input.onShareScreen && input.screenShareKind) {
     rows.push({
@@ -336,7 +349,7 @@ export function environmentSection(
           }
         : {}),
     });
-  if (cloud && !machinePlace) {
+  if (moves && cloud && !machinePlace) {
     // The web's Runs On menu: the row shows the choice, its menu the three in the web's order.
     const names = { auto: "composer.auto", cloud: "hybrid.pin.cloud", local: "hybrid.pin.local" } as const;
     rows.push({
@@ -344,7 +357,8 @@ export function environmentSection(
       symbol: "cloud",
       title: t("hybrid.pin"),
       trailing: t(names[cloud.view.pin]),
-      menu: (["local", "auto", "cloud"] as const).map((pin) => ({
+      // No Auto while AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) is off.
+      menu: gatedPlaceModes(["local", "auto", "cloud"] as const).map((pin) => ({
         label: t(names[pin]),
         action: actions.add(`environment.runsOn:${pin}`, () => cloud.setPin(pin)),
       })),

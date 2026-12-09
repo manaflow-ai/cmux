@@ -1,6 +1,6 @@
 public import CmuxNextDesign
 
-/// `tabs.shellIconTheme` (Leo 2026-10-21: "AND WHERE THE F*** ARE THE ICONS FOR THE F***ING MACHINES"): with
+/// `tabs.shellIconTheme` (Leo 2026-10-21: "And where are the icons for the machines"): with
 /// `machine`, a shell tab draws the icon of the machine its shell runs on in its leading slot, this Mac's
 /// included, so every shell tab carries one and none sticks out. A tab that is no plain shell (an agent's
 /// mark, an exited terminal, a chat, a page, an icon the person set) keeps its own icon.

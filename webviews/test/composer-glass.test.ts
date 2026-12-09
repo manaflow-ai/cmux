@@ -23,7 +23,7 @@ type Look = { fill: Rgba; backdrop: string; shadow: string; ink: Rgba };
 
 await requireBrowserLane("composer-glass.test.ts", async () => {
   // The popups' transient material the composer is (design-scale transientMaterial; one material family,
-  // Leo 2026-11-21: "our shitty multi layer glass + web view. we need to properly do that once and for
+  // Leo 2026-11-21: "our poor multi layer glass + web view. we need to properly do that once and for
   // all."): its web tint on each side. Before: the popover level (72%) under a 24 px blur.
   const transient = designScale.transientMaterial;
   const popoverTint = (scheme: "light" | "dark") =>

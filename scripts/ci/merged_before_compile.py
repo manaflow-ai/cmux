@@ -30,6 +30,12 @@ This runs on each merge (.github/workflows/cmux-next-merged-before-compile.yml):
    `revert/merged-before-compile-N`), so the breaker reverts or fixes forward. A revert that does not apply
    cleanly is said on the pull request instead.
 
+A read of GitHub that fails is retried with backoff for about 2 min (scripts/ci/gate_read.py). One that still fails
+is an unknown verdict ("unknown"): a warning that names the read error, no page, no revert, and the run stays
+green. A compile status with no verdict (`[no-verdict]`: superseded, results service down, no result in time) is
+unknown too, never red: cmux#77360's head compile was stopped as superseded after its merge, posted `failure
+[no-verdict]`, and this paged its lane and pushed a revert of a merge that compiled.
+
 Decisions are pure functions over JSON (`late_compiles`, `ended_red`, `lane_of`, `acked`, `page_body`);
 `act` runs the steps through a client (`GitHub`, or a fake in tests/test_merged_before_compile.py) with an
 injectable clock.
@@ -48,13 +54,21 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gate_read  # noqa: E402
 import gh_pages  # noqa: E402
 
 # cmux-next-fast-gates.yml's compile jobs (check-run names carry no workflow prefix).
 COMPILE = re.compile(r"^compile \(")
 # Compile verdicts the build fleet posts as commit statuses (scripts/ci/fleet_compile_result.py's handoff).
-COMPILE_STATUSES = frozenset({"cmux-next/test-compile"})
+# `cmux-next/compile` is the Swift Release (-Onone) verdict of the head: cmux#74123 merged at 03:22:20Z with it pending
+# (the PR checks' only other word was the one warning below), it went red at 03:22:50Z, and the NIGHTLY Release compile
+# broke on `runAnimationGroup`; nothing followed the verdict, so no page and no revert came until #74154 landed by hand.
+COMPILE_STATUSES = frozenset({"cmux-next/test-compile", "cmux-next/compile"})
 STATUS_RED = {"failure", "error"}
+# A compile status that ended with no verdict: the fleet's compile-status steps put this first in the description
+# (base_red_excuse.py COMPILE_STATUS_NO_VERDICT_MARKER). Its failure/error state is not a compile result.
+NO_VERDICT_MARKER = "[no-verdict]"
+NO_VERDICT = "no_verdict"
 # The compile gate's own commit status (cmux-next-fast-gates.yml, required_checks_compile_gate.go). In the cheap tier
 # it stays pending ("No compile passed at this head yet") until ready-to-land or full-ci is added: cmux#73303 merged
 # with it pending and every compile check run skipped, so nothing above read it, and its merge did not compile.
@@ -95,8 +109,9 @@ def status_runs(statuses: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
             continue
         state, at = str(st.get("state") or ""), str(st.get("created_at") or st.get("updated_at") or "")
         done = state != "pending"
-        out.append({"name": context, "status": "completed" if done else "in_progress",
-                    "conclusion": ("failure" if state in STATUS_RED else "success") if done else None,
+        no_verdict = str(st.get("description") or "").lstrip().startswith(NO_VERDICT_MARKER)
+        conclusion = (NO_VERDICT if no_verdict else "failure" if state in STATUS_RED else "success") if done else None
+        out.append({"name": context, "status": "completed" if done else "in_progress", "conclusion": conclusion,
                     "started_at": at, "completed_at": at if done else None, "id": int(st.get("id") or 0),
                     "html_url": str(st.get("target_url") or "")})
     return out
@@ -154,6 +169,13 @@ def ended_red(runs: Iterable[Mapping[str, Any]], names: Iterable[str]) -> dict[s
     newest = newest_by_name(runs)
     return {n: str(newest[n].get("html_url") or "") for n in sorted(names)
             if n in newest and newest[n].get("status") == "completed" and newest[n].get("conclusion") in RED}
+
+
+def ended_without_verdict(runs: Iterable[Mapping[str, Any]], names: Iterable[str]) -> list[str]:
+    """Of NAMES, the compiles whose newest run ended with no verdict (a `[no-verdict]` status): unknown, not red."""
+    newest = newest_by_name(runs)
+    return sorted(n for n in names if n in newest and newest[n].get("status") == "completed"
+                  and newest[n].get("conclusion") == NO_VERDICT)
 
 
 def lane_of(head_ref: str, comments: Iterable[Mapping[str, Any]]) -> dict[str, str]:
@@ -240,14 +262,25 @@ def revert_body(number: int, merge_sha: str, red: Mapping[str, str]) -> str:
 class GitHub:
     """The real client: gh for the API, git for the revert."""
 
-    def __init__(self, repo: str, bot: str, base_dir: str = "."):
+    def __init__(self, repo: str, bot: str, base_dir: str = ".", read_budget_s: float | None = None,
+                 sleep: Callable[[float], None] | None = None):
         self.repo, self.bot, self.base_dir = repo, bot, base_dir
+        self.read_budget_s, self.sleep = read_budget_s, sleep
 
-    def _gh(self, *args: str) -> Any:
+    def _gh_once(self, *args: str) -> Any:
         done = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
         if done.returncode != 0:
             raise RuntimeError(f"gh api {' '.join(args)}: {done.stderr.strip()[:300]}")
         return json.loads(done.stdout or "null")
+
+    def _gh(self, *args: str) -> Any:
+        """One `gh api` call. A read (no -X) is retried with backoff (gate_read.read) and raises gate_read.Unread
+        when it still fails; a write is made once, so a comment is never posted twice."""
+        if "-X" in args:
+            return self._gh_once(*args)
+        return gate_read.read(lambda: self._gh_once(*args), what=f"gh api {args[0] if args else ''}",
+                              budget=self.read_budget_s, sleep=self.sleep,
+                              retry=(RuntimeError, ValueError, OSError, subprocess.SubprocessError))
 
     def _items(self, route: str) -> list[Mapping[str, Any]]:
         """Every item of a GitHub list, one bounded page per `gh api` call (scripts/ci/gh_pages.py): the gh quota
@@ -300,7 +333,20 @@ def act(pr: Mapping[str, Any], client: Any, *, wait_s: int, poll_s: int = 60, ac
         now: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
         log: Callable[[str], None] = print) -> str:
     """Run the steps for one merged pull request. Returns what happened: "green", "warned" (a compile status was
-    pending at the merge, and nothing compiled late and red), "acked", "reverted", "revert-failed" or "late-green"."""
+    pending at the merge, and nothing compiled late and red), "acked", "reverted", "revert-failed", "late-green" or
+    "unknown" (a GitHub read still failed after its retries, or a late compile ended with no verdict: no page and no
+    revert follow, and the run is not red)."""
+    try:
+        return _act(pr, client, wait_s=wait_s, poll_s=poll_s, ack_wait_s=ack_wait_s, now=now, sleep=sleep, log=log)
+    except gate_read.Unread as error:
+        log(gate_read.unknown_annotation(
+            "Merged before compile", error,
+            f"#{pr.get('number')}: no verdict, so no page and no revert; re-run this job once GitHub answers"))
+        return gate_read.UNKNOWN
+
+
+def _act(pr: Mapping[str, Any], client: Any, *, wait_s: int, poll_s: int, ack_wait_s: int,
+         now: Callable[[], float], sleep: Callable[[float], None], log: Callable[[str], None]) -> str:
     number, sha, merged_at = int(pr["number"]), pr["head"]["sha"], str(pr["merged_at"])
     statuses = read_statuses(client, sha)
     pending = pending_at_merge(statuses, merged_at)
@@ -327,6 +373,11 @@ def act(pr: Mapping[str, Any], client: Any, *, wait_s: int, poll_s: int = 60, ac
         runs = compile_runs(client, sha)
         late = {**late_compiles(runs, merged_at), **late}
     red = ended_red(runs, late)
+    unread = ended_without_verdict(runs, late)
+    if not red and unread:
+        log(f"::warning title=Merged before compile: unknown::#{number}: {unread} ended with no compile verdict "
+            f"({NO_VERDICT_MARKER}); no page and no revert. The post-merge head compile gives the merge its verdict.")
+        return gate_read.UNKNOWN
     if not red:
         log(f"#{number}: the late compiles ended green or are still running: {still_running(runs, late)}")
         return "warned" if pending else "late-green"
@@ -373,7 +424,9 @@ def gate(pr: Mapping[str, Any], client: Any, output: str | None = None) -> int:
             late = late_compiles(list(client.check_runs(sha)) + status_runs(statuses), merged_at)
             pending = pending_at_merge(statuses, merged_at)
         except (RuntimeError, ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError) as error:
-            print(f"::warning::merged-before-compile gate could not read the compiles ({error}); the check runs")
+            # Unknown: need stays unset, so the check job runs and reads again (with its own retries).
+            print(gate_read.unknown_annotation("Merged before compile gate", error,
+                                               "the check job runs and reads again"))
             return 0
         need = bool(late or pending)
         why = (f"late at the merge: {late}" if late else
@@ -402,12 +455,15 @@ def main(argv: list[str] | None = None) -> int:
     with open(a.event, encoding="utf-8") as fh:
         pr = json.load(fh)["pull_request"]
     if a.gate:
-        return gate(pr, GitHub(a.repo, a.bot, a.base_dir))
+        # The gate step has 2 min: its retries stop sooner, and a read it cannot make starts the check job.
+        return gate(pr, GitHub(a.repo, a.bot, a.base_dir, read_budget_s=min(gate_read.budget_s(), 60.0)))
     if not pr.get("merged"):
         print("not merged: nothing to check")
         return 0
     what = act(pr, GitHub(a.repo, a.bot, a.base_dir), wait_s=a.wait_s, poll_s=a.poll_s, ack_wait_s=a.ack_wait_s)
-    if what == "warned":
+    if what == gate_read.UNKNOWN:
+        print(f"#{pr['number']}: unknown: no compile verdict could be read; not red, no page, no revert")
+    elif what == "warned":
         print(f"::warning title=Merged with its compile pending::#{pr['number']}: merged while its compile status "
               "was pending; warned on the pull request")
     elif exit_code(what):  # the compile went red after the merge

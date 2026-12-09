@@ -3,7 +3,7 @@
 # in a cmux NEXT browser tab, on a fleet Mac: scripts/cmux-next/browser-auth-flows-live.py against a side
 # instance of the NIGHTLY DMG (or a build of this checkout). Leo, 2026-11-24, after cmux#53071: "> this is
 # fixable. I feel like there is similar thing maybe with probably logins and redirects and popups and
-# whatnot... things to examine and shit". Leo-Ask-Trace: ask-2d244f2b2e
+# whatnot... things to examine and stuff". Leo-Ask-Trace: ask-2d244f2b2e
 #   cmux-ci run --class exclusive --label measure --display \
 #     --script scripts/measure/browser-auth-webkit.sh --ref <sha> [--arg=engine=webkit] [--arg=build=here] \
 #     --timeout 2700

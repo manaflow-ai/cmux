@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -108,6 +109,20 @@ RELEASE_NAMES = tuple(
                  "cmux-tui-agent-screen-detection")
     if f"{name}-{target}" not in COMPANION_NAMES + ACPMUX_NAMES
 )
+# The Linux binaries that also travel as a wire-only `<name>.zst` sibling (publish_tree, upload_zst):
+# cmux-remote's ssh_artifacts fetches `<url>.zst` first, decodes it and checks the raw signed size and
+# sha256, so disk bytes stay as attested. Level and window: scripts/measure/linux-binary-zstd.py (decoders
+# need --long's window, ZSTD_WIRE_WINDOW_LOG, accepted explicitly; cmux-remote allows it).
+ZSTD_WIRE_NAMES = tuple(
+    name
+    for name in COMPANION_NAMES + ACPMUX_NAMES + RELEASE_NAMES
+    if "-linux-" in name and not name.endswith(".md")
+    # acpmux's own `<name>.zst` (and patch-from) come from scripts/cas/acpmux_update_files.py later in the
+    # same publish (RFD 0166); the store is write-once, so writing it here too would refuse that one.
+    and not name.startswith("cmux-tui-acpmux-")
+)
+ZSTD_WIRE_LEVEL = 19
+ZSTD_WIRE_WINDOW_LOG = 27
 REPAIR_POINTER = "cmuxterm-hq REPAIR.md#cmux-tui-tree-publication"
 
 
@@ -131,6 +146,33 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+_ZSTD_MISSING_WARNED: list[bool] = []  # one warning a process, not one a binary
+
+
+def _zstd_compress(source: Path, destination: Path) -> bool:
+    """Write ``source`` zstd-compressed (ZSTD_WIRE_LEVEL, --long) to ``destination``; False, logged, when
+    this host has no zstd or it fails (the sibling is optional; publish_tree)."""
+    zstd = shutil.which("zstd")
+    if zstd is None:
+        if not _ZSTD_MISSING_WARNED:
+            _ZSTD_MISSING_WARNED.append(True)
+            print("warning: no zstd on PATH; the Linux binaries publish without .zst siblings", file=sys.stderr)
+        return False
+    command = [zstd, "-q", "-f", f"-{ZSTD_WIRE_LEVEL}", f"--long={ZSTD_WIRE_WINDOW_LOG}", "-T0",
+               str(source), "-o", str(destination)]
+    try:
+        result = subprocess.run(command, check=False, text=True, capture_output=True)
+    except OSError as error:
+        print(f"warning: could not run zstd for {source.name}: {error}", file=sys.stderr)
+        return False
+    if result.returncode or not destination.is_file():
+        print(f"warning: zstd failed for {source.name} (exit {result.returncode}): "
+              f"{(result.stderr or result.stdout).strip()}", file=sys.stderr)
+        destination.unlink(missing_ok=True)
+        return False
+    return True
 
 
 def _load_json(path: Path, description: str) -> dict[str, Any]:
@@ -415,6 +457,28 @@ def publish_tree(
         with ThreadPoolExecutor(max_workers=max(1, min(UPLOAD_WORKERS, len(uploads)))) as pool:
             for future in [pool.submit(upload, item) for item in uploads]:
                 future.result()
+
+        # Wire-only zstd siblings (`<name>.zst`) of the Linux binaries, after every attested object and before
+        # the completion files. A consumer decodes one and checks the raw signed size and sha256, falling back
+        # to `<name>` on a 404 or any mismatch, so a sibling is never attested and never fails a publication:
+        # another zstd build can write other bytes, which the write-once store refuses (logged, not raised).
+        def upload_zst(name: str) -> None:
+            compressed = temporary_dir / f"{name}.zst"
+            if not _zstd_compress(assets_dir / name, compressed):
+                return
+            try:
+                _upload(uploader, compressed, endpoint_url=endpoint_url, bucket=bucket,
+                        key=f"{prefix}/{name}.zst", cache_control=cache)
+            except PublicationError as error:
+                print(f"warning: skipped {prefix}/{name}.zst: {error}", file=sys.stderr)
+            finally:
+                compressed.unlink(missing_ok=True)
+
+        zst_names = [name for name in {**digests, **release_digests} if name in ZSTD_WIRE_NAMES]
+        if zst_names:
+            with ThreadPoolExecutor(max_workers=max(1, min(UPLOAD_WORKERS, len(zst_names)))) as pool:
+                for future in [pool.submit(upload_zst, name) for name in zst_names]:
+                    future.result()
 
         def write_completion(
             name: str, binaries: dict[str, str], commit: str = source_commit

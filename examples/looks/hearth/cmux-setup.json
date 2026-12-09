@@ -13,9 +13,8 @@
   "settings": {
     "appearance.themeFile": "hearth",
 
-    // The chat's structure (cmux#52221): prompts as soft outlined cards on the leading edge, a
-    // rounded message box, the header's tools only while the pointer is over it.
-    "agentPane.display.layout.messages": "card",
+    // The chat's structure (cmux#52221): a rounded message box, the header's tools only while the
+    // pointer is over it.
     "agentPane.display.layout.composer": "rounded",
     "agentPane.display.layout.header": "quiet",
     // With cmux#45843 also set "agentPane.composerLook" and

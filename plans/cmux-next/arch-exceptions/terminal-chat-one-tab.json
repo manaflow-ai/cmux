@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-04",
+  "row": "app_lines",
+  "allow": 649,
+  "why": "One tab per conversation for Toggle Terminal and Chat: the hand-off to a terminal and the take over by a chat (TerminalChatHandOff.swift, TerminalChatHandOver.swift, and growth in TerminalChatHandler.swift, NewTabSlot.swift, TabTitleResolver.swift). What needs no App type is out of the App in this push: the tab record and its kept look (CmuxNextAgentLanes TerminalChatTabs), the process rules (CmuxNextDaemon ProcessInfo+AgentHandOff), the hand-off rules (CmuxNextWindowRules TerminalChatRules), the run lookup (CmuxNextAgentActivity). The App keeps the code that names App-only types: AppServices, AgentTabStore, PaneController, NewTabSlot, AppActionContext. The Handlers folder has no domain package yet (architecture-refactor-DESIGN.md B5). The route stays Rust (cmux-window-rules tabs::terminal_chat_toggle). Removal step: a CmuxNextTerminalChat target against a TerminalChatHost protocol; TerminalChatRules.swift moves to Rust with the next change of the route's wire types; the bare-id terminal lookup in takeBack becomes machine-scoped in the same follow-up.",
+  "author": "switch-chat-terminal lane (claude fable 5.2)",
+  "owner": "switch-chat-terminal lane",
+  "receipt": "Review (claude fable subagent a8aa88ff2438caa31): SHIP at 39af92a2a85649553423a9ea2ed4266cd6d77d5d",
+  "expiry": "2026-12-18",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
+}

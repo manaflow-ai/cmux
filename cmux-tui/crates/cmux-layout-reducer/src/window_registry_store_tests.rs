@@ -5,7 +5,7 @@
 
 use crate::window_registry::{Changes, Registry, Window};
 use crate::window_registry_store::{
-    Claims, CloseWork, MembershipWork, RestoreClosed, Store, StoreAction,
+    BootPhase, Claims, CloseWork, GatherPhase, MembershipWork, RestoreClosed, Store, StoreAction,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -288,10 +288,14 @@ fn a_close_reads_the_shown_window_alone() {
 #[test]
 fn an_unregistered_window_answers_from_its_launch_snapshot() {
     let mut store = Store::new();
-    store.provisional.insert("w9".into(), ids(&["a", "b"]));
+    assert_eq!(store.phase_label(), "live");
+    store.set_provisional("w9".into(), Some(ids(&["a", "b"])));
+    assert_eq!(store.boot_phase.phase_label(), "seeded");
+    assert_eq!(store.phase_label(), "seeded");
     assert_eq!(store.members("w9"), ids(&["a", "b"]));
     assert_eq!(store.unlisted(&ids(&["a", "c"]), "w9"), set(&["c"]));
     store.clear_provisional();
+    assert_eq!(store.boot_phase, BootPhase::Live);
     assert!(store.members("w9").is_empty());
 }
 
@@ -310,14 +314,69 @@ fn a_gather_keeps_its_givers_until_they_enter_a_space() {
 }
 
 #[test]
+fn gather_phase_labels_and_json_round_trip_are_lossless() {
+    let mut store = Store::new();
+    store.apply(|r| {
+        open(r, "w1", &["a"]);
+        open(r, "w2", &["b"]);
+        open(r, "w3", &["c"]);
+    });
+    assert_eq!(store.gather_phase, GatherPhase::Idle);
+    assert_eq!(store.gather_phase.phase_label(), "idle");
+    assert!(!store.is_gathering());
+    assert_eq!(store.phase_label(), "live");
+
+    store.gather_begin("w1", &ids(&["w2", "gone"]));
+    assert_eq!(store.gather_phase, GatherPhase::Active);
+    assert_eq!(store.gather_phase.phase_label(), "active");
+    assert!(store.is_gathering());
+    assert_eq!(store.phase_label(), "live_gathering");
+
+    // Repeated gather_begin stays Active without hidden depth that the boolean wire format would drop.
+    store.gather_begin("w3", &ids(&["w1"]));
+    assert_eq!(store.gather_phase, GatherPhase::Active);
+
+    let wire = serde_json::to_value(&store).unwrap();
+    assert_eq!(wire["gathering"], Value::Bool(true));
+    let mut roundtripped: Store = serde_json::from_value(wire).unwrap();
+    assert_eq!(roundtripped, store);
+
+    // space_entered inside an active gather keeps sources locked.
+    roundtripped.space_entered("w2");
+    assert!(roundtripped.gather_sources.contains("w2"));
+
+    // One gather_end transitions back to Idle and prunes unregistered sources (exact wire/Swift parity).
+    roundtripped.gather_end();
+    assert_eq!(roundtripped.gather_phase, GatherPhase::Idle);
+    assert!(!roundtripped.is_gathering());
+    assert_eq!(roundtripped.phase_label(), "live");
+    assert_eq!(roundtripped.gather_sources, set(&["w1", "w2"]));
+
+    let idle_wire = serde_json::to_value(&roundtripped).unwrap();
+    assert_eq!(idle_wire["gathering"], Value::Bool(false));
+    let idle_roundtripped: Store = serde_json::from_value(idle_wire).unwrap();
+    assert_eq!(idle_roundtripped, roundtripped);
+
+    // Extra gather_end stays Idle, and space_entered releases normally outside a gather.
+    roundtripped.gather_end();
+    assert_eq!(roundtripped.gather_phase, GatherPhase::Idle);
+    roundtripped.space_entered("w2");
+    assert_eq!(roundtripped.gather_sources, set(&["w1"]));
+}
+
+#[test]
 fn only_a_launching_store_restores_a_session() {
     let mut store = Store::new();
     let saved = ids(&["w2"]);
     assert!(!store.restores_session("w1", Some("w1"), None));
-    store.is_launching = true;
+    store.set_launching(true);
+    assert_eq!(store.boot_phase.phase_label(), "launching");
+    assert_eq!(store.phase_label(), "launching");
     assert!(store.restores_session("w1", Some("w1"), None));
     assert!(store.restores_session("w2", None, Some(&saved)));
     assert!(!store.restores_session("w3", Some("w1"), Some(&saved)));
+    store.set_launching(false);
+    assert_eq!(store.boot_phase, BootPhase::Live);
 }
 
 #[test]

@@ -45,6 +45,7 @@ nonisolated struct OmnibarStep {
         case .suggestions(let generation, let rows): suggestionsArrived(rows, generation: generation)
         case .moreSuggestions(let generation, let rows, let capacity): moreSuggestionsArrived(rows, generation: generation, capacity: capacity)
         case .pageURLChanged(let url): pageURLChanged(url)
+        case .revert: revert()
         case .showFullURLsChanged(let full): showFullURLsChanged(full)
         case .searchEngineChanged: if state.phase == .editing { refreshSuggestions(keepSelection: true) }
         case .pasteAndGo(let text): pasteAndGo(text)
@@ -95,6 +96,9 @@ nonisolated struct OmnibarStep {
             state.mouse = .init(pressed: false, clickCount: 0, button: .left, selectAllOnRelease: true)
         }
         effects.append(.began)
+        if source == .mouse || source == .keyboard {
+            query()
+        }
     }
 
     mutating func focusLost() {
@@ -105,12 +109,11 @@ nonisolated struct OmnibarStep {
             state.edit = .init()
         }
         if state.phase == .editing {
-            // Chromium `OmniboxViewViews::OnBlur`: typed text that equals the
-            // permanent display text reverts to it.
-            let text = state.visibleUserText
+            // Chromium `OmniboxViewViews::HandleLogicalBlur`: typed text
+            // (including any shown inline completion or arrowed row) stays in
+            // the field unless empty or equal to the permanent display text.
+            let text = state.fieldText
             state.retainedText = text.isEmpty || text == state.displayText ? nil : text
-            // The selection as the user sees it: an inline completion or an arrowed row's text
-            // becomes typed text, so the caret stays where the user left it inside the typed part.
             state.savedSelection = state.retainedText == nil ? nil
                 : OmnibarRules.clamped(state.edit.selection, length: OmnibarRules.length(text))
         }
@@ -168,13 +171,39 @@ nonisolated struct OmnibarStep {
         }
     }
 
+    /// Chromium `LocationBarView::Revert` / `OmniboxViewViews::RevertAll`:
+    /// discards uncommitted edits, closes the popup and shows the page's URL.
+    mutating func revert() {
+        leaveKeyword(restoreText: false)
+        state.retainedText = nil
+        state.savedSelection = nil
+        state.editHasPaste = false
+        closePopup()
+        state.generation &+= 1
+        effects.append(.cancelQuery)
+        state.undo = []
+        state.redo = []
+        state.lastEditKind = nil
+        state.mouse = nil
+        state.doubleClickWord = nil
+        if state.hasFocus {
+            state.phase = .focused
+            state.elided = state.canElide
+            state.edit = .init(selection: Self.all(state.fieldText))
+        } else {
+            state.phase = .idle
+            state.edit = .init()
+            state.elided = false
+        }
+    }
+
     mutating func pasteAndGo(_ text: String) {
         // The view commits marked text first; never commit around the IME.
         guard !state.isComposing else {
             handled = false
             return
         }
-        let trimmed = OmnibarRules.singleLine(text).trimmingCharacters(in: .whitespaces)
+        let trimmed = OmnibarRules.sanitizedForPaste(text).trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty, let url = resolver.destination(for: trimmed)?.url else {
             effects.append(.beep)
             return
@@ -206,9 +235,15 @@ nonisolated struct OmnibarStep {
         query()
     }
 
-    /// Loads `url` and ends editing; the chrome returns focus to the page
-    /// through the focus coordinator.
+    /// Loads `url` and ends editing; background-tab opens leave the omnibar
+    /// session intact (Chromium `OmniboxEditModel::OpenMatch`).
     mutating func commit(_ url: URL, _ disposition: OmnibarInput.Disposition) {
+        if disposition == .newBackgroundTab {
+            state.generation &+= 1
+            effects.append(.cancelQuery)
+            effects.append(.openedInBackground(url))
+            return
+        }
         let here = disposition == .currentTab
         if here { state.pageURL = url }
         state.phase = .committing(display: state.pageURL)
@@ -224,6 +259,9 @@ nonisolated struct OmnibarStep {
     var commitDestination: URL? {
         switch state.phase {
         case .focused:
+            if let selected = state.popup.selected, state.popup.rows.indices.contains(selected), !state.popup.stale {
+                return state.popup.rows[selected].url
+            }
             let text = state.permanentText
             return text.isEmpty ? nil : resolver.destination(for: text)?.url
         case .editing:
@@ -239,16 +277,17 @@ nonisolated struct OmnibarStep {
 
     // MARK: Suggestions
 
-    /// Asks for rows for the typed text, or closes the popup when it is blank.
+    /// Asks for rows for the typed text, or zero-prefix recent rows when focused with no query.
     mutating func query() {
         if let keyword = state.keyword { return keywordQuery(keyword) }
-        guard !state.edit.userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard state.hasFocus else {
             closePopup()
             effects.append(.cancelQuery)
             return
         }
+        let text = state.phase == .editing ? state.edit.userText : ""
         state.generation &+= 1
-        effects.append(.query(generation: state.generation, text: state.edit.userText))
+        effects.append(.query(generation: state.generation, text: text))
     }
 
     /// The visible rows no longer match the text: keep them on screen until
@@ -259,7 +298,7 @@ nonisolated struct OmnibarStep {
         if !state.popup.rows.isEmpty {
             state.popup.stale = true
             if !keepSelection {
-                state.popup.selected = 0
+                state.popup.selected = state.isZeroPrefix ? nil : 0
                 state.popup.hover = nil
                 state.popup.source = .keyboard
             }
@@ -279,7 +318,8 @@ nonisolated extension OmnibarState {
     /// What the user sees as their text: the arrowed row's text, else what
     /// they typed without the inline completion.
     var visibleUserText: String {
-        if let selected = popup.selected, selected > 0, popup.rows.indices.contains(selected) {
+        if let selected = popup.selected, popup.rows.indices.contains(selected),
+           selected > 0 || isZeroPrefix {
             return OmnibarRules.fillText(for: popup.rows[selected])
         }
         return edit.userText

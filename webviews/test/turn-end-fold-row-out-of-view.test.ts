@@ -3,8 +3,8 @@
 // "An animation plays only for a change the reader caused or is looking at, and only where the reader
 // can see it").
 //
-// Leo, 2026-11-22: "your chat folds or whatever, i scroll down, some bullshit ABOVE folds...? and
-// plays an animation!? so there's some bullshit animation where i dont expect it to be, which is
+// Leo, 2026-11-22: "your chat folds or whatever, i scroll down, some nonsense ABOVE folds...? and
+// plays an animation!? so there's some nonsense animation where i dont expect it to be, which is
 // horrendous ... edge cases at teh top area of teh screeen".
 //
 // `captureTurnEnd` already drops a fold no part of which is seen (`silent`,
@@ -243,7 +243,7 @@ test("a view with no height yet has not been laid out: every row still folds", (
 // every other row's remembered top is stale by the distance he moved: a row whose captured top is
 // squarely in the view can be drawn far above it by the time the fold plays. Gated on the remembered
 // top alone the fold animated exactly those rows -- the fault Leo reported, "i scroll down, some
-// bullshit ABOVE folds...? and plays an animation!?". Measured on the fuzzer (look `fade`, 6 stray
+// nonsense ABOVE folds...? and plays an animation!?". Measured on the fuzzer (look `fade`, 6 stray
 // seeds): 89-102 starts allowed with the row's drawn box wholly outside the view, and 12
 // `offscreen-start`; with the drawn box tested too, 0 and 1.
 test("a row whose remembered top is stale after a scroll is judged by where it is drawn, not where it was", () => {

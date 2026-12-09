@@ -335,7 +335,7 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
       expect(drawn.transcriptRoom).toBeGreaterThanOrEqual(64);
     });
 
-  // Leo 2026-10-21: "WE HAVE TOO MUCH FUCKING STUPID SPACE AT THE BOTTOM COMPAREDE TO CLAUDE CODE".
+  // Leo 2026-10-21: "We have too much stupid space at the bottom comparede to claude code".
   // Claude Code leaves about 8 px under its quiet row; the row's own 10 px margin is the room under
   // it (Leo 2026-10-20: never on the window's edge), with no composer padding added below that.
   for (const variant of ["claude-auto", "queued"])
@@ -373,7 +373,7 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
 
   for (const width of [420, 720, 1100])
     test(`at ${width} px Stop takes Send's slot as a plain glyph in the secondary text color`, async () => {
-      // One send control (Leo 2026-10-31: "THE F***ING TWO SEND BUTTONS"): no Send until there is
+      // One send control (Leo 2026-10-31: "The two send buttons"): no Send until there is
       // a draft, so the idle row Stop is held against has a prompt typed; there Send comes before
       // the mic, which keeps the right edge (Claude desktop's ↵). While a turn runs with an empty
       // prompt, Stop stands in that same slot.

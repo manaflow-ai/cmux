@@ -5,7 +5,8 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// Chief's page menu, the conversation header's trailing button: Invite to
+/// Chief's page menu, the conversation header's trailing button: on the Chief tab's root first
+/// its own items (``ChiefRootChrome/menu``), then Invite to
 /// cmux (``ChiefInvite``), Chat Colors… (``ChiefChatColors``) and the Chief
 /// zoom (the Mac's Chief: Zoom In, Zoom Out and Actual Size, ``ChiefTextZoom``). Also Reply with Selection, which
 /// the bubble's text selection menu offers (the Mac's Reply to Selection).
@@ -51,7 +52,16 @@ extension ChiefConversationContainer {
         let rest = UIDeferredMenuElement.uncached { [weak self] completion in
             completion(self.map { [$0.chatColorsAction(), $0.zoomMenu()] } ?? [])
         }
-        conversation.headerActionMenu = UIMenu(children: [invite, rest])
+        // App Review 1.2 / 4.7.1: report an offensive or wrong reply.
+        let report = UIAction(title: ChiefReport.title, image: UIImage(systemName: "exclamationmark.bubble")) { [weak self] _ in
+            ChiefReport.open(conversationID: self?.session.conversationID)
+        }
+        // The Chief tab's root puts its own items first (New Message, Chief on another Mac, the
+        // Mac's other Chiefs: ``ChiefHome``), read when the menu opens.
+        let rootItems = UIDeferredMenuElement.uncached { [weak self] completion in
+            completion(self?.root?.menu() ?? [])
+        }
+        conversation.headerActionMenu = UIMenu(children: [rootItems, invite, rest, UIMenu(options: .displayInline, children: [report])])
         applyTextZoom()
         observeTextZoom()
         applyChatColors()

@@ -63,6 +63,7 @@ fn detach_record_preserves_manual_names_and_disambiguates_shared_folders() {
         name: name.to_owned(),
         remote: "/remote/shared".into(),
         local: "/local/shared".into(),
+        machine: None,
     };
     let manual = record("manual");
     assert_eq!(detach_record([manual.clone()].into_iter(), None).unwrap(), manual);
@@ -124,6 +125,7 @@ fn a_folder_moved_more_than_once_comes_back_from_the_projection_it_serves_else_t
         name: name.to_owned(),
         remote: "/remote/probe".into(),
         local: "/local/probe".into(),
+        machine: None,
     };
     // A move whose machine was deleted before Bring Back left its record (oldest first here).
     let stale = record("chat-move-p153e26cb1e2512a6-18ecb371360a72a0");
@@ -135,4 +137,245 @@ fn a_folder_moved_more_than_once_comes_back_from_the_projection_it_serves_else_t
     assert_eq!(pick(all.clone(), Some("chat-move-gone")), Some(newest));
     assert_eq!(pick(vec![stale.clone()], None), Some(stale));
     assert_eq!(pick(Vec::new(), Some("x")), None);
+}
+
+#[test]
+fn bring_back_uses_only_this_machines_projection_records() {
+    let record = |name: &str, machine: Option<&str>| Recorded {
+        name: name.to_owned(),
+        remote: "/home/cmux/work/repo-6b77d9".into(),
+        local: "/private/tmp/cml/repo".into(),
+        machine: machine.map(str::to_owned),
+    };
+    // 2026-12-04: the records an earlier move to a since-deleted machine left, one from before records
+    // named their machine; the chat now on machine "new" was copied there, not projected.
+    let legacy = record("chat-move-p1d70602316aedee0-18ede56baaff8dc0", None);
+    let gone = record("chat-move-p1d70602316aedee0-18ee02aba37128e0", Some("993114c5"));
+    let all = vec![legacy.clone(), gone.clone()];
+    assert!(
+        of_machine(all.clone(), Some("new"), None).is_empty(),
+        "the copy's pull, not a stale projection"
+    );
+    let own = record("chat-move-p1d70602316aedee0-18ee10000000000", Some("new"));
+    let mut with_own = all.clone();
+    with_own.push(own.clone());
+    assert_eq!(of_machine(with_own, Some("new"), None), vec![own]);
+    assert_eq!(
+        of_machine(all.clone(), Some("new"), Some(&legacy.name)),
+        vec![legacy],
+        "its live server's"
+    );
+    assert_eq!(of_machine(all.clone(), None, None), all, "no machine id: every record, as before");
+}
+
+/// A machine link on a test socket: each accepted connection gets the next of `turns` (`None`:
+/// closed without a word; `Some("")`: held silent past the dial's wait; else that answer line).
+fn link_answering(
+    turns: Vec<Option<&'static str>>,
+) -> (tempfile::TempDir, PathBuf, std::thread::JoinHandle<usize>) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("link.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let served = std::thread::spawn(move || {
+        let (mut accepted, mut held) = (0, Vec::new());
+        for turn in turns {
+            let Ok((stream, _)) = listener.accept() else { break };
+            accepted += 1;
+            let mut reader = BufReader::new(stream);
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            let mut stream = reader.into_inner();
+            match turn {
+                None => drop(stream),
+                Some("") => held.push(stream),
+                Some(answer) => stream.write_all(format!("{answer}\n").as_bytes()).unwrap(),
+            }
+        }
+        // A silent link stays open past every dial's wait, never closed under it.
+        if !held.is_empty() {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        accepted
+    });
+    (dir, socket, served)
+}
+
+const QUICK: Patience =
+    Patience { pauses: &[Duration::from_millis(10), Duration::from_millis(10)], silent_again: 1 };
+const QUICK_MARK: Patience =
+    Patience { pauses: &[Duration::from_millis(10), Duration::from_millis(10)], silent_again: 0 };
+
+#[test]
+fn a_link_that_closes_without_a_word_is_asked_again_and_its_answer_taken() {
+    // 2026-12-05, Leo's window: "Couldn't copy the folder back from move-latency-15055: the
+    // machine answered "": EOF while parsing a value at line 1 column 0" while the machine woke.
+    let (_dir, socket, served) = link_answering(vec![None, Some(r#"{"id":1,"ok":true}"#)]);
+    let line = json!({"cmd": "projection.layer", "name": "n"});
+    let (answer, _) = dial_raw(&socket, &line, &[], Duration::from_secs(5), &QUICK).unwrap();
+    assert_eq!(field(&answer, "/ok"), &json!(true));
+    assert_eq!(served.join().unwrap(), 2);
+}
+
+#[test]
+fn a_link_that_never_answers_names_that_and_every_ask_never_an_empty_parse() {
+    let (_dir, socket, served) = link_answering(vec![None, None, None]);
+    let line = json!({"cmd": "projection.layer", "name": "n"});
+    let error = dial_raw(&socket, &line, &[], Duration::from_secs(5), &QUICK).unwrap_err();
+    let text = format!("{error:#}");
+    assert!(text.contains("closed the link without answering"), "{text}");
+    assert!(text.contains("asked 3 times"), "{text}");
+    assert!(!text.contains("EOF while parsing"), "{text}");
+    assert_eq!(served.join().unwrap(), 3);
+}
+
+#[test]
+fn a_silent_wait_is_named_as_a_wait_not_as_os_error_35() {
+    // 2026-12-05: "Couldn't copy the folder back from move-latency-15055: Resource temporarily
+    // unavailable (os error 35)": a socket read past its timeout is WouldBlock on macOS.
+    let (_dir, socket, served) = link_answering(vec![Some(""), Some(r#"{"id":1,"ok":true}"#)]);
+    let line = json!({"cmd": "projection.files", "name": "n"});
+    let (answer, _) = dial_raw(&socket, &line, &[], Duration::from_millis(100), &QUICK).unwrap();
+    assert_eq!(field(&answer, "/ok"), &json!(true), "a read is asked once more");
+    assert_eq!(served.join().unwrap(), 2);
+
+    let (_dir, socket, served) = link_answering(vec![Some("")]);
+    let line = json!({"cmd": "projection.brought_back", "name": "n", "mark": "m"});
+    let error = dial_raw(&socket, &line, &[], Duration::from_millis(100), &QUICK_MARK).unwrap_err();
+    let text = format!("{error:#}");
+    assert!(text.contains("did not answer within 100ms"), "{text}");
+    assert!(!text.contains("os error"), "{text}");
+    assert_eq!(served.join().unwrap(), 1, "a mark is never sent twice after a silent wait");
+}
+
+#[test]
+fn a_link_not_up_is_asked_again_then_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("absent.sock");
+    let line = json!({"cmd": "projection.layer", "name": "n"});
+    let error = dial_raw(&socket, &line, &[], Duration::from_secs(1), &QUICK).unwrap_err();
+    let text = format!("{error:#}");
+    assert!(text.contains("link at") && text.contains("is not up"), "{text}");
+    assert!(text.contains("asked 3 times"), "{text}");
+}
+
+/// A stream that hands out `turns` in order: bytes (at most what the read asks), an error, or
+/// (when spent) the end.
+struct Scripted(std::collections::VecDeque<Result<Vec<u8>, std::io::ErrorKind>>);
+
+impl std::io::Read for Scripted {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self.0.pop_front() {
+            None => Ok(0),
+            Some(Err(kind)) => Err(kind.into()),
+            Some(Ok(mut bytes)) => {
+                let n = bytes.len().min(buf.len());
+                if n < bytes.len() {
+                    self.0.push_front(Ok(bytes.split_off(n)));
+                }
+                buf[..n].copy_from_slice(&bytes);
+                Ok(n)
+            }
+        }
+    }
+}
+
+fn steady(turns: Vec<Result<Vec<u8>, std::io::ErrorKind>>, wait: Duration) -> Steady<Scripted> {
+    Steady { inner: Scripted(turns.into()), wait }
+}
+
+#[test]
+fn a_listing_that_comes_in_pieces_is_read_whole() {
+    use std::io::ErrorKind::Interrupted;
+    let mut reader = steady(
+        vec![Ok(b"ab".to_vec()), Err(Interrupted), Ok(b"c".to_vec()), Ok(b"defgh".to_vec())],
+        Duration::from_secs(5),
+    );
+    assert_eq!(body(&mut reader, 6, "listing").unwrap(), b"abcdef");
+    assert_eq!(body(&mut reader, 2, "pruned list").unwrap(), b"gh", "the rest stays readable");
+}
+
+#[test]
+fn a_read_that_would_block_is_read_again_and_only_a_whole_silent_wait_fails_in_words() {
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
+    let mut reader = steady(
+        vec![Ok(b"ab".to_vec()), Err(WouldBlock), Err(WouldBlock), Ok(b"cd".to_vec())],
+        Duration::from_secs(5),
+    );
+    assert_eq!(body(&mut reader, 4, "listing").unwrap(), b"abcd");
+
+    let silent = vec![Ok(b"ab".to_vec())]
+        .into_iter()
+        .chain(std::iter::repeat_n(Err(WouldBlock), 1000))
+        .collect();
+    let mut reader = steady(silent, Duration::from_millis(60));
+    let error = format!("{:#}", body(&mut reader, 4, "listing").unwrap_err());
+    assert!(error.contains("went silent for 60ms in the middle of its answer"), "{error}");
+    assert!(!error.contains("os error"), "{error}");
+    let mut reader = steady(vec![Err(TimedOut); 1000], Duration::from_millis(60));
+    let files = tempfile::tempdir().unwrap();
+    let error = layer::receive_files(&mut reader, &["a".to_owned()], files.path(), 64)
+        .map_err(|error| broke_off(error, "files"))
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("the machine's files broke off"), "{error:#}");
+}
+
+#[test]
+fn a_stream_that_ends_early_is_named_never_taken_as_a_shorter_copy() {
+    let mut reader = steady(vec![Ok(b"abc".to_vec())], Duration::from_secs(5));
+    let error = body(&mut reader, 6, "listing").unwrap_err().to_string();
+    assert!(error.contains("listing ended early (3 of 6 bytes)"), "{error}");
+
+    // One whole file, then the stream ends inside the second file's length.
+    let mut stream = 2u64.to_le_bytes().to_vec();
+    stream.extend_from_slice(b"hi");
+    stream.extend_from_slice(&[5, 0, 0]);
+    let mut reader = steady(vec![Ok(stream)], Duration::from_secs(5));
+    let files = tempfile::tempdir().unwrap();
+    let paths = ["a".to_owned(), "b".to_owned()];
+    let error = layer::receive_files(&mut reader, &paths, files.path(), 64)
+        .map_err(|error| broke_off(error, "files"))
+        .unwrap_err()
+        .to_string();
+    assert_eq!(error, "the machine's files ended early; nothing changed here");
+
+    // The stream ends inside a file's bytes.
+    let mut stream = 4u64.to_le_bytes().to_vec();
+    stream.extend_from_slice(b"hi");
+    let mut reader = steady(vec![Ok(stream)], Duration::from_secs(5));
+    let files = tempfile::tempdir().unwrap();
+    let error = layer::receive_files(&mut reader, &paths[..1], files.path(), 64)
+        .map_err(|error| broke_off(error, "files"))
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("the stream ended inside a"), "{error:#}");
+}
+
+#[test]
+fn a_silent_machine_ends_a_pull_at_its_deadline_not_at_answer_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("link.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    // Takes the request and never answers (a hung-up machine link).
+    let holder = std::thread::spawn(move || {
+        let kept: Vec<_> = listener.incoming().take(3).flatten().collect();
+        std::thread::sleep(Duration::from_secs(3));
+        drop(kept);
+    });
+    PULL_DEADLINE.with(|d| d.set(Some(Instant::now() + Duration::from_millis(600))));
+    let began = Instant::now();
+    let error = dial_raw(&socket, &json!({"cmd": "projection.layer"}), &[], ANSWER_WAIT, &BRING_BACK_READ)
+        .unwrap_err()
+        .to_string();
+    PULL_DEADLINE.with(|d| d.set(None));
+    assert!(began.elapsed() < Duration::from_secs(5), "took {:?}", began.elapsed());
+    assert!(error.contains("Bring Back stopped") || error.contains("did not answer"), "{error}");
+    drop(holder);
+}
+
+#[test]
+fn no_deadline_means_no_cap() {
+    PULL_DEADLINE.with(|d| d.set(None));
+    assert!(left_of_pull().unwrap().is_none());
+    PULL_DEADLINE.with(|d| d.set(Some(Instant::now() - Duration::from_secs(1))));
+    assert!(left_of_pull().unwrap_err().to_string().contains("nothing changed here"));
+    PULL_DEADLINE.with(|d| d.set(None));
 }

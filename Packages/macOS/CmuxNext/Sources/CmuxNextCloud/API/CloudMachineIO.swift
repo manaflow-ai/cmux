@@ -326,22 +326,6 @@ extension CloudDaemon {
         return try CloudMachineRules().answer(body, as: CloudSCPEndpoint.self, context: "\(machinePath)/\(id)/ssh-endpoint")
     }
 
-    /// The team's Cloud network: the daemon's `vm.networks` (cmux-platform's `GET /v1/host/network/target`)
-    /// on a Worker machines daemon, sent as this Mac's install (`installToken`, auth `worker`; the route
-    /// refuses a Stack session), never classic Cloud. A team has one network, named by its team id (what
-    /// tunnel attach takes), with its provider mesh as `meshId`; a team with no mesh yet (404) has none.
-    public func listNetworks() async throws -> [CloudNetwork] {
-        guard !sendsStackSession, let installToken else { throw CloudAPIError.transport("the Cloud network list is a cmux API Worker route") }
-        var install = self
-        install.tokens = { (try await installToken(), "") }
-        let body = try await install.daemon("vm.networks", [:], timeout: .seconds(50), auth: "worker")
-        do {
-            return try JSONDecoder().decode([CloudNetwork].self, from: body)
-        } catch {
-            throw CloudAPIError.decoding("cloud.vm.networks: \(error)")
-        }
-    }
-
     /// Machine, file, SCP and preview calls are cmux-platform's: the sign-in daemon refuses them with a
     /// 501 before any call, never a wait on a route NEXT does not serve.
     func requireWorker(code: String = "machine.unsupported") throws {

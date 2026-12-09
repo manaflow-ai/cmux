@@ -349,15 +349,23 @@ fn refusal(code: &str, message: &str, next: &str, mut details: Value) -> Value {
 }
 
 /// The app's `cloud list-machines` answer (`read`) when the app can run `short`: it answers only
-/// when it lists your VMs. Else `Err(None)` for a verb the VM API has, which goes there, where an
-/// API token (CMUX_VM_API_KEY, its config) may still reach the VM; `Err(Some(refusal))` for one
-/// it has not.
-pub(super) fn app_list(short: &Short, read: Result<Value, Value>) -> Result<Value, Option<Value>> {
+/// when it lists your VMs. Else `Err(None)` for a verb the VM API has, which goes there, when
+/// `api_credential` says the VM API has a key to reach the VM with (CMUX_VM_API_KEY, its config,
+/// a stored token); `Err(Some(refusal))` for one it has not, or with no key: the app's own error.
+///
+/// 2026-12-06 (a1184): a `cmux vm exec` whose app read failed ("Couldn't reach cmux Cloud") went to
+/// the VM API with no key and printed only "no API key: run `cmux vm token create`", which hid the
+/// app's error behind a fix that does not apply (the app, signed in, was what ran these verbs).
+pub(super) fn app_list(
+    short: &Short,
+    read: Result<Value, Value>,
+    api_credential: bool,
+) -> Result<Value, Option<Value>> {
     match read {
         Ok(listed) if listed.pointer("/account/signed_in") != Some(&Value::Bool(false)) => {
             Ok(listed)
         }
-        _ if short.api_verb => Err(None),
+        _ if short.api_verb && api_credential => Err(None),
         Ok(_) => {
             Err(Some(refusal("cloud.signed_out", "cmux is signed out", "cmux login", json!({}))))
         }
@@ -544,18 +552,24 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     if let Some(message) = pause_all_misuse(&short) {
         return Some(usage(&global, &message));
     }
-    let listed = match app_list(&short, super::cloud_start_chat::app_machines(&global)) {
-        Ok(listed) => listed,
-        // The VM API has no `--all`: with no app, `pause --all` is refused, never handed on.
-        Err(None) if pause_all_requested(&short) => {
-            return Some(usage(
-                &global,
-                "`--all` pauses every VM through the cmux app; run `cmux login` and open cmux",
-            ));
-        }
-        Err(None) => return None,
-        Err(Some(error)) => return Some(super::wire::print_local_error(&error, global.output, 1)),
-    };
+    let env = |name: &str| std::env::var(name).ok();
+    let api_credential = super::vm::has_own_credential(&env)
+        || cmux_vm::token::load(&env).is_ok_and(|token| token.is_some());
+    let listed =
+        match app_list(&short, super::cloud_start_chat::app_machines(&global), api_credential) {
+            Ok(listed) => listed,
+            // The VM API has no `--all`: with no app, `pause --all` is refused, never handed on.
+            Err(None) if pause_all_requested(&short) => {
+                return Some(usage(
+                    &global,
+                    "`--all` pauses every VM through the cmux app; run `cmux login` and open cmux",
+                ));
+            }
+            Err(None) => return None,
+            Err(Some(error)) => {
+                return Some(super::wire::print_local_error(&error, global.output, 1));
+            }
+        };
     if pause_all_requested(&short) {
         if short.named.is_some() || short.targeted {
             return Some(usage(&global, "`--all` pauses every VM; it takes no name or --target"));

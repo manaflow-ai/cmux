@@ -257,7 +257,7 @@ impl Hub {
             && matches!(policy, PermissionPolicy::Review | PermissionPolicy::ApproveReads)
             && self.probe_shell_reads(session, &request).await;
         let mut decision = gate_decision(policy, rule, kind, needs_person, shell_reads);
-        if decision == GateDecision::Allow && Self::web_turn(session) {
+        if decision == GateDecision::Allow && self.held_web_turn(session) {
             decision = GateDecision::Ask;
         }
         let by_rule = rule == Some(super::rules::RuleDecision::Deny);

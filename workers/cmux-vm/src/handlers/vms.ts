@@ -24,7 +24,7 @@ import { setVmIdleTimeout } from "./idle-timeout.ts";
 import { VmInstanceIdentity } from "../api/instance-identity.ts";
 import { INSTANCE_IDENTITY_SCHEME } from "../../../../libs/vm-instance-identity/src/identity.ts";
 import { name, type Named } from "@gdp-ts/core";
-import { Cause, Clock, Effect, Either, Exit, FiberRef, Option, Schema } from "effect";
+import { Cause, Clock, Effect, Either, Exit, Fiber, FiberRef, Option, Schema } from "effect";
 import { idempotent, requestFingerprint } from "./idempotency.ts";
 import type { VmCreationProbe, RetainedVmCreation } from "../domain/vm-creation.ts";
 import { CREATE_SEND_GRACE_MS, createSendOpen, type IdempotencyProgress, type ForkCaptureProgress } from "../limits/ledger.ts";
@@ -67,7 +67,7 @@ import { keyHasScope, type KeyHasScope } from "../proofs/key-has-scope.ts";
 import { vmNetworkAllowed, vmNetworkEvidenceOf, type VmNetworkAllowed } from "../proofs/vm-network.ts";
 import { tenantMayCreate, type TenantMayCreate } from "../proofs/tenant-may-create.ts";
 import { tenantDeletedVm, tenantOwnsMesh, tenantOwnsSnapshot, tenantOwnsVm, visitOwnedVms, type TenantOwnsResource } from "../proofs/tenant-owns-resource.ts";
-import { CREATE_EDGE_RULE_MISSING, CREATE_EDGE_RULE_PENDING, CREATE_PAST_DEADLINE, CREATE_QUEUE_FULL, UpstreamClient, UpstreamError, type SizeRequest } from "../upstream/client.ts";
+import { CREATE_EDGE_RULE_MISSING, CREATE_EDGE_RULE_PENDING, CREATE_PAST_DEADLINE, CREATE_QUEUE_FULL, UpstreamClient, UpstreamError, type SizeRequest, type StartSlot } from "../upstream/client.ts";
 import { ORPHAN_MIN_AGE_MS } from "../upstream/orphan-sweep.ts";
 import { audited, auditableVmId, dependencyDown, withCaller, withOwnedVm } from "./common.ts";
 import { meshEnabledFor } from "./mesh.ts";
@@ -764,8 +764,9 @@ const ownedAt = (phases: TimedPhases) =>
   })));
 
 /**
- * admitMs is the start's wait for a provider slot (the request's `admit` step, upstream/live.ts startVm), which startMs
- * includes, so startMs - admitMs is the provider's own start call. Staging 2026-11-29 04:14-04:22Z: startMs was p50
+ * admitMs is the start's wait for a provider slot (the request's `admit` step, upstream/live.ts startVm). The slot is
+ * asked for beside the ownership read (withStartSlot below), so the wait can begin before startMs's clock and overlap
+ * ownMs: admitMs is within totalMs, not startMs (run 48234338008: admitMs 42, startMs 41). Staging 2026-11-29 04:14-04:22Z: startMs was p50
  * 2.0 s and 15-36 s in 4 of 23 starts, while the creates beside them waited 0.8-53 s for a slot in 29 of 54; the line
  * could not say whether a start's time was that queue or the provider. Absent when the environment has no queue.
  */
@@ -799,6 +800,38 @@ const reattachMeshAddress = <C, V>(caller: Named<C, Principal>, vm: Named<V, VmI
       }
     }));
   });
+
+/**
+ * The start's provider slot (the `admit` step), asked for as soon as the caller's rate spend passes, so it waits beside
+ * the ownership read (withOwnedVm's `read`) instead of after it: the two are independent, and a start paid both in turn
+ * (cmuxterm-hq goals/cloud-resume-gap.md). The ask acts on no VM; the start is still sent only after ownership and every
+ * check pass, and in the slot. A caller refused scope or rate never asks. `run` gets `onRated` for withOwnedVm and the
+ * slot, an effect that answers once it is granted, which upstream startVm waits for before its call and gives back
+ * after it. A route that ends without taking the slot (not found, state, budget, re-attach, or any other refusal) stops
+ * the ask and gives back a slot already granted before it answers. A queue refusal still answers only once the start
+ * would have been sent: a VM the caller does not own is a 404, never a queue answer.
+ */
+const withStartSlot = <A, E, R>(
+  headers: { readonly "x-cmux-create-priority"?: string | undefined },
+  run: (onRated: Effect.Effect<void>, slot: Effect.Effect<StartSlot, UpstreamError>) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const upstream = yield* UpstreamClient;
+    const principal = yield* CurrentPrincipal;
+    const ask = upstream.admitStart({ tenant: principal.tenantId, background: startsInBackground(headers, principal) });
+    let asked: Fiber.RuntimeFiber<StartSlot, UpstreamError> | undefined;
+    let taken = false;
+    // A daemon: the rate leg that starts it ends long before the slot is granted. Every path below joins or stops it.
+    const onRated = Effect.flatMap(Effect.forkDaemon(ask), (fiber) => Effect.sync(() => { asked = fiber; }));
+    const slot = Effect.suspend(() => asked === undefined ? ask : Fiber.join(asked)).pipe(Effect.tap(() => Effect.sync(() => { taken = true; })));
+    return yield* run(onRated, slot).pipe(Effect.onExit(() => taken || asked === undefined
+      ? Effect.void
+      : Effect.flatMap(Fiber.interrupt(asked), (exit) => Exit.isSuccess(exit) ? exit.value() : Effect.void)));
+  });
+
+/** A start queues behind interactive ones when the caller asked for it, or is an agent or a run-capped key. */
+const startsInBackground = (headers: { readonly "x-cmux-create-priority"?: string | undefined }, caller: Principal) =>
+  headers["x-cmux-create-priority"] === "background" || caller.agent !== undefined || caller.maxRunSeconds !== undefined;
 
 const timedStart = <A, E, R>(route: "start" | "resume", run: (phases: TimedPhases) => Effect.Effect<A, E, R>) =>
   Effect.flatMap(Clock.currentTimeMillis, (entered) => {
@@ -1162,7 +1195,7 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
       timedStart("start", (phases) => audited(
         "vm.start",
         auditableVmId(path.vmId),
-        withOwnedVm(path.vmId, "vm:write", "write", (caller, vm, proofs) =>
+        withStartSlot(headers, (onRated, slot) => withOwnedVm(path.vmId, "vm:write", "write", (caller, vm, proofs) =>
           Effect.gen(function* () {
             const upstream = yield* UpstreamClient;
             yield* ownedAt(phases);
@@ -1172,20 +1205,22 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
             yield* timedPhase(phases, "reattachMs", reattachMeshAddress(caller, vm, proofs));
             const started = yield* timedPhase(phases, "startMs", upstream.startVm(vm, proofs, {
               tenant: caller.value.tenantId,
-              background: headers["x-cmux-create-priority"] === "background" || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined,
+              background: startsInBackground(headers, caller.value),
+              slot,
             }))
               .pipe(Effect.mapError(onVm("The VM cannot start now: it no longer exists or no capacity is available")));
             phases["stateAfter"] = started.state;
             return toVm(vm.value, proofs.owns, started);
           }),
-        ),
+          onRated,
+        )),
       )),
     )
     .handle("resumeVm", ({ path, headers }) =>
       timedStart("resume", (phases) => audited(
         "vm.resume",
         auditableVmId(path.vmId),
-        withOwnedVm(path.vmId, "vm:write", "write", (caller, vm, proofs) =>
+        withStartSlot(headers, (onRated, slot) => withOwnedVm(path.vmId, "vm:write", "write", (caller, vm, proofs) =>
           Effect.gen(function* () {
             const upstream = yield* UpstreamClient;
             yield* ownedAt(phases);
@@ -1199,13 +1234,15 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
             yield* timedPhase(phases, "reattachMs", reattachMeshAddress(caller, vm, proofs));
             const resumed = yield* timedPhase(phases, "startMs", upstream.startVm(vm, proofs, {
               tenant: caller.value.tenantId,
-              background: headers["x-cmux-create-priority"] === "background" || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined,
+              background: startsInBackground(headers, caller.value),
+              slot,
             }))
               .pipe(Effect.mapError(onVm("The VM cannot resume now: no capacity is available")));
             phases["stateAfter"] = resumed.state;
             return toVm(vm.value, proofs.owns, resumed);
           }),
-        ),
+          onRated,
+        )),
       )),
     )
     .handle("pauseVm", ({ path }) =>

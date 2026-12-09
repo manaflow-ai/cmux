@@ -127,6 +127,42 @@ import Testing
         #expect(later.tags?["reporter"] == nil)
     }
 
+    @Test func theReporterAttachesSentryFeatureFlagsContextAndDiffsChanges() throws {
+        let policy = CrashReportingPolicy(bundleID: "com.cmuxterm.app.nightly", shortVersion: "2.0.0", build: "1", isDebugBuild: false,
+                                          telemetryOptIn: true, managedDisablesTelemetry: false, processEnvironment: [:], processName: "cmux")
+        let reporter = CrashReporter(policy: policy, identity: CrashReportIdentity(installID: "inst-1", commit: "abcdef012345"))
+        // Duplicate keys deduplicate cleanly without trapping.
+        let first = CrashFeatureFlags(env: "production", flags: [
+            CrashFeatureFlag(key: "test-beta-release", boolValue: true, revision: 1, reason: "fallthrough"),
+            CrashFeatureFlag(key: "test-beta-release", boolValue: false, revision: 5, reason: "disabled"),
+            CrashFeatureFlag(key: "test-alpha-release", boolValue: true, revision: 7, reason: "fallthrough"),
+        ])
+        reporter.setFeatureFlags(first)
+        let event = Event(level: .error)
+        _ = reporter.options().beforeSend?(event)
+        #expect(event.tags?["feature_flags_env"] == "production")
+        let flagsCtx = try #require(event.context?["flags"])
+        let values = try #require(flagsCtx["values"] as? [[String: Any]])
+        #expect(values.count == 2)
+        #expect(values[0]["flag"] as? String == "test-alpha-release")
+        #expect(values[0]["result"] as? Bool == true)
+        #expect(values[1]["flag"] as? String == "test-beta-release")
+        #expect(values[1]["result"] as? Bool == false)
+
+        // Prior-launch KSCrash context["flags"] is preserved instead of overwritten.
+        let priorCrash = Event(level: .fatal)
+        priorCrash.context = ["flags": ["values": [["flag": "test-prior-release", "result": true]]]]
+        _ = reporter.options().beforeSend?(priorCrash)
+        let priorValues = try #require(priorCrash.context?["flags"]?["values"] as? [[String: Any]])
+        #expect(priorValues.first?["flag"] as? String == "test-prior-release")
+
+        let second = CrashFeatureFlags(env: "production", flags: [
+            CrashFeatureFlag(key: "test-beta-release", boolValue: true, revision: 6, reason: "fallthrough"),
+            CrashFeatureFlag(key: "test-alpha-release", boolValue: true, revision: 7, reason: "fallthrough"),
+        ])
+        #expect(second.changedFlags(from: first).map(\.key) == ["test-beta-release"])
+    }
+
     @Test func theInstallIDIsMadeOnceAndKept() throws {
         let suite = "hang-reporting-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(testSuiteName: suite))
@@ -143,12 +179,14 @@ import Testing
         }
         #expect(summary.record(.hang(sent: true), nowNanos: 7 * Self.minute) == nil)
         #expect(summary.record(.spikeSent, nowNanos: 8 * Self.minute) == nil)
+        #expect(summary.record(.spikeUnattributed, nowNanos: 9 * Self.minute) == nil)
         let closed = summary.record(.stall(nanos: 80 * Self.ms), nowNanos: 61 * Self.minute)
         let report = closed
         #expect(report?.windowMinutes == 61)
         #expect(report?.stalls == ["50-100ms": 1, "100-250ms": 1, "250-500ms": 1, "500ms-1s": 1, "1-2s": 1, "2s+": 1])
         #expect(report?.hangsSent == 1)
         #expect(report?.spikesSent == 1)
+        #expect(report?.spikesUnattributed == 1)
         #expect(report?.totalStalls == 6, "a 40 ms stall is under the floor")
         // The new hour holds the stall that closed the old one.
         let atQuit = summary.close(nowNanos: 62 * Self.minute)
@@ -158,8 +196,10 @@ import Testing
     }
 
     @Test func theSummaryEventIsOneIssueWithSearchableCounts() {
-        let report = StallSummaryReport(windowMinutes: 60, stalls: ["50-100ms": 12, "2s+": 1], hangsSent: 1, hangsDropped: 0, spikesSent: 3)
+        let report = StallSummaryReport(windowMinutes: 60, stalls: ["50-100ms": 12, "2s+": 1], hangsSent: 1, hangsDropped: 0, spikesSent: 3,
+                                        spikesUnattributed: 4)
         let event = report.event()
+        #expect(event.extra?["spikes_unattributed"] as? Int == 4)
         #expect(event.level == .info)
         #expect(event.fingerprint == ["main_thread_stall_summary"])
         #expect(event.tags?["hang_source"] == "stall_summary")

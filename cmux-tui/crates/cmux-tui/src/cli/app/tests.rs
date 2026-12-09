@@ -1244,6 +1244,7 @@ fn only_a_confirmed_settings_write_waits_without_a_deadline() {
         | AppCommand::WebPieces(_)
         | AppCommand::Phone { .. }
         | AppCommand::WebCas(_)
+        | AppCommand::Ui(_)
         | AppCommand::PerfDoctor(_)
         | AppCommand::Version => panic!("expected a call"),
     };
@@ -1851,6 +1852,14 @@ fn page_verbs_send_the_caller() {
     }
     assert!(takes_caller("action.run"));
     assert!(!takes_caller("settings.get"));
+}
+
+/// `cmux browser right <verb>` names its caller, so the app answers the column
+/// right of the agent's own chat in its own workspace, never Home's beside the
+/// Chief (https://github.com/manaflow-ai/cmux/issues/74419).
+#[test]
+fn browser_right_sends_the_caller() {
+    assert!(takes_caller("browser.page.right"));
 }
 
 #[path = "right_tests.rs"]

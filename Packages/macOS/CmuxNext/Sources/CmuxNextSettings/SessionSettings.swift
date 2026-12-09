@@ -21,6 +21,8 @@ public nonisolated struct SessionSettings: Sendable, Equatable {
     public var promptSuggestions = SessionSettings.promptSuggestionsDefault
     /// `phone.keepAwake`: idle sleep stays off while phones can reach this Mac.
     public var phoneKeepAwake = SessionSettings.phoneKeepAwakeDefault
+    /// `phone.keepAwakeWhileConnected`: a linked phone keeps the Mac awake on battery too.
+    public var phoneKeepsAwakeWhileConnected = SessionSettings.phoneKeepAwakeWhileConnectedDefault
     /// `phone.cloudReplica`: the daemon publishes this Mac's workspace list to the Cloud service.
     public var publishesCloudReplica = SessionSettings.cloudReplicaDefault
     /// `phone.cloudDesktop`: a paired phone may view this account's own running Cloud machine's screen.
@@ -41,6 +43,7 @@ public nonisolated struct SessionSettings: Sendable, Equatable {
         }
         if var reader = ConfigFieldReader(root, at: ["phone"], diagnostics: &diagnostics) {
             if let value = reader.choice("keepAwake", PhoneKeepAwakeSetting.self) { settings.phoneKeepAwake = value }
+            if let value = reader.bool("keepAwakeWhileConnected") { settings.phoneKeepsAwakeWhileConnected = value }
             if let value = reader.bool("cloudReplica") { settings.publishesCloudReplica = value }
             if let value = reader.bool("cloudDesktop") { settings.phoneSeesCloudDesktop = value }
             diagnostics += reader.diagnostics

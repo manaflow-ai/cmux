@@ -13,7 +13,7 @@
 //! opts into stable ID ordering, so updates cannot move an unread session past
 //! the cursor (used by the quit census, which does not subscribe to changes).
 //!
-//! `peer`, `status`, `localOnly`, `topLevelOnly` and `excludeStatus` narrow the list before it
+//! `peer`, `status`, `localOnly`, `topLevelOnly`, `activeOnly` and `excludeStatus` narrow the list before it
 //! is paged (`topLevelOnly`: no side chat and no session another chat's agent started, the rows a
 //! chat list shows on their own, `session_order::top_level_summary`). A caller that only needs this daemon's live sessions can therefore
 //! avoid walking the peer mirror. Only
@@ -84,6 +84,11 @@ pub(crate) fn pick_page<R: PageRow>(sorted: &[R], params: &Value) -> Result<Pick
     if order.is_some() && !local_only {
         return Err(RpcError::invalid_params("orderBy sessionId requires localOnly"));
     }
+    // A census (`session_order::active_summary`): this daemon's facts only, so `localOnly`.
+    let active_only = bool_filter(params, "activeOnly")?;
+    if active_only && !local_only {
+        return Err(RpcError::invalid_params("activeOnly requires localOnly"));
+    }
     let excluded = status_filter(params, "excludeStatus")?;
     let selected: Vec<usize> = sorted
         .iter()
@@ -92,6 +97,7 @@ pub(crate) fn pick_page<R: PageRow>(sorted: &[R], params: &Value) -> Result<Pick
         .filter(|(_, s)| status.is_none_or(|st| s.status() == Some(st)))
         .filter(|(_, s)| !local_only || s.peer().is_none())
         .filter(|(_, s)| !top_level_only || s.top_level())
+        .filter(|(_, s)| !active_only || s.active())
         .filter(|(_, s)| s.status().is_none_or(|st| !excluded.contains(&st)))
         .map(|(at, _)| at)
         .collect();
@@ -272,10 +278,17 @@ fn status_filter<'a>(params: &'a Value, name: &str) -> Result<Vec<&'a str>, RpcE
 
 /// `_acpmux/watch` refuses `peer` and `status`: its events cover every session.
 pub(crate) fn refuse_watch_filters(params: &Value) -> Result<(), RpcError> {
-    for name in
-        ["peer", "status", "localOnly", "topLevelOnly", "pendingOnly", "excludeStatus", "orderBy"]
-    {
-        if matches!(name, "localOnly" | "topLevelOnly" | "pendingOnly") {
+    for name in [
+        "peer",
+        "status",
+        "localOnly",
+        "topLevelOnly",
+        "activeOnly",
+        "pendingOnly",
+        "excludeStatus",
+        "orderBy",
+    ] {
+        if matches!(name, "localOnly" | "topLevelOnly" | "activeOnly" | "pendingOnly") {
             if bool_filter(params, name)? {
                 return Err(RpcError::invalid_params(format!(
                     "{name} filters _acpmux/sessions only: a watch streams every session"

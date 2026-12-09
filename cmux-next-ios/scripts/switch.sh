@@ -2,8 +2,9 @@
 # Flip the cmux-next iPhone app's developer switches from the Mac (DEBUG and Demo builds only).
 #
 # A switch is a String the app stores under `devswitch.<name>`; feature code reads it live. The catalog
-# (names, values, defaults) is CmuxMobileModel's DevSwitches.swift, which this script reads, so a new
-# entry there shows up here with no change. The app applies a change through the same link a person can
+# (names, values, defaults) is CmuxMobileModel's DevSwitches/ folder (one DevSwitch+<Name>.swift per switch,
+# listed in order in DevSwitchCatalog.swift), which this script reads, so a new entry there shows up here
+# with no change. The app applies a change through the same link a person can
 # open, `cmux-dev://switch?name=NAME&value=VALUE` (`reset=1` for the default), with no relaunch and no
 # navigation; Settings > Developer > Switches shows the same values.
 #
@@ -30,7 +31,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
-catalog_file="$here/../CmuxMobileKit/Sources/CmuxMobileModel/DevSwitches.swift"
+catalog_dir="$here/../CmuxMobileKit/Sources/CmuxMobileModel/DevSwitches"
 config_dir="${CMUX_CONFIG_DIR:-$HOME/.config/cmux}"
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/cmux/devswitch"
 
@@ -42,20 +43,31 @@ if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]
   export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
 
-# The helper: reads the catalog from DevSwitches.swift and a preferences plist, and prints.
+# The helper: reads the catalog from the DevSwitches/ folder and a preferences plist, and prints.
 py() {
-  python3 -I - "$catalog_file" "$@" <<'PY'
-import json, os, plistlib, re, sys
+  python3 -I - "$catalog_dir" "$@" <<'PY'
+import glob, json, os, plistlib, re, sys
 
-def catalog(path):
-    text = open(path, encoding="utf-8").read()
-    body = text[text.index("public static let all: [DevSwitch] = ["):]
+def catalog(folder):
+    # Each switch: `public static let ID = DevSwitch("name", title: "...", default: "...", [ "value": "label", ... ])`
+    # in its own file; DevSwitchCatalog.swift lists the IDs (`.ID,`) in picker order.
+    declared = {}
+    for path in sorted(glob.glob(os.path.join(folder, "*.swift"))):
+        text = open(path, encoding="utf-8").read()
+        for m in re.finditer(r'static let (\w+)\s*=\s*DevSwitch\(\s*"([^"]+)",\s*title:\s*"([^"]*)",\s*default:\s*"([^"]*)",\s*\[(.*?)\]\s*\)', text, re.S):
+            options = re.findall(r'"([^"]+)"\s*:\s*"([^"]*)"', m.group(5))
+            declared[m.group(1)] = {"name": m.group(2), "title": m.group(3), "default": m.group(4), "options": options}
+    listing = open(os.path.join(folder, "DevSwitchCatalog.swift"), encoding="utf-8").read()
+    start = listing.index("static let catalog: [DevSwitch] = [") + len("static let catalog: [DevSwitch] = [")
+    body = listing[start:listing.index("]", start)]
     entries = []
-    for m in re.finditer(r'DevSwitch\(\s*"([^"]+)",\s*title:\s*"([^"]*)",\s*default:\s*"([^"]*)",\s*\[(.*?)\]\s*\)', body, re.S):
-        options = re.findall(r'"([^"]+)"\s*:\s*"([^"]*)"', m.group(4))
-        entries.append({"name": m.group(1), "title": m.group(2), "default": m.group(3), "options": options})
+    for ident in re.findall(r'^\s*\.(\w+),', body, re.M):
+        if ident in declared:
+            entries.append(declared[ident])
+        else:
+            print(f"switch.sh: catalog entry .{ident} is not a literal DevSwitch in {folder}; skipped", file=sys.stderr)
     if not entries:
-        sys.exit(f"switch.sh: no switches found in {path}")
+        sys.exit(f"switch.sh: no switches found in {folder}")
     return entries
 
 def stored(plist):

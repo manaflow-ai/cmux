@@ -6,5 +6,6 @@
   "author": "finish-cmux-48146-fix lane",
   "owner": "finish-cmux-48146-fix lane",
   "receipt": "Review (/root/review_storage_wiring): SHIP at 062705bb91446c5c39d6614af97dc394020c266e",
-  "expiry": "2026-12-27"
+  "expiry": "2026-12-27",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
 }

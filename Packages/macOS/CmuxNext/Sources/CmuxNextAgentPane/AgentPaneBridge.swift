@@ -30,7 +30,7 @@ final class AgentPaneBridge: NSObject, WKScriptMessageHandlerWithReply {
             view?.model.pageStamps.mark("page_ready")
         }
         guard isTrusted(message) else {
-            logger.error("agent pane message rejected as untrusted name=\(message.name, privacy: .public) url=\(message.frameInfo.request.url?.absoluteString ?? "", privacy: .public)")
+            logger.error("agent pane message rejected as untrusted name=\(message.name, privacy: .public)")
             return replyHandler(AgentPaneReply.failure(code: "untrusted_frame", message: "Untrusted frame"), nil)
         }
         // A right-click menu of the page shows as a standard macOS menu; the reply waits for it to close.
@@ -109,7 +109,7 @@ final class AgentPaneBridge: NSObject, WKScriptMessageHandlerWithReply {
         // Transport and shell requests carry chat content or commands and run often, a tool card's
         // typed value is a secret, and an upload carries the person's files: not logged.
         if !request.isTransport, !request.isShell, !request.carriesEntered, !request.carriesFiles {
-            logger.info("agent pane trusted message request=\(String(describing: request), privacy: .public) url=\(message.frameInfo.request.url?.absoluteString ?? "", privacy: .public)")
+            logger.info("agent pane trusted message request=\(String(describing: request), privacy: .public)")
         }
         // task-owner: one page request; its reply goes back through replyHandler
         Task { replyHandler(await self.reply(to: request), nil) }
@@ -131,14 +131,14 @@ final class AgentPaneBridge: NSObject, WKScriptMessageHandlerWithReply {
         // missing actions from a reply: it would keep the context of the tab that had it before. The page listens
         // for the event before it sends `ready`, so the take's call runs again here, one time (it clears the mark).
         if model.newTabAdoptUnheard, model.hasHandshake, !model.newTabPrepared, let page = model.newTab {
-            view?.adoptNewTab(page)
+            view?.adoptNewTab(page, replay: true)
         }
         return reply
     }
 
     private func isTrusted(_ message: WKScriptMessage) -> Bool {
         guard let view else { return false }
-        return message.webView === view.webView && message.frameInfo.isMainFrame
+        return message.webView === view.webKitViewIfLoaded && message.frameInfo.isMainFrame
             && view.source.isTrusted(message.frameInfo.request.url)
     }
 

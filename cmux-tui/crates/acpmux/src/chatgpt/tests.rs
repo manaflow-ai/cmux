@@ -1273,3 +1273,57 @@ fn callback_pages_use_the_cmux_sign_in_page_styles() {
         std::fs::write(format!("{dir}/error.html"), err).unwrap();
     }
 }
+
+/// A Cloud machine's token is refreshed once half its lifetime is spent, so a machine whose Mac
+/// goes away keeps half a token's life; a local `token` still waits for the short margin.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_token_is_refreshed_at_half_its_lifetime() {
+    let s = setup().await;
+    sign_in(&s, &[("code", "c1")]).await;
+    let mut record = store::read(&s.places.home, "chatgpt").unwrap().unwrap();
+    assert!((record.issued_at - now()).abs() < 30, "a sign-in keeps its issue time");
+    // An hour-long token, half of it gone and a minute more.
+    record.issued_at = now() - 1860;
+    record.expires_at = record.issued_at + 3600;
+    store::write(&s.places.home, "chatgpt", &record).unwrap();
+    let (token, _) = s.service.token(&s.places.home, "chatgpt").await.unwrap();
+    assert_eq!(token, "access-0", "a local token waits for the short margin");
+    let (token, expires_at) = s
+        .service
+        .token_lasting(&s.places.home, "chatgpt", super::CREDENTIAL_MARGIN_SECS)
+        .await
+        .unwrap();
+    assert_eq!(token, "access-r1");
+    assert!((expires_at - (now() + 1800)).abs() < 30);
+    let record = store::read(&s.places.home, "chatgpt").unwrap().unwrap();
+    assert!((record.issued_at - now()).abs() < 30, "a refresh keeps its issue time");
+    // Fresh again: handed out as it is.
+    let (token, _) = s
+        .service
+        .token_lasting(&s.places.home, "chatgpt", super::CREDENTIAL_MARGIN_SECS)
+        .await
+        .unwrap();
+    assert_eq!(token, "access-r1");
+    assert_eq!(s.fake.state.lock().unwrap().refresh_calls, 1);
+}
+
+/// A record from before issue times were kept falls back to the short margin.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_token_with_no_issue_time_keeps_the_short_margin() {
+    let s = setup().await;
+    sign_in(&s, &[("code", "c1")]).await;
+    let mut record = store::read(&s.places.home, "chatgpt").unwrap().unwrap();
+    record.issued_at = 0;
+    record.expires_at = now() + 1700;
+    store::write(&s.places.home, "chatgpt", &record).unwrap();
+    let (token, _) = s
+        .service
+        .token_lasting(&s.places.home, "chatgpt", super::CREDENTIAL_MARGIN_SECS)
+        .await
+        .unwrap();
+    assert_eq!(token, "access-0");
+    assert_eq!(s.fake.state.lock().unwrap().refresh_calls, 0);
+    let path = store::dir(&s.places.home).join("chatgpt.json");
+    let json = std::fs::read_to_string(path).unwrap();
+    assert!(!json.contains("issued_at"), "an unknown issue time is not written");
+}

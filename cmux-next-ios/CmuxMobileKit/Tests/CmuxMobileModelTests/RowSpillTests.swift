@@ -29,6 +29,27 @@ import Testing
         #expect(spill.storedCount() == 0)
     }
 
+    /// A peek reads rows at any depth, newest first, in the order pops bring them, and leaves them.
+    @Test func aPeekReadsAtAnyDepthAndLeavesTheRows() async {
+        let spill = spill()
+        defer { spill.reset() }
+        spill.push((0..<25).reversed().map(Row.init))
+        spill.push((25..<40).reversed().map(Row.init))
+        let newestFirst = Array((0..<40).reversed())
+        for (skip, count) in [(0, 10), (3, 10), (5, 20), (12, 7), (35, 10), (40, 5)] {
+            let rows = await spill.peek(skipping: skip, count: count).map(\.id)
+            #expect(rows == Array(newestFirst.dropFirst(skip).prefix(count)), "peek(\(skip), \(count))")
+        }
+        #expect(spill.storedCount() == 40)
+        var back: [Int] = []
+        while true {
+            let page = await spill.pop()
+            if page.isEmpty { break }
+            back += page.map(\.id)
+        }
+        #expect(back == newestFirst)
+    }
+
     /// One row at a time writes whole pages (no page rewrite per row); the newest rows short of
     /// a page wait in memory and come back first.
     @Test func singleRowEvictionsFillPages() async throws {
