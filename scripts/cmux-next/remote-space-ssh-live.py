@@ -222,8 +222,9 @@ def is_host_daemon(owner):
 
 def daemon_hops(since, path_prefix=""):
     """The host server's hops since `since` on paths starting with `path_prefix`, and whether a cmux-tui owns each."""
-    hops = [h for h in hop_log() if h.get("t", 0) >= since - 2 and str(h.get("path", "")).startswith(path_prefix)]
-    return hops, bool(hops) and all(is_host_daemon(h.get("owner")) for h in hops)
+    hops = [h for h in hop_log() if h.get("t", 0) >= since - 2 and str(h.get("path", "")).startswith(path_prefix)
+            and h.get("path") != "/healthz"]
+    return hops, bool(hops) and all([is_host_daemon(h.get("owner")) for h in hops])
 
 
 def mac_listeners():
@@ -383,6 +384,12 @@ def setup_and_terminal():
     if row and not row.get("session_id") and wait(lambda: (machine() or {}).get("session_id"), "connected", 45) is None:
         act("remote.install", {"confirm": True}, target={"kind": "machine", "id": row["id"]})
     session = (wait(linked, "the host's daemon linked (installed or updated first when needed)", 600) or {}).get("session_id")
+    if str((machine() or {}).get("status")) == "updateAvailable":
+        # The host runs an older cmux-tui: this build's daemon is what the lanes test (its first connect installed the old one).
+        note("the host's daemon is older than this build: remote.install updates it", before=(machine() or {}).get("daemon_version"),
+             reply=act("remote.install", {"confirm": True}, target={"kind": "machine", "id": (machine() or {})["id"]}))
+        wait(lambda: str((machine() or {}).get("status")) != "updateAvailable" and linked(), "the updated daemon linked", 600)
+        session = (machine() or {}).get("session_id")
     row = machine() or {}
     note("the host's daemon", session=session, status=row.get("status"), link=row.get("link"),
          version=row.get("daemon_version"), compatibility=row.get("compatibility"), missing=row.get("missing_features"),
@@ -396,8 +403,10 @@ def setup_and_terminal():
     name = f"rs-proof {opts.tag} {RUN}"  # a run of its own: the tag's daemon keeps an earlier run's spaces
     act("space.new", {"name": name}, focus=False)
     space = S["space"] = wait(lambda: find_space(name), "the new space", 20)
-    note("workspaces space.new made on this Mac (the composer closes such a provisional one)",
-         made=sorted(set(workspaces()) - before - remote_workspace_ids()))
+    provisional = sorted(set(workspaces()) - before - remote_workspace_ids())
+    closed = [act("closeWorkspace", {"confirm": True}, target={"kind": "workspace", "id": w}, focus=False) for w in provisional]
+    note("space.new's provisional workspace on this Mac, closed as the Create a Space page closes it", made=provisional,
+         closed=[c.get("ran") or c.get("error") for c in closed])
     bound = cli(["room", space, "update", "--default-session", session])
     followed = cli(["room", space, "follow", "--sessions", session])
     check("terminal", "T1", bool(space) and bound[0] == 0 and followed[0] == 0, space=space, update=bound[:2],
@@ -487,9 +496,12 @@ def browser_lane():
           expected=expected, owners=owners["/big"])
     # B7: this Mac's own localhost:PORT in a local workspace, beside the host's in the Space.
     mac_server, mac_log = mac_static_server("THIS-MAC-PAGE")
-    rpc("debug.terminal.links", {"open": f"http://localhost:{PORT}/", "tab": S["local_term"]})
-    local_browser = wait(lambda: next((t["id"] for t in tabs(workspaces().get(S["local_ws"])) if t.get("kind") == "browser"),
-                                      None), "a browser in the local workspace", 30)
+    known = {t["id"] for t in all_tabs() if t.get("kind") == "browser"}
+    mac_click = rpc("debug.terminal.links", {"open": f"http://localhost:{PORT}/", "tab": S["local_term"]})
+    found = wait(lambda: next((t for t in all_tabs() if t.get("kind") == "browser" and t["id"] not in known
+                               and str(t["id"]).startswith("tab_")), None), "the Mac terminal's browser tab", 30) or {}
+    local_browser = found.get("id")
+    note("the Mac terminal's link", click=mac_click, tab=found, workspace=described([found.get("workspace")]))
     local_text = wait(lambda: (lambda s: s if "THIS-MAC-PAGE" in s else None)(page_text(local_browser)), "Mac page", 30) or ""
     mark = time.time()
     rpc("browser.page.reload", {"tab": bid})
@@ -509,10 +521,12 @@ def chat_lane():
     note("the stand-in harness profile on the host", written=S["harness_written"], reply=wrote,
          profile=ssh(f"cat {HARNESS_FILE}"))
     # The chat's own pane in the Space's workspace: split the browser's pane down, open a chat there.
-    split = act("splitDown", {}, target={"kind": "tab", "id": S["browser"]}, focus=False)
-    new_term = next((c for c in split.get("created") or [] if str(c).startswith(("term_", "tab_"))), None)
-    new_tab = next((c for c in split.get("created") or [] if str(c).startswith("tab_")), new_term)
-    opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "tab", "id": new_tab})
+    panes_before = {t["pane"] for t in tabs(workspaces().get(S["ws"]))}
+    bpane = next((t["pane"] for t in tabs(workspaces().get(S["ws"])) if t["id"] == S["browser"]), None)
+    split = act("splitDown", {}, target={"kind": "pane", "id": bpane}, focus=False)
+    new_pane = wait(lambda: next((t["pane"] for t in tabs(workspaces().get(S["ws"])) if t["pane"] not in panes_before), None),
+                    "the split's new pane", 30)
+    opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "pane", "id": new_pane})
     agent_tab = wait(lambda: next((t for t in tabs(workspaces().get(S["ws"])) if t.get("kind") not in
                                    ("terminal", "pty", "browser")), None), "the chat tab in the Space's workspace", 30)
     pane = S["chat_pane"] = (agent_tab or {}).get("pane")
@@ -622,7 +636,7 @@ def mixed_chat():
     remote_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before
                                     and str(t["id"]).startswith("tab_")), None), "the host's terminal tab here", 30) or {}
     before = {t["id"] for t in tabs(workspaces().get(ws))}
-    opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "tab", "id": remote_tab.get("id")})
+    opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "pane", "id": remote_tab.get("pane")})
     chat_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before
                                   and t.get("kind") not in ("terminal", "pty", "browser")), None), "the chat tab here", 30) or {}
     cpane = chat_tab.get("pane")
@@ -650,25 +664,31 @@ def offline():
     act("remote.disconnect", target={"kind": "machine", "id": row.get("id")})
     gone = wait(lambda: not linked(), "offline", 30)
     note("remote.disconnect takes the host offline", ok=bool(gone), machine=machine())
+    rpc("browser.page.reload", {"tab": S["browser"]})
+    page = wait(lambda: (lambda s: s if s and "cmux proxy demo" not in s else None)(page_text(S["browser"])), "offline page", 20) \
+        or page_text(S["browser"])
+    check("browser", "B10", "DECOY-ON-THE-GUI-MAC" not in page and not gets(S["decoy_log"])
+          and any(n and n in page for n in (host_name, opts.host, row.get("name"))), page=page[:400], link=(machine() or {}).get("link"))
     local_before, all_before = local_terminals(), set(workspaces())
     refused = act("newTab", {"focus": True})
     time.sleep(3)  # sleep-ok: an observation window; the check after it asserts that nothing started
     started = sorted(set(workspaces()) - all_before - remote_workspace_ids())
     check("terminal", "T6", "not connected" in json.dumps(refused).lower() and not started and local_terminals() == local_before,
-          reply=refused, new_local_workspaces=described(started))
+          reply=refused, new_local_workspaces=described(started), link_after=(machine() or {}).get("link"))
+    if linked():
+        note("the refused Cmd-N reconnected the host the person disconnected (daemonOrWait starts the wait)", machine=machine())
+        act("remote.disconnect", target={"kind": "machine", "id": row.get("id")})
+        wait(lambda: not linked(), "offline again", 30)
     all_before = set(workspaces())
     in_space = act("space.newWorkspace", {"space": S["space"]})
     time.sleep(3)  # sleep-ok: an observation window; the check after it asserts that nothing started
     started = sorted(set(workspaces()) - all_before - remote_workspace_ids())
     check("terminal", "T7", "not connected" in json.dumps(in_space).lower() and not started and local_terminals() == local_before,
           reply=in_space, new_local_workspaces=described(started), link=(machine() or {}).get("link"))
-    rpc("browser.page.reload", {"tab": S["browser"]})
-    page = wait(lambda: (lambda s: s if s and "cmux proxy demo" not in s else None)(page_text(S["browser"])), "offline page", 20) \
-        or page_text(S["browser"])
     stop(procs.get("decoy"))
     hits = gets(S["decoy_log"])
-    check("browser", "B10", not hits and "DECOY-ON-THE-GUI-MAC" not in page
-          and any(n and n in page for n in (host_name, opts.host, row.get("name"))), page=page[:400], decoy_gets=hits[:5])
+    if hits:
+        record("browser", "B10", "FAIL", decoy_gets=hits[:5])
 
 
 try:
