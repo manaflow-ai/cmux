@@ -32,6 +32,11 @@ public final class HomeNativeTranscriptView: NSView {
     let firstRun = HomeFirstRunView()
     /// Meet Chief on the empty Chief chat (HomeNativeTranscriptView+ChiefOnboarding.swift); hidden while none shows.
     let chiefOnboarding = HomeChiefOnboardingCard()
+    /// The Chief's model picker: one floating panel under the header's name pill, opened by that pill and by the
+    /// pill in Meet Chief's messages (HomeNativeTranscriptView+ChiefPicker.swift).
+    let chiefPicker = HomeChiefPickerController()
+    /// What the picker shows (the host's last ``showChiefPicker(_:)``); nil: this chat has no picker.
+    var chiefPickerState: HomeChiefOnboardingState?
     /// A click on Meet Chief's card; the host runs it on the app's ``ChiefOnboarding``.
     public var onChiefOnboarding: (HomeChiefOnboardingAction) -> Void = { _ in }
     /// A message Meet Chief held is going out now (``sendChiefOnboardingHeld(_:)``): Meet Chief does not take it again.
@@ -239,6 +244,7 @@ public final class HomeNativeTranscriptView: NSView {
         // the last one or Esc.
         transcript.onComposerTab = { [weak self] backward in self?.chiefOnboarding.takeKeyboard(backward: backward) ?? false }
         chiefOnboarding.onLeaveKeyboard = { [weak self] in self?.transcript.focusPrimaryInputForTyping() }
+        wireChiefPicker()
         addSubview(chiefOnboarding)
         noticeLabel.isHidden = true
         noticeLabel.font = Typography.caption
@@ -613,6 +619,7 @@ public final class HomeNativeTranscriptView: NSView {
     /// window's resize-drag followers (`HomeNativeTranscriptView+PaneResize`): one off that list hears no drag.
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil { chiefPicker.close() }  // the model picker belongs to the window the chat leaves
         cursorHold?.remove(self)
         cursorHold = nil
         paneResizeGestureFollowerWillMove(toWindow: newWindow)

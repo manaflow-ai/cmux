@@ -53,6 +53,13 @@ public final class HomeChiefOnboardingChief {
     @ObservationIgnored private var check: Task<Void, Never>?
     /// The default was written (once per Chief shown).
     @ObservationIgnored private var applied = false
+    /// The check's last default, kept for a Chief that Meet Chief starts to introduce after the check answered.
+    @ObservationIgnored private var lastWinner: Winner?
+    /// Whether the check's default may be written: only while Meet Chief introduces this Chief. A Chief the person
+    /// already uses (its model picker opens from the header) keeps the engine it has.
+    @ObservationIgnored public var writesDefault = true {
+        didSet { if writesDefault, !oldValue, let lastWinner { applyDefault(lastWinner) } }
+    }
     /// The messages that wait for the check, oldest first, and the hand-off that sends them.
     @ObservationIgnored private var pending: [String] = []
     @ObservationIgnored private var sending: Task<Void, Never>?
@@ -105,6 +112,7 @@ public final class HomeChiefOnboardingChief {
             let winner = Self.winner(connections, catalog: catalog)
             live = HomeChiefOnboardingSetup(phase: winner == nil ? .clean : .ready, connections: connections, winner: winner?.harness,
                                             winnerModel: winner?.modelName, winnerModelID: winner?.model)
+            lastWinner = winner
             if let winner { applyDefault(winner) }
         } else {
             // The check could not run (an older daemon): Chief says what its brain runs on, with no account line.
@@ -116,7 +124,7 @@ public final class HomeChiefOnboardingChief {
     /// Writes the check's default, once, for a Chief whose engine the person never chose: a Chief with an engine of
     /// its own keeps it (Meet Chief reopened from the palette).
     private func applyDefault(_ winner: Winner) {
-        guard !applied, let shown, shown.harness == nil, shown.model == nil, picked == Picks() else { return }
+        guard writesDefault, !applied, let shown, shown.harness == nil, shown.model == nil, picked == Picks() else { return }
         applied = true
         var fields: [String: String?] = [:]
         if winner.harness != liveHarness { fields = HomeChiefCardRules.harnessPick(winner.harness, shown: shown, local: source.isLocal).fields }

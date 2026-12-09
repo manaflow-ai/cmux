@@ -7,8 +7,9 @@ import CmuxNextDesign
 /// to hold it and comes back when a model is picked or Esc is pressed. Nothing else opens: one surface from start
 /// to end.
 ///
-/// Keys while it is small: Up and Down, or Tab and Shift-Tab, move between the levers; Return, Space or Right acts
-/// on one (Left steps a value back); a letter opens the browser on a search; Esc closes. With the browser open the
+/// Keys while it is small: Up and Down, or Tab and Shift-Tab, move between the levers, and past the last one to
+/// "More Settings…" at the base; Return, Space or Right acts on one (Left steps a value back); a letter opens the
+/// browser on a search; Esc closes. With the browser open the
 /// keys are the search field's and the list's (Up, Down and Tab move, Return picks, Esc folds it).
 final class HomeChiefPickerLens: HomeChiefPickerContentView {
     private enum Lever: String, CaseIterable {
@@ -28,6 +29,8 @@ final class HomeChiefPickerLens: HomeChiefPickerContentView {
     private let receiptLine = HomeChiefPickerContentView.makeHairline()
     private var browser: Browser?
     private var query = ""
+    /// The keyboard is on "More Settings…" (past the last lever).
+    private var moreFocused = false { didSet { more.showsFocus = moreFocused } }
 
     private static let width: CGFloat = 332
     private static let radius: CGFloat = 18
@@ -49,6 +52,8 @@ final class HomeChiefPickerLens: HomeChiefPickerContentView {
             addSubview(view)
         }
         adopt(hairlines: [browserLine, receiptLine], captions: [receipt])
+        addSubview(more)
+        levers.onPointer = { [weak self] in self?.moreFocused = false }
         browserLine.isHidden = true
         levers.onPick = { [weak self] row in
             guard let self, let lever = Lever.allCases.first(where: { $0.id == row.id }) else { return }
@@ -176,7 +181,7 @@ final class HomeChiefPickerLens: HomeChiefPickerContentView {
         super.refresh()
         levers.setRows(leverRows())
         levers.applyInk(ink)
-        if levers.highlighted == nil, browser == nil { levers.highlight(Lever.model.id) }
+        if levers.highlighted == nil, browser == nil, !moreFocused { levers.highlight(Lever.model.id) }
         receipt.stringValue = context.receipt(context.harness)
         search.applyInk(ink)
         list.applyInk(ink)
@@ -203,17 +208,38 @@ final class HomeChiefPickerLens: HomeChiefPickerContentView {
         let base = bounds.height - Self.base
         receiptLine.frame = CGRect(x: 0, y: base - line, width: width, height: line)
         let height = ceil(receipt.naturalSize.height)
-        receipt.frame = CGRect(x: 16, y: (base + (Self.base - height) / 2).rounded(), width: max(0, width - 32), height: height)
+        let moreX = placeMore(trailing: width - 10, midY: base + Self.base / 2)
+        receipt.frame = CGRect(x: 16, y: (base + (Self.base - height) / 2).rounded(), width: max(0, moreX - 16 - 8), height: height)
+    }
+
+    /// Moves between the levers; past the last one the keyboard goes to "More Settings…".
+    private func stepLever(_ delta: Int) {
+        let before = levers.highlighted
+        levers.move(delta)
+        guard delta > 0, levers.highlighted == before else { return }
+        levers.highlight(nil)
+        moreFocused = true
     }
 
     // MARK: Keys on the levers
 
     override func keyDown(with event: NSEvent) {
+        if moreFocused {
+            switch event.keyCode {
+            case 36, 76, 49: return openMore() // Return, Enter, Space
+            case 53: return onClose() // Esc
+            case 125, 123, 124: return // Down, Left, Right: nothing past it
+            case 126, 48: // Up, Tab, Shift-Tab: back among the levers (Tab comes round to the first)
+                moreFocused = false
+                return levers.move(event.keyCode == 48 && !event.modifierFlags.contains(.shift) ? 1 : -1)
+            default: moreFocused = false // a letter searches, as from a lever
+            }
+        }
         let lever = Lever.allCases.first { $0.id == levers.highlighted }
         switch event.keyCode {
         case 126: levers.move(-1) // Up
-        case 125: levers.move(1) // Down
-        case 48: levers.move(event.modifierFlags.contains(.shift) ? -1 : 1) // Tab, Shift-Tab
+        case 125: stepLever(1) // Down
+        case 48: stepLever(event.modifierFlags.contains(.shift) ? -1 : 1) // Tab, Shift-Tab
         case 36, 76, 49, 124: if let lever, !event.isARepeat || lever == .effort || lever == .mode { act(on: lever, step: 1) } // Return, Enter, Space, Right
         case 123: if let lever, lever == .effort || lever == .mode { act(on: lever, step: -1) } // Left
         case 53: onClose() // Esc

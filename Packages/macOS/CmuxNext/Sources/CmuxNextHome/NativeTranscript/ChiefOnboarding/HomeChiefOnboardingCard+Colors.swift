@@ -30,7 +30,7 @@ extension HomeChiefOnboardingCard {
                         sentStops: gradient.count > 1 ? bubbles.outgoingGradient.map { NSNumber(value: Double($0.location)) } : [0, 1],
                         sentText: ns(bubbles.outgoingText))
         applyStoredColors()
-        if let state, let colors { picker.update(context: HomeChiefPickerContext(state), ink: look(colors).ink) }
+        onLook()
     }
 
     /// The ink and Chief's bubble for the stage on screen: the chat's own, or the lab's light or dark set.

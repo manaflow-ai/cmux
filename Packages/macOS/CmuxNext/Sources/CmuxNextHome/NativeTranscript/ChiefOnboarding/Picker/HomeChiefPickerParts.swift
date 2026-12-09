@@ -268,6 +268,9 @@ class HomeChiefPickerContentView: NSView, ReduceTransparencyFollower {
     private(set) var ink: HomeChiefOnboardingInk
     private var hairlines: [NSView] = []
     private var captions: [ChromeLabel] = []
+    /// "More Settings…", quiet at the base of every layout: Settings > Chief, where every Chief setting is. A layout
+    /// adds it over its own views and places it.
+    let more = HomeChiefOnboardingButton(style: .link, title: HomeChiefOnboardingStrings.moreSettings)
     /// The layout's groups, in the order Tab goes through them.
     private var zones: [HomeChiefPickerZone] = []
     /// The group the keyboard is in.
@@ -287,6 +290,9 @@ class HomeChiefPickerContentView: NSView, ReduceTransparencyFollower {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel(HomeChiefOnboardingStrings.model)
+        // The search field keeps the keys: a cursor shows on the link when the keyboard is there.
+        more.takesKeyboard = false
+        more.onClick = { [weak self] in self?.openMore() }
         ReduceTransparency.shared.register(following: self)
     }
 
@@ -298,9 +304,6 @@ class HomeChiefPickerContentView: NSView, ReduceTransparencyFollower {
     var cornerRadius: CGFloat { 16 }
     /// The panel's size for what the layout shows now.
     var preferredSize: NSSize { NSSize(width: 320, height: 240) }
-    /// The point of the layout that sits on the pill's top leading corner, for a panel that opens over the pill;
-    /// nil opens it under the pill.
-    var coversPillAt: CGPoint? { nil }
     /// The view that takes the keyboard when the panel opens.
     var initialResponder: NSView? { nil }
 
@@ -318,10 +321,36 @@ class HomeChiefPickerContentView: NSView, ReduceTransparencyFollower {
         layer?.backgroundColor = (ReduceTransparency.shared.isEnabled ? ink.card : .clear).cgColor
         for line in hairlines { line.layer?.backgroundColor = ink.separator.cgColor }
         for caption in captions { caption.textColor = ink.secondary }
+        more.applyInk(.init(text: ink.secondary, hoverText: ink.text, hoverFill: ink.hover, pressedFill: ink.selection))
         needsLayout = true
     }
 
     func reduceTransparencyChanged() { refresh() }
+
+    /// "More Settings…": the host opens Settings > Chief, and the picker closes.
+    func openMore() {
+        onAction(.moreSettings)
+        onClose()
+    }
+
+    /// The keyboard's group for "More Settings…": Return opens it.
+    func makeMoreZone() -> HomeChiefPickerZone {
+        let zone = HomeChiefPickerZone(axis: .horizontal)
+        zone.focus = { [weak self] on in self?.more.showsFocus = on }
+        zone.activate = { [weak self] in
+            self?.onAction(.moreSettings)
+            return true
+        }
+        return zone
+    }
+
+    /// Places "More Settings…" against the trailing edge `trailing`, centred on `midY`; returns its leading edge.
+    @discardableResult
+    func placeMore(trailing: CGFloat, midY: CGFloat) -> CGFloat {
+        let width = more.fittingWidth
+        more.frame = CGRect(x: trailing - width, y: (midY - more.height / 2).rounded(), width: width, height: more.height)
+        return more.frame.minX
+    }
 
     // MARK: The keyboard
 

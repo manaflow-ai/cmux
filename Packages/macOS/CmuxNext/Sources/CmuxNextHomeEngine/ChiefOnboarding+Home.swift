@@ -20,11 +20,13 @@ extension ChiefOnboarding {
     ///   - archivedChiefs: The archived and deleted Chiefs' agent ids (``HomeArchivedChiefs``), read on each change.
     ///   - registry: The app's actions.
     ///   - chief: The Chief it introduces (its engine, the startup check, its name); nil shows the settings only.
+    ///   - settings: Opens Settings > Chief (the model picker's "More Settings…").
     ///   - connect: Opens the sign-in or install of a harness (its acpmux id).
     /// - Returns: The watch; the caller cancels it with its view.
     public func follow(in transcript: HomeNativeTranscriptView, conversation id: ConversationID, store: HomeStore,
                        archivedChiefs: @escaping @MainActor @Sendable () -> Set<String>,
                        registry: ActionRegistry, chief: HomeChiefOnboardingChief? = nil,
+                       settings: @escaping @MainActor () -> Void = {},
                        connect: @escaping @MainActor (String) -> Void = { _ in }) -> Task<Void, Never> {
         transcript.onChiefOnboarding = { [weak self, weak transcript] action in
             guard let self else { return }
@@ -49,8 +51,12 @@ extension ChiefOnboarding {
             case .connect(let harness): connect(harness)
             case .recheck: _ = chief?.refresh()
             case .simulate(let simulation): chief?.simulate(simulation)
+            case .moreSettings: settings()
             }
         }
+        // The startup check's default is written only while Meet Chief introduces this Chief (below): a Chief the
+        // person already uses keeps the engine it has.
+        chief?.writesDefault = false
         chief?.refresh()
         // task-owner: lives until the caller cancels it with its view; event-driven (Observation of this model, the
         // settings it reads, the Chief's engine and the store).
@@ -58,7 +64,8 @@ extension ChiefOnboarding {
             var shownAt: UInt64?  // the chat's newest message when Meet Chief first showed here
             // The Chief chat as Meet Chief reads it (nil: not a Chief chat): its newest message, the other Chiefs, the
             // state while it shows (read here, so a change runs the loop) and whether it was reopened.
-            for await seen in ObservationStream({ [weak self] () -> (lastSeq: UInt64, others: Int, state: HomeChiefOnboardingState?, reopened: Bool)? in
+            for await seen in ObservationStream({ [weak self] () -> (lastSeq: UInt64, others: Int, state: HomeChiefOnboardingState?,
+                                                                      picker: HomeChiefOnboardingState?, reopened: Bool)? in
                 guard let self, let summary = store.rows.first(where: { $0.summary.id == id })?.summary,
                       summary.participants.contains(where: { $0.agentClass == .chief }) else { return nil }
                 let others = HomeArchivedChiefs(archivedChiefs(), me: store.me?.id).otherChiefs(than: id, in: store.rows)
@@ -68,13 +75,22 @@ extension ChiefOnboarding {
                 state?.held = chief?.held
                 state?.renameFailed = chief?.renameFailed ?? false
                 state?.chiefName = summary.participants.first(where: { $0.agentClass == .chief })?.displayName ?? ""
-                return (summary.lastSeq, others, state, reopened)
+                // The model picker under the header's name pill shows the same engine, check and mode whether or
+                // not Meet Chief shows; a Chief with no engine here has none.
+                var picker = chief == nil ? nil : state ?? HomeChiefOnboardingState(self)
+                picker?.engine = chief?.engine
+                picker?.setup = chief?.setup ?? HomeChiefOnboardingSetup(phase: .ready)
+                return (summary.lastSeq, others, state, picker, reopened)
             }) {
                 guard let self, let transcript else { return }
                 let spot = seen.map { self.place(chatAt: $0.lastSeq, shownAt: shownAt, otherChiefs: $0.others) } ?? .hidden
                 if spot == .ends { finish() }
                 shownAt = spot == .shows ? shownAt ?? seen?.lastSeq : nil
+                chief?.writesDefault = spot == .shows
+                // A DEV preview belongs to Meet Chief: once it is off screen the picker shows this Mac's own again.
+                if spot != .shows, chief?.setup.simulated == true { chief?.simulate(.live) }
                 transcript.showChiefOnboarding(spot == .shows ? seen?.state : nil)
+                transcript.showChiefPicker(spot == .shows ? seen?.state : seen?.picker)
             }
         }
     }

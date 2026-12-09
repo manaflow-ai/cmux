@@ -5,9 +5,9 @@ import CmuxNextHomeModel
 /// Meet Chief on the empty Chief chat (``ChiefOnboarding``), as a conversation and nothing else: no card, no steps,
 /// no button that must be pressed. Chief's messages are its own received bubbles: who it is, what it does, and what
 /// it runs on. While the startup check reads the connected models, a small spinner stands where that last message
-/// will be. Then one glass pill (``HomeChiefModelPill``) holds every engine choice (harness, model, effort,
-/// permission mode; a click opens ``HomeChiefPickerController``), and four prompts under it send themselves into
-/// the chat. The message box stays live the whole time: a message typed during the check shows as sent and goes
+/// will be. Then one glass pill (``HomeChiefModelPill``) shows every engine choice (harness, model, effort,
+/// permission mode); a click opens the Chief's model picker under the header's name pill (`onPicker`: the chat owns
+/// the picker, so nothing here moves), and four prompts under it send themselves into the chat. The message box stays live the whole time: a message typed during the check shows as sent and goes
 /// when the check answers.
 ///
 /// On a Mac with nothing connected, Chief says so and offers two ways on in the pill's place: start on Particle-1
@@ -47,7 +47,13 @@ final class HomeChiefOnboardingCard: NSView {
     let dev: HomeChiefOnboardingDevBar?
     /// The page a fixed light or dark stage draws on.
     let stageFill = NSView()
-    let picker = HomeChiefPickerController()
+    /// The pill was clicked (nil: the chat's model picker opens under the header's name pill, or closes), or the
+    /// DEV bar picked a layout (the picker opens in it).
+    var onPicker: (HomeChiefPickerStyle?) -> Void = { _ in }
+    /// The picker's look changed (the chat's colours, the DEV bar's stage): an open picker takes ``pickerInk``.
+    var onLook: () -> Void = {}
+    /// Whether the chat's model picker is open (its layout keys work then, also with Meet Chief off screen).
+    var pickerIsOpen: () -> Bool = { false }
     private(set) var state: HomeChiefOnboardingState?
     var onAction: (HomeChiefOnboardingAction) -> Void = { _ in }
     /// The keyboard leaves Meet Chief's controls (Tab past the last one, Shift-Tab before the first, or Esc): the
@@ -100,7 +106,7 @@ final class HomeChiefOnboardingCard: NSView {
             label.setAccessibilityRole(.staticText)
             addSubview(label)
         }
-        pill.onClick = { [weak self] in self?.togglePicker() }
+        pill.onClick = { [weak self] in self?.onPicker(nil) }
         addSubview(pill)
         for (button, text) in zip(starters, HomeChiefOnboardingStrings.starters) {
             button.onClick = { [weak self] in self?.onAction(.send(text)) }
@@ -130,8 +136,6 @@ final class HomeChiefOnboardingCard: NSView {
                 return takeKey(event, on: button)
             }
         }
-        picker.onAction = { [weak self] action in self?.onAction(action) }
-        picker.onKeyEquivalent = { [weak self] event in self?.takeStyleKey(event) ?? false }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel(HomeChiefOnboardingStrings.title)
@@ -150,18 +154,12 @@ final class HomeChiefOnboardingCard: NSView {
         let before = self.state == nil ? nil : shape
         self.state = state
         engineBubble.text = state.engineLine ?? ""
-        let context = HomeChiefPickerContext(state)
-        pill.show(harness: state.harness, model: state.modelName, detail: context.detailLine)
+        pill.show(harness: state.harness, model: state.modelName, detail: HomeChiefPickerContext(state).detailLine)
         heldBubble.text = state.held ?? ""
         offerList.show(state.setup)
         dev?.show(style: .current, stage: stage, simulated: state.setup.simulated)
         showShape()
         applyStoredColors()
-        if shape == .ready {
-            if let ink = colors.map(look)?.ink { picker.update(context: context, ink: ink) }
-        } else {
-            picker.close()
-        }
         invalidateIntrinsicContentSize()
         needsLayout = true
         superview?.needsLayout = true
@@ -190,23 +188,20 @@ final class HomeChiefOnboardingCard: NSView {
     /// Forgets what it showed (the view left); the next ``apply(_:)`` starts again.
     func clear() {
         state = nil
-        picker.close()
         showShape()
     }
 
     // MARK: The picker and the DEV bar
 
-    private func togglePicker() {
-        guard let state, let ink = colors.map(look)?.ink, shape == .ready else { return }
-        picker.toggle(from: pill, style: .current, context: HomeChiefPickerContext(state), ink: ink)
-    }
+    /// The ink the model picker draws in: the chat's own, or the DEV bar's fixed stage; nil before the chat's
+    /// colours arrived.
+    var pickerInk: HomeChiefOnboardingInk? { colors.map(look)?.ink }
 
     /// The DEV bar picked a layout: the picker opens in it, so two layouts compare in two clicks.
     private func choose(_ style: HomeChiefPickerStyle) {
         HomeChiefPickerStyle.current = style
         dev?.show(style: style, stage: stage, simulated: state?.setup.simulated ?? false)
-        guard let state, let ink = colors.map(look)?.ink, shape == .ready, window != nil else { return }
-        picker.open(from: pill, style: style, context: HomeChiefPickerContext(state), ink: ink)
+        if window != nil { onPicker(style) }
     }
 
     private func choose(_ stage: HomeChiefOnboardingStage) {
@@ -214,14 +209,15 @@ final class HomeChiefOnboardingCard: NSView {
         self.stage = stage
         dev?.show(style: .current, stage: stage, simulated: state?.setup.simulated ?? false)
         applyStoredColors()
-        if let state, let ink = colors.map(look)?.ink { picker.update(context: HomeChiefPickerContext(state), ink: ink) }
+        onLook()
         needsLayout = true
         superview?.needsLayout = true
     }
 
-    /// Control-Option-1 to 4 pick a layout (dev builds); true when the key was one of them.
-    private func takeStyleKey(_ event: NSEvent) -> Bool {
-        guard dev != nil, state != nil, !isHiddenOrHasHiddenAncestor,
+    /// Control-Option-1 to 4 pick a layout (dev builds), while Meet Chief shows or the picker is open; true when
+    /// the key was one of them.
+    func takeStyleKey(_ event: NSEvent) -> Bool {
+        guard dev != nil, pickerIsOpen() || (state != nil && !isHiddenOrHasHiddenAncestor),
               event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock]) == [.control, .option],
               let style = Self.styleKeys[event.keyCode] else { return false }
         choose(style)
@@ -284,7 +280,6 @@ final class HomeChiefOnboardingCard: NSView {
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         if let window { NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: window) }
-        if newWindow == nil { picker.close() }
     }
 
     override func viewDidMoveToWindow() {
@@ -297,11 +292,6 @@ final class HomeChiefOnboardingCard: NSView {
     @objc private func windowBecameKey(_ note: Notification) {
         guard let state, state.needsConnection, !state.setup.simulated, !isHiddenOrHasHiddenAncestor else { return }
         onAction(.recheck)
-    }
-
-    override func viewDidHide() {
-        super.viewDidHide()
-        picker.close()
     }
 
     // MARK: Motion

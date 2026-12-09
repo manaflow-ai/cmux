@@ -62,6 +62,7 @@ final class HomeChiefPickerSplit: HomeChiefPickerContentView {
         noEffort.stringValue = HomeChiefOnboardingStrings.noEffort
         adopt(hairlines: [divider, particleLine, accountLine, effortLine],
               captions: [account, accountLines, permissions, modeLine, effort, noEffort])
+        addSubview(more)
         modes.setAccessibilityLabel(HomeChiefOnboardingStrings.permissions)
         efforts.setAccessibilityLabel(HomeChiefOnboardingStrings.effort)
         modes.onPick = { [weak self] value in
@@ -99,12 +100,14 @@ final class HomeChiefPickerSplit: HomeChiefPickerContentView {
         let particleZone = sidebarZone(particle)
         particleZone.neighbors = [.up: [0], .down: [2], .right: [3]]
         let modeZone = HomeChiefPickerZone.segments(modes)
-        modeZone.neighbors = [.up: [1, 0], .right: [3]]
+        modeZone.neighbors = [.up: [1, 0], .right: [3], .down: [5]]
         let listZone = HomeChiefPickerZone.rows(list.rows, closes: true, reveal: { [weak list] in list?.reveal() })
         listZone.neighbors = [.left: [0], .down: [4]]
         let effortZone = HomeChiefPickerZone.segments(efforts)
         effortZone.neighbors = [.up: [3], .left: [2]]
-        setZones([harnessZone, particleZone, modeZone, listZone, effortZone], primary: 3, search: search)
+        let moreZone = makeMoreZone()
+        moreZone.neighbors = [.up: [2, 1, 0], .right: [4, 3]]
+        setZones([harnessZone, particleZone, modeZone, listZone, effortZone, moreZone], primary: 3, search: search)
         for (rows, index) in zip([harnesses, particle, list.rows], [0, 1, 3]) {
             rows.onPointer = { [weak self] in self?.pointerTookZone(index) }
         }
@@ -173,7 +176,9 @@ final class HomeChiefPickerSplit: HomeChiefPickerContentView {
         modes.frame = CGRect(x: pad, y: y, width: min(modes.fittingWidth, paneWidth - 2 * pad), height: modes.height)
         let note = modeLine.size(forWidth: paneWidth - 2 * pad)
         modeLine.frame = CGRect(x: pad, y: modes.frame.maxY + 6, width: paneWidth - 2 * pad, height: ceil(note.height))
-        modeLine.isHidden = modeLine.frame.maxY > height - 8
+        // "More Settings…" at the pane's foot, its text on the pane's leading edge.
+        more.frame = CGRect(x: pad - 6, y: height - 10 - more.height, width: more.fittingWidth, height: more.height)
+        modeLine.isHidden = modeLine.frame.maxY > more.frame.minY - 6
 
         // The trailing pane: the field, the models, and Effort along the base.
         let x = paneWidth + line, room = width - x

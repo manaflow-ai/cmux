@@ -49,6 +49,7 @@ final class HomeChiefPickerMenu: HomeChiefPickerContentView {
         addSubview(dock)
         adopt(hairlines: [searchLine], captions: [receipt])
         for view in [effort, mode, receipt] as [NSView] { dock.addSubview(view) }
+        addSubview(more)
         list.rows.onPick = { [weak self] row in
             guard let self else { return }
             pick(row)
@@ -90,8 +91,10 @@ final class HomeChiefPickerMenu: HomeChiefPickerContentView {
             self?.dockCursor?.openMenu()
             return false
         }
-        dockZone.neighbors = [.up: [0]]
-        setZones([listZone, dockZone], primary: 0, search: search)
+        dockZone.neighbors = [.up: [0], .right: [2]]
+        let moreZone = makeMoreZone()
+        moreZone.neighbors = [.up: [0], .left: [1]]
+        setZones([listZone, dockZone, moreZone], primary: 0, search: search)
         list.rows.onPointer = { [weak self] in self?.pointerTookZone(0) }
     }
 
@@ -137,7 +140,9 @@ final class HomeChiefPickerMenu: HomeChiefPickerContentView {
             x = button.frame.maxX + 2
         }
         let height = ceil(receipt.naturalSize.height)
-        receipt.frame = CGRect(x: x + 8, y: ((Self.dockHeight - height) / 2 + 0.5).rounded(), width: max(0, dock.bounds.width - x - 8 - 10), height: height)
+        // "More Settings…" at the dock's end, in the dock's own inset.
+        let moreX = placeMore(trailing: dock.frame.maxX - 4, midY: dock.frame.midY) - dock.frame.minX
+        receipt.frame = CGRect(x: x + 8, y: ((Self.dockHeight - height) / 2 + 0.5).rounded(), width: max(0, moreX - x - 8 - 8), height: height)
     }
 }
 

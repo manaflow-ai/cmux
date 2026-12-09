@@ -35,9 +35,11 @@ final class HomeChiefPickerPanel: ActiveAppKeyPanel {
     }
 }
 
-/// Opens and closes the model picker for Meet Chief's pill (``HomeChiefModelPill``): builds the layout the style
-/// names, sets it on glass in a ``HomeChiefPickerPanel`` anchored to the pill's rectangle on screen, keeps it
-/// current while it is open, and closes it.
+/// Opens and closes the Chief's model picker: builds the layout the style names, sets it on glass in a
+/// ``HomeChiefPickerPanel`` centred under its anchor's rectangle on screen, keeps it current while it is open, and
+/// closes it. There is one picker for a Chief chat, and one place it opens: under the header's name pill
+/// ("Chief >"). The pill in Chief's own messages (``HomeChiefModelPill``) opens that same panel there, so the person
+/// learns where the model is changed, and nothing in the chat moves.
 ///
 /// Motion (Lawrence 2026-12-08: smooth, never an abrupt pop). The way in: the card fades in and grows its last
 /// few points out of the pill on the panel spring (`MotionSpring.panel`, a sixth of a second, no bounce). The way
@@ -57,7 +59,7 @@ final class HomeChiefPickerController {
     private weak var anchor: NSView?
     /// The press that closed the picker by taking the keys: the same press, released on the pill, must not open it.
     private var closingPress: Int?
-    /// Whether the panel opened over or under the pill (true), or above it for lack of room.
+    /// Whether the panel opened under the pill (true), or above it for lack of room.
     private var hangs = true
 
     static let gap: CGFloat = 6
@@ -70,11 +72,13 @@ final class HomeChiefPickerController {
     /// The layout that is open, nil when closed.
     private(set) var style: HomeChiefPickerStyle?
 
-    /// Opens the picker from `anchor` (the pill), or closes it when it is open.
+    /// Opens the picker under `anchor` (the header's name pill), or closes it when it is open.
     func toggle(from anchor: NSView, style: HomeChiefPickerStyle, context: HomeChiefPickerContext, ink: HomeChiefOnboardingInk) {
         if isOpen { return close() }
-        // The press that just closed it by clicking the pill does not open it again.
-        if let closingPress, NSApp.currentEvent?.type == .leftMouseUp, NSApp.currentEvent?.eventNumber == closingPress { return }
+        // The press that just closed it (a click on either pill took the keys from the panel) does not open it
+        // again, whether the pill acts on the press or on its release.
+        if let closingPress, let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .leftMouseUp,
+           event.eventNumber == closingPress { return }
         open(from: anchor, style: style, context: context, ink: ink)
     }
 
@@ -108,7 +112,7 @@ final class HomeChiefPickerController {
         panel.setFrame(PopupStyle.standard.windowFrame(forCard: cardFrame(size: size, pill: pill, screen: parent.screen, fresh: true)), display: false)
         panel.fade.open(panel, over: parent, toward: pill)
         animateIn(panel, toward: pill)
-        let route = FocusRoute(.person, "Meet Chief: the model pill opened its picker")
+        let route = FocusRoute(.person, "Chief: the name pill opened the model picker")
         route.makeKey(panel)
         if let responder = content.initialResponder { _ = route.moveKeyboard(in: panel, to: responder) }
     }
@@ -124,7 +128,7 @@ final class HomeChiefPickerController {
         panel.onDismiss = nil
         // Keys and clicks go back to the window under it now, not when the way out ends.
         panel.ignoresMouseEvents = true
-        let route = FocusRoute(.person, "Meet Chief: the model picker closed")
+        let route = FocusRoute(.person, "Chief: the model picker closed")
         _ = route.moveKeyboard(in: panel, to: nil)
         if panel.isKeyWindow, let parent = panel.parent, parent.isVisible { route.makeKey(parent) }
         animateOut(panel, toward: pill)
@@ -202,27 +206,21 @@ final class HomeChiefPickerController {
         }
     }
 
-    /// `view`'s bounds on screen.
+    /// The anchor's rectangle on screen, as every popover of the app reads a control's (``CmuxPopoverAnchor``).
     private static func screenRect(of view: NSView) -> NSRect {
         guard let window = view.window else { return .zero }
-        return window.convertToScreen(view.convert(view.bounds, to: nil))
+        return window.convertToScreen(view.convert(CmuxPopoverAnchor.rect(in: view), to: nil))
     }
 
-    /// The card's frame on screen for a layout `size` big: over the pill where the layout asks for it
-    /// (``HomeChiefPickerContentView/coversPillAt``), else under the pill with its leading edge on the pill's, or
+    /// The card's frame on screen for a layout `size` big: under the pill and centred on it, as a popover is, or
     /// above the pill when there is no room under it; always inside the screen's visible frame. A resize keeps the
     /// edge it opened from (`fresh` false).
     private func cardFrame(size: NSSize, pill: NSRect, screen: NSScreen?, fresh: Bool) -> NSRect {
         let visible = (screen ?? NSScreen.main)?.visibleFrame
-        var frame: NSRect
-        if let point = content?.coversPillAt {
-            frame = NSRect(x: pill.minX - point.x, y: pill.maxY + point.y - size.height, width: size.width, height: size.height)
-            hangs = true
-        } else {
-            let under = NSRect(x: pill.minX, y: pill.minY - Self.gap - size.height, width: size.width, height: size.height)
-            if fresh { hangs = visible.map { under.minY >= $0.minY } ?? true }
-            frame = hangs ? under : NSRect(x: pill.minX, y: pill.maxY + Self.gap, width: size.width, height: size.height)
-        }
+        let x = (pill.midX - size.width / 2).rounded()
+        let under = NSRect(x: x, y: pill.minY - Self.gap - size.height, width: size.width, height: size.height)
+        if fresh { hangs = visible.map { under.minY >= $0.minY } ?? true }
+        var frame = hangs ? under : NSRect(x: x, y: pill.maxY + Self.gap, width: size.width, height: size.height)
         guard let visible else { return frame }
         frame.origin.x = min(max(frame.minX, visible.minX + 4), max(visible.minX + 4, visible.maxX - 4 - size.width))
         frame.origin.y = min(max(frame.minY, visible.minY + 4), max(visible.minY + 4, visible.maxY - 4 - size.height))

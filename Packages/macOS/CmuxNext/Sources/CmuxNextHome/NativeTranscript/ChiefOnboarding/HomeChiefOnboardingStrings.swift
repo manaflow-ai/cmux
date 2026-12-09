@@ -154,6 +154,9 @@ enum HomeChiefOnboardingStrings {
     static var reasoning: String { String(localized: "home.chiefOnboarding.reasoning", defaultValue: "Reasoning", bundle: .localizedModule) }
     static var permissions: String { String(localized: "home.chiefOnboarding.permissions", defaultValue: "Permissions", bundle: .localizedModule) }
     static var account: String { String(localized: "home.chiefOnboarding.account", defaultValue: "Account", bundle: .localizedModule) }
+    static var moreSettings: String {
+        String(localized: "home.chiefOnboarding.moreSettings", defaultValue: "More Settings…", bundle: .localizedModule)
+    }
     static var search: String { String(localized: "home.chiefOnboarding.search", defaultValue: "Search models", bundle: .localizedModule) }
     static func noMatch(_ query: String) -> String {
         String(format: String(localized: "home.chiefOnboarding.noMatch", defaultValue: "No model matches “%@”", bundle: .localizedModule), query)

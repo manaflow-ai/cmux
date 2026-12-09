@@ -35,4 +35,6 @@ public enum HomeChiefOnboardingAction: Sendable, Equatable {
     case recheck
     /// DEV: preview a startup state without changing the Chief's engine.
     case simulate(HomeChiefOnboardingSimulation)
+    /// "More Settings…" at the base of the model picker: Settings > Chief, where every Chief setting is.
+    case moreSettings
 }

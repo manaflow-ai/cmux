@@ -380,15 +380,40 @@ import Testing
         }
     }
 
+    /// Every layout ends in "More Settings…" (Settings > Chief): one link, no glass of its own, and its click is
+    /// the picker's `moreSettings`.
+    @Test func everyPickerLayoutEndsInMoreSettings() {
+        _ = NSApplication.shared
+        let state = Self.state(setup: Self.ready)
+        let layouts: [HomeChiefPickerContentView] = [
+            HomeChiefPickerConcentric(context: HomeChiefPickerContext(state), ink: .dark),
+            HomeChiefPickerMenu(context: HomeChiefPickerContext(state), ink: .dark),
+            HomeChiefPickerSplit(context: HomeChiefPickerContext(state), ink: .dark),
+            HomeChiefPickerLens(context: HomeChiefPickerContext(state), ink: .dark),
+        ]
+        for layout in layouts {
+            var actions: [HomeChiefOnboardingAction] = []
+            layout.onAction = { actions.append($0) }
+            layout.refresh()
+            layout.frame = NSRect(origin: .zero, size: layout.preferredSize)
+            layout.layoutSubtreeIfNeeded()
+            #expect(layout.more.title == "More Settings\u{2026}")
+            #expect(layout.more.superview != nil && !layout.more.isHidden, "\(type(of: layout))")
+            #expect(layout.bounds.contains(layout.more.convert(layout.more.bounds, to: layout)), "\(type(of: layout))")
+            layout.more.onClick()
+            #expect(actions == [.moreSettings], "\(type(of: layout))")
+        }
+    }
+
     /// The picker's keys go from group to group (the search field keeps the keyboard): Tab goes through every group
     /// and comes back to the models, where the keyboard starts; an arrow across a group goes to the one beside it.
     @Test func thePickerKeysGoThroughEveryGroup() {
         _ = NSApplication.shared
         let state = Self.state(setup: Self.ready)
         let layouts: [(HomeChiefPickerContentView, groups: Int)] = [
-            (HomeChiefPickerConcentric(context: HomeChiefPickerContext(state), ink: .dark), 4),
-            (HomeChiefPickerMenu(context: HomeChiefPickerContext(state), ink: .dark), 2),
-            (HomeChiefPickerSplit(context: HomeChiefPickerContext(state), ink: .dark), 5),
+            (HomeChiefPickerConcentric(context: HomeChiefPickerContext(state), ink: .dark), 5),
+            (HomeChiefPickerMenu(context: HomeChiefPickerContext(state), ink: .dark), 3),
+            (HomeChiefPickerSplit(context: HomeChiefPickerContext(state), ink: .dark), 6),
         ]
         for (layout, groups) in layouts {
             layout.refresh()

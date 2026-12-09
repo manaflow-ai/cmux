@@ -1,9 +1,8 @@
 import AppKit
 import CmuxNextDesign
 
-/// Layout 1, the concentric pill-morph panel. It opens over the pill: its search capsule sits exactly where the
-/// pill was, with the pill's own mark at the same place, so the pill reads as growing into the panel. Under the
-/// capsule: a 46 point rail of harness marks, each with a dot for its account; the models of the harness the rail
+/// Layout 1, the concentric pill-morph panel. Its search capsule is the model pill grown wide: the same capsule,
+/// with the running harness's mark at its leading end, concentric with the panel's corner. Under the capsule: a 46 point rail of harness marks, each with a dot for its account; the models of the harness the rail
 /// shows, searched as you type; and a rail that pairs Reasoning with Permissions. One line at the base says where
 /// the credential comes from and where the turns go. Hairlines part the regions; nothing is a card on the glass.
 ///
@@ -60,6 +59,7 @@ final class HomeChiefPickerConcentric: HomeChiefPickerContentView {
         dot.layer?.cornerRadius = 3 // radius-allow: a dot
         addSubview(dot)
         adopt(hairlines: [topLine, railLine, sideLine, midLine, baseLine], captions: [reasoning, permissions, noEffort, modeLine, receipt])
+        addSubview(more)
         rail.onPick = { [weak self] row in
             guard let self, let id = row.mark else { return }
             browsed = id
@@ -89,8 +89,10 @@ final class HomeChiefPickerConcentric: HomeChiefPickerContentView {
         let effortZone = HomeChiefPickerZone.rows(efforts)
         effortZone.neighbors = [.left: [1], .down: [3]]
         let modeZone = HomeChiefPickerZone.rows(modes)
-        modeZone.neighbors = [.left: [1], .up: [2]]
-        setZones([railZone, listZone, effortZone, modeZone], primary: 1, search: search)
+        modeZone.neighbors = [.left: [1], .up: [2], .down: [4]]
+        let moreZone = makeMoreZone()
+        moreZone.neighbors = [.up: [3, 2], .left: [1]]
+        setZones([railZone, listZone, effortZone, modeZone, moreZone], primary: 1, search: search)
         for (rows, index) in zip([rail, list.rows, efforts, modes], 0...) {
             rows.onPointer = { [weak self] in self?.pointerTookZone(index) }
         }
@@ -100,7 +102,6 @@ final class HomeChiefPickerConcentric: HomeChiefPickerContentView {
 
     override var cornerRadius: CGFloat { Self.radius }
     override var preferredSize: NSSize { Self.size }
-    override var coversPillAt: CGPoint? { CGPoint(x: Self.inset, y: Self.inset) }
     override var initialResponder: NSView? { search.field }
 
     override func refresh() {
@@ -165,6 +166,7 @@ final class HomeChiefPickerConcentric: HomeChiefPickerContentView {
         let mid = bottom + Self.base / 2
         dot.frame = CGRect(x: 14, y: (mid - 3).rounded(), width: 6, height: 6)
         let receiptHeight = ceil(receipt.naturalSize.height)
-        receipt.frame = CGRect(x: 27, y: (mid - receiptHeight / 2).rounded(), width: max(0, width - 27 - 14), height: receiptHeight)
+        let moreX = placeMore(trailing: width - 8, midY: mid)
+        receipt.frame = CGRect(x: 27, y: (mid - receiptHeight / 2).rounded(), width: max(0, moreX - 27 - 8), height: receiptHeight)
     }
 }

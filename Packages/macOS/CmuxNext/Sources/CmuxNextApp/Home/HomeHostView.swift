@@ -91,9 +91,14 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         transcript.linkScheme = services.linkScheme  // "Copy Link" names messages in this build's scheme
         transcript.setNamePillHelp(HomeEngineStrings.pillHelp)
         // The header's name: the Chief's settings over a Chief; a DM's or group's info otherwise.
-        transcript.onNamePill = { [weak self, weak services] in
+        transcript.onNamePill = { [weak self, weak services, weak service] in
             guard let self else { return }
-            if isChief || card.isShown { toggleChiefSettings(); return }
+            // Over a Chief on this Mac: its model picker, the one place its harness, model, effort and permission
+            // mode change ("More Settings…" at its base opens Settings > Chief). A Chief whose engine is not this
+            // Mac's to pick (a cloud Chief) keeps the settings card.
+            if card.isShown { toggleChiefSettings(); return }
+            if isChief, service?.isCloudConversation(id) == false, transcript.toggleChiefPicker() { return }
+            if isChief { toggleChiefSettings(); return }
             _ = services?.registry.perform("home.conversationInfo",
                                            invocation: ActionInvocation(arguments: ["conversation": .string(conversation)], origin: .user))
         }
@@ -271,7 +276,9 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             return await service.renameChief(conversation: id.rawValue, to: name)
         })
         chiefOnboardingWatch = onboarding.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, registry: services.registry,
-                                                 chief: meetChief) { [weak services] _ in
+                                                 chief: meetChief, settings: { [weak services] in
+            try? services?.settingsWindow.show(section: nil, focus: true, route: "#/settings/chief")
+        }) { [weak services] _ in
             // A harness's sign-in or install: Settings > Agents, where each harness has both.
             try? services?.settingsWindow.show(section: nil, focus: true, route: "#/settings/agents")
         }
