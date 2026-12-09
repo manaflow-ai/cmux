@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48347977812",
+  "recorded_at": "2026-12-09T16:37:13Z",
+  "reason": "cmux-tui 16b0053009e2 changes the image's cmux-tui (pinned aa7d7ef71152)",
+  "dry_run": false,
+  "cmux_tui": "16b0053009e2b4609e5eab0d46843249c42cab6f",
+  "fixes": [
+    {
+      "sha": "16b0053009e2b4609e5eab0d46843249c42cab6f",
+      "mergedAt": "2026-12-09T15:23:22Z",
+      "subject": "cmux-relay: idle close 660 s over acpmux's 9 min kept-circuit keepalive; name the relay's code on a dropped circuit (#78615)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-09T16:37:13Z",
+    "snapshot_id": "sh-b4c3c10536be4d74af3456b5a113e052",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48347977812): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7a3391e6a44833be7348bdc3d4bdbcdfaa9bdbea",
+    "image": "cloud-native-auto-16b00530-48347977812-1",
+    "revision": "ci-48347977812-1",
+    "at": "2026-12-09T16:37:13Z"
+  },
+  "rolled_back": false
+}
