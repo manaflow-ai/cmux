@@ -4,7 +4,8 @@ import Foundation
 // The bench Chief is DEBUG and Demo only: never compiled into Production.
 #if DEBUG
 /// What the bench Chief serves, from `CMUX_MOBILE_CHIEF_BENCH` (`history=20000,seed=7,pageDelayMs=0`;
-/// a bare `1` keeps the defaults). See `cmux-next-ios/verify/chief-bench.md`.
+/// a bare `1` keeps the defaults; `pressure=2` makes it stream and burst by itself). See
+/// `cmux-next-ios/verify/chief-bench.md`.
 public struct ChiefBenchConfig: Sendable, Equatable {
     public static let environmentKey = "CMUX_MOBILE_CHIEF_BENCH"
 
@@ -16,21 +17,55 @@ public struct ChiefBenchConfig: Sendable, Equatable {
     public var pageDelayMs = 0
     /// The phone's kept history is removed at launch, so the open is a first open.
     public var fresh = false
+    /// Pressure: the Chief streams and bursts by itself from launch until the app ends, for trying
+    /// the conversation by hand (`pressure=1|2|3`; verify/chief-bench.md). Replies that stream at
+    /// once, each `pressureWords` long at `pressureWordsPerSecond`, one after another.
+    public var pressureStreams = 0
+    public var pressureWords = 160
+    public var pressureWordsPerSecond = 120
+    /// Messages that arrive in one turn every `pressureBurstEveryMs`.
+    public var pressureBurst = 0
+    public var pressureBurstEveryMs = 6_000
+
+    /// The Chief drives itself: it stays this launch's Chief (``ChiefSession/holdsBenchPressure``).
+    public var hasPressure: Bool { pressureStreams > 0 || pressureBurst > 0 }
 
     public init() {}
 
     public init?(_ raw: String?) {
         guard let raw, !raw.isEmpty, raw != "0" else { return nil }
-        for pair in raw.split(separator: ",") {
+        let pairs: [(String, String)] = raw.split(separator: ",").compactMap { pair in
             let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
-            guard parts.count == 2 else { continue }
-            switch parts[0] {
-            case "history": history = max(0, Int(parts[1]) ?? history)
-            case "seed": seed = UInt64(parts[1]) ?? seed
-            case "pageDelayMs": pageDelayMs = max(0, Int(parts[1]) ?? 0)
-            case "fresh": fresh = parts[1] == "1"
+            return parts.count == 2 ? (parts[0], parts[1]) : nil
+        }
+        // The level first, so `streams=`, `words=`, `wps=`, `burst=` and `burstEveryMs=` change it
+        // wherever they stand.
+        if let level = pairs.last(where: { $0.0 == "pressure" }).flatMap({ Int($0.1) }) { usePressure(level) }
+        for (name, value) in pairs {
+            switch name {
+            case "history": history = max(0, Int(value) ?? history)
+            case "seed": seed = UInt64(value) ?? seed
+            case "pageDelayMs": pageDelayMs = max(0, Int(value) ?? 0)
+            case "fresh": fresh = value == "1"
+            case "streams": pressureStreams = min(32, max(0, Int(value) ?? pressureStreams))
+            case "words": pressureWords = max(1, Int(value) ?? pressureWords)
+            case "wps": pressureWordsPerSecond = max(1, Int(value) ?? pressureWordsPerSecond)
+            case "burst": pressureBurst = max(0, Int(value) ?? pressureBurst)
+            case "burstEveryMs": pressureBurstEveryMs = max(50, Int(value) ?? pressureBurstEveryMs)
             default: break
             }
+        }
+    }
+
+    /// 1: one reply at reading speed and a few messages now and then. 2: the bench's bulk case,
+    /// four replies at once and 40 messages every 5 s. 3: its worst case, twelve replies at once
+    /// and 500 messages every 6 s.
+    private mutating func usePressure(_ level: Int) {
+        switch level {
+        case ...0: break
+        case 1: (pressureStreams, pressureWords, pressureWordsPerSecond, pressureBurst, pressureBurstEveryMs) = (1, 120, 60, 3, 8_000)
+        case 2: (pressureStreams, pressureWords, pressureWordsPerSecond, pressureBurst, pressureBurstEveryMs) = (4, 200, 200, 40, 5_000)
+        default: (pressureStreams, pressureWords, pressureWordsPerSecond, pressureBurst, pressureBurstEveryMs) = (12, 300, 400, 500, 6_000)
         }
     }
 
@@ -56,8 +91,35 @@ public final class ChiefBenchBackend: ConversationBackend, ChiefLiveSource, @unc
 
     public func events() -> AsyncStream<ConversationBackendEvent> {
         let (stream, continuation) = AsyncStream<ConversationBackendEvent>.makeStream(bufferingPolicy: .unbounded)
-        Task { await engine.connect(continuation) }
+        Task {
+            let connection = await engine.connect(continuation)
+            if config.hasPressure { press(connection) }
+        }
         return stream
+    }
+
+    /// Pressure (``ChiefBenchConfig/hasPressure``): replies stream one after another in each slot
+    /// and bursts arrive on a timer, until this connection closes or another replaces it.
+    private func press(_ connection: Int) {
+        let config = config
+        for slot in 0..<config.pressureStreams {
+            Task { [engine] in
+                // After the screen's first page, each slot a little out of step with the others.
+                try? await Task.sleep(for: .milliseconds(1_500 + slot * 170))
+                while await engine.isOpen(connection) {
+                    await engine.stream(run: slot, words: config.pressureWords, wordsPerSecond: config.pressureWordsPerSecond)
+                    try? await Task.sleep(for: .milliseconds(400))
+                }
+            }
+        }
+        guard config.pressureBurst > 0 else { return }
+        Task { [engine] in
+            while true {
+                try? await Task.sleep(for: .milliseconds(config.pressureBurstEveryMs))
+                guard await engine.isOpen(connection) else { return }
+                await engine.burst(config.pressureBurst)
+            }
+        }
     }
 
     public func history(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage {
@@ -143,13 +205,22 @@ public final class ChiefBenchBackend: ConversationBackend, ChiefLiveSource, @unc
             self.liveFeed = liveFeed
         }
 
-        func connect(_ continuation: AsyncStream<ConversationBackendEvent>.Continuation) {
+        /// Each connection's number: a pressure loop ends when its connection is no longer the one.
+        private var connection = 0
+
+        func isOpen(_ connection: Int) -> Bool { continuation != nil && connection == self.connection }
+
+        @discardableResult
+        func connect(_ continuation: AsyncStream<ConversationBackendEvent>.Continuation) -> Int {
+            connection += 1
             self.continuation = continuation
             continuation.yield(.connected(info: script.identity.info(id: conversationID), meID: script.identity.meID, lagged: false))
             continuation.yield(.readState(ConversationReadState(lastReadSeq: head, unreadCount: 0, headSeq: head)))
+            return connection
         }
 
         func close() {
+            connection += 1
             continuation?.finish()
             continuation = nil
         }

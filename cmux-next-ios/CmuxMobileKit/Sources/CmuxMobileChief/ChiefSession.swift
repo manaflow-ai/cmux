@@ -202,6 +202,17 @@ public final class ChiefSession {
     @ObservationIgnored private var foregroundObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var backgroundObserver: (any NSObjectProtocol)?
 
+    /// The bench Chief drives itself in this launch (`CMUX_MOBILE_CHIEF_BENCH=...,pressure=2`):
+    /// it stays this session's Chief and the Chief tab's conversation, on a signed-in phone too.
+    /// DEBUG only; never true in a Production build.
+    public var holdsBenchPressure: Bool {
+        #if DEBUG
+        (backend as? ChiefBenchBackend)?.config.hasPressure == true
+        #else
+        false
+        #endif
+    }
+
     /// The kept transcript's key: the Chief this session shows. DEBUG's mock Chief (no Mac,
     /// no Cloud) keeps its own, so simulator runs show the same behavior.
     private var transcriptKey: String? {
@@ -234,6 +245,9 @@ public final class ChiefSession {
     /// Swaps the backend (offline to `ChiefDaemonBackend` once a Mac link is
     /// up, or to ``ChiefCloudBackend`` with the Cloud Chief's `identity`).
     public func use(_ backend: any ConversationBackend, identity: ChiefIdentity? = nil) {
+        // A bench Chief under pressure is this launch's Chief: a Mac link coming up or going
+        // away does not replace it (verify/chief-bench.md, "By hand on a phone").
+        guard !holdsBenchPressure else { return }
         // The old store's attempts in flight go with its link: the outbox holds them as waiting.
         outbox?.linkChanged(up: false)
         // Sends the old store never confirmed (still sending, waiting for the link, or Not
@@ -1009,6 +1023,8 @@ public final class ChiefSession {
         }
         guard newest > seen else { return }
         alertedSeq = newest
+        // The bench under pressure is not news: a burst would post an alert for each message.
+        guard !holdsBenchPressure else { return }
         for message in store.newestLoaded where (message.seq ?? 0) > seen && message.senderID == identity.chiefID {
             onAlert?(message)
             ChiefAlerts.shared.notify(message, title: store.info?.title ?? identity.title, conversationID: id, macID: macID,
