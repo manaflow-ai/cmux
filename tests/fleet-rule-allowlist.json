@@ -1,5 +1,7 @@
 {
   "keychain": {
+    "cmux-tui/crates/acpmux/sandbox/remote-chain.sb": {"count": 1, "reason": "safe: a sandbox profile comment that names SecItemCopyMatching (the securityd lookup Claude Code's own keychain read waits on); it reads no keychain item"},
+    "cmux-tui/crates/acpmux/tests/remote_sandbox_mach_lookup.rs": {"count": 2, "reason": "safe: the remote sandbox test's own probe declares and calls SecItemCopyMatching with an empty query to prove the securityd Mach lookup is denied without a hang; it names no service and reads no fleet sudo item"},
     "scripts/cmux-next/check-keychain-no-prompt.py": {"count": 1, "reason": "safe: the keychain no-prompt ratchet names SecItemCopyMatching as a pattern to find; it reads no keychain item"},
     "scripts/cmux-next/tests/test_check_keychain_no_prompt.py": {"count": 3, "reason": "safe: test fixture strings naming SecItemCopyMatching for the keychain no-prompt ratchet; it reads no keychain item"},
     "cmux-tui/crates/cmux-tui/src/cli/vault.rs": {"count": 1, "reason": "safe: reads its own named item (not the fleet sudo item): this device's vault key (service from cloud_secret::service())"},
