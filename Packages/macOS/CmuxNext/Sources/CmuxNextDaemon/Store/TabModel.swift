@@ -187,7 +187,7 @@ public final class TabModel: Identifiable {
     /// The store whose index currently lists this model. Store ownership is maintained by
     /// ``StoreIndex`` and is intentionally ignored by Observation: routing a tab must not
     /// hash its ``SurfaceID`` or subscribe a title observer to every store's revision.
-    @ObservationIgnored var storeOwnerID: ObjectIdentifier?
+    @ObservationIgnored public internal(set) var storeOwnerID: ObjectIdentifier?
     @ObservationIgnored private var observedCwd: String?
     public var displayTitle: String {
         if let name, !name.isEmpty { return name }
