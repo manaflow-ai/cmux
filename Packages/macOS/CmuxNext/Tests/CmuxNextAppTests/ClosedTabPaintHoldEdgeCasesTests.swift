@@ -63,93 +63,114 @@ struct ClosedTabPaintHoldEdgeCasesTests {
     // MARK: 1. Cmd+W on live Chromium browser tab -> unpainted replacement (paint + timeout paths)
 
     @Test func closingLiveChromiumBrowserOntoUnpaintedTabStaysVisibleUntilPaintAndTimeout() async throws {
-        let shown = try PaneCloseControllerTests.Shown(tree: Self.singleTabTree())
-        defer { shown.end() }
+        func makeFixture(
+            host: String,
+            configureClocks: (@MainActor (PaneController, AppServices) -> Void)? = nil
+        ) async throws -> (
+            shown: PaneCloseControllerTests.Shown,
+            pane: PaneController,
+            chrome: BrowserChromeView,
+            browser: (key: String, page: MockBrowserTab),
+            unpainted: (key: String, web: PageWebView)
+        ) {
+            let shown = try PaneCloseControllerTests.Shown(tree: Self.singleTabTree())
+            var webToClose: PageWebView?
+            var committed = false
+            defer {
+                if !committed {
+                    webToClose?.close()
+                    shown.end()
+                }
+            }
+            let pane = try shown.controller(1)
+            pane.setPresence(.visible)
+            configureClocks?(pane, shown.services)
+            let provider = UnpaintedPageProvider()
+            shown.services.pages.register(provider)
 
-        let pane = try shown.controller(1)
-        pane.setPresence(.visible)
-        let provider = UnpaintedPageProvider()
-        shown.services.pages.register(provider)
-
-        var pages: [PageWebView] = []
-        defer { pages.forEach { $0.close() } }
-
-        func addUnpaintedPage() throws -> (key: String, web: PageWebView) {
             let web = try #require(PageWebView(descriptor: .files, routes: []))
-            pages.append(web)
+            webToClose = web
             provider.nextWeb = web
-            let key = shown.services.pages.open(provider.page, in: pane.paneKey, of: shown.services.daemon.store)
-            _ = try #require(shown.services.pages.view(for: key))
+            let unpaintedKey = shown.services.pages.open(provider.page, in: pane.paneKey, of: shown.services.daemon.store)
+            _ = try #require(shown.services.pages.view(for: unpaintedKey))
             provider.nextWeb = nil
-            pane.syncStripFromStore()
-            return (key, web)
-        }
 
-        func addLiveBrowser(_ host: String) -> (key: String, page: MockBrowserTab) {
             let local = LocalBrowserTab.make(url: URL(string: "https://\(host).example/"))
             let page = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: local.url))
             shown.services.cache.install(page, for: local.id)
             shown.state.localBrowserTabs[pane.paneKey].append(local)
             pane.syncStripFromStore()
-            return (local.id, page)
+
+            pane.applySelection(StripTabID(local.id))
+            pane.showSelected()
+            await Self.drainMain()
+            let chrome = try #require(pane.view.browserChrome.chrome)
+            try #require(pane.currentTabKey == local.id && !page.isContentHidden)
+            committed = true
+            return (
+                shown: shown,
+                pane: pane,
+                chrome: chrome,
+                browser: (key: local.id, page: page),
+                unpainted: (key: unpaintedKey, web: web)
+            )
         }
 
         // Part A: Closing a live Chromium browser tab onto an unpainted tab stays visible through OwedPageHides until paint.
-        let unpaintedA = try addUnpaintedPage()
-        let browserA = addLiveBrowser("closing-paint")
-        pane.applySelection(StripTabID(browserA.key))
-        pane.showSelected()
-        await Self.drainMain()
-        let chrome = try #require(pane.view.browserChrome.chrome)
-        try #require(pane.currentTabKey == browserA.key && !browserA.page.isContentHidden)
+        do {
+            let fixture = try await makeFixture(host: "closing-paint")
+            defer {
+                fixture.unpainted.web.close()
+                fixture.shown.end()
+            }
 
-        _ = pane.prepareClose([StripTabID(browserA.key)])
-        if pane.stripModel.selectedID?.rawValue != unpaintedA.key {
-            pane.applySelection(StripTabID(unpaintedA.key))
+            _ = fixture.pane.prepareClose([StripTabID(fixture.browser.key)])
+            try #require(fixture.pane.stripModel.selectedID?.rawValue == fixture.unpainted.key)
+            fixture.pane.showSelected()
+
+            #expect(fixture.pane.view.paintHold.kept === fixture.chrome, "live Chromium browser tab was not held in paintHold on Cmd+W")
+            #expect(!fixture.browser.page.isContentHidden, "live Chromium browser tab hid before unpainted replacement painted")
+            #expect(fixture.shown.services.cache.owedHides.owes(fixture.browser.key), "closing browser hide must be managed by OwedPageHides")
+            #expect(fixture.shown.services.cache.browsers[fixture.browser.key] != nil, "closing browser released before paintHold ended")
+
+            fixture.unpainted.web.notePainted()
+            await Self.drainMain()
+            #expect(fixture.pane.view.paintHold.kept == nil)
+            #expect(fixture.browser.page.isContentHidden, "closing browser tab stayed visible after replacement painted")
+            #expect(!fixture.shown.services.cache.owedHides.owes(fixture.browser.key))
+            #expect(fixture.shown.services.cache.browsers[fixture.browser.key] == nil)
         }
-        pane.showSelected()
 
-        #expect(pane.view.paintHold.kept === chrome, "live Chromium browser tab was not held in paintHold on Cmd+W")
-        #expect(!browserA.page.isContentHidden, "live Chromium browser tab hid before unpainted replacement painted")
-        #expect(shown.services.cache.owedHides.owes(browserA.key), "closing browser hide must be managed by OwedPageHides")
-        #expect(shown.services.cache.browsers[browserA.key] != nil, "closing browser released before paintHold ended")
+        // Part B: Timeout path in a fresh pane so the close successor is the unpainted tab (not a previously painted tab).
+        do {
+            let paintClock = ManualClock()
+            let owedClock = ManualClock()
+            let fixture = try await makeFixture(host: "closing-timeout") { pane, services in
+                pane.view.paintHold.clock = paintClock
+                services.cache.owedHides.clock = owedClock
+            }
+            defer {
+                fixture.unpainted.web.close()
+                fixture.shown.end()
+            }
 
-        unpaintedA.web.notePainted()
-        await Self.drainMain()
-        #expect(pane.view.paintHold.kept == nil)
-        #expect(browserA.page.isContentHidden, "closing browser tab stayed visible after replacement painted")
-        #expect(!shown.services.cache.owedHides.owes(browserA.key))
-        #expect(shown.services.cache.browsers[browserA.key] == nil)
+            _ = fixture.pane.prepareClose([StripTabID(fixture.browser.key)])
+            try #require(fixture.pane.stripModel.selectedID?.rawValue == fixture.unpainted.key)
+            fixture.pane.showSelected()
 
-        // Part B: Timeout path (incoming never paints -> PanePaintHold.limit hides and releases cleanly).
-        let paintClock = ManualClock()
-        let owedClock = ManualClock()
-        pane.view.paintHold.clock = paintClock
-        shown.services.cache.owedHides.clock = owedClock
-        let unpaintedB = try addUnpaintedPage()
-        let browserB = addLiveBrowser("closing-timeout")
-        pane.applySelection(StripTabID(browserB.key))
-        pane.showSelected()
-        await Self.drainMain()
-        try #require(!browserB.page.isContentHidden)
+            #expect(fixture.pane.view.paintHold.kept === fixture.chrome)
+            #expect(!fixture.browser.page.isContentHidden)
+            #expect(fixture.shown.services.cache.owedHides.owes(fixture.browser.key))
+            #expect(fixture.shown.services.cache.browsers[fixture.browser.key] != nil)
 
-        _ = pane.prepareClose([StripTabID(browserB.key)])
-        if pane.stripModel.selectedID?.rawValue != unpaintedB.key {
-            pane.applySelection(StripTabID(unpaintedB.key))
+            try await paintClock.waitForSleeper()
+            paintClock.advance(by: PanePaintHold.limit)
+            await Self.drainMain()
+            #expect(fixture.pane.view.paintHold.kept == nil)
+            #expect(fixture.browser.page.isContentHidden, "closing browser tab stayed visible past PanePaintHold.limit")
+            #expect(!fixture.shown.services.cache.owedHides.owes(fixture.browser.key))
+            #expect(fixture.shown.services.cache.browsers[fixture.browser.key] == nil)
         }
-        pane.showSelected()
-
-        #expect(pane.view.paintHold.kept === chrome)
-        #expect(!browserB.page.isContentHidden)
-        #expect(shown.services.cache.owedHides.owes(browserB.key))
-
-        try await paintClock.waitForSleeper()
-        paintClock.advance(by: PanePaintHold.limit)
-        await Self.drainMain()
-        #expect(pane.view.paintHold.kept == nil)
-        #expect(browserB.page.isContentHidden, "closing browser tab stayed visible past PanePaintHold.limit")
-        #expect(!shown.services.cache.owedHides.owes(browserB.key))
-        #expect(shown.services.cache.browsers[browserB.key] == nil)
     }
 
     // MARK: 2. Closing / switching live Chromium browser tab -> cold pendingBrowser
