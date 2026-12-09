@@ -177,6 +177,9 @@ const liveLine = () => row("live", "thinking", { text: "Thinking", below: true }
 /// The view is still past the wait after which held blank room goes.
 // fixed-wait: the quiet window itself (HELD_ROOM_QUIET_MS) is the input under test.
 const quiet = () => act(async () => new Promise((resolve) => setTimeout(resolve, HELD_ROOM_QUIET_MS + 150)));
+/// The growth event starts the rows' lead in its task, then takes the room in the next task so the
+/// observer frame does not render the transcript. Tests that inspect the placed room cross that task.
+const growthRoomTaken = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 const REST = restRoom();
 /// How far `gap` is from `want`. A list writes its offset in whole px, so a gap named from the rest gap
 /// is under a px off it (the rows' heights do not sum to a whole px).
@@ -1002,6 +1005,7 @@ for (const list of ["shipped", "anchored"] as const) {
         const before = chat.tops();
         // The edit: the field's motion starts from the height it showed (40 px), and says where it lands.
         await act(async () => fieldGrows(chat.stack.field, 62));
+        await growthRoomTaken();
         const placed = chat.tops();
         // The rows are placed over the stack as it is once the field lands, and start where they were drawn.
         expect(new Set(moved(before, placed).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
@@ -1047,6 +1051,7 @@ for (const list of ["shipped", "anchored"] as const) {
           chat.stack.draw(88);
           fieldGrows(field, 62);
         });
+        await growthRoomTaken();
         // Taken at the text's height, the rows led the field by the line for a frame.
         expect(early).toEqual([]);
         expect(new Set(moved(before, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
