@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { wholeSessionList } from "../apps/cmux-bridge/src/acpmux.ts";
 
-// A move found its chat only on the session list's first page (cloud-move-journey-production run
-// 48344306825: "no chat ... on this computer"); every page is read now.
+// A move found its chat only on the session list's first page ("no chat ... on this computer");
+// every page is read now.
 test("every page of the session list is read", async () => {
   const asked: unknown[] = [];
   const pages: Record<string, { sessions: { sessionId: string }[]; nextCursor?: string }> = {

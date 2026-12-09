@@ -100,7 +100,7 @@ export type Summary = {
 /** Every row of `_acpmux/sessions`: a list too large for one acpmux message comes in pages, each with the
  * `nextCursor` of the rest, read from that cursor (optchat-chief acpmux.rs `whole_list`, acpmux
  * `Client::whole_list`). Only the first page was read, so a chat past it was "no chat ... on this
- * computer" to a move (cloud-move-journey-production run 48344306825). A cursor that comes again is
+ * computer" to a move. A cursor that comes again is
  * refused, never read in a loop. */
 export async function wholeSessionList(ask: (params: Record<string, unknown>) => Promise<{ sessions?: Summary[]; nextCursor?: unknown }>): Promise<Summary[]> {
   let reply = await ask({});
