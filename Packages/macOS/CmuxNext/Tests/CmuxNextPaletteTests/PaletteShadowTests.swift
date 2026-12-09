@@ -35,6 +35,20 @@ import Testing
         #expect(content.actionsMenuView.layer?.animation(forKey: "sublayerTransform") == nil)
     }
 
+    @Test func theActionsMenuClosesWithFadeOnlyAndNoScale() throws {
+        _ = NSApplication.shared
+        let content = PaletteContentView(model: PaletteModel())
+        content.animateActionsMenu(appearing: true)
+        let layer = try #require(content.actionsMenuView.layer)
+        Motion.overlays.transaction(nil) {
+            layer.sublayerTransform = CATransform3DMakeScale(0.95, 0.95, 1)
+        }
+        content.animateActionsMenu(appearing: false)
+
+        #expect(layer.animation(forKey: "sublayerTransform") == nil)
+        #expect(CATransform3DIsIdentity(layer.sublayerTransform))
+    }
+
     private static func shadows(in view: NSView) -> [NSShadow] {
         (view.shadow.map { [$0] } ?? []) + view.subviews.flatMap(shadows(in:))
     }

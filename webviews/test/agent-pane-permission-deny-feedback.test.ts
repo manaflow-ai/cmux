@@ -243,14 +243,14 @@ await requireBrowserLane("agent-pane-permission-deny-feedback.test.ts", async ()
     const page = await open(CODEX);
     refuseDeny = true;
     try {
-      await page.getByRole("button", { name: "Allow once" }).click();
+      await page.getByRole("button", { name: "Allow", exact: true }).click();
       // The pane's own wiring (App answerPermission) hands the refusal to the card.
       await page.locator(".acpmux-permission-refused").waitFor({ timeout: 10_000 });
       expect(answers()).toEqual(["respond approved"]);
     } finally {
       refuseDeny = false;
     }
-    await page.getByRole("button", { name: "Allow once" }).click();
+    await page.getByRole("button", { name: "Allow", exact: true }).click();
     await heard(2);
     expect(answers()).toEqual(["respond approved", "respond approved"]);
     await page.close();
@@ -271,12 +271,12 @@ await requireBrowserLane("agent-pane-permission-deny-feedback.test.ts", async ()
     await page.getByRole("button", { name: "Deny" }).click();
     await page.getByRole("textbox", { name: "What should it do instead?" }).fill("Never mind");
     await page.getByRole("button", { name: "Cancel" }).click();
-    await page.getByRole("button", { name: "Allow once" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: "Allow", exact: true }).waitFor({ timeout: 5_000 });
     expect(await page.getByRole("textbox", { name: "What should it do instead?" }).count()).toBe(0);
     // The keyboard goes back to Deny, which opened the field.
     expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Deny");
     // Cancel sent nothing: the next answer the card gives is the first acpmux hears.
-    await page.getByRole("button", { name: "Allow once" }).click();
+    await page.getByRole("button", { name: "Allow", exact: true }).click();
     await heard(1);
     expect(answers()).toEqual(["respond approved"]);
     await page.close();

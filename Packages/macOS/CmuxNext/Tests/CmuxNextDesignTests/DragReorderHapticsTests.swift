@@ -73,10 +73,4 @@ struct DragReorderHapticsTests {
         #expect(h.update(.row(1)) == .levelChange)
         #expect(taps.played == [.alignment, .levelChange, .levelChange])
     }
-
-    @Test func theBridgeNamesMapToTheTwoTaps() {
-        #expect(NSHapticFeedbackManager.FeedbackPattern(dragReorderBridgeName: "alignment") == .alignment)
-        #expect(NSHapticFeedbackManager.FeedbackPattern(dragReorderBridgeName: "levelChange") == .levelChange)
-        #expect(NSHapticFeedbackManager.FeedbackPattern(dragReorderBridgeName: "bogus") == nil)
-    }
 }

@@ -9,6 +9,7 @@ breaks and like things not publishing in time". This proves:
   - the router starts the shim compile for a CEFShim-only change, the shim header, build-cef-shim.sh and the step;
   - it does not start it for an unrelated Swift change;
   - pr-router.yml calls the workflow, whose fleet job runs the step with bounded waits and fails on a red exit;
+  - a base push touching the same inputs compiles the pushed commit;
   - the step propagates build-cef-shim.sh's compile failure, and answers 69 (not judged) with no engine.
 """
 from __future__ import annotations
@@ -75,6 +76,15 @@ class RouteTest(unittest.TestCase):
     def test_router_calls_the_workflow(self) -> None:
         jobs = pr_router.caller_jobs((ROOT / ".github/workflows/pr-router.yml").read_text())
         self.assertEqual(jobs.get(CALLEE), "cmux-next-cef-shim-compile")
+
+    def test_base_push_compiles_the_pushed_commit(self) -> None:
+        workflow = pr_router.filters.load_yaml(WORKFLOW)
+        push = pr_router.filters.triggers(workflow)["push"]
+        self.assertEqual(push["branches"], ["feat-cmux-next"])
+        self.assertCountEqual(push["paths"], CONFIG["paths"])
+        job = workflow["jobs"]["shim-compile-fleet"]
+        self.assertIn("github.event_name == 'push'", job["if"])
+        self.assertIn("github.event_name == 'push' && github.sha", job["env"]["SHA"])
 
     def test_workflow_runs_the_step_bounded_and_fails_red(self) -> None:
         text = WORKFLOW.read_text()
