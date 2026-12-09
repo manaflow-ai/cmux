@@ -1,0 +1,318 @@
+import UIKit
+import XCTest
+
+/// The composer field lights under a finger, as interactive Liquid Glass does: the terminal's field,
+/// Chief's and New Message's.
+///
+/// The terminal composer's field is interactive glass (`.regular.interactive()`), and on iOS 26 over a
+/// dark backing, where it draws the one-line glass's look itself, a drawn light under the finger
+/// (`ComposerTouchLight`, +17 at the touch as it lands, +11 held, gone 0.3 s after the lift) and a
+/// 1.6 pt grow. Chief's and New Message's field (one `ConversationComposerView`) was glass that took no
+/// touch (`interactive: false`), and the surface it draws on iOS 26 over dark had no light either:
+/// under a finger it stayed as it was.
+///
+/// Each case focuses the field, then holds a finger on it for `hold` seconds while the test takes
+/// screenshots (the hold is played through XCTest's runner session without waiting for it, see
+/// `FieldHold`; XCUITest takes no screenshot while its own press runs), and once more after the lift.
+/// It reads the field at the finger and the field's left edge in each frame against the frame before
+/// the touch: the field must light (or grow) under the finger and be back as it was after the lift.
+/// Every frame and its numbers are attachments (`touch-SURFACE-LOOK-PHASE-MS`), for the PR's crops.
+final class ComposerTouchLightUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = true
+    }
+
+    /// How long the finger stays down.
+    static let hold: Double = 1.0
+    /// How much the field at the finger must brighten while held (luma, 0-255): the drawn light adds
+    /// 11 there over a dark field (`ComposerFieldLook.touchHeld` of +17).
+    static let minLift: Double = 4
+    /// Or how far its edge must move out (pt): the interactive glass grows about 1.6 pt a side.
+    static let minGrow: Double = 1
+    /// After the lift the field is as it was, within this (luma).
+    static let restDrift: Double = 2
+
+    // MARK: The terminal composer, the reference
+
+    @MainActor func testTerminalFieldLightsDark() throws { try terminal(look: "dark", appearance: .dark) }
+    @MainActor func testTerminalFieldLightsLight() throws { try terminal(look: "light", appearance: .light) }
+    /// A colored dark Mac theme: the drawn look tinted by it (Catppuccin Frappé's slate).
+    @MainActor func testTerminalFieldLightsDarkTheme() throws {
+        try terminal(look: "catppuccin-frappe", appearance: .dark,
+                     extra: ["-cmux-mobile-mock-mac-terminals", "pane", "-cmux-mobile-mock-mac-pane", "36x14",
+                             "-cmux-mobile-mock-mac-theme", "#303446"])
+    }
+    /// A light Mac theme (Solarized Light's cream): the field keeps the system's glass.
+    @MainActor func testTerminalFieldLightsLightTheme() throws {
+        try terminal(look: "light-theme", appearance: .dark,
+                     extra: ["-cmux-mobile-mock-mac-terminals", "pane", "-cmux-mobile-mock-mac-pane", "36x14",
+                             "-cmux-mobile-mock-mac-theme", "light"])
+    }
+
+    // MARK: Chief and New Message
+
+    @MainActor func testChiefFieldLightsDark() throws { try conversation(surface: "chief", look: "dark", appearance: .dark) }
+    @MainActor func testChiefFieldLightsLight() throws { try conversation(surface: "chief", look: "light", appearance: .light) }
+    @MainActor func testNewMessageFieldLightsDark() throws { try conversation(surface: "new-message", look: "dark", appearance: .dark) }
+    @MainActor func testNewMessageFieldLightsLight() throws { try conversation(surface: "new-message", look: "light", appearance: .light) }
+
+    @MainActor
+    private func terminal(look: String, appearance: XCUIDevice.Appearance, extra: [String] = []) throws {
+        XCUIDevice.shared.appearance = appearance
+        defer { XCUIDevice.shared.appearance = .dark }
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"] + extra
+        app.launch()
+        defer { app.terminate() }
+        let field = app.textViews["terminal.composer.field"]
+        let send = app.buttons["terminal.composer.send"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 30), "terminal \(look): the composer field\n\(app.debugDescription)")
+        Thread.sleep(forTimeInterval: 2)
+        // A draft kept from an earlier launch goes with a send.
+        if let value = field.value as? String, !value.isEmpty, field.frame.height > 45 {
+            send.tap()
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "terminal \(look): the keyboard comes up")
+        Thread.sleep(forTimeInterval: 1.5)
+        // The field: from 14 pt left of the text view to 6 pt right of the send circle
+        // (`TerminalComposer.fieldContainer`), the text view's height.
+        let frame = field.frame, circle = send.frame
+        let glass = CGRect(x: frame.minX - 14, y: frame.minY, width: circle.maxX + 6 - (frame.minX - 14), height: frame.height)
+        try press(app, surface: "terminal", look: look, glass: glass)
+    }
+
+    @MainActor
+    private func conversation(surface: String, look: String, appearance: XCUIDevice.Appearance) throws {
+        XCUIDevice.shared.appearance = appearance
+        defer { XCUIDevice.shared.appearance = .dark }
+        let newMessage = surface == "new-message"
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES",
+                                "-cmuxMobile.settings.appearance", appearance == .light ? "light" : "dark",
+                                "-cmux-mobile-demo", newMessage ? "new-message-many" : "chief-open"]
+        app.launch()
+        defer { app.terminate() }
+        let field: XCUIElement
+        if newMessage {
+            app.passFirstRunSetup(appearTimeout: 6)
+            XCTAssertTrue(app.openNewMessageFromChief(), "\(surface) \(look): New Message from the Chief tab's menu\n\(app.debugDescription)")
+            field = app.inNewMessage(.textView, "conversation.composer.text")
+        } else {
+            field = app.textViews["conversation.composer.text"]
+        }
+        XCTAssertTrue(field.waitForExistence(timeout: 30), "\(surface) \(look): the message box\n\(app.debugDescription)")
+        Thread.sleep(forTimeInterval: 2)
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "\(surface) \(look): the keyboard comes up")
+        if let value = field.value as? String, !value.isEmpty, field.frame.height > 45 {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
+        }
+        Thread.sleep(forTimeInterval: 1.5)
+        // The field starts 16 pt left of the text view (`ConversationComposerView`'s `fieldTextInset`);
+        // the send button sits in its last 46 pt once there is a draft.
+        let frame = field.frame
+        let glass = CGRect(x: frame.minX - 16, y: frame.minY, width: frame.width + 32, height: frame.height)
+        try press(app, surface: surface, look: look, glass: glass)
+    }
+
+    // MARK: The press
+
+    /// One frame's reading: the field at the finger, its left edge, and the whole field against the
+    /// frame before the touch.
+    private struct Frame: Codable {
+        var phase: String
+        /// Seconds since the hold was sent.
+        var t: Double
+        /// Luma (0-255) of the field at the finger, a 3 pt square.
+        var atFinger: Double
+        /// Where the field's left edge reads brightest, in pt from its resting edge (negative: out).
+        var edge: Double
+        /// The mean luma change over the field, against the frame before the touch.
+        var fieldDiff: Double
+    }
+
+    @MainActor
+    private func press(_ app: XCUIApplication, surface: String, look: String, glass: CGRect) throws {
+        let window = app.windows.firstMatch.frame
+        // Right of the placeholder and the caret, left of the send button.
+        let finger = CGPoint(x: glass.minX + glass.width * 0.62, y: glass.midY)
+        let name = "touch-\(surface)-\(look)"
+        guard let rest = shoot(name, "0-rest", t: 0, window: window, glass: glass, finger: finger, reference: nil) else {
+            XCTFail("\(name): no frame before the touch"); return
+        }
+        var frames: [Frame] = [rest.frame]
+        let sent = Date()
+        guard let hold = FieldHold.start(at: finger, lead: 0.3, hold: Self.hold) else {
+            throw XCTSkip("this XCTest has no runner session to play a touch without waiting for it")
+        }
+        // While the finger is down: as many frames as fit, each named by its time.
+        while !hold.isDone, Date().timeIntervalSince(sent) < 8 {
+            let t = Date().timeIntervalSince(sent)
+            if let shot = shoot(name, String(format: "1-held-%04.0f", t * 1000), t: t, window: window, glass: glass,
+                                finger: finger, reference: rest.pixels) {
+                frames.append(shot.frame)
+            }
+        }
+        XCTAssertTrue(hold.isDone, "\(name): the hold never ended")
+        let lifted = Date().timeIntervalSince(sent)
+        Thread.sleep(forTimeInterval: 0.1)
+        if let shot = shoot(name, "2-lifting", t: Date().timeIntervalSince(sent), window: window, glass: glass,
+                            finger: finger, reference: rest.pixels) {
+            frames.append(shot.frame)
+        }
+        Thread.sleep(forTimeInterval: 0.9)
+        let after = shoot(name, "3-after", t: Date().timeIntervalSince(sent), window: window, glass: glass,
+                          finger: finger, reference: rest.pixels)
+        if let after { frames.append(after.frame) }
+
+        // While held: the frames from 0.45 s after the hold was sent (the finger lands 0.3 s in) to the lift.
+        let held = frames.filter { $0.phase.hasPrefix("1-held") && $0.t >= 0.45 && $0.t <= lifted - 0.05 }
+        let lift = held.map { $0.atFinger - rest.frame.atFinger }.max() ?? 0
+        let grow = held.map { -$0.edge }.max() ?? 0
+        let summary = String(format: "%@ rest=%.1f lift=%.1f grow=%.2f held-frames=%d after=%.1f lifted=%.2f",
+                             name, rest.frame.atFinger, lift, grow, held.count, after?.frame.atFinger ?? -1, lifted)
+        print("CMUX_TOUCH_LIGHT \(summary)")
+        let note = XCTAttachment(string: summary + "\n" + frames.map {
+            String(format: "%@ t=%.3f atFinger=%.1f edge=%.2f fieldDiff=%.2f", $0.phase, $0.t, $0.atFinger, $0.edge, $0.fieldDiff)
+        }.joined(separator: "\n"))
+        note.name = "\(name)-numbers"
+        note.lifetime = .keepAlways
+        add(note)
+        if let json = try? JSONEncoder().encode(frames) {
+            let data = XCTAttachment(data: json, uniformTypeIdentifier: "public.json")
+            data.name = "\(name)-frames.json"
+            data.lifetime = .keepAlways
+            add(data)
+        }
+        XCTAssertFalse(held.isEmpty, "\(name): no frame while the finger was down (\(summary))")
+        XCTAssertTrue(lift >= Self.minLift || grow >= Self.minGrow,
+                      "\(name): the field does not light under the finger: +\(Int(lift)) at the finger, edge out \(String(format: "%.2f", grow)) pt (\(summary))")
+        if let after {
+            XCTAssertLessThanOrEqual(abs(after.frame.atFinger - rest.frame.atFinger), Self.restDrift,
+                                     "\(name): the light stays after the lift (\(summary))")
+        }
+    }
+
+    /// A frame of the screen now, attached as `NAME-PHASE`, and its reading.
+    @MainActor
+    private func shoot(_ name: String, _ phase: String, t: Double, window: CGRect, glass: CGRect, finger: CGPoint,
+                       reference: TouchPixels?) -> (frame: Frame, pixels: TouchPixels)? {
+        let screen = XCUIScreen.main.screenshot()
+        let shot = XCTAttachment(screenshot: screen)
+        shot.name = "\(name)-\(phase)"
+        shot.lifetime = .keepAlways
+        add(shot)
+        guard let pixels = TouchPixels(screen.image), window.width > 0 else { return nil }
+        let scale = Double(pixels.width) / window.width
+        func luma(_ x: CGFloat, _ y: CGFloat) -> Double { pixels.luma(Int(Double(x) * scale), Int(Double(y) * scale)) }
+        // A 3 pt square at the finger.
+        var sum = 0.0, count = 0.0
+        for dx in stride(from: CGFloat(-1.5), through: 1.5, by: 0.5) {
+            for dy in stride(from: CGFloat(-1.5), through: 1.5, by: 0.5) {
+                sum += luma(finger.x + dx, finger.y + dy)
+                count += 1
+            }
+        }
+        // The left edge on the field's middle row: the brightest point from 4 pt out to 3 pt in.
+        let step = 1 / CGFloat(scale)
+        var edge: CGFloat = 0, brightest = -1.0
+        for offset in stride(from: CGFloat(-4), through: 3, by: step) {
+            let value = luma(glass.minX + offset, glass.midY)
+            if value > brightest { brightest = value; edge = offset }
+        }
+        var diff = 0.0, samples = 0.0
+        if let reference {
+            for x in stride(from: glass.minX + 2, through: glass.maxX - 2, by: 2) {
+                for y in stride(from: glass.minY + 2, through: glass.maxY - 2, by: 2) {
+                    let px = Int(Double(x) * scale), py = Int(Double(y) * scale)
+                    diff += abs(pixels.luma(px, py) - reference.luma(px, py))
+                    samples += 1
+                }
+            }
+        }
+        return (Frame(phase: phase, t: t, atFinger: sum / count, edge: Double(edge), fieldDiff: samples > 0 ? diff / samples : 0), pixels)
+    }
+}
+
+/// A finger held on the screen through XCTest's runner session (`XCTRunnerDaemonSession`'s
+/// `synthesizeEvent:completion:`, which `XCSynthesizedEventRecord.synthesizeWithError:` calls and then
+/// waits on), so the test can take screenshots while it is down. The record and its touch path are
+/// XCTest's own event classes (`AzizFlings.Kit`).
+@MainActor
+final class FieldHold {
+    private let done = FieldHoldDone()
+    var isDone: Bool { done.isDone }
+
+    private init() {}
+
+    /// A touch at `point` (screen points) `lead` seconds into the record, held `hold` seconds, then
+    /// lifted; nil when this XCTest cannot play it without waiting.
+    static func start(at point: CGPoint, lead: Double, hold: Double) -> FieldHold? {
+        guard let kit = AzizFlings.Kit(), let record = kit.record(), let path = kit.path(at: point, offset: lead),
+              let sessionClass = NSClassFromString("XCTRunnerDaemonSession") else { return nil }
+        let sharedSelector = NSSelectorFromString("sharedSession")
+        guard let shared = class_getClassMethod(sessionClass, sharedSelector) else { return nil }
+        typealias Shared = @convention(c) (AnyClass, Selector) -> Unmanaged<AnyObject>?
+        guard let session = unsafeBitCast(method_getImplementation(shared), to: Shared.self)(sessionClass, sharedSelector)?
+            .takeUnretainedValue() else { return nil }
+        let synthesize = NSSelectorFromString("synthesizeEvent:completion:")
+        guard session.responds(to: synthesize), let sessionType = object_getClass(session),
+              let imp = class_getMethodImplementation(sessionType, synthesize) else { return nil }
+        // Moves in place every 1/30 s keep the touch alive, then the lift.
+        let steps = max(1, Int(hold * 30))
+        for step in 1...steps {
+            kit.move(path, to: point, at: lead + hold * Double(step) / Double(steps))
+        }
+        unsafeBitCast(kit.liftIMP, to: AzizFlings.Kit.Offset.self)(path, NSSelectorFromString("liftUpAtOffset:"), lead + hold)
+        kit.add(path, to: record)
+        let held = FieldHold()
+        typealias Synthesize = @convention(c) (AnyObject, Selector, AnyObject, @convention(block) (ObjCBool, NSError?) -> Void) -> Void
+        unsafeBitCast(imp, to: Synthesize.self)(session, synthesize, record, held.done.completion())
+        return held
+    }
+}
+
+/// Set once the runner session has played the hold, from whichever queue it answers on.
+private final class FieldHoldDone: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isDone: Bool { lock.withLock { value } }
+
+    /// The session's completion: made here, outside the main actor, since the session calls it on its own queue.
+    nonisolated func completion() -> @convention(block) (ObjCBool, NSError?) -> Void {
+        { [self] _, _ in lock.withLock { value = true } }
+    }
+}
+
+/// A screenshot's RGBA bytes, for Rec. 709 lumas (0-255).
+struct TouchPixels {
+    let width: Int
+    let height: Int
+    private let data: [UInt8]
+
+    init?(_ image: UIImage) {
+        guard let cg = image.cgImage else { return nil }
+        width = cg.width
+        height = cg.height
+        var bytes = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: cg.width, height: cg.height, bitsPerComponent: 8,
+                                          bytesPerRow: cg.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+            return true
+        }
+        guard drawn else { return nil }
+        data = bytes
+    }
+
+    func luma(_ x: Int, _ y: Int) -> Double {
+        let x = min(max(x, 0), width - 1), y = min(max(y, 0), height - 1)
+        let i = (y * width + x) * 4
+        return 0.2126 * Double(data[i]) + 0.7152 * Double(data[i + 1]) + 0.0722 * Double(data[i + 2])
+    }
+}
