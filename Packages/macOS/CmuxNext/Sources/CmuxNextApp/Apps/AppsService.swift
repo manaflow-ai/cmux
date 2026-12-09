@@ -90,7 +90,7 @@ final class AppsService {
         let memory = AgentMemorySearchHandler(enabled: { [weak services] in
             services?.settings?.snapshot.agentMemoryEnabled ?? false
         }, index: BundledAgentMemoryIndex.bundled())
-        transport.provider.attach(AppHostCapabilities([ActionAppOps(control: actionControl), inventory, memory, ToastAppOps.inMainWindow(), AgentChatAppOps.sidebarChats(), PageAppOps(control: control, appControl: actionControl), CalendarAppOps(), EffectAppOps(sparks: { [weak services] terminal in EffectAppOps.target(terminal, among: services?.effectShownTerminals() ?? []) }, shake: { [weak services] in EffectAppOps.shakeHost(services?.windows.active?.window) }), MediaAppOps.card({ [weak services] in services?.cache.pageRequests.sidebarSources.nowPlaying }, perform: { [weak services] in services?.cache.pageRequests.sidebarSources.perform($0) })]))
+        transport.provider.attach(AppHostCapabilities([ActionAppOps(control: actionControl), BrowserPageAppOps(control: actionControl), inventory, memory, ToastAppOps.inMainWindow(), AgentChatAppOps.sidebarChats(), PageAppOps(control: control, appControl: actionControl), CalendarAppOps(), EffectAppOps(sparks: { [weak services] terminal in EffectAppOps.target(terminal, among: services?.effectShownTerminals() ?? []) }, shake: { [weak services] in EffectAppOps.shakeHost(services?.windows.active?.window) }), MediaAppOps.card({ [weak services] in services?.cache.pageRequests.sidebarSources.nowPlaying }, perform: { [weak services] in services?.cache.pageRequests.sidebarSources.perform($0) })]))
         if machineCatalog == nil {
             machineCatalog = MachineCatalogPublisher { [weak machines = services.machines] in
                 machines?.catalogSource()
