@@ -19,12 +19,12 @@ public final class SidebarDocStore {
     /// Changes whenever what the sidebar draws may have changed (a load, a
     /// batch, an intent): the bridge rebuilds its rows on it.
     public private(set) var version: UInt64 = 0
-    /// Moves when a batch folded or opened groups and changed nothing else
-    /// (`lastFolds`): no row is rebuilt for a fold, each window applies it to
-    /// its own rows (plans/cmux-next/state-ownership-DESIGN.md).
+    /// Moves when a batch folded or opened groups and changed nothing else (`lastFolds`): no row is rebuilt for a
+    /// fold, each window applies it to its own rows (plans/cmux-next/state-ownership-DESIGN.md).
     public private(set) var foldRevision: UInt64 = 0
-    /// The groups the last fold-only batch folded (id to `collapsed`).
-    @ObservationIgnored public private(set) var lastFolds: [String: Bool] = [:]
+    /// The groups the last fold-only batch folded (id to `collapsed`); each one set joins `foldLog`, kept for the windows.
+    @ObservationIgnored public private(set) var lastFolds: [String: Bool] = [:] { didSet { foldLog.append(lastFolds) } }
+    @ObservationIgnored private(set) var foldLog = SidebarDocFoldLog()
     /// Each group's confirmed fold, read without observation: the sidebar maps a group's
     /// `collapsed` from it, so a fold's echo rebuilds nothing (`SidebarDocProjection` keeps the
     /// fold it was built with).

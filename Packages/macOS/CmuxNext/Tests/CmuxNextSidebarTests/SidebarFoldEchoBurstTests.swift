@@ -90,4 +90,25 @@ struct SidebarFoldEchoBurstTests {
         #expect(model.group(ids[0])?.isCollapsed == true)
         #expect(model.group(ids[2])?.isCollapsed == true)
     }
+
+    /// The store keeps a bounded number of fold batches. A reader further behind than that is told so, and takes
+    /// every confirmed fold as one batch: the same answer for a window that holds no newer click.
+    @Test func aReaderBehindTheKeptBatchesTakesEveryConfirmedFold() async throws {
+        let store = SidebarDocStore(remote: Remote())
+        store.refresh()
+        await store.settled()
+        try #require(store.isActive, "the document did not load")
+        let batches = { (seen: UInt64) in store.foldLog.since(seen, at: store.foldRevision) }
+        #expect(batches(store.foldRevision) == [])
+
+        // The first group is folded and opened again, one batch each, one more time than the store keeps.
+        let count = SidebarDocFoldLog.limit + 1
+        for index in 0..<count { store.receive(batch: Self.batch(Self.groups[0], collapsed: index % 2 == 0, revision: 2 + index)) }
+        try #require(store.foldRevision == UInt64(count), "a batch was not taken as a fold alone")
+        #expect(batches(store.foldRevision - 2) == [["g_a": false], ["g_a": true]], "the last two batches, oldest first")
+        #expect(batches(1)?.count == SidebarDocFoldLog.limit)
+        #expect(batches(0) == nil, "more batches were read than the store keeps")
+        #expect(store.lastFolds == ["g_a": true])
+        #expect(store.groupFolds["g_a"] == true, "the confirmed folds a reader that far behind takes")
+    }
 }
