@@ -29,7 +29,8 @@ import Foundation
         didSet { window = nil }
     }
     /// The drop that leaves the dragged rows where they are (`SidebarDragGeometry.home`). A geometry made again
-    /// under a held drag (the rows changed) starts without it: the place it named may be gone.
+    /// under a held drag (the rows changed) starts without it: the place it named may be gone. The list names it
+    /// again when it is still the rows' own place (`SidebarListView.keepHome`).
     var home: SidebarDocTarget? {
         didSet { window = nil }
     }
