@@ -38,6 +38,11 @@ if tool != 'swift' or sys.argv[1:] == ['--version']:
     sys.exit(0)
 if os.environ.get('FAKE_ARGV'):
     pathlib.Path(os.environ['FAKE_ARGV']).write_text('\\n'.join(sys.argv[1:]))
+stale_marker = os.environ.get('FAKE_STALE_MODULE')
+if stale_marker and not pathlib.Path(stale_marker).exists():
+    pathlib.Path(stale_marker).write_text('seen')
+    print(os.environ['FAKE_STALE_MODULE_OUTPUT'])
+    sys.exit(1)
 build = pathlib.Path('.build')
 build.mkdir(exist_ok=True)
 (build / 'build.db').write_text('built')
@@ -65,6 +70,7 @@ Undefined symbols for architecture arm64:
 ld: symbol(s) not found for architecture arm64
 clang: error: linker command failed with exit code 1 (use -v to see invocation)
 """
+STALE_EXPLICIT_MODULE_OUTPUT = "<unknown>:0: error: file '/tmp/cmux_layout_reducer_ffi.h' has been modified since the module file '/tmp/CCmuxLayoutReducerFFI.pcm' was built"
 
 # A swift that fails the link with STALE_LINK while FAKE_STALE (a path) exists, or always with
 # FAKE_STALE_ALWAYS, and counts its runs in FAKE_RUNS.
@@ -271,6 +277,40 @@ class SwiftPMBuildMetricsTests(unittest.TestCase):
         self.assertEqual(state["owned_scratch_key"], "toolchain-key")
         self.assertTrue(state["warm_state_present"])
         self.assertIsNone(state["cache_hit"])
+
+    def test_stale_explicit_module_clears_generated_outputs_and_retries_once(self):
+        build = self.package / ".build"
+        build.mkdir()
+        (build / "debug").mkdir()
+        (build / "debug/old.pcm").write_text("stale")
+        (build / "Package.resolved").write_text("pins")
+        (build / "workspace-state.json").write_text("state")
+        (build / "artifacts").mkdir()
+        (build / "checkouts").mkdir()
+        (build / "repositories").mkdir()
+        (build / "app-ffi-linux").write_text("ffi")
+        marker = Path(self.temporary.name) / "stale-module-seen"
+        result, receipt = self.run_build(
+            "daemon-test",
+            FAKE_STALE_MODULE=str(marker),
+            FAKE_STALE_MODULE_OUTPUT=STALE_EXPLICIT_MODULE_OUTPUT,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(receipt["attempts"], 2)
+        self.assertEqual(receipt["stale_explicit_module_retry"], {
+            "detected": True,
+            "first_exit_code": 1,
+            "crashed": False,
+            "cleared": ["debug"],
+        })
+        self.assertTrue((build / "Package.resolved").is_file())
+        self.assertTrue((build / "workspace-state.json").is_file())
+        self.assertTrue((build / "artifacts").is_dir())
+        self.assertTrue((build / "checkouts").is_dir())
+        self.assertTrue((build / "repositories").is_dir())
+        self.assertTrue((build / "app-ffi-linux").is_file())
+        self.assertFalse((build / "debug").exists())
+        self.assertIn(b"Stale precompiled module", result.stderr)
 
     def test_actual_workflow_commands_leave_failed_build_receipts_in_upload_directory(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())["jobs"]
