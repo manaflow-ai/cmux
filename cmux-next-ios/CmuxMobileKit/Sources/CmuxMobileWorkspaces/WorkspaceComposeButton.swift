@@ -101,6 +101,18 @@ struct WorkspaceComposeButton: View, Equatable {
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .onChange(of: target == nil) { _, gone in if gone { setOpen(false) } }
         #if DEBUG
+        // The `workspace-new` demo opens, closes and taps it as a person does (`WorkspaceComposeDemo`).
+        .onReceive(NotificationCenter.default.publisher(for: WorkspaceComposeDemo.name)) { note in
+            switch note.object as? WorkspaceComposeDemo {
+            case .open: setOpen(true)
+            case .close: setOpen(false)
+            case .primary:
+                guard isOpen, let mac = target else { return }
+                let current = creator.tapStart(on: mac.id)
+                run { create(current.start, current.directory) }
+            case nil: break
+            }
+        }
         // `-cmux-mobile-open-compose`: the panel opens at launch (its captures in every look and size).
         .task(id: target != nil) {
             guard target != nil, CommandLine.arguments.contains("-cmux-mobile-open-compose"), !DebugLaunch.openedCompose else { return }
@@ -536,6 +548,20 @@ private struct ComposeOptionDivider: View {
             .accessibilityHidden(true)
     }
 }
+
+#if DEBUG
+/// The `workspace-new` demo's hand on the compose button (DemoDriver): open its panel, close it,
+/// or tap the panel's New Workspace.
+public enum WorkspaceComposeDemo: Sendable {
+    case open, close, primary
+
+    static let name = Notification.Name("cmuxMobile.demo.workspaceCompose")
+
+    @MainActor public static func post(_ request: WorkspaceComposeDemo) {
+        NotificationCenter.default.post(name: name, object: request)
+    }
+}
+#endif
 
 /// The compose button over the Workspaces list, and the room the list leaves under its last row.
 /// The model reads the workspaces (recent folders), so it is its own view: a Mac update re-runs
