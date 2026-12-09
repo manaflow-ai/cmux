@@ -54,7 +54,7 @@ final class HomeChiefAgentOffer: NSView {
 
     func applyScale(_ scale: CGFloat) {
         self.scale = scale
-        title.font = .systemFont(ofSize: TypeScale.Base.body * scale, weight: .medium)
+        title.font = .systemFont(ofSize: TypeScale.Base.body * scale, weight: TypeScale.emphasis)
         detail.font = .systemFont(ofSize: TypeScale.Base.detail * scale)
         button.applyScale(scale)
         mark.image = HomeChiefHarnessMark.image(for: harness, side: Self.markSide * scale, dark: dark)

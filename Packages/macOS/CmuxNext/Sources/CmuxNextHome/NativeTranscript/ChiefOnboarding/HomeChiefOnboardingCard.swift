@@ -14,7 +14,7 @@ final class HomeChiefOnboardingCard: NSView {
     let capabilities = HomeChiefOnboardingBubble()
     /// "By default, I’m running on …", once the check ends.
     let detected = HomeChiefOnboardingBubble()
-    let spinner = NSProgressIndicator()
+    let spinner = StatusIndicatorView.spinner()
     let checking = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.checking)
     let changeLabel = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.changeModel)
     let pill = HomeChiefModelPill()
@@ -58,10 +58,7 @@ final class HomeChiefOnboardingCard: NSView {
         detected.isHidden = true
         held.isHidden = true
         for bubble in [greeting, capabilities, detected, held] { addSubview(bubble) }
-        spinner.style = .spinning
-        spinner.controlSize = .mini
-        spinner.isIndeterminate = true
-        spinner.isDisplayedWhenStopped = false
+        // The line beside it says what runs; VoiceOver reads that, not the spinner.
         spinner.setAccessibilityElement(false)
         for label in [checking, changeLabel, tryLabel] {
             label.isSelectable = false
@@ -107,7 +104,7 @@ final class HomeChiefOnboardingCard: NSView {
         self.state = state
         let engine = state.engine
         let checkingNow = isChecking
-        if checkingNow { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        spinner.spin(checkingNow)
         for view in [spinner, checking] as [NSView] { view.isHidden = !checkingNow }
         for view in [detected, changeLabel, pill] as [NSView] { view.isHidden = checkingNow }
         capabilities.hasTail = checkingNow
@@ -209,8 +206,8 @@ final class HomeChiefOnboardingCard: NSView {
         let stops = keyStops
         guard let window, let current = stops.firstIndex(where: { $0 === window.firstResponder }) else { return super.keyDown(with: event) }
         switch event.keyCode {
-        case 125: window.makeFirstResponder(stops[min(stops.count - 1, current + 1)]) // Down
-        case 126: window.makeFirstResponder(stops[max(0, current - 1)]) // Up
+        case 125: FocusRoute(.person, "Meet Chief: Down to the next control").moveKeyboard(in: window, to: stops[min(stops.count - 1, current + 1)])
+        case 126: FocusRoute(.person, "Meet Chief: Up to the previous control").moveKeyboard(in: window, to: stops[max(0, current - 1)])
         case 53: onEscape() // Escape
         default: super.keyDown(with: event)
         }
@@ -254,7 +251,7 @@ final class HomeChiefOnboardingCard: NSView {
 
     private func applyFonts() {
         checking.font = .systemFont(ofSize: TypeScale.Base.detail * scale)
-        for label in [changeLabel, tryLabel] { label.font = .systemFont(ofSize: TypeScale.Base.detail * scale, weight: .medium) }
+        for label in [changeLabel, tryLabel] { label.font = .systemFont(ofSize: TypeScale.Base.detail * scale, weight: TypeScale.emphasis) }
     }
 
     /// The card's height when `width` wide.

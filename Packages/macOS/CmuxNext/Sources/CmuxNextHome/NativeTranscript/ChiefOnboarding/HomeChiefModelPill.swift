@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextCompat
 import CmuxNextDesign
 
 /// The one control for Chief's engine in Meet Chief: a Liquid Glass capsule with the harness's mark, the model
@@ -20,11 +19,10 @@ final class HomeChiefModelPill: NSView {
     private var scale: CGFloat = 1
     private var ink = HomeChiefOnboardingInk.dark
     private var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
-    private var isPressed = false { didSet { if isPressed != oldValue { paint(); press() } } }
+    private var isPressed = false { didSet { if isPressed != oldValue { paint() } } }
     /// The picker is open from this pill: it shows pressed-in.
     var isOpen = false { didSet { if isOpen != oldValue { paint() } } }
     var onClick: () -> Void = {}
-    private var transparencyObserver: MainActorObservation?
 
     static let height: CGFloat = 30
     static let padLeading: CGFloat = 10
@@ -47,9 +45,8 @@ final class HomeChiefModelPill: NSView {
         focusRingType = .none
         setAccessibilityElement(true)
         setAccessibilityRole(.popUpButton)
-        // Reduce Transparency (the system's and the app's override) posts on the workspace's center, not `.default`.
-        transparencyObserver = MainActorObservation(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
-                                                    center: NSWorkspace.shared.notificationCenter) { [weak self] in self?.paint() }
+        // Reduce Transparency (the system's setting and the app's override): the one shared observer repaints it.
+        ReduceTransparency.shared.register(following: self)
         applyScale(1)
     }
 
@@ -57,7 +54,7 @@ final class HomeChiefModelPill: NSView {
 
     nonisolated override var isFlipped: Bool { true }
 
-    private var reducesTransparency: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
+    private var reducesTransparency: Bool { ReduceTransparency.shared.isEnabled }
 
     /// Shows `engine`'s harness, model and effort with `mode`.
     func show(engine: HomeChiefOnboardingEngine?, mode: ChiefPermissionModeName) {
@@ -113,24 +110,6 @@ final class HomeChiefModelPill: NSView {
         primary.textColor = ink.text
         secondary.textColor = ink.secondary
         chevron.contentTintColor = ink.secondary
-    }
-
-    /// The press: 0.97 on the way in, back on release, on the Home motion gate.
-    private func press() {
-        guard let layer else { return }
-        let bounds = layer.bounds
-        let scaled = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-bounds.midX, -bounds.midY, 0),
-                                                             CATransform3DMakeScale(0.97, 0.97, 1)),
-                                         CATransform3DMakeTranslation(bounds.midX, bounds.midY, 0))
-        let target = isPressed ? scaled : CATransform3DIdentity
-        guard Motion.canAnimate(in: self) else { layer.sublayerTransform = target; return }
-        let animation = CABasicAnimation(keyPath: "sublayerTransform")
-        animation.fromValue = NSValue(caTransform3D: layer.presentation()?.sublayerTransform ?? layer.sublayerTransform)
-        animation.toValue = NSValue(caTransform3D: target)
-        animation.duration = 0.15
-        animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
-        layer.sublayerTransform = target
-        layer.add(animation, forKey: "press")
     }
 
     var fittingWidth: CGFloat {
@@ -229,4 +208,8 @@ final class HomeChiefModelPill: NSView {
 /// A permission mode with its short title, so the pill takes the mode without importing the model's rules.
 struct ChiefPermissionModeName: Equatable {
     var title: String
+}
+
+extension HomeChiefModelPill: ReduceTransparencyFollower {
+    func reduceTransparencyChanged() { paint() }
 }

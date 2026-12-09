@@ -90,31 +90,16 @@ final class HomeChiefModelPicker {
         }
     }
 
-    /// The open: the card fades in and grows from 0.96 about its centre in 160 ms on a fast ease-out (the system
-    /// popover's feel), on its own layer, so the transcript under it never moves. Reduce Motion: the fade only;
-    /// animation off: at once. The host's close (a fade) and a reopen during it take over from where it is.
+    /// The open: the card fades in and grows from the panel-open scale about its centre, as an overlay card opens
+    /// (CmuxFloatingDialogPanel's enter), on its own layer, so the transcript under it never moves. Reduce Motion:
+    /// the fade only; animation off: at once. The host's close (a fade) and a reopen during it take over from where it is.
     private func animateOpen(from opacity: Float) {
         guard let content = panel.contentView, let layer = content.layer, Motion.canAnimate(in: content) else { return }
-        let duration: CFTimeInterval = 0.16
-        let timing = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = NSNumber(value: opacity)
-        fade.toValue = NSNumber(value: Float(1))
-        fade.duration = duration
-        fade.timingFunction = timing
-        layer.add(fade, forKey: "chiefPickerOpenFade")
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        let bounds = layer.bounds
-        // The pivot (the card's centre) from the layer's anchor, where a transform applies.
-        let dx = bounds.midX - layer.anchorPoint.x * bounds.width, dy = bounds.midY - layer.anchorPoint.y * bounds.height
-        let small = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-dx, -dy, 0), CATransform3DMakeScale(0.96, 0.96, 1)),
-                                        CATransform3DMakeTranslation(dx, dy, 0))
-        let grow = CABasicAnimation(keyPath: "sublayerTransform")
-        grow.fromValue = NSValue(caTransform3D: small)
-        grow.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-        grow.duration = duration
-        grow.timingFunction = timing
-        layer.add(grow, forKey: "chiefPickerOpenGrow")
+        Motion.overlays.set(layer, "opacity", to: Float(1), fade: .fadeIn, from: opacity)
+        guard Motion.overlays.animatesMovement(in: panel) else { return }
+        let pivot = CGPoint(x: layer.bounds.midX, y: layer.bounds.midY)
+        Motion.overlays.set(layer, "sublayerTransform", to: NSValue(caTransform3D: CATransform3DIdentity), spring: .appear,
+                            from: NSValue(caTransform3D: Motion.scale(Motion.panelOpenScale, about: pivot, in: layer)))
     }
 
     /// Shows the engine's new answer (a pick, the check) in the open picker.

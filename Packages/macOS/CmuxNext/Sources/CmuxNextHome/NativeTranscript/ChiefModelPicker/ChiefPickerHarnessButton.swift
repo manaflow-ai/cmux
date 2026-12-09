@@ -144,7 +144,7 @@ final class ChiefPickerHarnessButton: NSView {
             }
             dot.frame = CGRect(x: bounds.width - pad - dotSide, y: pad + 6, width: dotSide, height: dotSide)
         }
-        dot.cornerRadius = dotSide / 2
+        dot.cornerRadius = dotSide / 2 // radius-allow: the sign-in status dot is a circle, not a button corner
     }
 
     /// The card's height for its lines.

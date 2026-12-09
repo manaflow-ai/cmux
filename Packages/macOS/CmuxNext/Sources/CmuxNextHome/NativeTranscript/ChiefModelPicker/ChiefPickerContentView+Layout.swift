@@ -192,7 +192,7 @@ extension ChiefPickerContentView {
         let one = noReasoning.naturalSize
         noReasoning.frame = CGRect(x: w - pad - 8 - ceil(one.width), y: (reasoningMid - one.height / 2).rounded(), width: ceil(one.width),
                                    height: ceil(one.height))
-        reasoningHeader.font = .systemFont(ofSize: TypeScale.Base.body, weight: .medium)
+        reasoningHeader.font = .systemFont(ofSize: TypeScale.Base.body, weight: TypeScale.emphasis)
         // Permissions: the three modes as checked rows and what the picked one does, as in the other designs.
         placePermissions(x: pad + 8, y: bottom + rowHeight + 10, width: w - 2 * pad - 16)
         placeReceipt(x: pad + 8, maxX: w - pad - 8, midY: h - receipt / 2)

@@ -65,7 +65,7 @@ final class ChiefPickerContentView: NSView, NSTextFieldDelegate {
         super.init(frame: CGRect(origin: .zero, size: variant.size))
         wantsLayer = true
         searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
-        searchIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: variant == .spotlight ? 15 : 12, weight: .medium)
+        searchIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: variant == .spotlight ? 15 : 12, weight: TypeScale.regular)
         searchField.isBordered = false
         searchField.isBezeled = false
         searchField.drawsBackground = false
@@ -294,7 +294,7 @@ final class ChiefPickerContentView: NSView, NSTextFieldDelegate {
     }
 
     func focusSearch() {
-        window?.makeFirstResponder(searchField)
+        FocusRoute(.person, "Chief model picker opened: its search field").moveKeyboard(in: window, to: searchField)
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -361,7 +361,7 @@ final class ChiefPickerAvatar: NSView {
         wantsLayer = true
         badge.wantsLayer = true
         person.image = NSImage(systemSymbolName: "person.fill", accessibilityDescription: nil)
-        person.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        person.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: TypeScale.regular)
         mark.imageScaling = .scaleProportionallyDown
         for view in [person, badge, mark] as [NSView] { addSubview(view) }
         setAccessibilityElement(false)

@@ -68,9 +68,13 @@ extension HomeNativeTranscriptView {
     }
 
     /// Chief's opening lines as the card shows them (the greeting, what it does, and what it runs on), to keep as
-    /// Chief's messages when the conversation starts.
+    /// Chief's messages when the conversation starts. On Particle-1 (nothing signed in) its terms stay with them, as
+    /// the card shows them on its option: free, non-ZDR, shared for training.
     public var chiefOnboardingLines: [String] {
-        [chiefOnboarding.greeting.text, chiefOnboarding.capabilities.text, chiefOnboarding.detected.text]
+        let card = chiefOnboarding
+        let lines = [card.greeting.text, card.capabilities.text, card.detected.text]
+        guard !card.particle.isHidden else { return lines }
+        return lines + ["\(HomeChiefOnboardingStrings.particle) · \(HomeChiefOnboardingStrings.particleSubtitle)"]
     }
 
     /// Places Meet Chief as the chat's first messages (the lab's inline variant): the column runs from the

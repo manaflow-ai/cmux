@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesign
 
 /// Chief's one model picker (``HomeChiefModelPicker``) in a chat: the top "Chief >" pill and Meet Chief's inline pill
 /// open the same floating panel, always under "Chief >", so the transcript never moves and people learn where Chief's
@@ -36,7 +37,7 @@ public final class HomeChiefPickerHost {
             guard NSApp.isActive, key == nil || key === view.window || key === self?.picker.panelWindow else { return }
             // The keys go back where the picker was opened from: the inline pill while Meet Chief shows, else the box.
             if !card.isHidden, card.state != nil {
-                view.window?.makeFirstResponder(card.pill)
+                FocusRoute(.person, "Chief model picker closed: back to the pill").moveKeyboard(in: view.window, to: card.pill)
             } else {
                 view.transcript.focusPrimaryInputForTyping()
             }
