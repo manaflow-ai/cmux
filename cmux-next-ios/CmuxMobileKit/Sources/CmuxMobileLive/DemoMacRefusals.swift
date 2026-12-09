@@ -10,16 +10,16 @@ public enum DemoMacRefusals {
     /// The Mac's English for each reason, as its daemon, mobile host or acpmux sends it.
     nonisolated public static func english(_ reason: String) -> String {
         switch reason {
-        case "daemon.updating", "acpmux.outdated": "cmux on this Mac is finishing an update; try again in a moment"
+        case "daemon.updating", "acpmux.outdated": "cmux on this Mac is finishing an update"
         case "device.revoked": "this phone was removed from this Mac: pair it again"
         case "device.replaced": "this phone's credential on this Mac was replaced by a newer one: connect again"
         case "device.full_access_changed": "this phone's access on this Mac changed: connect again"
         case "daemon.outdated": "this Mac's cmux daemon is from an older cmux and takes this phone's chats once it updates"
-        case "device.pending": "this Mac is still setting up this phone's access; try again in a moment"
+        case "device.pending": "this Mac is still setting up this phone's access"
         case "chief.separate_agent_service":
             "Chief on this Mac runs on a separate agent service and takes this phone's agent chats only while its Full access is on"
         case "chief.owner_outdated": "an older cmux runs Chief on this Mac and takes this phone's agent chats only while its Full access is on"
-        case "chief.access_unconfirmed": "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac, then try again"
+        case "chief.access_unconfirmed": "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac"
         default: "the Mac refused this phone's chat"
         }
     }

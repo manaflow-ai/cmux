@@ -527,7 +527,7 @@ async fn a_daemon_older_than_the_lane_gets_none_of_its_agent_verbs() {
             assert_eq!(answered["a1"]["data"]["reason"], json!(reason), "{service}");
             assert_eq!(answered["a1"]["data"]["retryable"], retryable, "{service}");
             if service == "daemon" {
-                let copy = "cmux on this Mac is finishing an update; try again in a moment";
+                let copy = "cmux on this Mac is finishing an update";
                 assert_eq!(answered["a1"]["error"], json!(copy), "{service}");
             }
         }
@@ -674,9 +674,7 @@ async fn without_the_apps_acpmux_the_chief_lanes_agent_verbs_are_refused() {
         assert_eq!(answered[id]["data"]["reason"], json!(ACCESS_UNCONFIRMED), "{}", answered[id]);
         assert_eq!(
             answered[id]["error"],
-            json!(
-                "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac, then try again"
-            ),
+            json!("cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac"),
             "{}",
             answered[id]
         );

@@ -175,7 +175,7 @@ async fn a_daemon_that_says_the_phone_back_serves_its_lane() {
 /// to update.
 /// What the phone is told while this Mac's cmux finishes an update (the Mac's English, which an
 /// iPhone without its own words for `daemon.updating` shows).
-const UPDATING_COPY: &str = "cmux on this Mac is finishing an update; try again in a moment";
+const UPDATING_COPY: &str = "cmux on this Mac is finishing an update";
 
 #[test]
 fn on_a_daemon_older_than_the_lane_only_the_agent_verbs_are_refused() {

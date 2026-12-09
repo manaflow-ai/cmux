@@ -318,8 +318,8 @@ import Testing
         }
         #expect(asked == 3)
         let cases: [(mac: String?, said: String)] = [
-            ("Studio Mac", "Studio Mac is still setting up this iPhone's access; try again in a moment."),
-            (nil, "The Mac is still setting up this iPhone's access; try again in a moment."),
+            ("Studio Mac", "Studio Mac is still setting up this iPhone's access."),
+            (nil, "The Mac is still setting up this iPhone's access."),
         ]
         for (mac, said) in cases {
             let error = #expect(throws: WorkspaceCreationError.self, "\(mac ?? "no name")") {

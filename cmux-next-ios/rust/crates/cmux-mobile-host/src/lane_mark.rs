@@ -248,7 +248,7 @@ impl Unmarked {
 pub const DAEMON_UPDATING: &str = "daemon.updating";
 
 /// What the refusal says, the Mac's English for an iPhone without its own words for the reason.
-const UPDATING_MESSAGE: &str = "cmux on this Mac is finishing an update; try again in a moment";
+const UPDATING_MESSAGE: &str = "cmux on this Mac is finishing an update";
 
 /// The daemon commands that reach acpmux for the lane (cmux-tui `agent_session_link.rs`
 /// `AcpmuxSocket::for_client` and the daemon's own links of the agent transfer family).

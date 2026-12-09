@@ -13,7 +13,7 @@ import Testing
 /// in a moment". An older Mac's `daemon.outdated` still says to update cmux on it.
 @MainActor
 @Suite struct MacFinishingAnUpdateTests {
-    static let english = "cmux on this Mac is finishing an update; try again in a moment"
+    static let english = "cmux on this Mac is finishing an update"
     static let reasons = ["daemon.updating", "acpmux.outdated"]
 
     /// The Mac's refusal of an agent verb with `reason`, in its English (the mobile host's
@@ -31,8 +31,8 @@ import Testing
             let unnamed = AgentStartCopy.refusal(reason)
             #expect(named == AgentStartCopy.updating("Studio Mac"), "\(reason)")
             #expect(unnamed == AgentStartCopy.updating(nil), "\(reason)")
-            #expect(named == "cmux on Studio Mac is finishing an update; try again in a moment.", "\(reason)")
-            #expect(unnamed == "cmux on the Mac is finishing an update; try again in a moment.", "\(reason)")
+            #expect(named == "cmux on Studio Mac is finishing an update.", "\(reason)")
+            #expect(unnamed == "cmux on the Mac is finishing an update.", "\(reason)")
             #expect(named?.hasPrefix("Update cmux") == false, "\(reason)")
             let rpc = AcpmuxConnection.RPCError(code: -32003, message: Self.english, reason: reason)
             #expect(rpc.errorDescription == unnamed, "\(reason)")

@@ -9,13 +9,13 @@ import XCTest
 ///   - `device.revoked` (the person removed this iPhone on the Mac): "This iPhone was removed from <Mac>…";
 ///   - `daemon.outdated` (an older Mac): "Update cmux on <Mac>…";
 ///   - `device.pending` (the Mac still setting up this iPhone's access): asked again quietly, then
-///     "<Mac> is still setting up this iPhone's access; try again in a moment.";
+///     "<Mac> is still setting up this iPhone's access.";
 ///   - `chief.separate_agent_service` (Chief there on a separate agent service): "Chief on <Mac>
 ///     runs on a separate agent service, so it takes this iPhone's chats only while Full access is
 ///     on."; `chief.owner_outdated` (an older cmux runs Chief there): "An older cmux runs Chief on
 ///     <Mac>, so it takes this iPhone's chats only while Full access is on."; `chief.access_unconfirmed`
 ///     (cmux there could not confirm this iPhone's access): "cmux on <Mac> couldn't confirm this
-///     iPhone's access. Open cmux on the Mac, then try again.";
+///     iPhone's access. Open cmux on the Mac.";
 /// - a message in a running chat on a Mac that names its reasons, which it refuses:
 ///   - `device.revoked`: "This iPhone was removed from <Mac>…", the draft back;
 ///   - `chief.separate_agent_service`, `chief.owner_outdated`, `chief.access_unconfirmed`: the same
@@ -29,9 +29,9 @@ import XCTest
 final class MacRefusalCopyUITests: XCTestCase {
     static let mac = "MacBook Pro"
     static let message = "Ship it"
-    static let chiefSeparate = "Chief on \(mac) runs on a separate agent service, so it takes this iPhone's chats only while Full access is on."
+    static let chiefSeparate = "Chief on \(mac) runs on a separate agent service; it takes this iPhone's chats only with Full access on."
     static let chiefOwnerOutdated = "An older cmux runs Chief on \(mac), so it takes this iPhone's chats only while Full access is on."
-    static let chiefUnconfirmed = "cmux on \(mac) couldn't confirm this iPhone's access. Open cmux on the Mac, then try again."
+    static let chiefUnconfirmed = "cmux on \(mac) couldn't confirm this iPhone's access. Open cmux on the Mac."
 
     override func setUp() {
         continueAfterFailure = true
@@ -41,12 +41,12 @@ final class MacRefusalCopyUITests: XCTestCase {
 
     @MainActor func testStartOnAMacFinishingAnUpdateSaysTryAgainInAMoment() throws {
         try refusedStart("daemon.updating", look: "start-daemon-updating", quiet: true,
-                         says: "cmux on \(Self.mac) is finishing an update; try again in a moment")
+                         says: "cmux on \(Self.mac) is finishing an update")
     }
 
     @MainActor func testStartOnAMacWhoseAgentServiceIsUpdatingSaysTryAgainInAMoment() throws {
         try refusedStart("acpmux.outdated", look: "start-acpmux-outdated", quiet: true,
-                         says: "cmux on \(Self.mac) is finishing an update; try again in a moment")
+                         says: "cmux on \(Self.mac) is finishing an update")
     }
 
     @MainActor func testStartOnAMacThisIPhoneWasRemovedFromSaysSo() throws {
@@ -61,7 +61,7 @@ final class MacRefusalCopyUITests: XCTestCase {
 
     @MainActor func testStartOnAMacStillSettingUpThisIPhoneSaysSoAfterTheQuietTries() throws {
         try refusedStart("device.pending", look: "start-device-pending", quiet: true,
-                         says: "\(Self.mac) is still setting up this iPhone's access; try again in a moment.")
+                         says: "\(Self.mac) is still setting up this iPhone's access.")
     }
 
     @MainActor func testStartChiefOnASeparateAgentServiceRefusesSaysSo() throws {

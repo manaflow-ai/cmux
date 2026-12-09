@@ -44,7 +44,7 @@ const LIST: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"_acpmux/pair_li
 const PHONE_REMOVED: &str = "this phone was removed from this Mac";
 
 /// What a phone with no record yet is told (cmux-tui `agent_session_link::PHONE_LANE_PENDING`).
-const PHONE_PENDING: &str = "this Mac is still setting up this phone's access; try again in a moment";
+const PHONE_PENDING: &str = "this Mac is still setting up this phone's access";
 
 /// The reason an agent verb is refused with when hostd has no answer of the store to go by
 /// ([`Standing::Unknown`]): not retryable, since nothing says it passes by itself; the iPhone keys
@@ -54,7 +54,7 @@ const ACCESS_UNCONFIRMED: &str = "chief.access_unconfirmed";
 /// What a phone whose access hostd could not confirm is told: the Mac's English for an iPhone
 /// without its own words for [`ACCESS_UNCONFIRMED`].
 const ACCESS_UNCONFIRMED_MESSAGE: &str =
-    "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac, then try again";
+    "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac";
 
 /// This phone's record in this Mac's pairing store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

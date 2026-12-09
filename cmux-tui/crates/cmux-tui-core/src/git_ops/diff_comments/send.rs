@@ -278,9 +278,7 @@ fn note(fields: &serde_json::Map<String, Value>) -> Result<Option<&str>, Resourc
 /// `PHONE_LANE_PENDING`).
 fn waits_for(wait: PhoneWait) -> &'static str {
     match wait {
-        PhoneWait::Pending => {
-            "this Mac is still setting up this phone's access; try again in a moment"
-        }
+        PhoneWait::Pending => "this Mac is still setting up this phone's access",
         PhoneWait::AccessChanged => {
             "this phone's access to this Mac changed while the review was on its way; send it again"
         }

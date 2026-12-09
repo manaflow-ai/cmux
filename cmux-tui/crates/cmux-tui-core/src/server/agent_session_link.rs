@@ -317,12 +317,10 @@ pub(crate) fn lane_refusal(error: &std::io::Error) -> Option<super::Refusal> {
 /// the app's update is still handing over to a new acpmux (normally seconds), so the Mac needs no
 /// update. hostd says the same of a daemon older than it (cmux-mobile-host `lane_mark.rs`
 /// `daemon.updating`).
-pub(crate) const PHONE_LANE_OUTDATED: &str =
-    "cmux on this Mac is finishing an update; try again in a moment";
+pub(crate) const PHONE_LANE_OUTDATED: &str = "cmux on this Mac is finishing an update";
 
 /// What a phone is told in the seconds before this Mac's app gives it its pairing record.
-pub(crate) const PHONE_LANE_PENDING: &str =
-    "this Mac is still setting up this phone's access; try again in a moment";
+pub(crate) const PHONE_LANE_PENDING: &str = "this Mac is still setting up this phone's access";
 
 /// acpmux's refusal of a phone's lane, carried as the `io::Error`'s own error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -99,8 +99,8 @@ import Testing
         let refusals = [
             ("device.revoked", "this phone was removed from this Mac: pair it again"),
             ("daemon.outdated", "this Mac's cmux daemon is older than this phone's lane"),
-            ("acpmux.outdated", "cmux on this Mac is finishing an update; try again in a moment"),
-            ("daemon.updating", "cmux on this Mac is finishing an update; try again in a moment"),
+            ("acpmux.outdated", "cmux on this Mac is finishing an update"),
+            ("daemon.updating", "cmux on this Mac is finishing an update"),
         ]
         for (reason, english) in refusals {
             let refused = RPC(code: -32003, message: english, reason: reason)

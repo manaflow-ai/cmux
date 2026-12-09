@@ -727,7 +727,7 @@ fn a_drive_grant_from_a_connection_not_the_owners_own_is_not_trusted() {
 /// `daemon.updating` is.
 #[test]
 fn an_outdated_acpmux_refuses_a_phones_lane_with_its_reason() {
-    let updating = "cmux on this Mac is finishing an update; try again in a moment";
+    let updating = "cmux on this Mac is finishing an update";
     let data = json!({"reason": "acpmux.outdated", "retryable": true});
     let mut mac = mac("lane-outdated", Served::Outdated);
     mac.mark_phone(PHONE);

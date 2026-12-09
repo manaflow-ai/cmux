@@ -188,7 +188,7 @@ pub(super) fn removed_phone() -> RpcError {
 /// person's pairing is still landing, and the lane is tried again (`retryable`), never served
 /// under other rules meanwhile, which a chat it started then would keep.
 pub(super) fn pending_phone() -> RpcError {
-    RpcError::new(-32003, "this phone's access on this Mac is still being set up: try again")
+    RpcError::new(-32003, "this phone's access on this Mac is still being set up")
         .with_data(json!({"reason": PENDING, "retryable": true}))
 }
 

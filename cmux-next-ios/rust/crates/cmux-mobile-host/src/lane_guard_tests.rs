@@ -45,7 +45,7 @@ async fn an_unmarked_chief_lane_with_no_store_refuses_only_its_agent_verbs() {
     .to_string();
     let list = json!({"id": "p1", "cmd": "conversation-list"}).to_string();
     let reason = "chief.access_unconfirmed";
-    let copy = "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac, then try again";
+    let copy = "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac";
     for unmarked in [Unmarked::SeparateAgentService, Unmarked::OwnerOutdated] {
         let mut guard = LaneGuard::new(Marked::Unmarked(unmarked), "ab-12", &Lane::Chief(None));
         let answer: Value = serde_json::from_slice(&guard.refusal(start.as_bytes()).await.unwrap()).unwrap();

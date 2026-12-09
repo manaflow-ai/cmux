@@ -4071,127 +4071,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يُكمل cmux على %@ تحديثًا؛ حاول مرة أخرى بعد لحظات."
+            "value": "يُكمل cmux على %@ تحديثًا."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux na %@ završava ažuriranje; pokušajte ponovo za trenutak."
+            "value": "cmux na %@ završava ažuriranje."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux på %@ er ved at afslutte en opdatering; prøv igen om et øjeblik."
+            "value": "cmux på %@ er ved at afslutte en opdatering."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux auf %@ schließt gerade ein Update ab; versuche es gleich noch einmal."
+            "value": "cmux auf %@ schließt gerade ein Update ab."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ is finishing an update; try again in a moment."
+            "value": "cmux on %@ is finishing an update."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux en %@ está terminando una actualización; inténtalo de nuevo en un momento."
+            "value": "cmux en %@ está terminando una actualización."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux sur %@ termine une mise à jour ; réessayez dans un instant."
+            "value": "cmux sur %@ termine une mise à jour."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux su %@ sta completando un aggiornamento; riprova tra un momento."
+            "value": "cmux su %@ sta completando un aggiornamento."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ の cmux はアップデートの仕上げ中です。しばらくしてからもう一度お試しください。"
+            "value": "%@ の cmux はアップデートの仕上げ中です。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux នៅលើ %@ កំពុងបញ្ចប់ការធ្វើបច្ចុប្បន្នភាព សូមព្យាយាមម្ដងទៀតបន្តិចទៀត។"
+            "value": "cmux នៅលើ %@ កំពុងបញ្ចប់ការធ្វើបច្ចុប្បន្នភាព។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@의 cmux가 업데이트를 마무리하는 중입니다. 잠시 후 다시 시도하세요."
+            "value": "%@의 cmux가 업데이트를 마무리하는 중입니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux på %@ fullfører en oppdatering; prøv igjen om et øyeblikk."
+            "value": "cmux på %@ fullfører en oppdatering."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux na %@ kończy aktualizację; spróbuj ponownie za chwilę."
+            "value": "cmux na %@ kończy aktualizację."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O cmux em %@ está concluindo uma atualização; tente novamente em instantes."
+            "value": "O cmux em %@ está concluindo uma atualização."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux на %@ завершает обновление; попробуйте ещё раз чуть позже."
+            "value": "cmux на %@ завершает обновление."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux บน %@ กำลังอัปเดตให้เสร็จ โปรดลองอีกครั้งในอีกสักครู่"
+            "value": "cmux บน %@ กำลังอัปเดตให้เสร็จ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ üzerindeki cmux bir güncellemeyi tamamlıyor; birazdan tekrar deneyin."
+            "value": "%@ üzerindeki cmux bir güncellemeyi tamamlıyor."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux на %@ завершує оновлення; спробуйте ще раз трохи згодом."
+            "value": "cmux на %@ завершує оновлення."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux trên %@ đang hoàn tất bản cập nhật; hãy thử lại sau giây lát."
+            "value": "cmux trên %@ đang hoàn tất bản cập nhật."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 上的 cmux 正在完成更新，请稍后再试。"
+            "value": "%@ 上的 cmux 正在完成更新。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 上的 cmux 正在完成更新，請稍後再試。"
+            "value": "%@ 上的 cmux 正在完成更新。"
           }
         }
       }
@@ -4203,127 +4203,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يُكمل cmux على الـ Mac تحديثًا؛ حاول مرة أخرى بعد لحظات."
+            "value": "يُكمل cmux على الـ Mac تحديثًا."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux na Macu završava ažuriranje; pokušajte ponovo za trenutak."
+            "value": "cmux na Macu završava ažuriranje."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux på Mac'en er ved at afslutte en opdatering; prøv igen om et øjeblik."
+            "value": "cmux på Mac'en er ved at afslutte en opdatering."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux auf dem Mac schließt gerade ein Update ab; versuche es gleich noch einmal."
+            "value": "cmux auf dem Mac schließt gerade ein Update ab."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on the Mac is finishing an update; try again in a moment."
+            "value": "cmux on the Mac is finishing an update."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux en el Mac está terminando una actualización; inténtalo de nuevo en un momento."
+            "value": "cmux en el Mac está terminando una actualización."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux sur le Mac termine une mise à jour ; réessayez dans un instant."
+            "value": "cmux sur le Mac termine une mise à jour."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux sul Mac sta completando un aggiornamento; riprova tra un momento."
+            "value": "cmux sul Mac sta completando un aggiornamento."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac の cmux はアップデートの仕上げ中です。しばらくしてからもう一度お試しください。"
+            "value": "Mac の cmux はアップデートの仕上げ中です。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux នៅលើ Mac កំពុងបញ្ចប់ការធ្វើបច្ចុប្បន្នភាព សូមព្យាយាមម្ដងទៀតបន្តិចទៀត។"
+            "value": "cmux នៅលើ Mac កំពុងបញ្ចប់ការធ្វើបច្ចុប្បន្នភាព។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac의 cmux가 업데이트를 마무리하는 중입니다. 잠시 후 다시 시도하세요."
+            "value": "Mac의 cmux가 업데이트를 마무리하는 중입니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux på Macen fullfører en oppdatering; prøv igjen om et øyeblikk."
+            "value": "cmux på Macen fullfører en oppdatering."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux na Macu kończy aktualizację; spróbuj ponownie za chwilę."
+            "value": "cmux na Macu kończy aktualizację."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O cmux no Mac está concluindo uma atualização; tente novamente em instantes."
+            "value": "O cmux no Mac está concluindo uma atualização."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux на Mac завершает обновление; попробуйте ещё раз чуть позже."
+            "value": "cmux на Mac завершает обновление."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux บน Mac กำลังอัปเดตให้เสร็จ โปรดลองอีกครั้งในอีกสักครู่"
+            "value": "cmux บน Mac กำลังอัปเดตให้เสร็จ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac'teki cmux bir güncellemeyi tamamlıyor; birazdan tekrar deneyin."
+            "value": "Mac'teki cmux bir güncellemeyi tamamlıyor."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux на Mac завершує оновлення; спробуйте ще раз трохи згодом."
+            "value": "cmux на Mac завершує оновлення."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux trên máy Mac đang hoàn tất bản cập nhật; hãy thử lại sau giây lát."
+            "value": "cmux trên máy Mac đang hoàn tất bản cập nhật."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac 上的 cmux 正在完成更新，请稍后再试。"
+            "value": "Mac 上的 cmux 正在完成更新。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac 上的 cmux 正在完成更新，請稍後再試。"
+            "value": "Mac 上的 cmux 正在完成更新。"
           }
         }
       }
@@ -4335,127 +4335,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يزال %@ يُعِدّ وصول هذا الـ iPhone؛ حاول مرة أخرى بعد لحظات."
+            "value": "لا يزال %@ يُعِدّ وصول هذا الـ iPhone."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ još podešava pristup ovog iPhonea; pokušajte ponovo za trenutak."
+            "value": "%@ još podešava pristup ovog iPhonea."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ er stadig ved at konfigurere denne iPhones adgang; prøv igen om et øjeblik."
+            "value": "%@ er stadig ved at konfigurere denne iPhones adgang."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ richtet den Zugriff dieses iPhones noch ein; versuche es gleich noch einmal."
+            "value": "%@ richtet den Zugriff dieses iPhones noch ein."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ is still setting up this iPhone's access; try again in a moment."
+            "value": "%@ is still setting up this iPhone's access."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ todavía está configurando el acceso de este iPhone; inténtalo de nuevo en un momento."
+            "value": "%@ todavía está configurando el acceso de este iPhone."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ configure encore l’accès de cet iPhone ; réessayez dans un instant."
+            "value": "%@ configure encore l’accès de cet iPhone."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ sta ancora configurando l’accesso di questo iPhone; riprova tra un momento."
+            "value": "%@ sta ancora configurando l’accesso di questo iPhone."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ はこの iPhone のアクセスをまだ設定中です。しばらくしてからもう一度お試しください。"
+            "value": "%@ はこの iPhone のアクセスをまだ設定中です。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ នៅតែកំពុងរៀបចំសិទ្ធិចូលរបស់ iPhone នេះ សូមព្យាយាមម្ដងទៀតបន្តិចទៀត។"
+            "value": "%@ នៅតែកំពុងរៀបចំសិទ្ធិចូលរបស់ iPhone នេះ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@에서 아직 이 iPhone의 접근 권한을 설정하는 중입니다. 잠시 후 다시 시도하세요."
+            "value": "%@에서 아직 이 iPhone의 접근 권한을 설정하는 중입니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ holder fortsatt på å sette opp tilgangen til denne iPhonen; prøv igjen om et øyeblikk."
+            "value": "%@ holder fortsatt på å sette opp tilgangen til denne iPhonen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ wciąż konfiguruje dostęp tego iPhone’a; spróbuj ponownie za chwilę."
+            "value": "%@ wciąż konfiguruje dostęp tego iPhone’a."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ ainda está configurando o acesso deste iPhone; tente novamente em instantes."
+            "value": "%@ ainda está configurando o acesso deste iPhone."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ ещё настраивает доступ этого iPhone; попробуйте ещё раз чуть позже."
+            "value": "%@ ещё настраивает доступ этого iPhone."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ ยังตั้งค่าการเข้าถึงของ iPhone เครื่องนี้อยู่ โปรดลองอีกครั้งในอีกสักครู่"
+            "value": "%@ ยังตั้งค่าการเข้าถึงของ iPhone เครื่องนี้อยู่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ bu iPhone'un erişimini hâlâ ayarlıyor; birazdan tekrar deneyin."
+            "value": "%@ bu iPhone'un erişimini hâlâ ayarlıyor."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ ще налаштовує доступ цього iPhone; спробуйте ще раз трохи згодом."
+            "value": "%@ ще налаштовує доступ цього iPhone."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ vẫn đang thiết lập quyền truy cập cho iPhone này; hãy thử lại sau giây lát."
+            "value": "%@ vẫn đang thiết lập quyền truy cập cho iPhone này."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 仍在设置这台 iPhone 的访问权限，请稍后再试。"
+            "value": "%@ 仍在设置这台 iPhone 的访问权限。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 仍在設定這部 iPhone 的存取權限，請稍後再試。"
+            "value": "%@ 仍在設定這部 iPhone 的存取權限。"
           }
         }
       }
@@ -4467,127 +4467,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يزال الـ Mac يُعِدّ وصول هذا الـ iPhone؛ حاول مرة أخرى بعد لحظات."
+            "value": "لا يزال الـ Mac يُعِدّ وصول هذا الـ iPhone."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac još podešava pristup ovog iPhonea; pokušajte ponovo za trenutak."
+            "value": "Mac još podešava pristup ovog iPhonea."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac'en er stadig ved at konfigurere denne iPhones adgang; prøv igen om et øjeblik."
+            "value": "Mac'en er stadig ved at konfigurere denne iPhones adgang."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Der Mac richtet den Zugriff dieses iPhones noch ein; versuche es gleich noch einmal."
+            "value": "Der Mac richtet den Zugriff dieses iPhones noch ein."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The Mac is still setting up this iPhone's access; try again in a moment."
+            "value": "The Mac is still setting up this iPhone's access."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "El Mac todavía está configurando el acceso de este iPhone; inténtalo de nuevo en un momento."
+            "value": "El Mac todavía está configurando el acceso de este iPhone."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le Mac configure encore l’accès de cet iPhone ; réessayez dans un instant."
+            "value": "Le Mac configure encore l’accès de cet iPhone."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il Mac sta ancora configurando l’accesso di questo iPhone; riprova tra un momento."
+            "value": "Il Mac sta ancora configurando l’accesso di questo iPhone."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac はこの iPhone のアクセスをまだ設定中です。しばらくしてからもう一度お試しください。"
+            "value": "Mac はこの iPhone のアクセスをまだ設定中です。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac នៅតែកំពុងរៀបចំសិទ្ធិចូលរបស់ iPhone នេះ សូមព្យាយាមម្ដងទៀតបន្តិចទៀត។"
+            "value": "Mac នៅតែកំពុងរៀបចំសិទ្ធិចូលរបស់ iPhone នេះ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac에서 아직 이 iPhone의 접근 권한을 설정하는 중입니다. 잠시 후 다시 시도하세요."
+            "value": "Mac에서 아직 이 iPhone의 접근 권한을 설정하는 중입니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Macen holder fortsatt på å sette opp tilgangen til denne iPhonen; prøv igjen om et øyeblikk."
+            "value": "Macen holder fortsatt på å sette opp tilgangen til denne iPhonen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac wciąż konfiguruje dostęp tego iPhone’a; spróbuj ponownie za chwilę."
+            "value": "Mac wciąż konfiguruje dostęp tego iPhone’a."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O Mac ainda está configurando o acesso deste iPhone; tente novamente em instantes."
+            "value": "O Mac ainda está configurando o acesso deste iPhone."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac ещё настраивает доступ этого iPhone; попробуйте ещё раз чуть позже."
+            "value": "Mac ещё настраивает доступ этого iPhone."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac ยังตั้งค่าการเข้าถึงของ iPhone เครื่องนี้อยู่ โปรดลองอีกครั้งในอีกสักครู่"
+            "value": "Mac ยังตั้งค่าการเข้าถึงของ iPhone เครื่องนี้อยู่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac bu iPhone'un erişimini hâlâ ayarlıyor; birazdan tekrar deneyin."
+            "value": "Mac bu iPhone'un erişimini hâlâ ayarlıyor."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac ще налаштовує доступ цього iPhone; спробуйте ще раз трохи згодом."
+            "value": "Mac ще налаштовує доступ цього iPhone."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Máy Mac vẫn đang thiết lập quyền truy cập cho iPhone này; hãy thử lại sau giây lát."
+            "value": "Máy Mac vẫn đang thiết lập quyền truy cập cho iPhone này."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac 仍在设置这台 iPhone 的访问权限，请稍后再试。"
+            "value": "Mac 仍在设置这台 iPhone 的访问权限。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac 仍在設定這部 iPhone 的存取權限，請稍後再試。"
+            "value": "Mac 仍在設定這部 iPhone 的存取權限。"
           }
         }
       }
@@ -4623,7 +4623,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chief on %@ runs on a separate agent service, so it takes this iPhone's chats only while Full access is on."
+            "value": "Chief on %@ runs on a separate agent service; it takes this iPhone's chats only with Full access on."
           }
         },
         "es": {
@@ -4755,7 +4755,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chief on the Mac runs on a separate agent service, so it takes this iPhone's chats only while Full access is on."
+            "value": "Chief on the Mac runs on a separate agent service; it takes this iPhone's chats only with Full access on."
           }
         },
         "es": {
@@ -5127,127 +5127,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لم يتمكن cmux على %@ من تأكيد وصول هذا الـ iPhone. افتح cmux على الـ Mac، ثم حاول مرة أخرى."
+            "value": "لم يتمكن cmux على %@ من تأكيد وصول هذا الـ iPhone. افتح cmux على الـ Mac."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux na %@ nije mogao potvrditi pristup ovog iPhonea. Otvorite cmux na Macu, pa pokušajte ponovo."
+            "value": "cmux na %@ nije mogao potvrditi pristup ovog iPhonea. Otvorite cmux na Macu."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux på %@ kunne ikke bekræfte denne iPhones adgang. Åbn cmux på Mac'en, og prøv så igen."
+            "value": "cmux på %@ kunne ikke bekræfte denne iPhones adgang. Åbn cmux på Mac'en."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux auf %@ konnte den Zugriff dieses iPhones nicht bestätigen. Öffne cmux auf dem Mac und versuche es dann noch einmal."
+            "value": "cmux auf %@ konnte den Zugriff dieses iPhones nicht bestätigen. Öffne cmux auf dem Mac."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ couldn't confirm this iPhone's access. Open cmux on the Mac, then try again."
+            "value": "cmux on %@ couldn't confirm this iPhone's access. Open cmux on the Mac."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux en %@ no pudo confirmar el acceso de este iPhone. Abre cmux en el Mac y vuelve a intentarlo."
+            "value": "cmux en %@ no pudo confirmar el acceso de este iPhone. Abre cmux en el Mac."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux sur %@ n’a pas pu confirmer l’accès de cet iPhone. Ouvrez cmux sur le Mac, puis réessayez."
+            "value": "cmux sur %@ n’a pas pu confirmer l’accès de cet iPhone. Ouvrez cmux sur le Mac."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux su %@ non è riuscito a confermare l’accesso di questo iPhone. Apri cmux sul Mac, poi riprova."
+            "value": "cmux su %@ non è riuscito a confermare l’accesso di questo iPhone. Apri cmux sul Mac."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ の cmux はこの iPhone のアクセスを確認できませんでした。Mac で cmux を開いてから、もう一度お試しください。"
+            "value": "%@ の cmux はこの iPhone のアクセスを確認できませんでした。Mac で cmux を開いてください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux នៅលើ %@ មិនអាចបញ្ជាក់សិទ្ធិចូលរបស់ iPhone នេះបានទេ។ សូមបើក cmux នៅលើ Mac រួចព្យាយាមម្ដងទៀត។"
+            "value": "cmux នៅលើ %@ មិនអាចបញ្ជាក់សិទ្ធិចូលរបស់ iPhone នេះបានទេ។ សូមបើក cmux នៅលើ Mac។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@의 cmux가 이 iPhone의 접근 권한을 확인하지 못했습니다. Mac에서 cmux를 연 다음 다시 시도하세요."
+            "value": "%@의 cmux가 이 iPhone의 접근 권한을 확인하지 못했습니다. Mac에서 cmux를 여세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux på %@ kunne ikke bekrefte tilgangen til denne iPhonen. Åpne cmux på Macen, og prøv deretter igjen."
+            "value": "cmux på %@ kunne ikke bekrefte tilgangen til denne iPhonen. Åpne cmux på Macen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux na %@ nie mógł potwierdzić dostępu tego iPhone’a. Otwórz cmux na Macu, a potem spróbuj ponownie."
+            "value": "cmux na %@ nie mógł potwierdzić dostępu tego iPhone’a. Otwórz cmux na Macu."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O cmux em %@ não conseguiu confirmar o acesso deste iPhone. Abra o cmux no Mac e tente novamente."
+            "value": "O cmux em %@ não conseguiu confirmar o acesso deste iPhone. Abra o cmux no Mac."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux на %@ не смог подтвердить доступ этого iPhone. Откройте cmux на Mac, затем попробуйте ещё раз."
+            "value": "cmux на %@ не смог подтвердить доступ этого iPhone. Откройте cmux на Mac."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux บน %@ ยืนยันการเข้าถึงของ iPhone เครื่องนี้ไม่ได้ เปิด cmux บน Mac แล้วลองอีกครั้ง"
+            "value": "cmux บน %@ ยืนยันการเข้าถึงของ iPhone เครื่องนี้ไม่ได้ เปิด cmux บน Mac"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ üzerindeki cmux bu iPhone'un erişimini doğrulayamadı. Mac'te cmux'u açın, ardından tekrar deneyin."
+            "value": "%@ üzerindeki cmux bu iPhone'un erişimini doğrulayamadı. Mac'te cmux'u açın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux на %@ не зміг підтвердити доступ цього iPhone. Відкрийте cmux на Mac, а потім спробуйте ще раз."
+            "value": "cmux на %@ не зміг підтвердити доступ цього iPhone. Відкрийте cmux на Mac."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux trên %@ không thể xác nhận quyền truy cập của iPhone này. Hãy mở cmux trên máy Mac, rồi thử lại."
+            "value": "cmux trên %@ không thể xác nhận quyền truy cập của iPhone này. Hãy mở cmux trên máy Mac."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 上的 cmux 无法确认这台 iPhone 的访问权限。请在 Mac 上打开 cmux，然后再试一次。"
+            "value": "%@ 上的 cmux 无法确认这台 iPhone 的访问权限。请在 Mac 上打开 cmux。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 上的 cmux 無法確認這部 iPhone 的存取權限。請在 Mac 上打開 cmux，然後再試一次。"
+            "value": "%@ 上的 cmux 無法確認這部 iPhone 的存取權限。請在 Mac 上打開 cmux。"
           }
         }
       }
@@ -5259,127 +5259,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لم يتمكن cmux على الـ Mac من تأكيد وصول هذا الـ iPhone. افتح cmux على الـ Mac، ثم حاول مرة أخرى."
+            "value": "لم يتمكن cmux على الـ Mac من تأكيد وصول هذا الـ iPhone. افتح cmux على الـ Mac."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux na Macu nije mogao potvrditi pristup ovog iPhonea. Otvorite cmux na Macu, pa pokušajte ponovo."
+            "value": "cmux na Macu nije mogao potvrditi pristup ovog iPhonea. Otvorite cmux na Macu."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux på Mac'en kunne ikke bekræfte denne iPhones adgang. Åbn cmux på Mac'en, og prøv så igen."
+            "value": "cmux på Mac'en kunne ikke bekræfte denne iPhones adgang. Åbn cmux på Mac'en."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux auf dem Mac konnte den Zugriff dieses iPhones nicht bestätigen. Öffne cmux auf dem Mac und versuche es dann noch einmal."
+            "value": "cmux auf dem Mac konnte den Zugriff dieses iPhones nicht bestätigen. Öffne cmux auf dem Mac."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on the Mac couldn't confirm this iPhone's access. Open cmux on the Mac, then try again."
+            "value": "cmux on the Mac couldn't confirm this iPhone's access. Open cmux on the Mac."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux en el Mac no pudo confirmar el acceso de este iPhone. Abre cmux en el Mac y vuelve a intentarlo."
+            "value": "cmux en el Mac no pudo confirmar el acceso de este iPhone. Abre cmux en el Mac."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux sur le Mac n’a pas pu confirmer l’accès de cet iPhone. Ouvrez cmux sur le Mac, puis réessayez."
+            "value": "cmux sur le Mac n’a pas pu confirmer l’accès de cet iPhone. Ouvrez cmux sur le Mac."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux sul Mac non è riuscito a confermare l’accesso di questo iPhone. Apri cmux sul Mac, poi riprova."
+            "value": "cmux sul Mac non è riuscito a confermare l’accesso di questo iPhone. Apri cmux sul Mac."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac の cmux はこの iPhone のアクセスを確認できませんでした。Mac で cmux を開いてから、もう一度お試しください。"
+            "value": "Mac の cmux はこの iPhone のアクセスを確認できませんでした。Mac で cmux を開いてください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux នៅលើ Mac មិនអាចបញ្ជាក់សិទ្ធិចូលរបស់ iPhone នេះបានទេ។ សូមបើក cmux នៅលើ Mac រួចព្យាយាមម្ដងទៀត។"
+            "value": "cmux នៅលើ Mac មិនអាចបញ្ជាក់សិទ្ធិចូលរបស់ iPhone នេះបានទេ។ សូមបើក cmux នៅលើ Mac។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac의 cmux가 이 iPhone의 접근 권한을 확인하지 못했습니다. Mac에서 cmux를 연 다음 다시 시도하세요."
+            "value": "Mac의 cmux가 이 iPhone의 접근 권한을 확인하지 못했습니다. Mac에서 cmux를 여세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux på Macen kunne ikke bekrefte tilgangen til denne iPhonen. Åpne cmux på Macen, og prøv deretter igjen."
+            "value": "cmux på Macen kunne ikke bekrefte tilgangen til denne iPhonen. Åpne cmux på Macen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux na Macu nie mógł potwierdzić dostępu tego iPhone’a. Otwórz cmux na Macu, a potem spróbuj ponownie."
+            "value": "cmux na Macu nie mógł potwierdzić dostępu tego iPhone’a. Otwórz cmux na Macu."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O cmux no Mac não conseguiu confirmar o acesso deste iPhone. Abra o cmux no Mac e tente novamente."
+            "value": "O cmux no Mac não conseguiu confirmar o acesso deste iPhone. Abra o cmux no Mac."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux на Mac не смог подтвердить доступ этого iPhone. Откройте cmux на Mac, затем попробуйте ещё раз."
+            "value": "cmux на Mac не смог подтвердить доступ этого iPhone. Откройте cmux на Mac."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux บน Mac ยืนยันการเข้าถึงของ iPhone เครื่องนี้ไม่ได้ เปิด cmux บน Mac แล้วลองอีกครั้ง"
+            "value": "cmux บน Mac ยืนยันการเข้าถึงของ iPhone เครื่องนี้ไม่ได้ เปิด cmux บน Mac"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac'teki cmux bu iPhone'un erişimini doğrulayamadı. Mac'te cmux'u açın, ardından tekrar deneyin."
+            "value": "Mac'teki cmux bu iPhone'un erişimini doğrulayamadı. Mac'te cmux'u açın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux на Mac не зміг підтвердити доступ цього iPhone. Відкрийте cmux на Mac, а потім спробуйте ще раз."
+            "value": "cmux на Mac не зміг підтвердити доступ цього iPhone. Відкрийте cmux на Mac."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux trên máy Mac không thể xác nhận quyền truy cập của iPhone này. Hãy mở cmux trên máy Mac, rồi thử lại."
+            "value": "cmux trên máy Mac không thể xác nhận quyền truy cập của iPhone này. Hãy mở cmux trên máy Mac."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac 上的 cmux 无法确认这台 iPhone 的访问权限。请在 Mac 上打开 cmux，然后再试一次。"
+            "value": "Mac 上的 cmux 无法确认这台 iPhone 的访问权限。请在 Mac 上打开 cmux。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac 上的 cmux 無法確認這部 iPhone 的存取權限。請在 Mac 上打開 cmux，然後再試一次。"
+            "value": "Mac 上的 cmux 無法確認這部 iPhone 的存取權限。請在 Mac 上打開 cmux。"
           }
         }
       }

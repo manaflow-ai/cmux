@@ -324,14 +324,14 @@ import Testing
     static let macRefusals: [(reason: String, code: String, english: String)] = [
         ("device.revoked", "agent_session.not_trusted", "this phone was removed from this Mac"),
         ("daemon.outdated", "not_trusted", "this Mac's cmux daemon is older than this phone's lane"),
-        ("acpmux.outdated", "agent_session.not_trusted", "cmux on this Mac is finishing an update; try again in a moment"),
-        ("daemon.updating", "not_trusted", "cmux on this Mac is finishing an update; try again in a moment"),
+        ("acpmux.outdated", "agent_session.not_trusted", "cmux on this Mac is finishing an update"),
+        ("daemon.updating", "not_trusted", "cmux on this Mac is finishing an update"),
         ("chief.separate_agent_service", "not_trusted",
          "Chief on this Mac runs on a separate agent service and takes this phone's agent chats only while its Full access is on"),
         ("chief.owner_outdated", "not_trusted",
          "an older cmux runs Chief on this Mac and takes this phone's agent chats only while its Full access is on"),
         ("chief.access_unconfirmed", "not_trusted",
-         "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac, then try again"),
+         "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac"),
     ]
 
     /// What the phone says for a refusal in ``macRefusals`` (not `daemon.outdated`'s start, which is
@@ -349,7 +349,7 @@ import Testing
 
     /// A start the Mac still refuses for this iPhone (past the quiet tries for an update) reads in
     /// the phone's words, naming the Mac when the phone knows its name: a removed phone says so, a
-    /// Mac finishing an update says to try again in a moment, an older daemon there reads as a Mac
+    /// Mac finishing an update says so, an older daemon there reads as a Mac
     /// to update, Chief's lane says why it takes this iPhone's chats only with Full access on.
     @Test func aStartTheMacRefusesForThisIPhoneIsNeverTheMacsEnglish() throws {
         typealias B = LiveWorkspaceCreationBackend

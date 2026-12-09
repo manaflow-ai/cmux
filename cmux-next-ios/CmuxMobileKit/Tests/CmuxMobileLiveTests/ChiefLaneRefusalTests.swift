@@ -20,16 +20,16 @@ import Testing
     static let refusals: [(reason: String, english: String, named: String, unnamed: String)] = [
         ("chief.separate_agent_service",
          "Chief on this Mac runs on a separate agent service and takes this phone's agent chats only while its Full access is on",
-         "Chief on Studio Mac runs on a separate agent service, so it takes this iPhone's chats only while Full access is on.",
-         "Chief on the Mac runs on a separate agent service, so it takes this iPhone's chats only while Full access is on."),
+         "Chief on Studio Mac runs on a separate agent service; it takes this iPhone's chats only with Full access on.",
+         "Chief on the Mac runs on a separate agent service; it takes this iPhone's chats only with Full access on."),
         ("chief.owner_outdated",
          "an older cmux runs Chief on this Mac and takes this phone's agent chats only while its Full access is on",
          "An older cmux runs Chief on Studio Mac, so it takes this iPhone's chats only while Full access is on.",
          "An older cmux runs Chief on the Mac, so it takes this iPhone's chats only while Full access is on."),
         ("chief.access_unconfirmed",
-         "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac, then try again",
-         "cmux on Studio Mac couldn't confirm this iPhone's access. Open cmux on the Mac, then try again.",
-         "cmux on the Mac couldn't confirm this iPhone's access. Open cmux on the Mac, then try again."),
+         "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac",
+         "cmux on Studio Mac couldn't confirm this iPhone's access. Open cmux on the Mac.",
+         "cmux on the Mac couldn't confirm this iPhone's access. Open cmux on the Mac."),
     ]
 
     /// The mobile host's answer to `agent-session-start` refused with `reason` (its `not_trusted`,

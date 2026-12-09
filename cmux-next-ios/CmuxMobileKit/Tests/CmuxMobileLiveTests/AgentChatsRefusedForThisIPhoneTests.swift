@@ -21,12 +21,12 @@ import Testing
     static let refusals: [(reason: String, english: String)] = [
         ("device.revoked", "this phone was removed from this Mac"),
         ("daemon.outdated", "this Mac's cmux daemon is older than this phone's lane"),
-        ("acpmux.outdated", "cmux on this Mac is finishing an update; try again in a moment"),
-        ("daemon.updating", "cmux on this Mac is finishing an update; try again in a moment"),
+        ("acpmux.outdated", "cmux on this Mac is finishing an update"),
+        ("daemon.updating", "cmux on this Mac is finishing an update"),
         ("chief.separate_agent_service",
          "Chief on this Mac runs on a separate agent service and takes this phone's agent chats only while its Full access is on"),
         ("chief.owner_outdated", "an older cmux runs Chief on this Mac and takes this phone's agent chats only while its Full access is on"),
-        ("chief.access_unconfirmed", "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac, then try again"),
+        ("chief.access_unconfirmed", "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac"),
     ]
 
     /// The Mac's acpmux: it lists and attaches the chat `s1`, lists Claude, and refuses each

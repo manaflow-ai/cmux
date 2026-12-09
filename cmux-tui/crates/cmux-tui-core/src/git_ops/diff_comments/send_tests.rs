@@ -153,11 +153,7 @@ fn a_phones_held_back_review_says_why() {
     let session = session("held");
     let handed = RefCell::new(Vec::new());
     for (wait, copy) in [
-        (
-            PhoneWait::Pending,
-            "nothing was sent: this Mac is still setting up this phone's access; try again in a \
-             moment",
-        ),
+        (PhoneWait::Pending, "nothing was sent: this Mac is still setting up this phone's access"),
         (
             PhoneWait::AccessChanged,
             "nothing was sent: this phone's access to this Mac changed while the review was on \
