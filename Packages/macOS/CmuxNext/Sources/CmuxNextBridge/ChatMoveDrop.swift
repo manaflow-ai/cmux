@@ -42,6 +42,9 @@ public struct ChatMoveDrop {
         chat(of: id).map { host.chatMoveTargets($0.0).map(MachineID.init) } ?? []
     }
 
+    /// Row `id`'s one chat tab (its right-click Move to); nil for a row with no chat or several.
+    public func chatTab(of id: WorkspaceID) -> AgentTabKey? { chat(of: id)?.0 }
+
     /// Row `id`'s one chat tab and the machine it is on.
     private func chat(of id: WorkspaceID) -> (AgentTabKey, String)? {
         guard let workspace = host.chatMoveWorkspace(id.rawValue), let machine = host.chatMoveMachine(ofWorkspace: id.rawValue) else { return nil }

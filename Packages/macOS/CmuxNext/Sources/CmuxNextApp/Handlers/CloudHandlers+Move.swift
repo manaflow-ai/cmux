@@ -60,27 +60,14 @@ extension CloudHandlers {
             if target == nil && !interactive { return .refused(SSHChatMoveStrings.failed) }
             var pinned = invocation.onMachine(key.machine)
             pinned.target = ActionTargetRef(kind: .tab, id: key.key)
-            let options = CloudMoveTargetRules.MoveOptions(
-                afterTurn: invocation["afterTurn"]?.boolValue == true,
-                interrupt: invocation["interrupt"]?.boolValue == true,
-                carryChanges: invocation["carryChanges"]?.boolValue == true,
-                leaveDirty: invocation["leaveDirty"]?.boolValue == true,
-                dryRun: invocation["dryRun"]?.boolValue == true
-            )
+            let options = SSHChatMoveStrings.options(invocation)
             // action-wait-allow: acpmux moves the chat over ssh (another process); where it went is known only once the move answers
             return .waiting(.externalProcess) {
                 let peers = ((try? await AcpmuxPeerList(socketPath: acpmux.socketPath).peers()) ?? []).map { CloudMoveTargetRules.Peer(name: $0.name, url: $0.url ?? "") }
                 if target == nil {
-                    var params: [String: any Sendable] = [:]
-                    if case .success(let call) = CloudMoveTargetRules().sshMove(chat, to: "auto", peers: peers),
-                       let source = call.source { params["source"] = source }
-                    guard let data = try? await acpmux.catalogCall("_acpmux/move_targets", params: params),
-                          let reply = await CloudMoveTargetRules().paletteReply(data) else {
-                        return ActionWorkFailure(SSHChatMoveStrings.failed)
-                    }
-                    moveChoices = reply.targets.filter { $0.reason == nil }.map {
-                        ActionEnumCase(value: $0.id, title: $0.label, subtitle: $0.status)
-                    }
+                    guard let choices = await SSHChatMoveStrings.choices(chat, peers: peers, ask: { try await acpmux.catalogCall("_acpmux/move_targets", params: $0) })
+                    else { return ActionWorkFailure(SSHChatMoveStrings.failed) }
+                    moveChoices = choices
                     guard registry.ask("agent.moveToMachine", pinned, ActionArgumentAsk(argument: "machine")) else {
                         return ActionWorkFailure(SSHChatMoveStrings.failed)
                     }
@@ -90,21 +77,9 @@ extension CloudHandlers {
                 var outcome = await run.run(chat, to: target, peers: peers, options: options)
                 if case .needsConfirmation(let code, let dirty) = outcome {
                     guard interactive else { return ActionWorkFailure(SSHChatMoveStrings.message(outcome)) }
-                    let running = code == "running_turn"
-                    let buttons: [CmuxDialogButton] = running
-                        ? [.cancel(), .init(id: "now", title: SSHChatMoveStrings.moveNow, key: "m"),
-                           .init(id: "after", title: SSHChatMoveStrings.afterTurn, role: .default)]
-                        : [.cancel(), .init(id: "carry", title: SSHChatMoveStrings.carryChanges, role: .default)]
-                    let spec = CmuxDialogSpec(title: SSHChatMoveStrings.moveTitle,
-                        lines: [dirty == true ? SSHChatMoveStrings.dirty : SSHChatMoveStrings.running],
-                        buttons: buttons, identifier: "chat.move.confirm")
                     let scope: CmuxDialogScope = services.windows.active?.window.map(CmuxDialogScope.window) ?? .app
-                    let answer = await CmuxDialogCenter.shared.present(spec, in: scope)
-                    guard !answer.isCancel, !answer.isDismissal else { return nil }
-                    var confirmed = options
-                    confirmed.afterTurn = answer.button == "after"
-                    confirmed.interrupt = answer.button == "now"
-                    confirmed.carryChanges = dirty == true && !confirmed.leaveDirty
+                    let answer = await CmuxDialogCenter.shared.present(SSHChatMoveStrings.confirm(running: code == "running_turn", dirty: dirty), in: scope)
+                    guard let confirmed = SSHChatMoveStrings.options(options, answer: answer, dirty: dirty) else { return nil }
                     outcome = await run.run(chat, to: target, peers: peers, options: confirmed)
                 }
                 guard case .moved(let moved) = outcome else { return ActionWorkFailure(SSHChatMoveStrings.message(outcome)) }

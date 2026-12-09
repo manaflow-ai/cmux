@@ -6,7 +6,9 @@ import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextCloud
 import CmuxNextCompat
+import CmuxNextCloudUI
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextLayout
 import CmuxNextSettings
@@ -452,6 +454,13 @@ final class SidebarBridge {
                               detail: header?.compatibilityDetail == true ? compat.map(CloudStrings.compatibility) : nil)
     }
 
+    /// A lone chat's row's Move to <machine>: its chat menu's rows (ChatMoveMenu).
+    private func chatMoveRows(_ target: SidebarContextTarget) -> [NSMenuItem] {
+        guard case let .workspaces(ids) = target, ids.count == 1, let chat = ids.first.flatMap(ChatMoveDrop(host: services).chatTab(of:)) else { return [] }
+        let rows = services.agentTabs.machineTargets(chat).filter { $0.reason == nil }.map { (id: $0.id, label: $0.label.isEmpty ? WorkspaceVerbStrings.thisMac : $0.label) }
+        return ChatMoveMenu.item(services.registry, action: ActionID(rawValue: CloudMoveTargets.move), tab: chat.key, machine: chat.machine, rows: rows).map { [$0] } ?? []
+    }
+
     func contextMenu(for target: SidebarContextTarget) -> NSMenu? {
         switch target {
         // A pinned workspace's tile has its row's menu: name, colors, Unpin (a tile's
@@ -467,7 +476,8 @@ final class SidebarBridge {
             }
         case .layoutSection(let id): layoutSectionMenu(id)?.themeRows(in: container.themeScope.fullStrength)
         case .background: withWidgetItems(SidebarContextMenus.menu(for: target, model: model, services: services, scope: container.themeScope.fullStrength))?.themeRows(in: container.themeScope.fullStrength)
-        default: SidebarContextMenus.menu(for: target, model: model, services: services, scope: container.themeScope.fullStrength)
+        default: SidebarContextMenus.menu(for: target, model: model, services: services, scope: container.themeScope.fullStrength,
+                                          trailing: chatMoveRows(target))
         }
     }
 

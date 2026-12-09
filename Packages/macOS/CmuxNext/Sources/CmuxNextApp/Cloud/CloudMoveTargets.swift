@@ -1,3 +1,4 @@
+import CmuxNextActions
 import CmuxNextAgentActivity
 import CmuxNextAgentPane
 import CmuxNextCloud
@@ -8,6 +9,19 @@ import CmuxNextServer
 /// Where a started chat's Move to… can take it (SSH machines and acpmux peers via ``SSHChatMoveRun``).
 @MainActor
 enum CloudMoveTargets {
+    static let move = "agent.moveToMachine"
+    /// Move to <machine> for any chat, not behind Cloud (Leo, 2026-12-08: "do we want to eb able to do mac to mac transfers?"):
+    /// the chat menu's, composer's and sidebar's rows (Rust's rule, signed out) and the move each runs; #76577 emptied both.
+    static func wire(_ tabs: AgentTabStore, _ services: AppServices) {
+        tabs.machineTargets = { [weak services, weak tabs] tab in
+            services.map { s in CloudMoveTargetRules().targets(chat(record: tabs?.record(for: tab)?.record, machine: tab.machine, services: s) ?? .init(offered: false, started: false, chief: false, running: nil, elsewhere: true, backHome: false, machines: []))
+                .filter { $0.action == move }.map { AgentPaneMoveTarget(id: $0.id, label: $0.label, status: $0.status ?? "", kind: $0.kind) } } ?? []
+        }
+        tabs.moveAgentToMachine = { [weak tabs] tab, machine in
+            tabs?.actionRegistry?.perform(ActionID(rawValue: move), invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: tab.key), arguments: ["machine": .string(machine)], origin: .user).onMachine(tab.machine)) ?? false
+        }
+    }
+
     /// What the rule reads of the chat whose tab names `record`, on the daemon of `machine`.
     static func chat(record: AgentSessionRef?, machine: String, services: AppServices) -> CloudMoveTargetRules.Chat? {
         guard let record else { return nil }

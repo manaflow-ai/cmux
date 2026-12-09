@@ -85,3 +85,47 @@ fn a_peer_is_matched_by_name_before_url_and_any_case() {
     assert_eq!(peer_of(&machine, &peers[..1]), Some("other"));
     assert_eq!(peer_of(&machine, &[]), None);
 }
+
+/// Mac to Mac needs no Cloud (Leo, 2026-12-08: "we have cloud feature flagged and therefore move to cloud feature
+/// flagged but theres' nothing stopping us in anything yet"): signed out, a chat of this Mac lists every connected Mac
+/// and Linux host its acpmux reaches, never one that is down, and each one moves through acpmux's own transfer.
+#[test]
+fn signed_out_a_chat_of_this_mac_lists_every_connected_mac() {
+    let chat = Chat {
+        offered: false,
+        started: true,
+        ssh: vec![
+            ssh_machine("peer:mac-b", &["mac-b"]),
+            SshMachine { online: false, ..ssh_machine("peer:mac-a", &["mac-a"]) },
+            ssh_machine("ssh-linux", &["linux-box"]),
+        ],
+        ..Chat::default()
+    };
+    let targets = targets(&chat);
+    assert_eq!(ids(&targets), ["peer:mac-b", "ssh-linux"]);
+    assert!(targets.iter().all(|t| t.kind == "ssh" && t.action == action::SSH_MOVE), "{targets:?}");
+}
+
+/// A chat another Mac runs (shown here through its peer) lists this Mac first, then the other Macs, never its own.
+#[test]
+fn signed_out_a_chat_of_another_mac_lists_this_mac_and_the_others() {
+    let chat = Chat {
+        offered: false,
+        started: true,
+        session: Some("mac-a/chat-a".into()),
+        ssh: vec![ssh_machine("peer:mac-a", &["mac-a"]), ssh_machine("peer:mac-b", &["mac-b"])],
+        ..Chat::default()
+    };
+    let targets = targets(&chat);
+    assert_eq!(ids(&targets), ["local", "peer:mac-b"]);
+    assert!(targets.iter().all(|t| t.action == action::SSH_MOVE), "{targets:?}");
+}
+
+/// Signed in, the same chat lists Cloud's machines first and the Macs after them: one menu.
+#[test]
+fn signed_in_the_macs_follow_the_cloud_machines() {
+    let chat = Chat { ssh: vec![ssh_machine("peer:mac-b", &["mac-b"])], ..chat() };
+    let targets = targets(&chat);
+    assert_eq!(ids(&targets), ["a", "b", "peer:mac-b"]);
+    assert_eq!(targets[2].action, action::SSH_MOVE);
+}
