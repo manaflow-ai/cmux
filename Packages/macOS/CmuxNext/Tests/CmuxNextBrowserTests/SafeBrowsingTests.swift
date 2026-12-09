@@ -172,6 +172,28 @@ import Testing
         #expect(!service.covers(other))
     }
 
+    @Test func webKitKeepsBuiltInWarningOffWhileCustomChecksRemainEnabled() {
+        let engine = WebKitEngine(fileInput: NoFileInput(), stores: .inMemory())
+        let service = SafeBrowsingService(backend: FakeBackend { _ in
+            SafeBrowsingSearchResult(matches: [], cacheDuration: .seconds(60))
+        })
+        engine.configureSafeBrowsing(service)
+        let tab = engine.makeWebKitTab()
+        defer { tab.close() }
+
+        #expect(engine.safeBrowsing === service)
+        #expect(service.isActive)
+        #expect(!tab.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+
+        service.isEnabled = false
+        engine.syncSafeBrowsing()
+        #expect(!tab.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+
+        service.isEnabled = true
+        engine.syncSafeBrowsing()
+        #expect(!tab.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+    }
+
     @Test func frameOnlyMatchBlocksSubframesOnlyAndErrorsFailOpen() async throws {
         let url = try #require(URL(string: "https://subframe-threat.example/embed"))
         let exactHash = try #require(SafeBrowsingURL(url.absoluteString)?.fullHashes.first)

@@ -147,7 +147,10 @@ public final class WebKitEngine: BrowserEngine {
             spare.adoptSpare(id: configuration.id, zoom: configuration.zoom)
             // Low Power Mode and Safe Browsing may have changed while it waited (it was in no open-tab list).
             applyRenderRate(fullRate: WebKitRenderRate.prefersFullRate(lowPowerMode: lowPowerMode.isEnabled), to: spare)
-            spare.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled = safeBrowsing?.isEnabled ?? true
+            // WebKit's built-in warning calls SafariSafeBrowsingLibrary synchronously on
+            // the AppKit main thread. SafeBrowsingService performs the custom check
+            // asynchronously before navigation instead.
+            spare.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled = false
             tab = spare
         } else {
             if webViewConfiguration == nil { spareTab.noteLikely() }
@@ -208,7 +211,10 @@ public final class WebKitEngine: BrowserEngine {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = profileStore.dataStore(for: profile)
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        configuration.preferences.isFraudulentWebsiteWarningEnabled = safeBrowsing?.isEnabled ?? true
+        // WebKit's built-in warning calls SafariSafeBrowsingLibrary synchronously on
+        // the AppKit main thread. SafeBrowsingService performs the custom check
+        // asynchronously before navigation instead.
+        configuration.preferences.isFraudulentWebsiteWarningEnabled = false
         configuration.upgradeKnownHostsToHTTPS = httpsFirstMode != .off
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
