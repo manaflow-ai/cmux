@@ -259,7 +259,7 @@ impl BoundSocket {
         let shutdown = Arc::new(AtomicBool::new(false));
         // A later owner may take this listener over (`takeover.rs`).
         #[cfg(unix)]
-        let handover = super::takeover::register(&path, &listener);
+        let handover = super::takeover::register(&path, &listener, slot.clone());
         if let Err(error) = spawn_accept_loop(
             listener,
             slot.clone(),
