@@ -41,6 +41,7 @@ pub mod services;
 pub mod session;
 mod ssh_args;
 pub mod switch_duplicate;
+mod tunnel_pacing;
 pub mod tunnel_resume;
 pub use ssh_artifacts::{
     LinuxPin, PinnedPayload, SSH_PAYLOAD_DOWNLOAD_CAPABILITY,

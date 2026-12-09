@@ -14,6 +14,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::link::{FrameLink, LinkError};
 use crate::per_lane::PerLane;
 use crate::switch_duplicate::{DuplicatingLink, PumpedLink};
+use crate::tunnel_pacing::TunnelPacer;
 
 const RECONNECT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -630,6 +631,10 @@ impl ReliableSession {
                     replay.push((lane, encoded));
                 }
                 outbound.replay_bytes = outbound.replay.iter().map(|entry| entry.bytes).sum();
+                // A new carrier has its own RTT; its replay is sent from now.
+                outbound.pacer = TunnelPacer::default();
+                let now = tokio::time::Instant::now();
+                outbound.delivery.iter_mut().for_each(|entry| entry.pushed = now);
             }
             (staged, replay)
         };
@@ -799,9 +804,18 @@ impl ReliabilityState {
             });
         }
         let delivery_len = outbound.delivery.len();
+        let in_flight = outbound.delivery_bytes;
+        let mut newest = None;
         while outbound.delivery.front().is_some_and(|entry| entry.sequence <= acknowledgement) {
             let Some(entry) = outbound.delivery.pop_front() else { break };
             outbound.delivery_bytes = outbound.delivery_bytes.saturating_sub(entry.bytes);
+            newest = Some(entry.pushed);
+        }
+        if lane == Lane::Tunnel
+            && let Some(pushed) = newest
+        {
+            let last_sent = outbound.next_sequence.saturating_sub(1);
+            outbound.pacer.on_ack(pushed.elapsed(), in_flight, acknowledgement, last_sent);
         }
         while outbound.replay.front().is_some_and(|entry| entry.frame.sequence <= acknowledgement) {
             let Some(entry) = outbound.replay.pop_front() else { break };
@@ -881,6 +895,7 @@ struct OutboundLane {
     delivery_bytes: usize,
     replay: VecDeque<ReplayEntry>,
     replay_bytes: usize,
+    pacer: TunnelPacer,
 }
 
 impl OutboundLane {
@@ -891,8 +906,15 @@ impl OutboundLane {
         limits: SessionLimits,
         replays: bool,
     ) -> Result<(), SessionError> {
+        // Tunnel bytes also wait for the pacer (`tunnel_pacing`); one frame always goes.
+        let window = match frame.lane {
+            Lane::Tunnel if !self.delivery.is_empty() => {
+                limits.delivery_bytes_per_lane.min(self.pacer.window())
+            }
+            _ => limits.delivery_bytes_per_lane,
+        };
         if self.delivery.len() >= limits.delivery_frames_per_lane
-            || self.delivery_bytes.saturating_add(bytes) > limits.delivery_bytes_per_lane
+            || self.delivery_bytes.saturating_add(bytes) > window
         {
             return Err(SessionError::DeliveryWindowFull(frame.lane));
         }
@@ -903,7 +925,8 @@ impl OutboundLane {
             return Err(SessionError::ReplayFull(frame.lane));
         }
         self.delivery_bytes += bytes;
-        self.delivery.push_back(DeliveryEntry { sequence: frame.sequence, bytes });
+        let pushed = tokio::time::Instant::now();
+        self.delivery.push_back(DeliveryEntry { sequence: frame.sequence, bytes, pushed });
         if replays {
             self.replay_bytes += bytes;
             self.replay.push_back(ReplayEntry { frame, bytes });
@@ -926,6 +949,7 @@ impl Default for OutboundLane {
             delivery_bytes: 0,
             replay: VecDeque::new(),
             replay_bytes: 0,
+            pacer: TunnelPacer::default(),
         }
     }
 }
@@ -945,6 +969,7 @@ struct ReplayEntry {
 struct DeliveryEntry {
     sequence: u64,
     bytes: usize,
+    pushed: tokio::time::Instant,
 }
 
 #[derive(Clone)]
