@@ -7,6 +7,8 @@ swaps the dependencies for a short list of path packages. Each file it still com
 provides: the Swift toolchain's, the projection's own targets, and the path packages' targets. An Apple-only import
 (UIKit, SwiftUI, os, OSLog, CryptoKit, Darwin...) or a dropped app target must sit behind a condition that is false
 on Linux (`#if canImport(UIKit)`, `#if os(iOS)`, `#if !os(Linux)`), with a Linux branch where the file needs one.
+The same goes for Foundation API Linux lacks: URLRequest and friends need `import FoundationNetworking`, and
+Darwin-only types (RelativeDateTimeFormatter, ListFormatter, CFNotificationCenter...) need `#if canImport(Darwin)`.
 
 Why a whole-class check: #73277 (2026-12-02) put the iPhone app back to its 2026-11-22 tree and with it removed the
 Linux guards later PRs had added; the ios-kit job then died on the first unguarded import, hiding every later one, and
@@ -138,9 +140,9 @@ def available_modules_cached() -> set[str]:
     return _AVAILABLE
 
 
-def unavailable_imports(source: Path, available: set[str]) -> list[str]:
-    """Imports Linux compiles in `source` that name a module Linux does not have."""
-    found = []
+def live_lines(source: Path) -> list[tuple[int, str]]:
+    """(line number, code) for each line Linux compiles in `source`, comments stripped."""
+    live = []
     # Each frame: (this branch is live on Linux, an earlier branch of this #if was live).
     frames: list[tuple[bool, bool]] = []
     for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
@@ -160,10 +162,40 @@ def unavailable_imports(source: Path, available: set[str]) -> list[str]:
         elif text.startswith("#endif"):
             if frames:
                 frames.pop()
-        elif all(live for live, _ in frames):
-            m = IMPORT.match(text)
-            if m and m.group(1) not in available:
-                found.append(f"{source.relative_to(ROOT)}:{number}: import {m.group(1)}")
+        elif text and all(live for live, _ in frames):
+            live.append((number, text))
+    return live
+
+
+def unavailable_imports(source: Path, available: set[str]) -> list[str]:
+    """Imports Linux compiles in `source` that name a module Linux does not have."""
+    found = []
+    for number, text in live_lines(source):
+        m = IMPORT.match(text)
+        if m and m.group(1) not in available:
+            found.append(f"{source.relative_to(ROOT)}:{number}: import {m.group(1)}")
+    return found
+
+
+# On Linux these live in FoundationNetworking, which `import Foundation` does not bring in.
+NETWORKING_TYPES = re.compile(r"\b(URLRequest|URLSession\w*|HTTPURLResponse|URLResponse|URLProtocol|URLCache)\b")
+# Foundation API that swift-corelibs-foundation lacks: Darwin only, so Linux must not compile a use.
+DARWIN_ONLY_API = re.compile(
+    r"\b(RelativeDateTimeFormatter|ListFormatter|CFNotificationCenter\w*|"
+    r"(?:start|stop)AccessingSecurityScopedResource|NSUbiquitous\w*)\b"
+)
+
+
+def missing_foundation_api(source: Path) -> list[str]:
+    """Live uses of Darwin-only Foundation API, and networking types without `import FoundationNetworking`."""
+    lines = live_lines(source)
+    found = []
+    imports_networking = any(IMPORT.match(t) and IMPORT.match(t).group(1) == "FoundationNetworking" for _, t in lines)
+    for number, text in lines:
+        if not imports_networking and (m := NETWORKING_TYPES.search(text)):
+            found.append(f"{source.relative_to(ROOT)}:{number}: {m.group(1)} needs FoundationNetworking on Linux")
+        if m := DARWIN_ONLY_API.search(text):
+            found.append(f"{source.relative_to(ROOT)}:{number}: {m.group(1)} is Darwin-only")
     return found
 
 
@@ -194,6 +226,14 @@ class MobileKitLinuxProjectionImports(unittest.TestCase):
             "or drop the file from the Linux projection in Package.swift",
         )
 
+    def test_every_compiled_foundation_api_exists_on_linux(self) -> None:
+        bad = [hit for source in compiled_kit_files() for hit in missing_foundation_api(source)]
+        self.assertEqual(
+            bad, [],
+            "add `#if canImport(FoundationNetworking) import FoundationNetworking #endif`, or put the "
+            "Darwin-only call behind `#if canImport(Darwin)` with a Linux branch",
+        )
+
 
 if __name__ == "__main__":
     import sys
@@ -201,7 +241,7 @@ if __name__ == "__main__":
     if "--list" in sys.argv:
         avail = available_modules_cached()
         for f in compiled_kit_files():
-            for hit in unavailable_imports(f, avail):
+            for hit in unavailable_imports(f, avail) + missing_foundation_api(f):
                 print(hit)
         sys.exit(0)
     unittest.main()
