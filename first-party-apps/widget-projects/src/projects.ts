@@ -1,5 +1,5 @@
 // The Projects widget's logic, with no view in it: which projects show and in what order, each
-// project's lettered tile and its color, the machine's color, the short path and the "2h" age.
+// project's icon and its color, the machine's color, the short path and the "2h" age.
 // Pure functions of the daemon's project.list answer, so the tests run them with no host.
 
 export type Size = "small" | "medium" | "large"
@@ -47,6 +47,24 @@ export function displayName(p: Project): string {
 export function letterOf(name: string): string {
   const match = /[\p{L}\p{N}]/u.exec(name)
   return match ? match[0].toLocaleUpperCase() : "?"
+}
+
+/**
+ * The small set of system symbols that make common project types scannable at a glance.
+ *
+ * This deliberately uses the display name and path (rather than inspecting files): project.list
+ * stays cheap, deterministic and useful for older hosts. The order is specific so `ios-app` gets
+ * the phone symbol before the generic `app` token, while an unknown project keeps a quiet folder.
+ */
+export function symbolOf(project: Project): string {
+  const value = `${displayName(project)} ${project.name} ${project.path}`.toLocaleLowerCase()
+  const has = (words: readonly string[]) => words.some((word) => new RegExp(`(?:^|[\\/._\\s-])${word}(?:$|[\\/._\\s-])`, "u").test(value))
+  if (has(["web", "website", "site", "frontend", "landing"])) return "globe"
+  if (has(["api", "backend", "server", "service", "daemon", "worker", "gateway"])) return "server.rack"
+  if (has(["ios", "iphone", "ipad", "mobile", "android", "app"])) return "iphone"
+  if (has(["note", "notes", "docs", "doc", "documentation", "blog", "journal", "readme"])) return "doc.text"
+  if (has(["dotfile", "dotfiles", "config", "settings", "design", "theme", "system"])) return "gearshape"
+  return "folder"
 }
 
 const lastUsed = (p: Project) => Number(p.last_used_ms) || 0
