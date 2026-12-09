@@ -25,7 +25,7 @@ extension SidebarLayout {
         guard let index = lastIndex(startingAtOrBefore: y) else {
             return rows.first { $0.section != .pinned }.map { SidebarEmptyAreaTarget(section: $0.section) }
         }
-        let above = rows[index]
+        let above = resolvedRow(at: index)
         guard above.section != .pinned else { return nil }
         if let group = groupOpening(below: above) {
             let extent = above.maxY + metrics.rowSpacing

@@ -59,6 +59,7 @@ extension SidebarListViewComponents {
         }
         if !swap.redrawn.isEmpty || !swap.gone.isEmpty {
             displayed = swap.layout
+            geometryAdapter.noteFolded(layout: displayed, metrics: metrics, options: options(includeGap: false))
             withRowGeometry {
                 Motion.withoutAnimation { showLineSwap(redrawn: swap.redrawn, gone: swap.gone) }
             }
@@ -89,6 +90,7 @@ extension SidebarListViewComponents {
     /// does not is the failure.
     private func lineSwap(of cut: SidebarListBlocks, lined: Bool) -> LineSwap {
         var layout = displayed
+        layout.materializeProjectedGeometry()
         let spacing = layout.rowSpacing, width = bounds.width
         var redrawn: [SidebarRowKey] = [], gone: [SidebarRowKey] = []
         for id in cut.sectionIDs {

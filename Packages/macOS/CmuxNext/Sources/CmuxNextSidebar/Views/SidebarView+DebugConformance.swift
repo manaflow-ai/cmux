@@ -162,7 +162,7 @@ extension SidebarViewComponents {
     public func debugConformanceViewport() -> [String: Any] {
         let clip = scrollView.contentView.bounds
         var rows: [[String: Any]] = []
-        for row in list.displayed.rows where row.maxY > clip.minY && row.y < clip.maxY {
+        for idx in list.displayed.rows.indices { let row = list.displayed.resolvedRow(at: idx); guard row.maxY > clip.minY && row.y < clip.maxY else { continue }
             var entry: [String: Any] = ["key": "\(row.key)", "screen_y": Double(row.y - clip.minY), "height": Double(row.height)]
             if let view = list.rowViews[row.key], !view.isHidden {
                 let shown = (view.layer?.presentation() ?? view.layer)?.frame ?? view.frame
@@ -389,7 +389,7 @@ extension SidebarListViewComponents {
                 for key in shownKeys.subtracting(freshKeys).prefix(8) { add("layout", "\(key)", "listed", shown: "listed", fresh: "not listed") }
                 for key in freshKeys.subtracting(shownKeys).prefix(8) { add("layout", "\(key)", "listed", shown: "not listed", fresh: "listed") }
             } else {
-                for (shown, made) in zip(displayed.rows, fresh.rows) where shown != made {
+                for idx in displayed.rows.indices { let shown = displayed.resolvedRow(at: idx), made = fresh.rows[idx]; guard shown != made else { continue }
                     if shown.key != made.key {
                         add("layout", "\(shown.key)", "order", shown: "\(shown.key)", fresh: "\(made.key)")
                         continue
@@ -464,8 +464,8 @@ extension SidebarListViewComponents {
 
     func conformanceRows(keys: Set<String>?, limit: Int) -> [[String: Any]] {
         var out: [[String: Any]] = []
-        for (index, row) in displayed.rows.enumerated() {
-            let id = Self.id(row.key), text = "\(row.key)"
+        for index in displayed.rows.indices {
+            let row = displayed.resolvedRow(at: index); let id = Self.id(row.key), text = "\(row.key)"
             if let keys, !keys.contains(id), !keys.contains(text) { continue }
             guard out.count < limit else { break }
             var entry: [String: Any] = [

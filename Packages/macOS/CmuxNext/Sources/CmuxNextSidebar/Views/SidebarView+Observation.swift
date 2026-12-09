@@ -216,6 +216,7 @@ extension SidebarViewComponents {
             || lastState?.rowTuning != state.rowTuning
             || lastState?.needsYouMark != state.needsYouMark || lastState?.animatesLoops != state.animatesLoops
             || lastState?.tabShape != state.tabShape || lastState?.rowFlows != state.rowFlows
+            || lastState?.preferences.density != state.preferences.density
         if lastState?.titlebarRow != state.titlebarRow {
             // The window root sets the reserve from the toolbar band, whose width follows the same tokens.
             window?.contentView?.needsLayout = true
@@ -234,14 +235,16 @@ extension SidebarViewComponents {
         let treeChanged = lastState?.treeShape != state.treeShape
             || lastState?.treeStates != state.treeStates && tree.state != nil && !tree.collapsed.isEmpty
         let treeSelectionChanged = lastState?.treeKeeps != state.treeKeeps
-        let rowsChanged = lastState?.sectionsRevision != state.sectionsRevision || lastState?.filter != state.filter || chromeChanged || profileChanged
-            || state.preferences.changesList(from: lastState?.preferences) || treeChanged || treeSelectionChanged
+        let nonChromeRowsChanged = lastState?.sectionsRevision != state.sectionsRevision || lastState?.filter != state.filter || profileChanged
+            || state.preferences.changesListContent(from: lastState?.preferences) || treeChanged || treeSelectionChanged
             || lastState?.history != state.history
             || lastState?.workspacesAsTabs != state.workspacesAsTabs
             || lastState?.groupsByStatus != state.groupsByStatus
             || lastState?.rowLimit != state.rowLimit || lastState?.groupLineLayout != state.groupLineLayout
             || lastState?.groupChromeShape != state.groupChromeShape
             || lastState?.groupLineJoinsBar != state.groupLineJoinsBar || lastState?.noColorBlocks != state.noColorBlocks
+        let rowsChanged = nonChromeRowsChanged || chromeChanged
+        let pureDensityChange = chromeChanged && !nonChromeRowsChanged && !selectionChanged && lastState != nil
         let listChanged = rowsChanged || selectionChanged
         let previous = lastState == nil ? nil : lastSections
         // A restore's arrival never moves rows on a spring, even right after a click or key (the user-intent window):
@@ -279,6 +282,7 @@ extension SidebarViewComponents {
         // rows here cuts them again, with the rows.
         if rowsChanged, model.docDrag != nil, let blocks = list.givenBlocks, !(state.bandOrder.isEmpty && blocks.bands.isEmpty),
            !blocks.cutIsCurrent(orders: state.bandOrder, groups: model.bandGroups) { updateBands(reloadsList: false) }
+        if pureDensityChange, model.docDrag != nil { updateBands(reloadsList: false) }
         if listChanged {
             if profileChanged {
                 showSpace(leaving: lastState?.activeProfile, entering: state.activeProfile)
@@ -293,6 +297,8 @@ extension SidebarViewComponents {
                 // A new selection shows now, wherever the pointer is (it is the user's, or asks to be seen).
                 list.reload(animated: !arrives && Self.animatesReload(from: previous, to: model.sections) && model.followsUserIntent, fromModel: true)
                 if rowsChanged { SidebarNewRowTimer.shared.drew(model.sections, in: window) }
+            } else if pureDensityChange, list.geometryAdapter.reprojectVisible(in: list) {
+                // O(1) parametric B-tree density reprojection: skips O(W) layout rebuild & row caches.
             } else if rowsChanged {
                 // Only a change the user asked for moves rows; others show in place, after the pointer leaves (calm-sidebar-movement).
                 if list.showModelChange(animates: !arrives && Self.animatesReload(from: previous, to: model.sections)) {

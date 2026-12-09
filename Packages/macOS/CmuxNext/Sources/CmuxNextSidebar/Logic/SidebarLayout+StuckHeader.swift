@@ -15,7 +15,7 @@ extension SidebarLayout {
         guard let first = lastIndex(startingAtOrBefore: top), let member = rows[first].group else { return nil }
         let group = topLevel(member)
         guard let position = position(of: .group(group)), position <= first else { return nil }
-        let header = rows[position]
+        let header = resolvedRow(at: position)
         guard header.y < top, !header.isCollapsed else { return nil }
         func inGroup(_ row: SidebarRow) -> Bool { row.group.map { topLevel($0) } == group }
         // The group's last row that starts above the header's bottom edge; a row after it in the group means the group
@@ -23,7 +23,7 @@ extension SidebarLayout {
         var last = lastIndex(startingAtOrBefore: top + header.height) ?? first
         while last > first, !inGroup(rows[last]) { last -= 1 }
         let goesOn = last + 1 < rows.count && inGroup(rows[last + 1])
-        let y = goesOn ? top : min(top, rows[last].maxY - header.height)
+        let y = goesOn ? top : min(top, resolvedRow(at: last).maxY - header.height)
         return y + header.height > top ? (position, y) : nil
     }
 }

@@ -32,16 +32,14 @@ extension SidebarLayout {
     /// (`SidebarListViewComponents.selectionReveal`). Nil when the layout does not show `key`.
     func revealExtent(id: SidebarRowKey, row key: SidebarRowKey, span: (start: CGFloat, length: CGFloat)? = nil,
                       height: CGFloat) -> ListViewport<SidebarRowKey>.Item? {
-        guard let row = row(for: key) else { return nil }
-        // O(log n): `row(for:)` found it, rows are sorted by y; equal tops (empty rows) fall back to a scan.
-        guard let index = lastIndex(startingAtOrBefore: row.y).flatMap({ rows[$0].key == key ? $0 : nil })
-            ?? rows.firstIndex(where: { $0.key == key }) else { return nil }
+        guard let index = position(of: key) else { return nil }
+        let row = resolvedRow(at: index)
         let start = span?.start ?? row.y, end = start + (span?.length ?? row.height)
         var lead = row.key.isBlock ? row.y : start
         var above = index - 1
         // A collapsed group is a stop of its own, not a header: only the selection's own group titles it.
         while above >= 0, rows[above].key.isRevealHeader, !rows[above].isWorkspaceStop || rows[above].group == row.group {
-            lead = rows[above].y
+            lead = resolvedRow(at: above).y
             above -= 1
         }
         // Only top items (blocks, link rows) or headers above: the list's top padding, its top items and any
@@ -68,7 +66,7 @@ nonisolated struct SidebarLayoutViewportRows: ListViewportRows {
 
     func viewportRow(at position: Int) -> ListViewport<SidebarRowKey>.Item {
         SidebarPerfCounters.addViewportRows(1)
-        let row = layout.rows[position]
+        let row = layout.resolvedRow(at: position)
         return .init(id: row.key, start: row.y, length: row.height)
     }
 
@@ -79,8 +77,9 @@ nonisolated struct SidebarLayoutViewportRows: ListViewportRows {
         let rows = layout.rows
         guard layout.gapY == nil else {
             SidebarPerfCounters.addViewportRows(rows.count)
-            return rows.indices.filter { rows[$0].maxY > lower && rows[$0].y < upper }
+            return rows.indices.filter { let r = layout.resolvedRow(at: $0); return r.maxY > lower && r.y < upper }
         }
+        if let p = layout.projectedGeometry { return SidebarRowGaps.visiblePositions(lower: lower, upper: upper, projected: p) }
         // The first row that ends after `lower`: the last one that starts at or before it, and any row before that
         // one that still ends after `lower` (none while rows do not overlap).
         var first = layout.lastIndex(startingAtOrBefore: lower).map { $0 + 1 } ?? 0

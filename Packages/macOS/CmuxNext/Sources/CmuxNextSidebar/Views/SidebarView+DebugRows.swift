@@ -220,7 +220,8 @@ extension SidebarViewComponents {
         // One lookup table: a per-row `model.workspace` scan is O(rows²) (seconds at 1,000 rows, a watchdog trip).
         var byID: [WorkspaceID: SidebarWorkspace] = [:]
         for ws in model.sections.flatMap(\.workspaces) where byID[ws.id] == nil { byID[ws.id] = ws }
-        let rows = list.displayed.rows.map { row -> SidebarDebugRow in
+        let rows = list.displayed.rows.indices.map { index -> SidebarDebugRow in
+            let row = list.displayed.resolvedRow(at: index)
             let view = list.rowViews[row.key]
             var title: String?
             var muted = false

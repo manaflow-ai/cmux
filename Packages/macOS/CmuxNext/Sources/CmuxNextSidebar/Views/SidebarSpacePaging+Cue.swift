@@ -58,6 +58,7 @@ extension SidebarSpacePaging {
     func holdStill() {
         releaseStill()
         let list = host.list
+        list.displayed.materializeProjectedGeometry()
         guard let window = host.window, let blocks = list.blocks,
               let band = SpaceStillBand(rows: list.displayed.rows, shared: { blocks.sections[$0].map(SpaceStillBand.isShared) ?? false })
         else { return }

@@ -21,8 +21,9 @@ extension SidebarViewComponents {
     /// keyboard put it there (ring shown), and each group header's drawn ring.
     public func debugFocusRing() -> (focusedGroup: String?, ringShown: Bool, headers: [SidebarDebugHeaderFocus]) {
         let height = window?.contentView?.bounds.height ?? 0
-        let headers = list.displayed.rows.compactMap { row -> SidebarDebugHeaderFocus? in
-            guard case let .group(id) = row.key else { return nil }
+        let headers = list.displayed.rows.indices.compactMap { index -> SidebarDebugHeaderFocus? in
+            guard case let .group(id) = list.displayed.rows[index].key else { return nil }
+            let row = list.displayed.resolvedRow(at: index)
             let inWindow = list.convert(list.frame(for: row), to: nil)
             return SidebarDebugHeaderFocus(
                 group: id.description, name: list.groups[id]?.name ?? "",

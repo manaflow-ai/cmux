@@ -1,12 +1,11 @@
 public import CoreGraphics
-import Accelerate
-import Foundation
+import Accelerate; import CmuxVisibleRows; import Foundation
 
 /// Flattened sidebar: rows with frames, plus the live gap when dragging.
 public nonisolated struct SidebarLayout: Hashable, Sendable {
     public private(set) var rows: [SidebarRow]
     /// Key to row index, so lookups stay O(1) with 10,000 workspaces, and a fold's splice rehashes no row.
-    private var index: SidebarLayoutKeyIndex
+    private var index: SidebarLayoutKeyIndex; var projectedGeometry: (tree: SidebarGeometryTree<SidebarRowKey>, metrics: SidebarGeometryMetrics)?; var rowGaps: [UInt8] = []; var leadingTopPadding = true
     public var totalHeight: CGFloat
     /// Top of the open gap, if any.
     public var gapY: CGFloat?
@@ -43,9 +42,9 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
     /// Made per use: a layout carries its handle, so none is shared through a stored value.
     public static var empty: SidebarLayout { SidebarLayout(rows: [], totalHeight: 0, gapY: nil, gapHeight: 0, gapShift: 0) }
 
-    public func row(for key: SidebarRowKey) -> SidebarRow? { index.position(of: key).map { rows[$0] } }
-
-    /// The position of `key`'s row in `rows`, or nil.
+    func resolvedRow(at i: Int) -> SidebarRow { var r = rows[i]; if let p = projectedGeometry, let f = p.tree.frame(at: i, metrics: p.metrics) { (r.y, r.height) = (f.y, f.height) }; return r }
+    mutating func materializeProjectedGeometry() { guard let p = projectedGeometry else { return }; p.tree.forEachFrame(metrics: p.metrics) { i, y, h in rows[i].y = y; rows[i].height = h }; projectedGeometry = nil; token = 0 }
+    public func row(for key: SidebarRowKey) -> SidebarRow? { index.position(of: key).map(resolvedRow(at:)) }
     func position(of key: SidebarRowKey) -> Int? { index.position(of: key) }
 
     /// Replaces `rows[range]` with `new` and moves every row after them by `dy` (a group's fold,
@@ -53,8 +52,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
     ///
     /// The handle is not told (a drag's look, a group drag's gap): `SidebarLayoutChange` is the one caller that keeps it.
     mutating func replaceRows(_ range: Range<Int>, with new: [SidebarRow], shiftingFollowingBy dy: CGFloat) {
-        token = 0
-        rows.replaceSubrange(range, with: new)
+        materializeProjectedGeometry(); SidebarRowGaps.splice(&rowGaps, rows: rows, range: range, with: new); token = 0; rows.replaceSubrange(range, with: new)
         if dy != 0 {
             Self.shiftY(of: &rows, from: range.lowerBound + new.count, by: dy)
             totalHeight += dy
@@ -90,7 +88,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
     ///
     /// The handle follows with two numbers (`cmux_sidebar_layout_resize`): a height change seeds nothing again.
     mutating func resizeRow(at position: Int, to height: CGFloat, content: WorkspaceRowContent) {
-        if !rows[position].sharesTreePlace(with: content) { token = 0 }
+        materializeProjectedGeometry(); if !rows[position].sharesTreePlace(with: content) { token = 0 }
         let dy = height - rows[position].height
         rows[position].height = height
         rows[position].content = content
@@ -102,8 +100,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
 
     /// Replaces the row at `position` with `row` of the same key and frame (a header's fold flag).
     mutating func setRow(_ row: SidebarRow, at position: Int) {
-        token = 0
-        rows[position] = row
+        materializeProjectedGeometry(); token = 0; rows[position] = row
     }
 
     /// Changes `rows[range]` in place, keys and frames kept (a splice's renumbering of the rows after it): no row is copied.
@@ -114,13 +111,13 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
 
     // Equal layouts draw the same: the key index is how lookups are found, not what is drawn.
     public static func == (lhs: SidebarLayout, rhs: SidebarLayout) -> Bool {
-        lhs.rows == rhs.rows && lhs.totalHeight == rhs.totalHeight && lhs.gapY == rhs.gapY && lhs.gapHeight == rhs.gapHeight
+        SidebarRowGaps.equalRows(lhs, rhs) && lhs.totalHeight == rhs.totalHeight && lhs.gapY == rhs.gapY && lhs.gapHeight == rhs.gapHeight
             && lhs.gapShift == rhs.gapShift && lhs.rowSpacing == rhs.rowSpacing
             && lhs.pinnedChatsY == rhs.pinnedChatsY && lhs.earlierChatsY == rhs.earlierChatsY
     }
 
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(rows)
+        SidebarRowGaps.hashRows(of: self, into: &hasher)
         hasher.combine(totalHeight)
         hasher.combine(gapY)
         hasher.combine(gapHeight)
@@ -156,7 +153,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
         // Projects and Recents takes the loose rows out of the computers' lists; they draw under "Recents" after them.
         let recents = Self.drawsRecents(o) ? Self.splittingRecents(live, options: o) : nil
         let sections = recents?.sections ?? live
-        var rows: [SidebarRow] = []
+        var rows: [SidebarRow] = []; var rowGaps: [UInt8] = []; var leadingTopPadding = true
         var y = m.topPadding
         var gapY: CGFloat?
         let filtering = o.filterMatches != nil
@@ -172,7 +169,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
         var previousWasMachine = false
         // After a document section with no groups, what the next section adds: the row spacing under its block, or
         // nothing under its drop zone (or the drop's gap there), whose row already ends with it. nil: a section gap.
-        var afterBlock: CGFloat?
+        var afterBlock: SidebarRowGaps.AfterBlockGap = .section
         var shownEmptyMachine = false
 
         func openGapIfNeeded(section: SectionID, group: GroupID?, index: Int) {
@@ -190,8 +187,8 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
             guard let recents, !recentsPlaced else { return }
             recentsPlaced = true
             let before = rows.count
-            Self.appendRecents(recents, firstRow: rows.isEmpty, options: o, metrics: m, to: &rows, y: &y)
-            if rows.count != before { firstSection = false }
+            let gapIdx = Self.appendRecents(recents, firstRow: rows.isEmpty, options: o, metrics: m, to: &rows, y: &y); SidebarRowGaps.pad(&rowGaps, to: rows.count, sectionGapAt: gapIdx)
+            if rows.count != before { (firstSection, afterBlock) = (false, .section) }
         }
         for (sectionIndex, section) in sections.enumerated() {
             if let lastMachine, sectionIndex > lastMachine {
@@ -206,13 +203,13 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
                 if !statusShown {
                     statusShown = true
                     let (start, pinnedChatsY) = (y, chats.pinnedY)
-                    let status = statusRows(sections, spacing: firstSection ? 0 : afterBlock ?? m.sectionSpacing, chats: &chats, options: o, metrics: m, y: &y)
+                    let beforeCount = rows.count; let status = statusRows(sections, spacing: firstSection ? 0 : afterBlock.spacing(m), chats: &chats, options: o, metrics: m, y: &y)
                     // Nothing listed (no visible workspace, no pinned chat): no spacing, and the sections around it
                     // lay out as if the computers were not there.
                     statusListed = !status.isEmpty || chats.pinnedY != pinnedChatsY
-                    if statusListed { rows += status } else { y = start }
+                    if statusListed { SidebarRowGaps.recordSectionGap(&rowGaps, count: beforeCount, firstSection: firstSection, afterBlock: afterBlock); rows += status; SidebarRowGaps.pad(&rowGaps, to: rows.count) } else { y = start }
                 }
-                if statusListed { (firstSection, previousWasMachine, afterBlock) = (false, false, nil) }
+                if statusListed { (firstSection, previousWasMachine, afterBlock) = (false, false, .section) }
                 continue
             }
             // Nodes that remain, with their visible children.
@@ -286,8 +283,8 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
             if o.flattensMachines && section.machine?.kind == .cloud && !section.isHostGroup && nodes.isEmpty && !gapHere { continue }
             // Consecutive computers in one list read as one list: no gap. A block brings its own top padding; under
             // it the next row follows by the row spacing, as under any row (Leo 2026-10-21: no gap after the pins).
-            if firstSection && blockHeight > 0 { y -= m.topPadding }
-            if !firstSection && !(flat && previousWasMachine) && blockHeight == 0 { y += afterBlock ?? m.sectionSpacing }
+            if firstSection && blockHeight > 0 { y -= m.topPadding; leadingTopPadding = false }
+            if !firstSection && !(flat && previousWasMachine) && blockHeight == 0 { y += afterBlock.spacing(m); SidebarRowGaps.recordSectionGap(&rowGaps, count: rows.count, firstSection: false, afterBlock: afterBlock) }
             firstSection = false
             if let recents, !projectsHeaded, section.machine != nil, !nodes.isEmpty, recents.projectCount > 0 {
                 projectsHeaded = true
@@ -301,11 +298,12 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
                 && (!nodes.isEmpty || emptyDropZone || !runs.isEmpty)
             // An untitled section emptied by a drag has a 0 pt block and its drop zone (or the gap) alone.
             let endsInZone = isDocSection && nodes.isEmpty && runs.isEmpty && (blockHeight == 0 || rowsUnderBlock)
-            afterBlock = endsInZone ? 0 : blockHeight > 0 && nodes.isEmpty && runs.isEmpty ? m.rowSpacing : nil
+            afterBlock = endsInZone ? .none : blockHeight > 0 && nodes.isEmpty && runs.isEmpty ? .row : .section
             // Only a headerless computer joins the next one: rows after a headed section (a remote group,
             // the Chief's) never read as its members.
             previousWasMachine = section.machine != nil && flat
             if let docID, blockHeight > 0 {
+                SidebarRowGaps.pad(&rowGaps, to: rows.count); rowGaps.append(rowsUnderBlock ? 1 : 0)
                 rows.append(SidebarRow(
                     key: .block(docID), y: y, height: blockHeight, section: section.id,
                     group: nil, siblingIndex: 0, parentIndex: nil, isLastInGroup: false,
@@ -372,7 +370,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
                 // the row spacing, as under any block.
                 placeRuns(before: 0)
                 openGapIfNeeded(section: section.id, group: nil, index: 0)
-                afterBlock = 0
+                afterBlock = .none
                 continue
             }
 
@@ -458,7 +456,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
                 if !runs.isEmpty {
                     placeRuns(before: nodes.count)
                     // A band that ends in a run: the rows after it follow by the row spacing, as under any block.
-                    if case let .block(key)? = rows.last?.key, placedRuns.contains(key) { afterBlock = 0 }
+                    if case let .block(key)? = rows.last?.key, placedRuns.contains(key) { afterBlock = .none }
                 }
                 openGapIfNeeded(section: section.id, group: nil, index: nodes.count)
                 continue
@@ -497,14 +495,14 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
             openGapIfNeeded(section: section.id, group: nil, index: nodes.count)
         }
         placeRecents()
-        chats.placeEarlier(&y)
+        chats.placeEarlier(&y); SidebarRowGaps.pad(&rowGaps, to: rows.count)
         y += m.bottomPadding
         var layout = SidebarLayout(
             rows: rows, totalHeight: y, gapY: gapY,
             gapHeight: gapY == nil ? 0 : gapHeight,
             gapShift: gapY == nil ? 0 : gapHeight + m.rowSpacing
         )
-        layout.rowSpacing = m.rowSpacing
+        layout.rowSpacing = m.rowSpacing; layout.rowGaps = rowGaps; layout.leadingTopPadding = leadingTopPadding
         (layout.pinnedChatsY, layout.earlierChatsY) = (chats.pinnedY, chats.earlierY)
         SidebarPerfCounters.add(.layoutRows, rows.count)
         return layout
