@@ -1433,7 +1433,10 @@ check_no_github_hosted_runners() {
   # onto another job is still a hosted label. The validator prints the exact
   # exception lines the scan below admits.
   local light_out
-  if ! light_out="$(python3 - "$ROOT_DIR" <<'PY_LIGHT'
+  # The program is read before the command substitution, not as a heredoc inside it:
+  # macOS /bin/bash 3.2 misparses a heredoc inside $(...) and refuses this whole file.
+  local light_py
+  IFS= read -r -d '' light_py <<'PY_LIGHT' || true
 import json, pathlib, re, sys, yaml
 root = pathlib.Path(sys.argv[1])
 declared = json.loads((root / ".github/runners.json").read_text()).get("hosted_light_jobs", {})
@@ -1516,7 +1519,7 @@ for key, entry in declared.items():
         fail(f"{key}: its runs-on line must appear once in {workflow_name}, found {len(exact)}")
     print(f"{workflow_name}:{exact[0]}")
 PY_LIGHT
-)"; then
+  if ! light_out="$(python3 -c "$light_py" "$ROOT_DIR")"; then
     printf '%s\n' "$light_out" | grep '^FAIL:' | cut -c1-260
     exit 1
   fi
@@ -1858,7 +1861,10 @@ check_no_self_hosted_fleet_runners() {
   # or allowing secrets onto the shared nightly pool. RC and forks keep their
   # existing cloud routes; untrusted workflow triggers cannot use this exception.
   local nightly_bootstrap_line
-  nightly_bootstrap_line="$(python3 - "$ROOT_DIR/.github/workflows/nightly.yml" <<'PYTHON'
+  # The program is read before the command substitution, not as a heredoc inside it:
+  # macOS /bin/bash 3.2 misparses a heredoc inside $(...) and refuses this whole file.
+  local nightly_bootstrap_py
+  IFS= read -r -d '' nightly_bootstrap_py <<'PYTHON' || true
 import json
 import re
 import sys
@@ -1933,7 +1939,7 @@ node = mapping(mapping(root["jobs"])["decide"])["runs-on"]
 if node.start_mark.line == node.end_mark.line:
     print(f"{path}:{node.start_mark.line + 1}:")
 PYTHON
-)" || return 1
+  nightly_bootstrap_line="$(python3 -c "$nightly_bootstrap_py" "$ROOT_DIR/.github/workflows/nightly.yml")" || return 1
   local hits="" line content content_without_allowed
   # Inspect runner-selection lines only: runs-on:, matrix `os:`, and scalar list
   # items (`  - <label>`, which covers dispatch runner dropdowns and multi-line
