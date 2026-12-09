@@ -486,7 +486,8 @@ final class SidebarListView: NSView {
         // The stuck header covers the rows under it (`SidebarListView+StickyHeader`).
         if let stuck = stuckHit(at: point) { return stuck }
         return displayed.hoverRow(at: point, current: hoveredKey, frame: frame(for:),
-                           cornerRadius: Metrics.cornerRadius(nestedIn: SidebarStyle.rowCornerRadius, inset: -Metrics.space1), inset: Metrics.space1)
+                           cornerRadius: Metrics.cornerRadius(nestedIn: SidebarStyle.rowCornerRadius, inset: -Metrics.space1),
+                           inset: Metrics.space1, horizontalInset: SidebarStyle.horizontalInset)
     }
     /// The row a click at `point` acts on: the hovered row when the pointer
     /// hovers one, so a click never lands on a row other than the lit one;

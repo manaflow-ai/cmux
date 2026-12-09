@@ -80,6 +80,19 @@ import Testing
         #expect(Self.hover(list, x: frame.midX, y: frame.midY) == row.key)
     }
 
+    @Test func theInvisibleTrailingFillMarginReleasesTheHover() throws {
+        let (list, window, rows) = Self.list()
+        defer { window.close() }
+        let row = try #require(rows.first)
+        let frame = list.frame(for: row)
+        let y = frame.midY
+        let trailingMargin = SidebarStyle.horizontalInset / 2
+        try #require(frame.width > SidebarStyle.horizontalInset * 2)
+        #expect(Self.hover(list, x: frame.midX, y: y) == row.key)
+        #expect(Self.hover(list, x: frame.maxX - trailingMargin, y: y) == nil,
+                "the invisible trailing strip kept (row.key) hovered")
+    }
+
     @Test func aSweepUpTheListKeepsExactlyOneRowHovered() throws {
         let (list, window, rows) = Self.list()
         defer { window.close() }
