@@ -62,6 +62,10 @@ const MAX_HANDED_READ: usize = 16 << 20;
 /// outcome before this owner answers it (its refusal).
 const FIRST_LINE_WITHIN: Duration = Duration::from_secs(5);
 
+/// How long an owner that handed its listener stays, at its exit, for the
+/// fresh connections to send their first request.
+const FRESH_WITHIN: Duration = Duration::from_secs(2);
+
 /// How long the new owner waits for the old one to send its listener, and
 /// how long either end waits on one side-socket write.
 pub const SIDE_WITHIN: Duration = Duration::from_secs(3);
@@ -164,6 +168,13 @@ pub(super) fn release(path: &Path) -> bool {
     }
     if let Phase::Handed { side } = &*lock(&handover.phase) {
         let _ = descriptor::send(side, RELEASED_TAG, handover.listener.as_raw_fd());
+    }
+    // A fresh connection's descriptor closes with this process: wait
+    // (bounded) for each to send its first request, which goes to the new
+    // owner, so none is closed unanswered. The new owner serves already.
+    let deadline = Instant::now() + FRESH_WITHIN;
+    while !lock(&handover.fresh).is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(2));
     }
     true
 }
