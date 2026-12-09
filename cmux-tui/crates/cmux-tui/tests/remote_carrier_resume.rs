@@ -949,11 +949,13 @@ impl Chat {
                 "limit": 500,
             }));
             let events = page["events"].as_array().cloned().unwrap_or_default();
-            after = page["lastSeq"].as_u64().unwrap_or(after);
-            let more = page["hasMore"] == true && !events.is_empty();
+            // Page on from the last record until a page is empty: a full page (500) does
+            // not say whether more follow.
+            let last = events.iter().filter_map(|event| event["seq"].as_u64()).max();
             logged.extend(events);
-            if !more {
-                break;
+            match last {
+                Some(seq) if seq > after => after = seq,
+                _ => break,
             }
         }
         let seqs = |records: &[Value]| -> Vec<u64> {
