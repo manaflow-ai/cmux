@@ -1691,6 +1691,10 @@ path = "tests/test_ci_workflow_file_size.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_workflow_fleet_mac_brew.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_workflow_git_fetch_bounds.py"
 lane = "linux-guard"
 

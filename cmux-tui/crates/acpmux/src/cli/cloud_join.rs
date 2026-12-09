@@ -226,8 +226,8 @@ fn settle_clone_at_start_in(home: &std::path::Path) -> Result<CloneCheck> {
     // record that showed the copy). Refused while the link adopted it: the caller keeps it off
     // WireGuard.
     // A refusal a cmux link wrote and stopped before it recorded the key: finished first.
-    crate::cli::mesh_node_key::finish_link_refusals(home)?;
-    crate::cli::mesh_node_key::replace_copied_at(home)?;
+    crate::mesh_node_key::finish_link_refusals(home)?;
+    crate::mesh_node_key::replace_copied_at(home)?;
     settle_clone_at(home, host_fingerprint::current().as_deref())
 }
 
@@ -342,7 +342,7 @@ pub fn joined_node_key_at(home: &std::path::Path) -> Option<String> {
 fn copied_at(home: &std::path::Path, current: Option<&str>) -> bool {
     let record = load_at(home).ok().flatten();
     settle_evidence(home, record.as_ref(), current) != CopyState::Own
-        || crate::cli::mesh_node_key::serves_copied_key(home)
+        || crate::mesh_node_key::serves_copied_key(home)
 }
 
 /// [`settle_clone_at_start`] in `home`, as the box whose fingerprint is `current`. The caller
@@ -351,9 +351,7 @@ pub(crate) fn settle_clone_at(home: &std::path::Path, current: Option<&str>) -> 
     let Some(mut record) = load_at(home)? else { return Ok(CloneCheck::NotJoined) };
     match copy_state(home, &record, current) {
         CopyState::Unsettled => {
-            use crate::cli::mesh_node_key::{
-                public_key_at, record_copied_public_key, replace_at_if,
-            };
+            use crate::mesh_node_key::{public_key_at, record_copied_public_key, replace_at_if};
             // Recorded before anything else: a failed replacement (the link adopted the key)
             // or a later leave never leaves the copy's key unmarked.
             let copied = public_key_at(home);
