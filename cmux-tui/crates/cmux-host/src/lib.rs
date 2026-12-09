@@ -72,6 +72,9 @@ pub mod github_cli_joined;
 /// `cmux github` on a machine a Mac lends GitHub to: the ask goes to its acpmux daemon.
 #[cfg(unix)]
 pub mod github_cli_lane;
+/// `cmux github login [status|forget]`: the gh login sync state and any leftover carried login.
+#[cfg(unix)]
+pub mod github_login;
 /// The machine's GitHub state, checked with the create (`cmux github check`), for its agents.
 #[cfg(unix)]
 pub mod github_machine_state;
