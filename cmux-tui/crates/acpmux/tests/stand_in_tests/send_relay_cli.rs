@@ -159,7 +159,7 @@ fn a_target_nobody_here_resolves_goes_to_the_relay_and_a_session_here_never_does
     let count = relayed(&dir).len();
 
     // Text only: --attach to such a target is refused, and nothing is relayed.
-    fs::write(dir.join("p/notes.md"), b"# notes\n").unwrap();
+    fs::write(project(&dir).join("notes.md"), b"# notes\n").unwrap();
     let attach = cli(&dir, &["send", "--no-wait", "far/coordinator", "x", "--attach", "notes.md"]);
     assert_eq!(attach.status.code(), Some(2), "{}", text(&attach));
     assert!(String::from_utf8_lossy(&attach.stderr).contains("text only"), "{}", text(&attach));
