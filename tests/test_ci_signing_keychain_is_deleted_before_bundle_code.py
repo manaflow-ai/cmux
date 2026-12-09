@@ -153,7 +153,6 @@ STEP_LEVEL_ONLY = {
     # Build, sign, notarize and publish are one job; the split into build,
     # sign, verify and publish jobs is a separate change.
     "release.yml build-sign-notarize",
-    "release.yml build-sign-notarize-blacksmith",  # its same-run Blacksmith twin, the same steps
     # nightly-next on one Mac (Leo, 2026-11-12): build, sign, notarize and publish in one job by design.
     "nightly.yml nightly-next-one",
 }
@@ -254,14 +253,15 @@ def runs_after_failure(condition: object) -> bool:
 # chaining, redirection, quoting and path trick fails by construction instead of by a sharper pattern.  A new
 # call site adds its exact line here, a reviewed act.  Each form is the real path and nothing else: bare (a
 # path with a slash is run directly, never looked up on PATH), `./`, or bash on the path or on one of the two
-# sparse-checkout copies (`.nightly-signing-control/` and `.publish-tooling/`). Each is checked out at the
-# workflow's trusted tooling commit.
+# sparse-checkout copies (`.nightly-signing-control/`, `.publish-tooling/`, and the delta job's isolated
+# `.nightly-next-deltas/.publish-tooling/`). Each is checked out at the workflow's trusted tooling commit.
 CLAIM_COMMANDS = frozenset({
     CLAIM_SCRIPT,
     f"./{CLAIM_SCRIPT}",
     f"bash {CLAIM_SCRIPT}",
     f"bash .nightly-signing-control/{CLAIM_SCRIPT}",
     f"bash .publish-tooling/{CLAIM_SCRIPT}",
+    f"bash .nightly-next-deltas/.publish-tooling/{CLAIM_SCRIPT}",
 })
 
 

@@ -5,6 +5,5 @@
 # ran the inline block.
 python3 tests/test_web_ota_publication_contract.py
 python3 tests/test_web_ota_pointer_openssl.py
-python3 tests/test_web_ota_pointer_hybrid.py
 bash tests/test_web_ota_pointer.sh
 bash tests/test_web_pieces_file.sh

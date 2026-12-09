@@ -38,8 +38,8 @@ require_job_contains \
 require_job_contains \
   "$RELEASE_FILE" \
   "build-sign-notarize" \
-  'runs-on: ${{ github.repository_owner != '\''manaflow-ai'\'' && '\''macos-26'\'' || github.run_attempt == 1 && needs.pick-sign-runner.outputs.owned && fromJSON(needs.pick-sign-runner.outputs.owned) || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || '\''cmux-mac'\'' }}' \
-  "release must sign+notarize on the picker's owned Mac or Blacksmith macOS 26 label (scripts/ci/signing_runner.py, held whole and guarded by tests/test_ci_signing_owned_mac.py), else the literal own-branch Mac label cmux-mac (#68244 retired the Blacksmith literal; tests/test_ci_runs_on_live_set.py), never a raw repository variable"
+  'runs-on: ${{ github.repository_owner != '\''manaflow-ai'\'' && '\''macos-26'\'' || github.run_attempt == 1 && needs.pick-sign-runner.outputs.owned && fromJSON(needs.pick-sign-runner.outputs.owned) || '\''glaeda-trusted-next-signing'\'' }}' \
+  "release must sign+notarize only on the trusted signer (the picker's pinned signer runner, else the glaeda-trusted-next-signing label), never Blacksmith or a repository variable (tests/test_ci_signing_owned_mac.py ReleaseNeverBlacksmithTests)"
 
 release_section="$(job_section "$CI_FILE" "release-build")"
 # The macOS 26 fallback is the declared pool (fromJSON(vars.RUNNER_POOLS).macos_26); #68244 retired the
@@ -86,14 +86,13 @@ swift_package_section="$(job_section "$CI_FILE" "swift-package-tests")"
 # pull request (or main's full-suite dispatch) whose picker placed
 # ' swift-package ' on an owned Mac, which the
 # picker does only for a run that builds no helper (package_lane_owned()),
-# and the opt-in build-fleet gateway (hq#794), also only without the helper.
+# (the build-fleet gateway route, hq#794, is gone from ci-macos.yml).
 # The last fallback is GitHub's macos-15 image (marked ephemeral-required) since
 # #68244 retired the blacksmith-6vcpu-macos-15 literal (#70115).
 for needle in \
   "github.event.pull_request.head.repo.full_name != github.repository" \
   "!contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)" \
-  "vars.MACOS_RUNNER_DUAL_XCODE || 'macos-15')" \
-  "vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY" \
+  "vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_DUAL_XCODE || 'macos-15' }}" \
   "contains(inputs.pr_owned_jobs, ' swift-package ')" \
   "vars.MACOS_RUNNER_DUAL_XCODE"; do
   if [[ "$swift_package_section" != *"$needle"* ]]; then
