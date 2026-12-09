@@ -11,15 +11,15 @@ import UniformTypeIdentifiers
 /// The Chief's settings: the V3 Minimal Control Card (`316px`) inside the Chief settings popover
 /// (`HomeChiefProfileView`, ``showSection(_:)``):
 ///
-/// Laid out as macOS 26 lays out Messages' info panel:
-/// - Header: centered large avatar (click to change picture, drag-drop photo), the bold name (a click
-///   edits it inline; a pill and pencil show on hover), and quiet host subtitle (`Runs on this Mac`
-///   / `Runs in the cloud` + optional host switch).
-/// - Controls: rounded cards with inset hairlines: Harness, Model, Effort and (when supported) Speed;
-///   then (for Cloud Chiefs) Primary Chief; then Connections and Automations.
+/// Laid out as a native macOS popover lays out a small form (cmux issue 78073), on the popover's glass:
+/// - Header: centered avatar (click to change picture, drag-drop photo), the semibold name in the system's
+///   title size (a click edits it inline; a pill and pencil show on hover), and the quiet host subtitle in
+///   the small size (`Runs on this Mac` / `Runs in the cloud` + optional host switch).
+/// - Controls: plain rows with AppKit pop-up buttons (``HomeChiefPicker``): Harness, Model, Effort and
+///   (when supported) Speed; then (for Cloud Chiefs) Primary Chief; then Connections and Automations.
 /// - Computer: hidden `computerRow` backing `attachedMachine` while `HomeChiefProfileView` renders the
 ///   Computer tab's live screen / gate card / control bar.
-/// - Footer: a `More settings…` card row opening full Settings > Chief (`onAllSettings`).
+/// - Footer: a separator and a `More Settings…` menu item opening full Settings > Chief (`onAllSettings`).
 ///
 /// The pickers read and write the engine of the brain that answers this
 /// Chief (`HomeChiefEngineSource`): this Mac's `<mux home>/optchat/engine.json`,
@@ -33,9 +33,10 @@ public final class HomeChiefSettingsView: NSView {
     static let inset: CGFloat = 10
     /// The width of a grouped row's text (``HomeChiefFormGroup``): the card's column less the group's padding.
     static let groupWidth: CGFloat = width - 2 * inset - 2 * HomeChiefFormGroup.padding
-    static let avatarSize: CGFloat = 56
-    /// The space between two of the popover's cards (Messages' info panel).
-    static let cardGap: CGFloat = 12
+    /// The header's avatar, as a popover's contact header draws it.
+    static let avatarSize: CGFloat = 48
+    /// The space between two of the popover's lists.
+    static let cardGap: CGFloat = 8
     static let pickerWidth: CGFloat = 188
     /// The shown Chief's mux home (its avatar, traces, the brain line); `use` moves it.
     var muxHome: URL
@@ -58,11 +59,11 @@ public final class HomeChiefSettingsView: NSView {
     let headerView = NSStackView()
     /// The place line the app set (``setHost(place:switchTo:)``); nil keeps the engine's own line.
     var hostPlace: String?
-    let harness = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
-    let model = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
-    let effort = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
+    let harness = HomeChiefPicker.make()
+    let model = HomeChiefPicker.make()
+    let effort = HomeChiefPicker.make()
     /// Default or Fast; its row shows only where the turns' harness runs Fast (``HomeChiefEngineTitles/offersFast``).
-    let speed = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
+    let speed = HomeChiefPicker.make()
     /// Kept for backward-compatible wiring by `CmuxNextApp`; Vault is cut from the V3 popover.
     public let vault = HomeChiefVaultSection()
     /// Gmail and Google Calendar (cmux issue 34263); the app sets ``HomeChiefConnectionsSection/source``.
@@ -79,9 +80,9 @@ public final class HomeChiefSettingsView: NSView {
     let automationRows = HomeChiefAutomationRows(width: HomeChiefSettingsView.width - 2 * HomeChiefSettingsView.inset)
     let appearanceHeader = ThemedLabel(labelWithString: HomeEngineStrings.appearanceSection)
     let appearanceRows = HomeChiefFormGroup()
-    /// The engine's card: Harness, Model, Effort and Speed.
+    /// The engine's list: Harness, Model, Effort and Speed.
     let engineCard = HomeChiefFormGroup(list: true)
-    /// The quick controls' card under the engine's: (Cloud) `Primary Chief`.
+    /// The quick controls' list under the engine's: (Cloud) `Primary Chief`.
     let quickRows = HomeChiefFormGroup(list: true)
     let connectionsDivider = HomeChiefHairlineView()
     let automationsDivider = HomeChiefHairlineView()

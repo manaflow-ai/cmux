@@ -4,7 +4,7 @@ import CmuxNextHome
 
 /// The profile's column:
 /// - In the popover (`settings != nil`): pinned centered header, scrollable body of cards
-///   (`settings` / `computerPane`), and the pinned `More settings…` card.
+///   (`settings` / `computerPane`), and the pinned `More Settings…` menu item under its separator.
 /// - On the expanded computer page (`settings == nil`): large avatar, name, `Details | Computer` tabs,
 ///   16:10 computer screen, and top-right close button.
 extension HomeChiefProfileView {

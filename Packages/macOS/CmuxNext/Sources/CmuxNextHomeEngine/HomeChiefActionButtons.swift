@@ -159,23 +159,35 @@ final class HomeChiefQuietActionButton: HomeChiefCardButton {
     }
 }
 
-/// The `More settings…` button: a quiet text button, or (`card`) the popover's last card, one row
-/// as Messages' info panel ends on its own row.
+/// The `More Settings…` button: a quiet text button, or (`card`) the popover's last row, drawn as a menu
+/// item under a separator, as Control Center's modules end on their `… Settings…` item (cmux issue 78073).
 @MainActor
 final class HomeChiefFooterButton: HomeChiefCardButton {
+    /// The menu item row's height and the space under it, as a menu's last item.
+    static let itemHeight: CGFloat = 26
+    static let itemBottom: CGFloat = 6
+    /// The space between the separator and the lists above it and the item below it.
+    static let separatorGap: CGFloat = 5
     private let label = ThemedLabel(labelWithString: "")
     private let card: Bool
 
-    /// The popover's footer: `button` across it, in line with the cards above (``HomeChiefSettingsView/inset``).
+    /// The popover's footer: a separator at the rows' label column, then `button` across the popover as a
+    /// menu item, its highlight in line with the lists above (``HomeChiefSettingsView/inset``).
     static func bar(_ button: HomeChiefFooterButton) -> NSView {
         let bar = NSView()
         bar.translatesAutoresizingMaskIntoConstraints = false
+        let labelColumn = HomeChiefSettingsView.inset + HomeChiefFormGroup.listHairlineInset
+        let separator = HomeChiefHairlineView(horizontalInset: labelColumn, verticalMargin: separatorGap)
+        separator.setAccessibilityIdentifier("cmux.home.chief.allSettings.separator")
+        bar.addSubview(separator)
         bar.addSubview(button)
         let inset = HomeChiefSettingsView.inset
         NSLayoutConstraint.activate([
-            // The body's bottom inset plus this is the gap between two cards.
-            button.topAnchor.constraint(equalTo: bar.topAnchor, constant: HomeChiefSettingsView.cardGap - HomeChiefProfileView.popoverBodyBottom),
-            button.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -inset),
+            separator.topAnchor.constraint(equalTo: bar.topAnchor),
+            separator.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
+            button.topAnchor.constraint(equalTo: separator.bottomAnchor),
+            button.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -itemBottom),
             button.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: inset),
             button.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -inset),
         ])
@@ -184,19 +196,19 @@ final class HomeChiefFooterButton: HomeChiefCardButton {
 
     init(title: String, target: AnyObject? = nil, action: Selector? = nil, card: Bool = false) {
         self.card = card
-        super.init(cornerRadius: card ? HomeChiefFormGroup.corner : Metrics.buttonCornerRadius)
+        super.init(cornerRadius: Metrics.buttonCornerRadius)
         self.target = target
         self.action = action
         self.title = ""
         setAccessibilityLabel(title)
         label.stringValue = title
-        // The card's title reads as a row of the cards above: their font and ink (``HomeChiefQuietRowView``).
+        // The item's title reads as the rows above: their font and ink (``HomeChiefQuietRowView``), at their label column.
         label.font = card ? Typography.body : Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
         let padding = card ? HomeChiefFormGroup.listHairlineInset : 8
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: card ? HomeChiefQuietRowView.cardHeight : 26),
+            heightAnchor.constraint(equalToConstant: card ? Self.itemHeight : 26),
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
             label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -padding),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -225,22 +237,21 @@ final class HomeChiefFooterButton: HomeChiefCardButton {
         }
     }
 
-    /// The card: the cards' fill and rim (``HomeChiefFormGroup``), the rows' primary ink; on hover the
-    /// raised fill the popups lift into (``HomeChiefQuietPopUpButton``), deeper on press.
+    /// The menu item: no fill or rim at rest, the rows' primary ink; a menu item's rounded highlight on hover,
+    /// deeper on press.
     private func applyCardTheme() {
-        layer?.cornerRadius = HomeChiefFormGroup.corner
+        layer?.cornerRadius = Metrics.buttonCornerRadius
         layer?.cornerCurve = .continuous
-        layer?.borderWidth = 1 / (window?.backingScaleFactor ?? 2)
+        layer?.borderWidth = 0
         performWithTheme {
-            let fill: NSColor = if isPressed {
+            let fill: NSColor? = if isPressed {
                 Palette.pressedFill
             } else if isHovering && DesignSettings.shared.showsHoverFills {
-                ChromeHover.raisedHoverFill
+                Palette.hoverFill
             } else {
-                Palette.groupFill
+                nil
             }
-            layer?.backgroundColor = fill.cgColor
-            layer?.borderColor = Palette.groupStroke.cgColor
+            layer?.backgroundColor = fill?.cgColor
             label.ink = .primary
         }
     }

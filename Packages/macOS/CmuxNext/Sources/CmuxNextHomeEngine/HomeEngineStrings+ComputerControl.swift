@@ -21,7 +21,7 @@ nonisolated extension HomeEngineStrings {
         String(localized: "home.engine.backendUnavailable", defaultValue: "\(name) (unavailable)", table: "Home", bundle: .localizedModule)
     }
     static var moreSettings: String {
-        String(localized: "home.engine.moreSettings", defaultValue: "More settings...", table: "Home", bundle: .localizedModule)
+        String(localized: "home.engine.moreSettings", defaultValue: "More Settings…", table: "Home", bundle: .localizedModule)
     }
     static var renameChief: String {
         String(localized: "home.engine.renameChief", defaultValue: "Rename Chief", table: "Home", bundle: .localizedModule)
