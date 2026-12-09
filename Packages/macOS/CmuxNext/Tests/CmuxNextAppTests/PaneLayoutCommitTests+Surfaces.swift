@@ -39,6 +39,70 @@ extension PaneLayoutCommitTests {
                 "a surface that reported in time counts as late")
     }
 
+    /// A producer that learns of its picture only by looking (a terminal: its renderer draws its reflow on its own
+    /// thread) is asked at each frame tick at which the change still waits for it, never in the change's own turn, and
+    /// a report it makes in that ask shows the change at that very tick: looking costs no tick of its own. So a split or
+    /// a close shows its terminals' new text in the frame that shows their panes' new sizes (Aziz, 2026-12-07). Red
+    /// before: no surface was asked, so one that reports only when asked showed at the bound, on its pane's ground.
+    @Test(arguments: [1, 2])
+    func aSurfaceThatReportsWhenAskedShowsTheChangeAtThatTick(ask: Int) throws {
+        let harness = Harness(Self.pair, focused: Self.left, holds: false, surfaces: true)
+        defer { harness.window.closeAfterTest() }
+        Self.rest(harness)
+        let screen = try #require(harness.screen)
+        let style = harness.root.context.style
+        let old = Rest(harness.model.screens, in: screen, style: style)
+        let left = try #require(harness.provider.surface(Self.left))
+        left.reportsAtAsk = ask
+
+        harness.model.apply(screens: Self.pairSplit(.horizontal))
+        let new = Rest(harness.model.screens, in: screen, style: style)
+        harness.root.syncWithModel()
+        #expect(left.awaitedAsks == 0, "the surface was asked in the change's own turn, before any frame tick")
+        for tick in 1..<ask {
+            #expect(harness.root.advanceFrame(PaneMotionBench.frameBudget), "tick \(tick): the change stopped asking for frames while its surface was not ready")
+            #expect(old.isShown(by: Self.shown(screen)), "tick \(tick): the new layout showed before its surface reported")
+            #expect(left.awaitedAsks == tick, "tick \(tick): the surface was asked \(left.awaitedAsks) times")
+        }
+        #expect(!harness.root.advanceFrame(PaneMotionBench.frameBudget), "frames run on after the change showed")
+        #expect(left.awaitedAsks == ask, "the surface was asked \(left.awaitedAsks) times, not \(ask)")
+        #expect(new.isShown(by: Self.shown(screen)), "the tick at which the surface reported does not show the new layout")
+        #expect(screen.lateSurfaceCommits == 0 && harness.root.context.hosts[Self.left]?.showsLateGround == false,
+                "a surface that reported when asked counts as late")
+        for _ in 0..<3 { _ = harness.root.advanceFrame(PaneMotionBench.frameBudget) }
+        #expect(left.awaitedAsks == ask, "a surface that reported is asked again: \(left.awaitedAsks) asks")
+    }
+
+    /// Such a producer that is still not ready at the bound is told once that the change shows now, and one that
+    /// reports then (a terminal: it trails its pane with its last picture) never leaves its pane on its ground: nothing
+    /// asks it after the change showed, so a report it owed then would never come.
+    @Test func aSurfaceToldTheChangeShowsNowReportsAndItsPaneShowsNoGround() throws {
+        let harness = Harness(Self.pair, focused: Self.left, holds: false, surfaces: true)
+        defer { harness.window.closeAfterTest() }
+        Self.rest(harness)
+        let screen = try #require(harness.screen)
+        let style = harness.root.context.style
+        let old = Rest(harness.model.screens, in: screen, style: style)
+        let left = try #require(harness.provider.surface(Self.left))
+        left.reportsWhenTheChangeShows = true
+
+        harness.model.apply(screens: Self.pairSplit(.horizontal))
+        let new = Rest(harness.model.screens, in: screen, style: style)
+        harness.root.syncWithModel()
+        for tick in 1...ScreenContentView.commitBound {
+            #expect(harness.root.advanceFrame(PaneMotionBench.frameBudget), "tick \(tick): the change stopped asking for frames inside its bound")
+            #expect(old.isShown(by: Self.shown(screen)), "tick \(tick): the new layout showed inside the bound with a surface not ready")
+            #expect(left.showsNowAsks == 0, "tick \(tick): the surface was told the change shows while it still waited")
+        }
+        #expect(!harness.root.advanceFrame(PaneMotionBench.frameBudget), "a frame tick is asked for after the change showed at its bound")
+        #expect(new.isShown(by: Self.shown(screen)), "the change did not show at the tick after its bound")
+        #expect(left.showsNowAsks == 1, "the surface was told the change shows \(left.showsNowAsks) times, not once")
+        #expect(screen.lateSurfaceCommits == 0 && harness.root.context.hosts[Self.left]?.showsLateGround == false,
+                "a surface that reported when the change showed left its pane on its ground")
+        for _ in 0..<3 { _ = harness.root.advanceFrame(PaneMotionBench.frameBudget) }
+        #expect(left.showsNowAsks == 1, "a surface that reported is asked again: \(left.showsNowAsks) asks")
+    }
+
     /// A producer that does not report: the change shows at its bound, counted in frame ticks (the bound, then the tick
     /// that shows it), never later. That pane shows its own ground, counted as late; every other pane is whole. No frame
     /// tick runs after it. The ground goes when the producer reports, with no frame tick.
