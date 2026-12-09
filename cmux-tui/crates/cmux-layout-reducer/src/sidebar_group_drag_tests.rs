@@ -50,6 +50,35 @@ fn a_group_from_another_window_uses_the_pointer_slot_across_whole_blocks() {
     assert_eq!(external_drop(0.0, &[]), None);
 }
 
+/// A band cut into runs between its groups: each run is one block row, numbered with the node it stands before.
+/// A group dropped under a run takes that node's place, not the one after it.
+#[test]
+fn a_group_dropped_under_a_block_of_items_takes_the_index_the_block_stands_before() {
+    let rows = vec![
+        row(RowKind::Block, 0.0, None, 0),
+        row(RowKind::Group, 26.0, Some("g"), 0),
+        row(RowKind::Workspace, 52.0, Some("g"), 0),
+        row(RowKind::Block, 78.0, None, 1),
+        row(RowKind::Group, 104.0, Some("h"), 1),
+    ];
+    let blocks = blocks(&rows);
+    let next: Vec<i64> = blocks.iter().map(|block| block.next_index).collect();
+    assert_eq!(next, vec![0, 1, 1, 2]);
+    for (y, index) in [(0.0, 0), (20.0, 0), (72.0, 1), (98.0, 1), (124.0, 2)] {
+        assert_eq!(external_drop(y, &blocks).map(|(_, index)| index), Some(index), "y {y}");
+    }
+    // Any other row that opens its own block is a node: the next index is the one after it.
+    let other = blocks_of_one(RowKind::Other);
+    assert_eq!(other, 4);
+    let wire: RowKind = serde_json::from_str("\"block\"").unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(wire, RowKind::Block);
+}
+
+/// The next index of a lone row of `kind` whose sibling index is 3.
+fn blocks_of_one(kind: RowKind) -> i64 {
+    blocks(&[row(kind, 0.0, None, 3)]).first().map_or(-1, |block| block.next_index)
+}
+
 #[test]
 fn the_blocks_are_the_top_level_things() {
     let plan = plan(None);

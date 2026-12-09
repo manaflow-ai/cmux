@@ -100,9 +100,34 @@ struct AcpmuxSessionListGateTests {
         #expect(census["localOnly"] as? Bool == true)
         #expect(census["excludeStatus"] as? [String] == ["closed"])
         #expect(census["orderBy"] as? String == "sessionId")
+        #expect(census["activeOnly"] as? Bool == true)
         #expect(AcpmuxSessionListGate.requiredCapability(fields: census.keys) == AcpmuxSessionListGate.filtersCapability)
         #expect(AcpmuxSessionListGate.requiredCapability(fields: ["pendingOnly"]) == AcpmuxSessionListGate.pendingCapability)
         #expect(AcpmuxSessionListGate.requiredCapability(fields: ["limit", "cursor", "usage"]) == nil)
+    }
+
+    /// `activeOnly` leaves out only rows the census counts for nothing: the census of the rows it
+    /// keeps (acpmux `session_order::active_summary`) is the census of every live row.
+    @Test func theActiveRowsCountAsEveryLiveRowDoes() {
+        func row(_ id: String, _ status: String, _ extra: [String: Any] = [:]) -> [String: Any] {
+            ["sessionId": id, "status": status].merging(extra) { $1 }
+        }
+        let quiet = (0..<50).map { row("quiet-\($0)", "idle") } + [row("chief-idle", "idle", ["name": "optchat-home"])]
+        let counted = [
+            row("draft", "idle", ["hasDraft": true]), row("below", "idle", ["workingBelow": true]),
+            row("ready", "ready"), row("turn", "running", ["turn": ["startedAt": 2]]),
+            row("ask", "waiting", ["turn": ["startedAt": 1]]), row("gone", "disconnected", ["hasDraft": true]),
+            row("chief", "running", ["name": "optchat-home"]),
+        ]
+        func active(_ summary: [String: Any]) -> Bool {
+            let quiet = ["idle", "closed"].contains(summary["status"] as? String ?? "")
+            return !quiet || summary["hasDraft"] as? Bool == true || summary["workingBelow"] as? Bool == true
+        }
+        let all = quiet + counted
+        #expect(all.filter(active).map { $0["sessionId"] as? String } == counted.map { $0["sessionId"] as? String })
+        let whole = AcpmuxSessionCensus.parse(["sessions": all])
+        #expect(AcpmuxSessionCensus.parse(["sessions": all.filter(active)]) == whole)
+        #expect(whole.live == 3 && whole.inTurn == 2 && whole.drafts == 2 && whole.workingBelow == 1 && whole.chiefInTurn)
     }
 
     /// The detector: a gated field's name as a request key (`"localOnly":`, `["localOnly"] =`)

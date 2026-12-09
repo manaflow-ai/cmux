@@ -16,6 +16,7 @@ final class InternalPageTabStore {
     private let tabsByPane = ObservedMap<String, [String]>()
     @ObservationIgnored private var views: [String: InternalPageView] = [:]
     @ObservationIgnored let pictures = PageTabPictures()  // the tabs' hover-card pictures
+    @ObservationIgnored let closedPictures = ClosedPagePictures() // closed file tabs' last frames, for Reopen Closed Tab
     /// The main window each tab opened in, for its provider's theme scope.
     @ObservationIgnored private var windows: [String: WindowController] = [:]
     /// The daemon tree each pane with page tabs belongs to; watched so the
@@ -76,11 +77,7 @@ final class InternalPageTabStore {
               window: WindowController? = nil, key: String? = nil) -> String {
         let key = key.flatMap { LocalPageTab.page(of: $0) == page ? $0 : nil } ?? LocalPageTab.makeKey(page)
         var tabs = tabsByPane[paneKey] ?? []
-        if let after, let index = tabs.firstIndex(of: after) {
-            tabs.insert(key, at: index + 1)
-        } else {
-            tabs.append(key)
-        }
+        if let after, let index = tabs.firstIndex(of: after) { tabs.insert(key, at: index + 1) } else { tabs.append(key) }
         tabsByPane[paneKey] = tabs.isEmpty ? nil : tabs
         windows[key] = window
         paneStores[paneKey] = store
@@ -202,9 +199,9 @@ final class InternalPageTabStore {
     func view(forStoreTab tab: TabModel, page: InternalPageID? = nil, in store: DaemonStore, local: Bool = false,
               window: WindowController?) -> InternalPageView? {
         guard let page = page ?? tab.page.map(InternalPageID.init(rawValue:)) else { return nil }
+        if storeKeys[tab.id] == nil, let standIn = store.creations.standIn(replacedBy: tab.surface), let key = storeKeys[standIn] { track(tab.id, key: key, in: store, window: nil); seenLive.insert(tab.id) } // a reopened tab's stand-in gave way to it (`ReopenedTabCommand`): the stand-in's view is its view
         if let key = storeKeys[tab.id], let view = views[key] {
-            // The tab moved to another window: the same view shows there, and its window follows.
-            if let window { windows[key] = window }
+            if let window { windows[key] = window } // the tab moved to another window: the same view shows there, and its window follows
             return view
         }
         guard let provider = providers[page], storeKeys[tab.id] != nil || store.liveTreeLists(tab: tab.id) != false else { return nil }
@@ -217,6 +214,8 @@ final class InternalPageTabStore {
         let view = InternalPageView(key: key, page: page, content: content, topBar: provider.makeTopBar(for: key))
         view.navigate = navigate
         views[key] = view
+        let closed = store.closedTab(shownBy: tab.id)?.rawValue, kept = local ? closedPictures.take(closed ?? tab.id) : nil
+        if closed != nil || kept != nil { view.pagePlacement.standIn(over: kept?.image, top: kept?.top ?? 0) } // a closed tab comes back (Reopen Closed Tab): it shows now over the picture kept as it closed, or its pane's ground, never the tab before it
         return view
     }
 
@@ -329,10 +328,7 @@ final class InternalPageTabStore {
         storeTabStores[real] = storeTabStores[provisional]
         // The provisional id resolves until the tree drops it.
         seenLive.insert(provisional)
-        for pane in windows[key]?.content?.panes.values.map({ $0 }) ?? []
-        where pane.stripModel.selectedID?.rawValue == provisional {
-            pane.selectWhenReported(surface: surface)
-        }
+        for pane in windows[key]?.content?.panes.values.map({ $0 }) ?? [] where pane.stripModel.selectedID?.rawValue == provisional { pane.selectWhenReported(surface: surface) }
     }
 
     /// The store refused provisional page tab `id`: its page stays, as an
@@ -364,8 +360,13 @@ final class InternalPageTabStore {
                 seenLive.insert(id)
             } else if seenLive.contains(id) {
                 seenLive.remove(id)
+                if let key = storeKeys[id], let next = store.tab(inPlaceOfStandIn: id), storeKeys[next.id] == nil { track(next.id, key: key, in: store, window: nil); seenLive.insert(next.id) } // a reopened tab's stand-in gave way to its tab before a pane asked for that tab's view: the view is that tab's
                 storeTabStores[id] = nil
-                if let key = storeKeys[id] { setKey(id, nil); if !storeKeys.values.contains(key) { forget(key) } }
+                guard let key = storeKeys[id] else { continue }
+                setKey(id, nil)
+                guard !storeKeys.values.contains(key) else { continue }
+                let filePage = !ProvisionalTab.isProvisional(id) && LocalPageTab.page(of: key).map { [InternalPageID.markdown, .editor].contains($0) } == true // a stand-in that went is no closed tab
+                closedPictures.keep(filePage ? views[key] : nil, of: id) { [weak self] in self?.forget(key) } // a file tab's page is pictured before its view goes, for Reopen Closed Tab (`ClosedPagePictures`)
             }
         }
         forgetUnusedStores()
@@ -426,9 +427,7 @@ final class InternalPageTabStore {
     private func forgetUnusedStores() {
         paneStores = paneStores.filter { tabsByPane[$0.key] != nil }
         let used = Set((Array(paneStores.values) + Array(storeTabStores.values)).map { ObjectIdentifier($0) })
-        for id in watches.keys where !used.contains(id) {
-            watches.removeValue(forKey: id)?.cancel()
-        }
+        for id in watches.keys where !used.contains(id) { watches.removeValue(forKey: id)?.cancel() }
     }
 }
 
