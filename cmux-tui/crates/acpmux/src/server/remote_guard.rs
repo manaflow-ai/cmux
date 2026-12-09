@@ -21,8 +21,8 @@
 //!   An `acp.trust.set`
 //!   for a peer's session names the peer's folder: it goes on to that peer
 //!   unchanged, and the peer's own guard checks the folder there.
-//! - Every connection but the Mac app's own pane: an `acp.trust.set` that trusts `/`, a folder
-//!   above home, or home without `homeConfirmed`, is refused (`home_rule.rs`, the Mac's rule).
+//! - The owner's phone and peer daemon: an `acp.trust.set` that trusts `/`, a folder above home,
+//!   or home without `homeConfirmed`, is refused (`home_rule.rs`); the Web keeps the roots refusal.
 //! - A session method acpmux does not handle itself is not passed to the
 //!   harness (`requests.rs` catch-all), so no harness extension method can
 //!   take caller params that spawn or read. LocalApp may pass
@@ -720,7 +720,7 @@ async fn check_inner(
             };
             if let Some(canonical) = canonical {
                 // A trust answer meets the Mac's home folder rule before the roots (`home_rule.rs`).
-                if m == method::ACP_TRUST_SET {
+                if m == method::ACP_TRUST_SET && home_rule::before_roots(origin, auth, params) {
                     home_rule::check(hub, origin, auth, params, &canonical).await?;
                 }
                 // The owner's own daemon asking for itself (no Web client or paired device

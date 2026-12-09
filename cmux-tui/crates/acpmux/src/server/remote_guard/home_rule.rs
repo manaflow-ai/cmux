@@ -11,14 +11,17 @@
 //!   for any folder.
 //!
 //! The folder is judged once it is canonical (symlinks, `..` and a trailing slash resolved, in the
-//! spelling the filesystem stores), and before the Web roots, so every client is refused for the
-//! same reason. The Web's own rules still follow it: a folder outside the roots, and any trust
-//! answer from the Web (`trust.remote`). Only the owner's phone is told the resolved folder
-//! (`data.cwd`); the Web and a peer get the reason alone.
+//! spelling the filesystem stores). Only the owner's phone is told the resolved folder
+//! (`data.cwd`); a peer gets the reason alone.
 //!
-//! Two places judge it: `check_inner`'s folder step, and `local_trust_folder`, the last guard of
-//! every set recorded here; the only one for a set that skipped that step because it named a
-//! peer's chat, and found the chat gone when the forward looked.
+//! Two places judge it: `check_inner`'s folder step, before the Web roots, for the connections
+//! [`before_roots`] names; and `local_trust_folder`, the last guard of every set recorded here, the
+//! only one for a set that skipped that step because it named a peer's chat and found the chat
+//! gone when the forward looked. A Web-class client that is not the person's own daemon (the Web,
+//! a phone with Full access off, a read-only machine, a Cloud teammate, a peer forwarding for any
+//! of them) keeps the roots refusal it had (`remote.cwd_outside_roots`; no root is home or above
+//! it), and is refused every trust answer anyway (`trust.remote`): the rule's reason would tell it
+//! which folder is home (`trust.home_unconfirmed`) and which folders hold it (`trust.above_home`).
 //!
 //! Not held: the unix socket (the person's CLI, the app's own calls, and the daemon, whose
 //! `agent-session-trust` judged the rule before it asks), and the Mac app's own pane, proven by
@@ -49,6 +52,14 @@ impl Hub {
     pub fn set_trust_home(&self, home: Option<PathBuf>) {
         *self.trust_home.lock_or_recover() = home;
     }
+}
+
+/// Whether `check_inner` judges the rule before the Web roots for this connection: the owner's
+/// phone served as the pane (not Web-class), and the person's own daemon on another machine
+/// (`cancel_owner::owner`, the phone's and the app's forwards included). Any other Web-class client
+/// gets the roots refusal, which says nothing of home.
+pub(super) fn before_roots(origin: Origin, auth: ConnAuth, params: &Value) -> bool {
+    !origin.web_class() || super::cancel_owner::owner(origin, auth, params)
 }
 
 /// Whether an `acp.trust.set` from `origin`, proven by `auth`, is held to the rule.

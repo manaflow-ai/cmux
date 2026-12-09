@@ -3,9 +3,10 @@
 //! (`server/remote_guard/home_rule.rs`): never `/` or a folder above the home folder, and the home
 //! folder itself only with `homeConfirmed`, once the person chose it as the chat's folder. Each
 //! kind of connection, with the home folder named for the test (`Hub::set_trust_home`), never the
-//! real one: the owner's phone served as the app's pane, a Web client, a set a peer daemon forwards,
-//! and the unix socket and the Mac app's own pane, which keep what they had. The guard of a set
-//! recorded here past the folder step is `src/server/remote_guard/home_rule_tests.rs`.
+//! real one: the owner's phone served as the app's pane, a set a peer daemon forwards for it, a Web
+//! client (which keeps the roots refusal, so it learns nothing of home), and the unix socket and
+//! the Mac app's own pane, which keep what they had. The guard of a set recorded here past the
+//! folder step is `src/server/remote_guard/home_rule_tests.rs`.
 #![cfg(unix)]
 
 use acpmux::config::{Config, StoreMode};
@@ -201,11 +202,12 @@ async fn the_owners_phone_trusts_only_the_folders_the_mac_would() {
     hub.shutdown_all().await;
 }
 
-/// A Web client never answers folder trust (`trust.remote`), and home and above were already
-/// outside its roots: it is now refused for the folder rule's own reason first, as every client is.
-/// So is a phone whose Full access the person turned off, which is served as the Web.
+/// A Web client never answers folder trust (`trust.remote`), and home and above are outside its
+/// roots: it keeps that refusal (`remote.cwd_outside_roots`), the same for home, the folders above
+/// it and any other folder outside the roots, so no answer tells it which folder is home. So does a
+/// phone whose Full access the person turned off, which is served as the Web.
 #[tokio::test]
-async fn a_web_client_is_refused_home_and_above_for_the_folder_rules_reason() {
+async fn a_web_client_keeps_the_roots_refusal_and_learns_nothing_of_home() {
     let f = folders("web");
     let hub = hub(&f, "mac");
     let (held, held_token) = hub.pairing.issue_phone("phone-held").unwrap();
@@ -218,15 +220,11 @@ async fn a_web_client_is_refused_home_and_above_for_the_folder_rules_reason() {
         for (what, cwd, confirmed) in asks(&f) {
             let r = client.call(method::ACP_TRUST_SET, set(&cwd, confirmed)).await;
             let refusal = match what {
-                // Past the folder rule, the Web's own rules still refuse.
-                "home, chosen by the person" => OUTSIDE_ROOTS,
                 "a project under home" => "trust.remote",
-                _ => rule(what).unwrap(),
+                _ => OUTSIDE_ROOTS,
             };
             assert_eq!(reason(&r), refusal, "{who}, {what}: {r}");
-            if rule(what).is_some() {
-                assert!(!tells_folder(&r), "the Web is not told this machine's folders: {r}");
-            }
+            assert!(!tells_folder(&r), "the Web is not told this machine's folders: {r}");
         }
     }
     assert!(record(&f, "mac").is_empty(), "a Web client records no trust");
