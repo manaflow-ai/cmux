@@ -181,7 +181,16 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
     // A cold runner transforms the whole pane (App.tsx alone is past 500 KB): the warm takes minutes.
     await warmViteServer(vite, PAGE, { timeoutMs: 400_000 });
     for (const [name, type] of engines) browsers.set(name, await type.launch({ headless: true }));
-  }, 480_000);
+    // The first page in each engine loads every module the pane imports: wait for the harness here,
+    // under the warm's bound, so no test's own bound pays a cold load (a test past its bound took
+    // the browser down with it, failing every test after it).
+    for (const [name] of engines) {
+      const page = await browsers.get(name)!.newPage();
+      await page.goto(`http://127.0.0.1:${(vite.httpServer!.address() as { port: number }).port}${PAGE}`);
+      await page.waitForFunction(() => "__completion" in window, undefined, { timeout: 400_000 });
+      await page.close();
+    }
+  }, 900_000);
   afterAll(async () => {
     for (const browser of browsers.values()) await browser.close();
     await vite?.close();
@@ -459,6 +468,14 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
       return { frames: rec.frames, cls: rec.cls, sources: rec.sources } as unknown;
     }) as Promise<Recording>;
 
+  const rowHeights = (frame: Recording["frames"][number]) =>
+    Object.entries(frame.boxes)
+      .filter(([key]) => key.startsWith("row:"))
+      .sort((a, b) => a[1].top - b[1].top)
+      .slice(-8)
+      .map(([key, box]) => `${key.slice(4)}:${Math.round(box.height)}`)
+      .join(" ");
+
   /// What the end moved: per element on screen before it and in a frame of it, the largest |dy|.
   const measure = ({ frames: seen, cls, sources }: Recording) => {
     const [before, ...during] = seen;
@@ -492,6 +509,9 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
       twoStep: thoughtLeft > 0 && footerCame > thoughtLeft,
       frames: seen.length,
       shiftSources: sources.slice(0, 6),
+      // The rows drawn before the end and after it, with their heights: what came, went or resized.
+      rowsBefore: rowHeights(before!),
+      rowsAfter: rowHeights(last),
     };
   };
 
@@ -501,8 +521,7 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
     await installPaintedFrames(page);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.goto(`http://127.0.0.1:${port}${PAGE}`);
-    // A cold Vite load of the pane can pass 30 s on a busy runner.
-    await page.waitForFunction(() => "__completion" in window, undefined, { timeout: 120_000 });
+    await page.waitForFunction(() => "__completion" in window, undefined, { timeout: 60_000 });
     await page.evaluate(
       (level) => (window as unknown as { __completion: { detail(level: string): void } }).__completion.detail(level),
       detail,
@@ -531,10 +550,15 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
           await frames(page, 2);
           const report = measure(await stop(page));
           console.log(`COMPLETION-NO-SHIFT ${JSON.stringify({ engine: name, detail, kind, ...report })}`);
-          if (kind === "error") {
-            // A failed turn brings news the live turn could not draw: its error, under the reply. The
-            // followed view keeps its end in view, so every row moves up together by what was added, as
-            // a streamed line moves them (Chromium counts no layout shift); nothing moves within.
+          // Ends that bring news the live turn could not draw, under everything it drew: a failed turn's
+          // error card; a turn stopped mid-call at a level that shows calls, whose running call (drawn in
+          // the live line's slot while it ran) takes that slot as its own line and whose "You stopped"
+          // footer comes under it. The followed view keeps its end in view, so every row moves up
+          // together by what was added, as a streamed line moves them (Chromium counts no layout
+          // shift); nothing moves within, and nothing above it goes.
+          const appends = kind === "error" || (kind === "cancelled" && detail === "thinking");
+          if (appends) {
+            expect(report.heightDelta, "the end only adds under what was drawn").toBeGreaterThan(0);
             const by = report.movers.map((mover) => Number(mover.split(" ").at(-1)));
             for (const dy of by) expect(Math.abs(dy - report.heightDelta)).toBeLessThanOrEqual(SLACK_PX);
             expect(report.cls).toBe(0);
