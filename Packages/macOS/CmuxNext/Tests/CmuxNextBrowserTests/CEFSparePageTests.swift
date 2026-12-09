@@ -153,8 +153,8 @@ extension CEFSparePageSuites {
             host.createDeferred()
 
             #expect(link.browserID == page)
-            #expect(SpareSpy.log == ["thaw \(page)\(suffix)", "move \(page)", "activate \(page)", "load \(page)"],
-                    "thawed, then moved, shown and loaded in the take's turn")
+            #expect(SpareSpy.log == ["thaw \(page)\(suffix)", "load \(page)", "move \(page)", "activate \(page)"],
+                    "thawed and loaded when the pane showed the tab, then moved and shown by the take")
             #expect(host.hostView.layerHosting.browser == page, "shown in the same turn")
         }
 

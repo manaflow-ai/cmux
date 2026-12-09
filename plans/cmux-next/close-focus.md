@@ -89,7 +89,13 @@ Scroll (strip and sidebar):
   what the user sees (the strip anchors on the focused column; the sidebar list anchors
   on the first visible row that did not move); V6 the same geometry settled again does not scroll (one scroll per
   change; animations interpolate to the computed target with the `.move`/`.scroll`
-  Motion tokens, instant under Reduce Motion).
+  Motion tokens, instant under Reduce Motion). A sidebar scroll as long as the rows in sight
+  (the clip less what covers its ends), or longer, jumps: no row that was in sight stays in
+  sight, so a slide would show only rows passing, and each frame of it set up the rows of the
+  place it passed (`SidebarListView.scrollClip`, `SidebarLayout.slides`,
+  SidebarSwitchRowWorkTests). The jump is in the turn that asked for it: the frame that shows a
+  new selection shows its row, whole in its slot. A reload whose reveal jumps applies without
+  motion where the list lands, and a row still opening there stands open.
   Rule changed 2026-10-16, chief approved, cx-ml98q; changed again 2026-10-19 (Lawrence:
   "if we focus on workspace, or our focused workspace moves, invariant is it needs to
   always be in user's sidebar, visible").
