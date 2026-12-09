@@ -26,7 +26,7 @@ d418e199b521055c5395108682bd1c675ba8fef21d1afe7a2cc6de42fbb65f66  scripts/ci/acp
 f155c1285e40ffe45571bc026b785b2455ddf674ae245512dd9022ffc7459801  scripts/ci/acpmux-test-shards.py
 3360025c09d413e1d4bb43a9ede5b2b6f7f830a43e22d08e840fe9a3e09e8261  scripts/ci/acpmux-tests-pr-deferred.txt
 5fa1149624586a8ad567838d7ac29205606915ef6b84297e9d41f15aa586ed5c  scripts/ci/acpmux-tree-cache.sh
-7641ec705db368ba9abeac5c853a57e3688a236e613ddbe9a971b6c6452cba2a  scripts/ci/acpmux_soak.py
+7d0e8230b7ab1a0fa06c9cb50857d4cf2a3db507a6074fd69535c6e447c1b209  scripts/ci/acpmux_soak.py
 3f7502bb58075af1d073211bde6ec19836017e9fb8ddd623a57bad6a7f2956d1  scripts/ci/actions_artifact_prune.py
 4bcfe8b7045147d79429f88a365bbdd0f39c632c5a2ae9d02a0884a1e315b491  scripts/ci/adopt_cmux_tui_commit.py
 e9e7fe27ee7a5b52cffb60c3c3376032069b6ee4e836fc2478444c382be536fe  scripts/ci/advisory-idle-step.sh
@@ -736,6 +736,7 @@ f88cbaf3b71f9ee47e6c0ff9509f21456e43b4973e41b63c5eb93f659b659da0  scripts/ci/nig
 5df92b7fad5cf8f2b203d44e7c1ce47bec007b3de2a94feeba13eb72ac26f44b  scripts/ci/nightly-steps/embed-provisioning-profile.sh
 2bf48050cd1b9ec7a3595e7ccfa599bff03aac033aad07b499e40c1c8bfaf4a3  scripts/ci/nightly-steps/ensure-gh.sh
 949f361bb80a693b1b8b2e2d4d3d65db4ff8b51b447e85d1f8b63d80c85d6474  scripts/ci/nightly-steps/fetch-private-names.sh
+8044c534982a74a6051861c0ce6da19b1551eaeec060bc97cb12a4637528c3a3  scripts/ci/nightly-steps/final-dmg-mount.sh
 b2dc9e85a6bb1783171462f2a2b260b26fb09041718e0275996ca7f382a3630b  scripts/ci/nightly-steps/github-names-install-still-newest.sh
 3220304f6e9ffdd4eb0a6c9050bb00156557b18d6d0abec0a5e5152d35c00556  scripts/ci/nightly-steps/github-names-move-tag.sh
 b5db8885bf9c06d7e1356f05aa794bc557760e7e918cab5c8e8d8ae09c47082d  scripts/ci/nightly-steps/github-names-publish-rolling-name.sh
@@ -754,7 +755,7 @@ fd77619059c54d3aaaba621f7cb6b14e3e384703d668ee3ed2bf2688fb972d2f  scripts/ci/nig
 006f2140164c6453c27e0aa57e52b736728ee26b0b4728e9d0bef118dc73f43c  scripts/ci/nightly-steps/inputs-web-bundles.sh
 be0478339286f3af48cc34c26938d631369a6fc67dac64bb5d5633c966c6e1ad  scripts/ci/nightly-steps/install-create-dmg.sh
 23f3774403250ae81ed820a820f23e9004213a68328be72f61f8dd1d8a77b933  scripts/ci/nightly-steps/last-good-mobile-host.sh
-c0a6941b6e0bdaf0a2b701d38f3e0576cf47ab26ed27c9b8fdf7ce7204418688  scripts/ci/nightly-steps/launch-smoke-gate.sh
+ac131479feccdd827acbc179652aeda1b1cebf98ccb42199dc6763514ab3197f  scripts/ci/nightly-steps/launch-smoke-gate.sh
 37d3f0f3fb971f2b03ef82701658729c18218caba1de8721b9359b9d0b9fc562  scripts/ci/nightly-steps/launch-smoke-image.sh
 52e6720a1a8de1779e2317c0fc6cbd3772851a92d694468ecb2f39457a7747d2  scripts/ci/nightly-steps/legacy-identity-appcast.sh
 c55a8c958642745646d67af5c5ebe61f1c56d33c9737e3bc3e2808def0e7b94d  scripts/ci/nightly-steps/legacy-identity-compare-feeds.sh
@@ -791,7 +792,7 @@ e08dfcf2c3389dc3d4484c932e2eaf641bb79b61488f232b20b5811941fba59f  scripts/ci/nig
 184c0dd5ac74a506f5b84aa617405975665ab8a8b32a51e8d276a583826260b0  scripts/ci/nightly-steps/nightly-suspects.cjs
 a0a948f7734b70b5c9b394dbc1488df73bfce905ac3363c91c6121aeaf1af233  scripts/ci/nightly-steps/notary-test-receipt.sh
 086f7474c26106d2b073af79424c54e19d1571354729f17ee3939b96751ed60f  scripts/ci/nightly-steps/one-job-compile-deps.sh
-4298761a6e9cdcd2bb98eb94b2ffe89aab0433fccb548a3a6c55c4159b33649d  scripts/ci/nightly-steps/one-job.sh
+c686386f0113dffb428e375200cbbbdb915e92ef874601f8562012c82c7544ea  scripts/ci/nightly-steps/one-job.sh
 9ff0163b2e2aff4a1936ec803639e5e69b25e00969519409abf7c0574bb6053f  scripts/ci/nightly-steps/pick-build-runner-watch-marker.sh
 1fb4799d323b018c697f53afcf8197dee87ccb66ea8fe806b3ce941b57853908  scripts/ci/nightly-steps/prebuild-gate.sh
 989035a98c1ba81de6409bea0178f8a49276f549db9cdee57054cc658888c7a8  scripts/ci/nightly-steps/prebuild-pack.sh
@@ -885,9 +886,9 @@ e72b8bc77dfe3b0b843ec2ca2dc630ad0ab0546ab685c9401ed938ea5177417f  scripts/ci/nig
 9cfc351a8def04ddca0211e45ba35aefded44e6ce700ba621ecea26d6b051d84  scripts/ci/nightly-steps/stale-part.sh
 bc4cf9685014b3d11afbbf14f907468b959f8ab47e3d1ea588d82384b3ca56a5  scripts/ci/nightly-steps/toolchain-verify.sh
 26fed9f1a8c2fac1def885fa26aeaf4f2944f0a32b3623baa0d769b846eb17a0  scripts/ci/nightly-steps/variant-from-r2.sh
-eb5ce88d0371f97715e4181deaefb2bbd1ddd8274c9e9dd836df69dc95ef3efc  scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh
+32382270064e5adc1bab0e477ff9134e21de1e7fd87788bbaea7dadd9fe381a6  scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh
 26c1e530f8eb50f6523c2e1455bd6dc4764eadb50db43b6dd0ba20434a4ae6c2  scripts/ci/nightly-steps/verify-final-dmg-read-image.sh
-975ab6c37b7f5a593b3d5bd52065234bfaa30350e331491f33c27176c736ef3b  scripts/ci/nightly-steps/verify-final-dmg.sh
+f1e59b85be61a9442acc6781cdfd7ff139d52956975b3d97ebfc4de87718aa2c  scripts/ci/nightly-steps/verify-final-dmg.sh
 62d57d52895e57deb3c5d7babddc0e93c95306865ee4b15061f83596bab98a57  scripts/ci/nightly-steps/verify-signed-app-checks.sh
 0dd5109cdb8e4a7d3d3702395f3be14e012d9e51539aaa8954bd8e2756374276  scripts/ci/nightly-steps/verify-signed-bundled-cli-commands.sh
 c1275296eddff92b00a464431fc4dee52e686125da401f262609fb8ad66ab30f  scripts/ci/nightly-steps/verify-signed-diff-sidecar-contract.sh
@@ -1327,7 +1328,7 @@ beac0606e0fe940dbd87305ad576ee222ccd39dbc6d26658d8f33fc7cad0f61d  scripts/ci/val
 c53c836952f92fb60738710ce31d80a3ed05554fe07d3420a150621915ea741a  scripts/ci/venv-with-packages.sh
 fd9b3592a87a7739ed7bb3998bd3bdcf8ee9c85f0b7385bb67e0a9f19d70a5d6  scripts/ci/vercel_merge_gate.py
 577fe232da9e715705cd6823e5fb6c990600364d3996e69b12121d0255be03bd  scripts/ci/verify-binary-archs.sh
-cfcbbbfa5ac7b7c63cb733c517ef42f3301508a157c1059981667f9b7b87af95  scripts/ci/verify-dmg-artifact.sh
+11e43f7bfbec298967dc567b81d82f561b7b869c580c083e17dc9260d9f58b74  scripts/ci/verify-dmg-artifact.sh
 6ffc4e504e1ea7c57b4f7c86e2580be41f8d272db97f6e9f7ed068cf10f39778  scripts/ci/verify-link-root-boundary.py
 b1e843a8a962dad759ff4364a9dd71d8a4b2381871ed9c37f8a5ae948702351e  scripts/ci/verify-r2-canary.py
 1ef53d5740e33601e43eddaf3c0c511f6a28221ebdcb69b433e2b2e420c6d9db  scripts/ci/verify_cas_replay_artifact.py
