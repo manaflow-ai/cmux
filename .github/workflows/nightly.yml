@@ -201,6 +201,7 @@ jobs:
   runner-preflight:
     permissions:
       issues: write # a failure opens or updates the nightly's failure incident (notify() in the script)
+      contents: read # the preflight read's contents API fallback (tests/test_ci_contents_api_reads_have_contents_scope.py)
     outputs:
       vm_host: ${{ steps.census.outputs.vm_host }}
       vm_route: ${{ steps.census.outputs.vm_route }}
