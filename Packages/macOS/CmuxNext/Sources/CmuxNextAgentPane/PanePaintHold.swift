@@ -466,11 +466,6 @@ public protocol PaintHoldHosting: AnyObject {
 }
 
 extension NSView {
-    /// The hold of a container above that keeps this view unseen now (``PanePaintHold/keepsUnseen(_:)``).
-    var paintHoldKeepingItUnseen: PanePaintHold? {
-        sequence(first: self, next: { $0.superview }).dropFirst().lazy.compactMap { ($0 as? PaintHoldHosting)?.paintHold }.first { $0.keepsUnseen(self) }
-    }
-
     /// Defers `body` while a container's hold keeps this view on screen: it runs when the hold ends, in that frame.
     /// False when no hold keeps it (run it now).
     public func deferredPastPaintHold(_ body: @escaping () -> Void) -> Bool {
