@@ -7,6 +7,7 @@ import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "./model";
 import { LIVE_THINKING, WORKED, turnView } from "./conversation/turns";
 import {
   callOnly,
+  callOnlyMiss,
   drewLiveLine,
   lineCalledNow,
   liveCallLine,
@@ -16,6 +17,9 @@ import {
 } from "./liveCallLine";
 import { drewThoughts } from "./liveThought";
 import { markOneRowChange } from "./rowChanges";
+import { withoutHeldCalls } from "./conversation/turnEndHold";
+import { withSubagentLines, type DoneLineCache } from "./subagents/runningTray";
+import { SUBAGENTS, type Subagent } from "./subagents/subagentFold";
 
 const snapshot = (rows: AcpmuxRow[]): AcpmuxSnapshot => ({ rows, connection: "tool_call" }) as AcpmuxSnapshot;
 
@@ -344,4 +348,72 @@ test("with followed readers, a call into an ended turn whose open fold draws a r
     expect(drew).toContain(from);
     expect(shaped.find((row) => row.id === to.id)).toEqual(to);
   }
+});
+
+/// A running turn that started a subagent: its group draws as a start line and, the agent done, a
+/// done line (runningTray.ts `withSubagentLines`), so the transcript's rows are not all the snapshot's.
+const helper = (state: Subagent["state"]): Subagent => ({
+  id: "chat/toolu_helper",
+  parent: null,
+  name: "general-purpose",
+  task: "Look around",
+  state,
+  startedAt: 1_500,
+  ...(state === "completed" ? { endedAt: 1_800 } : {}),
+});
+const group = (state: Subagent["state"]): AcpmuxRow =>
+  ({ id: "g1", version: state === "completed" ? 2 : 1, at: 1_500, kind: SUBAGENTS, subagents: [helper(state)] }) as AcpmuxRow;
+
+/// The pane draws `snap` as the chat does: its subagent lines first, its held calls left out
+/// (pane/useTurnActions.ts), then the turns.
+function chatDraws(snap: AcpmuxSnapshot, cache: DoneLineCache, held: ReadonlySet<string> = new Set()): AcpmuxRow[] {
+  liveCallLine.redraw(snap);
+  const view = turnView(withoutHeldCalls(withSubagentLines(snap.rows, cache), held) as AcpmuxRow[], new Set(), options);
+  drewThoughts(view);
+  drewLiveLine(view);
+  return view;
+}
+
+test("a hidden call of a running turn with a subagent's start and done lines moves only the line", () => {
+  // Before, the start and done lines were rows of no snapshot, so the turn never counted as the
+  // pane's own and each call redrew the pane (replay-under-load RENDERS=1, `nodrawn(open:open:turnOf)`).
+  const cache: DoneLineCache = new Map();
+  const first = snapshot([prompt, group("completed"), reply, work(1, [read("r1", "completed")])]);
+  const drawn = chatDraws(first, cache);
+  expect(drawn.some((row) => row.kind === "subagentStarted")).toBe(true);
+  expect(drawn.some((row) => row.kind === "subagentDone")).toBe(true);
+  const rows = [prompt, group("completed"), reply, work(2, [read("r1", "completed"), read("r2", "in_progress")])];
+  rows[1] = first.rows[1]!;
+  const started = after(first, rows, 3);
+  const start = callOnly(first, started);
+  expect(start).toBeDefined();
+  const fresh = line(turnView(withSubagentLines(started.rows, cache) as AcpmuxRow[], new Set(), options))!;
+  expect(start!.line!.doing).toBe(fresh.doing);
+});
+
+test("a hidden call of a running turn with a held call moves only the line", () => {
+  // The line let go of a call and holds it out of its run: the run draws a copy of its row
+  // (turnEndHold.ts `withoutHeldCalls`), which stands for the row the snapshot has.
+  const cache: DoneLineCache = new Map();
+  const shell = read("s1", "in_progress", "execute");
+  const held = new Set(["s1"]);
+  const other = (version: number, items: AcpmuxActivity[]): AcpmuxRow =>
+    ({ id: "a2", version, at: 2_700, kind: "activity", items }) as AcpmuxRow;
+  const ran = { id: "a0", version: 1, at: 1_900, kind: "activity", items: [read("r0", "completed"), shell] } as AcpmuxRow;
+  const first = snapshot([prompt, ran, reply, other(1, [read("r1", "completed")])]);
+  chatDraws(first, cache, held);
+  const started = after(first, [prompt, ran, reply, other(2, [read("r1", "completed"), read("r2", "in_progress")])], 3);
+  expect(callOnly(first, started)).toBeDefined();
+});
+
+test("a subagent group's change under a turn that draws its lines lets the turn go", () => {
+  const cache: DoneLineCache = new Map();
+  const first = snapshot([prompt, group("running"), reply, work(1, [read("r1", "completed")])]);
+  chatDraws(first, cache);
+  // Another bypass moved the group on (the agent ended): its lines are older than the snapshot's.
+  const moved = after(first, [prompt, group("completed"), reply, first.rows[3]!], 1);
+  liveCallLine.follow(first, moved);
+  const started = after(moved, [prompt, moved.rows[1]!, reply, work(2, [read("r1", "completed"), read("r2", "in_progress")])], 3);
+  expect(callOnly(moved, started)).toBeUndefined();
+  expect(callOnlyMiss()).toContain("follow-copied");
 });
