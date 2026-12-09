@@ -406,6 +406,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
           sparse-checkout: |
+            scripts/ci/fleet_config.py
             ci/steps.toml
             ci/steps.d/
             ci/test-reads.txt

@@ -140,6 +140,7 @@ jobs:
         with:
           fetch-depth: 1
           sparse-checkout: |
+            scripts/ci/fleet_config.py
             scripts/ci/ios_fast_verdict.py
             scripts/ci/proof_record.py
             scripts/ci/gate_read.py
