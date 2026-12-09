@@ -67,7 +67,9 @@ const TERMINAL_RECONNECT_MAX_DELAY: StdDuration = StdDuration::from_secs(4);
 pub struct CmuxTerminalClient {
     runtime: Runtime,
     connection: Arc<ClientConnection>,
-    transport: ClientTransport,
+    /// The direct WebSocket provider the client's links were dialed over, held for the client's
+    /// life. It owns nothing past its links, so disconnecting closes only the connection.
+    _provider: Arc<DirectWebSocketProvider>,
     multiplexer: Arc<ServiceMultiplexer>,
     state: Arc<Mutex<ClientState>>,
     updates: Arc<ClientUpdates>,
@@ -78,20 +80,6 @@ pub struct CmuxTerminalClient {
     /// Read when an attach begins; see `TerminalOpenOptions`.
     viewer_size_priority: AtomicBool,
     viewer_size_priority_unsupported: Arc<AtomicBool>,
-}
-
-/// The carrier a client was connected over. A direct WebSocket provider owns
-/// nothing past its links, so closing the client closes only its connection.
-enum ClientTransport {
-    Direct(Arc<DirectWebSocketProvider>),
-}
-
-impl ClientTransport {
-    async fn close(&self) {
-        match self {
-            Self::Direct(_) => {}
-        }
-    }
 }
 
 /// An in-process WireGuard tunnel shared by any number of clients. The
@@ -609,7 +597,7 @@ unsafe fn connect_terminal_client(
             Box::into_raw(Box::new(CmuxTerminalClient {
                 runtime,
                 connection,
-                transport: ClientTransport::Direct(provider),
+                _provider: provider,
                 multiplexer,
                 state,
                 updates,
@@ -814,7 +802,6 @@ pub unsafe extern "C" fn cmux_terminal_client_disconnect(client: *mut CmuxTermin
             }
             client.multiplexer.shutdown().await;
             let _ = client.connection.close().await;
-            client.transport.close().await;
         });
     });
 }
@@ -1217,7 +1204,7 @@ struct RouteConnectOptions<'a> {
 }
 
 struct RouteConnection {
-    transport: ClientTransport,
+    provider: Arc<DirectWebSocketProvider>,
     connection: Arc<ClientConnection>,
     multiplexer: Arc<ServiceMultiplexer>,
     state: Arc<Mutex<ClientState>>,
@@ -1375,13 +1362,13 @@ unsafe fn connect_route_from_ffi(
         .unwrap_or_else(|| default_connect_timeout(invitation_uri.is_some()));
     let connected = runtime.block_on(connect_with_timeout(connect, timeout));
     match connected {
-        Ok(RouteConnection { transport, connection, multiplexer, state }) => {
+        Ok(RouteConnection { provider, connection, multiplexer, state }) => {
             let updates = Arc::new(ClientUpdates::default());
             spawn_diagnostics(&runtime, &connection, &state, &updates);
             Box::into_raw(Box::new(CmuxTerminalClient {
                 runtime,
                 connection,
-                transport,
+                _provider: provider,
                 multiplexer,
                 state,
                 updates,

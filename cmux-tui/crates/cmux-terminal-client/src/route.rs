@@ -77,21 +77,16 @@ pub(super) async fn connect_route_client(
         })
         .transpose()?;
 
-    let (transport, endpoint, routing): (ClientTransport, Url, BTreeMap<String, String>) =
-        match parsed.scheme() {
-            "ws" | "wss" => {
-                let dialer: Arc<dyn Dialer> = match wireguard {
-                    Some(net) => Arc::new(WireGuardDialer::new(net)),
-                    None => Arc::new(OsTcpDialer),
-                };
-                let provider = Arc::new(DirectWebSocketProvider::with_dialer(
-                    DIRECT_ROUTE_MAX_FRAME_BYTES,
-                    dialer,
-                ));
-                (ClientTransport::Direct(provider), parsed.clone(), BTreeMap::new())
-            }
-            other => return Err(format!("unsupported route scheme {other:?}")),
-        };
+    let provider = match parsed.scheme() {
+        "ws" | "wss" => {
+            let dialer: Arc<dyn Dialer> = match wireguard {
+                Some(net) => Arc::new(WireGuardDialer::new(net)),
+                None => Arc::new(OsTcpDialer),
+            };
+            Arc::new(DirectWebSocketProvider::with_dialer(DIRECT_ROUTE_MAX_FRAME_BYTES, dialer))
+        }
+        other => return Err(format!("unsupported route scheme {other:?}")),
+    };
 
     let (auth, expected_daemon, known) = match &invitation {
         Some(invitation) => {
@@ -125,17 +120,15 @@ pub(super) async fn connect_route_client(
     let mut session_bytes = [0u8; 16];
     getrandom::fill(&mut session_bytes).map_err(|error| error.to_string())?;
     let session = SessionId(session_bytes);
-    let group = match &transport {
-        ClientTransport::Direct(provider) => provider
-            .connect(ConnectRequest {
-                endpoint,
-                session,
-                lane_policy: LanePolicy::Isolated,
-                routing,
-            })
-            .await
-            .map_err(|error| format!("direct connect: {error}"))?,
-    };
+    let group = provider
+        .connect(ConnectRequest {
+            endpoint: parsed,
+            session,
+            lane_policy: LanePolicy::Isolated,
+            routing: BTreeMap::new(),
+        })
+        .await
+        .map_err(|error| format!("direct connect: {error}"))?;
     let connection = ClientConnection::connect(
         group,
         ClientConnectionConfig {
@@ -201,5 +194,5 @@ pub(super) async fn connect_route_client(
         .map_err(|error| format!("libghostty: {error}"))?,
     ));
     let multiplexer = ServiceMultiplexer::new(connection.clone(), EndpointRole::Client);
-    Ok(RouteConnection { transport, connection, multiplexer, state })
+    Ok(RouteConnection { provider, connection, multiplexer, state })
 }
