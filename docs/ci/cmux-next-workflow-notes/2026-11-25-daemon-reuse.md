@@ -3,7 +3,7 @@
 Above `daemon-test: Fingerprint this job's inputs` and `daemon-test: Record this pass for the same inputs` in
 `.github/workflows/cmux-next.yml`.
 
-Leo, 2026-11-25: "linux... more motherfucking linux, better motherfucking caching".
+Leo, 2026-11-25: "linux... more linux, better caching".
 
 The daemon suites took about 25 Mac minutes per run and never reused a pass. They now key like swift test
 (scripts/ci/job_input_fingerprint.py `daemon-test`: the whole tree, the workflow blob, the Mac toolchain, the web

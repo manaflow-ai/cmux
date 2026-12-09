@@ -44,7 +44,7 @@ private final class TrafficLink: MacLink, @unchecked Sendable {
     func ping() async throws -> UInt32 { 1 }
     func probe(timeout: Duration) async throws -> UInt32? {
         let silent = lock.withLock { probes += 1; return isSilent }
-        if silent { try await Task.sleep(for: .seconds(60)) }
+        if silent { try await Task.sleep(for: .seconds(60)) } // test: a silent peer that never answers within the test
         return 1
     }
     func close() async { continuation.finish() }

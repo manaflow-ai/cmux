@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudV2.github.noLogin" : {
+      "comment" : "Composer, Add project, GitHub repository with Cloud v2: this Mac has no GitHub login for Cloud chats to use; gh auth login is a command, keep it as is",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "سجّل الدخول إلى GitHub على هذا الـ Mac أولاً: شغّل gh auth login في الطرفية، ثم افتح هذا مرة أخرى."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Prvo se prijavite na GitHub na ovom Macu: pokrenite gh auth login u terminalu, pa ovo otvorite ponovo."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Log først ind på GitHub på denne Mac: kør gh auth login i en terminal, og åbn så dette igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Melde dich zuerst auf diesem Mac bei GitHub an: Führe gh auth login in einem Terminal aus und öffne dies dann erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Primero inicia sesión en GitHub en este Mac: ejecuta gh auth login en un terminal y vuelve a abrir esto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Connectez-vous d'abord à GitHub sur ce Mac : exécutez gh auth login dans un terminal, puis rouvrez ceci."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Accedi prima a GitHub su questo Mac: esegui gh auth login in un terminale, poi riapri questo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "まずこの Mac で GitHub にサインインしてください。ターミナルで gh auth login を実行してから、もう一度開いてください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "សូមចូល GitHub នៅលើ Mac នេះជាមុនសិន៖ ដំណើរការ gh auth login ក្នុងទែមីណាល់ រួចបើកវាម្តងទៀត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "먼저 이 Mac에서 GitHub에 로그인하세요. 터미널에서 gh auth login을 실행한 다음 다시 여세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logg inn på GitHub på denne Macen først: kjør gh auth login i en terminal, og åpne dette igjen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Najpierw zaloguj się do GitHuba na tym Macu: uruchom gh auth login w terminalu, a potem otwórz to ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Primeiro entre no GitHub neste Mac: execute gh auth login em um terminal e abra isto de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Сначала войдите в GitHub на этом Mac: выполните gh auth login в терминале, затем откройте это снова."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ลงชื่อเข้าใช้ GitHub บน Mac เครื่องนี้ก่อน: รัน gh auth login ในเทอร์มินัล แล้วเปิดส่วนนี้อีกครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Önce bu Mac'te GitHub'da oturum açın: bir terminalde gh auth login komutunu çalıştırın, sonra bunu yeniden açın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Спочатку увійдіть у GitHub на цьому Mac: виконайте gh auth login у терміналі, потім відкрийте це знову."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Trước tiên hãy đăng nhập GitHub trên máy Mac này: chạy gh auth login trong terminal, rồi mở lại mục này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "请先在这台 Mac 上登录 GitHub：在终端中运行 gh auth login，然后重新打开此处。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "請先在這台 Mac 上登入 GitHub：在終端機中執行 gh auth login，然後重新打開此處。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

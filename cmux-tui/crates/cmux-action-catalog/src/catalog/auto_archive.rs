@@ -17,7 +17,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "archivebox",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "organize", 105)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "workspace archive-idle",
         ..Action::DEFAULT
     },
@@ -54,7 +54,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "archivebox",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 109).style("choices").folder("options")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         arguments: &[args::AFTER],
         targets: &["workspace-group"],
         cli_name: "workspace-group set-auto-archive",

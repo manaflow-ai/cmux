@@ -34,6 +34,8 @@ fn cmux_next_harness_inventory_family_uses_the_recorded_executable_and_package()
         ("amp", "standalone", Value::Null, "amp"),
         ("copilot", "standalone", Value::Null, "copilot"),
         ("cursor-agent", "standalone", Value::Null, "cursor"),
+        ("kiro-cli", "standalone", Value::Null, "kiro"),
+        ("agy", "native", json!("antigravity-cli"), "antigravity"),
     ] {
         let row = cached(program, channel, package, json!("/private/checked-executable"));
         let result = view(&[row], &json!({"view":"inventory"})).unwrap();

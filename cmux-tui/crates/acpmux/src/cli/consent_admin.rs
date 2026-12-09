@@ -36,7 +36,7 @@ pub(crate) fn set_if_admin(surface: &str, granted: bool) -> Result<Option<Consen
     // ACPMUX_HOME outranks the override below, so the join (for `signedInMachines`) would be
     // read from another home than the consent is written to: refuse it.
     anyhow::ensure!(
-        std::env::var_os("ACPMUX_HOME").is_none(),
+        crate::config::env_path("ACPMUX_HOME").is_none(),
         "unset ACPMUX_HOME: as this Mac's admin, consent is set in the account's own acpmux home"
     );
     let home = super::machine_consent::home_of_uid(uid)?;

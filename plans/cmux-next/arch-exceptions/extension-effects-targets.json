@@ -6,5 +6,6 @@
   "author": "claude session for lawrencecchen (extension input, focus, overlay APIs)",
   "owner": "lawrencecchen (moves effectShownTerminals when the surface diagnostics leave CmuxNextApp)",
   "receipt": "Review (claude -p read-only subagent, not the author): SHIP at 26d355c2c842d7df9e2657207792065aed3ac317",
-  "expiry": "2027-03-03"
+  "expiry": "2027-03-03",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
 }

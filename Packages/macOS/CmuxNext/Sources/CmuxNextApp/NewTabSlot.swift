@@ -101,22 +101,50 @@ enum NewTabSlot {
     /// current tab stays there. The page's left neighbour is read now, as the page closes meanwhile.
     static func placing(replacing page: String, onMachine machineID: String, services: AppServices,
                         then: (@MainActor (SurfaceID) -> Void)?) -> (@MainActor (SurfaceID) -> Void)? {
-        guard let located = services.locateTab(page, onMachine: machineID), case let (tab, pane) = located, let index = pane.tabs.firstIndex(where: { $0 === tab }) else { return then }
-        // Shown in the page's slot from its first frame, whatever the daemon reports meanwhile.
-        let open = NewTabSuccession.begin(replacing: page, in: pane, services: services)
-        let then: @MainActor (SurfaceID) -> Void = { surface in
-            NewTabSuccession.made(surface, in: pane, by: open)
-            then?(surface)
+        replacing(page, onMachine: machineID, services: services, then: then, made: { NewTabSuccession.made($0, in: $1, by: $2) },
+                  find: { surface, pane in pane.tabs.first { $0.surface == surface } }, gone: { $1.closedLately($0) }, closing: { $1.closePending($0) })
+    }
+
+    /// Same for a tab named by its id (an agent chat that takes its terminal's place): the strip finds its stand-in by
+    /// the selection it takes (`NewTabSuccession.order`), so `made` names nothing.
+    static func placing(replacing old: String, onMachine machineID: String, services: AppServices, hold: Hold? = nil,
+                        then: (@MainActor (String) -> Void)?) -> (@MainActor (String) -> Void)? {
+        replacing(old, onMachine: machineID, services: services, hold: hold, then: then, made: { _, _, _ in },
+                  find: { key, pane in pane.tabs.first { $0.id == key || $0.snapshot.tabResourceID?.rawValue == key } }, gone: { $1.closedLately($0) }, closing: { $1.closePending($0) })
+    }
+
+    /// `then` for the tab that takes tab `old`'s slot, named by `Key` (`find`s it in the pane; `made` tells the pane's
+    /// open which tab it is).
+    private static func replacing<Key: Sendable>(_ old: String, onMachine machineID: String, services: AppServices, hold: Hold? = nil, then: (@MainActor (Key) -> Void)?,
+                                                 made: @escaping @MainActor (Key, PaneModel, DemandTimer?) -> Void, find: @escaping @MainActor (Key, PaneModel) -> TabModel?,
+                                                 gone: @escaping @MainActor (Key, DaemonStore) -> Bool, closing: @escaping @MainActor (Key, DaemonStore) -> Bool) -> (@MainActor (Key) -> Void)? {
+        guard let located = services.locateTab(old, onMachine: machineID), case let (tab, pane) = located, let index = pane.tabs.firstIndex(where: { $0 === tab }) else { return then }
+        // Shown in the old tab's slot from its first frame, whatever the daemon reports meanwhile.
+        let open = NewTabSuccession.begin(replacing: old, keeps: hold?.limit ?? NewTabSuccession.orderLimit, in: pane, services: services)
+        hold?.ends = { [weak pane, weak services] in if let pane, let services { NewTabSuccession.end(open, in: pane, services: services) } }
+        let then: @MainActor (Key) -> Void = { key in
+            made(key, pane, open)
+            then?(key)
         }
         guard index + 1 < pane.tabs.count else { return then } // the last tab: the new one appends beside it
         let before = index > 0 ? pane.tabs[index - 1] : nil, turn = reserve(pane, services: services)
-        return { surface in
-            then(surface)
-            place(in: { [weak pane] in pane }, turn: turn, services: services, find: { $0.tabs.first { $0.surface == surface } }, gone: { $0.closedLately(surface) }, closing: { $0.closePending(surface) }) { [weak pane] others in
+        return { key in
+            then(key)
+            place(in: { [weak pane] in pane }, turn: turn, services: services, find: { find(key, $0) }, gone: { gone(key, $0) }, closing: { closing(key, $0) }) { [weak pane] others in
                 guard let before else { return others.prefix { $0.pinned }.count }
                 return others.firstIndex { $0 === before }.map { $0 + 1 } ?? pane.flatMap { NewTabSuccession.rebasedSlot(in: $0, by: open, among: others) }
             }
         }
+    }
+
+    /// Keeps the replaced tab out of the strip until it closes (the new tab in its cell), up to `limit`, not only for the
+    /// daemon's order to agree: a terminal whose chat takes its agent over first closes seconds after that chat's tab
+    /// opens, and it came back beside the chat until then. `release()` shows it again when it stays after all.
+    @MainActor final class Hold {
+        let limit: Duration
+        fileprivate var ends: (@MainActor () -> Void)?
+        init(limit: Duration) { self.limit = limit }
+        func release() { ends?(); ends = nil }
     }
 
     /// The pane `tab` is in, on any machine (surface ids are per daemon, so a new tab is looked for in this pane only).

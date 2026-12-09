@@ -1,5 +1,5 @@
 //! Resume of a stopped sub-session (`subsession_resume.rs`), and a parent's Stop that stops only
-//! the parent's own turn, never its sub-sessions' (Leo, 2026-11-12: "EVERYTHING FUCKING STOPPED
+//! the parent's own turn, never its sub-sessions' (Leo, 2026-11-12: "EVERYTHING STOPPED
 //! WHEN I STOPPED YOU").
 
 use crate::config::{Config, StoreMode};

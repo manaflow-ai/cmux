@@ -56,6 +56,20 @@
   letter-spacing: var(--text-heading--letter-spacing);
 }
 
+/* Why a diff tab shows this instead of what it showed before (#76283): one secondary line between
+   the title and the actions; the title closes up to it. */
+.ve-title:has(+ .ve-detail) {
+  margin-bottom: var(--ds-space-1);
+}
+
+.ve-detail {
+  margin: 0 0 var(--ds-space-4);
+  color: var(--ve-fg-2);
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+  overflow-wrap: anywhere;
+}
+
 .ve-actions {
   display: flex;
   gap: var(--ds-space-2);

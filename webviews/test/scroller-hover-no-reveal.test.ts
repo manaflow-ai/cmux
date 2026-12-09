@@ -182,7 +182,7 @@ describe("a scroll shows it, the linger hides it", () => {
     });
   });
 
-  // Leo: "we should be abel to get a buttry 120hz even when shit's going terribly". A frame callback runs
+  // Leo: "we should be abel to get a buttry 120hz even when stuff's going terribly". A frame callback runs
   // before that frame's style and layout, so a streaming transcript's every-frame scroll made each
   // proximity read a forced style and layout; the read waits for the task the frame posts.
   test("the read runs after the frame renders: none in the frame callback, the mark from the posted task", () => {

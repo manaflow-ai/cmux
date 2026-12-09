@@ -91,6 +91,101 @@ struct LaunchShellTests {
         #expect(LaunchShellPaths.build(info: ["CFBundleVersion": "1/../2 x"]) == "1..2x")
         #expect(LaunchShellPaths.build(info: [:]) == "unknown")
     }
+
+    /// Even when stage 0 does not open a window (`showsWindow: false`), `LaunchShell.prepare` still
+    /// loads `layout-cache/v1.json` and exposes `launchFrame`, and `willPresent` applies that exact
+    /// frame before the real window is ordered on screen.
+    @Test func preparedLayoutCachePinsWindowFrameBeforeOrderingOnScreen() throws {
+        guard let screen = NSScreen.screens.first else { return }
+        let support = FileManager.default.temporaryDirectory.appending(path: "launch-shell-frame-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: support) }
+        let visible = screen.visibleFrame
+        let saved = CGRect(
+            x: (visible.minX + 44).rounded(),
+            y: (visible.minY + 38).rounded(),
+            width: min(940, visible.width - 88).rounded(),
+            height: min(610, visible.height - 76).rounded()
+        )
+        let displayID = LayoutCacheDisplay.id(of: screen)
+        let cache = LayoutCacheDocument(
+            buildKey: "old-build+1",
+            displays: [LayoutCacheDisplay(id: displayID, frame: LayoutCacheRect(screen.frame), backingScale: screen.backingScaleFactor)],
+            windows: [LayoutCacheWindow(
+                id: "w-1",
+                frame: LayoutCacheRect(saved),
+                displayId: displayID,
+                backingScale: screen.backingScaleFactor,
+                fullscreen: false,
+                alpha: 1,
+                appearance: .dark,
+                theme: LayoutCacheTheme(backgroundRgba: [20, 20, 20, 255], barRgba: [20, 20, 20, 255]),
+                sidebar: LayoutCacheSidebar(width: 240, collapsed: false),
+                workspaceId: "ws-1",
+                tabId: "",
+                tabStrip: [],
+                panes: nil
+            )]
+        )
+        let cachePath = try #require(LayoutCacheFFI.path(support: support))
+        let cacheURL = URL(fileURLWithPath: cachePath)
+        try FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(try #require(LayoutCacheFFI.json(cache)).utf8).write(to: cacheURL)
+
+        let marks = LaunchShellMarks()
+        // New build key ("new-build+2" != "old-build+1"), simulating a nightly update with no stage 0 window.
+        let shell = LaunchShell.prepare(support: support, build: "new-build+2", showsWindow: false, mark: { marks.append($0) })
+        shell.show(title: "stage 0")
+        #expect(shell.window == nil)
+        #expect(shell.layoutCache != nil)
+        #expect(shell.launchFrame?.integral == saved.integral)
+
+        let real = NSWindow(
+            contentRect: CGRect(x: visible.minX, y: visible.minY, width: 600, height: 400),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        defer { real.close() }
+        #expect(!real.isVisible)
+        #expect(!shell.willPresent(real))
+        #expect(!real.isVisible, "willPresent sets the saved frame before the window opens")
+        #expect(real.frame.integral == saved.integral)
+    }
+
+    @Test func fullscreenCachedWindowDoesNotPinFullscreenBounds() throws {
+        guard let screen = NSScreen.screens.first else { return }
+        let support = FileManager.default.temporaryDirectory.appending(path: "launch-shell-fs-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: support) }
+        let displayID = LayoutCacheDisplay.id(of: screen)
+        let cache = LayoutCacheDocument(
+            buildKey: "build+1",
+            displays: [LayoutCacheDisplay(id: displayID, frame: LayoutCacheRect(screen.frame), backingScale: screen.backingScaleFactor)],
+            windows: [LayoutCacheWindow(
+                id: "w-fs",
+                frame: LayoutCacheRect(screen.frame),
+                displayId: displayID,
+                backingScale: screen.backingScaleFactor,
+                fullscreen: true,
+                alpha: 1,
+                appearance: .dark,
+                theme: LayoutCacheTheme(backgroundRgba: [20, 20, 20, 255], barRgba: [20, 20, 20, 255]),
+                sidebar: LayoutCacheSidebar(width: 240, collapsed: false),
+                workspaceId: "ws-1",
+                tabId: "",
+                tabStrip: [],
+                panes: nil
+            )]
+        )
+        let cachePath = try #require(LayoutCacheFFI.path(support: support))
+        let cacheURL = URL(fileURLWithPath: cachePath)
+        try FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(try #require(LayoutCacheFFI.json(cache)).utf8).write(to: cacheURL)
+        let shell = LaunchShell.prepare(support: support, build: "build+2", showsWindow: false, mark: { _ in })
+        #expect(shell.layoutCache?.restoredFrame(for: "w-fs") == nil)
+        #expect(shell.launchFrame == nil)
+    }
 }
 
 private nonisolated final class LaunchShellMarks: @unchecked Sendable {

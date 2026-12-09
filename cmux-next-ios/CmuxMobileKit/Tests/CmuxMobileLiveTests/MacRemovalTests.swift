@@ -136,7 +136,7 @@ final class ServiceStub: URLProtocol, @unchecked Sendable {
 
     /// Lets every pending hop run, for checks that nothing comes back.
     func drain() async {
-        for _ in 0..<50 { try? await Task.sleep(for: .milliseconds(2)) }
+        for _ in 0..<50 { try? await Task.sleep(for: .milliseconds(2)) } // test: a window for a hop that must not come back; load only shortens it
     }
 
     @Test func removingTheLinkedMacDisconnectsCleanlyAndPurgesIt() async throws {
@@ -206,9 +206,7 @@ final class ServiceStub: URLProtocol, @unchecked Sendable {
         defer { live.stop() }
         // Discovery asks, and its reply is held until after the removal.
         let discovery = Task { await live.discoverOnce() }
-        for _ in 0..<200 where !ServiceStub.requests(host: host).contains("GET /v1/me/macs") {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitUntil("discovery's ask") { ServiceStub.requests(host: host).contains("GET /v1/me/macs") }
         try await live.removeDevice(id: "m2")
         ServiceStub.release(host: host)
         await discovery.value
@@ -273,7 +271,7 @@ final class ServiceStub: URLProtocol, @unchecked Sendable {
         #expect(notOwner.text.contains("another account"))
         #expect(notOwner.display.hasSuffix("Request ID: r1"))
         let server = LiveAPI.removalMessage(for: LiveAPI.Failure(status: 503, code: "http_503", message: "", requestID: nil))
-        #expect(server.text == "The Cloud service couldn't remove it. Try again in a moment.")
+        #expect(server.text == "The cmux service couldn't remove it. Try again in a moment.")
         #expect(server.requestID == nil)
     }
 

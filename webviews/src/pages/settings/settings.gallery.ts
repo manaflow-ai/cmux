@@ -5,7 +5,6 @@ import type {
   AccountsCmux,
   AccountsRow,
   AccountsState,
-  CloudEnvironmentsState,
   HarnessesState,
   HostLists,
   ProviderAccount,
@@ -15,6 +14,8 @@ import { pageDensities, pageDensityPlay } from "../../gallery/pageDensityFixture
 import { minutesAgo, GALLERY_NOW } from "../../gallery/clock";
 import { categories, categoryOf, defaultCategory, isCategory } from "./categories";
 import { MockTeams } from "./mockTeams";
+import { mockDefaultEnvironment, mockTeamEnvironment } from "./mockCloudEnvironments";
+import type { CloudEnvironment } from "../cloud/environmentModel";
 import { mockThemeColors } from "./mockThemes";
 import { schema } from "./schema";
 import { mockDevicesState, mockDomains } from "./mockProvider";
@@ -52,7 +53,10 @@ const account: AccountsRow = {
 };
 const cmuxSignedIn: AccountsCmux = {
   title: "cmux Account",
+  name: "Sam Okafor",
   detail: "sam@example.com",
+  avatar: null,
+  initials: "SO",
   status: "Signed in",
   statusKind: "success",
   busy: false,
@@ -65,7 +69,10 @@ const cmuxSignedIn: AccountsCmux = {
 };
 const cmuxSignedOut: AccountsCmux = {
   ...cmuxSignedIn,
+  name: null,
   detail: null,
+  avatar: null,
+  initials: null,
   status: "Signed out",
   statusKind: "attention",
   buttons: [button("cmux.signIn", "Sign In to cmux")],
@@ -74,7 +81,10 @@ const cmuxSignedOut: AccountsCmux = {
 };
 const cmuxSigningIn: AccountsCmux = {
   ...cmuxSignedIn,
+  name: null,
   detail: null,
+  avatar: null,
+  initials: null,
   status: "Signing in…",
   statusKind: "neutral",
   busy: true,
@@ -219,22 +229,14 @@ const autoCloudPlay = async (ctx: Parameters<NonNullable<SettingsPageVariant["pl
   card.setAttribute("data-gallery-capture", "");
   card.scrollIntoView({ block: "center" });
 };
-const rowShapeEnvironments: CloudEnvironmentsState = {
-  available: true,
-  loading: false,
-  error: null,
-  environments: [
-    {
-      id: "env-row-shape",
-      name: "Research environment",
-      repo: "manaflow-ai/cmux@feat-cmux-next",
-      setup_script: "bun install",
-      status: "failed",
-      error: "setup exited 3",
-      log_tail: "lockfile mismatch",
-    },
-  ],
-};
+const rowShapeEnvironments: CloudEnvironment[] = [
+  mockDefaultEnvironment,
+  {
+    ...mockTeamEnvironment,
+    id: "env_0000000000000000000000f3",
+    name: "Research environment for the long-running eval jobs",
+  },
+];
 const click = (selector: string): PageFixtureStep => ({ selector, action: "click" });
 const input = (selector: string, value: string): PageFixtureStep => ({ selector, action: "input", value });
 const wait = (selector: string): PageFixtureStep => ({ selector, action: "wait" });
@@ -1186,9 +1188,9 @@ Object.assign(variants, {
       card.scrollIntoView({ block: "center" });
     },
   }),
-  "cloud-environments-row-shape": variant("cloud", {
+  "cloud-environments-row-shape": variant("projects", {
     environments: rowShapeEnvironments,
-    note: "One failed Cloud Environment row with status, repository, error log and actions.",
+    note: "Projects & Setup: the Default, marked and open, above a team environment with a long name.",
     play: async (ctx) => {
       const card = ctx.find({ selector: '[data-card="cloudEnvironments"]' });
       card.setAttribute("data-gallery-capture", "");
@@ -1326,11 +1328,11 @@ Object.assign(variants, {
     host: {
       ...host,
       theme: {
-        levels: ["room", "workspace", "terminal"],
-        current: { room: null, workspace: "Tokyo Night", terminal: "Gruvbox Dark" },
+        levels: ["room", "workspace"],
+        current: { room: "Gruvbox Dark", workspace: "Tokyo Night" },
       },
     },
-    note: "Scope overrides inline on the setting (P4): no space, workspace or terminal tabs.",
+    note: "Scope overrides inline on the setting (P4): no space or workspace tabs. A terminal takes its workspace's theme.",
   }),
   "theme-app-separate": variant("theme", {
     allThemes: true,
@@ -1697,21 +1699,10 @@ Object.assign(variants, {
     steps: [click('[data-chief="agent_release"]'), wait('[data-card="chiefs"] section.chief-editor')],
     note: "A Chief row opens its editor in the card: backend, lock and history, never a dialog.",
   }),
-  // Settings > Chief's look with the pet off (the default): the Chief's character stays checked.
-  "chief-pet-off": variant("chief", {
-    focus: "home.chiefPetMascot",
-    note: "Chief Pet, pet off: the chosen character (Orb) is checked; Show Pet floats it.",
-  }),
-  // Settings > Chief's look with Mochi, the first animated set, picked and the pet shown.
-  "chief-pet-mochi": variant("chief", {
-    focus: "home.chiefPetMascot",
-    options: { values: { "home.chiefPetMascot": "mochi", "home.chiefPetEnabled": true } },
-    note: "Chief Pet with Mochi picked: the preview and the checked card show its static frame.",
-  }),
-  // Settings > Chief > Look's foot: the chat's Bubble Style, the row a search for it lands on.
+  // Settings > Chief > Chat: the chat's Bubble Style, the row a search for it lands on.
   "chief-look-bubbles": variant("chief", {
     focus: "home.chiefBubbleStyle",
-    note: "Look: the pet, the characters, then Bubble Style at the card's foot (no Chief Chat card of its own).",
+    note: "Chat: Bubble Style and Show the Feed in Chief in the Chief Chat card.",
   }),
   "agents-add-custom": variant("agents", {
     focus: "agents.add",
@@ -2154,19 +2145,8 @@ variants["devices-screen-sharing-offline"] = variant("devices", {
 
 for (const { name, scale } of pageDensities) {
   variants[`density-${name}`] = variant("appearance", {
-    note: `${name}: scaled content, controls and navigation, with centered disclosure content and concentric corners on hover.`,
-    play: async (ctx) => {
-      await pageDensityPlay(scale)(ctx);
-      await ctx.hover({ selector: ".content .more-options" });
-    },
-  });
-  variants[`density-${name}-disclosure-open`] = variant("appearance", {
-    note: `${name}: centered disclosure content with its rows open.`,
-    play: async (ctx) => {
-      await pageDensityPlay(scale)(ctx);
-      await ctx.click({ selector: ".content .more-options" });
-      await ctx.hover({ selector: ".content .more-options" });
-    },
+    note: `${name}: scaled content, controls and navigation.`,
+    play: pageDensityPlay(scale),
   });
 }
 
@@ -2202,17 +2182,14 @@ export default settingsPageEntry({
     "pages/settings/components/ArtBrowser.tsx",
     "pages/settings/components/BackdropLink.tsx",
     "pages/settings/components/BackdropScope.tsx",
-    "pages/settings/components/ChiefPetCard.tsx",
     "pages/settings/components/ChannelsCard.tsx",
     "pages/settings/components/ImportSuggestionsCard.tsx",
-    "pages/settings/components/VoiceInputCard.tsx",
     "pages/settings/components/FontPicker.tsx",
     "pages/settings/components/GhosttyDiagnostics.tsx",
     "pages/settings/components/GroupList.tsx",
     "pages/settings/components/Highlight.tsx",
     "pages/settings/components/HostCards.tsx",
     "pages/settings/components/HostSections.tsx",
-    "pages/settings/components/MoreOptions.tsx",
     "pages/settings/components/PlaceholderSection.tsx",
     "pages/settings/components/ReadOnlyBanner.tsx",
     "pages/settings/components/RowNotice.tsx",

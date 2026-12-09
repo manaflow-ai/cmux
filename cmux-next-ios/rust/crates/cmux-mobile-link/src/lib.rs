@@ -22,6 +22,7 @@ pub mod frame;
 pub mod hybrid;
 pub mod keepalive;
 pub mod link;
+pub mod link_report;
 pub mod link_stat;
 pub mod media;
 mod send_queue;

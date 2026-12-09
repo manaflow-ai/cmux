@@ -32,7 +32,6 @@ use serde_json::Value;
 
 use super::client::{CloudClient, Http};
 use super::github::{self, TokenAsk};
-use super::handoff::{self, HandoffReport};
 
 /// An ask that waited longer than this is answered `busy`, not minted:
 /// with one mint (at most three 20 s API calls, twice with a bearer
@@ -71,10 +70,10 @@ pub enum Ask {
     MachineSelf(Result<(), String>),
     /// `cmux machine preview PORT`: a share link to a port of this machine (`machine_preview.rs`).
     MachinePreview(Result<u16, String>),
-    Handoff(Result<HandoffReport, String>),
-    /// A fresh chat's agent home pull before its harness spawns (`agent_home_pull.rs`): the
-    /// bearer is minted here, the pull runs on its own thread, and the bind's pull (started at
-    /// each [`Msg::Bound`]) answers it when it is running or fresh.
+    /// A fresh chat's agent home pull before its harness spawns (`agent_home_pull.rs`): answered
+    /// at once from the person's last good pull when there is one ([`Minter::ask`], never queued),
+    /// else here: the bearer is minted, the pull runs on its own thread, and the bind's pull
+    /// (started at each [`Msg::Bound`]) answers it when it is running.
     AgentHomePull(Result<(), String>),
 }
 
@@ -103,12 +102,6 @@ impl From<Result<TokenAsk, String>> for Ask {
     }
 }
 
-impl From<Result<HandoffReport, String>> for Ask {
-    fn from(report: Result<HandoffReport, String>) -> Ask {
-        Ask::Handoff(report)
-    }
-}
-
 impl From<Result<super::github_repos::ReposAsk, String>> for Ask {
     fn from(ask: Result<super::github_repos::ReposAsk, String>) -> Ask {
         Ask::GithubRepos(ask)
@@ -118,6 +111,8 @@ impl From<Result<super::github_repos::ReposAsk, String>> for Ask {
 enum Msg<H: Http> {
     Bound(Box<CloudClient<H>>),
     Ask(Ask, UnixStream, Instant),
+    /// A start was answered from the last good agent home pull: mint and run a new pull behind it.
+    PullHome,
 }
 
 /// The role's stop, shared with the minter. Setting it waits for a reply
@@ -145,6 +140,8 @@ pub struct Minter<H: Http> {
     tx: Option<Sender<Msg<H>>>,
     stop: Arc<Stop>,
     thread: Option<JoinHandle<()>>,
+    /// The bound person's agent home pulls, shared with the thread (`agent_home_pull.rs`).
+    home: Arc<super::agent_home_pull::Pulls>,
 }
 
 impl<H: Http> Drop for Minter<H> {
@@ -164,10 +161,12 @@ impl<H: Http + Send + 'static> Minter<H> {
     pub fn spawn(now: fn() -> u64, log: fn(&str), stop: Arc<Stop>) -> io::Result<Minter<H>> {
         let (tx, rx) = mpsc::channel();
         let stopping = Arc::clone(&stop);
+        let home = Arc::new(super::agent_home_pull::Pulls::default());
+        let pulls = Arc::clone(&home);
         let thread = std::thread::Builder::new()
             .name("cmux-host-github".to_owned())
-            .spawn(move || run(&rx, &stopping, now, log))?;
-        Ok(Minter { tx: Some(tx), stop, thread: Some(thread) })
+            .spawn(move || run(&rx, &stopping, now, log, &pulls))?;
+        Ok(Minter { tx: Some(tx), stop, thread: Some(thread), home })
     }
 
     /// The machine is bound (again): mint as this client from now on.
@@ -177,23 +176,63 @@ impl<H: Http + Send + 'static> Minter<H> {
         }
     }
 
-    /// Hands one asking connection to the minter; it waits its turn.
-    pub fn ask(&self, ask: impl Into<Ask>, stream: UnixStream) {
-        if let Some(tx) = self.tx.as_ref() {
-            let _ = tx.send(Msg::Ask(ask.into(), stream, Instant::now()));
+    /// Hands one asking connection to the minter; it waits its turn. An agent home ask with a
+    /// last good pull is answered here instead, never behind another ask's mint, and only the
+    /// pull behind it is queued (`agent_home_pull.rs`).
+    pub fn ask(&self, ask: impl Into<Ask>, mut stream: UnixStream) {
+        let ask = ask.into();
+        let Some(tx) = self.tx.as_ref() else { return };
+        if matches!(ask, Ask::AgentHomePull(Ok(()))) && !self.stop.is_set() {
+            let write = |s: &mut UnixStream, v: &Value| write_reply(s, v, REPLY_WRITE_TIMEOUT);
+            let waited = super::agent_home_pull::Waited::default();
+            if super::agent_home_pull::answer_from_last(
+                &self.home,
+                waited,
+                &mut stream,
+                &self.stop,
+                write,
+            ) {
+                let _ = tx.send(Msg::PullHome);
+                return;
+            }
         }
+        let _ = tx.send(Msg::Ask(ask, stream, Instant::now()));
+    }
+
+    /// The bound person's agent home pulls, for a test that runs one.
+    #[cfg(test)]
+    pub(super) fn home_pulls(&self) -> &Arc<super::agent_home_pull::Pulls> {
+        &self.home
     }
 }
 
-fn run<H: Http>(rx: &Receiver<Msg<H>>, stop: &Arc<Stop>, now: fn() -> u64, log: fn(&str)) {
+fn run<H: Http>(
+    rx: &Receiver<Msg<H>>,
+    stop: &Arc<Stop>,
+    now: fn() -> u64,
+    log: fn(&str),
+    pulls: &Arc<super::agent_home_pull::Pulls>,
+) {
     let mut client: Option<Box<CloudClient<H>>> = None;
-    // This bind's agent home pulls (`agent_home_pull.rs`): the first starts at the bind.
-    let mut pulls = Arc::new(super::agent_home_pull::Pulls::default());
     while let Ok(msg) = rx.recv() {
         match msg {
+            Msg::PullHome => {
+                if stop.is_set() {
+                    continue;
+                }
+                match super::agent_home_pull::prepare(client.as_deref_mut(), Ok(()), now()) {
+                    Ok(job) => {
+                        pulls.start(job, log);
+                    }
+                    Err(_) => log("agent_home_pull: no pull behind the start (no bearer)"),
+                }
+            }
             Msg::Bound(next) => {
+                // The bound person's agent home pulls (`agent_home_pull.rs`): the same person
+                // keeps their last good pull; the first pull starts at the bind.
+                let bound = next.bound();
+                pulls.bind(&format!("{}/{}", bound.team, bound.user));
                 client = Some(next);
-                pulls = Arc::new(super::agent_home_pull::Pulls::default());
                 if !stop.is_set() {
                     match super::agent_home_pull::prepare(client.as_deref_mut(), Ok(()), now()) {
                         Ok(job) => {
@@ -264,9 +303,6 @@ fn run<H: Http>(rx: &Receiver<Msg<H>>, stop: &Arc<Stop>, now: fn() -> u64, log: 
                                 &super::apps_spawn::SystemUsers,
                             )
                         }
-                        Ask::Handoff(report) => {
-                            answer_report(client.as_deref_mut(), report, now(), log)
-                        }
                         Ask::AgentHomePull(ask) => {
                             use super::agent_home_pull as pull;
                             // The wait behind other asks and the bearer mint, both before the
@@ -281,7 +317,7 @@ fn run<H: Http>(rx: &Receiver<Msg<H>>, stop: &Arc<Stop>, now: fn() -> u64, log: 
                                             write_reply(s, v, REPLY_WRITE_TIMEOUT)
                                         };
                                         pull::answer(
-                                            &pulls,
+                                            pulls,
                                             job,
                                             waited.minted(minting),
                                             asker,
@@ -513,27 +549,6 @@ pub fn answer_mcp<H: Http>(
         return github::refusal("vm.unbound", "this machine is not bound to cmux Cloud yet");
     };
     client.mcp_call(&call, now_wall_ms)
-}
-
-/// The reply for one hand-off report: a refusal before a bind or for a
-/// malformed report, else the API's answer.
-pub fn answer_report<H: Http>(
-    client: Option<&mut CloudClient<H>>,
-    report: Result<HandoffReport, String>,
-    now_wall_ms: u64,
-    log: fn(&str),
-) -> Value {
-    let report = match report {
-        Ok(report) => report,
-        Err(why) => return handoff::refusal("request.invalid", &why),
-    };
-    let Some(client) = client else {
-        return handoff::refusal("vm.unbound", "this machine is not bound to cmux Cloud yet");
-    };
-    let (id, answer) = client.handoff_report(&report, now_wall_ms);
-    let reply = handoff::reply_for(&answer);
-    log(&handoff::note_for(&id, &report, &reply));
-    reply
 }
 
 /// Whether the asker is still there: its connection is not at EOF. It sent

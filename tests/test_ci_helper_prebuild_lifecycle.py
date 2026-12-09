@@ -11,10 +11,17 @@ import unittest
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
+_process_gone_spec = importlib.util.spec_from_file_location("process_gone", Path(__file__).resolve().parent / "process_gone.py")
+process_gone = importlib.util.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
 SCRIPT = ROOT / "scripts/ci/run-with-helper-prebuild.py"
 
 
 class LifecycleTests(unittest.TestCase):
+    def setUp(self):
+        # A runner that fails to stop a hung helper would leave it blocked on signal.pause() forever.
+        process_gone.tagged(self)
+
     def run_case(self, helper, build, timeout=5):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "helper.log"

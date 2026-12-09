@@ -82,6 +82,8 @@ SEED_LOCK = ".seed.lock"
 # How long a seed waits for another job's seed on the host before going on without the lock (still safe:
 # every write is an atomic rename). Above a cold download of every artifact on a mini (about 2 GB).
 SEED_LOCK_WAIT_SECONDS = 900
+# How many artifacts a seed downloads at once (each its own checksum-keyed partial file, atomic rename).
+SEED_DOWNLOAD_WORKERS = 8
 # A slow GitHub response must end and be retried instead of holding a worker for the full transfer timeout.
 # Keep these aligned with the nightly network helpers: a healthy release asset can be large, but a transfer
 # below 1 KB/s for two minutes is a stalled upstream, not useful progress.
@@ -434,6 +436,65 @@ def stored_artifact(url: str, checksum: str, store: Path, download=curl_download
     return blob
 
 
+def install_built_zip(url: str, blob: Path, checksum: str, cache: Path, store: Path | None = None) -> Path:
+    """Put a zip this build compiled at SwiftPM's cache name for `url`, and in the checksum-keyed STORE.
+
+    `link_into_cache` treats an existing entry as this artifact only when its hash equals the blob's stem, so
+    the file it links is named `<checksum>.zip`. A checksum that is not the zip's hash fails the caller.
+
+    The store copy is how every other SwiftPM cache on the host gets the zip: a URL with no release behind it
+    (nightly-app-ffi-tip-pin.sh's from-source CCmuxAppFFI) can come from nowhere else. The nightly Release build
+    resolves with -packageCachePath BUILD_ROOT/.spm-cache/.package-cache, whose artifacts/ is not SwiftPM's default
+    cache, so a zip seeded only into the default cache was never read and SwiftPM fetched the release URL: 404
+    (nightly-next run 47487073551, cmux30, 2026-12-05). `seed` reads the store before it downloads anything.
+    """
+    if not re.fullmatch(r"[0-9a-f]{64}", checksum):
+        raise ValueError(f"checksum is not 64 hex chars: {checksum}")
+    actual = sha256(blob)
+    if actual != checksum:
+        raise ValueError(f"{blob} hashes to {actual}, not {checksum}")
+    if store is not None:
+        stored = store / "sha256" / f"{checksum}.zip"
+        if not (stored.is_file() and sha256(stored) == checksum):
+            stored.parent.mkdir(parents=True, exist_ok=True)
+            partial = stored.with_name(f".{checksum}.{os.getpid()}.partial")
+            try:
+                shutil.copyfile(blob, partial)
+                partial.replace(stored)
+            finally:
+                partial.unlink(missing_ok=True)
+    named = blob.with_name(f"{checksum}.zip")
+    if named != blob:
+        if named.exists():
+            named.unlink()
+        shutil.copyfile(blob, named)
+        blob = named
+    return link_into_cache(blob, cache, url)
+
+
+def install_built_cli(argv: list[str]) -> int:
+    """`--install-built URL ZIP CHECKSUM [--cache DIR] [--store DIR]` seeds one locally built zip into the cache and
+    into the store (default CMUX_SWIFTPM_ARTIFACT_STORE, else MAC_STORE on macOS, else none), so a later `seed` of
+    any other cache (the nightly build root's -packageCachePath) has it; fails on a bad checksum."""
+    parser = argparse.ArgumentParser(description="Seed SwiftPM's cache with a zip this checkout just built.")
+    parser.add_argument("--install-built", nargs=3, metavar=("URL", "ZIP", "CHECKSUM"))
+    parser.add_argument("--cache", type=Path, help="SwiftPM artifacts directory (default: SwiftPM's own)")
+    env_store = os.environ.get("CMUX_SWIFTPM_ARTIFACT_STORE")
+    parser.add_argument("--store", type=Path,
+                        default=Path(env_store) if env_store else (MAC_STORE if sys.platform == "darwin" else None),
+                        help="checksum-keyed store other caches are seeded from (default: the host's)")
+    args = parser.parse_args(argv)
+    url, zip_path, checksum = args.install_built
+    cache = args.cache if args.cache is not None else swiftpm_artifact_cache()
+    try:
+        entry = install_built_zip(url, Path(zip_path), checksum, cache, args.store)
+    except (OSError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    print(entry)
+    return 0
+
+
 def link_into_cache(blob: Path, cache: Path, url: str) -> Path:
     """Put `blob` at SwiftPM's cache name for `url` (a hard link when the store shares its file system)."""
     cache.mkdir(parents=True, exist_ok=True)
@@ -449,6 +510,52 @@ def link_into_cache(blob: Path, cache: Path, url: str) -> Path:
         shutil.copyfile(blob, tmp)
     tmp.replace(entry)
     return entry
+
+
+def prepare_app_ffi(package: Path, source_packages: Path, store: Path, download=github_download) -> None:
+    """Prepare the golden workspace to resolve the current CCmuxAppFFI pin with checksum verification."""
+    pin_path = package / "app-ffi-pin.json"
+    pin_text = pin_path.read_text(encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("app_ffi_pin", Path(__file__).with_name("app_ffi_pin.py"))
+    pin = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pin)
+    _, checksum = pin.read(pin_text)
+    pin.check_manifest((package / "Package.swift").read_text(encoding="utf-8"), checksum)
+    url = json.loads(pin_text)["url"]
+
+    cache = source_packages / ".package-cache" / "artifacts"
+    entry = cache / swiftpm_cache_key(url)
+    if not entry.is_file() or entry.is_symlink() or sha256(entry) != checksum:
+        # The checksum-keyed store also holds a locally built zip while its release is still unpublished.
+        link_into_cache(stored_artifact(url, checksum, store, download), cache, url)
+    say(f"verified {pin.TARGET} archive ({checksum[:12]}) in the golden package cache")
+
+    # A local build can seed the same URL as its later release, with different bytes. SwiftPM rejects
+    # changes to an existing URL's checksum before reading the verified archive. Drop only that superseded
+    # artifact record after verifying the new archive; SwiftPM will hash and extract the zip normally.
+    state_file = source_packages / "workspace-state.json"
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return
+    artifacts = (state.get("object") or {}).get("artifacts") or []
+    keep = [artifact for artifact in artifacts if not (
+        artifact.get("targetName") == pin.TARGET
+        and artifact.get("source", {}).get("url") == url
+        and artifact["source"].get("checksum") != checksum
+    )]
+    if len(keep) == len(artifacts):
+        return
+    state["object"]["artifacts"] = keep
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=source_packages, delete=False) as handle:
+        pending = Path(handle.name)
+        try:
+            json.dump(state, handle)
+            handle.close()
+            pending.replace(state_file)
+        finally:
+            pending.unlink(missing_ok=True)
+    say(f"cleared superseded {pin.TARGET} workspace state for {url}")
 
 
 @contextlib.contextmanager
@@ -487,9 +594,16 @@ def seed(packages: list[Path], store: Path, cache: Path, swift: str = "swift", d
             warn(f"could not list {package}'s binary artifacts: {error}")
     missed = 0
     with seed_lock(store):
-        for url, checksum in sorted(artifacts.items()):
+        # Every missing artifact downloads at once (curl, not SwiftPM, so the parallel-download crash above
+        # does not apply). One after another, a cold store on an office Mac took 33 min for 11 zips at GitHub's
+        # per-connection speed and held the NIGHTLY slot (nightly-next run 47727630581, 2026-12-07).
+        # Leo, 2026-12-06: "bro it's been like 30 minutes ... but still no nightly!"
+        items = sorted(artifacts.items())
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(SEED_DOWNLOAD_WORKERS, len(items)))) as pool:
+            futures = [pool.submit(stored_artifact, url, checksum, store, download) for url, checksum in items]
+        for (url, checksum), future in zip(items, futures):
             try:
-                entry = link_into_cache(stored_artifact(url, checksum, store, download), cache, url)
+                entry = link_into_cache(future.result(), cache, url)
                 say(f"cached {url} ({checksum[:12]}) at {entry}")
             except Exception as error:  # noqa: BLE001 - SwiftPM downloads it as before
                 missed += 1
@@ -516,16 +630,30 @@ def authenticate_pin_fetches(environ, packages: list[Path]) -> None:
 
 
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--install-built" in argv:
+        return install_built_cli(argv)
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     darwin = sys.platform == "darwin"
-    parser.add_argument("--store", type=Path, required=not darwin, default=MAC_STORE if darwin else None,
+    env_store = os.environ.get("CMUX_SWIFTPM_ARTIFACT_STORE")
+    parser.add_argument("--store", type=Path, required=not (darwin or env_store),
+                        default=Path(env_store) if env_store else (MAC_STORE if darwin else None),
                         help=f"persistent store (checksum-keyed); macOS default {MAC_STORE}")
     parser.add_argument("--package-path", action="append", default=[])
+    parser.add_argument("--prepare-app-ffi", nargs=2, type=Path, metavar=("PACKAGE", "SOURCE_PACKAGES"),
+                        help="verify the golden workspace's app FFI cache against its current pin")
     parser.add_argument("--command", help="the shell command about to run; seeds only for swift build|test")
     parser.add_argument("--directory", default=".", help="the directory --command runs in")
     parser.add_argument("--cache", type=Path, help="SwiftPM artifact cache (default: SwiftPM's own)")
     parser.add_argument("--swift", default=os.environ.get("SWIFT", "swift"))
     args = parser.parse_args(argv)
+    if args.prepare_app_ffi:
+        try:
+            prepare_app_ffi(*args.prepare_app_ffi, args.store)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"error: could not prepare app FFI cache: {error}", file=sys.stderr)
+            return 1
+        return 0
     paths = list(args.package_path)
     env: dict[str, str] = {}
     cache_path = None

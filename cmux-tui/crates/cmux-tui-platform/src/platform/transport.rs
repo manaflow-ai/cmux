@@ -45,6 +45,12 @@ pub trait Stream: Read + Write + Send + Sync {
         let _ = waiter;
         Ok(())
     }
+    /// The socket's own descriptor, for a connection handed to another
+    /// process (`server/takeover.rs`); `None` where it has none to pass.
+    #[cfg(unix)]
+    fn raw_fd(&self) -> Option<std::os::fd::RawFd> {
+        None
+    }
 }
 
 /// What one reader keeps between its waits in [`Stream::wait_readable`]. On
@@ -133,6 +139,26 @@ impl Listener {
     pub fn accept(&self) -> io::Result<Box<dyn Stream>> {
         self.inner.accept()
     }
+
+    /// A second descriptor of this listening socket, to hand to the owner
+    /// that takes the session over (`server/takeover.rs`).
+    #[cfg(unix)]
+    pub fn try_clone_fd(&self) -> io::Result<std::os::fd::OwnedFd> {
+        self.inner.try_clone_fd()
+    }
+
+    /// The listening socket a former owner handed over.
+    #[cfg(unix)]
+    pub fn from_fd(fd: std::os::fd::OwnedFd) -> Self {
+        Self { inner: imp::Listener::from_fd(fd) }
+    }
+}
+
+/// A connection a former owner accepted and handed over, checked as an
+/// accepted one is.
+#[cfg(unix)]
+pub fn stream_from_fd(fd: std::os::fd::OwnedFd) -> io::Result<Box<dyn Stream>> {
+    imp::accepted(std::os::unix::net::UnixStream::from(fd))
 }
 
 #[cfg(unix)]
@@ -285,17 +311,30 @@ mod imp {
     impl Listener {
         pub(super) fn accept(&self) -> io::Result<Box<dyn Stream>> {
             let (stream, _) = self.inner.accept()?;
-            let peer_uid = crate::platform::unix_peer_uid(&stream)?;
-            if !super::peer_may_connect(peer_uid, crate::platform::effective_uid()) {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("refused a socket client running as uid {peer_uid}"),
-                ));
-            }
-            #[cfg(target_os = "macos")]
-            size_send_buffer(&stream, super::client_send_buffer_bytes());
-            Ok(Box::new(stream))
+            accepted(stream)
         }
+
+        pub(super) fn try_clone_fd(&self) -> io::Result<std::os::fd::OwnedFd> {
+            Ok(self.inner.try_clone()?.into())
+        }
+
+        pub(super) fn from_fd(fd: std::os::fd::OwnedFd) -> Self {
+            Self { inner: UnixListener::from(fd) }
+        }
+    }
+
+    /// An accepted connection: refused unless its peer may connect.
+    pub(super) fn accepted(stream: UnixStream) -> io::Result<Box<dyn Stream>> {
+        let peer_uid = crate::platform::unix_peer_uid(&stream)?;
+        if !super::peer_may_connect(peer_uid, crate::platform::effective_uid()) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("refused a socket client running as uid {peer_uid}"),
+            ));
+        }
+        #[cfg(target_os = "macos")]
+        size_send_buffer(&stream, super::client_send_buffer_bytes());
+        Ok(Box::new(stream))
     }
 
     /// Sizes an accepted client's kernel send buffer. Best effort: a socket
@@ -354,6 +393,10 @@ mod imp {
 
         fn wait_readable(&self, waiter: &mut ReadWaiter) -> io::Result<()> {
             wait_readable(self, waiter)
+        }
+
+        fn raw_fd(&self) -> Option<std::os::fd::RawFd> {
+            Some(std::os::fd::AsRawFd::as_raw_fd(self))
         }
     }
 

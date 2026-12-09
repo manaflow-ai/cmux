@@ -54,16 +54,39 @@ enum AgentPaneGitWriteReply {
         guard let onGitWrite = model.onGitWrite else { return AgentPaneModel.gitFailure(.notConnected, message: message) }
         guard model.sessionId == nil else { return AgentPaneModel.gitFailure(.sessionChanged, message: message) }
         guard gestureSpent || model.transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
+        // The click checked just above (or the caller's, for a GitHub checkout) is this pick's: the folder is
+        // granted on it, never on a second gesture the person never gave (cmux#76281).
         let answer = model.remoteChat
             ? await model.startFolders.useRemote(cwd, confirm: false, transport: model.transport)
-            : await model.startFolders.use(cwd, confirm: false, transport: model.transport)
+            : await model.startFolders.use(cwd, confirm: false, transport: model.transport, gestureSpent: true)
         guard let value = answer["value"] as? [String: Any], value["status"] as? String == "ok",
               let folder = value["cwd"] as? String, folder.hasPrefix("/") else {
             return AgentPaneModel.gitFailure(.noSessionFolder, message: message)
         }
         guard case .worktree(_, let name, let key) = write else { return AgentPaneModel.gitFailure(.failed, message: message) }
         let named = AgentPaneGitWrite.worktree(cwd: folder, name: name, key: key)
-        return await AgentPaneModel.gitReply(message: message) { try await onGitWrite(named, folder) }
+        let reply = await AgentPaneModel.gitReply(message: message) { try await onGitWrite(named, folder) }
+        if !model.remoteChat { await grantMadeWorktree(reply, model: model) }
+        return reply
+    }
+
+    /// The worktree this Mac's host just made for the chat, on the person's click: a root of the pane, and that click
+    /// goes on to the chat that starts there (``AgentPaneTransport/grantPicked(_:carryGesture:trust:)``). The page then
+    /// starts the chat in it (`workspace.useFolder`, then `session/new`) with no gesture left: a clone and a worktree can
+    /// take minutes, and without this every harness's start was refused ("This folder is outside the folders this pane
+    /// may use", cmux#76281). The root is the host's own reply, never a folder the page names, and never the home
+    /// folder or above.
+    static func grantMadeWorktree(_ reply: [String: Any], model: AgentPaneModel) async {
+        // The host's reply is `{value: {root, branch, …}, replayed}` (what the page reads as `reply.value.root`).
+        let worktree = (reply["value"] as? [String: Any])?["value"] as? [String: Any]
+        guard reply["ok"] as? Bool == true, let root = worktree?["root"] as? String, root.hasPrefix("/") else { return }
+        let homeFolder = model.transport.homeFolder
+        let (made, home) = await Task.detached(priority: .userInitiated) {
+            (AcpmuxPathPolicy.canonical(root).flatMap { AcpmuxPathPolicy.isDirectory($0) ? $0 : nil },
+             homeFolder.flatMap(AcpmuxPathPolicy.canonical))
+        }.value
+        guard let made, !AgentHome.isHomeOrAbove(made, home: home) else { return }
+        await model.transport.grantPicked(made)
     }
 
     /// Run Setup / Retry: runs a repository's setup script, so only on the person's click, only

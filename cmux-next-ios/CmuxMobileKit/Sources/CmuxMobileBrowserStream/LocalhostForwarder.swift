@@ -63,6 +63,9 @@ public final class LocalhostForwarder {
     /// Why the Mac last refused a connection to a port ("Nothing is listening on
     /// port 3000 on this Mac."), until a connection to it goes through.
     public private(set) var refusals: [UInt16: String] = [:]
+    /// Ports whose last refusal said nothing listens there on the Mac (its dev server
+    /// isn't running: `unavailable`), until a connection to it goes through.
+    public private(set) var serversDown: Set<UInt16> = []
     /// What happened to the connections pages made (tests and the log read it).
     struct Counts: Equatable {
         var accepted = 0
@@ -112,6 +115,7 @@ public final class LocalhostForwarder {
         forward.binding?.cancel()
         close(forward.take(), port: port)
         refusals[port] = nil
+        serversDown.remove(port)
     }
 
     /// Cancels `listeners` and records their closing, which the port's next bind awaits.
@@ -260,7 +264,13 @@ public final class LocalhostForwarder {
         }
         // Kept before the page hears the connection end, so its card can say why.
         if forwards[port] === forward {
-            if let refusal { refusals[port] = refusal } else if refusals[port] != nil { refusals[port] = nil }
+            if let refusal {
+                refusals[port] = refusal.message
+                if refusal.code == Self.notListening { serversDown.insert(port) } else { serversDown.remove(port) }
+            } else if refusals[port] != nil {
+                refusals[port] = nil
+                serversDown.remove(port)
+            }
         }
         connection.cancel()
     }
@@ -274,12 +284,14 @@ public final class LocalhostForwarder {
 
     /// The Mac's close codes that mean it refused the connection (with a sentence).
     nonisolated static let refusalCodes: Set<String> = ["unavailable", "bad_request", "unknown_service"]
+    /// The refusal for a port nothing listens on, on the Mac (`localhost.rs`).
+    nonisolated static let notListening = "unavailable"
 
     /// Passes one connection's bytes both ways until either side closes, every
-    /// request through the gate. Returns the Mac's refusal, if it refused the
-    /// connection before any reply. The caller cancels the connection.
+    /// request through the gate. Returns the Mac's refusal (its code and sentence), if it
+    /// refused the connection before any reply. The caller cancels the connection.
     nonisolated static func pump(_ connection: NWConnection, port: UInt16, macID: String?, open: Open,
-                                 refused: @Sendable () async -> Void = {}) async -> String? {
+                                 refused: @Sendable () async -> Void = {}) async -> LinkError? {
         connection.start(queue: queue)
         let gate = LoopbackRequestGate(port: port)
         // The Mac hears of the connection only once a whole request head passed.
@@ -298,7 +310,7 @@ public final class LocalhostForwarder {
         do {
             channel = try await open(macID, port)
         } catch {
-            return (error as? LinkError).flatMap { refusalCodes.contains($0.code) && !$0.message.isEmpty ? $0.message : nil }
+            return (error as? LinkError).flatMap { refusalCodes.contains($0.code) && !$0.message.isEmpty ? $0 : nil }
         }
         let sentFirst = (try? await channel.send(first)) != nil
         // This iPhone → the Mac, every request through the gate.
@@ -325,7 +337,7 @@ public final class LocalhostForwarder {
         upstream.cancel()
         await channel.close(code: "eof", reason: "")
         guard !delivered, let closed = channel.closedBy, refusalCodes.contains(closed.code), !closed.message.isEmpty else { return nil }
-        return closed.message
+        return closed
     }
 
     nonisolated static func receive(_ connection: NWConnection) async -> Data? {

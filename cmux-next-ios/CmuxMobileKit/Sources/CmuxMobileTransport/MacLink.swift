@@ -12,7 +12,8 @@ public enum TransportKind: String, CaseIterable, Codable, Sendable {
     public var displayName: String {
         switch self {
         case .webRTC: "WebRTC"
-        case .wireGuard: "WireGuard"
+        // As Settings > Connection names it (TransportKind.title in CmuxMobileModel).
+        case .wireGuard: "Built-in"
         case .tailnet: "Tailscale"
         }
     }
@@ -48,7 +49,7 @@ public enum VideoMediaState: Equatable, Sendable {
         switch self {
         case .off, .connecting: nil
         case .up(let path, _): "video WebRTC (\(path == .direct ? "direct" : path.shortName))"
-        case .failed: "video in the tunnel"
+        case .failed: "video on the link"
         }
     }
 }
@@ -114,9 +115,48 @@ public protocol MacLink: AnyObject, Sendable {
     /// is idle: with Align Keepalives on, the heartbeat probes it on the
     /// keepalive beat (``KeepaliveBeat``).
     var trafficAgo: Duration? { get }
+    /// The Rust link's report now (path label, candidates, round trip, keystroke echo, throughput);
+    /// nil when the link cannot say.
+    var linkReading: LinkReading? { get }
+}
+
+/// One reading of a link's report (`cmux_mobile_link::link_report::LinkReport`), as plain values.
+public struct LinkReading: Equatable, Sendable {
+    /// `webrtc`, `wireguard` or `tailnet`.
+    public var transport: String
+    /// The path label's stable name: `direct-lan`, `direct-internet`, `direct-tailnet`, `turn`,
+    /// `turn-tls`, `https-relay` or `none`.
+    public var path: String
+    public var localCandidate: String?
+    public var remoteCandidate: String?
+    public var rttMillis: UInt32?
+    public var rttP50Millis: UInt32?
+    public var echoMillis: UInt32?
+    public var echoP50Millis: UInt32?
+    public var echoSamples: UInt64
+    public var sendBytesPerSecond: UInt64
+    public var receiveBytesPerSecond: UInt64
+
+    public init(transport: String, path: String, localCandidate: String? = nil, remoteCandidate: String? = nil,
+                rttMillis: UInt32? = nil, rttP50Millis: UInt32? = nil, echoMillis: UInt32? = nil,
+                echoP50Millis: UInt32? = nil, echoSamples: UInt64 = 0, sendBytesPerSecond: UInt64 = 0,
+                receiveBytesPerSecond: UInt64 = 0) {
+        self.transport = transport
+        self.path = path
+        self.localCandidate = localCandidate
+        self.remoteCandidate = remoteCandidate
+        self.rttMillis = rttMillis
+        self.rttP50Millis = rttP50Millis
+        self.echoMillis = echoMillis
+        self.echoP50Millis = echoP50Millis
+        self.echoSamples = echoSamples
+        self.sendBytesPerSecond = sendBytesPerSecond
+        self.receiveBytesPerSecond = receiveBytesPerSecond
+    }
 }
 
 extension MacLink {
+    public var linkReading: LinkReading? { nil }
     public var connectedPath: LinkPathKind? { nil }
     public var peerScope: String { "" }
     public var receivedAgo: Duration? { nil }
@@ -224,7 +264,8 @@ extension LinkError: LocalizedError {
     /// Its raw message is a diagnostic; a person reads only the fixed, calm copy below, which
     /// says what to do (Leo 2026-11-21: no "didn't answer in time").
     public var isTimeout: Bool { ["timeout", "reply_timeout", "write_timeout"].contains(code) }
-    /// A status line's fragment for a timeout: the connection is being re-established.
+    /// A status line's fragment for a timeout: the connection is being re-established. Said on
+    /// its own it is ``reconnectingLine(macName:)``.
     public static let timeoutReason = "reconnecting to the Mac"
     /// A failure state's sentence for a timeout that outlasted the quiet retries.
     public static let timeoutSentence = "Can't reach your Mac right now. Make sure it's awake and cmux is open, then try again."
@@ -240,10 +281,66 @@ extension LinkError: LocalizedError {
         return markers.contains(where: { text.contains($0) }) ? nil : text
     }
 
-    /// A short, display-safe fragment for a status line (lower case, no period).
+    /// A short, display-safe fragment for a status line (lower case, no period). It follows the
+    /// line's own words ("WebRTC failed: …", "Workspaces: …"); said on its own, use ``displayLine(macName:)``.
     public var displayReason: String {
         if let known { return known.reason }
         return proseMessage.map { String($0.prefix(80)) } ?? "the connection to the Mac failed"
+    }
+
+    /// The same table said on its own: the chat's top notice, a send that came back, a toast or an
+    /// alert. Sentence case, naming the Mac when the caller knows it, else "your Mac". The
+    /// fragment read as a slip there (Aziz, 2026-12-05, on "reconnecting to the Mac" under a chat's
+    /// title: "reconnecting to mac should start with capital R").
+    public func displayLine(macName: String? = nil) -> String {
+        let mac = Self.named(macName)
+        if isTimeout { return Self.reconnectingLine(macName: mac) }
+        switch code {
+        case "not_admitted":
+            return mac.map { String(localized: "mobile.link.line.notAdmitted.mac", defaultValue: "\($0) refused this iPhone", bundle: .module) }
+                ?? String(localized: "mobile.link.line.notAdmitted", defaultValue: "Your Mac refused this iPhone", bundle: .module)
+        case "offline":
+            return mac.map { String(localized: "mobile.link.line.offline.mac", defaultValue: "\($0) is offline", bundle: .module) }
+                ?? String(localized: "mobile.link.line.offline", defaultValue: "Your Mac is offline", bundle: .module)
+        case LinkError.unauthorized:
+            return String(localized: "mobile.link.line.unauthorized", defaultValue: "The cmux service refused the request", bundle: .module)
+        case LinkError.networkBlocked:
+            return NetworkBlock(json: message).statusLine
+        case LinkError.tailscaleOffPhone:
+            return String(localized: "mobile.link.line.tailscaleOffPhone", defaultValue: "Tailscale is off on this iPhone", bundle: .module)
+        case LinkError.tailscaleOffMac:
+            return mac.map { String(localized: "mobile.link.line.tailscaleOffMac.mac", defaultValue: "Tailscale is off on \($0)", bundle: .module) }
+                ?? String(localized: "mobile.link.line.tailscaleOffMac", defaultValue: "Tailscale is off on your Mac", bundle: .module)
+        case LinkError.tailscaleUnreachable:
+            return mac.map { String(localized: "mobile.link.line.tailscaleUnreachable.mac", defaultValue: "\($0) isn't reachable on your tailnet", bundle: .module) }
+                ?? String(localized: "mobile.link.line.tailscaleUnreachable", defaultValue: "Your Mac isn't reachable on your tailnet", bundle: .module)
+        case LinkError.tailscaleNoAnswer:
+            return mac.map { String(localized: "mobile.link.line.tailscaleNoAnswer.mac", defaultValue: "\($0) can't take Tailscale Only yet", bundle: .module) }
+                ?? String(localized: "mobile.link.line.tailscaleNoAnswer", defaultValue: "Your Mac can't take Tailscale Only yet", bundle: .module)
+        case LinkError.tailscaleUnsupported:
+            return String(localized: "mobile.link.line.tailscaleUnsupported", defaultValue: "Tailscale Only isn't available yet", bundle: .module)
+        default:
+            return proseMessage.map { String($0.prefix(80)) } ?? Self.failedLine(macName: mac)
+        }
+    }
+
+    /// A timeout said on its own, and every other "the link is coming back" line: "Reconnecting to
+    /// Studio Mac…", or "Reconnecting to your Mac…" when the Mac's name isn't known.
+    public static func reconnectingLine(macName: String? = nil) -> String {
+        named(macName).map { String(localized: "mobile.link.line.reconnecting.mac", defaultValue: "Reconnecting to \($0)…", bundle: .module) }
+            ?? String(localized: "mobile.link.line.reconnecting", defaultValue: "Reconnecting to your Mac…", bundle: .module)
+    }
+
+    /// A link failure with no words of its own, said on its own.
+    public static func failedLine(macName: String? = nil) -> String {
+        named(macName).map { String(localized: "mobile.link.line.failed.mac", defaultValue: "Couldn't connect to \($0)", bundle: .module) }
+            ?? String(localized: "mobile.link.line.failed", defaultValue: "Couldn't connect to your Mac", bundle: .module)
+    }
+
+    /// The Mac's name to say, or nil for "your Mac" (none, or only spaces).
+    private static func named(_ macName: String?) -> String? {
+        guard let name = macName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        return name
     }
 
     /// A sentence: the Mac's own message when it is prose, else the code's copy.

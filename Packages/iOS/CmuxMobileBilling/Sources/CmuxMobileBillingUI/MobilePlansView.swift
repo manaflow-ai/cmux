@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileBilling
 import CmuxMobileSupport
+import CmuxSpinner
 import SwiftUI
 import StoreKit
 
@@ -61,7 +62,7 @@ public struct MobilePlansView: View {
             billing.paywallViewed(entryPoint: entryPoint)
             await billing.refresh()
         }
-        .refreshable { await billing.refresh() }
+        .cmuxRefreshable { await billing.refresh() }
         .manageSubscriptionsSheet(isPresented: $showingManageSubscriptions)
         // StoreKit's refund sheet keeps the transaction ID it was first built
         // with, so a sheet built before the tap asked Apple about transaction 0
@@ -103,7 +104,7 @@ public struct MobilePlansView: View {
         case .idle, .loading:
             Section {
                 HStack(spacing: 12) {
-                    ProgressView()
+                    CmuxSpinner(.inline)
                     Text(L10n.string("mobile.billing.loading", defaultValue: "Loading plans"))
                         .foregroundStyle(.secondary)
                 }
@@ -145,7 +146,8 @@ public struct MobilePlansView: View {
                 .accessibilityIdentifier("BillingOffersUnavailable")
             } else {
                 Section {
-                    ProgressView()
+                    CmuxSpinner(.small, role: .page)
+                        .frame(maxWidth: .infinity)
                 }
                 .accessibilityIdentifier("BillingOffersLoading")
             }
@@ -211,7 +213,7 @@ public struct MobilePlansView: View {
             Section {
                 HStack(spacing: 12) {
                     if billing.purchase.isPurchasing || billing.restore == .restoring {
-                        ProgressView()
+                        CmuxSpinner(.inline)
                     }
                     Text(message)
                         .fixedSize(horizontal: false, vertical: true)

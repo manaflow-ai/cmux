@@ -33,7 +33,7 @@ permissions:
 
 concurrency:
   group: screen-share-drop-gate-${{ github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -45,11 +45,9 @@ env:
 jobs:
   drop-gate:
     name: screen share recovers after 10 s and 60 s drops
-    # A pool runner, never Freestyle: the gate shapes a veth with tc netem, and fsr-* runners (which register
-    # cmux-linux too) run a 6.1 kernel with no sch_netem, so setup failed before any drop (run 46199228282 on
-    # fsr-1795906501-a849a9-j4). `cmux-has-netem` is on every pool VM and on no fsr-* VM
-    # (cmuxterm-hq docs/handbook/run-lands-on-a-runner-that-cannot-serve-it.md).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
+    # The gate shapes a veth with tc netem. The capability label lets dedicated
+    # runners register without a generic Linux label that would also match ordinary jobs.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-has-netem' }} # owned-only: needs cmux-has-netem, an owned-only label
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -61,11 +59,13 @@ jobs:
         run: |
           set -euo pipefail
           # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
+          # as-root.sh is root without a password: the cmux-has-netem VM's sudo covers tc alone (run 47981345666).
+          as_root=cmux-tui/crates/cmux-rd-host/scripts/as-root.sh
           if dpkg -s clang libclang-dev pkg-config xvfb iproute2 ethtool >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config xvfb iproute2 ethtool: already installed"
           else
-            sudo apt-get update -q
-            sudo apt-get install -y -q clang libclang-dev pkg-config xvfb iproute2 ethtool
+            "$as_root" apt-get update -q
+            "$as_root" env DEBIAN_FRONTEND=noninteractive apt-get install -y -q clang libclang-dev pkg-config xvfb iproute2 ethtool
           fi
 
       - name: Set up pinned Rust
@@ -94,7 +94,10 @@ jobs:
           set -uo pipefail
           out="$RUNNER_TEMP/screen-share-drop-gate.jsonl"
           status=0
-          sudo -E python3 cmux-tui/crates/cmux-rd-host/scripts/screen-share-netem.py "$BIN" \
+          # The probe makes network namespaces, a veth and tc netem qdiscs, so it needs root over a network; as-root.sh
+          # --net gets that without a password (sudo, else a user namespace): the cmux-has-netem runner's sudo asks
+          # for one (run 47981345666).
+          cmux-tui/crates/cmux-rd-host/scripts/as-root.sh --net python3 cmux-tui/crates/cmux-rd-host/scripts/screen-share-netem.py "$BIN" \
             --rtt 50 --loss 0 --attempts 2 --samples 10 --blip-at 3 \
             --drop-seconds 10 --drop-seconds 60 \
             --gate-recovery-ms "$GATE_RECOVERY_MS" --out "$out" || status=$?

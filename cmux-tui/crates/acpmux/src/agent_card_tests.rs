@@ -14,7 +14,24 @@ fn facts(place: Place) -> MachineFacts {
         disk_total_bytes: Some(64_000_000_000),
         gpus: Some(Vec::new()),
         tools: vec!["git".into(), "node".into(), "cargo".into()],
+        run_vms: false,
     }
+}
+
+/// Leo, 2026-12-01: "agent home vm / their work vm / them knowing what is going on". A Cloud
+/// card whose machine sends heavy work to run VMs says so; one that does not, and a local card,
+/// say nothing about run VMs.
+#[test]
+fn a_cloud_card_says_its_builds_run_on_a_run_vm_only_when_they_do() {
+    let on = MachineFacts { run_vms: true, ..facts(Place::Cloud) };
+    let text = render(&on, &[], &no_forks());
+    assert!(text.contains("This machine is your home"), "{text}");
+    assert!(text.contains("run on a run VM, a fork of this machine"), "{text}");
+    assert!(text.contains("the command runs here and says why"), "{text}");
+    let off = render(&facts(Place::Cloud), &[], &no_forks());
+    assert!(!off.contains("run VM"), "{off}");
+    let local = render(&facts(Place::Local), &[], &no_forks());
+    assert!(!local.contains("run VM"), "{local}");
 }
 
 /// Leo's "running a big build in memory it doesn't have": a Cloud card says what its RAM means
@@ -139,6 +156,8 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
         "move-chat",
         "rename-chat",
         "preview",
+        "wait-ci",
+        "worktree",
         "message-agent",
         "folders",
         "browser",

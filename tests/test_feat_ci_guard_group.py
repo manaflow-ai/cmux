@@ -277,7 +277,7 @@ class TheGuardGroupRunsOnItsMeasuredSize(unittest.TestCase):
     """The job runs every routed guard group twice (the head, then the base) with a worker per core, and runs on
     every feat-cmux-next pull request and push. On 4 vCPU with 8 workers it took 175-359 s (runs 39873974117,
     39873712114), and on 32 vCPU 3.3 min mean, 4.9 p90 (2026-10-30/31), so the 32 vCPU size bought nothing. Leo,
-    2026-11-01: "we should have resized a long-ass time ago." It takes the size .github/runners.json linux_sizes
+    2026-11-01: "we should have resized a long time ago." It takes the size .github/runners.json linux_sizes
     measured for it, with
     the Blacksmith outage guard the compile jobs use (tests/test_ci_linux_compile_runners.py), and as many workers
     as the slot has cores, not the host: no more than a worker per CPU of its cgroup cpu.max quota and per GiB of its

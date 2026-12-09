@@ -56,14 +56,28 @@ pub fn set_home_override(path: PathBuf) {
 }
 
 pub fn home() -> PathBuf {
-    if let Ok(v) = std::env::var("ACPMUX_HOME") {
+    // A value that is not UTF-8 is ignored, as before (`std::env::var`).
+    if let Some(v) = env_path("ACPMUX_HOME").and_then(|v| v.into_string().ok()) {
         return PathBuf::from(v);
     }
     if let Some(path) = HOME_OVERRIDE.get() {
         return path.clone();
     }
+    #[cfg(test)]
+    return test_home().to_path_buf();
+    #[cfg(not(test))]
     default_home()
 }
+
+// `ACPMUX_HOME` and `ACPMUX_SOCKET` as the environment has them (`config/env_path.rs`).
+mod env_path;
+pub(crate) use env_path::env_path;
+
+// The implicit test home (`config/test_home.rs`): a test-only module, as its setup may panic.
+#[cfg(test)]
+mod test_home;
+#[cfg(test)]
+pub(crate) use test_home::test_home;
 
 /// The daemon's panic log, `$ACPMUX_HOME/panics.jsonl` (cmux-panic-log):
 /// a panic in a request task ends only that task and used to leave just
@@ -76,6 +90,10 @@ pub fn panic_log_path() -> std::path::PathBuf {
 /// The default state directory, with no ACPMUX_HOME and no override: the
 /// person's own daemon home (a hand, which runs its own daemon, protects it).
 pub fn default_home() -> PathBuf {
+    // Callers that need the shared daemon's state must use a fixture in tests too.
+    #[cfg(test)]
+    return default_home_in(test_home());
+    #[cfg(not(test))]
     resolve_supervised_home(&dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
 }
 
@@ -739,7 +757,8 @@ pub(crate) fn private_state_append(path: &Path) -> Result<std::fs::File> {
 /// path so daemon and clients agree.
 #[cfg(unix)]
 pub fn socket_path() -> PathBuf {
-    let configured = std::env::var("ACPMUX_SOCKET").ok().filter(|v| !v.is_empty());
+    let configured =
+        env_path("ACPMUX_SOCKET").and_then(|v| v.into_string().ok()).filter(|v| !v.is_empty());
     socket_path_for(&home(), configured.as_deref())
 }
 
@@ -781,6 +800,9 @@ fn socket_inputs(
     let configured = configured.map(|c| absolute(Path::new(c)).to_string_lossy().into_owned());
     (configured, absolute(home))
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod home_tests;
 
 #[cfg(all(test, acpmux_tests_rest, unix))]
 mod autostart_pair_tests {
@@ -864,7 +886,9 @@ fn absolute(path: PathBuf) -> PathBuf {
 /// so daemon and clients agree.
 #[cfg(windows)]
 pub fn socket_path() -> PathBuf {
-    if let Some(v) = std::env::var("ACPMUX_SOCKET").ok().filter(|v| !v.is_empty()) {
+    if let Some(v) =
+        env_path("ACPMUX_SOCKET").and_then(|v| v.into_string().ok()).filter(|v| !v.is_empty())
+    {
         return absolute(PathBuf::from(v));
     }
     let preferred = home().join("acpmux.sock");
@@ -1093,9 +1117,7 @@ pub fn name_agent(name: &str) -> String {
 /// a router's), whatever family it declares. All of those run Claude Code on one store layout.
 pub fn store_family(name: &str, profile: &HarnessProfile) -> String {
     let family = derive_family(name, profile);
-    if !matches!(family.as_str(), "claude" | "codex" | "opencode")
-        && profile.kind == HarnessKind::ClaudeStdio
-    {
+    if !crate::adopt::has_store(&family) && profile.kind == HarnessKind::ClaudeStdio {
         return "claude".into();
     }
     family
@@ -1830,25 +1852,22 @@ pub struct Config {
     /// changes. Set with `acpmux config --set lane_gh_carrier=OWNER[,OWNER...]`; a restart applies it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane_gh_carrier: Option<Vec<String>>,
-    /// `directPort`: the TCP port of this machine's direct carrier path (Weft move 2,
-    /// `hub_carrier_direct.rs`). Set, the carrier also listens on it and dials the person's other
-    /// machines on it first when their name resolves to a private address (one GCP region's VPC),
-    /// with the relay as the fallback. The same Noise XX and node keys as a relay circuit admit a
-    /// connection, so it lets in no one the relay would not. Unset (the default): no dial by name,
-    /// but the carrier listens on a port of its own and punches a direct path to a machine on
-    /// another network (`hub_carrier_punch.rs`), the relay meanwhile and when no punch connects;
-    /// 0: relay only (so does `ACPMUX_DIRECT_PUNCH=0`).
+    /// `laneGhFallback`: on a lane-gh broker client (`~/.cache/lane-gh/` exists), the daemon
+    /// serves `~/.cache/lane-gh/broker.sock` over the carrier once it has had no listener for two
+    /// reads 30 s apart, and yields it when the broker's `ssh -R` forward rebinds it
+    /// (`cli/host_broker_forward.rs`, `fallback`). Owners: `laneGhCarrier`, else the peers whose
+    /// ticket advertises the broker service. Unset: on there; `false` turns it off. Set with
+    /// `acpmux config --set lane_gh_fallback=true|false|none`; a restart applies it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane_gh_fallback: Option<bool>,
+    /// `directPort`: the carrier's direct TCP path. Set, peers on a private network use it before
+    /// the relay and the carrier also punches toward peers on other networks. Unset enables
+    /// punching only; `0` disables direct paths. See `hub_carrier_direct.rs`.
     /// Set with `acpmux config --set direct_port=PORT`; the carrier takes it at its start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direct_port: Option<u16>,
-    /// `irohDirect`: the hub carrier's iroh path (`hub_carrier_iroh.rs`), for two machines with
-    /// no private network between them. On, the carrier binds one iroh endpoint (both ends dial
-    /// out over QUIC, hole punched where the NATs let it), and a machine's dials upgrade to it
-    /// once its kept circuit there is open, with the relay as the first dial's path and the
-    /// fallback. The same Noise XX and node keys as a relay circuit admit it. Unset: on where
-    /// `directPort` names a port (a machine that already opted into direct links, as every
-    /// lane VM has), else off; `false` turns it off there too ([`Self::iroh_on`]). Set with
-    /// `acpmux config --set iroh_direct=true|false|none`; the carrier takes it at its start.
+    /// `irohDirect`: the carrier's QUIC path for peers without a private route. Unset follows
+    /// `directPort`; `false` disables it. See `hub_carrier_iroh.rs` and [`Self::iroh_on`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iroh_direct: Option<bool>,
     /// `hubByName`: a saved peer with no hub `daemonId` in its config (a plain `ssh://`
@@ -2140,7 +2159,8 @@ mod codex_adapter;
 mod discover;
 pub use codex_adapter::{CODEX_ACP_PACKAGE, adapter_package_launch, resolve_adapter_package_bin};
 pub use discover::{
-    CHIEF_FAMILY, CHIEF_PROFILE, UNIICHAT_PROFILE, add_chief, discover_harnesses,
+    CHIEF_FAMILY, CHIEF_PROFILE, CLOUD_V2_PROFILE, CMUX_MODELS_DEFAULT_MODEL, CMUX_MODELS_PROFILE,
+    UNIICHAT_PROFILE, add_chief, add_cmux_models, bundled_cloud_v2, discover_harnesses,
     discover_harnesses_from, discoverable,
 };
 mod peer;

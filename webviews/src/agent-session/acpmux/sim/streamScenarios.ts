@@ -7,7 +7,7 @@
 //     what only a live connection does: duplicates, reordering, a dropped socket, a summary that ends a turn;
 //   - `elsewhere`: a behaviour the model cannot see (pixels, motion, focus, input): the test that holds it, named.
 //
-// Leo, 2026-11-22: "there are probably more bullshit scenarios. we need to map them all out and note what
+// Leo, 2026-11-22: "there are probably more nonsense scenarios. we need to map them all out and note what
 // expected behaviours are for all. idek."
 import type { EventRecord } from "../direct";
 import { SCENARIOS } from "./scenarios";

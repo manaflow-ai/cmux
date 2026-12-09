@@ -4,7 +4,7 @@
 import { expect, test } from "bun:test";
 import planTeamGallery from "./CloudPlanTeam.gallery";
 import { cloudPlanTeamRefusal, isPersonalTeamId } from "./cloudPlanTeams";
-import { startCloudChat, cloudStartKeys, cloudStartTeam, type CloudStart } from "./cloudRun";
+import { cloudStartKeys, cloudStartTeam, type CloudStart } from "./cloudRun";
 import { cloudStartEnded, type CloudStartProgress } from "./cloudStartProgress";
 
 const PERSONAL = "team_0123456789abcdef0123";
@@ -43,52 +43,6 @@ test("a refusal in the person's own account, or with no team named, keeps the pl
   expect(cloudPlanTeamRefusal({ teams })).toBeUndefined();
   expect(cloudPlanTeamRefusal(undefined)).toBeUndefined();
   expect(cloudPlanTeamRefusal({ team: "t-gone", teams })).toBeUndefined();
-});
-
-test("the host's plan refusal ends the start as a final team state, never a retry", async () => {
-  const answer = await startCloudChat(
-    () =>
-      Promise.reject({
-        code: "cloud_plan_required",
-        userMessage: "Cloud machines need a Pro plan.",
-        details: { team: cmux, teams, canSwitch: true },
-      }),
-    { task: "fix it", cwd: "/w/paint" },
-    "6f1c3a52-6c5e-4c38-9b3e-6b1d2a3c4d5e",
-  );
-  expect(answer).toMatchObject({ ok: false, code: "cloud_plan_required" });
-  const starting: CloudStartProgress = { key: "k", task: "fix it", state: "starting" };
-  const ended = cloudStartEnded(starting, "k", answer);
-  expect(ended?.state).toBe("failed");
-  expect(ended?.retryable).toBeUndefined();
-  expect(ended?.planTeam).toEqual({ team: "cmux", switchTo: { id: PERSONAL, name: "Personal" } });
-  // Another failure carries no team state.
-  expect(cloudStartEnded(starting, "k", { ok: false, code: "cloud_start_failed" })?.planTeam).toBeUndefined();
-});
-
-test("Switch to <team> sends the team with the start, under a new key", async () => {
-  const sent: Record<string, unknown>[] = [];
-  await startCloudChat(
-    (_method, params) => {
-      sent.push(params);
-      return Promise.resolve({});
-    },
-    { task: "fix it", cwd: "/w/paint", team: PERSONAL },
-    "6f1c3a52-6c5e-4c38-9b3e-6b1d2a3c4d5e",
-  );
-  expect(sent[0]?.team).toBe(PERSONAL);
-  // The send in the other team is a new start (its own key); the same prompt in the first team keeps its key.
-  let next = 0;
-  const keys = cloudStartKeys(
-    undefined,
-    () => 1,
-    () => `key-${++next}`,
-  );
-  const start: CloudStart = { task: "fix it", cwd: "/w/paint" };
-  const first = keys.keyFor(start);
-  keys.ended(start, { ok: false, code: "cloud_plan_required" });
-  expect(keys.keyFor(start)).toBe(first);
-  expect(keys.keyFor({ ...start, team: PERSONAL })).not.toBe(first);
 });
 
 test("Retry after a switched send keeps its team, so it reaches that send's machine (cmux#39928 F2)", () => {

@@ -695,6 +695,16 @@ class AdmitTests(unittest.TestCase):
             ok, _ = ib.admit(self.env(**change), 100 * 1024 ** 3)
             self.assertFalse(ok, change)
 
+    def test_admits_the_cmux_testflight_twins_archive(self):
+        """The twin's archive takes cmux INTERNAL's runs-on, the dedicated minis included."""
+        ok, reason = ib.admit(self.env(GITHUB_WORKFLOW_REF="manaflow-ai/cmux/.github/workflows/ios-cmux-testflight.yml"
+                                                         "@refs/heads/rc/cnx-ios-builder"), 100 * 1024 ** 3)
+        self.assertTrue(ok, reason)
+        self.assertIn("cmux TestFlight", reason)
+        ok, _ = ib.admit(self.env(GITHUB_WORKFLOW_REF="manaflow-ai/cmux/.github/workflows/ios-cmux-testflight.yml"
+                                                     "@refs/heads/rc/cnx-ios-builder", GITHUB_JOB="upload"), 100 * 1024 ** 3)
+        self.assertFalse(ok)
+
     def test_refuses_on_low_disk(self):
         ok, reason = ib.admit(self.env(), 10 * 1024 ** 3)
         self.assertFalse(ok)
@@ -1015,6 +1025,67 @@ class GitHubApiTests(CapturedOutput):
         gh = RoutedGh((0, "", ""), clock=clock)
         self.assertEqual(ib.cmd_dispatch(A, B, runner=gh, sleep=clock.sleep, clock=clock), 0)
         self.assertFalse(any("submittable" in a for a in gh.argvs[-1]))
+
+    def test_cmux_testflight_dispatch_names_its_own_builder_on_the_same_branch(self):
+        clock = FakeClock()
+        gh = RoutedGh((0, "", ""), clock=clock)
+        code = ib.cmd_dispatch(A, B, runner=gh, sleep=clock.sleep, clock=clock, workflow=ib.CMUX_TESTFLIGHT_WORKFLOW)
+        self.assertEqual(code, 0)
+        post = gh.argvs[-1]
+        self.assertEqual(post[:5], ["gh", "api", "-X", "POST",
+                                    "repos/manaflow-ai/cmux/actions/workflows/ios-cmux-testflight.yml/dispatches"])
+        self.assertIn("ref=rc/cnx-ios-builder", post)
+        self.assertIn(f"inputs[sha]={A}", post)
+        self.assertIn(f"inputs[base]={B}", post)
+        self.assertFalse(any("submittable" in a for a in post))
+        self.assertIn(f"dispatched cmux-next-ios cmux (com.cmux.app) {A} (base {B})", self.out.getvalue())
+
+    def test_dispatch_refuses_an_unknown_workflow_or_a_submittable_cmux_build(self):
+        clock = FakeClock()
+        gh = RoutedGh((0, "", ""), clock=clock)
+        with self.assertRaises(ValueError):
+            ib.cmd_dispatch(A, B, runner=gh, sleep=clock.sleep, clock=clock, workflow=".github/workflows/nightly.yml")
+        with self.assertRaises(ValueError):
+            ib.cmd_dispatch(A, B, runner=gh, sleep=clock.sleep, clock=clock, submittable=True,
+                            workflow=ib.CMUX_TESTFLIGHT_WORKFLOW)
+        self.assertEqual(gh.argvs, [])
+
+    def twin_runs(self, *runs):
+        return json.dumps({"workflow_runs": [
+            {"id": i, "display_title": f"cmux-next-ios cmux TestFlight {sha}", "status": status, "conclusion": conclusion,
+             "created_at": created, "head_sha": "f" * 40} for i, (sha, status, conclusion, created) in enumerate(runs, 1)]})
+
+    def test_twin_starts_the_cmux_build_of_internals_commit(self):
+        clock = FakeClock()
+        gh = RoutedGh((0, self.twin_runs((B, "completed", "success", "2026-12-05T04:00:00Z")), ""), (0, "", ""), clock=clock)
+        now = dt.datetime(2026, 12, 5, 6, 0, tzinfo=dt.timezone.utc)
+        with mock.patch.object(ib.time, "time", clock):
+            self.assertEqual(ib.cmd_twin(A, B, runner=gh, sleep=clock.sleep, now=now), 0)
+        self.assertIn("repos/manaflow-ai/cmux/actions/workflows/ios-cmux-testflight.yml/runs?per_page=50", gh.argvs[0])
+        self.assertIn("repos/manaflow-ai/cmux/actions/workflows/ios-cmux-testflight.yml/dispatches", gh.argvs[-1])
+        self.assertIn(f"inputs[sha]={A}", gh.argvs[-1])
+
+    def test_twin_keeps_internals_head_rules(self):
+        now = dt.datetime(2026, 12, 5, 6, 0, tzinfo=dt.timezone.utc)
+        run = lambda sha, status, conclusion, at: {"id": 1, "sha": sha, "status": status, "conclusion": conclusion,  # noqa: E731
+                                                   "created_at": at}
+        self.assertTrue(ib.twin(A, [], now).build)
+        self.assertIn("already in cmux", ib.twin(A, [run(A, "completed", "success", "2026-12-05T01:00:00Z")], now).reason)
+        self.assertIn("queued or running", ib.twin(A, [run(A, "queued", None, "2026-12-05T05:59:00Z")], now).reason)
+        self.assertIn("retries after", ib.twin(A, [run(A, "completed", "failure", "2026-12-05T05:00:00Z")], now).reason)
+        self.assertTrue(ib.twin(A, [run(A, "completed", "failure", "2026-12-04T20:00:00Z")], now).build)
+        self.assertTrue(ib.twin(A, [run(A, "completed", "cancelled", "2026-12-05T05:59:00Z")], now).build)
+        failing = [run(B, "completed", "failure", "2026-12-05T05:50:00Z"), run("c" * 40, "completed", "failure",
+                                                                             "2026-12-05T05:00:00Z")]
+        self.assertIn("BLOCKED: 2 cmux builds failed in a row", ib.twin(A, failing, now).reason)
+
+    def test_twin_skips_without_dispatching(self):
+        clock = FakeClock()
+        gh = RoutedGh((0, self.twin_runs((A, "in_progress", None, "2026-12-05T05:59:00Z")), ""), clock=clock)
+        now = dt.datetime(2026, 12, 5, 6, 0, tzinfo=dt.timezone.utc)
+        self.assertEqual(ib.cmd_twin(A, B, runner=gh, sleep=clock.sleep, now=now), 0)
+        self.assertFalse(any("dispatches" in " ".join(a) for a in gh.argvs))
+        self.assertIn("skip: a cmux build of", self.out.getvalue())
 
     def test_dispatch_that_never_gets_through_is_red(self):
         clock = FakeClock()

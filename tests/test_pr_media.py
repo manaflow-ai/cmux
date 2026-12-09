@@ -545,6 +545,17 @@ class ConvertTests(unittest.TestCase):
                 MODULE.convert(self.upload(source), Path(scratch), 10, 900, runner=runner)
             self.assertIn("moov atom not found", str(raised.exception))
 
+    def test_a_killed_ffmpeg_says_how_it_ended(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            source = written(scratch, "clip.mp4", MP4)
+
+            def runner(argv, **kwargs):
+                return SimpleNamespace(returncode=-9, stdout="", stderr="")
+
+            with self.ffmpeg(runner), self.assertRaises(MODULE.MediaError) as raised:
+                MODULE.convert(self.upload(source), Path(scratch), 10, 900, runner=runner)
+            self.assertIn("killed by signal 9", str(raised.exception))
+
     def test_a_conversion_that_claims_success_but_writes_nothing_is_caught(self):
         with tempfile.TemporaryDirectory() as scratch:
             source = written(scratch, "clip.mp4", MP4)
@@ -1308,6 +1319,29 @@ class MainTests(unittest.TestCase):
             self.assertEqual(len(conversions), 1)
             files = origin.files()
             self.assertEqual((files["8/drag.gif"], files["8/drag.mp4"]), (GIF, MP4))
+
+    def test_a_gif_that_cannot_be_made_drops_only_the_gif(self):
+        # cmux#72893's look: one killed ffmpeg failed the whole batch, and the comment showed no shots and no video.
+        origin = Origin(self)
+        with tempfile.TemporaryDirectory() as scratch:
+            clip = written(scratch, "drag.mp4", MP4)
+            shot = written(scratch, "after.png", PNG)
+
+            def runner(argv, **kwargs):
+                if argv[0] == "ffmpeg":
+                    return SimpleNamespace(returncode=-9, stdout="", stderr="")
+                return FakeGh()(argv, **kwargs)
+
+            with mock.patch.object(MODULE.shutil, "which", return_value="/usr/bin/ffmpeg"):
+                code, out, err = self.run_main(["--pr", "8", str(clip), str(shot)], runner=runner)
+            self.assertEqual(code, 0, err)
+            files = origin.files()
+            self.assertEqual((files["8/drag.mp4"], files["8/after.png"]), (MP4, PNG))
+            self.assertNotIn("8/drag.gif", files)
+            self.assertIn("uploaded 8/drag.mp4", out)
+            self.assertNotIn("pr-media/8/drag.gif", out)  # no Markdown links the gif that never went up
+            self.assertIn("pr-media/8/drag.mp4", out)
+            self.assertIn("killed by signal 9", err)
 
     def test_an_upload_over_an_existing_clip_needs_force_and_says_what_it_replaces(self):
         origin = Origin(self, existing=["7/shot.png"])
