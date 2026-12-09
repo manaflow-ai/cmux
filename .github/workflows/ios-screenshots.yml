@@ -201,13 +201,17 @@ jobs:
           # Use the Homebrew fastlane (ships its own Ruby) instead of bundler:
           # macOS system Ruby is 2.6 but fastlane needs >= 3.0, so `bundle install`
           # against system Ruby can't resolve. This matches the local dev setup.
+          # Homebrew only for a user who owns it: fleet Macs run CI as separate users, and a job's user may
+          # not own /opt/homebrew (tests/test_ci_workflow_fleet_mac_brew.py). Another user gets a named red.
+          brew_own() { [ -w "$(brew --prefix 2>/dev/null)/Cellar" ]; }  # this user owns Homebrew (GitHub-hosted: yes)
+          need() { echo "::error::no $1 on this host, and Homebrew did not install it for this runner user ($(id -un)): install $1 on the host [cmux-ci machine: tool-missing $1]"; exit 1; }
           if ! command -v fastlane >/dev/null 2>&1; then
-            brew install fastlane
+            brew_own && brew install fastlane || need fastlane
           fi
           # frameit AND the bezel-less iPad compositor (compose_ipad.py) use
           # imagemagick. No Pillow / other deps needed.
           if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
-            brew install imagemagick
+            brew_own && brew install imagemagick || need imagemagick
           fi
           fastlane --version
 
