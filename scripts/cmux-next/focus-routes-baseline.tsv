@@ -148,7 +148,6 @@ webviews/src/agent-session/acpmux/PaletteMenu.tsx	3
 webviews/src/agent-session/acpmux/PermissionCard.tsx	3
 webviews/src/agent-session/acpmux/ProjectChooser.tsx	2
 webviews/src/agent-session/acpmux/QueuedImages.tsx	1
-webviews/src/agent-session/acpmux/QuickModelColumns.tsx	6
 webviews/src/agent-session/acpmux/QuickModelMenu.tsx	6
 webviews/src/agent-session/acpmux/SavedEnvironmentPanel.tsx	1
 webviews/src/agent-session/acpmux/TaskGoalStrip.tsx	1

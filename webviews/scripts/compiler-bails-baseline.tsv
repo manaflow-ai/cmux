@@ -99,7 +99,6 @@ src/agent-session/acpmux/promptFocus.ts	1
 src/agent-session/acpmux/question/HatQuestions.tsx	1
 src/agent-session/acpmux/queue/QueueScreen.tsx	1
 src/agent-session/acpmux/queue/useQueue.ts	1
-src/agent-session/acpmux/QuickModelColumns.tsx	1
 src/agent-session/acpmux/QuickModelMenu.tsx	1
 src/agent-session/acpmux/replay/ReplayScreen.tsx	1
 src/agent-session/acpmux/run-board/RunBoard.tsx	1

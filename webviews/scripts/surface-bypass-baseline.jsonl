@@ -299,8 +299,7 @@
 {"file":"agent-session/acpmux/QueuedImages.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/QueuedImages.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/quickModelColumns.css","kind":"own-shell","count":2}
-{"file":"agent-session/acpmux/QuickModelColumns.tsx","kind":"raw-button","count":8}
-{"file":"agent-session/acpmux/QuickModelColumns.tsx","kind":"title-attribute","count":6}
+{"file":"agent-session/acpmux/QuickModelColumns.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/QuickModelMenu.tsx","kind":"raw-button","count":3}
 {"file":"agent-session/acpmux/QuickModelMenu.tsx","kind":"title-attribute","count":4}
 {"file":"agent-session/acpmux/replay/replay.css","kind":"own-shell","count":1}
