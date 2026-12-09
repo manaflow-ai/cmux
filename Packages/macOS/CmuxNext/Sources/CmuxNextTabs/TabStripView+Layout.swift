@@ -58,10 +58,10 @@ extension TabStripView {
         // previous tab's current bounds): a new tab opens there and slides with it to its slot, so the
         // two move in lockstep on the same tween and never overlap (the proof's open overlap and the
         // cx-4t1tc hit test: a slot-based start sat under the still-shrinking previous tab).
-        var previousMaxX: CGFloat?
+        var previousMaxX: CGFloat?, previousPinned = false
         var starts: [TabID: TabPlace] = [:]
         for slot in result.slots where slot.id != Self.placeholderID {
-            defer { if grows { previousMaxX = starts[slot.id]?.maxX ?? shownMaxX(slot.id, at: move?.begin) ?? slot.maxX } }
+            defer { if grows { (previousMaxX, previousPinned) = (starts[slot.id]?.maxX ?? shownMaxX(slot.id, at: move?.begin) ?? slot.maxX, slot.isPinned) } }
             guard var place = placed[slot.id] else { continue }
             if added.contains(slot.id), move != nil {
                 if let pendingDrop, pendingDrop.id == slot.id {
@@ -75,7 +75,11 @@ extension TabStripView {
                     // A new first tab (index 0) opens at its slot from that width while the old first tab
                     // slides right; only a strip's very first tab is there at once (Chrome).
                     let alone = result.slots.count(where: { $0.id != Self.placeholderID }) == 1
-                    starts[slot.id] = previousMaxX.map { TabPlace(x: $0 - open, width: open) }
+                    // The first tab after the pinned ones opens past their gap, where its slot is (the close's
+                    // mirror, `closingGap`): from the pinned tab's own edge it slid over the divider to its
+                    // slot, that gap opening before it and closing after it while it grew.
+                    let gap = previousPinned && !slot.isPinned ? metrics.pinnedGroupGap : 0
+                    starts[slot.id] = previousMaxX.map { TabPlace(x: $0 + gap - open, width: open) }
                         ?? TabPlace(x: slot.x, width: alone ? slot.width : open)
                 }
             }
@@ -134,7 +138,7 @@ extension TabStripView {
         if let anchor = closingAnchors[id] {
             // The left neighbour's slot, or its own closing geometry (pinned first) when it is closing too.
             if let anchor, anchor.chipGroupID == nil, dying.contains(anchor) { pinClosingTab(anchor, pinned: &pinned) }
-            previousMaxX = anchor.flatMap { a in result.slot(a)?.maxX ?? placed[a]?.maxX }
+            previousMaxX = anchor.flatMap { a in result.slot(a).map { $0.maxX + closingGap(after: $0, of: id) } ?? placed[a]?.maxX }
         } else {
             previousMaxX = result.slots.last { $0.id != Self.placeholderID && $0.x < place.x - 0.5 }?.maxX
         }

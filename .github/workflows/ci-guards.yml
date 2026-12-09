@@ -650,6 +650,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflows_registered.py
 
+      - name: Validate a later checkout widens an earlier sparse checkout
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_checkout_widens_sparse.py
+
       - name: Validate workflow read mints take a CI pool token first
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_pool_token_pick.py

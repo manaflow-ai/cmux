@@ -111,6 +111,9 @@ def claude_remote() -> str:
     lines = [l for l in lines[:cut] if "auth.json" not in l and "/.codex" not in l or l.startswith("mkdir")]
     lines += [
         "mkdir -p /home/cmux/.claude",
+        # The machine's own settings are kept once, before the first stubbed run writes over them.
+        "[ -f /home/cmux/.claude/settings.json ] && [ ! -e /home/cmux/.claude/settings.json.cmm-orig ] && "
+        "cp /home/cmux/.claude/settings.json /home/cmux/.claude/settings.json.cmm-orig || true",
         "printf '{\"apiKeyHelper\":\"echo cmm-stub-key\",\"env\":{\"ANTHROPIC_BASE_URL\":\"http://127.0.0.1:%s\","
         "\"ANTHROPIC_MODEL\":\"stub-sonnet\"}}\n' \"$port\" > /home/cmux/.claude/settings.json",
         f"echo claude-stub-ready >> {d}/cmm-model-stub.out",
