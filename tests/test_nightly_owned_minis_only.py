@@ -105,6 +105,7 @@ HOSTED_RESTORE_JOBS = {
 HOSTED_DISPATCH_JOBS = {
     "wake-nightly-next-tick": "asks main's nightly-next tick; a refused dispatch moves to another App's hour",
     "dispatch-published-in": "asks for the post-publication run; a refused dispatch moves to another App's hour",
+    "supersede-queued-nightly-next": "cancels a queued nightly-next run with the job's own actions: write token; no secret",
 }
 HOSTED_DISPATCH_SECRETS = {"CMUX_BOT_APP_KEY", "CMUX_CI_POOL_KEYS"}
 # Leo's override (2026-11-08, "no. if this is still a good idea, we can still do it."): loop-run jobs on an ephemeral
