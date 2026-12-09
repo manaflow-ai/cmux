@@ -46,15 +46,19 @@ extension WindowManager {
         // the window never makes a new one beside them. They are listed once the window is in the space (`spaceDidChange`).
         if visible.isEmpty { visible = sharedWorkspaces(in: profile, for: state.id, registry: registry.value) }
         guard !visible.isEmpty else {
-            // Nothing to show there yet: the window enters the profile with
-            // a new workspace (no empty window, REWRITE.md round 1). It is
-            // claimed in this turn, so the window waits there for it (#31502)
-            // and the switch shows it as soon as the daemon mirrors it.
+            // Nothing to show there yet: a Remote Space whose host is still connecting or offline waits
+            // for that host instead of spawning a bogus local workspace on this Mac.
             state.enterProfile(profile)
             recordSaver.stateDidChange(state)
-            let create = startWorkspace(WorkspaceSpawn(newTabPage: opensNewTabPage), into: state.id)
-            Task { _ = try? await create() } // a failure releases the claim (`createFailed`)
-            return
+            switch services.remoteSpaces.resolution(for: profile) {
+            case .connecting:
+                services.remoteSpaces.waitUntilReady(space: profile, windowID: state.id)
+                return
+            case .local(let targetDaemon), .remote(let targetDaemon):
+                let create = startWorkspace(WorkspaceSpawn(newTabPage: opensNewTabPage), on: targetDaemon, into: state.id)
+                Task { _ = try? await create() } // a failure releases the claim (`createFailed`)
+                return
+            }
         }
         let remembered = state.profileWorkspaces[profile].flatMap { visible.contains($0) ? $0 : nil }
         state.enterProfile(profile)
@@ -125,6 +129,38 @@ extension WindowManager {
         guard !keepsView(state) else { return pin([workspaceID], to: state.profileID, selectIn: state.id) }
         guard let room = WindowProfiles.room(of: workspaceID, current: state.profileID, machines: services.machines) else { return }
         state.enterProfile(room)
+    }
+
+    /// Brings a Remote Space online once its remote daemon connects: adopts its remote workspaces into
+    /// the window currently showing `space`, or creates its first workspace on `daemon` if none exist yet.
+    func showRemoteSpaceReady(space: ProfileID, daemon: DaemonService, preferredWindowID: String?) {
+        let windowState = preferredWindowID.flatMap { states[$0] }.flatMap { $0.profileID == space ? $0 : nil }
+            ?? states.values.first { $0.profileID == space }
+        guard let windowState else { return }
+        let remoteIDs = daemon.store.workspaces.map(\.id)
+        if !remoteIDs.isEmpty {
+            let owned = Set(registry.members(of: windowState.id))
+            let toAdopt = remoteIDs.filter { !owned.contains($0) }
+            if !toAdopt.isEmpty { transition { $0.move(toAdopt, to: windowState.id) } }
+            let visible = WindowProfiles.visible(registry.members(of: windowState.id), profile: space, machines: services.machines)
+            if let pick = visible.first(where: { remoteIDs.contains($0) }) ?? remoteIDs.first {
+                select(pick, in: windowState)
+                return
+            }
+        }
+        let create = startWorkspace(WorkspaceSpawn(profile: space, newTabPage: false), on: daemon, into: windowState.id)
+        Task { _ = try? await create() }
+    }
+
+    /// Closes an untouched provisional local workspace created while the Create a Space composer was open
+    /// after the person bound that space to a remote computer.
+    func closeTemporaryLocalWorkspace(_ id: String) {
+        guard let (workspace, daemon) = services.machines.workspace(id: id), daemon.isLocal, let key = workspace.key else { return }
+        let tabs = workspace.tabs
+        guard tabs.count <= 1, tabs.allSatisfy({ services.agentTabs.isNewTabPage($0.id) }) else { return }
+        daemon.send("close-workspace") { connection in
+            try await WorkspaceClose.close(key, terminals: [], on: connection)
+        }
     }
 }
 

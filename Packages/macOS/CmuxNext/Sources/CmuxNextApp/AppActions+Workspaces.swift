@@ -142,19 +142,23 @@ extension AppActions {
         let sourceID = invocation.target.flatMap { $0.kind == .window ? $0.id : nil }
         let sourceWindow = sourceID.flatMap(windows.controller(for:)) ?? windows.active
         let hasOpenWindow = !windows.registry.value.openWindows.isEmpty
-        // `machine` (App machine id; the CLI's `--session`): born on that
-        // session's daemon (plans/cmux-next/data-model.md 1.3).
-        let daemon = (invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue).flatMap(services.machines.daemon(machine:))
+        // `machine` (App machine id; the CLI's `--session`), else the current Space's Computer (Remote Space):
+        // born on that session's daemon (plans/cmux-next/data-model.md 1.3).
+        let explicitDaemon = (invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue).flatMap(services.machines.daemon(machine:))
+        let spaceResolution = explicitDaemon == nil && invocation["machine"] == nil
+            ? services.remoteSpaces.resolution(for: spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile) : nil
+        let daemon = explicitDaemon ?? (spaceResolution?.isRemote == true ? spaceResolution?.daemon : nil)
         let focused = sourceWindow?.focusedPane, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
+        let targetDaemon = daemon ?? services.daemon
         // Rust decides (`NewWorkspaceDecision`); Swift reads the facts and acts. Who asked is the run's own origin.
         let decision = NewWorkspaceDecision(spawn, facts: NewWorkspaceDecision.Facts(
             origin: invocation.origin.rawValue, runOrigin: ActionRunScope.current?.origin.rawValue,
             focus: invocation["focus"]?.boolValue, activate: invocation["activate"]?.boolValue,
-            hasMachine: invocation["machine"] != nil, machineConnected: daemon?.connection != nil,
-            inheritsWindowCwd: NewTerminalStart.inherits(.window), focusedOnHome: focused?.daemon === services.daemon,
+            hasMachine: invocation["machine"] != nil || spaceResolution?.isRemote == true, machineConnected: daemon?.connection != nil,
+            inheritsWindowCwd: NewTerminalStart.inherits(.window), focusedOnHome: focused?.daemon === targetDaemon,
             hasOpenWindow: hasOpenWindow, sourceWindow: sourceWindow?.state.id,
             targetWindow: pick,
-            tabs: NewWorkspaceDecision.TabFacts(services.agentTabs, on: daemon ?? services.daemon)))
+            tabs: NewWorkspaceDecision.TabFacts(services.agentTabs, on: targetDaemon)))
         spawn.opensNewTabPage = decision.opensNewTabPage // only the person's own run opens the New Tab page and its key hold
         let focus = decision.focus
         // A person's Cmd-N starts where they work: the focused terminal's folder or the focused
@@ -168,6 +172,9 @@ extension AppActions {
         // window when none is open (a workspace never lives in no window).
         let target: String? = decision.picksTarget ? pick : nil
         if decision.refusal != nil { // the app's own words for Rust's refusal
+            if case .connecting = spaceResolution {
+                services.remoteSpaces.waitUntilReady(space: spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile, windowID: target)
+            }
             services.registry.track(Task { ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected) })
             return
         }

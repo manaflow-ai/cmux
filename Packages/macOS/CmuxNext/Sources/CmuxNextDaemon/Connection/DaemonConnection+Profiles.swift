@@ -21,20 +21,30 @@ extension DaemonConnection {
     @discardableResult
     public func createProfile(name: String, id: ProfileID = .generate(), color: String? = nil, icon: String? = nil,
                               theme: String? = nil, index: Int? = nil, browserProfileID: BrowserProfileKey? = nil,
-                              defaults: ProfileDefaults? = nil) async throws -> ProfileSnapshot {
+                              defaultSessionID: String? = nil, defaults: ProfileDefaults? = nil,
+                              follows: [String]? = nil) async throws -> ProfileSnapshot {
         try requireProfiles()
         return try await request(CreateProfileRequest(name: name, profile: id, color: color, icon: icon, theme: theme, index: index,
-                                                      browserProfileID: browserProfileID, defaults: defaults)).profile
+                                                      browserProfileID: browserProfileID, defaultSessionID: defaultSessionID,
+                                                      defaults: defaults, follows: follows)).profile
     }
 
     @discardableResult
     public func updateProfile(_ id: ProfileID, name: String? = nil, color: FieldUpdate<String> = .unchanged,
                               icon: FieldUpdate<String> = .unchanged, theme: FieldUpdate<String> = .unchanged,
                               browserProfileID: FieldUpdate<BrowserProfileKey> = .unchanged,
+                              defaultSessionID: FieldUpdate<String> = .unchanged,
                               defaults: FieldUpdate<ProfileDefaults> = .unchanged) async throws -> ProfileSnapshot {
         try requireProfiles()
         return try await request(UpdateProfileRequest(profile: id, name: name, color: color, icon: icon, theme: theme,
-                                                      browserProfileID: browserProfileID, defaults: defaults)).profile
+                                                      browserProfileID: browserProfileID, defaultSessionID: defaultSessionID,
+                                                      defaults: defaults)).profile
+    }
+
+    @discardableResult
+    public func setProfileFollows(_ id: ProfileID, sessionIDs: [String]) async throws -> ProfileSnapshot {
+        try requireProfiles()
+        return try await request(SetProfileFollowsRequest(profile: id, sessionIDs: sessionIDs)).profile
     }
 
     public func moveProfile(_ id: ProfileID, to index: Int) async throws {

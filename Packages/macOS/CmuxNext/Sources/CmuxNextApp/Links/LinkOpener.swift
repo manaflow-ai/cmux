@@ -10,6 +10,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextFocus
 import CmuxNextLayout
+import CmuxNextRemoteLocalhost
 import CmuxNextSettings
 import CmuxNextTabs
 import CmuxNextWakeups
@@ -239,6 +240,10 @@ final class LinkOpener {
     func openWeb(_ url: URL, from source: PaneController?, background: Bool, reusesTab: Bool = false, revealing: Bool = false,
                  adopting page: (any BrowserTab)? = nil, profile: String? = nil, prepare: (@MainActor () -> Bool)? = nil, shownHere: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
         let from = source ?? services?.windows.active?.focusedPane
+        let isRemote = from.map { !$0.daemon.isLocal } ?? false
+        let url = isRemote ? LoopbackHost.normalizedRemoteClickURL(url) : url
+        let forcedEngine: String? = (isRemote && page == nil && LoopbackHost(url: url)?.isLoopback == true && services?.cache.browserTabs.cefUnavailable() == nil)
+            ? BrowserEngineTag.cef.rawValue : nil
         // The person's intent: an agent's open in flight (AgentBesidePlacement) yields to it.
         if !background { _ = from?.workspace?.beginFocusIntent() }
         // The same link clicked again (a chat's PR link or card): the pane on the right selects the
@@ -256,7 +261,7 @@ final class LinkOpener {
             return true
         }
         if CloudChatFocus.openWebLinkIfCloud(url, from: from, background: background, revealing: revealing, adopting: page, prepare: prepare, profile: profile, shownHere: shownHere, services: services) { return true }
-        let split = page == nil && (!background || revealing) ? browserSplit(url, returningTo: from, keepsFocus: background) : nil
+        let split = page == nil && (!background || revealing) ? browserSplit(url, engine: forcedEngine, returningTo: from, keepsFocus: background) : nil
         return open(from: from, background: background, kind: .browser, split: split) { [weak self, weak from] pane, placed in
             guard prepare?() != false else { page?.close(); return false }
             let here = pane === from && placed == nil, quiet = background && !(here && shownHere != nil)
@@ -273,7 +278,7 @@ final class LinkOpener {
                     placed?(surface)
                 }
             }
-            let opened = pane.newBrowserTab(url: page == nil ? url : nil, engine: page?.engineKind.rawValue, adopting: page,
+            let opened = pane.newBrowserTab(url: page == nil ? url : nil, engine: page?.engineKind.rawValue ?? forcedEngine, adopting: page,
                                            background: quiet || placed != nil, profile: profile, opener: opener,
                                            placementOwner: placed != nil, then: then)
             if !opened { page?.close() }
@@ -300,11 +305,11 @@ final class LinkOpener {
     }
 
     /// A web page at `url` (nil: the New Tab page) made straight in a new split, never in the source first (Leo 2026-11-03); its close gives the focus back to `from`. Nil, so the open makes and moves (which refuses or opens a column), from a chat dock or a pane with no room (#23032 review); Home's dock alone needs no room. `keepsFocus`: the new split's tab takes no focus (a terminal program's background link).
-    func browserSplit(_ url: URL?, profile: String? = nil, returningTo from: PaneController? = nil, keepsFocus: Bool = false) -> SplitMake {
+    func browserSplit(_ url: URL?, engine: String? = nil, profile: String? = nil, returningTo from: PaneController? = nil, keepsFocus: Bool = false) -> SplitMake {
         { [weak self, weak from] (pane: PaneController, direction: SplitDirection, finished: @escaping @MainActor (SurfaceID?) -> Void) -> Bool? in
             let opener = PaneBrowserTabOpener(controller: pane), room = pane.services.splitRoom(for: pane.pane, edge: direction == .right ? .right : .bottom)
             guard direction == .right && opener.opensBesideDockInSplit || opener.opensInSplit && { if case .split = room { true } else { false } }() else { return nil }
-            return pane.newBrowserTab(url: url, profile: profile, split: BrowserTabSplitRequest(direction: direction, keepsFocus: keepsFocus) { [weak self, weak from] surface in
+            return pane.newBrowserTab(url: url, engine: engine, profile: profile, split: BrowserTabSplitRequest(direction: direction, keepsFocus: keepsFocus) { [weak self, weak from] surface in
                 if let surface, let from, let content = from.workspace { self?.returnFocus(of: surface, to: from.layoutPaneID, in: content) }; finished(surface)
             })
         }

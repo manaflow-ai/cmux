@@ -47900,6 +47900,61 @@
         }
       }
     },
+    "sidebar.spaceComposer.computer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Computer"
+          }
+        }
+      }
+    },
+    "sidebar.spaceComposer.computer.thisMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac"
+          }
+        }
+      }
+    },
+    "sidebar.spaceComposer.computer.addRemoteHost": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Remote Host…"
+          }
+        }
+      }
+    },
+    "sidebar.spaceComposer.computer.remoteHost": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote Host"
+          }
+        }
+      }
+    },
+    "sidebar.spaceComposer.computer.remoteHostPlaceholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ssh://user@host"
+          }
+        }
+      }
+    },
     "sidebar.spaceComposer.browserProfile": {
       "extractionState": "manual",
       "localizations": {

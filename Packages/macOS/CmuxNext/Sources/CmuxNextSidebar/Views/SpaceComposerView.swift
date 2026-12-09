@@ -17,11 +17,25 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
     public var onPickTheme: ((NSView) -> Void)?
     /// The browser profiles the Browser Profile row offers (the App builds it from its profiles).
     public var browserProfileMenu: (() -> NSMenu?)?
+    /// The computers the Computer row offers (This Mac, discovered hosts, Add Remote Host…).
+    public var computerMenu: (() -> NSMenu?)?
     /// The Background row was pressed: the App opens the Set Space Background step (``SpaceComposerBackgroundStep``).
     public var onPickBackground: ((NSView) -> Void)?
 
     /// The space's icon; nil shows the dashed "+".
     public var icon: NSImage? { didSet { applyIcon() } }
+    /// The space's target computer; nil shows "This Mac".
+    public var computerTitle: String? {
+        didSet { computerValue.stringValue = computerTitle ?? Strings.spaceComposerThisMac; needsLayout = true }
+    }
+    /// True while typing a custom SSH destination (`Add Remote Host…`).
+    public var showsRemoteHostField = false {
+        didSet {
+            remoteHostRow.isHidden = !showsRemoteHostField
+            updateCreateEnabled()
+            needsLayout = true
+        }
+    }
     public var browserProfileTitle = "" { didSet { profileValue.stringValue = browserProfileTitle; needsLayout = true } }
     /// The space's theme by name; nil is the app's own ("Same as App").
     public var themeTitle: String? {
@@ -43,6 +57,14 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
     private let iconImage = NSImageView()
     private let iconDash = CAShapeLayer()
     private let nameField = NSTextField()
+    private let computerRow = SpaceComposerRow()
+    private let computerGlyph = NSImageView()
+    private let computerLabel = ChromeLabel(labelWithString: Strings.spaceComposerComputer)
+    private let computerValue = ChromeLabel(labelWithString: Strings.spaceComposerThisMac)
+    private let computerChevron = NSImageView()
+    private let remoteHostRow = SpaceComposerRow()
+    private let remoteHostGlyph = NSImageView()
+    private let remoteHostField = NSTextField()
     private let profileRow = SpaceComposerRow()
     private let profileGlyph = NSImageView()
     private let profileLabel = ChromeLabel(labelWithString: Strings.spaceComposerBrowserProfile)
@@ -73,7 +95,7 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
         titleLabel.alignment = .center
         subtitleLabel.alignment = .center
         subtitleLabel.maximumNumberOfLines = 3
-        for view in [art, titleLabel, subtitleLabel, nameRow, profileRow, themeRow, backgroundRow, createButton, cancelButton] as [NSView] {
+        for view in [art, titleLabel, subtitleLabel, nameRow, computerRow, remoteHostRow, profileRow, themeRow, backgroundRow, createButton, cancelButton] as [NSView] {
             addSubview(view)
         }
 
@@ -99,6 +121,24 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
         nameField.setAccessibilityLabel(Strings.spaceComposerNamePlaceholder)
         nameRow.addSubview(nameField)
 
+        computerRow.onPress = { [weak self] row in self?.openComputerMenu(from: row) }
+        computerRow.setAccessibilityElement(true)
+        computerRow.setAccessibilityRole(.popUpButton)
+        computerRow.setAccessibilityLabel(Strings.spaceComposerComputer)
+        for view in [computerGlyph, computerLabel, computerValue, computerChevron] as [NSView] { computerRow.addSubview(view) }
+        remoteHostRow.isHidden = true
+        remoteHostField.isBordered = false
+        remoteHostField.isBezeled = false
+        remoteHostField.drawsBackground = false
+        remoteHostField.focusRingType = .none
+        remoteHostField.lineBreakMode = .byTruncatingTail
+        remoteHostField.usesSingleLineMode = true
+        remoteHostField.cell?.isScrollable = true
+        remoteHostField.delegate = self
+        remoteHostField.setAccessibilityLabel(Strings.spaceComposerRemoteHostPlaceholder)
+        remoteHostRow.addSubview(remoteHostGlyph)
+        remoteHostRow.addSubview(remoteHostField)
+
         profileRow.onPress = { [weak self] row in self?.openProfileMenu(from: row) }
         profileRow.setAccessibilityElement(true)
         profileRow.setAccessibilityRole(.popUpButton)
@@ -114,6 +154,9 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
         backgroundRow.setAccessibilityRole(.button)
         backgroundRow.setAccessibilityLabel(Strings.spaceComposerBackground)
         for view in [backgroundGlyph, backgroundLabel, backgroundValue, backgroundChevron] as [NSView] { backgroundRow.addSubview(view) }
+        computerGlyph.image = Self.symbol("desktopcomputer")
+        computerChevron.image = Self.symbol("chevron.up.chevron.down", size: 10)
+        remoteHostGlyph.image = Self.symbol("terminal")
         profileGlyph.image = Self.symbol("globe")
         themeGlyph.image = Self.symbol("paintbrush.pointed")
         backgroundGlyph.image = Self.symbol("photo")
@@ -139,8 +182,23 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
         window?.makeFirstResponder(nameField)
     }
 
+    /// Puts the caret in the inline SSH host field (`Add Remote Host…`).
+    public func focusRemoteHost() {
+        window?.makeFirstResponder(remoteHostField)
+    }
+
+    /// Sets the space name field when the person has not typed one yet.
+    public func setNameIfEmpty(_ value: String) {
+        guard name.isEmpty else { return }
+        nameField.stringValue = value
+        updateCreateEnabled()
+    }
+
     /// The name typed so far, trimmed.
     public var name: String { nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// The custom remote host destination typed so far, trimmed.
+    public var remoteHostText: String { remoteHostField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     // MARK: Layout
 
@@ -161,11 +219,16 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
         y = subtitleLabel.frame.maxY + 20
 
         let rowGap: CGFloat = 6
-        for row in [nameRow, profileRow, themeRow, backgroundRow] {
+        var rows: [SpaceComposerRow] = [nameRow, computerRow]
+        if showsRemoteHostField { rows.append(remoteHostRow) }
+        rows.append(contentsOf: [profileRow, themeRow, backgroundRow])
+        for row in rows {
             row.frame = NSRect(x: inset, y: y, width: width, height: Self.rowHeight)
             y = row.frame.maxY + rowGap
         }
         layoutNameRow()
+        layoutValueRow(computerRow, glyph: computerGlyph, label: computerLabel, value: computerValue, chevron: computerChevron)
+        if showsRemoteHostField { layoutRemoteHostRow() }
         layoutValueRow(profileRow, glyph: profileGlyph, label: profileLabel, value: profileValue, chevron: profileChevron)
         layoutValueRow(themeRow, glyph: themeGlyph, label: themeLabel, value: themeValue, chevron: themeChevron)
         layoutValueRow(backgroundRow, glyph: backgroundGlyph, label: backgroundLabel, value: backgroundValue, chevron: backgroundChevron)
@@ -187,6 +250,15 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
         let fieldHeight = ceil(nameField.intrinsicContentSize.height)
         let x = iconSlot.frame.maxX + 8
         nameField.frame = NSRect(x: x, y: ((h - fieldHeight) / 2).rounded(), width: max(0, nameRow.bounds.width - x - leading), height: fieldHeight)
+    }
+
+    private func layoutRemoteHostRow() {
+        let h = remoteHostRow.bounds.height, glyphSide: CGFloat = 16
+        remoteHostGlyph.frame = NSRect(x: leading, y: ((h - glyphSide) / 2).rounded(), width: glyphSide, height: glyphSide)
+        remoteHostField.font = .systemFont(ofSize: TypeScale.body, weight: .medium)
+        let fieldHeight = ceil(remoteHostField.intrinsicContentSize.height)
+        let x = remoteHostGlyph.frame.maxX + 8
+        remoteHostField.frame = NSRect(x: x, y: ((h - fieldHeight) / 2).rounded(), width: max(0, remoteHostRow.bounds.width - x - leading), height: fieldHeight)
     }
 
     private func layoutValueRow(_ row: SpaceComposerRow, glyph: NSImageView, label: ChromeLabel, value: ChromeLabel, chevron: NSImageView) {
@@ -215,10 +287,14 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
             nameField.placeholderAttributedString = NSAttributedString(string: Strings.spaceComposerNamePlaceholder, attributes: [
                 .foregroundColor: Palette.textTertiary, .font: NSFont.systemFont(ofSize: TypeScale.body, weight: .medium),
             ])
+            remoteHostField.textColor = Palette.textPrimary
+            remoteHostField.placeholderAttributedString = NSAttributedString(string: Strings.spaceComposerRemoteHostPlaceholder, attributes: [
+                .foregroundColor: Palette.textTertiary, .font: NSFont.systemFont(ofSize: TypeScale.body, weight: .medium),
+            ])
             iconDash.strokeColor = (icon == nil ? Palette.textTertiary : .clear).cgColor
-            for label in [profileLabel, themeLabel, backgroundLabel] { label.textColor = Palette.textPrimary }
-            for value in [profileValue, themeValue, backgroundValue] { value.textColor = Palette.textSecondary }
-            for glyph in [profileGlyph, themeGlyph, backgroundGlyph, profileChevron, themeChevron, backgroundChevron, iconImage] {
+            for label in [computerLabel, profileLabel, themeLabel, backgroundLabel] { label.textColor = Palette.textPrimary }
+            for value in [computerValue, profileValue, themeValue, backgroundValue] { value.textColor = Palette.textSecondary }
+            for glyph in [computerGlyph, computerChevron, remoteHostGlyph, profileGlyph, themeGlyph, backgroundGlyph, profileChevron, themeChevron, backgroundChevron, iconImage] {
                 glyph.contentTintColor = Palette.textSecondary
             }
         }
@@ -241,17 +317,41 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
 
     // MARK: Input
 
+    private func openComputerMenu(from row: NSView) {
+        guard let menu = computerMenu?() else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: computerValue.frame.minX - 8, y: row.bounds.maxY + 4), in: row)
+    }
+
     private func openProfileMenu(from row: NSView) {
         guard let menu = browserProfileMenu?() else { return }
         menu.popUp(positioning: nil, at: NSPoint(x: profileValue.frame.minX - 8, y: row.bounds.maxY + 4), in: row)
     }
 
     private func create() {
-        guard !name.isEmpty else { return }
-        onCreate?(name, color)
+        let effectiveName = resolvedName
+        guard !effectiveName.isEmpty, !showsRemoteHostField || !remoteHostText.isEmpty else { return }
+        onCreate?(effectiveName, color)
     }
 
-    private func updateCreateEnabled() { createButton.isEnabled = !name.isEmpty }
+    /// The typed name, or a short label derived from the typed remote host when the name field is blank.
+    private var resolvedName: String {
+        if !name.isEmpty { return name }
+        guard showsRemoteHostField, !remoteHostText.isEmpty else { return "" }
+        return Self.shortHostName(remoteHostText)
+    }
+
+    private static func shortHostName(_ destination: String) -> String {
+        var host = destination
+        if host.lowercased().hasPrefix("ssh://") { host = String(host.dropFirst(6)) }
+        if let slash = host.firstIndex(of: "/") { host = String(host[..<slash]) }
+        if let at = host.lastIndex(of: "@") { host = String(host[host.index(after: at)...]) }
+        if let colon = host.lastIndex(of: ":"), !host.hasPrefix("[") { host = String(host[..<colon]) }
+        return host.split(separator: ".").first.map(String.init) ?? host
+    }
+
+    private func updateCreateEnabled() {
+        createButton.isEnabled = !resolvedName.isEmpty && (!showsRemoteHostField || !remoteHostText.isEmpty)
+    }
 
     public func controlTextDidChange(_ obj: Notification) { updateCreateEnabled() }
 
