@@ -12,6 +12,11 @@ use crate::resource::TerminalPublicId;
 use crate::workspace_registry::JournalContentBlob;
 use crate::{JournalCheckpoint, JournalContentRef, JournalReplayPolicy, Mux, SessionJournalRecord};
 
+mod boundary;
+pub(crate) use boundary::{
+    JOURNAL_BOUNDARY_VERSION, RestorePreviewRefused, built_state, capture_boundary,
+};
+
 pub(crate) const JOURNAL_REDUCER_VERSION: u32 = 1;
 const MAX_CHECKPOINT_TERMINALS: usize = 4096;
 const CHECKPOINT_REPLAY_RETRY_BUDGETS: [usize; 3] = [
@@ -329,6 +334,11 @@ pub(crate) struct RestoreReducer {
     unsupported: Vec<Value>,
     terminal_streams: HashMap<(String, String), TerminalReplayState>,
     last_sequence: u64,
+    /// The checkpoint row's own version: what the preview reports.
+    reducer_version: u32,
+    /// A boundary row's state was built at this sequence, so it already holds every record
+    /// through it (`boundary.rs`). `None`: the row stored its state.
+    built_through: Option<u64>,
 }
 
 struct TerminalReplayState {
@@ -345,13 +355,45 @@ struct TerminalReplayState {
 }
 
 impl RestoreReducer {
+    /// A reducer over the state a checkpoint row stored (version 1).
     pub(crate) fn new(checkpoint: &JournalCheckpoint) -> anyhow::Result<Self> {
         anyhow::ensure!(
-            checkpoint.reducer_version == JOURNAL_REDUCER_VERSION,
-            "unsupported checkpoint reducer version {}",
-            checkpoint.reducer_version
+            checkpoint.reducer_version != JOURNAL_BOUNDARY_VERSION,
+            "checkpoint {} is a boundary checkpoint: it stores no state",
+            checkpoint.checkpoint_id
         );
-        let mut state = checkpoint.state.clone();
+        if checkpoint.reducer_version != JOURNAL_REDUCER_VERSION {
+            return Err(boundary::unreadable_version(checkpoint));
+        }
+        Self::over(checkpoint, checkpoint.state.clone(), None)
+    }
+
+    /// A reducer for a boundary row (version 2), which stored no state: `built` is the
+    /// session's state at `built.source_sequence`, taken now ([`built_state`]). The records
+    /// from the row through that sequence are read for their terminal streams only; the state
+    /// holds their changes already.
+    pub(crate) fn from_built_state(
+        checkpoint: &JournalCheckpoint,
+        built: CapturedCheckpoint,
+    ) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            checkpoint.reducer_version == JOURNAL_BOUNDARY_VERSION,
+            "checkpoint {} is not a boundary checkpoint",
+            checkpoint.checkpoint_id
+        );
+        anyhow::ensure!(
+            built.source_sequence >= checkpoint.source_sequence,
+            "the session journal head is behind checkpoint {}",
+            checkpoint.checkpoint_id
+        );
+        Self::over(checkpoint, built.state, Some(built.source_sequence))
+    }
+
+    fn over(
+        checkpoint: &JournalCheckpoint,
+        mut state: Value,
+        built_through: Option<u64>,
+    ) -> anyhow::Result<Self> {
         let snapshot = state
             .get_mut("session_snapshot")
             .and_then(Value::as_object_mut)
@@ -388,6 +430,8 @@ impl RestoreReducer {
             unsupported: Vec::new(),
             terminal_streams: HashMap::new(),
             last_sequence: checkpoint.source_sequence,
+            reducer_version: checkpoint.reducer_version,
+            built_through,
         })
     }
 
@@ -422,6 +466,16 @@ impl RestoreReducer {
         self.last_sequence = record.sequence;
         if record.replay != JournalReplayPolicy::Required {
             self.ignored = self.ignored.saturating_add(1);
+            return Ok(());
+        }
+        if self.built_through.is_some_and(|built| record.sequence <= built) {
+            // The built state holds this record's change: only a terminal's stream is read.
+            match record.kind.as_str() {
+                "terminal.output" => self.apply_terminal_output(record)?,
+                "terminal.resized" => self.apply_terminal_resize(record)?,
+                _ => {}
+            }
+            self.applied = self.applied.saturating_add(1);
             return Ok(());
         }
         if self.apply_required_record(record)? {
@@ -490,7 +544,7 @@ impl RestoreReducer {
             "checkpoint_id":self.checkpoint_id,
             "checkpoint_source_sequence":self.checkpoint_source_sequence.to_string(),
             "head_sequence":head_sequence.to_string(),
-            "reducer_version":JOURNAL_REDUCER_VERSION,
+            "reducer_version":self.reducer_version,
             "fully_reducible":self.unsupported_count == 0,
             "applied_required_records":self.applied.to_string(),
             "ignored_non_required_records":self.ignored.to_string(),

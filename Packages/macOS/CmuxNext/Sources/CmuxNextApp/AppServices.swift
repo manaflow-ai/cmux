@@ -132,19 +132,17 @@ final class AppServices {
     private(set) lazy var workspaceHibernation = WorkspaceHibernation(host: self, keepAwake: WorkspaceKeepAwakeStore(defaults: .standard),
                                                                   deadline: DemandTimer(owner: "workspace-hibernation"), memoryPressure: memoryPressure, terminals: LocalTerminalFreeing(DaemonParkableTerminals(store: machines.local.store, connection: { [machines] in machines.local.connection })))
     private(set) lazy var cloud: CloudService = CloudService(machines: machines, isDebugBuild: ControlService.isDebugBuild, mainWork: mainWork, work: work, loginKeychain: loginKeychain, authCaptureFixture: environment.authCaptureFixture, configuration: environment.cloudConfiguration)  // first read in init (no IUO)
-    /// Server-backed cmux-next feature flags (`POST /v1/flags/evaluate`, PlanetScale + Cloudflare).
-    private(set) lazy var featureFlags: CmuxFeatureFlagsStore = CmuxFeatureFlagsStore(
-        apiBaseURL: { [weak self] in
-            guard let cfg = self?.cloud.configuration, cfg != .unavailable else { return nil }
-            return cfg.ownerAPIBaseURL()
-        },
-        accessToken: { [weak self] in
-            await self?.cloud.auth.restoredAccessToken()
-        },
-        telemetryAllowed: {
-            CrashReportingPolicy.telemetryOptIn(in: .standard)
-        }
-    )
+    /// Server-backed cmux-next feature flags (`POST /v1/flags/evaluate`), synced to Sentry.
+    private(set) lazy var featureFlags: CmuxFeatureFlagsStore = {
+        let reporter = crashReporting.reporter; let id = reporter.identity
+        let store = CmuxFeatureFlagsStore(
+            apiBaseURL: { [weak self] in guard let cfg = self?.cloud.configuration, cfg != .unavailable else { return nil }; return cfg.ownerAPIBaseURL() },
+            accessToken: { [weak self] in await self?.cloud.auth.restoredAccessToken() },
+            telemetryAllowed: { !reporter.policy.managedDisablesTelemetry && CrashReportingPolicy.telemetryOptIn(in: .standard) },
+            crashInstallID: id.installID, commit: id.commit)
+        let sync: @MainActor () -> Void = { [weak store] in guard let store else { return }; reporter.setFeatureFlags(CrashFeatureFlags(env: store.effectiveEnvironment, flags: store.effectiveBooleanFlags().map { CrashFeatureFlag(key: $0.key, boolValue: $0.boolValue, revision: $0.revision, reason: $0.reason) })) }
+        sync(); _ = store.observeUpdates(sync); return store
+    }()
     /// The feed: the daemon's feed client (`feed.*`) and the app's presence, GitHub setting and API calls.
     private(set) lazy var feed: FeedService = FeedService(
         auth: cloud.auth, local: daemon, approvalHolds: cloud.approvalHolds,
