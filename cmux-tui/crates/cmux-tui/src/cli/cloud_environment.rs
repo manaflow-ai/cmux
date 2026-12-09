@@ -145,6 +145,26 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     })
 }
 
+/// The Cloud API origin this cmux's app bundle uses, read from the bundle's own selection with no
+/// network and no app round trip: `cloud env get`'s backend (`CMUX_NEXT_CLOUD_BACKEND`, else
+/// `CMUX_NEXT_CLOUD_ENV`, then a dev build's tag file, the picker's choice, the bundle's default).
+/// `cmux move --to cloud|here` (agent_move_v2.rs) needs only this, where it minted a token to
+/// read the token answer's `api_origin` and a slow mint refused the move.
+pub(super) fn bundle_api_origin() -> Result<String, String> {
+    let exe = std::env::current_exe().ok();
+    let identity =
+        crate::app_identity::AppIdentity::detect(|key| std::env::var(key).ok(), exe.as_deref())
+            .ok_or("this cmux is not the one bundled with a NEXT app")?;
+    let build = identity.build();
+    let bundle = build.bundle_id().ok_or("This app has no bundle identifier.")?;
+    let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("HOME is unavailable.")?;
+    let seed = std::env::var("CMUX_NEXT_CLOUD_BACKEND")
+        .ok()
+        .or_else(|| std::env::var("CMUX_NEXT_CLOUD_ENV").ok());
+    let selection = Resolver::new(bundle, &home)?.resolve(seed.as_deref())?;
+    Ok(selection.configuration.api_origin)
+}
+
 fn run(command: Command, global: &GlobalArgs, cache_first: bool) -> Result<Value, String> {
     let exe = std::env::current_exe().ok();
     let identity =
