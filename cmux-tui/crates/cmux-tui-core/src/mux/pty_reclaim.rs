@@ -505,6 +505,8 @@ impl Mux {
         let rows: Vec<(TerminalPublicId, String, Vec<SurfaceId>, Arc<Surface>, bool)> = {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let mut by_terminal: HashMap<TerminalPublicId, Vec<SurfaceId>> = HashMap::new();
+            #[cfg(test)]
+            crate::walk_counters::park_scan_visited(state.resource_indexes.content_ids.len());
             for (surface, content) in &state.resource_indexes.content_ids {
                 if let ContentPublicId::Terminal(id) = content {
                     by_terminal.entry(id.clone()).or_default().push(*surface);

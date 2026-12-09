@@ -44,7 +44,12 @@ jobs:
         run: |
           set -euo pipefail
           target_sha="$DEFAULT_SHA"
-          if [ -n "$REQUESTED_REF" ]; then
+          # The run's own ref (release.yml passes github.ref) is this run's revision:
+          # no API call, and the exact commit rather than the branch's newer tip. A
+          # rate-limited token's 403 here failed the release dry run (run 48169577968).
+          # Callers that pass the bare branch name (frame pacing passes 'feat-cmux-next')
+          # name the same revision when the run is on that branch (run 48162013727 403'd).
+          if [ -n "$REQUESTED_REF" ] && [ "$REQUESTED_REF" != "$GITHUB_REF" ] && [ "refs/heads/$REQUESTED_REF" != "$GITHUB_REF" ]; then
             target_sha="$(python3 - "$GITHUB_REPOSITORY" "$REQUESTED_REF" <<'PY'
           import json
           import os
@@ -93,7 +98,7 @@ jobs:
         run: |
           set -euo pipefail
           trusted=true
-          if [ -n "$REQUESTED_REF" ]; then
+          if [ -n "$REQUESTED_REF" ] && [ "$REQUESTED_REF" != "$GITHUB_REF" ] && [ "refs/heads/$REQUESTED_REF" != "$GITHUB_REF" ]; then
             trusted="$(python3 - "$GITHUB_REPOSITORY" "$SHA" <<'PY'
           import json
           import os

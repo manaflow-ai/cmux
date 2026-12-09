@@ -433,14 +433,35 @@ async fn a_chief_turn_gets_cmux_and_folded_acpmux_tools() {
     let d = Daemon::start_env(
         "tools",
         &[("CMUX_AGENT_TOOLS_BIN_DIR", "tools")],
-        &[("ACPMUX_SECRET_TOOLS", "1"), ("ACPMUX_OFFER_TOOLS", "1")],
+        // Every server a subagent can get, each switched on: secrets, session offers, the forum
+        // (since #59718 only in a team or forum chat) and hosted MCP (on by default since #71548).
+        &[
+            ("ACPMUX_SECRET_TOOLS", "1"),
+            ("ACPMUX_OFFER_TOOLS", "1"),
+            ("ACPMUX_FORUM_TOOLS", "1"),
+            ("CMUX_HOSTED_MCP", "1"),
+        ],
     );
     let tools = d.dir.join("tools");
     std::fs::create_dir_all(&tools).unwrap();
+    // The Chief's own codex (`<Chief home>/optchat/codex/bin/codex`), which its codex turn preset
+    // names as CODEX_PATH. It answers `codex mcp get cmux --json` as Codex does for a CODEX_HOME
+    // with no `cmux` server. Without it the turn's answer came from whatever codex the host had
+    // in /opt/homebrew/bin or /usr/local/bin, so the codex row passed only on such a Mac.
+    let chief_codex = d.dir.join("mux/optchat/codex/bin");
+    std::fs::create_dir_all(&chief_codex).unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
         let path = tools.join("cmux");
         std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = chief_codex.join("codex");
+        std::fs::write(
+            &path,
+            "#!/bin/sh\ncase \"$*\" in *\"mcp get cmux\"*) \
+             echo \"Error: No MCP server named 'cmux' found.\" >&2; exit 1;; esac\nexit 0\n",
+        )
+        .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let id = home_id(&d.dir.join("mux"));
@@ -478,6 +499,7 @@ async fn a_chief_turn_gets_cmux_and_folded_acpmux_tools() {
                 "+cmux-subsessions",
                 "+cmux-forum",
                 "+acpmux",
+                "+cmux-hosted",
             ],
         ),
         (
@@ -490,6 +512,7 @@ async fn a_chief_turn_gets_cmux_and_folded_acpmux_tools() {
                 "+cmux-subsessions",
                 "+cmux-forum",
                 "+acpmux",
+                "+cmux-hosted",
             ],
         ),
     ] {

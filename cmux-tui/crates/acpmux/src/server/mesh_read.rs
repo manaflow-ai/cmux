@@ -56,6 +56,11 @@ const READ_METHODS: &[&str] = &[
     method::MUX_HISTORY,
     method::MUX_LAST,
     method::MUX_SESSION_SEARCH,
+    // The chat's open permission asks, which the app's pane reads beside its page. Without it a
+    // chat only the hub reaches drew "Still trying to read this chat's permission requests"
+    // under its question forever (Leo, 2026-12-08, a Codex lane on another machine: "it's very hard to read
+    // the remote subagents' stuf bc it loads really slow or maybe not at all").
+    method::MUX_PERMISSION_GROUPS,
 ];
 
 /// The other reads of one session a client may ask of `HOST/KEY` (`pairing/read_only.rs`): no
@@ -123,6 +128,7 @@ fn crossing(m: &str) -> &'static [&'static str] {
         method::MUX_SESSION_HOLD => &["held"],
         method::MUX_TAG => &["set", "remove", "ttlSeconds"],
         method::MUX_LAST => &["count"],
+        method::MUX_PERMISSION_GROUPS => &["groupId"],
         method::MUX_WAIT => hub_wait::CROSSING,
         _ => &[],
     }

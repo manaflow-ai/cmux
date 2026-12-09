@@ -219,29 +219,36 @@ export type SettingsLinkId = { id: string; section: string; target: string | nul
 /** Every registered id (see the header), each with the category and element it must land on. */
 export function settingsLinkIds(): SettingsLinkId[] {
   const out: SettingsLinkId[] = [];
+  const seen = new Set<string>();
+  const push = (entry: SettingsLinkId) => {
+    if (seen.has(entry.id)) return;
+    seen.add(entry.id);
+    out.push(entry);
+  };
   for (const category of categories) {
-    out.push({ id: category.id, section: category.id, target: null });
+    push({ id: category.id, section: category.id, target: null });
     for (const card of [...category.lead, ...category.trail]) {
-      out.push({ id: `${category.id}/${card}`, section: category.id, target: cardTarget(card) });
-      if (cardHome(card) === category.id && !categoryNamed(card)) {
-        out.push({ id: card, section: category.id, target: cardTarget(card) });
+      const home = cardHome(card) ?? category.id;
+      push({ id: `${category.id}/${card}`, section: home, target: cardTarget(card) });
+      if (!categoryNamed(card)) {
+        push({ id: card, section: home, target: cardTarget(card) });
       }
     }
   }
   for (const [alias, id] of [...schemaAliases, ...Object.entries(SECTION_ALIASES)]) {
-    if (!isCategory(alias)) out.push({ id: alias, section: id, target: null });
+    if (!isCategory(alias)) push({ id: alias, section: id, target: null });
   }
   for (const [key, home] of homes) {
-    out.push({ id: key, section: home.category, target: rowTarget(key) });
-    out.push({ id: `${home.category}/${key}`, section: home.category, target: rowTarget(key) });
+    push({ id: key, section: home.category, target: rowTarget(key) });
+    push({ id: `${home.category}/${key}`, section: home.category, target: rowTarget(key) });
   }
   for (const [name, connection] of Object.entries({
     ...SETTINGS_CONNECTIONS,
     ...Object.fromEntries(Object.entries(CONNECTION_ALIASES).map(([a, n]) => [a, SETTINGS_CONNECTIONS[n]!])),
   })) {
-    out.push({ id: `connections/${name}`, section: connection.section, target: connection.target });
-    out.push({ id: name, section: connection.section, target: connection.target });
-    out.push({ id: `${connection.section}/${name}`, section: connection.section, target: connection.target });
+    push({ id: `connections/${name}`, section: connection.section, target: connection.target });
+    push({ id: name, section: connection.section, target: connection.target });
+    push({ id: `${connection.section}/${name}`, section: connection.section, target: connection.target });
   }
   return out;
 }
