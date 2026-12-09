@@ -360,6 +360,7 @@ fn moving_request(
                     before: got.before,
                     into: got.into,
                     after: got.after,
+                    clamped: got.clamped,
                     refusal: got.refusal.clone(),
                 };
                 (key.clone(), entry)
@@ -457,6 +458,7 @@ fn kept_geometry(slots: &[Slot], table: &BTreeMap<String, Acceptance>) -> kept::
                 before: got.before,
                 into: got.into,
                 after: got.after,
+                clamped: got.clamped,
                 refusal: got.refusal.clone(),
             };
             (key.clone(), entry)
@@ -568,25 +570,6 @@ fn dropped(fixture: &Fixture, dragged: &[ItemId], target: Option<&Target>) -> Re
 /// Whether an item is pinned: at the band's top level, or pinned inside its group.
 fn is_pinned(item: &Item) -> bool {
     (item.section == PINNED_SECTION_ID && item.parent.is_none()) || item.pinned_in_group()
-}
-
-/// Whether each dragged row kept its pin: a drag never pins or unpins.
-fn pins_kept(fixture: &Fixture, cell: &Cell, doc: &Doc) -> Result<(), String> {
-    for name in &cell.drag {
-        let was = fixture.container(name);
-        let was_pinned = was == "band"
-            || fixture.groups.get(&was).is_some_and(|group| group.pinned.iter().any(|n| n == name));
-        let Some(item) = doc.item(&fixture.item(name)) else {
-            return Err(format!("{name} is gone"));
-        };
-        if was_pinned && !is_pinned(item) {
-            return Err(format!("{name} was pinned and the drag unpinned it"));
-        }
-        if !was_pinned && is_pinned(item) {
-            return Err(format!("{name} was not pinned and the drag pinned it"));
-        }
-    }
-    Ok(())
 }
 
 /// Whether the place the gap named is where the rows came to rest. A target whose anchor the
@@ -705,11 +688,6 @@ fn run_row_cell(fixture: &Fixture, cell: &Cell, pitch: f64) -> Result<Snapshot, 
     let after = dropped(fixture, &dragged, target.as_ref()).map_err(|why| ("refused-late", why))?;
     let got = snapshot(&after, fixture);
     let exact = !matches!(cell.code.as_str(), "n" | "x");
-    // The rows are where the table wants them and only the pin differs: the place is right, the pin
-    // is not.
-    let placed =
-        exact && got.band == wanted.band && got.list == wanted.list && got.groups == wanted.groups;
-    pins_kept(fixture, cell, &after).map_err(|why| (if placed { "pin" } else { "kind" }, why))?;
     // A place that does not take the row: where the drop goes instead waits for the nearest-place
     // rule.
     if !exact {
@@ -833,7 +811,6 @@ fn run_group_cell(fixture: &Fixture, cell: &Cell) -> Result<Snapshot, Red> {
         ..Target::default()
     };
     let after = dropped(fixture, &dragged, Some(&target)).map_err(|why| ("refused-late", why))?;
-    pins_kept(fixture, cell, &after).map_err(|why| ("kind", why))?;
     let got = snapshot(&after, fixture);
     if got != wanted {
         return Err((

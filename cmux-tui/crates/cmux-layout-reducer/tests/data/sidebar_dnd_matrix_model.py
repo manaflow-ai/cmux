@@ -8,12 +8,10 @@ writes the cells `tests/sidebar_dnd_matrix.rs` reads and, with `--grid`, the sam
 
     python3 sidebar_dnd_matrix_model.py --json sidebar_dnd_matrix.json [--grid OUT.md]
 
-The rules, in short. A row is a band row (the top level of the pinned band), a pinned member (pinned inside a
-group) or an unpinned row (everything else, a plain member of a pinned group too). A drag keeps a row's pin.
-Pinned rows rest at the band's top level and among the pinned members at the top of any group; unpinned rows at
-the list's top level and in any group under its pinned members. Pinned and unpinned rows in one drag are refused
-everywhere. A group rests at the top level of its own tier, never inside a group. A place that does not take the
-row sends it to the place on the same line that does, else to the nearest one within two rows, else refuses it.
+The rules, in short (Position = State). A workspace or group dragged into `band` (`sec_pinned`) pins there;
+dragged into `list` (`sec_m_*`) unpins there. Inside any group, pinned workspaces (`band` or pinned members) keep
+their pin in the group's pinned top prefix and unpinned workspaces rest below the pinned prefix; a mixed drag
+partitions cleanly at the boundary. A group rests at the top level of either `band` or `list`, never nested by a gap.
 """
 import argparse, copy, json
 
@@ -222,25 +220,30 @@ def run(d, group, dragged_pinned=()):
     return len([m for m in body["members"] if m in body["pinned"]])
 
 def legal(doc, d, dragged, spot):
-    """Whether every dragged row may rest at (container, index): a drag keeps a row's pin.
+    """Whether every dragged row may rest at (container, index) under Position = State.
 
-    Pinned rows rest among pinned rows: the band's top level, and any group's pinned members. Unpinned rows rest
-    among unpinned rows: the list's top level, and any group under its pinned members. A group rests at the top
-    level of its own tier and never inside a group."""
+    Top-level `band` (Pinned) and `list` (machine list) accept any workspace or group drag.
+    Inside a group, pinned workspaces rest in the pinned top prefix (`<= run`), unpinned workspaces
+    rest below it (`>= run`), and a mixed drag rests at the boundary (`== run`). A group never nests
+    by a gap."""
     container, index = spot
     tiers = {tier(doc, k) for k in dragged}
-    if container not in ("band", "list") and doc["groups"][container]["folded"] and tiers <= {"pin", "free"} and len(tiers) == 1:
-        # A folded group shows no place inside: its header takes the drop and the row goes to the end of its own run.
-        return index == (run(d, container) if tiers == {"pin"} else len(entries(d, container)))
-    if tiers == {"pgroup"}:
-        return container == "band"
-    if tiers == {"group"}:
-        return container == "list"
+    if tiers & {"pgroup", "group"}:
+        return container in ("band", "list")
+    if container in ("band", "list"):
+        return True
+    r = run(d, container)
+    if doc["groups"][container]["folded"]:
+        if tiers == {"pin"} or tiers == {"pin", "free"}:
+            return index == r
+        return index == len(entries(d, container))
     if tiers == {"pin"}:
-        return container == "band" or (container != "list" and index <= run(d, container))
+        return index <= r
     if tiers == {"free"}:
-        return container == "list" or (container != "band" and index >= run(d, container))
-    return False                    # pinned rows and unpinned rows in one drag
+        return index >= r
+    if tiers == {"pin", "free"}:
+        return index == r
+    return False
 
 def gap_of(d_rows_doc, spot):
     """The drawn gap of (container, index) in a document."""
@@ -271,16 +274,30 @@ def spots(d):
     return out
 
 def place_rows(doc, dragged, spot):
-    """The document after the dragged rows rest at `spot` (a legal place of the document without them)."""
+    """The document after the dragged rows rest at `spot` (a legal place under Position = State)."""
     d = without(doc, dragged)
     container, index = spot
     moved = order_drawn(doc, dragged)
-    pinned = bool(moved) and tier(doc, moved[0]) == "pin"
     for g, body in d["groups"].items():
         body["pinned"] = [m for m in body["pinned"] if m in body["members"]]
-    entries(d, container)[index:index] = moved
-    if pinned and container not in ("band", "list"):
-        d["groups"][container]["pinned"] += moved      # it is a pinned member there
+    if container in ("band", "list"):
+        entries(d, container)[index:index] = moved
+        return d
+    pinned_moved = [m for m in moved if tier(doc, m) == "pin"]
+    unpinned_moved = [m for m in moved if tier(doc, m) != "pin"]
+    if pinned_moved and unpinned_moved:
+        r = run(d, container)
+        at_pin = min(index, r)
+        entries(d, container)[at_pin:at_pin] = pinned_moved
+        d["groups"][container]["pinned"] += pinned_moved
+        r_after = run(d, container)
+        at_free = max(index + len(pinned_moved), r_after)
+        entries(d, container)[at_free:at_free] = unpinned_moved
+    elif pinned_moved:
+        entries(d, container)[index:index] = pinned_moved
+        d["groups"][container]["pinned"] += pinned_moved
+    else:
+        entries(d, container)[index:index] = unpinned_moved
     return d
 
 def order_drawn(doc, dragged):
@@ -311,9 +328,6 @@ def cell(doc, dragged, row, part):
         if is_group(doc, k):
             own |= set(doc["groups"][k]["members"])
     result = {"aimed": {"container": place[0], "anchor": list(place[1])}}
-    tiers = {tier(doc, k) for k in dragged}
-    if len(tiers) > 1:
-        return dict(result, verdict="refused", code="xx", why="pinned rows and unpinned rows do not move in one drag", after=snapshot(doc))
     if row in own:
         return dict(result, verdict="stays", code="=", after=snapshot(doc))
     spot = resolve(d, place)
@@ -361,14 +375,16 @@ def redirect(doc, d, dragged, place, spot, row, part):
     has_group = bool(tiers & {"group", "pgroup"})
     at = pointer_at(doc, row, part)
     inside = container not in ("band", "list")
-    # c: aimed into a group (its header), or an unpinned row aimed among a group's pinned members: it rests in
-    # that group, on its own side of the pinned members (for a raw move this is the reducer's `pinned_side`).
-    if inside and not has_group and (row == container or tiers == {"free"}):
+    # c: aimed into a group (its header or out-of-side slot): clamp to the boundary of the group's pinned run
+    # (for a raw move this is the reducer's `pinned_side`).
+    if inside and not has_group:
         side = (container, run(d, container))
         if legal(doc, d, dragged, side):
             if tiers == {"free"}:
                 return side, "c", "an unpinned row rests under the group's pinned members"
-            return side, "c", "a pinned row dropped onto a group joins its pinned members"
+            if tiers == {"pin", "free"}:
+                return side, "c", "a mixed drag partitions across the group's pinned boundary"
+            return side, "c", "a pinned row dropped into a group joins its pinned members"
     # g: a group over a group: before or after the whole group, by the half of its block.
     if inside and has_group and container in entries(d, top_of(d, container)):
         top = top_of(d, container)

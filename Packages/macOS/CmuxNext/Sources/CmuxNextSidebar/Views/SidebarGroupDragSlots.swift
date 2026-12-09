@@ -40,6 +40,9 @@ import CoreGraphics
     private var blocks: [Block] = []
     /// Per slot asked about: the drop there, nil where none is accepted.
     private var drops: [Int: SidebarGroupDrag.Drop?] = [:]
+    /// Per Pinned ↔ Unpinned seam slot: `(seamY, pinnedSideDrop, unpinnedSideDrop)` so crossing the hairline
+    /// divider between Pinned and the unpinned list smoothly selects either end-of-Pinned or index-0-of-Unpinned.
+    private var seamDrops: [Int: (seamY: CGFloat, pinned: SidebarGroupDrag.Drop?, unpinned: SidebarGroupDrag.Drop?)] = [:]
     /// Per slot the card stood in: the card's top there.
     private var tops: [Int: CGFloat] = [:]
     /// Per slot under the card's centre: the slot the card takes (the nearest one that takes the drop).
@@ -89,6 +92,17 @@ import CoreGraphics
     /// The drop the card makes in `slot`, nil where none is accepted (and for a slot never taken).
     func drop(at slot: Int) -> SidebarGroupDrag.Drop? {
         drops[slot] ?? nil
+    }
+
+    /// The drop the card makes in `slot` when its centre is at `cardCentre`. On the Pinned ↔ Unpinned seam slot,
+    /// a card whose top is above the hairline divider lands at the end of Pinned; at or below it lands at index 0
+    /// of the unpinned list.
+    func drop(at slot: Int, cardCentre: CGFloat) -> SidebarGroupDrag.Drop? {
+        if let seam = seamDrops[slot] {
+            let top = cardCentre - card / 2
+            return top < seam.seamY ? (seam.pinned ?? seam.unpinned) : (seam.unpinned ?? seam.pinned)
+        }
+        return drops[slot] ?? nil
     }
 
     /// The list as drawn with the card in `slot` (`SidebarGroupDragPlan.layout`).
@@ -173,12 +187,28 @@ import CoreGraphics
         slotName(at) == origin || drop(inRun: at) != nil
     }
 
-    /// The drop in the run's slot `at`: after the block above it, else before the block below it. The run holds both
-    /// blocks (`grow`), or the list has none there.
+    private static func isPinnedSection(_ section: SectionID) -> Bool {
+        switch section {
+        case .pinned, .custom(SidebarDocStore.pinnedSection): true
+        case .machine, .custom: false
+        }
+    }
+
+    /// The drop in the run's slot `at`: after the block above it, else before the block below it. On the seam
+    /// between a Pinned block and an Unpinned block, records both sides (`seamDrops`) so `drop(at:cardCentre:)`
+    /// reaches both end-of-Pinned and index-0-of-Unpinned across the divider.
     private func drop(inRun at: Int) -> SidebarGroupDrag.Drop? {
         let name = slotName(at)
         if let known = drops[name] { return known }
-        let made = (at > 0 ? beside(blocks[at - 1], true) : nil) ?? (at < blocks.count ? beside(blocks[at], false) : nil)
+        let above = at > 0 ? beside(blocks[at - 1], true) : nil
+        let below = at < blocks.count ? beside(blocks[at], false) : nil
+        if at > 0, at < blocks.count,
+           Self.isPinnedSection(blocks[at - 1].head.section),
+           !Self.isPinnedSection(blocks[at].head.section) {
+            let seamY = (blocks[at - 1].range.upperBound + blocks[at].range.lowerBound) / 2
+            seamDrops[name] = (seamY, above, below)
+        }
+        let made = above ?? below
         drops[name] = .some(made)
         return made
     }

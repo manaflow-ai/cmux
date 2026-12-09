@@ -210,23 +210,27 @@ public nonisolated struct SidebarDocAcceptance: Hashable, Sendable, Decodable {
     public var before: Bool
     public var into: Bool
     public var after: Bool
+    /// True when side acceptance was narrowed by a container's pinned prefix or archived suffix boundary.
+    public var clamped: Bool
     /// Why nothing is accepted (`cross_machine`, `provider_owned`...).
     public var refusal: String?
 
-    public init(before: Bool, into: Bool, after: Bool, refusal: String? = nil) {
+    public init(before: Bool, into: Bool, after: Bool, clamped: Bool = false, refusal: String? = nil) {
         self.before = before
         self.into = into
         self.after = after
+        self.clamped = clamped
         self.refusal = refusal
     }
 
-    enum CodingKeys: String, CodingKey { case before, into, after, refusal }
+    enum CodingKeys: String, CodingKey { case before, into, after, clamped, refusal }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         before = try c.decodeIfPresent(Bool.self, forKey: .before) ?? false
         into = try c.decodeIfPresent(Bool.self, forKey: .into) ?? false
         after = try c.decodeIfPresent(Bool.self, forKey: .after) ?? false
+        clamped = try c.decodeIfPresent(Bool.self, forKey: .clamped) ?? false
         refusal = try c.decodeIfPresent(String.self, forKey: .refusal)
     }
 

@@ -100,8 +100,16 @@ import AppKit
             }
         }
         let pinnedItems = list.blocks?.items(of: SidebarDocStore.pinnedSection) ?? []
+        let pinnedNodes = list.listSections.first(where: { $0.id == .custom(SidebarDocStore.pinnedSection) })?.nodes ?? []
+        let pinnedNodesAllHidden = pinnedNodes.allSatisfy { node in
+            switch node {
+            case let .workspace(ws): drag.hiddenKeys.contains(.workspace(ws.id))
+            case let .group(group): drag.hiddenKeys.contains(.group(group.id))
+            case let .item(item): drag.hiddenKeys.contains(.item(item.id))
+            }
+        }
         if !zones.contains(where: { $0.id == SidebarDocStore.pinnedSection }), !drag.keepsPinned, takes(drag, SidebarDocStore.pinnedSection),
-           pinnedItems.allSatisfy({ drag.docItems?.contains($0.id.rawValue) == true }),
+           pinnedItems.allSatisfy({ drag.docItems?.contains($0.id.rawValue) == true }), pinnedNodesAllHidden,
            !list.displayed.rows.contains(where: { isPinnedZone($0.key) }) {
             drag.openZone = SidebarDocStore.pinnedSection
             let open = SidebarLayout.make(sections: list.listSections, metrics: list.metrics, options: list.options(includeGap: false))
@@ -127,7 +135,7 @@ import AppKit
 
     /// The document takes the drag into section `id` (a section the table lacks takes it, as its slot does). A
     /// section that refuses the drag opens no zone that would take nothing. Pinned opens only when the table says it
-    /// takes the drag: a drag never pins (`drag_begin`'s pin tier), so no "Drop here to pin" row opens for it.
+    /// takes the drag (`into == true` under Position = State, false for locked-top items).
     private static func takes(_ drag: SidebarListDrag, _ id: String) -> Bool {
         if id == SidebarDocStore.pinnedSection, drag.docItems != nil { return drag.docAcceptance[id]?.into == true }
         return drag.docItems == nil || drag.docAcceptance.isEmpty || (drag.docAcceptance[id]?.into ?? true)

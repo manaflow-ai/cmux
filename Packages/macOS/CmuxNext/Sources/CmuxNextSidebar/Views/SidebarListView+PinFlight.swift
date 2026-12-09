@@ -35,6 +35,12 @@ extension SidebarListViewComponents {
     /// row is now and makes it the list's landing. The source row, under the card, goes at once (`isUnderCard`); an
     /// unpinned tile stays hidden under it (`heldViews`).
     private func startPinFlight(animated: Bool) {
+        switch SidebarPinnedState.workspaceRenderMode(for: SidebarLayoutDocument.pinnedSectionID, usesDocument: model.docDrag != nil) {
+        case .unifiedListRows:
+            return
+        case .blockItems:
+            break
+        }
         guard animated, drag == nil, settling == nil, landing == nil, model.docDrag != nil, let blocks,
               let window, Motion.sidebar.animatesMovement(in: window), Motion.canAnimate(in: self) else { return }
         let pinned = SidebarDocStore.pinnedSection
@@ -115,6 +121,13 @@ extension SidebarListViewComponents {
     /// disagreement is not waited for again. A drop's reload (`adopt`) never waits.
     private func holdsHalfPin(animated: Bool, adopt: Bool) -> Bool {
         let hold = pinFlights
+        switch SidebarPinnedState.workspaceRenderMode(for: SidebarLayoutDocument.pinnedSectionID, usesDocument: model.docDrag != nil) {
+        case .unifiedListRows:
+            hold.until = nil
+            return false
+        case .blockItems:
+            break
+        }
         guard animated, !adopt, drag == nil, settling == nil, landing == nil, let isPinned = model.workspacePin?.isPinned,
               model.docDrag != nil, let blocks else {
             hold.until = nil
@@ -149,7 +162,7 @@ extension SidebarListViewComponents {
         var shown = inPinned.union(drawn)
         for key in rowViews.keys { if case let .workspace(id) = key { shown.insert(id) } }
         return shown.filter { id in
-            // A member pinned inside its group stays listed: it is no half of a pin to the band.
+            // A member pinned inside its group stays listed (its row moved in place, not to Pinned).
             guard let pins = isPinned(id), model.workspace(id)?.isPinnedInGroup != true else { return false }
             let (listed, pinned) = (model.workspace(id) != nil, inPinned.contains(id))
             return pins ? listed || !pinned : pinned ? listed : !listed && drawn.contains(id)

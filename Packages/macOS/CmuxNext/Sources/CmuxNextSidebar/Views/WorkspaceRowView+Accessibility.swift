@@ -99,14 +99,15 @@ extension WorkspaceRowView {
 
     func accessibilityText(_ ws: SidebarWorkspace, content: WorkspaceRowContent, title: String? = nil) -> String {
         Self.accessibilityText(ws, content: content, tabCount: count, presence: driveIndicator.drivers + (presenceDots.isHidden ? [] : presenceDots.presence),
-                               title: title)
+                               title: title, pinPresentation: pinPresentation)
     }
 
     /// The row's label: what it draws, in reading order. `tabCount` and `presence` are what the
     /// row's tab count and presence dots show (nil and empty when hidden). `title` is the name the
     /// row reads (`SidebarWorkspace.spokenRowTitle`), nil for the workspace's.
     static func accessibilityText(_ ws: SidebarWorkspace, content: WorkspaceRowContent, tabCount count: Int?,
-                                  presence: [SidebarPresence], title: String? = nil) -> String {
+                                  presence: [SidebarPresence], title: String? = nil,
+                                  pinPresentation: WorkspacePinPresentation? = nil) -> String {
         var parts = [content.displayedTitle(title ?? ws.title)]
         let detail = content.now.map(Strings.rowNow) ?? content.detail
         if let detail { parts.append(detail) }
@@ -127,7 +128,7 @@ extension WorkspaceRowView {
         default: break
         }
         if let text = Strings.activity(content.activity) { parts.append(text) }
-        if ws.isPinnedInGroup { parts.append(Strings.pinned) }
+        if pinPresentation?.isPinnedForAccessibility ?? ws.isPinnedInGroup { parts.append(Strings.pinned) }
         if ws.muted { parts.append(Strings.notificationsMuted) }
         // The computer: a one-list row on another computer says it with its status when it cannot connect
         // (`SidebarLayout.machineLabel`, "gpu-box · Failed to start"), whether or not the row draws a mark

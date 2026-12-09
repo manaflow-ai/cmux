@@ -83,6 +83,12 @@ final class SidebarListDrag {
     var docTarget: SidebarDocTarget? {
         didSet { if docTarget != oldValue { docTargetChangedUp = movingUp } }
     }
+    /// The last resolved drop of a held group drag (disambiguates Pinned vs Unpinned on the divider seam slot).
+    var groupDrop: SidebarGroupDrag.Drop?
+    /// Initial pin presentations of lifted workspace row(s) at drag begin (used for live drag-card pin preview and cancel revert).
+    var initialRowPins: [WorkspaceID: WorkspacePinPresentation] = [:]
+    /// Initial pinned state of a lifted group header at drag begin (used for live drag-card pin preview and cancel revert).
+    var initialGroupPinned = false
     /// Whether the drag was moving up when `docTarget` last changed: a move the other way turns back (`SidebarDragGeometry.edgeY`).
     private(set) var docTargetChangedUp: Bool?
     /// The drag looked for its own place once (`SidebarListView.holdOrigin`), found or not.

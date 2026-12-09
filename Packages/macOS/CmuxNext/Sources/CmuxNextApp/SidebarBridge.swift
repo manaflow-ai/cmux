@@ -231,7 +231,8 @@ final class SidebarBridge {
                                                           creationRow: nil,
                                                           layout: SidebarRows.visibleLayout(layout.document), room: state.profileID.rawValue,
                                                           refs: WorkspaceLayoutRefs(machines: machines), home: services.home.dockedHomeID(in: state),
-                                                          channels: services.home.dockShowsChannels) }) { [weak self] selected in
+                                                          channels: services.home.dockShowsChannels,
+                                                          usesDocument: services.sidebarDoc.isActive) }) { [weak self] selected in
             self?.selectionHold.offer(selected) // a new workspace's waits for its row (cx-8g3sn)
         }
     }
@@ -318,7 +319,7 @@ final class SidebarBridge {
         let (rawSections, launching, failed) = liveSections(
             machines, doc: services.sidebarDoc, registry: services.windows.registry, window: window,
             hidesHome: hidesHome, rowNewTabPages: services.agentTabs, mutedCells: muted,
-            top: .make(layout, machines: machines, room: window.profileID.rawValue), pageFace: pageFace ?? services.sidebarPageFace,
+            top: .make(layout, machines: machines, room: window.profileID.rawValue, usesDocument: services.sidebarDoc.isActive), pageFace: pageFace ?? services.sidebarPageFace,
             tabTitle: tabTitle(services), rows: rows, listing: feed?.listingSource, groupConfig: services.settings?.snapshot.workspaceGroups ?? WorkspaceGroupConfig(),
             workspaceFilter: { workspace in
                 if let onboardingVisible, !onboardingVisible.contains(workspace.id) { return false }

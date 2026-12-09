@@ -142,14 +142,37 @@ extension SidebarListViewComponents {
         // A drag's start moves no row: a section the drag empties keeps a drop zone in the dragged rows' place, and an
         // empty one opens its zone only as the drag reaches it (`SidebarEmptyZones`).
         if let blocks, let moving = shownDrag?.docItems.map(Set.init) {
-            // A section's items are every block's that draws them (`SidebarListBlocks.items(of:)`).
+            // A section's items are every block's that draws them (`SidebarListBlocks.items(of:)`), plus any
+            // unified list nodes in `sec_pinned` (`SidebarDocListing`).
+            let hiddenKeys = shownDrag?.hiddenKeys ?? []
             o.emptyDocSections = Set(blocks.sectionIDs.filter { id in
                 let items = blocks.items(of: id)
-                return !items.isEmpty && items.allSatisfy { moving.contains($0.id.rawValue) }
+                let nodes = listSections.first(where: { $0.id == .custom(id) })?.nodes ?? []
+                let hasAny = !items.isEmpty || !nodes.isEmpty
+                guard hasAny else { return false }
+                let blocksHidden = items.allSatisfy { moving.contains($0.id.rawValue) }
+                let nodesHidden = nodes.allSatisfy { node in
+                    switch node {
+                    case let .workspace(ws): hiddenKeys.contains(.workspace(ws.id))
+                    case let .group(group): hiddenKeys.contains(.group(group.id))
+                    case let .item(item): hiddenKeys.contains(.item(item.id))
+                    }
+                }
+                return blocksHidden && nodesHidden
             })
             // Only an empty section (or one the drag empties) opens a zone: one that keeps items takes the drop among them.
-            if let open = shownDrag?.openZone, blocks.sections[open] == nil || blocks.items(of: open).allSatisfy({ moving.contains($0.id.rawValue) }) {
-                o.emptyDocSections.insert(open)
+            if let open = shownDrag?.openZone {
+                let openNodes = listSections.first(where: { $0.id == .custom(open) })?.nodes ?? []
+                let openNodesEmpty = openNodes.allSatisfy { node in
+                    switch node {
+                    case let .workspace(ws): hiddenKeys.contains(.workspace(ws.id))
+                    case let .group(group): hiddenKeys.contains(.group(group.id))
+                    case let .item(item): hiddenKeys.contains(.item(item.id))
+                    }
+                }
+                if (blocks.sections[open] == nil || blocks.items(of: open).allSatisfy({ moving.contains($0.id.rawValue) })) && openNodesEmpty {
+                    o.emptyDocSections.insert(open)
+                }
             }
         }
         guard let drag = shownDrag else { return o }
@@ -419,6 +442,7 @@ extension SidebarListViewComponents {
         let gapFrame = layout.gapHeight > 0 ? layout.gapY.map { NSRect(x: inset, y: $0, width: indentWidth, height: layout.gapHeight) } : nil
         decorations.frame = bounds
         decorations.setGap(gapFrame, animated: animate || adopting)
+        decorations.setPinnedDivider(pinnedDividerFrame(in: layout), animated: animate || adopting)
         let history = chatHistory.place(layout, state: SidebarChatHistory.shared.state, metrics: metrics,
                                         in: self, animated: animate || adopting)
         let lines = groupLineViews.update(groupLines(layout), from: animate || adopting ? groupLines(layout, current: true) : [], in: self, above: decorations,
@@ -627,6 +651,7 @@ extension SidebarListViewComponents {
             }
         }
         decorations.frame = bounds
+        decorations.setPinnedDivider(pinnedDividerFrame(in: displayed), animated: false)
         // The stuck header (set home above) takes the new width at its stuck place.
         if stuckHeader != nil {
             stuckHeader = nil

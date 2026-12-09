@@ -102,6 +102,15 @@ final class WorkspaceRowView: SidebarRowView {
     /// cluster, in the tertiary text color, beside the row's own icon and status (#56146: a grouped pinned row drew no
     /// pin at rest, so it read as unpinned).
     let pinMark = DecorativeImageView()
+    /// Exhaustive pin presentation for this row (`pinnedInBand` | `pinnedGroupStandIn` | `pinnedInGroup` | `unpinned`).
+    let leadingPin = DecorativeImageView()
+    var leadingPinToggle: SidebarPinToggle?
+    var pinPresentation: WorkspacePinPresentation = .unpinned
+    var lastPinWorkspaceID: WorkspaceID?
+    var drawnPinSlot: PinIconSlot?
+    var exitingLeadingPin = false
+    var exitingTrailingPin = false
+    var pinAnimGeneration = 0
     /// The workspace's tabs play sound (or are muted): a small speaker in the
     /// trailing cluster, always shown while they do, crossed out while they
     /// are muted. A click mutes or unmutes them (`onToggleAudio`). Made when it first shows
@@ -226,7 +235,10 @@ final class WorkspaceRowView: SidebarRowView {
         pinMark.imageScaling = .scaleProportionallyDown
         pinMark.isHidden = true
         pinMark.setAccessibilityElement(false) // the row's label says Pinned
-        [icon, title, subtitle, timeLabel, metaLabel, activity, agentMark, pinMark, mutedMark, badge, rowBadge, presenceDots, driveIndicator, tabCount, prBadge, placeholderBar, statusBlock,
+        leadingPin.imageScaling = .scaleProportionallyDown
+        leadingPin.isHidden = true
+        leadingPin.setAccessibilityElement(false)
+        [leadingPin, icon, title, subtitle, timeLabel, metaLabel, activity, agentMark, pinMark, mutedMark, badge, rowBadge, presenceDots, driveIndicator, tabCount, prBadge, placeholderBar, statusBlock,
          treeLine, pullRequests, keycap, rollUp].forEach(addSubview)
         setUpSessionTree()
         tabCount.isHidden = true
@@ -244,7 +256,7 @@ final class WorkspaceRowView: SidebarRowView {
     }
 
     override var interactiveSubviews: [NSView] {
-        ([closeSlot.made, moreSlot.made, pinSlot.made, treeFoldSlot.made, audioSlot.made, driveIndicator] as [NSView?]).compactMap(\.self)
+        ([closeSlot.made, moreSlot.made, pinSlot.made, leadingPinToggle?.button, treeFoldSlot.made, audioSlot.made, driveIndicator] as [NSView?]).compactMap(\.self)
     }
     override var hoverPaintedControls: [NSView] {
         ([closeSlot.made, moreSlot.made, pinSlot.made, treeFoldSlot.made] as [NSView?]).compactMap(\.self)
@@ -304,6 +316,34 @@ final class WorkspaceRowView: SidebarRowView {
         placeholderBar.alphaValue = 1
         shownBadges = nil
         shownAgentPill = nil
+        resetPinTransitionState()
+    }
+
+    /// Live drag-card preview: updates the lifted row's pin presentation as the card crosses between
+    /// Pinned and Unpinned so the leading pin icon animates smoothly in/out before release.
+    func setDragPinPreview(_ presentation: WorkspacePinPresentation) {
+        guard pinPresentation != presentation else { return }
+        if lastPinWorkspaceID == nil, case let .workspace(id) = key { lastPinWorkspaceID = id }
+        pinPresentation = presentation
+        if presentation.isPinned && !isShowingPlaceholder {
+            pinMark.image = NSImage.icon(.statePinned, size: SidebarStyle.indicatorSize, style: .solid)
+            leadingPin.image = NSImage.icon(.statePinned, size: SidebarStyle.pinGlyphSide, style: .solid)
+        }
+        needsLayout = true
+        needsDisplay = true
+        layoutSubtreeIfNeeded()
+    }
+
+    /// Resets any in-flight pin icon transition so recycled or newly bound rows snap cleanly with no ghost fade.
+    func resetPinTransitionState() {
+        pinAnimGeneration &+= 1
+        lastPinWorkspaceID = nil
+        drawnPinSlot = nil
+        exitingLeadingPin = false
+        exitingTrailingPin = false
+        leadingPinToggle?.place(over: .zero, enabled: false)
+        let restPinAlpha = Float((isArchived ? SidebarStyle.archivedAlpha : 1) * SidebarStyle.glyphOpacity)
+        SidebarPinMotion.reset(pins: [leadingPin, pinMark], followers: [title, icon, subtitle, metaLabel], restOpacity: restPinAlpha)
     }
 
     /// A row made or parked while its window is covered starts from the window's own state, as a row's
@@ -316,6 +356,7 @@ final class WorkspaceRowView: SidebarRowView {
     private struct Content: Hashable {
         var ws: SidebarWorkspace
         var group: GroupID?
+        var pinPresentation: WorkspacePinPresentation
         var fontSize: CGFloat
         var iconSize: CGFloat
         var agentMark: SidebarAgentMarkVariant, presenceDots: Bool, driveIndicator: SidebarDriveIndicatorVariant
@@ -334,8 +375,11 @@ final class WorkspaceRowView: SidebarRowView {
         let tunables = observedTunables()
         // Off: no lookup, no request (`SidebarAgentSignatures` returns nil before touching anything).
         let signatureGlyph = agentSignatures?.glyph(for: ws.agentSessionID, enabled: tunables.agentSignature, row: self)
+        let pinState = WorkspacePinPresentation.resolve(
+            section: row.section, group: row.group, standsForGroup: row.standsForGroup, isPinnedInGroup: ws.isPinnedInGroup
+        )
         let content = Content(
-            ws: ws, group: row.group,
+            ws: ws, group: row.group, pinPresentation: pinState,
             fontSize: SidebarStyle.titleFont.pointSize, iconSize: SidebarStyle.leadingGlyphSide,
             agentMark: tunables.agentMark, presenceDots: tunables.presenceDots, driveIndicator: tunables.driveIndicator, rowBadge: badgeStyle ?? tunables.rowBadge, stackLimit: tunables.stackCap.limit, busyUnreadMark: busyUnreadMark ?? tunables.busyUnreadMark,
             rowTitle: tunables.rowTitle, rowTitleSingleChat: tunables.rowTitleSingleChat,
@@ -421,9 +465,19 @@ final class WorkspaceRowView: SidebarRowView {
         mutedMark.image = ws.muted && !isShowingPlaceholder
             ? NSImage.icon(symbol: "bell.slash", size: .iconRowSize(forLabelPointSize: SidebarStyle.indicatorSize - Metrics.space1)) : nil
         mutedMark.isHidden = mutedMark.image == nil
-        pinMark.image = ws.isPinnedInGroup && !isShowingPlaceholder
-            ? NSImage.icon(.statePinned, size: SidebarStyle.indicatorSize, style: .solid) : nil
-        pinMark.isHidden = pinMark.image == nil
+        if lastPinWorkspaceID != ws.id {
+            resetPinTransitionState()
+            lastPinWorkspaceID = ws.id
+        }
+        pinPresentation = pinState
+        // Keep images populated while pinned (or exiting) so `layout()` can place and animate either slot cleanly.
+        if pinState.isPinned && !isShowingPlaceholder {
+            pinMark.image = NSImage.icon(.statePinned, size: SidebarStyle.indicatorSize, style: .solid)
+            leadingPin.image = NSImage.icon(.statePinned, size: SidebarStyle.pinGlyphSide, style: .solid)
+        } else if drawnPinSlot == nil && !exitingLeadingPin && !exitingTrailingPin {
+            pinMark.image = nil
+            leadingPin.image = nil
+        }
         // The bell-slash alone does not say what is muted: notifications, not the tabs' sound. The row's hover card
         // and its accessibility label say it (a1315's cut 3: rows carry no tooltips).
         audio = isShowingPlaceholder ? nil : ws.audio

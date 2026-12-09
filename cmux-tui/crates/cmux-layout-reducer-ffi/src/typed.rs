@@ -18,6 +18,7 @@ pub const ROW_ARCHIVED: u8 = 4;
 pub const ACCEPT_BEFORE: u8 = 1;
 pub const ACCEPT_INTO: u8 = 2;
 pub const ACCEPT_AFTER: u8 = 4;
+pub const ACCEPT_CLAMPED: u8 = 8;
 
 /// The strings of one reply: string `i` is `bytes[offsets[i]..offsets[i + 1]]`
 /// (`offsets` has `count + 1` entries).
@@ -183,7 +184,8 @@ impl Out {
                 refusal: table.optional(acceptance.refusal.as_deref()),
                 flags: if acceptance.before { ACCEPT_BEFORE } else { 0 }
                     | if acceptance.into { ACCEPT_INTO } else { 0 }
-                    | if acceptance.after { ACCEPT_AFTER } else { 0 },
+                    | if acceptance.after { ACCEPT_AFTER } else { 0 }
+                    | if acceptance.clamped { ACCEPT_CLAMPED } else { 0 },
                 reserved: [0; 3],
             });
         }

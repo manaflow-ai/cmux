@@ -482,11 +482,10 @@ fn six_levels_of_groups_nest_view_and_take_a_drop() {
 }
 
 /// Pinned is its own tier, as in classic cmux (Lucas 2026-11-26: a drop near a pinned workspace
-/// pinned it too, and a pinned one dragged out lost its pin). A drag never pins or unpins: an
-/// unpinned row lands nowhere in Pinned, a pinned row reorders only among the pinned ones, and a
-/// drag of both lands nowhere.
+/// Under Position = State, dragging between Pinned and the machine list freely pins and unpins
+/// workspaces, while non-Pinned Top sections (`sec_top` / Home / Add to Top) remain isolated.
 #[test]
-fn a_drag_never_crosses_the_pin_tier() {
+fn a_drag_crosses_pinned_and_list_while_top_stays_isolated() {
     let mut doc = doc();
     apply_in_place(&mut doc, &[Op::Pin { items: vec![ws(A, "a1")] }], &mut minter()).unwrap();
     apply_in_place(
@@ -500,22 +499,21 @@ fn a_drag_never_crosses_the_pin_tier() {
     let rows = view(&doc, &ViewRequest { live: rows_live(), ..ViewRequest::default() });
     let sec = machine_section_id(A);
 
-    // An unpinned row: no gap beside a pinned row, Pinned's header takes nothing, its own section takes it.
+    // An unpinned row can drop beside a pinned row (pinning it), into Pinned's header, or into its machine section.
     let table = accept::drag_begin(&doc, &rows, &[ws(A, "a2")]);
     for pinned in [ws(A, "a1"), ws(A, "a3")] {
         let row = &table[&pinned];
-        assert!(
-            !row.before && !row.after && !row.into,
-            "an unpinned drop beside {pinned}: {row:?}"
-        );
-        assert_eq!(row.refusal.as_deref(), Some("pinned"));
+        assert!(row.before && row.after, "an unpinned drop beside {pinned} pins it: {row:?}");
+        assert_eq!(row.refusal, None);
     }
-    if let Some(header) = table.get(PINNED_SECTION_ID) {
-        assert!(!header.into, "Pinned's header pins nothing: {header:?}");
-    }
+    assert!(
+        table[PINNED_SECTION_ID].into,
+        "Pinned's section accepts a dragged workspace even without a header row: {:?}",
+        table[PINNED_SECTION_ID]
+    );
     assert!(table[&sec].into, "its machine section still takes it");
 
-    // The Top section above Pinned (Home's) draws as pinned too: no unpinned workspace lands there.
+    // The Top section above Pinned (Home's) remains isolated: no unpinned or pinned workspace lands there.
     let top_doc = doc.clone();
     let mut top = Section::new("sec_top", SectionKind::Custom, Region::Top);
     top.order = "0".into();
@@ -558,18 +556,18 @@ fn a_drag_never_crosses_the_pin_tier() {
     }
     assert!(table["itm_home"].after, "a Top workspace still reorders in Top");
 
-    // A live workspace the document does not place yet (its key matches no item and maybe no row): never pinned.
+    // A live workspace the document does not place yet can be dragged into Pinned too.
     let table = accept::drag_begin(&doc, &rows, &["itm_w_unplaced_ws".to_string()]);
     let row = &table[&ws(A, "a1")];
-    assert!(!row.before && !row.after, "an unplaced drop beside a pinned row: {row:?}");
+    assert!(row.before && row.after, "an unplaced drop beside a pinned row pins it: {row:?}");
 
-    // A pinned row: among the pinned ones only.
+    // A pinned row reorders among pinned rows AND can unpin back to its machine list.
     let table = accept::drag_begin(&doc, &rows, &[ws(A, "a1")]);
     assert!(table[&ws(A, "a3")].before && table[&ws(A, "a3")].after, "reorders among the pinned");
-    assert!(!table[&ws(A, "a2")].before && !table[&ws(A, "a2")].after, "never leaves Pinned");
-    assert!(!table[&sec].into, "a machine section unpins nothing");
+    assert!(table[&ws(A, "a2")].before && table[&ws(A, "a2")].after, "can unpin into machine list");
+    assert!(table[&sec].into, "its machine section unpins it");
 
-    // A link is not in the tier: one in Pinned still moves to the list.
+    // A link in Pinned still moves to the list.
     let link_doc = {
         let mut items: Vec<Item> = doc.items_unordered().cloned().collect();
         items.push(Item::new(
@@ -583,9 +581,10 @@ fn a_drag_never_crosses_the_pin_tier() {
     let table = accept::drag_begin(&link_doc, &link_rows, &["itm_link".to_string()]);
     assert!(table[&ws(A, "a2")].before, "a pinned link moves to the list");
 
-    // Both tiers in one drag: nowhere.
+    // A mixed drag of a pinned and unpinned row from the same machine can drop in either tier.
     let table = accept::drag_begin(&doc, &rows, &[ws(A, "a1"), ws(A, "a2")]);
-    assert!(table.values().all(|row| !row.before && !row.after && !row.into));
+    assert!(table[&ws(A, "a3")].before && table[&ws(A, "a3")].after, "mixed drag drops in pinned");
+    assert!(table[&sec].into, "mixed drag drops in its machine section");
 }
 
 fn rows_live() -> Vec<LiveWorkspace> {

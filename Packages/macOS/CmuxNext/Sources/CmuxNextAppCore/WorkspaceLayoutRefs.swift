@@ -126,10 +126,11 @@ public struct WorkspaceLayoutRefs {
         }
     }
 
-    /// Sidebar ids of the workspaces the top region shows in `room` (tiles
-    /// and top rows), which the workspace list leaves out.
-    public func topWorkspaceIDs(in layout: SidebarLayoutDocument, room: String?) -> Set<String> {
-        let values = layout.topValues(kind: LayoutItemRef.workspaceKind, room: room)
+    /// Sidebar ids of the workspaces rendered in top-region **blocks** in `room` (which the
+    /// workspace list leaves out). Sections whose `SidebarPinnedState.workspaceRenderMode` is
+    /// `.unifiedListRows` (`sec_pinned` on the sidebar document) stay in the list.
+    public func topWorkspaceIDs(in layout: SidebarLayoutDocument, room: String?, usesDocument: Bool = false) -> Set<String> {
+        let values = layout.blockRenderedTopValues(kind: LayoutItemRef.workspaceKind, room: room, usesDocument: usesDocument)
         guard !values.isEmpty else { return [] }
         if values.count == 1, let only = values.first {
             return workspaceID(for: .workspace(only)).map { [$0] } ?? []

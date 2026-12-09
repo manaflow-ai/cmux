@@ -136,8 +136,19 @@ extension SidebarViewComponents {
             // The sidebar document (one renderer): its sections draw in the list, in document order; the band
             // above keeps only the client's items with nothing to follow. One anchored after an item the
             // document shows (Channels after Home) draws right after it in its block.
+            // Pinned workspaces now draw natively as unified list rows in `sec_pinned` (`SidebarDocListing`),
+            // never as `.block` subviews; keep only non-workspace items (links, tabs, apps) in Pinned's block.
             let docSections = (model.placingTransientItems(in: above.presenting(hidingItems: hidden, apps: apps), anchoredOnly: true)
-                + appsAfterList).map(titled)
+                + appsAfterList).map(titled).map { section in
+                    switch SidebarPinnedState.workspaceRenderMode(for: section.id, usesDocument: true) {
+                    case .unifiedListRows:
+                        var section = section
+                        section.items.removeAll { $0.ref.kind == LayoutItemRef.workspaceKind }
+                        return section
+                    case .blockItems:
+                        return section
+                    }
+                }
             // Only the blocks' own items' infos: another item's change does not reload the list.
             let shownIDs = Set(docSections.flatMap(\.items).map(\.id))
             // A block's rows end where the list's other rows do, `rowEdgeGap` from the edge (`rowTrailingTrim`): a

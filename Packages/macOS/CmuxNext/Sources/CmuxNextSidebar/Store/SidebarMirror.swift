@@ -175,9 +175,9 @@ public final class SidebarMirror {
         table.reserveCapacity(Int(reply.count))
         for entry in UnsafeBufferPointer(start: reply.entries, count: Int(reply.count)) {
             guard let key = string(strings, entry.key) else { continue }
-            // CMUX_SIDEBAR_ACCEPT_BEFORE 1, _INTO 2, _AFTER 4.
+            // CMUX_SIDEBAR_ACCEPT_BEFORE 1, _INTO 2, _AFTER 4, _CLAMPED 8.
             table[key] = SidebarDocAcceptance(before: entry.flags & 1 != 0, into: entry.flags & 2 != 0, after: entry.flags & 4 != 0,
-                                              refusal: string(strings, entry.refusal))
+                                              clamped: entry.flags & 8 != 0, refusal: string(strings, entry.refusal))
         }
         return table
     }

@@ -16,7 +16,7 @@ fn slot(key: &str, kind: SlotKind, parent: Option<&str>, y: f64, height: f64) ->
 }
 
 fn acc(before: bool, into: bool, after: bool, refusal: Option<&str>) -> Acceptance {
-    Acceptance { before, into, after, refusal: refusal.map(str::to_owned) }
+    Acceptance { before, into, after, clamped: false, refusal: refusal.map(str::to_owned) }
 }
 
 fn before(item: &str, parent: Option<&str>) -> Target {
@@ -1114,6 +1114,7 @@ fn geometry_vectors_match_the_swift_transliteration() {
     let doc: serde_json::Value = serde_json::from_str(VECTORS).expect("vectors");
     let cases = doc["geometry"].as_array().expect("geometry cases");
     assert!(cases.len() >= 50);
+    let mut mismatches = Vec::new();
     for (index, case) in cases.iter().enumerate() {
         let request: Request = serde_json::from_value(case.clone()).expect("request");
         let reply = serde_json::to_value(respond(&request)).expect("reply");
@@ -1122,14 +1123,16 @@ fn geometry_vectors_match_the_swift_transliteration() {
         for (q, (got, want)) in
             answers.iter().zip(expected.as_array().expect("expected")).enumerate()
         {
-            assert!(
-                same(got, want),
-                "case {index} query {q}: {:?}\ngot {got}\nwant {want}",
-                case["queries"][q]
-            );
+            if !same(got, want) {
+                mismatches.push(format!(
+                    "case {index} query {q}: {:?}\ngot {got}\nwant {want}",
+                    case["queries"][q]
+                ));
+            }
         }
         assert_eq!(answers.len(), expected.as_array().map_or(0, Vec::len));
     }
+    assert!(mismatches.is_empty(), "{} mismatches:\n{}", mismatches.len(), mismatches.join("\n"));
 }
 
 #[test]
