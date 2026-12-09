@@ -6787,6 +6787,10 @@ jobs:
         id: nightly-product
         env:
           GH_TOKEN: ${{ github.token }}
+          # The handoff reads go out on the CI pool App tokens first (each its own hour) and github.token last: the
+          # repository's one github.token bucket is every run's, and spent it compiled run 48218940652 on the signer.
+          # A spent hour waits for its reset within the take's bound. scripts/ci/nightly_prebuild.py Tokens.
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           # nightly-next-build (on unless vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER is off) or the compile guest made the app: take it.
           NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
         run: bash scripts/ci/nightly-steps/prebuild-take.sh
@@ -7344,6 +7348,7 @@ jobs:
       - name: Skip when nightly-next-one compiles this run itself
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
         run: bash scripts/ci/nightly-steps/prebuild-gate.sh
       - *one-paths
       - *x55
