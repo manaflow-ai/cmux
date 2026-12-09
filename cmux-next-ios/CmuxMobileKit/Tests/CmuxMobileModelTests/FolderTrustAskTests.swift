@@ -284,10 +284,14 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
         creator.askTrust = { await asker.ask($0) }
         let made = creator.startTask(draft)
         await asker.waitAsked(creator, agents: 1)
+        await drafts.flush()
+        let parked = TaskDraftStore(directory: folder)
+        await parked.load()
+        #expect(parked.entry(draft.id) != nil, "on disk while the question waits")
         asker.answer(true)
         await creator.settle()
         #expect(backend.starts == 2)
-        #expect(onDisk.last == false, "off the list on disk when the second create comes")
+        #expect(onDisk == [false, false], "off the list on disk at the first create, and again at the second")
         #expect(made.allSatisfy { placeholder in store.workspaces.contains { $0.id == placeholder.id } })
     }
 
