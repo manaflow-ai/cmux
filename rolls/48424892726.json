@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48424892726",
+  "recorded_at": "2026-12-09T23:15:16Z",
+  "reason": "cmux-tui 2d8430ee3cc9 changes the image's cmux-tui (pinned 6b11dddd8f66)",
+  "dry_run": false,
+  "cmux_tui": "2d8430ee3cc93f3eca7ecc2d2786b20e63a329cc",
+  "fixes": [
+    {
+      "sha": "e150ba83ea62dc19de19bf788e1bed31b7337a34",
+      "mergedAt": "2026-12-09T13:39:08-08:00",
+      "subject": "screen-share-vs: partner=self runs with no LAN address and with a home path that has a space (#78773)"
+    },
+    {
+      "sha": "f7a9f9248a16736839d86adbbf7dee1a0f1ad6bb",
+      "mergedAt": "2026-12-09T21:27:51Z",
+      "subject": "acpmux layers: the ratchet is measured against the base, not stored in layers.toml (#78651)"
+    },
+    {
+      "sha": "87dd70119c1cbf3d235fd3bdca7554b5759d8931",
+      "mergedAt": "2026-12-09T13:19:40-08:00",
+      "subject": "iPhone: remove try.sh and the shared cmux Dev try path; review.sh --tag is the one hand-off (#77995)"
+    },
+    {
+      "sha": "2101d4c4b911970ecea84f739de445d3443f5c6f",
+      "mergedAt": "2026-12-09T13:07:47-08:00",
+      "subject": "ios list: compressed daemon channel, rows without empty fields, slim rows that keep every tab (#78036)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-09T23:15:16Z",
+    "snapshot_id": "sh-3c97e71dc4e543939fbda9a384145008",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48424892726): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0b886e83faf70083890466e124bda067441ec7a1",
+    "image": "cloud-native-auto-2d8430ee-48424892726-1",
+    "revision": "ci-48424892726-1",
+    "at": "2026-12-09T23:15:16Z"
+  },
+  "rolled_back": false
+}
