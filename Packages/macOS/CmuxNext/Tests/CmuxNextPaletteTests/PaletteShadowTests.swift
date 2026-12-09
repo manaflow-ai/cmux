@@ -24,7 +24,9 @@ import Testing
         #expect(abs((shadow.shadowColor?.alphaComponent ?? 0) - elevation.alpha) < 0.001)
     }
 
-    @Test func theActionsMenuOpensInOneFrame() {
+    /// The menu grows in from its corner only where motion can run (a window on screen); off screen, or with
+    /// motion off, it shows whole in one frame.
+    @Test func theActionsMenuShowsWholeWhereItCannotAnimate() {
         _ = NSApplication.shared
         let content = PaletteContentView(model: PaletteModel())
         content.animateActionsMenu(appearing: true)
@@ -33,6 +35,20 @@ import Testing
         #expect(content.actionsMenuView.alphaValue == 1)
         #expect(content.actionsMenuView.layer?.animation(forKey: "opacity") == nil)
         #expect(content.actionsMenuView.layer?.animation(forKey: "sublayerTransform") == nil)
+    }
+
+    @Test func theActionsMenuClosesWithFadeOnlyAndNoScale() throws {
+        _ = NSApplication.shared
+        let content = PaletteContentView(model: PaletteModel())
+        content.animateActionsMenu(appearing: true)
+        let layer = try #require(content.actionsMenuView.layer)
+        Motion.overlays.transaction(nil) {
+            layer.sublayerTransform = CATransform3DMakeScale(0.95, 0.95, 1)
+        }
+        content.animateActionsMenu(appearing: false)
+
+        #expect(layer.animation(forKey: "sublayerTransform") == nil)
+        #expect(CATransform3DIsIdentity(layer.sublayerTransform))
     }
 
     private static func shadows(in view: NSView) -> [NSShadow] {

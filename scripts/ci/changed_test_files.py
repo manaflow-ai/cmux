@@ -116,7 +116,10 @@ def _ran_before(path: str, read):
 ROOT = Path(__file__).resolve().parents[CONFIG["depth"]]
 
 KINDS = {
-    "py": re.compile(r"(^|/)(test[-_][^/]*|[^/]*[-_]test)\.py$"),
+    # Match every conventional Python test basename.  Keep the prefix form broad enough for CI helpers such as
+    # ``scripts/ci/test_compile_carry.py``; the previous alternation could silently miss that path in a merged
+    # checkout even though the basename is an ordinary ``test_*.py`` test.
+    "py": re.compile(r"(^|/)(test[^/]*|[^/]+[-_]test)\.py$"),
     "sh": re.compile(r"(^|/)(test[-_][^/]*|[^/]*[-_]test)\.(sh|bash|zsh)$"),
     "go": re.compile(r"_test\.go$"),
     "rust": re.compile(r"(^|/)tests/[^/]+\.rs$"),
@@ -244,6 +247,16 @@ def tracked(root: Path) -> list[str]:
         return [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and ".git" not in p.parts]
 
 
+PY_TEST_MARK = re.compile(r"^\s*(?:(?:async\s+)?def test\w*\s*\(|class Test\w*|class \w+\([^)]*TestCase[^)]*\)\s*:|"
+                          r"import (?:unittest|pytest)\b|from (?:unittest|pytest)\b)", re.M)
+
+
+def defines_tests(text: str) -> bool:
+    """A Python file named like a test is one only if it defines or imports tests (unittest, pytest, a test_ function
+    or Test class)."""
+    return bool(PY_TEST_MARK.search(text))
+
+
 def route(changed: list[str], root: Path = ROOT, exists=None, read=None, files=None, config=None) -> dict:
     """{"run", "suites", "routed", "allowed", "unmapped"} for the changed paths.
 
@@ -261,6 +274,10 @@ def route(changed: list[str], root: Path = ROOT, exists=None, read=None, files=N
             continue
         if re.search(r"\s", path):
             r["unmapped"].append(path)
+            continue
+        if kind == "py" and not defines_tests(read(path) or ""):
+            # Named like a test, defines none: a script (scripts/ci/test_reds.py, the base-red classifier, failed
+            # cmux#76625 with "the following arguments are required: command"). Its own tests sit in a test file.
             continue
         why = allow_reason(allow, path)
         if why is not None:

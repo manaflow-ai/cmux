@@ -5,15 +5,17 @@ Leo, 2026-12-04: (paraphrased) why not pick a golden compilable commit, and why 
 fail faster there #74123 merged at 03:22Z, the promote took the tip at 03:24Z, the nightly's Release compile
 failed at 03:34Z on a Swift error, and nobody knew until 03:40Z.
 
-  record --sha SHA --result success|failure --log FILE [--run-url URL]
-      nightly-golden-compile.yml's last step. Sets the commit status `nightly-golden/compile` on SHA (the promote,
+  record --sha SHA --result success|failure [--diagnostic LINE | --log FILE] [--run-url URL] [--defer-ref]
+      The golden compile verdict job. Sets the commit status `nightly-golden/compile` on SHA (the promote,
       scripts/cmux-next/request-nightly-next.sh golden_compiled, reads it) and, on success, moves refs/golden/compile
       to SHA when SHA descends from it (never back). On failure it alerts too.
+  advance-ref --sha SHA
+      Run the same ref update after dispatching the compiled SHA's tree request.
   alert --sha SHA --log FILE --source NAME
       First error line of the log, the merged PRs since the last golden commit that could have caused it, and a
       GitHub issue labelled nightly-fail-fast (leo-workspace's nightly_fail_fast watcher reads it into the
       coordinator's inbox and NOW). Also called by app-build-release.sh when the nightly's own Release compile fails.
-  error-line FILE
+  error-line --log FILE
       Print the first compiler error of the log (path:line:col: error: message), runner prefixes removed.
   watch-primary
       The hedge's side: exit 0 when the primary job of this run has failed on a compile error (it left the
@@ -32,6 +34,7 @@ import argparse
 import base64
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -122,33 +125,58 @@ def gh_json(*args: str):
 
 def rate_limited(stderr: str) -> bool:
     s = stderr.lower()
-    return "rate limit" in s or "http 429" in s
+    return "rate limit" in s or "http 429" in s or "abuse detection" in s
 
 
-def rate_reset_in() -> int:
-    """Seconds to the core limit's reset (the rate_limit endpoint costs nothing); 60 when unknown."""
-    try:
-        out = gh_run(["rate_limit", "--jq", ".resources.core.reset"], timeout=30)
-        return max(5, int(out.stdout.strip()) - int(time.time()) + 5)
-    except Exception:  # noqa: BLE001
-        return 60
+def rate_reset_in() -> int | None:
+    """Seconds to an exhausted core bucket's reset, if the quota-free probe can say."""
+    out = gh_run(["rate_limit", "--jq", ".resources.core | select(.remaining == 0) | .reset"], timeout=30)
+    reset = out.stdout.strip()
+    return max(5, int(reset) - int(time.time()) + 5) if out.returncode == 0 and reset.isdigit() else None
+
+
+def rate_delay(out: subprocess.CompletedProcess, fallback: int) -> int:
+    """Use the failed request's Retry-After or exhausted core bucket before guessing a delay."""
+    headers = {}
+    if out.stdout.startswith("HTTP/"):
+        for line in out.stdout.partition("\n\n")[0].splitlines()[1:]:
+            name, sep, value = line.partition(":")
+            if sep:
+                headers[name.lower()] = value.strip()
+    retry_after = headers.get("retry-after", "")
+    if retry_after.isdigit():
+        return max(1, int(retry_after))
+    remaining = headers.get("x-ratelimit-remaining", "")
+    reset = headers.get("x-ratelimit-reset", "")
+    if remaining == "0" and reset.isdigit():
+        return max(5, int(reset) - int(time.time()) + 5)
+    secondary = any(hint in out.stderr.lower() for hint in ("secondary rate limit", "http 429", "abuse detection"))
+    if remaining == "0" or (not remaining and not secondary):
+        return rate_reset_in() or fallback
+    return fallback
 
 
 def gh_call(*args: str, stdin: str | None = None, wait_s: int | None = None) -> bool:
     """One `gh api` write. A rate-limit refusal waits for the reset, up to wait_s in all, and tries again."""
     budget = int(os.environ.get("NIGHTLY_GOLDEN_RATE_WAIT_SECONDS", "1200")) if wait_s is None else wait_s
     deadline = time.monotonic() + budget
+    backoff = 60
     while True:
-        out = gh_run(list(args), stdin=stdin)
+        out = gh_run([args[0], "--include", *args[1:]], stdin=stdin)
         if out.returncode == 0:
             return True
         print(f"nightly_golden: gh api {args[0]} failed: {out.stderr.strip()[:200]}", file=sys.stderr)
         left = deadline - time.monotonic()
         if not rate_limited(out.stderr) or left <= 0:
             return False
-        nap = min(rate_reset_in(), left)
-        print(f"nightly_golden: rate limited; trying again in {int(nap)}s", file=sys.stderr)
+        nap = rate_delay(out, backoff)
+        if nap >= deadline - time.monotonic():
+            print(f"nightly_golden: rate limited for {nap}s; retry would exceed the {budget}s wait budget",
+                  file=sys.stderr)
+            return False
+        print(f"nightly_golden: rate limited; trying again in {nap}s", file=sys.stderr)
         time.sleep(nap)
+        backoff *= 2
 
 
 def last_golden(repo: str) -> str:
@@ -195,8 +223,7 @@ def render(repo: str, sha: str, err: str, base: str, rows: list[dict], source: s
     return "\n".join(x for x in lines if x is not None)
 
 
-def alert(repo: str, sha: str, log_text: str, source: str, run_url: str) -> int:
-    err = error_line(log_text)
+def alert(repo: str, sha: str, err: str, source: str, run_url: str) -> int:
     base = last_golden(repo)
     rows = suspects(repo, base, sha)
     top = next((r for r in rows if r["pr"]), None)
@@ -217,8 +244,7 @@ def alert(repo: str, sha: str, log_text: str, source: str, run_url: str) -> int:
     return 0
 
 
-def record(repo: str, sha: str, result: str, log_text: str, run_url: str) -> int:
-    err = "" if result == "success" else error_line(log_text)
+def record(repo: str, sha: str, result: str, err: str, run_url: str, *, defer_ref: bool = False) -> int:
     if result == "success":
         state, desc = "success", "compiled in Release on the nightly's Xcode"
     elif err:
@@ -231,13 +257,13 @@ def record(repo: str, sha: str, result: str, log_text: str, run_url: str) -> int
                      "-f", f"description={desc}", "-f", f"target_url={run_url}")
     if not posted:
         print(f"::error title=nightly golden verdict lost::{STATUS_CONTEXT}={state} on {sha} could not be "
-              "written; the promote cannot see this compile. Re-run this step or post the status.")
-    if state == "success":
+              "written; the promote cannot see this compile. Re-run the verdict job.")
+    if state == "success" and not defer_ref:
         moved = move_golden(repo, sha)
         return 0 if posted and moved else 1
     if not posted:
         return 1
-    return alert(repo, sha, log_text, "golden compile", run_url) if state == "failure" else 0
+    return alert(repo, sha, err, "golden compile", run_url) if state == "failure" else 0
 
 
 def read_golden(repo: str) -> tuple[str, str]:
@@ -282,6 +308,20 @@ def _git(args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess | 
         return None
 
 
+def _is_shallow() -> bool:
+    """Whether this checkout is shallow (its git dir holds a `shallow` file). A depth-limited fetch into a full clone
+    would make it shallow (tests/test_ci_no_shallow_dev_fetch.py), so push_ref passes --depth=1 only here."""
+    root = Path(__file__).resolve().parents[2]
+    git = root / ".git"
+    if git.is_file():
+        text = git.read_text(encoding="utf-8", errors="replace").strip()
+        git = (root / text.split(":", 1)[1].strip()).resolve() if text.startswith("gitdir:") else git
+        common = git / "commondir"
+        if common.is_file():
+            git = (git / common.read_text(encoding="utf-8").strip()).resolve()
+    return (git / "shallow").exists()
+
+
 def push_ref(repo: str, sha: str, expect: str) -> bool:
     """Move GOLDEN_REF from EXPECT (its value just read) to sha with `git push` over HTTPS, leased on EXPECT.
 
@@ -303,7 +343,8 @@ def push_ref(repo: str, sha: str, expect: str) -> bool:
            "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
            "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}"}
     url = f"https://github.com/{repo}.git"
-    got = _git(["fetch", "--no-tags", "--depth=1", url, expect], env)
+    depth = ["--depth=1"] if _is_shallow() else []
+    got = _git(["fetch", "--no-tags", *depth, url, expect], env)
     if got is None or got.returncode != 0:
         if got is not None:
             print(f"nightly_golden: git fetch {expect[:12]} failed: {got.stderr.strip()[-300:]}", file=sys.stderr)
@@ -363,7 +404,7 @@ def move_golden(repo: str, sha: str) -> bool:
               file=sys.stderr)
     print(f"::error title=nightly golden ref not moved::{GOLDEN_REF} did not move to {sha} after "
           f"{len(MOVE_WAITS) + 1} writes over {sum(MOVE_WAITS)} s; the promote still sees the older golden commit. "
-          "Re-run this step.")
+          "Re-run the verdict job.")
     return False
 
 
@@ -390,15 +431,25 @@ def watch_primary(repo: str, run_id: str, attempt: str) -> int:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("record", "alert", "error-line", "watch-primary"):
+    for name in ("record", "advance-ref", "alert", "error-line", "watch-primary"):
         p = sub.add_parser(name)
         p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"))
         p.add_argument("--sha", default=os.environ.get("GITHUB_SHA", ""))
-        p.add_argument("--log", default="")
+        if name == "advance-ref":
+            continue
+        diagnostic = p.add_mutually_exclusive_group() if name == "record" else p
+        diagnostic.add_argument("--log", default="")
+        if name == "record":
+            diagnostic.add_argument("--diagnostic", default="")
+            p.add_argument("--defer-ref", action="store_true")
         p.add_argument("--result", default="failure")
         p.add_argument("--source", default="nightly")
         p.add_argument("--run-url", default="")
     ns = ap.parse_args(argv)
+    if ns.cmd == "advance-ref":
+        if not re.fullmatch(r"[0-9a-f]{40}", ns.sha):
+            ap.error("advance-ref requires a full commit SHA")
+        return 0 if move_golden(ns.repo, ns.sha) else 1
     text = ""
     if ns.log and os.path.exists(ns.log):
         text = open(ns.log, errors="replace").read()
@@ -408,9 +459,9 @@ def main(argv: list[str]) -> int:
         print(error_line(text))
         return 0
     if ns.cmd == "alert":
-        return alert(ns.repo, ns.sha, text, ns.source, run_url)
+        return alert(ns.repo, ns.sha, error_line(text), ns.source, run_url)
     if ns.cmd == "record":
-        return record(ns.repo, ns.sha, ns.result, text, run_url)
+        return record(ns.repo, ns.sha, ns.result, ns.diagnostic or error_line(text), run_url, defer_ref=ns.defer_ref)
     return watch_primary(ns.repo, os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
 
 
