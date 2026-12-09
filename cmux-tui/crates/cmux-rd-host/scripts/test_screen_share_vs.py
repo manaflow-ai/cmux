@@ -608,6 +608,53 @@ class TailnetHostIpTests(unittest.TestCase):
         self.assertNotIn("LAN address", self.clock_failure("172.20.21.250"))
 
 
+class ClockServeStartFailure(unittest.TestCase):
+    """A clock server that prints no `listening` line: the error says how it ended and its stderr."""
+
+    def test_a_dead_clock_server_names_its_exit_and_stderr(self):
+        import types
+        srv = vs.Remote("here", "local").popen("echo 'cannot open file /Library/Application' >&2; exit 2")
+        me = types.SimpleNamespace(a=types.SimpleNamespace(host="mac-a", host_ip="127.0.0.1"),
+                                   py="python3", me="x.py", host=types.SimpleNamespace(popen=lambda cmd: srv))
+        me.clock_over_peer = lambda: False
+        with self.assertRaises(RuntimeError) as cm:
+            vs.Orchestrator.clock_once(me)
+        msg = str(cm.exception)
+        self.assertIn("did not start: None; exit 2, stderr: cannot open file /Library/Application", msg)
+
+    def test_a_silent_clock_server_says_no_stderr(self):
+        srv = vs.Remote("here", "local").popen("exit 0")
+        self.assertEqual(vs.popen_failure(srv), "; exit 0, no stderr")
+
+
+class RootQuoting(unittest.TestCase):
+    """--root goes unquoted into remote commands: setup refuses one a shell would split."""
+
+    def setup_with(self, root):
+        import types
+        r = types.SimpleNamespace(run=lambda cmd: "/Library/Application Support/w/home", put=lambda *a, **k: None)
+        me = types.SimpleNamespace(root=root, me=f"{root}/screen-share-vs.py", host=r, viewer=r,
+                                   a=types.SimpleNamespace(bin=None, host_bin=None, marker_src=None),
+                                   synthetic=True, marker_bin=None, ocr_bin=None, locate_bin=None)
+        return vs.Orchestrator.setup(me)
+
+    def test_a_home_with_a_space_is_refused_by_name(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.setup_with("cmux-rd-test")
+        self.assertIn("Application Support/w/home/cmux-rd-test", str(cm.exception))
+
+    def test_a_tmp_root_passes(self):
+        import types
+        calls = []
+        r = types.SimpleNamespace(run=calls.append, put=lambda *a, **k: None)
+        me = types.SimpleNamespace(root="/tmp/ssvp-rd.Ab12_x", me="/tmp/ssvp-rd.Ab12_x/screen-share-vs.py",
+                                   host=r, viewer=r, a=types.SimpleNamespace(bin=None, host_bin=None, marker_src=None,
+                                                                              cua_vnc=None, rfb_viewer="/nonexistent"),
+                                   synthetic=True, marker_bin=None, ocr_bin=None, locate_bin=None)
+        vs.Orchestrator.setup(me)
+        self.assertTrue(calls)
+
+
 class BudgetInputTests(unittest.TestCase):
     def test_budget_names_the_input_kind_and_pair(self):
         b = vs.build_budget({"rows": [breakdown_row()]}, None, cmux_input="scroll", host="mac-a", viewer="mac-b")

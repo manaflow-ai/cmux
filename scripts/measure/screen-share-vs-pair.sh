@@ -221,6 +221,12 @@ if [[ -n "$peer_token" ]]; then
   # Each cmux-ci step has its own HOME, so the two halves share no home-relative --root: both use one
   # absolute path, named from the token so both halves agree on it, and each removes it when done.
   rig_root="/tmp/ssvp-rd-$(printf '%s' "$peer_token" | shasum -a 256 | cut -c1-12)"
+elif [[ "$partner" == self ]]; then
+  # partner=self: host and viewer share this step's HOME, which on a fleet worker sits under
+  # "/Library/Application Support/...": the home-relative default root had a space, and every unquoted
+  # `python3 ROOT/screen-share-vs.py clock-serve` died at its argv (2026-12-09, cmux-austin-mini-0: "clock-serve
+  # did not start: None" three times). A fresh space-free root instead, removed on exit like the peer one.
+  rig_root=$(mktemp -d /tmp/ssvp-rd.XXXXXX)
 fi
 # The rig root screen-share-vs.py uses on both Macs. Over peer-serve the two steps run in different homes (a
 # worker's step home, the bench account's), so its home-relative default fails "different homes". Absolute, the
@@ -364,7 +370,8 @@ viewer_ip="$partner_ip"
 [[ "$partner" == self ]] && viewer_ip=127.0.0.1
 [[ -n "$peer_token" || "$partner" == self ]] || viewer_ip=$(ssh -o BatchMode=yes "$target" 'ipconfig getifaddr en0 || ipconfig getifaddr en1' 2>/dev/null | tail -1)
 echo "SSVP pair host $self ${self_ip:-?} -> viewer $target ${viewer_ip:-?}" | tee -a "$work/probe.txt"
-[[ -n "$self_ip" ]] || { echo "SSVP no LAN address on $self" | tee -a "$work/probe.txt"; pack; exit 3; }
+# partner=self dials 127.0.0.1 and needs no LAN address (a Mac with none, aws-m4pro-8, exited 3 here: 2026-12-09).
+[[ -n "$self_ip" || "$partner" == self ]] || { echo "SSVP no LAN address on $self" | tee -a "$work/probe.txt"; pack; exit 3; }
 dial_ip="$self_ip"
 [[ "$partner" == self ]] && dial_ip=127.0.0.1
 if [[ "$host_ip_kind" == tailnet ]]; then

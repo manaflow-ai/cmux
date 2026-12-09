@@ -2347,6 +2347,8 @@ def cmd_rfb_bench(args):
 # leg lost every sub-leg (rate, ultra, loss1, input_scroll) to "clock-probe ... timed out after 80.0
 # seconds": the probe parked behind its own clock-serve, while the probe itself stops by 20 s.
 REACH_ADMIT_S = 600
+# An Orchestrator --root every remote shell takes as one word, unquoted (Orchestrator.setup checks it).
+SAFE_ROOT = re.compile(r"[A-Za-z0-9_./+-]+")
 
 
 class Remote:
@@ -2749,6 +2751,26 @@ def tailnet(addr):
         return False
 
 
+def popen_failure(proc, wait_s=3):
+    """`; exit N, stderr: ...` for a Remote.popen process that gave no usable line: how it ended and
+    the tail of what it said, which a bare "did not start: None" hid (2026-12-09). Still running at
+    WAIT_S, it is ended first; a stderr read that does not finish in a few seconds is left out."""
+    try:
+        code = proc.wait(timeout=wait_s)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        try:
+            code = proc.wait(timeout=wait_s)
+        except subprocess.TimeoutExpired:
+            code = None
+    got = []
+    t = threading.Thread(target=lambda: got.append(proc.stderr.read() or ""), daemon=True)
+    t.start()
+    t.join(5)
+    err = " ".join((got[0] if got else "").split())[-400:]
+    return f"; {child_exit(code)}" + (f", stderr: {err}" if err else ", no stderr")
+
+
 def readline(proc, deadline):
     """The next stdout line of a Remote.popen process, or None at EOF or the deadline. A spool
     process's lines arrive by polling through the relay, so its deadline gets the relay's lag. Until
@@ -2877,6 +2899,12 @@ class Orchestrator:
                 raise SystemExit(f"the two Macs have different homes {homes}: pass an absolute --root")
             self.root = f"{homes.pop()}/{self.root}"
             self.me = f"{self.root}/screen-share-vs.py"
+        if not SAFE_ROOT.fullmatch(self.root):
+            # The root goes unquoted into every remote command (`python3 ROOT/screen-share-vs.py ...`): a
+            # fleet worker step's HOME under "/Library/Application Support/" split it at the space, and the
+            # clock server died at its argv with nothing on stdout (2026-12-09).
+            raise SystemExit(f"--root {self.root!r} has a character a remote shell splits or expands: "
+                             "pass an absolute --root of letters, digits and ._+-/ (a /tmp dir)")
         here = os.path.abspath(__file__)
         for r in (self.host, self.viewer):
             r.put(here, self.me)
@@ -2972,7 +3000,8 @@ class Orchestrator:
         try:
             port = json.loads(line or "{}").get("listening")
             if not port:
-                raise RuntimeError(f"clock-serve on {self.a.host} did not start: {line!r}")
+                raise RuntimeError(f"clock-serve on {self.a.host} did not start: {line!r}"
+                                   + popen_failure(srv))
             try:
                 out = self.viewer.run(f"{self.py} {self.me} clock-probe --addr {self.a.host_ip}:{port} "
                                       f"--count {self.a.clock_count} --max-seconds {CLOCK_PROBE_SECONDS}",
