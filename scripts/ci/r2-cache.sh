@@ -63,8 +63,23 @@ fi
 namespace="v1/$platform"
 set_output() { if [[ -n "${GITHUB_OUTPUT:-}" ]]; then echo "$1=$2" >> "$GITHUB_OUTPUT"; fi; }
 
-lan_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lan_cache_fetch.py"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+lan_cache="$script_dir/lan_cache_fetch.py"
+restore_fetch_deadline=0
+run_fetch() {
+  # The same deadline covers all candidates, transports and curl's retries.
+  # Let this shell keep ownership of temporary files and archive promotion.
+  if (( restore_fetch_deadline == 0 )); then
+    "$@"
+    return
+  fi
+  local remaining=$((restore_fetch_deadline - SECONDS))
+  (( remaining > 0 )) || return 124
+  python3 "$script_dir/run_with_timeout.py" --timeout-seconds "$remaining" -- "$@"
+}
+
 fetch() { # <relative object path> <destination file>
+  if (( restore_fetch_deadline > 0 && SECONDS >= restore_fetch_deadline )); then return 124; fi
   # An archive comes from the site's LAN cache host first, through the mini's glaeda broker: the minis
   # share one slow uplink, and the host fetches each object over it once. A miss there means the bucket
   # has none; anything else (no broker, host down) falls through to the bucket.
@@ -75,7 +90,7 @@ fetch() { # <relative object path> <destination file>
     local lan_status=1 lan_dir
     if lan_dir="$(mktemp -d "${TMPDIR:-/tmp}/r2-cache-lan.XXXXXX")"; then
       lan_status=0
-      python3 "$lan_cache" "${CI_CACHE_R2_PUBLIC_URL%/}" "$1" "$lan_dir/object" || lan_status=$?
+      run_fetch python3 "$lan_cache" "${CI_CACHE_R2_PUBLIC_URL%/}" "$1" "$lan_dir/object" || lan_status=$?
       if [[ "$lan_status" == 0 ]] && mv -f "$lan_dir/object" "$2"; then
         rm -rf "$lan_dir"
         return 0
@@ -97,7 +112,7 @@ bucket_fetch() { # <relative object path> <destination file>
   # other run stalled on job 141276173202 (2026-11-29 08:05Z), held the caller's 420 s bound to its end, and the cold
   # build after it ran past the job's 65 minutes; the feat-cmux-next channel held another hour. Under 256 KiB/s for
   # R2_CACHE_STALL_S seconds (30) is a stall; curl's --retry treats the cut as transient and starts the object over.
-  curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
+  run_fetch curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
     --speed-limit 262144 --speed-time "${R2_CACHE_STALL_S:-30}" \
     --connect-timeout 15 --max-time 900 -o "$2" "${CI_CACHE_R2_PUBLIC_URL%/}/$1"
 }
@@ -124,7 +139,11 @@ host_fetch() { # <relative object path> <destination file>
   [[ -f "$path" && ! -s "$path" ]] && rm -f "$path"
   if [[ ! -s "$path" ]]; then
     exec {lock}>"$path.lock" 2>/dev/null || return 1  # bash32-parse: ok (the Linux runner pool's host store)
-    if ! flock -w 900 "$lock"; then exec {lock}>&-; return 1; fi  # bash32-parse: ok (the Linux runner pool's host store)
+    local lock_wait=900
+    if (( restore_fetch_deadline > 0 && restore_fetch_deadline - SECONDS < lock_wait )); then
+      lock_wait=$((restore_fetch_deadline - SECONDS))
+    fi
+    if (( lock_wait <= 0 )) || ! flock -w "$lock_wait" "$lock"; then exec {lock}>&-; return 1; fi  # bash32-parse: ok (the Linux runner pool's host store)
     if [[ ! -s "$path" ]]; then
       local part="$path.part.$$"
       if bucket_fetch "$1" "$part" && [[ -s "$part" ]]; then
@@ -254,6 +273,14 @@ restore() {
     echo "r2-cache: CI_CACHE_R2_PUBLIC_URL is not set; treating as a miss"
     return 0
   fi
+  local fetch_budget="${CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS:-}"
+  if [[ -n "$fetch_budget" ]]; then
+    if [[ ! "$fetch_budget" =~ ^[1-9][0-9]{0,4}$ ]]; then
+      echo "r2-cache: invalid CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS; treating as a miss"
+      return 0
+    fi
+    restore_fetch_deadline=$((SECONDS + fetch_budget))
+  fi
   if restore_key "$key"; then
     echo "r2-cache: restored $key"
     set_output cache-hit true
@@ -277,7 +304,11 @@ restore() {
       rm -f "$pointer"
     fi
   done
-  echo "r2-cache: no entry for $key"
+  if (( restore_fetch_deadline > 0 && SECONDS >= restore_fetch_deadline )); then
+    echo "r2-cache: restore fetch budget of ${fetch_budget}s exhausted; treating as a miss"
+  else
+    echo "r2-cache: no entry for $key"
+  fi
 }
 
 # Authenticated S3 metadata reads avoid CDN state when publishing pointers.

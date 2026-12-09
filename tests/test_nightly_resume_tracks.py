@@ -58,7 +58,7 @@ def preflight_check(branch: str) -> tuple[str, str]:
         )
         # The part before the artifact lookup ends in `exit 0` for a skipped
         # source; a resumable one falls through, which `exit 3` marks here.
-        result = subprocess.run(["bash", "-c", script + "\nexit 3\n"], env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", script + "\nexit 3\n"], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         return str(result.returncode), output.read_text()
 
 
