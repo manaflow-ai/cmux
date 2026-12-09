@@ -221,20 +221,28 @@ every resource operation, on any of the person's machines and sessions.
   removed phone's `device.revoked`, and with Full access off acpmux's own
   (`trust.remote`, `remote.*`). An acpmux older than the daemon serves no
   phone lane: the phone's agent verbs are refused at once
-  (`data.reason` `acpmux.outdated`), never run on the daemon's own link,
-  until the app replaces that acpmux. A daemon older than the lane drops
-  `phone-lane-v1` and does not say the phone back; hostd then refuses the
-  lane's agent verbs itself (`agent-session-*`, `mobile-chat-*`,
+  (`data.reason` `acpmux.outdated`, `retryable`), never run on the daemon's
+  own link, until the app replaces that acpmux at launch; the phone retries
+  quietly, then says the Mac is finishing an update. A daemon older than the
+  lane drops `phone-lane-v1` and does not say the phone back; hostd then
+  refuses the lane's agent verbs itself (`agent-session-*`, `mobile-chat-*`,
   `agent-transfer-*`, `agent-update-*`, `chat-folder-add`,
   `agent.message.send`, `diff.comments.send`; `data.reason`
-  `daemon.outdated`, which the phone says as a Mac to update), and the rest
-  of the lane goes on. A link share's Drive role, whose guests
+  `daemon.updating`, `retryable`: hostd ships in the app, so a daemon older
+  than it is the app's update still handing over, and the phone retries
+  quietly, then says the Mac is finishing an update, never to update it),
+  and the rest of the lane goes on. A link share's Drive role, whose guests
   prompt with no owner approval on the daemon's own link, is granted from
   this lane only while acpmux serves it with Full access (otherwise
   `share.not_trusted`), and the invite records the phone that granted it:
   while that phone's Full access is off or the phone is removed, its Drive
-  guests are held to Talk, and a bound guest binds again as Talk. The
-  person's own invites are unchanged. View and Talk grants are unchanged,
+  guests are held to Talk, and a bound guest binds again as Talk. An acpmux
+  older than the lane cannot say how it serves the phone, so the daemon
+  reads this Mac's pairing store on its own link (`_acpmux/pair_list`), as
+  for the phone's agent update: Full access on holds the role; off, removed,
+  or a record without the setting holds the guest to Talk. Only an acpmux
+  that does not answer, or a phone record still pending, leaves a bound
+  guest as it bound. The person's own invites are unchanged. View and Talk grants are unchanged,
   since a Talk guest's prompt waits for an approval acpmux judges on the
   approver's link.
 - The daemon keeps incognito workspaces from a remote device
@@ -280,12 +288,23 @@ every resource operation, on any of the person's machines and sessions.
   unmarked or machine connection unchanged; the first mark's phone kept),
   CmuxMobileKit `StartOnSendAgentSourceTests` (what the phone says for
   `trust.remote` and `remote.cwd_outside_roots`) and
-  `AgentChatsRefusedForThisIPhoneTests` (`device.revoked`, `acpmux.outdated`
-  and `daemon.outdated` in the phone's own words),
+  `AgentChatsRefusedForThisIPhoneTests` and `MacFinishingAnUpdateTests`
+  (`device.revoked`, `acpmux.outdated`, `daemon.updating` and an older
+  Mac's `daemon.outdated` in the phone's own words),
   cmux-tui `tests/agent_message_phone_lane.rs` (a message on, off and
-  removed; the Mac's own unchanged), cmux-tui-core `send_tests.rs` (a review),
+  removed; the Mac's own unchanged), cmux-tui-core `send_tests.rs` (a review;
+  a removed phone's says so in the phone's words),
+  `agent_session_phone_lane_tests.rs` (a phone's Drive guest on an acpmux
+  older than the lane follows the pairing store), acpmux
+  `initialize_tests.rs` (every connection is told `_meta.acpmux.reasons`),
   hostd `lane_mark.rs` and `tests/remote_mark.rs` (the mark, the Chief lane's
-  included; a daemon older than the lane gets none of its agent verbs),
+  included: marked on the app's acpmux for every build, unmarked on another
+  or none, an owner older than the check refused; a daemon older than the
+  lane gets none of its agent verbs, `daemon.updating`), cmux-tui-core
+  `the_daemon_says_the_acpmux_it_runs_the_agent_verbs_on`, Mac
+  `IPhoneHostChiefTests` and `ChiefOwnerSettingsFileTests` (hostd gets the
+  app's acpmux socket; no acpmux of the app's environment reaches the
+  Chief's owner),
   `machine_policy` (a machine never declares the lane), and `host.rs` (a
   removal closes the phone's link). Also: acpmux
   `a_new_credential_for_the_phone_leaves_its_open_lane_open`,
@@ -317,7 +336,13 @@ every resource operation, on any of the person's machines and sessions.
     one at each launch and reconnect, with the same setting) ends its
     connections, and a request or Stop read on it before the end is refused
     with `device.replaced`; the phone connects again on the new one and shows
-    no message. `device.revoked` means a removed phone only.
+    no message. `device.revoked` means a removed phone only. acpmux names
+    the phone refusal reasons it sends beyond `device.revoked` in every
+    connection's `initialize` (`_meta.acpmux.reasons`: `device.replaced`,
+    `device.pending`, `device.full_access_changed`); a phone told none of
+    them is on an older acpmux, whose `device.revoked` may also be a
+    credential the Mac app replaced, so it tries a fresh channel once before
+    it says the phone was removed.
   - **Full access on** (Settings > Devices on the Mac; on by default for a
     phone, off at once when the person turns it off or removes the phone, and
     an off stays off): acpmux serves the phone as the Mac app's own
@@ -491,22 +516,27 @@ checks only identity:
 - A machine peer keeps the pre-T45 rules (`ChiefPolicy::for_machine()`,
   `chief_policy/machine.rs`): default deny, exact command and parameter
   lists, and only conversations between the owner and agents.
-- When the Chief shares the Mac app's acpmux (the app says so at hostd's
-  launch, `CMUX_MOBILE_CHIEF_PHONE_LANE=1`; on NIGHTLY, not isolated), agent
-  verbs on this lane follow the phone's own Full access, as on `daemon`:
-  before the phone's first line hostd marks the connection the phone's lane
-  (`set-client-info` with the link's device id and `phone-lane-v1`, without
-  `remote`), and the owner opens the acpmux links for the phone's
+- Agent verbs on this lane follow the phone's own Full access, as on
+  `daemon`. The Chief's owner (the cmux-tui daemon the app starts for the
+  Chief home) runs a phone's agent verbs on the acpmux it dials itself, its
+  build's home, whatever acpmux the Chief's brain uses. Before the phone's
+  first line hostd asks the owner which acpmux that is (a bare
+  `set-client-info`; the owner says `data.acpmux_socket` only to a local
+  connection that is no remote device's and no phone's lane, so the phone
+  never learns the path). When it is the app's acpmux, which holds the
+  phone records (the app names it at hostd's launch,
+  `CMUX_MOBILE_APP_ACPMUX_SOCKET`), hostd marks the connection the phone's
+  lane (`set-client-info` with the link's device id and `phone-lane-v1`,
+  without `remote`), and the owner opens the acpmux links for the phone's
   `agent-session-*` and `mobile-chat-*` verbs naming the phone. An owner
-  older than the lane gets none of those verbs (`daemon.outdated`, as on
-  `daemon`).
-- Open gap (T45): when the Chief runs its own acpmux (every build but
-  NIGHTLY, an isolated Chief, `CMUX_CHIEF_OWN_ACPMUX=1`, or an app too old
-  to say), that acpmux holds no phone records, so hostd does not mark the
-  Chief lane: the owner serves the phone's Chief agent verbs on its own
-  acpmux link, as before T45, not by the phone's Full access or removal. A
-  follow-up gives the Chief's acpmux one source of phone records and closes
-  it. A machine peer's Chief lane is not marked.
+  older than the lane says no `acpmux_socket` at all (the two came
+  together) yet still dials the app's acpmux, so it gets none of those
+  verbs (`daemon.updating`, retryable, as on `daemon`; on NIGHTLY the owner
+  from before an update is kept until it is idle).
+- An owner that dials another acpmux than the app's (no record of the
+  phone, which would hold it as pending for good), or says it has none
+  (`null`), is not marked: it serves the lane on its own links, as before
+  T45. A machine peer's Chief lane is not marked.
 
 | Rule 2 question | Answer |
 | --- | --- |
