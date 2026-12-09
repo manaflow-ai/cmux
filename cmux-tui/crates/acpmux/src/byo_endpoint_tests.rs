@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-fn fake_claude() -> &'static str {
+fn fake_claude_script() -> &'static str {
     crate::manifest_path("/tests/fake_endpoint_claude.py")
 }
 const GOOD_KEY: &str = "sk-byo-good-7f3a9c2e1b";
@@ -945,7 +945,7 @@ fn answer(stream: std::net::TcpStream) -> std::io::Result<()> {
 /// The fake `claude`, copied executable into `root`.
 fn fake_claude(root: &Path) -> PathBuf {
     let path = root.join("claude");
-    crate::test_exec::write_executable(&path, std::fs::read(fake_claude()).unwrap());
+    crate::test_exec::write_executable(&path, std::fs::read(fake_claude_script()).unwrap());
     path
 }
 
