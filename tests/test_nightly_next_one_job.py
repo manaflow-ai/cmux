@@ -193,8 +193,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         notarize = next(s for s in self.job["steps"] if s.get("name") == "Notarize app ticket through final DMG")
         # One DMG submission supplies the ticket for both the DMG and its nested app. The helper staples the source
         # app and the DMG from that ticket; the final verifier checks the extracted app with Apple's online answer.
-        self.assertIn("needs.decide.outputs.track == 'nightly-next'", notarize["env"]["CMUX_STAPLE_APP_IN_DMG"])
-        self.assertIn("'false'", notarize["env"]["CMUX_STAPLE_APP_IN_DMG"])
+        self.assertEqual(notarize["env"]["CMUX_STAPLE_APP_IN_DMG"], "false")
         verify = next(s for s in self.job["steps"] if s.get("name") == "Verify final DMG artifact")
         self.assertEqual(verify["env"]["CMUX_STAPLE_APP_IN_DMG"], notarize["env"]["CMUX_STAPLE_APP_IN_DMG"])
         # A slow notarization fails the job (the loop retries it) instead of handing an artifact to a later run.
