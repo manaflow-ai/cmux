@@ -3563,7 +3563,7 @@
       "showcases": {
         "split": {
           "title": "Agenti, terminali e browser in un'unica finestra",
-          "body": "Avvia qualsiasi cosa dal composer della nuova scheda, poi affiancalo a ciò su cui stai lavorando.",
+          "body": "Avvia qualsiasi cosa dal composer della nuova scheda, poi affiancala a ciò su cui stai lavorando.",
           "label": "cmux: una domanda a una chat di agente, poi un terminale e un browser in split",
           "points": {
             "chats": {
