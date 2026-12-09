@@ -94,6 +94,8 @@ struct AgentPageHibernationTests {
         rig.advance(minutes: HiddenChatPages<AgentPageHibernation>.idleRelease / 120)
         await rig.settle { false }
         #expect(rig.tabs.existingView("tab_quiet") === page)
+        // The doctor's read (agent.chat.memory) names why each page stays: the idle one is one of the warm set.
+        #expect(rig.hibernation.pages.pageStates().values.sorted() == ["agent_busy", "warm"])
 
         rig.advance(minutes: 31)
         await rig.settle { rig.tabs.existingView("tab_quiet") == nil }
@@ -314,6 +316,7 @@ struct AgentPageHibernationTests {
         await rig.settle { rig.tabs.existingView("tab_crashed") == nil }
         #expect(rig.tabs.existingView("tab_crashed") === view, "a crashed chat was released and rebuilt")
         #expect(rig.hibernation.keepsPage("tab_crashed") == .unsupported)
+        #expect(rig.hibernation.pages.pageStates().values.sorted() == ["not_releasable"], "the doctor did not count the crash notice as not releasable")
     }
 
     /// A page holding prompts for a folder trust answer (webviews trustHeld.ts) keeps its page:
@@ -379,6 +382,7 @@ struct AgentPageHibernationTests {
         await rig.settle { false }
         #expect(rig.tabs.existingView("tab_unknown") === page, "a chat whose turn nobody knows let its page go")
         #expect(rig.hibernation.keepsPage("tab_unknown") == .agentTurnsUnknown)
+        #expect(rig.hibernation.pages.pageStates().values.sorted() == ["agent_turns_unknown"])
 
         // The watch is back and the chat idle: its overdue page goes without another hide.
         rig.turns.watching = true
