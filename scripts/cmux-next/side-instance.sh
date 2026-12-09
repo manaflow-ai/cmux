@@ -531,6 +531,19 @@ case "$cmd" in
         *) usage 1 ;;
       esac
     done
+    # --from HOST:/path/App.app: a build on another Mac (a warm slot's, a fleet Mac's), copied here first. Only the
+    # files this Mac lacks cross when cmux-infra's app_delta.py is here (content-addressed against the NIGHTLY and
+    # other copies, zstd, the office LAN: a 1.6 GB debug app went from 207 s with tar over ssh to 9-30 s); else rsync.
+    if [[ "$from" =~ ^[A-Za-z0-9._-]+:/ ]]; then
+      fetched="$root/builds/remote-$(printf '%s' "$from" | shasum | cut -c1-12)"
+      delta="${CMUX_APP_DELTA:-$HOME/.local/share/ws-sync/deploy/tools/app_delta.py}"
+      mkdir -p "$fetched"
+      if [[ -f "$delta" ]] && python3 "$delta" pull "$from" "$fetched/${from##*/}" >&2; then :
+      else rsync -a --delete -e "ssh -o BatchMode=yes" "$from" "$fetched/" || die "could not copy $from here"
+      fi
+      from="$fetched/${from##*/}"
+      chosen=1
+    fi
     [[ -f "$from/Contents/Info.plist" ]] || die "no app at $from"
     # The default app is whatever someone once installed: a fleet Mac's /Applications/cmux NEXT.app was a Safari
     # download of a 2026-10-28 build that nothing updates, and each copy of it read inside ~/Downloads at launch

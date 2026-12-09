@@ -287,6 +287,23 @@ struct PaletteNavigationTests {
         #expect(palette.model.actionsMenu?.commands.map(\.id).contains("copySessionID") == true)
     }
 
+    /// Tab on a plain row (nothing to enter) leaves the Actions panel closed: only Cmd-K and the foot's
+    /// Actions open it (Lucas 2026-12-08: "pressing tab doesn't trigger cmd k").
+    @Test func tabOnAPlainRowDoesNotOpenTheActionsPanel() async {
+        let workspaces = Workspaces()
+        let navigation = Navigation()
+        navigation.entries = [PaletteNavigationEntry(id: "plain", kind: .tab(.terminal), title: "zsh")]
+        let palette = Self.palette(workspaces, navigation)
+        defer { palette.closeForTest() }
+        palette.show(.workspaces)
+        #expect(await Self.search(palette, "zsh").first == "tab:plain")
+        _ = palette.model.handle(.openActions)
+        await palette.model.settle()
+        #expect(palette.model.actionsMenu == nil)
+        #expect(palette.model.handle(.toggleActions))
+        #expect(palette.model.actionsMenu?.itemID == "tab:plain")
+    }
+
     /// 5,000 tabs rank without the palette rebuilding them per keystroke: no new read of the
     /// source and no new search index after the first key. Counted, not timed: a 5 s wall-clock
     /// limit failed on a loaded fleet host (9.27 s on aws-m4pro-4, 2026-10-21) with nothing wrong.

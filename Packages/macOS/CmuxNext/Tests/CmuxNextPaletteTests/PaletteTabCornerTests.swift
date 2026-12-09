@@ -37,6 +37,9 @@ struct PaletteTabCornerTests {
         // The list runs up under the field (it scrolls and blurs there): the first row starts the inset below the field.
         #expect(content.listUnderField > 0 && content.listContentInsets.top == content.listUnderField + inset && content.listContentInsets.bottom == inset,
                 "\(preset): rows sit \(content.listContentInsets) from the list's edges, \(inset) pt at the sides")
+        // The thumb's track starts with the rows (AppKit insets it by the content inset): no scroller inset adds the field
+        // a second time.
+        #expect(content.listScrollerInsets.top == 0, "\(preset): the scroller is inset \(content.listScrollerInsets.top) pt more than the rows")
 
         let card = PaletteLayout.corner(PaletteLayout.Spec.cornerRadius)
         #expect(content.glass.cornerRadius == card, "\(preset): the card is \(content.glass.cornerRadius) pt, the spec's \(card) pt")
