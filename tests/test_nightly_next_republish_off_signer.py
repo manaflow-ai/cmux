@@ -1,8 +1,8 @@
-"""republish-nightly-deltas runs on the Linux publisher label on nightly-next, off the signer Macs.
+"""nightly-next's Finish jobs run off the signer Macs.
 
-Measured 2026-11-29: the post-publish tail held a signer Mac about 35 minutes per build, so the next build's
-signer picker found "no signer is free". republish-nightly-deltas only uploads to R2 and the feed; vars
-NIGHTLY_NEXT_REPUBLISH_ON_SIGNER == 'on' restores the signer route. generate-nightly-deltas signs and stays.
+Measured 2026-11-29: the post-publish tail held a signer Mac about 35 minutes per build, so the next build's signer
+picker found "no signer is free". The key-bearing Finish jobs use the ordinary nightly-only Mac route and retain
+their claim and key steps.
 """
 from __future__ import annotations
 
@@ -29,13 +29,20 @@ class RepublishOffSigner(unittest.TestCase):
         self.assertIn("'cmux-need-xl'", runs_on)
         self.assertNotIn("glaeda-trusted-next-signing", runs_on)
 
-    def test_generate_stays_on_signer(self) -> None:
-        runs_on = re.search(r"^    runs-on: (.*)$", job_block("generate-nightly-deltas"), re.M).group(1)
-        alias = re.fullmatch(r"\*([\w-]+)", runs_on.strip())
-        if alias:  # nightly.yml shares repeated runs-on values as YAML anchors (#73944's size cut)
-            runs_on = re.search(rf"runs-on: &{re.escape(alias.group(1))} (.*)$", WORKFLOW.read_text(), re.M).group(1)
-        self.assertIn("glaeda-trusted-next-signing", runs_on)
-        self.assertNotIn("NIGHTLY_NEXT_REPUBLISH_ON_SIGNER", runs_on)
+    def test_finish_keyed_jobs_use_the_nightly_only_route(self) -> None:
+        workflow = WORKFLOW.read_text()
+        anchor = re.search(r"^    runs-on: &shared-runs-on-10 (.*)$", workflow, re.M).group(1)
+        self.assertIn("CI_NIGHTLY_ONLY_RUNNER", anchor)
+        self.assertNotIn("glaeda-trusted-next-signing", anchor)
+        for name, key in (("generate-nightly-deltas", "NEXT_SPARKLE_PRIVATE_KEY"),
+                          ("nightly-next-pkg", "APPLE_CERTIFICATE_BASE64")):
+            with self.subTest(job=name):
+                self.assertEqual(re.search(r"^    runs-on: (.*)$", job_block(name), re.M).group(1),
+                                 "*shared-runs-on-10")
+                block = job_block(name)
+                self.assertIn("*hold-the-whole-mac", block)
+                self.assertIn("*claim-publication-mac", block)
+                self.assertIn(key, block)
 
     def test_note_exists_and_is_linked(self) -> None:
         self.assertTrue(NOTE.exists())

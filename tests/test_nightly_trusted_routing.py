@@ -143,9 +143,9 @@ OWNED_SECRET_JOBS = {
     'build-nightly-app': 'cache, CEF and Sentry credentials for the build itself; the nightly-only Mac pool',
     'build-sign-notarize-nightly': "signing keys; the signer's label alone (test_nightly_sign_runner.py SECRET_JOBS)",
     'recover-nightly-next-notarization': "signing keys; the signer's label alone (test_nightly_sign_runner.py SECRET_JOBS)",
-    'generate-nightly-deltas': "Sparkle keys; the signer's label alone (test_nightly_sign_runner.py SECRET_JOBS)",
+    'generate-nightly-deltas': "Sparkle keys; the ordinary nightly-only Mac route behind its whole-Mac claim",
     'publish-nightly': "release and feed credentials in the push run; the signer's label",
-    'nightly-next-pkg': "the .pkg's Installer identity (RFD 0134 cut 2, #54859); the signer's label, after publish",
+    'nightly-next-pkg': "the .pkg's Installer identity; the ordinary nightly-only Mac route behind its whole-Mac claim",
     'shadow-release-publisher': "the nightly-next R2 keys for the shadow feed (RFD 0217 part 6, #75046); nightly-next "
                                 "only, on the NIGHTLY's own Linux label cmux-need-secret-nightly",
 }
