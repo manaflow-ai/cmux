@@ -62,7 +62,7 @@ Usage: instant-new-surfaces-bench.py --tag TAG --app PATH [--runs 12] [--command
 Fleet: cmux-ci run --class exclusive --measurement --label measure --script scripts/measure/instant-new-surfaces.sh
        --ref SHA --artifact artifacts/instant-new-surfaces.json [--arg=--runs=12]
 """
-import argparse, glob, json, os, re, signal, socket, subprocess, sys, tempfile, time
+import argparse, glob, json, os, re, signal, subprocess, sys, tempfile, time
 
 # `--bench=new-pane-start-state` (scripts/measure/instant-new-surfaces.sh passes it through): the fleet entry
 # runs scripts/cmux-next/new-pane-start-state-bench.py on the same tagged app instead, with the same arguments.
@@ -119,6 +119,7 @@ if "--bench=settings-open" in sys.argv:
     os.execv(sys.executable, [sys.executable, other, *kept])
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bench_debug_rpc import debug_rpc  # noqa: E402
 from bench_launch import BenchApp, bundle_id, close_all_workspaces, wait_for_count  # noqa: E402
 from state_wait import wait_stable  # noqa: E402
 import bench_arms  # noqa: E402
@@ -233,22 +234,7 @@ def run(*args, timeout=30):
 
 
 def rpc(method, params=None, timeout=30):
-    try:
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.settimeout(timeout)
-        conn.connect(SOCKET)
-        conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
-        buf = b""
-        while not buf.endswith(b"\n"):
-            chunk = conn.recv(1 << 20)
-            if not chunk:
-                break
-            buf += chunk
-        conn.close()
-        reply = json.loads(buf)
-        return reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
-    except (OSError, ValueError) as error:
-        return {"error": str(error)}
+    return debug_rpc(SOCKET, method, params, timeout)
 
 
 def wait(check, seconds, step=0.25):

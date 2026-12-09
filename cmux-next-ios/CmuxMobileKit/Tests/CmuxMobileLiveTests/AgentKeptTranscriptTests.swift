@@ -35,6 +35,56 @@ import Testing
         return hub
     }
 
+    // MARK: Reading a kept file
+
+    /// A reopened chat's head file is read on the main actor for its first frame. It went through
+    /// `JSONDecoder` into `JSONValue`, whose `Decodable` tries each JSON type in turn at every
+    /// value: 240 ms of an iPhone 16 Plus's main thread for one open (2026-12-07). It is parsed by
+    /// `JSONSerialization` now: the same entry, each string in Swift's own UTF-8 storage.
+    @MainActor @Test func aKeptFileReadsTheSameEntryWithoutTheDecoder() throws {
+        let directory = Self.folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let key = try #require(AgentTranscriptCache.key(accountID: "acct", macID: "mac1", tabID: "s7"))
+        let text = String(repeating: "A dash \u{2014} a quote \u{201C}here\u{201D}, an emoji \u{1F600}, a slash / and a \\\\ backslash.\\n", count: 40)
+        var records: [JSONValue] = []
+        // Each prompt carries its `msg`, as acpmux's records do: `AgentTranscriptCache.isPrompt` starts a turn only at a
+        // `user_message` with one, and a head with no prompt in it is not written (kit run 48238525992: no head file).
+        for turn in 0 ..< 60 {
+            records.append(.object(["seq": .number(Double(turn * 3 + 1)), "kind": .string("user_message"), "at": .number(1_796_600_000_123.5),
+                                    "msg": .object(["turnId": .string("t\(turn)")]),
+                                    "text": .string("prompt \(turn)"), "flags": .array([.bool(true), .bool(false), .null])]))
+            records.append(.object(["seq": .number(Double(turn * 3 + 2)), "kind": .string("agent_message"),
+                                    "msg": .object(["params": .object(["update": .object(["sessionUpdate": .string("agent_message_chunk"),
+                                                                                           "content": .object(["text": .string(text)])])])]),
+                                    "big": .number(9_007_199_254_740_993), "small": .number(-0.000125), "zero": .number(0)]))
+            records.append(.object(["seq": .number(Double(turn * 3 + 3)), "kind": .string("turn_result"), "empty": .object([:]), "none": .array([])]))
+        }
+        let writer = Self.cache(directory)
+        writer.save(key, sessionID: "s1", earlier: true, records: records)
+        writer.flush()
+
+        for url in [writer.file(for: key), writer.headFile(for: key)] {
+            let data = try Data(contentsOf: url)
+            var start = ContinuousClock.now
+            let viaDecoder = try JSONDecoder().decode(AgentTranscriptEntry.self, from: data)
+            let decoderTime = start.duration(to: .now)
+            start = .now
+            let read = try #require(AgentTranscriptEntry.decoded(data))
+            let readTime = start.duration(to: .now)
+            #expect(read == viaDecoder, "\(url.lastPathComponent) reads as the decoder read it")
+            #expect(!read.records.isEmpty && read.earlier && read.sessionID == "s1")
+            let texts = read.records.compactMap { $0["msg"]?["params"]?["update"]?["content"]?["text"]?.stringValue }
+            #expect(!texts.isEmpty && texts.allSatisfy { $0.isContiguousUTF8 && $0 == text }, "its text is native UTF-8")
+            print("KEPTREAD \(url.lastPathComponent) bytes=\(data.count) records=\(read.records.count) decoder=\(decoderTime) read=\(readTime)")
+        }
+        // What is not a kept entry reads as nothing, as before.
+        #expect(AgentTranscriptEntry.decoded(Data("[1,2]".utf8)) == nil)
+        #expect(AgentTranscriptEntry.decoded(Data("{\"sessionID\":\"s\",\"earlier\":1,\"records\":[]}".utf8)) == nil)
+        // A relaunch (a new cache, nothing in memory) draws the head in its first turn.
+        let head = try #require(Self.cache(directory).firstScreen(key))
+        #expect(head.sessionID == "s1" && head.lastSeq == 180 && head.records.first.map(AgentTranscriptCache.isPrompt) == true)
+    }
+
     // MARK: Store load state
 
     /// A chat whose history is on its way is not a new chat: before any record arrives the store

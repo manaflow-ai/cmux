@@ -26,7 +26,8 @@ extension PageWebView {
         scriptTarget.bridge.evaluate(body, argument: name, text: text)
     }
 
-    /// A picture of the page as it draws now, at the view's size in points; nil when there is none.
+    /// A picture of the page as it draws now, at its web contents' size in points (``chromiumPictureSize``); nil when
+    /// there is none.
     ///
     /// In Chromium it is a fast-mode JPEG: the browser encodes the capture on its UI thread, which
     /// is the app's main thread, and a full retina PNG took 80-140 ms there (see `CEFThumbnail`).
@@ -37,23 +38,86 @@ extension PageWebView {
         // Out of sight, the page draws for its picture (a parked spare's cover).
         let heldAway = holdAwayDrawing()
         defer { if heldAway { releaseAwayDrawing() } }
-        guard let json = try? await page.devTools("Page.captureScreenshot", params: Self.snapshotParams),
-              let data = await Self.screenshotData(json), let image = NSImage(data: data) else { return nil }
-        image.size = bounds.size
-        return image
+        tracePicture("ask", "jpeg")
+        let json = try? await page.devTools("Page.captureScreenshot", params: Self.snapshotParams)
+        tracePicture("reply", "jpeg")
+        guard let json, let data = await Self.screenshotData(json) else { return nil }
+        return await chromiumPicture(data)
     }
 
-    /// A picture of the page as it draws now with its clear areas kept clear, at the view's size in points; nil when
+    /// The size a Chromium picture of this page is declared at: the part of the view the pane shows, the view less the
+    /// point it is lifted by (``chromiumFrameBand``). A page window lays its web contents under that point, so its
+    /// capture is that point shorter than the view. Declared at the view's size, a picture was a point taller than what
+    /// its pixels show: it never had the size of the area it was kept for, and drawn at its size it lay stretched over
+    /// the page it stood in for.
+    var chromiumPictureSize: NSSize {
+        NSSize(width: bounds.width, height: max(0, bounds.height - Self.chromiumFrameBand))
+    }
+
+    /// The picture a Chromium capture gives (`data`, the encoded image of the page's viewport): the rows the pane
+    /// shows, declared at ``chromiumPictureSize``; nil when `data` holds no image.
+    ///
+    /// A page in the window's own view tree has no frame band: its web contents fill the view, and the view is still
+    /// lifted one point, so the capture holds one point of rows the pane never shows. Kept whole and declared a point
+    /// shorter, the picture stood one point lower than the page it stood in for, and its layer drew it smaller by the
+    /// root of 650/649 in both axes (pixels against declared points): the page moved when the live one arrived, most on
+    /// its right side (read on two films, 2026-12-08). The lifted rows go here (``liftedRows(pixels:view:band:)``), so
+    /// pixels and points agree and the first row is the first the pane shows.
+    private func chromiumPicture(_ data: Data) async -> NSImage? {
+        let (view, size) = (bounds.size, chromiumPictureSize)
+        guard let shown = await Self.shownCapture(data, view: view, band: Self.chromiumFrameBand) else { return nil }
+        return NSImage(cgImage: shown, size: size)
+    }
+
+    /// The pixel rows at the top of a Chromium capture that lie in the point a page view is lifted by, above the
+    /// pane's content area; 0 when the capture starts under that point already (a page window's own frame band).
+    ///
+    /// The capture is as tall as the view when the web contents fill it (a view's size may hold half a point more than
+    /// its page, which Chromium sizes in whole points), and one band shorter in a page window.
+    ///
+    /// - Parameters:
+    ///   - pixels: The capture's size in pixels.
+    ///   - view: The page view's size in points.
+    ///   - band: The points the view is lifted by (``chromiumFrameBand``).
+    nonisolated static func liftedRows(pixels: CGSize, view: CGSize, band: CGFloat) -> Int {
+        guard pixels.width >= 1, view.width >= 1, view.height > band, band > 0 else { return 0 }
+        let scale = max(1, (pixels.width / view.width).rounded())
+        guard pixels.height / scale > view.height - band * 0.75 else { return 0 }
+        return Int((band * scale).rounded())
+    }
+
+    /// The image in `data` (a Chromium capture) less its lifted rows (``liftedRows(pixels:view:band:)``), read off
+    /// the main actor; nil when `data` holds no image. Decoding stays lazy, as it was for the whole capture.
+    @concurrent nonisolated static func shownCapture(_ data: Data, view: CGSize, band: CGFloat) async -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let whole = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let rows = liftedRows(pixels: CGSize(width: whole.width, height: whole.height), view: view, band: band)
+        guard rows > 0, rows < whole.height else { return whole }
+        // A CGImage's rows count from its top.
+        return whole.cropping(to: CGRect(x: 0, y: rows, width: whole.width, height: whole.height - rows)) ?? whole
+    }
+
+    /// Notes a Chromium page capture in the app's input journal (`debug.journal`), `picture-ask KIND` when it is asked
+    /// for and `picture-reply KIND` when the engine answered: Chromium encodes the capture on its UI thread, which is
+    /// the app's main thread, so the pump's firing journal names a long firing by these (the `picture-` prefix).
+    /// `kind`: `jpeg` (``snapshot()``), `png` (``picture(maxPixelWidth:)``), `png-clear` (``clearAreaSnapshot()``).
+    private func tracePicture(_ step: String, _ kind: String) {
+        #if DEBUG || CMUX_BENCH_HOOKS
+        BrowserLifecycleTrace.shared.record(BrowserTabID(rawValue: "page-picture"), "picture-\(step) \(kind)")
+        #endif
+    }
+
+    /// A picture of the page as it draws now with its clear areas kept clear, at ``chromiumPictureSize``; nil when
     /// there is none. In Chromium it is a fast-mode PNG of the whole viewport (no clip: a clip with a scale lays the page
     /// out again), which costs the main thread more than ``snapshot()``'s JPEG: it is for a cover of a page the pane shows
     /// through (a New Tab page), taken at a quiet moment (a parked New Tab spare), once per size and content.
     public func clearAreaSnapshot() async -> NSImage? {
         guard let page = chromiumSession?.page else { return try? await webViewIfLoaded?.takeSnapshot(configuration: nil) }
-        guard let json = try? await page.devTools("Page.captureScreenshot", params: Self.clearAreaSnapshotParams),
-              let data = await Self.screenshotData(json), let image = NSImage(data: data) else { return nil }
-        // The viewport: the page window lays its web contents one point under its top edge (``chromiumFrameBand``).
-        image.size = NSSize(width: bounds.width, height: max(0, bounds.height - Self.chromiumFrameBand))
-        return image
+        tracePicture("ask", "png-clear")
+        let json = try? await page.devTools("Page.captureScreenshot", params: Self.clearAreaSnapshotParams)
+        tracePicture("reply", "png-clear")
+        guard let json, let data = await Self.screenshotData(json) else { return nil }
+        return await chromiumPicture(data)
     }
 
     /// `Page.captureScreenshot` for ``clearAreaSnapshot()``.
@@ -84,8 +148,10 @@ extension PageWebView {
             configuration.snapshotWidth = NSNumber(value: Double(min(size.width, maxPixelWidth)))
             return (try? await webView.takeSnapshot(configuration: configuration))?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         }
-        guard let json = try? await page.devTools("Page.captureScreenshot", params: Self.pictureParams),
-              let data = await Self.screenshotData(json) else { return nil }
+        tracePicture("ask", "png")
+        let json = try? await page.devTools("Page.captureScreenshot", params: Self.pictureParams)
+        tracePicture("reply", "png")
+        guard let json, let data = await Self.screenshotData(json) else { return nil }
         return await Self.scaledPicture(data, maxPixelWidth: maxPixelWidth)
     }
 
@@ -147,7 +213,7 @@ extension PageWebView {
     /// directly (with a 16 ms fallback for off-screen throttled views) instead of polling 50 ms ticks,
     /// and uses a 2 pt tolerance so whole-point CEF flooring never spins to the deadline.
     public func afterFrame(at size: CGSize, _ body: @escaping () -> Void) {
-        let wait = """
+        let wait = drawn.framePrelude + """
         const fits = () => Math.abs(innerWidth - width) <= 2 && Math.abs(innerHeight - height) <= 2;
         if (!fits()) {
           await new Promise((done) => {

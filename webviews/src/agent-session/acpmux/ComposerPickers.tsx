@@ -80,22 +80,17 @@ import {
   includedOffers,
   includedPick,
   includedRowName,
+  isLocalCmuxId,
   useCloudInference,
   withCloudSwitchEntries,
+  withLocalCmuxEntry,
   withIncludedEntries,
   type IncludedOffer,
 } from "./cloudV2Inference";
 
 /// No included models: a picker that is not a new Cloud chat's.
 const NO_INCLUDED: readonly IncludedOffer[] = [];
-import {
-  cloudPickerEntries,
-  cloudServedEntries,
-  cloudSignedOut,
-  openCloudSettings,
-  pickerOnCloud,
-  useCloudFamilies,
-} from "./cloudPickerEntries";
+import { cloudPickerEntries, cloudServedEntries, openCloudSettings, pickerOnCloud } from "./cloudPickerEntries";
 import {
   cloudV2Agent,
   cloudV2ModelId,
@@ -396,6 +391,9 @@ export function ComposerPickers({
   // entry (Particle), above the person's own logins. This Mac's picker lists none: nothing routes them here yet (a
   // local entry would go lower in the rail, never first).
   const included = v2 && onCloud && !v2Chat ? includedAll : NO_INCLUDED;
+  // The account row: shared-data mode free for everyone signed in (the backend's `free`, cmux issue
+  // https://github.com/manaflow-ai/cmux/issues/74496) is no plan's; elsewhere the plan includes the models.
+  const includedAccount = t(includedTiers?.retention?.free ? "cloudIncluded.accountFree" : "cloudIncluded.account");
   // Short beside the name ("Included · ZDR"), whole in its tooltip.
   const includedNote = (tier: "zdr" | "retained", more?: number) =>
     more
@@ -413,10 +411,13 @@ export function ComposerPickers({
       cloudPickerEntries(cloudV2PickerEntries(allEntries, undefined, () => undefined)),
       offers,
       includedNote,
-      t("cloudIncluded.account"),
+      includedAccount,
     );
   // A started Cloud v2 chat lists them too, around its own entry (Austin 2026-12-06: "we should be able to fork to
   // other models and stuff for the cloud stuff"): a pick of another entry opens a new Cloud chat on it.
+  // On This Mac (whether or not Cloud v2 is enabled), the cmux models endpoint reads as the cmux entry under Antigravity, over OpenCode.
+  const localCmuxEntries = (entries: typeof allEntries) =>
+    withLocalCmuxEntry(entries, includedAccount, includedAll, includedNote);
   const pickerEntries = v2
     ? onCloud && !v2Chat
       ? cloudNewEntries(included)
@@ -427,16 +428,14 @@ export function ComposerPickers({
             includedAll,
             v2Agent,
             v2Model ? cloudV2ModelId(v2Model) : undefined,
+            includedNote,
           )
-        : v2Entries
+        : localCmuxEntries(v2Entries)
     : legacyCloud
       ? cloudPickerEntries(allEntries)
       : onCloud && cloudServed
         ? cloudServedEntries(allEntries, cloudServed)
-        : allEntries;
-  // On Cloud, Claude Code and Codex are pickable once a connection serves their family; the rest show signed out with Cloud's set up button (cloudPickerEntries.ts `useCloudFamilies`).
-  const cloudFamilies = useCloudFamilies(legacyCloud && !cloudSetup);
-  const cloudSetUpNeeded = legacyCloud ? cloudSignedOut(pickerEntries, cloudFamilies.families) : undefined;
+        : localCmuxEntries(allEntries);
   // Installed launch configurations are separate from route-backed accounts in the model menu; Cloud has none.
   // A Cloud v2 chat has none either: the bridge's own launch profile ("Cloud V2") is no setup the person made.
   const profiles =
@@ -795,7 +794,13 @@ export function ComposerPickers({
     } else if (
       targetEffort &&
       targetEffort !== runningEffort &&
-      (effort ? effortTakes(targetEffort, efforts.map((choice) => choice.id), hasUltracode) : presession)
+      (effort
+        ? effortTakes(
+            targetEffort,
+            efforts.map((choice) => choice.id),
+            hasUltracode,
+          )
+        : presession)
     )
       pickEffort(targetEffort);
   };
@@ -1095,13 +1100,15 @@ export function ComposerPickers({
         ? cloudV2ModelName(model.id, model.name, undefined, () => "") || undefined
         : model.name
       : undefined;
-  // The plan's included model this chat runs or starts on, if it is one: a new Cloud chat's pick, or a started
-  // Cloud v2 chat's model (`claude/particle-ai/particle-1`).
+  // The plan's included model this chat runs or starts on, if it is one: a new Cloud chat's pick, a started
+  // Cloud v2 chat's model (`claude/particle-ai/particle-1`), or a local cmux-models chat.
   const includedShown = !shown
     ? undefined
     : isCloudV2Chat(summary)
       ? includedOfferFor(includedAll, cloudV2Agent(shown), cloudV2ModelId(shown))
-      : includedOfferFor(included, harness, shown);
+      : isLocalCmuxId(harness)
+        ? includedAll.find((offer) => offer.model === shown)
+        : includedOfferFor(included, harness, shown);
   const reportedName = shown
     ? includedShown
       ? // The plan's included model is named as the backend names it ("Particle-1"), never read off its id.
@@ -1271,7 +1278,9 @@ export function ComposerPickers({
   // Before a session, Claude Code's chats offer Ultracode on a model that runs Extra High (its harness's
   // kind, as the menu's other models list it).
   const heldUltracode = pickerEntries.some(
-    (entry) => entry.kind === CLAUDE_STDIO_KIND && (entry.id === chipHarness || entry.acpmuxHarness === chipHarness),
+    (entry) =>
+      entry.kind === CLAUDE_STDIO_KIND &&
+      (entry.id === chipHarness || ("acpmuxHarness" in entry && entry.acpmuxHarness === chipHarness)),
   );
   const baseHeldLevels =
     !reported && effortAwaited
@@ -1882,20 +1891,7 @@ export function ComposerPickers({
           {...(onCloud ? { addAgentLabel: t("composer.cloudSetUpMore") } : {})}
           onSetUpPick={setUpPick}
           harnessFixed={forks}
-          // On Cloud this Mac's sign-in is irrelevant: the machine uses a Cloud-serving connection. A family
-          // with none lists as signed out, and its button runs Cloud's set up (cloudPickerEntries.ts).
-          {...(cloudSetUpNeeded
-            ? {
-                signedOut: pickableSignedOut(cloudSetUpNeeded, summary),
-                onLogIn: (_harness: string, family: string) => {
-                  const brand = family === "codex" ? CODEX_CONNECT_BRAND : CLAUDE_CONNECT_BRAND;
-                  if (claudeConnect.row?.brands.includes(brand)) claudeConnect.row.onConnect(brand);
-                  else cloudFamilies.setUp(family);
-                },
-              }
-            : signIn
-              ? { signedOut: pickableSignedOut(signIn.signedOut, summary), onLogIn: signIn.logIn }
-              : {})}
+          {...(signIn ? { signedOut: pickableSignedOut(signIn.signedOut, summary), onLogIn: signIn.logIn } : {})}
           {...(claudeConnect.row ? { claudeConnect: claudeConnect.row } : {})}
           {...(fastMode && (!reasoningMenu || (fastOffered && !held && !switching))
             ? { fastMode: { ...fastMode, lastOnValue: fastMode.lastOnValue ?? rememberedFastValue } }

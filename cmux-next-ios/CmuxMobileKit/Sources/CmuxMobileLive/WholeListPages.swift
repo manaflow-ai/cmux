@@ -14,6 +14,31 @@ import Foundation
 /// when every page agrees, so the next list is answered `unchanged`; without it the joined tree
 /// has none, and the next list after it sends `known: {}` and reads the tree again.
 extension WorkspaceSync {
+    /// Where a paged read stopped: the pages read so far, kept so a read the link cut (a stalled relay,
+    /// a lost channel) goes on from the next page on a new channel instead of from the first. A long
+    /// list over TURN is 110 pages at about 2 s each: starting over at each stall never finished it
+    /// (the real-link rig, 2026-12-08).
+    ///
+    /// It holds only while the Mac's registry and generation are the ones the pages were read at (a
+    /// new read's first page says them); otherwise the read starts over.
+    struct WholeListResume: @unchecked Sendable {
+        var macID: String
+        /// The first page's reply (the joined tree's shape).
+        var start: Data
+        var rows: [[String: Any]]
+        /// The last page read: its `next` is where the read goes on.
+        var last: Data
+        var count: Int
+        var revision: String?
+        /// When it was kept: one older than ``WorkspaceSync/listResumeAge`` is not gone on from.
+        var savedAt = Date()
+
+        var registryID: String? { Page(start)?.registryID }
+        var generation: String? { Page(start)?.generation }
+        /// The next page's position.
+        var next: Int? { Page(last)?.next }
+    }
+
     /// The rows a page asks for: the daemon's 64 KiB bound ends each page first.
     nonisolated static let wholeListPageLimit = 100_000
     /// Reads again from the first page when the workspaces changed while the pages were read
@@ -49,10 +74,18 @@ extension WorkspaceSync {
     ///
     /// `first` is the first page's reply when the caller holds it already (a setup that asked for
     /// it, `prepare`): it is not asked again, unless the read starts again.
+    ///
+    /// `resume` is where an earlier read of the same Mac stopped: the read goes on from its next page
+    /// when the first page asked now (or `first`) names the same registry and generation, and starts
+    /// over otherwise. `saved` gets where the read is after each page (nil once it is whole), for the
+    /// next read to go on from.
     nonisolated static func wholeList(params: Data, pages: Bool, first held: Data? = nil,
+                                      resume: WholeListResume? = nil, macID: String = "",
+                                      saved: (@Sendable (WholeListResume?) async -> Void)? = nil,
                                       firstRows: (@Sendable (Data) async -> Void)? = nil,
                                       request: @Sendable (Data) async throws -> Data) async throws -> Data {
         guard pages else { return try await request(params) }
+        var resume = resume?.macID == macID ? resume : nil
         var shown = 0
         var fields = (try? JSONSerialization.jsonObject(with: params)) as? [String: Any] ?? [:]
         fields["limit"] = wholeListPageLimit
@@ -62,7 +95,10 @@ extension WorkspaceSync {
             attempt += 1
             let reply: Data
             if attempt == 1, let held { reply = held } else { reply = try await request(first) }
-            guard let start = Page(reply), start.next != nil else { return reply }
+            guard var start = Page(reply), start.next != nil else {
+                await saved?(nil)
+                return reply
+            }
             var rows = start.workspaces
             // The revision every page so far was read at; nil once one page says another, or none.
             var revision = start.pageTreeRevision
@@ -70,6 +106,23 @@ extension WorkspaceSync {
             var position = 0
             var count = 1
             var showAt = 1
+            // Goes on where an earlier read of this Mac stopped, when the Mac's list is still the one
+            // it read (same registry and generation).
+            let heldResume = resume
+            resume = nil
+            if let held = heldResume, let heldStart = Page(held.start), let heldLast = Page(held.last),
+               heldStart.registryID == start.registryID, heldStart.generation == start.generation,
+               held.count > 1, heldLast.next != nil {
+                // The pages read before the cut were read on another channel, whose events (the changes
+                // made meanwhile) went with it: the joined tree holds no revision, so the next list
+                // reads it again, while this one is shown.
+                start = heldStart
+                rows = held.rows
+                revision = nil
+                last = heldLast
+                count = held.count
+                position = 0
+            }
             if let firstRows, rows.count > shown {
                 shown = rows.count
                 showAt = 2
@@ -97,6 +150,10 @@ extension WorkspaceSync {
                 if page.pageTreeRevision != revision { revision = nil }
                 last = page
                 count += 1
+                if let saved, page.next != nil {
+                    await saved(WholeListResume(macID: macID, start: start.raw, rows: rows, last: page.raw,
+                                                count: count, revision: revision))
+                }
                 if let firstRows, page.next != nil, count >= showAt, rows.count > shown {
                     shown = rows.count
                     showAt = count * 2
@@ -110,6 +167,7 @@ extension WorkspaceSync {
             // The daemon reads the revision before it reads a page's rows: pages that all name one
             // revision were read with nothing changing between them, and a change that landed under
             // the last page moved the daemon's revision past the one held, so the next list reads again.
+            await saved?(nil)
             return start.joined(rows, treeRevision: revision)
         }
     }
@@ -127,8 +185,12 @@ extension WorkspaceSync {
         /// The daemon's tree revision when it read this page (a daemon that says it).
         var pageTreeRevision: String?
 
+        /// The reply as it came.
+        var raw: Data
+
         /// Nil for an error line, `unchanged`, or a reply with no `workspaces`.
         init?(_ reply: Data) {
+            raw = reply
             guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
                   object["ok"] as? Bool != false else { return nil }
             let data = object["data"] as? [String: Any]

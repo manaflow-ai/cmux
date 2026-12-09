@@ -302,7 +302,6 @@ final class SessionInfoListView: NSView {
     private var placing = false
     private var scrolledWhilePlacing = false
     var ink = SessionInfoInk(colors: AgentPaneSessionInfoColors(), act: { _, _ in }, rect: { _ in nil }, move: { _, _, _ in }, flush: {})
-    var dragHaptics = DragReorderHaptics<String>()
     private var pendingItems: [SessionInfoItem]?
     private var pendingInk: SessionInfoInk?
     /// Clears a revealed row's highlight; a new reveal replaces the pending one.
@@ -1191,7 +1190,6 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
             paint()
             NSCursor.closedHand.set()
         }
-        if isDragging { (superview as? SessionInfoListView)?.dragMoved(from: id, view: self, point: point) }
     }
     override func mouseUp(with event: NSEvent) {
         let inside = bounds.contains(convert(event.locationInWindow, from: nil))
@@ -1201,8 +1199,6 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
             ink.move(id, self, convert(event.locationInWindow, from: nil))
         } else if inside, !onGrip {
             press()
-        } else {
-            (superview as? SessionInfoListView)?.dragEnded()
         }
         ink.flush()
     }

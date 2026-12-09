@@ -993,6 +993,20 @@ class ReadbackTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "serves"):
             self.upload_storing(b"the built dmg", public=3)
 
+    def test_a_transient_public_length_mismatch_does_not_repeat_readback(self) -> None:
+        size = self.path.stat().st_size
+        digest = r2.file_sha256(self.path)
+        key = ENV["NIGHTLY_NEXT_R2_PREFIX"] + self.path.name
+        with mock.patch.object(r2.subprocess, "run") as write, \
+                mock.patch.object(r2, "stored_digest", return_value=(size, digest)) as readback, \
+                mock.patch.object(r2, "public_length", side_effect=[size - 1, size]) as public:
+            self.assertIn(self.path.name, r2.upload_one(self.path))
+        write.assert_called_once()
+        self.assertIn("--write-once", write.call_args.args[0])
+        readback.assert_called_once_with(key)
+        url = BASE + "/" + self.path.name
+        self.assertEqual(public.call_args_list, [mock.call(url), mock.call(url)])
+
     def test_a_transient_readback_failure_is_retried(self) -> None:
         calls = 0
 

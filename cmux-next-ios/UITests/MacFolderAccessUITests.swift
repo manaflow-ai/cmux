@@ -59,7 +59,7 @@ final class MacFolderAccessUITests: XCTestCase {
 
         element(app, "folders.open").tap()
         let page = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.new-'")).firstMatch
-        XCTAssertTrue(page.waitForExistence(timeout: 20), "\(look): Open in New Workspace pushes the new workspace\n\(app.debugDescription)")
+        XCTAssertTrue(page.waitForExistence(timeout: 20), "\(look): New Terminal pushes the new workspace\n\(app.debugDescription)")
         XCTAssertFalse(element(app, "folders.sheet").exists, "\(look): the browser closed")
         attach(app, "6-new-workspace-\(look)")
         app.terminate()

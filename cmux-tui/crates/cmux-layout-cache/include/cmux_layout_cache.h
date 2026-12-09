@@ -35,6 +35,9 @@ char *cmux_layout_cache_reconcile_rows(const char *cached_json, const char *live
 /* Layout shift between [{id, x, y, width, height}] sets in viewport {x, y, width, height}: 0 when
  * nothing moved, -1 for bad input. */
 double cmux_layout_cache_shift_score(const char *before_json, const char *after_json, const char *viewport_json);
+/* Whether a chat's saved render seed draws: SeedUse JSON ({"use":"draw"} or {"use":"refuse","why":...}),
+ * or NULL for bad input. */
+char *cmux_layout_cache_seed_use(const char *header_json, const char *session_id, uint32_t protocol_version);
 /* Ms more the real launch window waits under stage 0; 0 swaps now. kind: 0 image (400 ms bound),
  * 1 plain (150 ms), 2 bare (1500 ms). Now when ready >= visible. */
 uint64_t cmux_layout_cache_swap_wait_ms(uint8_t kind, uint32_t visible, uint32_t ready, uint64_t elapsed_ms);

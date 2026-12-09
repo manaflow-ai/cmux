@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """session_fixture.py's plan and cache key: the counts a fixture holds are fixed by its size, a schema constant of the
 daemon's store changes the key and nothing else of the checkout does, and eviction removes only this cache's folders.
+A launch that is asked for a sample launches once more beside it, and only after the first launch showed the session.
 Run: python3 -I scripts/perf-bench/tests/test_session_fixture.py"""
-import importlib.util, os, shutil, sys, tempfile, time, unittest
+import importlib.util, json, os, shutil, sys, tempfile, time, types, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -96,6 +97,54 @@ class Evict(unittest.TestCase):
         write(os.path.join(root, "someone-else", "ok"), "{}")
         m.evict(root, keep=2)
         self.assertEqual(sorted(os.listdir(root)), sorted(names[-2:] + ["someone-else"]))
+
+
+class SampledLaunch(unittest.TestCase):
+    """`launch --sample-launch N`: the launch whose times are kept runs alone; the sample is of one more launch."""
+
+    def launch(self, shown, seconds):
+        out = tempfile.mkdtemp(prefix="session-fixture-test-")
+        self.addCleanup(shutil.rmtree, out)
+        commands = []
+
+        def run(cmd, **_):
+            commands.append(cmd)
+            folder = cmd[cmd.index("--out") + 1]
+            sampled = "--sample-launch" in cmd
+            write(os.path.join(folder, "launch.json"), json.dumps(
+                {"app_counts_at_load": {"workspaces": shown}, "model_loaded_s": 9.0 if sampled else 4.0, "failures": [],
+                 "launch_marks_ms": {"first_frame.open_done": 7000 if sampled else 3000},
+                 **({"launch_sample": {"under": {"FirstFrameGate.open()": {"samples": 1800}}}} if sampled else {})}))
+            return types.SimpleNamespace(returncode=0)
+
+        before = {name: getattr(m, name) for name in ("ensure", "launch_times", "serve_pages")}
+        before_run = m.subprocess.run
+        self.addCleanup(lambda: ([setattr(m, name, value) for name, value in before.items()], setattr(m.subprocess, "run", before_run)))
+        m.ensure = lambda app, workspaces: {"path": "/cache/ws200-abc", "cached": True}
+        m.launch_times = lambda app: {}
+        m.serve_pages = lambda: None
+        m.subprocess.run = run
+        return commands, m.launch("/apps/cmux DEV t.app", 200, out, sample_launch=seconds), out
+
+    def test_the_sample_is_of_a_second_launch_and_the_first_keeps_its_times(self):
+        commands, result, out = self.launch(shown=200, seconds=15)
+        self.assertEqual(len(commands), 2)
+        self.assertNotIn("--sample-launch", commands[0])
+        second = commands[1]
+        self.assertEqual(second[second.index("--sample-launch") + 1], "15")
+        self.assertEqual(second[second.index("--out") + 1], os.path.join(out, "sampled"))
+        self.assertEqual(second[second.index("--saved") + 1], "/cache/ws200-abc")
+        self.assertEqual(result["launch"]["launch_marks_ms"], {"first_frame.open_done": 3000})  # the unsampled launch's
+        self.assertEqual(result["sampled_launch"]["launch_sample"]["under"]["FirstFrameGate.open()"]["samples"], 1800)
+        self.assertEqual((result["sampled_launch"]["exit"], result["sampled_launch"]["model_loaded_s"]), (0, 9.0))
+
+    def test_no_sample_is_asked_for_or_the_session_was_not_shown_then_one_launch(self):
+        commands, result, _ = self.launch(shown=200, seconds=0)
+        self.assertEqual(len(commands), 1)
+        self.assertNotIn("sampled_launch", result)
+        commands, result, _ = self.launch(shown=120, seconds=15)  # not every workspace in the app's model: no sample of that
+        self.assertEqual(len(commands), 1)
+        self.assertFalse(result["verified"])
 
 
 if __name__ == "__main__":

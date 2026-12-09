@@ -82,13 +82,16 @@ fn requesting(line: &Value) -> bool {
 
 /// Whether a logged record is its harness's beat on the turn's model request
 /// (`stalled_turn.rs` `harness_beat`): Claude's `requesting` status, its retry or API error
-/// line, or the retry acpmux logged (`turn_retrying`, Claude's or Codex's). An adopted turn's
-/// stalled count runs from its last one as from a sign of the model (`hosts/journal.rs`).
+/// line, or a retry acpmux logged (`turn_retrying`, Claude's or Codex's) that the model API
+/// answered. An adopted turn's stalled count runs from its last one as from a sign of the model
+/// (`hosts/journal.rs`). A retry with no status (a route that never answered) is no beat, as it
+/// is none live (`turn_retry.rs` `turn_retrying` beats only on `errorStatus`): read back as one,
+/// an adopted turn whose route went quiet restarted its count at every restart.
 pub(super) fn logged_harness_beat(e: &crate::store::EventRecord) -> bool {
     match (e.dir.as_str(), e.kind.as_str()) {
         ("in", "claude.system.status") => requesting(&e.msg),
         ("in", "claude.system.api_retry" | "claude.system.api_error") => true,
-        ("mux", "turn_retrying") => true,
+        ("mux", "turn_retrying") => e.msg.get("errorStatus").and_then(Value::as_u64).is_some(),
         _ => false,
     }
 }
@@ -178,9 +181,6 @@ impl Hub {
                 if before == tap_session.prompt_heard.load(Ordering::SeqCst) {
                     tap_hub.model_answered(&tap_session);
                 }
-                if !tap_session.loading.load(Ordering::Relaxed) {
-                    crate::send_trace::first_update(&tap_session.id);
-                }
                 tap_hub.heard_now(&tap_session);
                 tap_session.last_model_at.store(crate::store::now_ms(), Ordering::Relaxed);
                 tap_hub.heard_after_silence(&tap_session);
@@ -188,22 +188,6 @@ impl Hub {
                 if !tap_session.loading.load(Ordering::SeqCst) && shows_work(msg) {
                     tap_hub.unstick_on_work(&tap_session);
                 }
-            } else if !muted
-                && matches!(dir, Direction::In)
-                && !tap_session.loading.load(Ordering::Relaxed)
-            {
-                // What the agent says before its model does, for a traced prompt's first_token
-                // span (`send_trace.rs` `Heard`): one atomic load when none is traced.
-                let said = match msg {
-                    Message::Notification { method, .. } if method == crate::agent::HOST_STDERR => {
-                        crate::send_trace::Said::Stderr
-                    }
-                    Message::Notification { method, .. } => {
-                        crate::send_trace::Said::Other(Some(method.as_str()))
-                    }
-                    _ => crate::send_trace::Said::Other(None),
-                };
-                crate::send_trace::agent_said(&tap_session.id, said);
             }
             if !muted
                 && matches!(dir, Direction::In)
