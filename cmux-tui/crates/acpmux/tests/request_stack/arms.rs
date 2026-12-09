@@ -29,6 +29,9 @@ pub enum Ask {
 
 use Ask::{Any, Run, Skip};
 
+/// Why a retired arm's row takes any reply.
+const RETIRED: &str = "the arm is retired: dispatch_method answers method not found";
+
 /// One row per method name, in the order the test sends them.
 pub fn table() -> Vec<(&'static str, Ask)> {
     vec![
@@ -119,6 +122,20 @@ pub fn table() -> Vec<(&'static str, Ask)> {
             Any(
                 json!({"machine": "nowhere", "action": "fs.read", "params": {"path": "/tmp/x"}}),
                 "the hub's book lists no signed-in machine of that name (unknown_machine)",
+            ),
+        ),
+        (
+            method::MUX_MACHINE_PORTS_CALL,
+            Any(
+                json!({"machine": "nowhere", "action": "ports.list", "params": {}}),
+                "the hub's book lists no signed-in machine of that name (unknown_machine)",
+            ),
+        ),
+        (
+            method::MUX_FORK_MERGE,
+            Any(
+                json!({"sessionId": "$S", "op": "base", "child": "lso-no-child"}),
+                "merge-back is off unless cloud.autoCloud is on; else `$S` has no git checkout",
             ),
         ),
         (
@@ -345,17 +362,16 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         // `archived: false` brings a log back: an in-memory store has no archive file, so the
         // chat `$S` stays as it is for the rows after this one.
         (method::MUX_COLD_ARCHIVE, Run(json!({"sessionId": "$S", "archived": false}))),
-        // This hub runs no holder loop, so the switch answers `auto.unavailable` (the arm's own
-        // answer); `$S` has no kept changes, so `show` lists none.
-        (method::MUX_AUTO_SESSION_SET, Run(json!({"sessionId": "$S", "auto": false}))),
-        // No holder loop here either: the move answers `auto.unavailable`.
-        (method::MUX_AUTO_SESSION_MOVE, Run(json!({"sessionId": "$S", "to": "cloud"}))),
-        // `$S` has Auto off, so it is local already and nothing is asked of a holder loop.
-        (method::MUX_CHAT_MOVE, Run(json!({"sessionId": "$S", "on": "local"}))),
-        (method::MUX_AUTO_SESSION_LEFTOVER, Run(json!({"sessionId": "$S", "action": "show"}))),
-        (method::MUX_AUTO_SESSION_WAKE, Run(json!({}))),
-        // No holder loop: the chat's own log is its transcript (`projection: null`).
-        (method::MUX_AUTO_SESSION_TRANSCRIPT, Run(json!({"sessionId": "$S"}))),
+        // The Auto session methods are retired: their arm answers method not found.
+        (method::MUX_AUTO_SESSION_SET, Any(json!({"sessionId": "$S", "auto": false}), RETIRED)),
+        (method::MUX_AUTO_SESSION_MOVE, Any(json!({"sessionId": "$S", "to": "cloud"}), RETIRED)),
+        (method::MUX_CHAT_MOVE, Any(json!({"sessionId": "$S", "on": "local"}), RETIRED)),
+        (
+            method::MUX_AUTO_SESSION_LEFTOVER,
+            Any(json!({"sessionId": "$S", "action": "show"}), RETIRED),
+        ),
+        (method::MUX_AUTO_SESSION_WAKE, Any(json!({}), RETIRED)),
+        (method::MUX_AUTO_SESSION_TRANSCRIPT, Any(json!({"sessionId": "$S"}), RETIRED)),
         (method::MUX_SIDE, Run(json!({"sessionId": "$S", "chat": "lso-no-such-chat"}))),
         (
             method::MUX_HARNESS_DISABLE,
@@ -400,26 +416,6 @@ pub fn table() -> Vec<(&'static str, Ask)> {
             method::MUX_AGENT_LOGIN_API_KEY,
             Skip("writes the agent's credential store or runs a real codex login"),
         ),
-        (method::MUX_AGENT_LOGIN_RECOVER_START, Skip("starts a real claude or codex sign-in")),
-        (
-            method::MUX_AGENT_LOGIN_RECOVER_FINISH,
-            Any(
-                json!({"loginId": "lso-none"}),
-                "no sign-in can start here, so the id is unknown (invalid params)",
-            ),
-        ),
-        (method::MUX_AGENT_LOGIN_STATUS, Any(json!({}), "reads the agent's sign-in state")),
-        (
-            method::MUX_AGENT_LOGIN_LOGOUT,
-            Skip("signs the agent's real login out (its credential store)"),
-        ),
-        (
-            method::MUX_BG_REARM,
-            Any(
-                json!({"version": 1, "sessionId": "$S", "waits": []}),
-                "re-arms waits another hub holds; this one may refuse the version or the chat",
-            ),
-        ),
         (
             method::MUX_CONNECTIONS_CHATGPT_DEVICE_BEGIN,
             Skip("asks OpenAI for a device code (network, a real account)"),
@@ -448,17 +444,6 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         (method::MUX_CONNECTIONS_SECRET_STORE, Skip("writes the system keychain")),
         (method::MUX_CONNECTIONS_SECRET_DELETE, Skip("deletes from the system keychain")),
         (
-            method::MUX_LAST,
-            Any(json!({"count": 1}), "reads other chats; this hub may refuse the caller"),
-        ),
-        (
-            method::MUX_SESSION_RESOURCES,
-            Any(
-                json!({"sessionId": "$S"}),
-                "reads a chat's process resources; the stand-in has none",
-            ),
-        ),
-        (
             method::MUX_TEAM_CUSTOMIZATION,
             Any(json!({}), "the team-messaging gate refuses a hub with no team"),
         ),
@@ -469,10 +454,6 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         (
             method::MUX_TEAM_HANDOFF,
             Any(json!({}), "the team-messaging gate refuses a hub with no team"),
-        ),
-        (
-            method::MUX_WATCHDOG_HOLD,
-            Any(json!({}), "reads the watchdog's hold; this connection may be refused"),
         ),
         (
             method::MUX_HARNESS_ADD,
@@ -538,7 +519,13 @@ pub fn table() -> Vec<(&'static str, Ask)> {
             method::MUX_CONNECTIONS_KEY_CHECK,
             Run(json!({"provider": "anthropic", "secret": "not-an-anthropic-key"})),
         ),
-        (method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD, Run(json!({"secret": "keychain:lso-token"}))),
+        (
+            method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD,
+            Any(
+                json!({"secret": "keychain:lso-token"}),
+                "the secret store does not run on a Linux test host (connections.secret_unresolved)",
+            ),
+        ),
         (
             method::MUX_CONNECTIONS_REMOVE,
             Any(
@@ -549,27 +536,6 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         (method::MUX_CONNECTIONS_CHATGPT_BEGIN, Run(json!({"id": "lso-no-connection"}))),
         (method::MUX_CONNECTIONS_CHATGPT_WAIT, Run(json!({"attempt": "lso-no-attempt"}))),
         (method::MUX_CONNECTIONS_CHATGPT_CANCEL, Run(json!({"attempt": "lso-no-attempt"}))),
-        (method::MUX_CONNECTIONS_CHATGPT_DEVICE_BEGIN, Run(json!({"id": "lso-no-connection"}))),
-        (method::MUX_CONNECTIONS_CHATGPT_DEVICE_WAIT, Run(json!({"attempt": "lso-no-attempt"}))),
-        (method::MUX_CONNECTIONS_CHATGPT_DEVICE_CANCEL, Run(json!({"attempt": "lso-no-attempt"}))),
-        (
-            method::MUX_CONNECTIONS_SECRET_STORE,
-            Skip("writes to the real login Keychain, outside the scratch configuration"),
-        ),
-        (
-            method::MUX_CONNECTIONS_SECRET_DELETE,
-            Skip("deletes from the real login Keychain, outside the scratch configuration"),
-        ),
-        (
-            method::MUX_CONNECTIONS_SUBSCRIPTION_BEGIN,
-            Skip("starts a real provider device-login request"),
-        ),
-        (method::MUX_CONNECTIONS_SUBSCRIPTION_WAIT, Run(json!({"attempt": "lso-no-attempt"}))),
-        (method::MUX_CONNECTIONS_SUBSCRIPTION_CANCEL, Run(json!({"attempt": "lso-no-attempt"}))),
-        (
-            method::MUX_CONNECTIONS_GROK_HOOK,
-            Any(json!({}), "the retired Grok hook explicitly returns method not found"),
-        ),
         (
             method::MUX_CONNECTIONS_CHATGPT_IMPORT,
             Any(
@@ -716,18 +682,6 @@ pub fn table() -> Vec<(&'static str, Ask)> {
             Any(json!({"id": "x"}), "team messaging is off without a mesh relay (invalid params)"),
         ),
         (method::MUX_TEAM_NAVIGATOR, Any(json!({}), "team messaging is off without a mesh relay")),
-        (
-            method::MUX_TEAM_CUSTOMIZATION,
-            Any(json!({}), "team messaging is off before reading customization"),
-        ),
-        (
-            method::MUX_TEAM_CUSTOMIZE,
-            Any(json!({}), "team messaging is off before writing settings"),
-        ),
-        (
-            method::MUX_TEAM_HANDOFF,
-            Any(json!({}), "team messaging is off before resolving or binding a handoff"),
-        ),
         (
             method::MUX_TEAM_PICK,
             Any(json!({"query": "test"}), "team messaging is off without a mesh relay"),

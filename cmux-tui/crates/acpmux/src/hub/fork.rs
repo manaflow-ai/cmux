@@ -754,7 +754,7 @@ impl Hub {
             // The idle pass never ends the parent's harness under its session/fork (`idle.rs`).
             self.touch(session);
             let _using = session.harness_use.read().await;
-            let child = self.child_for(session).await?;
+            let child = Box::pin(self.child_for(session)).await?;
             // The list the parent's agent got at its start (`spawn.rs`).
             let all = child.all_tools.load(std::sync::atomic::Ordering::Relaxed);
             // Codex's answer for the person's own `cmux` entry, asked once for this fork, off the
@@ -1523,45 +1523,45 @@ impl Hub {
         crate::fork_spec::log(&spec, &session.id, &new.id);
         if let Some(checked) = checked {
             // A sub-session's harness runs only in the folder its start checked, or not at all.
-            if let Err(e) = self.start_checked_child(&new, checked).await {
-                return Err(self.close_refused(&new, e).await);
+            if let Err(e) = Box::pin(self.start_checked_child(&new, checked)).await {
+                return Err(Box::pin(self.close_refused(&new, e)).await);
             }
         } else if let Some(t) = &target {
             // Onto another harness: up, on the picked model and at the chat's permission level,
             // before the reply, so the first prompt runs there (as `new_session`).
-            if let Err(e) = self.start_retargeted(&new, t, start.mode.as_deref()).await {
-                return Err(self.close_refused(&new, e).await);
+            if let Err(e) = Box::pin(self.start_retargeted(&new, t, start.mode.as_deref())).await {
+                return Err(Box::pin(self.close_refused(&new, e)).await);
             }
             if start.mode.is_some() {
                 let mode = super::fork_subagent::ForkStart { model: None, ..start.clone() };
-                if let Err(e) = self.apply_fork_start(&new, &mode).await {
-                    return Err(self.close_refused(&new, e).await);
+                if let Err(e) = Box::pin(self.apply_fork_start(&new, &mode)).await {
+                    return Err(Box::pin(self.close_refused(&new, e)).await);
                 }
             }
         } else if let Some(own) = own_model.as_ref().filter(|o| !o.spawn) {
             // A model change on the chat's own harness: up and on that model before the reply,
             // as a switch onto another harness is, or no fork.
-            if let Err(e) = self.start_on_model(&new, &own.model).await {
-                return Err(self.close_refused(&new, e).await);
+            if let Err(e) = Box::pin(self.start_on_model(&new, &own.model)).await {
+                return Err(Box::pin(self.close_refused(&new, e)).await);
             }
             // Then the picked mode, over the one a new chat of that harness starts in.
             if start.mode.is_some() {
                 let mode = super::fork_subagent::ForkStart { model: None, ..start.clone() };
-                if let Err(e) = self.apply_fork_start(&new, &mode).await {
-                    return Err(self.close_refused(&new, e).await);
+                if let Err(e) = Box::pin(self.apply_fork_start(&new, &mode)).await {
+                    return Err(Box::pin(self.close_refused(&new, e)).await);
                 }
             }
         } else if start.model.is_some() || start.mode.is_some() {
             // On the picked model and in the picked mode before the reply, so the first prompt
             // runs there, or the fork is closed and refused.
-            if let Err(e) = self.apply_fork_start(&new, &start).await {
-                return Err(self.close_refused(&new, e).await);
+            if let Err(e) = Box::pin(self.apply_fork_start(&new, &start)).await {
+                return Err(Box::pin(self.close_refused(&new, e)).await);
             }
         } else if start_later {
             let hub = self.clone();
             let fork = new.clone();
             tokio::spawn(async move {
-                if let Err(e) = hub.child_for(&fork).await {
+                if let Err(e) = Box::pin(hub.child_for(&fork)).await {
                     tracing::warn!(session = %fork.id, "fork child start failed: {e}");
                     // In the fork too, not only the log: a fork whose agent never started looked
                     // like a fork that worked (Leo's, 2026-11-06, agent session "-"). Its first
@@ -1569,7 +1569,7 @@ impl Hub {
                     hub.append(&fork, "mux", "fork_start_failed", json!({"error": e.message}));
                 }
             });
-        } else if let Err(e) = self.child_for(&new).await {
+        } else if let Err(e) = Box::pin(self.child_for(&new)).await {
             tracing::warn!(session = %new.id, "fork child start failed: {e}");
         }
         Ok(new)
@@ -1629,7 +1629,7 @@ impl Hub {
             fork.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner).effort_request =
                 Some(e.to_owned());
         }
-        if let Err(e) = self.child_for(fork).await {
+        if let Err(e) = Box::pin(self.child_for(fork)).await {
             tracing::warn!(session = %fork.id, "fork child start failed: {e}");
             if must_set {
                 return Err(e);
@@ -1819,7 +1819,7 @@ impl Hub {
             return Ok(true);
         }
         self.touch(session);
-        self.child_for(session).await?;
+        Box::pin(self.child_for(session)).await?;
         Ok(offers_fork(session.read_meta(|m| m.agent_capabilities.clone()).as_ref()))
     }
 }

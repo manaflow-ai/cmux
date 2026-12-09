@@ -1363,7 +1363,7 @@ impl Hub {
             .ok()
             .flatten()
             .unwrap_or_else(|| session.stops.load(Ordering::SeqCst));
-        self.child_for_since(session, stops).await
+        Box::pin(self.child_for_since(session, stops)).await
     }
 
     /// `child_for` for a request that came when the session had been stopped `stops` times

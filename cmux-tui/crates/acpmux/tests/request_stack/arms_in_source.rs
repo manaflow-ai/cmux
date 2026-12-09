@@ -13,6 +13,7 @@ const REQUESTS: &str = include_str!("../../src/server/requests.rs");
 const RPC: &str = include_str!("../../src/rpc.rs");
 const COMPOSER: &str = include_str!("../../src/server/requests/composer.rs");
 const QUEUED: &str = include_str!("../../src/server/requests/queued.rs");
+const MACHINE_RELAYS: &str = include_str!("../../src/server/machine_relays.rs");
 const AGENT_LOGIN: &str = include_str!("../../src/server/agent_login.rs");
 const HARNESS_ADMIN: &str = include_str!("../../src/server/harness_admin.rs");
 const CONNECTIONS: &str = include_str!("../../src/server/connections.rs");
@@ -33,6 +34,7 @@ pub fn methods() -> BTreeSet<String> {
         for (token, source, start) in [
             ("composer::handles(m)", COMPOSER, "fn handles("),
             ("queued::handles(m)", QUEUED, "fn handles("),
+            ("machine_relays::handles(m)", MACHINE_RELAYS, "fn handles("),
             ("account_sign_in::METHODS", ACCOUNT_SIGN_IN, "const METHODS"),
             ("connections::METHODS", CONNECTIONS, "const METHODS"),
             ("agent_login::METHODS", AGENT_LOGIN, "const METHODS"),
