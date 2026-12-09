@@ -73,10 +73,10 @@ pub struct ChiefSocket {
     /// build's, cmux-tui `acp::daemon_socket_path`), whatever acpmux the Chief's brain uses, and
     /// says which (`data.acpmux_socket`): hostd marks a phone's Chief lane the phone's (T45) only
     /// when that is this socket, so acpmux serves the verbs by the phone's Full access
-    /// ([`crate::lane_mark::Lane::Chief`]). Another acpmux has no record of the phone and would
-    /// hold it as pending; there, or with none, or unset, the lane is not marked and the owner
-    /// serves it on its own links, as before the lane. An owner older than the check gets none of
-    /// the lane's agent verbs.
+    /// (`lane_mark::Lane::Chief`). Another acpmux has no record of the phone and would hold it as
+    /// pending; there, or with none, or an owner older than the check, the lane is not marked, and
+    /// hostd judges each agent verb by the phone's record it reads here (`lane_guard`): Full access
+    /// on goes on; unset, or not answering, they are refused.
     pub app_acpmux: Option<PathBuf>,
 }
 

@@ -21,7 +21,7 @@ use crate::chief_policy::ChiefPolicy;
 use crate::cloud_acp::{Adapter as CloudAcpAdapter, Effects as CloudAcpEffects};
 use crate::config::{AcpmuxTarget, ServiceConfig};
 use crate::control;
-use crate::lane_mark::{Lane, Marked, mark_remote};
+use crate::lane_mark::{Lane, LaneGuard, mark_remote};
 pub use crate::lane_mark::{PHONE_LANE_CAPABILITY, REMOTE_MARK_ID};
 use crate::policy::{DaemonPolicy, MAXIMUM_LINE_BYTES, Verdict};
 
@@ -567,7 +567,7 @@ enum LinePolicy {
     /// A machine peer's daemon lane.
     Machine(crate::machine_policy::MachinePolicy),
     /// The Chief lane, and the phone hostd marks it as before its first line if the owner dials the
-    /// app's acpmux ([`Lane::Chief`]): `None` for a machine peer, or without the app's acpmux.
+    /// app's acpmux, or else judges by its record ([`Lane::Chief`]): `None` for a machine peer.
     Chief(ChiefPolicy, Option<(String, Lane)>),
 }
 
@@ -697,8 +697,7 @@ async fn chief(
     };
     let policy = if machine { policy.for_machine() } else { policy };
     // A phone's Chief lane names the phone to the Chief's owner (T45) where it dials the app's acpmux.
-    let lane =
-        owner.app_acpmux.clone().filter(|_| !machine).map(|app| (peer.device_id.clone(), Lane::Chief(app)));
+    let lane = (!machine).then(|| (peer.device_id.clone(), Lane::Chief(owner.app_acpmux.clone())));
     splice(&owner.path, "chief", LinePolicy::Chief(policy, lane), None, sender, receiver, None).await
 }
 
@@ -736,8 +735,8 @@ async fn splice(
     // A phone's Chief lane is marked that phone's lane only, not a remote device's: it reaches the
     // Chief's conversation owner (`cmux-chief-*`, chief_policy.rs), a session of conversations
     // the person opens as on the Mac, never the Mac's workspaces where an incognito one lives.
-    // A daemon older than a phone's lane leaves it to hostd to refuse the lane's agent verbs.
-    let mut marked = Marked::Served;
+    // An older daemon, or a Chief lane left unmarked, leaves hostd to judge the lane's agent verbs.
+    let mut marked = LaneGuard::default();
     if let Some((device, lane)) = &reply_phone {
         marked = mark_remote(&mut daemon_reader, &mut daemon_write, device, lane, label).await?;
     }
@@ -912,7 +911,7 @@ async fn splice(
                 if line.iter().all(u8::is_ascii_whitespace) {
                     continue;
                 }
-                let refused = marked.refusal(&line);
+                let refused = marked.refusal(&line).await;
                 if let Some(answer) =
                     refused.or_else(|| daemon_exposure_refusal(&line, request_exposure.as_ref()))
                 {

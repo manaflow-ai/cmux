@@ -1,0 +1,64 @@
+//! hostd's own refusals on a phone's lane, and its read of this Mac's pairing store for a phone's
+//! Chief lane it could not mark.
+
+use super::*;
+use crate::lane_mark::Unmarked;
+use serde_json::json;
+
+/// T45: the phone's record as acpmux reads it for a lane it serves (`Pairing::phone_lane`): its
+/// live record's Full access; only revoked records, removed; none, pending. A live record without
+/// the setting (an acpmux older still) or a list without devices says nothing to go by. Another
+/// phone's record, or a record of another role, is not this phone's; the phone's id is matched as
+/// its pairing name keeps it (lowercased, letters, digits and `-`).
+#[test]
+fn the_store_says_the_phones_record_as_acpmux_reads_it() {
+    let record = |name: &str, revoked_at: Value, full_access: bool| json!({"name": name, "role": "phone", "revoked_at": revoked_at, "full_access": full_access});
+    let other = record("phone-other", Value::Null, true);
+    let revoked = record("phone-ab-12", json!("2026-12-08T00:00:00Z"), true);
+    let unsaid = json!({"name": "phone-ab-12", "role": "phone", "revoked_at": null});
+    let client = json!({"name": "phone-ab-12", "role": "client", "revoked_at": null, "full_access": true});
+    for (devices, said) in [
+        (vec![other.clone(), record("phone-ab-12", Value::Null, true)], Standing::On),
+        (vec![revoked.clone(), record("phone-ab-12", Value::Null, false)], Standing::Off),
+        (vec![other.clone(), revoked], Standing::Removed),
+        (vec![other, client], Standing::Pending),
+        (vec![], Standing::Pending),
+        (vec![unsaid], Standing::Unknown),
+    ] {
+        let list = json!({"tickets": [], "devices": devices});
+        assert_eq!(standing(&list, "AB-12"), said, "{list}");
+    }
+    assert_eq!(standing(&json!({"tickets": []}), "AB-12"), Standing::Unknown);
+    assert_eq!(record_name("AB:12/x"), "phone-ab12x");
+}
+
+/// T45: on a phone's Chief lane hostd could not mark, with no store to read (the app named no
+/// acpmux), each agent verb is refused with the reason the lane is unmarked, not retryable, in
+/// its protocol's error shape; every other line goes on. A lane hostd does not mark at all (a
+/// machine peer's Chief lane) refuses nothing.
+#[tokio::test]
+async fn an_unmarked_chief_lane_with_no_store_refuses_only_its_agent_verbs() {
+    let start = json!({"id": "a1", "cmd": "agent-session-start", "surface": 3}).to_string();
+    let message = json!({"protocol": "cmux.protocol/2", "type": "request", "id": "r1",
+        "operation": "agent.message.send", "params": {}})
+    .to_string();
+    let list = json!({"id": "p1", "cmd": "conversation-list"}).to_string();
+    for (unmarked, reason) in [
+        (Unmarked::SeparateAgentService, "chief.separate_agent_service"),
+        (Unmarked::OwnerOutdated, "chief.owner_outdated"),
+    ] {
+        let mut guard = LaneGuard::new(Marked::Unmarked(unmarked), "ab-12", &Lane::Chief(None));
+        let answer: Value = serde_json::from_slice(&guard.refusal(start.as_bytes()).await.unwrap()).unwrap();
+        assert_eq!(answer["id"], json!("a1"), "{answer}");
+        assert_eq!(answer["ok"], json!(false), "{answer}");
+        assert_eq!(answer["data"], json!({"reason": reason}), "{answer}");
+        assert_eq!(answer["error"], json!(unmarked.message()), "{answer}");
+        assert!(unmarked.message().ends_with("only while its Full access is on"), "{answer}");
+        let answer: Value =
+            serde_json::from_slice(&guard.refusal(message.as_bytes()).await.unwrap()).unwrap();
+        assert_eq!(answer["error"]["details"]["reason"], json!(reason), "{answer}");
+        assert_eq!(answer["error"]["retryable"], json!(false), "{answer}");
+        assert_eq!(guard.refusal(list.as_bytes()).await, None);
+    }
+    assert_eq!(LaneGuard::default().refusal(start.as_bytes()).await, None);
+}
