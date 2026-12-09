@@ -12,6 +12,7 @@
 // the timers.
 import { useEffect, useSyncExternalStore } from "react";
 import { callChipHost } from "./host";
+import { putPullRequest } from "./referenceRank";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
 
 type State = "yes" | "no" | "asking" | "unknown";
@@ -54,12 +55,19 @@ async function run(batch: string[], started: number) {
     if (started !== generation) return;
     const reading: string[] = [];
     replies.forEach((reply, index) => {
-      const value = reply as { pullRequest?: { number?: unknown } | null; reading?: unknown } | undefined;
+      const value = reply as
+        | { pullRequest?: { number?: unknown; title?: unknown; headRefName?: unknown } | null; reading?: unknown }
+        | undefined;
       const url = pending[index]!;
       // No pull request (an issue, another repository's number), no gh, or a failed read: not
       // this repository's, as far as the App knows.
-      if (value?.pullRequest && typeof value.pullRequest.number === "number") known.set(url, "yes");
-      else if (value?.reading === true) reading.push(url);
+      if (value?.pullRequest && typeof value.pullRequest.number === "number") {
+        known.set(url, "yes");
+        // Its title and branch, for the chips that rank which repository a sentence means.
+        const repository = /^https:\/\/github\.com\/([^/]+\/[^/]+)\//.exec(url)?.[1];
+        const words = [value.pullRequest.title, value.pullRequest.headRefName].filter((x) => typeof x === "string");
+        if (repository) putPullRequest(repository, value.pullRequest.number, words.join(" "));
+      } else if (value?.reading === true) reading.push(url);
       else known.set(url, "no");
     });
     pending = reading;
