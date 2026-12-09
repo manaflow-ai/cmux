@@ -116,7 +116,7 @@ pub static MENU_FOLDERS: &[MenuFolder] = &[
     MenuFolder { id: "layout", title: t("Localizable", "menu.folder.layout", "Layout"), symbol: "rectangle.3.group", group: "layout" },
     MenuFolder { id: "connection", title: t("Localizable", "menu.folder.connection", "Connection"), symbol: "network", group: "connection" },
     MenuFolder { id: "copy", title: t("Localizable", "menu.folder.copy", "Copy"), symbol: "doc.on.doc", group: "inspect" },
-    MenuFolder { id: "tools", title: t("Localizable", "menu.folder.tools", "Tools"), symbol: "wrench.and.screwdriver", group: "inspect" },
+    MenuFolder { id: "tools", title: t("Localizable", "menu.folder.developerTools", "Developer Tools"), symbol: "wrench.and.screwdriver", group: "inspect" },
     MenuFolder { id: "close", title: t("Localizable", "menu.folder.close", "Close"), symbol: "xmark.square", group: "close" },
     MenuFolder { id: "archive", title: t("Localizable", "menu.folder.archive", "Archive"), symbol: "archivebox", group: "close" },
     MenuFolder { id: "more", title: t("Localizable", "menu.folder.more", "More"), symbol: "ellipsis.circle", group: "close" },

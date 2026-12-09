@@ -89,3 +89,24 @@ struct BrowserPageContextMenuTests {
         Self.assertCleanSeparators(applied)
     }
 }
+
+/// Lucas 2026-12-08: the page menu ends on Developer Tools, below Share, after a separator. The host
+/// adds Share after the catalog's rows, so the catalog's folders move after it.
+@MainActor
+struct ContextMenuFoldersLastTests {
+    private static func row(_ title: String) -> NSMenuItem { NSMenuItem(title: title, action: nil, keyEquivalent: "") }
+
+    @Test func foldersEndTheMenuAfterASeparator() throws {
+        let folder = Self.row("Developer Tools")
+        folder.identifier = NSUserInterfaceItemIdentifier(ContextMenuLayout.folderKey(try #require(MenuFolder.allCases.first)))
+        let items = [Self.row("Hard Reload"), Self.row("Design Mode"), folder, .separator(), Self.row("Bookmark This Page"),
+                     Self.row("Print…"), Self.row("Share")]
+        let titles = ActionRegistry.foldersLast(items).map { $0.isSeparatorItem ? "-" : $0.title }
+        #expect(titles == ["Hard Reload", "Design Mode", "-", "Bookmark This Page", "Print…", "Share", "-", "Developer Tools"])
+    }
+
+    @Test func aMenuWithNoFolderStaysAsItIs() {
+        let items = [Self.row("Share"), .separator(), Self.row("Print…")]
+        #expect(ActionRegistry.foldersLast(items) == items)
+    }
+}
